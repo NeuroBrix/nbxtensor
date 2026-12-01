@@ -289,6 +289,31 @@ class NoGpuRuntime(RuntimeError):
     GPU to work on), told apart from a runtime that is there and refuses a question."""
 
 
+def _nvml_gpu_count() -> int:
+    """Return NVIDIA GPU count via NVML without opening a CUDA context, or 0 if NVML is absent."""
+    lib_names = ("nvml.dll",) if sys.platform == "win32" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
+    for lib_name in lib_names:
+        try:
+            nvml = ctypes.CDLL(lib_name)
+        except OSError:
+            continue
+        try:
+            if nvml.nvmlInit_v2() != 0:
+                continue
+            try:
+                cnt = ctypes.c_uint(0)
+                if nvml.nvmlDeviceGetCount_v2(ctypes.byref(cnt)) == 0:
+                    return int(cnt.value)
+            finally:
+                try:
+                    nvml.nvmlShutdown()
+                except Exception:
+                    pass
+        except Exception:
+            continue
+    return 0
+
+
 @functools.lru_cache(maxsize=1)
 def gpu_backend() -> str:
     """Detect GPU backend: 'cuda', 'hip' or 'metal' — from the vendor runtime
@@ -348,6 +373,12 @@ def gpu_backend() -> str:
                 return _pin_triton_backend(name)
             except OSError:
                 continue
+        if name == "cuda" and _nvml_gpu_count() > 0:
+            raise NoGpuRuntime(
+                "NVIDIA GPU detected via NVML, but no CUDA runtime library (cudart) could be loaded. "
+                "Install `nvidia-cuda-runtime-cu12` or a CUDA PyTorch build, or set NBX_GPU_BACKEND=hip "
+                "explicitly if you intend to target an AMD GPU."
+            )
     # Intel GPUs (Level Zero) and Apple GPUs. Not a "fallback" in the sense the
     # loop above is: a Level Zero loader is installed on machines without an
     # Intel GPU, and Metal has no library to dlopen, so each probe asks for a
