@@ -4,7 +4,7 @@ Decided by Hocine Benkelaya on 28/10/2026 at 20:18: NBXTensor is NeuroBrix's mas
 piece and a library of its own, published as open source (Apache 2.0) under
 the name **nbxtensor**. Its extraction happens **before** the stable release,
 because the stable must not ship tensor semantics scattered across the engine.
-Written by the supervisor; the agents implement it (MIGRATION.md).
+Written by the maintainer; the agents implement it (MIGRATION.md).
 
 ## 1. Why
 
@@ -35,7 +35,7 @@ Apple MLX, tinygrad, Hugging Face candle. (vLLM did not: it is built on torch.)
 3. **Mechanism in the library, policy in the engine.** nbxtensor says what a
    dtype is, how a view strides, how memory is allocated and planned, what an
    op costs. Prism decides placement and strategy, the DtypeEngine decides
-   widths, the flows orchestrate. The library never reads a NeuroBrix profile,
+   widths, the flows coordinate. The library never reads a NeuroBrix profile,
    family file or model name.
 4. **Every op declares its cost.** `op.cost(shapes, dtypes, device)` returns
    outputs, workspace and scratch with lifetimes, bytes moved and flops — from
@@ -147,7 +147,7 @@ weight loader's policy, symbolic shapes, the TilingEngine's decisions.
 shape ops (`view`, `reshape`, `permute`, slicing), `nbxtensor.device`,
 `nbxtensor.memory` (`Allocator`, `plan`), `nbxtensor.ops.<name>` with
 `.cost(...)`, `nbxtensor.capture` / `replay`, `nbxtensor.random`.
-The exact names are fixed in M2 by the agents and reviewed by the supervisor.
+The exact names are fixed in M2 by the agents and reviewed by the maintainer.
 
 ## 5. Version 2 in Rust (after the stable)
 

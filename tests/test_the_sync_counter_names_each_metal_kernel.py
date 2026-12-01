@@ -1,6 +1,6 @@
 """The Metal sync counter (`NBX_SYNC_TIMING=1`) ranks kernels by the name each was loaded under, not by its type.
 
-Before (the Mac, 2026-11-12, TinyLlama --triton): every one of 131 493 launches was counted under `MetalKernel`,
+Before (the reference Apple Silicon host, 2026-11-12, TinyLlama --triton): every one of 131 493 launches was counted under `MetalKernel`,
 triton-ext's type name, because its kernel object kept the function name without exposing it: no per-kernel ranking
 on Metal. Now the kernel object is nbxtensor's own pipeline (`metal_dispatch.Pipeline`), which carries its name.
 

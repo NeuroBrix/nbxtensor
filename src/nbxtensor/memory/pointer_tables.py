@@ -82,7 +82,7 @@ def release_pinned_tables() -> int:
     A pinning table holds its expert tensors and one whole-allocation wrap per arena for as long as it lives,
     and it lived until LRU eviction, 256 tables later: an unloaded component stayed pinned, its tensors not
     freed and its arena still mapped. Under `layer_streaming` each unloaded segment stayed beside the next
-    (deepseek-moe-16b-chat on the Mac, 2026-10-04: swap 3.4 -> 10.2 GB in 30 s while the second of four
+    (deepseek-moe-16b-chat on the reference Apple Silicon host, 2026-10-04: swap 3.4 -> 10.2 GB in 30 s while the second of four
     segments loaded, the guard killed the run). All of them go, not only the unloading component's: a table is
     three small host arrays, rebuilt at the next call that misses, and a table that outlives ANY weight it
     pins is the defect. A table that pins nothing (CUDA: integers only) is left where it is."""

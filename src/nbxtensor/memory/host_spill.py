@@ -1,5 +1,5 @@
 """The positions a decoding sequence spilled from the card's paged cache to host memory (point 10, the mid-decode
-spill; Dell + Mac 2026-11-10): the card keeps the newest positions, the oldest whole pages move here when the card may
+spill; reference GPU host + Mac 2026-11-10): the card keeps the newest positions, the oldest whole pages move here when the card may
 hold no more, and each decode step's attention over them is computed here (ops/host_decode_partial.py), joined to the
 card's as the reduce's last split.
 

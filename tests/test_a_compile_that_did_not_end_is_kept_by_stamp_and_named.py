@@ -1,6 +1,6 @@
 """A candidate whose compile did not end within the profile's bound is KEPT, under the proofs' stamp (device class,
 compiler identity, assembler build), beside the screen's other exclusions, and a later sweep skips it by name; and the
-line names the candidate (C18, the Dell 23/11: the timeout line stopped after its colon, and the MoE prefill file paid
+line names the candidate (C18, the reference GPU host 23/11: the timeout line stopped after its colon, and the MoE prefill file paid
 nine true 120 s timeouts again at every fresh sweep).
 
 What this test does if the code is wrong:

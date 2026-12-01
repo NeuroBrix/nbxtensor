@@ -78,7 +78,7 @@ _DIR = _dir()
 
 # The sanctioned autotune surface (Phase 1.5 doctrine: mm/bmm/addmm/
 # conv2d only) — explicit list, not a gc walk. A new autotuned kernel
-# is added here the day its autotune exception is granted. Supervisor
+# is added here the day its autotune exception is granted. maintainer
 # ruling 2026-08-16: NO autotuner lives outside this regime (the one
 # historical candidate outside it, the FlagGems kernels/utils remnant,
 # was dead code and was removed 2026-08-17). Since the owner directive of
@@ -140,7 +140,7 @@ def _artifact_path() -> Optional[str]:
     """The replay artifact of THIS backend, arch AND code generator. A configuration is a property
     of the compiler that produced it (the certified directory's generator door, 2026-09-06): a
     sweep made under one generator is never seeded under another. Before 2026-09-28 the file was
-    named by arch alone, and on the Mac the two "served" gates of the triton-ext bump took 545 of
+    named by arch alone, and on the reference Apple Silicon host the two "served" gates of the triton-ext bump took 545 of
     their 1 400 key uses from sweeps the retired compiler had made. No generator name, no artifact.
 
     And by the library's BITS EPOCH (`autotune_certified.BITS_EPOCH`): a configuration was chosen
@@ -238,7 +238,7 @@ def _compile_timeout_ident(kernel: str, key, config: str, stamp: str) -> str:
 def record_compile_timeout(kernel: str, key, config: str, stamp: str) -> int:
     """Keep a candidate whose compile did not end within the bound, under the proofs' stamp (device class, compiler
     identity, assembler build: a new compiler tries it again), beside the screen's other exclusions; a later sweep in
-    this home skips it by name instead of paying the bound again (orchestrator 18:30 23/11)."""
+    this home skips it by name instead of paying the bound again (coordinator 18:30 23/11)."""
     return record_screen_exclusions([{"kernel": kernel, "key": key, "config": config, "kind": COMPILE_DID_NOT_END,
                                       "stamp": stamp, "ident": _compile_timeout_ident(kernel, key, config, stamp)}])
 

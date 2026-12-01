@@ -323,7 +323,7 @@ def conv_transpose_wrapper(
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding):
     """A 1-D transposed convolution (groups 1, dilation 1) as a GEMM and an overlap-add: Y = x^T [L_in, C_in] @
     W [C_in, C_out * K] through `mm` (the matrix unit where the profile declares one) — the length on the GEMM's rows,
-    the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the Mac
+    the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the reference Apple Silicon host
     2026-11-03) — then `col2im1d_kernel` gathers each output position's ceil(K / stride) taps. The scatter kernel looped over every input channel and tap per output
     element: the vocoders' upsamplers on a V100 ran 20-307x slower than this (768 -> 384 channels, K 16, stride 8:
     103 ms against 0.34 ms; torch eager 0.21 ms — the kernel-level benchmark, 2026-11-03). Same narrowing and output
@@ -381,7 +381,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
             f"{tuple(weight.shape)}, temporal stride {st}, padding {pt}, dilation {dt} -> "
             f"T_out={_t_out}")
 
-    # The chunked variant is a PLAN decision (`ops/tiling_sizes.py`; the supervisor's
+    # The chunked variant is a PLAN decision (`ops/tiling_sizes.py`; the maintainer's
     # decision 2, 2026-09-29): Prism registers `conv3d_chunked_wrapper` as this op's interceptor
     # when the one-shot peak exceeds the op's planned budget. It read the driver's free bytes here,
     # so a key a live run formed depended on the memory free at that instant.

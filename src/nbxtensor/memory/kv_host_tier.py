@@ -1,4 +1,4 @@
-"""The KV cache's host tier — the shared, device-free half (design: the Mac 2026-11-09, reviewed by the Dell 19:05;
+"""The KV cache's host tier — the shared, device-free half (design: the reference Apple Silicon host 2026-11-09, reviewed by the reference GPU host 19:05;
 reste_apres_064 point 10).
 
 One daemon serves several conversations: a conversation that leaves the card keeps its whole pages in host memory and,

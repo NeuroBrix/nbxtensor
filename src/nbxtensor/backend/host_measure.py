@@ -6,7 +6,7 @@ to price a plan whose work or weights the host holds (NeuroBrix's Prism records 
 - `host_memory_gbps(nbytes)`: one host-memory copy of `nbytes` (read + write bytes) / the best of 3 timed runs after
   one warm run, in GB/s.
 
-Moved from the engine (NeuroBrix `core/prism/facts_probe.py` 70-95, qa 1231-4: numpy measures are the library's),
+Moved from the engine (NeuroBrix `core/prism/facts_probe.py` 70-95, review 1231-4: numpy measures are the library's),
 unchanged: the same operands (`numpy.random.default_rng(0)`), sizes and statistic, so a profile measured before the
 move and one measured after state the same quantity. Torch-free.
 """

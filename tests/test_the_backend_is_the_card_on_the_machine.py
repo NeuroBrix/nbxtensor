@@ -1,7 +1,7 @@
 """The runtime-library backend is the one whose card is on the machine's PCI bus (`runtime._on_this_machine`).
 
 nbxtensor 0.0.2 depends on the CUDA runtime wheel on Linux, and a runtime library loads without its card: on an AMD or
-Intel machine `gpu_backend()` named "cuda" and HIP / Level Zero were never tried (the supervisor's reading of the 0.0.2
+Intel machine `gpu_backend()` named "cuda" and HIP / Level Zero were never tried (the maintainer's reading of the 0.0.2
 metadata, 2026-11-06 18:25). What this test does if the code were wrong: "cuda" kept on a bus with only an AMD card, or
 a backend dropped where the bus cannot be read — red."""
 from nbxtensor.backend import install_help, runtime

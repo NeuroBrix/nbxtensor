@@ -14,16 +14,16 @@ over the run's live peak (card bytes - peak live bytes), or a run the driver seg
 expandable range. Bound = that slack / (2 (B + 1) + 1), read from the class's carried trace (`traces/`), no figure of
 its own. On the carried 16 GB trace: slack 2 500 MiB, B = 15 large blocks live at the peak, 33 chunks -> 75.7 MiB, so
 64 MiB (the largest granular power of two under it) holds and 128 MiB does not — on the NOMINAL 16 384 MiB. The bound
-is taken on the card's own room (qa 1232-1): a V100-SXM2-16GB leaves 16 160 - 306 MiB, the bound is 59.7 MiB, and
+is taken on the card's own room (review 1232-1): a V100-SXM2-16GB leaves 16 160 - 306 MiB, the bound is 59.7 MiB, and
 the rule gives it 32 MiB, not 64. The 32g class carries the 16 GB trace (no 32 GB trace was recorded): its bound is that
-run's on the 32 GB card's room (qa 1232-3).
+run's on the 32 GB card's room (review 1232-3).
 
 THE 64 MiB FIGURES (the grid of `chunk_rule.yml`): 16g 2.114 s against OFF 2.656 s (32 MiB 2.347, 16 MiB 3.105);
 32g 1.714 s against OFF 2.027 s (32 MiB 1.983). The allocator's own replay (`pool.simulate`, card-less) of the trace at
 64 MiB under the card: 989 maps, 807 unmaps, no refusal (32 MiB: 1 944 / 1 579). Nothing is extrapolated past the
 largest chunk measured on a card: an unmeasured chunk is never the rule's answer.
 
-THE ROOM (C18, the Dell 23/11: a granite server refused on a card a neighbour held, "the carried trace sana-video...
+THE ROOM (C18, the reference GPU host 23/11: a granite server refused on a card a neighbour held, "the carried trace sana-video...
 peaks at 14559087916 live bytes, at or over the room this card leaves (13505 MiB)"): the card's total less the runtime
 context of ITS device class, a value of the library's device file (`memory.runtime_context_mb`), READ — never total
 less free, which counts a neighbour's memory as this card's context. Only a class the rule answers reads it, and that
@@ -75,7 +75,7 @@ def bound_bytes(trace: str, room_bytes: int) -> int:
     """The largest chunk the allocator can strand without refusing the carried run `trace` on a card that leaves
     `room_bytes` to the allocator: (room - the run's live peak) / (2 (B + 1) + 1), B = the large-class blocks live at
     that peak. The room is the CARD's (its memory less the runtime's context, read from the driver), not the trace's
-    nominal class size (qa 1232-1: a V100-SXM2-16GB states 16 160 MiB and holds a 306 MiB context: 59.7 MiB, where the
+    nominal class size (review 1232-1: a V100-SXM2-16GB states 16 160 MiB and holds a 306 MiB context: 59.7 MiB, where the
     nominal 16 384 MiB gave 75.7)."""
     from nbxtensor.memory.pool import POOL_SMALL_BYTES
     from nbxtensor.memory.trace_replay import TRACES_DIR, load_trace
@@ -101,7 +101,7 @@ def bound_bytes(trace: str, room_bytes: int) -> int:
 def rule_chunk_bytes(card_bytes: int, granularity: int, room_bytes: int, architecture: str) -> Optional[int]:
     """The chunk the rule gives a card of `card_bytes` and `architecture` whose VMM maps `granularity`-byte units and
     which leaves `room_bytes` to the allocator; None when its memory class has no entry, the entry's grid was measured
-    on another architecture (qa 1232-4: the grid is the V100's; a 16 GB card of another make is not proven by it), or
+    on another architecture (review 1232-4: the grid is the V100's; a 16 GB card of another make is not proven by it), or
     no measured chunk passes the rule — the class is then measured once and kept."""
     entry = _classes().get(_class_of(card_bytes))
     if not entry or int(granularity) <= 0 or str(entry.get("architecture")) != str(architecture):

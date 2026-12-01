@@ -1,7 +1,7 @@
 """On Metal, Triton's compiled kernels run on nbxtensor's own stream: one serial compute encoder, each pointer bound as
 (buffer, offset) of its allocation (`backend.metal_dispatch`), the host waiting only where it reads.
 
-Before (the Mac, 2026-11-12): triton-ext's runtime committed a command buffer per launch on a queue of its own and
+Before (the reference Apple Silicon host, 2026-11-12): triton-ext's runtime committed a command buffer per launch on a queue of its own and
 wrapped each pointer afresh; Metal ran two consecutive launches overlapped (a kernel reading its predecessor's output
 was wrong 4 times in 5), so every launch waited for the whole device: 131 493 waits, 19.58 s of a 30.36 s TinyLlama
 run.

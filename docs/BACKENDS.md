@@ -131,7 +131,7 @@ and what they prove is kept.
 
 ## 6. AMD and Intel: written, not yet run on a card
 
-Both are written to the level of the CUDA and Metal drivers (2026-11-06, the owner's order for 0.0.2) and proven
+Both are written to the level of the CUDA and Metal drivers (2026-11-06, the design decision for 0.0.2) and proven
 against stand-ins of the vendors' libraries; no AMD or Intel card has run them. What a port with a card checks first is
 the conformance suite (`tests/nbxtensor_backend_conformance`).
 

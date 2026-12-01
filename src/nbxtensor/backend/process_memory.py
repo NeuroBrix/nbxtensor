@@ -1,5 +1,5 @@
 """What THIS process holds on a device, as the driver attributes it to our context — never the card's free/total, which
-counts every other process (the desktop, a browser, another model) as ours (the supervisor 2026-11-02 09:50: a profile
+counts every other process (the desktop, a browser, another model) as ours (the maintainer 2026-11-02 09:50: a profile
 fact a neighbour can falsify is not a fact; runtime_growth.json for Allegro-TI2V read 7 430 MB with another run on the
 card, 654 MB alone).
 

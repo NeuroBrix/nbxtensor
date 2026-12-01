@@ -6,7 +6,7 @@ here, and every launch is encoded into the stream's one open command buffer and 
 handed out (`buffer_for_pointer`). PyTorch's MPS stream and MLX run their kernels the same way: one serial encoder,
 committed at a synchronisation point, never one command buffer per kernel.
 
-What it replaces (the Mac, 2026-11-12): triton-ext's own runtime, which commits one command buffer per launch on a
+What it replaces (the reference Apple Silicon host, 2026-11-12): triton-ext's own runtime, which commits one command buffer per launch on a
 queue of its own and wraps each pointer in a fresh no-copy buffer. Metal saw no dependency between two such launches
 and ran them overlapped (a kernel reading its predecessor's output was wrong 4 times in 5), so every launch waited for
 the whole device: 131 493 waits, 19.58 s of a 30.36 s TinyLlama run. Here a serial encoder orders consecutive kernels,

@@ -547,7 +547,7 @@ def _backend_content_hash(backend) -> str:
     """The out-of-tree backend's identity from its CONTENT: the bytes of every source file and shared library in its
     package (and of its plugin library, wherever it lies) and the code-generation gates it declares (`CODEGEN_ENV`,
     set or unset). triton's own `backend.hash()` folds in FILE DATES (the plugin's mtime, every .py's mtime): it decides
-    when triton recompiles, which a date may well do; a certificate proves a CODE, and a date is not code. The Mac,
+    when triton recompiles, which a date may well do; a certificate proves a CODE, and a date is not code. the reference Apple Silicon host,
     2026-10-20: the served AppleGPU backend restored byte for byte with `cp -R` moved triton's hash 42ebffa ->
     62109df8 and no Apple certificate served; byte-identical files keep this identity."""
     import hashlib
@@ -719,7 +719,7 @@ def coverage_asked(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional
                    reprove_unclocked: bool, reprove_generator: bool, running_generator: Optional[str]) -> bool:
     """The certifier's one question before a key: is it covered already, for what the flags ask? `--only-missing`
     asks for a certification THE RUNTIME SERVES — the running code generator's (`entry_for_generator`): an entry
-    proven under a retired generator is not served, so it is missing, not present (the Mac, 2026-10-25 02:43: 17
+    proven under a retired generator is not served, so it is missing, not present (the reference Apple Silicon host, 2026-10-25 02:43: 17
     addmm fp32 entries under a retired generator counted present and withheld HAT's cells). `--reprove-unclocked`
     adds the clock; `--reprove-generator` asks the same generator question and re-proves the stored configuration."""
     if not (only_missing or reprove_unclocked or reprove_generator):
@@ -1143,7 +1143,7 @@ def _alias_label(ident: Any) -> Optional[str]:
 
 
 def say_aliased(kernel_qual: str, frm: str, to: str) -> None:
-    """A kernel served through a generator alias, said to the library's DEBUG log (the owner's clean terminal, 2026-11-08:
+    """A kernel served through a generator alias, said to the library's DEBUG log (the maintainer's clean terminal, 2026-11-08:
     a developer fact, not the user's; `generator_aliased()` counts them for a plan's explanation)."""
     _log.debug(f"[autotune] {kernel_qual}: served through the generator alias {frm} -> {to} "
                f"(the same compiled code, proven: {GENERATOR_ALIASES})")
@@ -1295,7 +1295,7 @@ def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
     # setting is a property of the compiler that produced it as much as of the
     # shape. `NBX_AUTOTUNE_ANY_GENERATOR=1` is the one opening, named so it
     # reads as deliberate — it serves a setting proven under another compiler,
-    # which the owner's 2026-09-16 note allows as still CORRECT while no longer
+    # which the maintainer's 2026-09-16 note allows as still CORRECT while no longer
     # necessarily the FASTEST.
     import os as _os_gen
     if _os_gen.environ.get("NBX_AUTOTUNE_ANY_GENERATOR") == "1":
@@ -1534,7 +1534,7 @@ def reseed_evicted(kernel_qual: str, tuner, key: tuple) -> bool:
 def certified_only() -> bool:
     """A CONFIRMATION run (`neurobrix run --certified-only`, or NBX_AUTOTUNE_CERTIFIED_ONLY=1): every key
     is served from the certified directory or the run fails — never a runtime sweep, never the local
-    replay cache (which holds earlier sweeps, not certifications). The owner's method, 2026-09-28:
+    replay cache (which holds earlier sweeps, not certifications). the maintainer's method, 2026-09-28:
     the census and the certifier do the autotune without running models; a confirmation run that
     swept would hide the census defect that let the key be missed."""
     return os.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
@@ -1556,7 +1556,7 @@ def _explain_miss(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str
 
 def _not_served_because(raw: Dict[str, Any], here: Optional[int]) -> str:
     """Why an entry the directory holds for this key is not served here: proven under another code generator than the
-    running one (for this card's memory class), or on another memory class (register 56). The Mac's new-user run on the
+    running one (for this card's memory class), or on another memory class (register 56). the reference Apple Silicon host's new-user run on the
     published Metal wheels (2026-11-07): every Apple entry carried the dev environment's generator and the line said
     "certified for 18 GB, this card is 18 GB, not served" — a memory class that matched, the cause unnamed."""
     covered = sorted(covered_memory_gbs(raw))

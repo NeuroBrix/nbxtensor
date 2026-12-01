@@ -5,7 +5,7 @@ float64 oracle under the device test's own judgement (`_moe_route_compare.compar
 `test_one_token_of_the_moe_route_on_a_device_is_its_oracle`), at the hidden row's float32, float16 and bfloat16
 (bfloat16 where the device has it natively), with a sigmoid and a bias on grouped top-k and a softmax on plain top-k.
 
-A card test: on a host with no device it skips by name. It runs on a V100 card job and on the Mac (Metal), the same
+A card test: on a host with no device it skips by name. It runs on a V100 card job and on the reference Apple Silicon host (Metal), the same
 file; Triton's interpreter runs the same comparison on any host
 (`test_the_moe_route_over_tokens_is_its_plain_reference_on_the_interpreter`).
 

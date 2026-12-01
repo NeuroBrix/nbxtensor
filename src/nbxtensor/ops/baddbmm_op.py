@@ -23,7 +23,7 @@ line-for-line mirror of matmul_kernel so a batched launch is value-identical
 to the former per-batch matmul_kernel loop under the same autotune config.
 
 Phase 1.5 (2026-05): @triton.autotune ENABLED with the same Volta-viable
-configs as kernels/ops/matmul.py. See CLAUDE.md "Autotune policy" section
+configs as kernels/ops/matmul.py. See the design guide "Autotune policy" section
 for the doctrinal exception.
 """
 

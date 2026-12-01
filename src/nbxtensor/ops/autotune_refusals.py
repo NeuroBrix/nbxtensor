@@ -64,7 +64,7 @@ def _is_backend_refusal(exc: BaseException) -> bool:
     This SHARED module names NO backend vendor: it asks the Metal seam
     (`triton.metal_backend.is_backend_refusal`), which knows the selectable
     backends (the bledden fork, triton-ext). On a machine with no Metal backend
-    — the Dell on CUDA — the seam returns False, exactly as this did when it
+    — the reference GPU host on CUDA — the seam returns False, exactly as this did when it
     imported one vendor by name. One seam decides which backend runs; the engine
     does not branch to a vendor, here or anywhere else.
     """

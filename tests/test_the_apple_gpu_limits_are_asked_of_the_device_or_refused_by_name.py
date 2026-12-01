@@ -70,14 +70,14 @@ def _answer(call):
 
 def test_the_device_door_answers_with_the_one_reading_on_any_host():
     """An application asks the device door (`nbxtensor.device`), which answers from `device_limit` itself: the same
-    value on a Mac, the same refusal by name on a host without Metal (qa 1277-1: the test had no macOS gate)."""
+    value on a Mac, the same refusal by name on a host without Metal (review 1277-1: the test had no macOS gate)."""
     assert _device.MetalUnavailableError is MetalUnavailableError
     for key in ("working_set_bytes", "max_buffer_bytes"):
         assert _answer(lambda: _device.apple_gpu_limit(key)) == _answer(lambda: metal_device.device_limit(key))
 
 
 def test_a_limit_that_reads_zero_takes_only_itself(monkeypatch):
-    """qa 1277 (said): a 0 maxBufferLength refused the working set too; each limit is judged on its own."""
+    """review 1277 (said): a 0 maxBufferLength refused the working set too; each limit is judged on its own."""
     fake = type(sys)("Metal")
     dev = type("D", (), {"recommendedMaxWorkingSetSize": lambda self: 19069665280, "maxBufferLength": lambda self: 0})()
     fake.MTLCreateSystemDefaultDevice = lambda: dev

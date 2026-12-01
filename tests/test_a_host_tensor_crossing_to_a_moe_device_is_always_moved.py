@@ -1,7 +1,7 @@
 """Both MoE paths move a tensor onto the device that runs its part through ONE function (`moe_multi_device.on_device`,
 the `needs_move` rule): a host tensor always moves, whatever device index it carries (zero3 offload keeps host weights
 whose `_device_idx` is 0). The fused path had its own copy (`moe_fused._xfer`) that compared the index alone and
-returned such a host tensor unmoved onto device 0 — a host address handed to a kernel (orchestrator's line-3 scan,
+returned such a host tensor unmoved onto device 0 — a host address handed to a kernel (coordinate's line-3 scan,
 library C, 23/11/2026; red line 3: one function per memory job).
 
 What this test does if the code is wrong:

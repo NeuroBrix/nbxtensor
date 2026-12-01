@@ -12,7 +12,7 @@ tie (the fill lanes of a dropped group) requires the reference set, a gap above 
 different set, and the weights are compared on the device's own set either way. Two cases are built so that tokens
 route to filled experts at fill 0 (a negative bias mean); the test asserts from the reference that they do.
 
-A card test: on a host with no device it skips by name. It runs on a V100 card job and on the Mac (Metal), the same file.
+A card test: on a host with no device it skips by name. It runs on a V100 card job and on the reference Apple Silicon host (Metal), the same file.
 
 THE BOUNDS (stated as they are: the weights deviation is relative to the token's largest weight, not per weight; the
 device bounds are four times a HOST emulation, not a device measure, and no bound changes without a device measurement),

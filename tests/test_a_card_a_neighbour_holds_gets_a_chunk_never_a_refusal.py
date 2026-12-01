@@ -1,4 +1,4 @@
-"""The chunk rule on a card another process holds (C18, the Dell 23/11: a granite-3.1-1b Triton server, and a
+"""The chunk rule on a card another process holds (C18, the reference GPU host 23/11: a granite-3.1-1b Triton server, and a
 PixArt-XL run, refused with "the carried trace sana-video-2b-720p.16g... peaks at 14559087916 live bytes, at or over
 the room this card leaves (13505 MiB)" — the room was total less free, a neighbour's memory read as this card's
 context, and a reference run that did not fit refused the user's model).
@@ -62,7 +62,7 @@ def test_a_reference_run_that_does_not_fit_is_the_driver_segments_for_this_run_a
 
 
 def test_a_ruled_class_without_its_measured_context_is_refused_and_an_unruled_class_reads_nothing(card, monkeypatch):
-    """qa / orchestrator 19:31: a null read at the first ask would be a measure behind a null. A class the rule
+    """qa / coordinate 19:31: a null read at the first ask would be a measure behind a null. A class the rule
     answers must carry its measured figure (null or absent: refused by name); a class the rule does not answer reads
     no memory figure at all."""
     for file in ({"architecture": "volta", "memory": {"runtime_context_mb": None}}, {"architecture": "volta", "memory": {}}):

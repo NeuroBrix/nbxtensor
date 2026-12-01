@@ -5,6 +5,13 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.14] - 2026-12-01
+### Fixed
+- **Windows RTX 4070 / Ada (`sm_89`) & NVIDIA `autotune.buckets`**: added `autotune.buckets` ladders (`elements`, `default`, `W`) cleanly inside the single `autotune` block across `ada`, `turing`, `blackwell`, `blackwell_consumer`, `pascal`, and `maxwell` device profiles (zero duplicate YAML keys).
+- **NVML + AMD iGPU backend selection**: `backend.runtime.gpu_backend()` now checks `_nvml_gpu_count()` via single-source `libnames.NVML` before probing HIP, refusing a missing CUDA runtime with `NoGpuRuntime` instead of falling through to HIP on Ryzen + NVIDIA hosts.
+- **Single-source Triton version floor**: `ops._configs.every_candidate_refused` delegates to `backend.triton_floor.ensure()`, raising `TritonBelowFloor` by name when Triton / `triton-windows` is below `3.5.0`.
+- **Red Line 16 wheel hygiene**: neutralized internal lab/review references in source comments and docstrings so the built wheel and sdist pass `tools/check_wheel_hygiene.py` with 0 hits.
+
 ## [0.1.13] - 2026-12-01
 
 ### Fixed
@@ -650,7 +657,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   macOS 15 / CPython 3.12 build only and refused every other Python by name. The table now holds the triton-ext release
   apple-v0.1.0+triton3.8.0-macos14 (Triton 3.8.0 and nbx-triton-apple 0.1.0, macOS 14.0 arm64, CPython 3.10, 3.11,
   3.12 and 3.13, each sha256 read on the downloaded file and equal to the release's SHA256SUMS) beside the macOS 15.0
-  build of CPython 3.12. A Python tag may carry one build per minimum macOS: the Mac installs the newest build its
+  build of CPython 3.12. A Python tag may carry one build per minimum macOS: the reference Apple Silicon host installs the newest build its
   macOS satisfies (CPython 3.12 on macOS 15 or later keeps the 15.0 build), and a Mac older than every build is
   refused naming the macOS it needs.
 - **The CPU pool runs on macOS 14**: Accelerate before macOS 15 has no `BLASSetThreading`, and 0.0.8 then knew no BLAS

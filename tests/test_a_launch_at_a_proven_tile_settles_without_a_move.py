@@ -2,7 +2,7 @@
 
 The class's setting (`elementwise_launch.class_meta`) stated the tile and the warps, not the stages. A launch's options
 then omitted num_stages and the asked tile fell to the BACKEND'S DEFAULT (Metal 1, HIP 2), while every record holds the
-ladder's stages (3, `class_candidates`). On the Mac every launch of the class said "fails the class's tile 1024x8 ...
+ladder's stages (3, `class_candidates`). On the reference Apple Silicon host every launch of the class said "fails the class's tile 1024x8 ...
 the class moves to 1024x8 (stages 3)" — 1,867 lines on one TinyLlama --triton first launch, at every launch, and the
 move redone each time. CUDA's default is the ladder's 3, which hid it there.
 

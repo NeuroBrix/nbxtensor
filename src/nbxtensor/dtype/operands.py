@@ -114,7 +114,7 @@ def attention_operand_dtypes(q: str, k: str, v: str, alignment: str,
     (`attention_operand_alignment`), the first in (q, k, v) order on a tie, and q_round is
     dropped. A non-floating operand is refused by name.
 
-    Measured on V100 (2026-10-08, nbx/campaigns/2026_10_08_allegro_prof/probe): an fp16 attention
+    Measured on V100 (2026-10-08, benchmark records): an fp16 attention
     whose V alone came out of an fp32-stored GEMM ran 22.0 s/op on the scalar flash when aligned
     to the widest, 1.16 s/op on the matrix-unit flash when aligned to the narrowest.
 

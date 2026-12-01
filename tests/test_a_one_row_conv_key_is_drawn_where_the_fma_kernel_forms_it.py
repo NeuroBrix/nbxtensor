@@ -1,6 +1,6 @@
 """A one-row conv key holds its W bucket's top, where the matrix unit may take the conv and the key's FMA kernel never
 runs; the harness draws it at the widest width of the bucket whose launch forms the key (`conv_width_representative`,
-as `gemm_row_representative` does for M). qa 1244: the bucket 65..80 keys in_w 80, M = 74 goes to the unit, in_w 65..69
+as `gemm_row_representative` does for M). review 1244: the bucket 65..80 keys in_w 80, M = 74 goes to the unit, in_w 65..69
 (M 59..63) launches `conv2d_forward_kernel` under the same key — 8 certifications never proven there.
 
 Injection, seen red: `conv_widths` returning the key's own width (the top)."""

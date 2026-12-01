@@ -1,6 +1,6 @@
 # Census once, certify once, run only to confirm
 
-The owner's method (2026-09-28). The slowness of a run is the autotune, and the autotune is done
+the maintainer's method (2026-09-28). The slowness of a run is the autotune, and the autotune is done
 **without running models**.
 
 ## The three records

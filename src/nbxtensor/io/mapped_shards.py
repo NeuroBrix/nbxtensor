@@ -4,7 +4,7 @@ A server that keeps some weights in their files (routed experts on a unified dev
 host views over the stored bytes; nothing is read until a copy touches the pages. Once a view's bytes sit in a device
 slot, its span's pages are given back to the kernel (`madvise(MADV_DONTNEED)` over the page-aligned range): a private,
 never written mapping re-reads the file on the next touch, and the copy's pages no longer count against the machine
-(the Mac, 2026-10-14, a 30B mixture of experts with 55 GB of mapped experts: the process flat at 8.6 GB while free
+(the reference Apple Silicon host, 2026-10-14, a 30B mixture of experts with 55 GB of mapped experts: the process flat at 8.6 GB while free
 memory fell and swap grew 7 GB, until the pages were given back).
 
 A view is found by the address of its first byte: whoever copies it may hand back the same bytes through another
@@ -35,7 +35,7 @@ class ShardMaps:
         # ACCESS_COPY (private, copy-on-write, never written) where the views must be writable objects (a torch
         # tensor over the buffer); ACCESS_READ (shared, read-only) where the GPU reads the pages in place: a no-copy
         # Metal buffer over a PRIVATE mapping made copy-on-write copies of every page it bound (8 GB bound in 5.5 MB
-        # pieces: the compressor 0.3 -> 11.7 GB; the same over a read-only mapping: flat, the Mac 2026-10-20)
+        # pieces: the compressor 0.3 -> 11.7 GB; the same over a read-only mapping: flat, the reference Apple Silicon host 2026-10-20)
         self._maps: Dict[str, mmap.mmap] = {}
         self._access = access
         self._spans: Dict[int, Tuple[mmap.mmap, int, int]] = {}

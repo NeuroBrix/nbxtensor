@@ -8,7 +8,7 @@ did not consent to, and air-gapped installs fail with a confusing network
 error instead of a clear one.
 
 Why an external backend rather than our own (2026-09-03 decision, sourced
-in ``docs/internal/metal_scoping_2026_09_03.md``):
+in ``internal design notes``):
 
 * Upstream Triton has no Metal target and nobody is building one there —
   issue #4824 has sat open since 2024-09-28 with no maintainer engagement.
@@ -209,7 +209,7 @@ def triton_metal_available() -> bool:
 def backend_refusal_types() -> tuple:
     """The exception types a Metal backend raises to say 'I cannot compile this
     config correctly' — collected here so the SHARED refusal module
-    (`autotune_refusals.py`, which the Dell also runs) names no vendor.
+    (`autotune_refusals.py`, which the reference GPU host also runs) names no vendor.
 
     Empty off Apple / when no Metal backend is installed — so on CUDA the
     shared check is exactly as inert as before this seam existed. A backend
@@ -598,7 +598,7 @@ def ensure_triton_metal_or_raise() -> None:
 
     if not metal_binding_available():
         # the device is opened through pyobjc's Metal binding: without it the run found no device and fell to a CPU
-        # profile, refused there for triton-cpu with not a word about Metal (the Mac's clean venv, 2026-11-07 00:51)
+        # profile, refused there for triton-cpu with not a word about Metal (the reference Apple Silicon host's clean venv, 2026-11-07 00:51)
         raise TritonMetalBindingMissingError(
             "The --triton engine opens the Apple GPU through pyobjc's Metal binding, and it is not installed:\n"
             "    pip install pyobjc-framework-Metal")
@@ -639,7 +639,7 @@ def ensure_triton_metal_or_raise() -> None:
             "engine runs\n"
             "on Apple GPUs through PyTorch MPS with no extra install.\n"
             "\n"
-            "Status and known gaps: docs/internal/metal_adoption_plan_2026_09_03.md"
+            "Status and known gaps: internal design notes"
         )
 
 

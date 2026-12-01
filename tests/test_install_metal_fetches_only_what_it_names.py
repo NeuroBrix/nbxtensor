@@ -2,7 +2,7 @@
 (github.com/NeuroBrix/triton-ext), each wheel by the URL and sha256 written in the code, through pip with --no-deps --require-hashes --no-index — never an extra index,
 never a package name pip would resolve on PyPI (anyone can publish "triton-apple-backend" there: dependency
 confusion). Off an Apple-silicon Mac, or on a Python the table does not cover, it refuses by name. `python -m nbxtensor
-doctor` on a Mac without Triton names the command (the owner via the supervisor, 2026-11-07 00:45).
+doctor` on a Mac without Triton names the command (the owner via the maintainer, 2026-11-07 00:45).
 
 What this test would do if the code were wrong: a run on Linux that tries to install (red), a covered Python missing
 from the table that installs anyway (red), a pip command reading an index or resolving dependencies (red), an entry
@@ -121,7 +121,7 @@ def test_doctor_on_a_mac_without_triton_names_the_command(monkeypatch, capsys):
     from nbxtensor.backend import metal_backend
     monkeypatch.setattr(metal_backend, "is_apple_silicon", lambda: True)
     monkeypatch.setattr(metal_backend, "triton_metal_available", lambda: False)
-    assert main_mod.main(["doctor"]) == 1        # nothing can run yet: said by the exit status too (the Mac, 04:21)
+    assert main_mod.main(["doctor"]) == 1        # nothing can run yet: said by the exit status too (the reference Apple Silicon host, 04:21)
     assert capsys.readouterr().out.strip() == (
         "Apple GPU found; Triton for Metal not installed — run: python -m nbxtensor install-metal")
 

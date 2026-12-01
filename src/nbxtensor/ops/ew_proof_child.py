@@ -295,7 +295,7 @@ def worker_env(ordinal: int, base: Dict[str, str] = None) -> Dict[str, str]:
 
 
 class _Worker:
-    """ONE child process that serves a burst of proofs (orchestrator 23/11: a process and a device context per
+    """ONE child process that serves a burst of proofs (coordinator 23/11: a process and a device context per
     variant would put seconds times the variant count into a first launch) and holds NOTHING on the card while the
     parent runs: after every job it returns every block to the driver (`_release_device`), and it exits once no job
     came for IDLE_SECONDS. Started at a job when none is alive (the first proof, after a fault killed it, after its

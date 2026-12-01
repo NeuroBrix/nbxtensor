@@ -53,7 +53,7 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
     * float16 on a WIDER graph (a float32 model computed in float16): float32 unless `narrowed`, as under bfloat16 —
       the model's forward returned float32 there. `safe` is a RANGE fact (every value fits float16); it says nothing
       of the precision a float32 model needs: Kokoro-82M's harmonic source is a running phase (a cumulative sum
-      reaching thousands of radians) that float16 stores to a few radians, and the voice became noise (the owner's
+      reaching thousands of radians) that float16 stores to a few radians, and the voice became noise (the maintainer's
       ears, 2026-11-13). Only an op the record narrows (its precision measured) comes down."""
     if compute_dtype == "bfloat16":
         if graph_dtype not in _GRAPH_FLOAT_NAMES:

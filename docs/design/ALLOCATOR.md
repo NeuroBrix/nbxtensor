@@ -1,4 +1,4 @@
-# nbxtensor memory — one account, one device-memory object per backend (M2, Dell, 2026-10-29)
+# nbxtensor memory — one account, one device-memory object per backend (M2, reference GPU host, 2026-10-29)
 
 ## Today
 `memory/allocator.DeviceAllocator` is the account: live bytes per device, peaks, the pool and its parked blocks,
@@ -27,7 +27,7 @@ of them, as in a real run), and the frozen-plan replayer installs its intercepto
 `memory/slab.py` holds the replay's slab allocators (`SlabAllocator`: first-fit over one device block; `StepSlab`: a
 pure-bump slab recycled at every decode step), the registry of slabs with outstanding carvings (`ACTIVE_SLABS`), and
 `SlabInterceptor`: while recording, a pooled allocation is carved from the slab of the requested device (a refusal goes to
-`slab_refused`, the owner's decision); between recordings, from the recycled step slab when one is in force; else the
+`slab_refused`, the maintainer's decision); between recordings, from the recycled step slab when one is in force; else the
 allocator serves it and the watermark is measured per device. The engine's replayer (`triton/replay.py`) is a
 `SlabInterceptor` that adds what is its own: the copies, sets and synchronisations a plan records.
 
@@ -45,7 +45,7 @@ memory/device_memory.py  DeviceMemory   — the primitives of one backend, no ac
     map_host(ptr, nbytes) -> dev_ptr / unmap_host(dev_ptr)   unified memory only
     set_device(i) / get_device() / device_count()
 memory/cuda.py           CudaMemory(DeviceMemory) — today's ctypes calls, return codes checked HERE
-memory/metal.py          MetalMemory(DeviceMemory) — the Mac moves MetalRuntime's memory part here
+memory/metal.py          MetalMemory(DeviceMemory) — the reference Apple Silicon host moves MetalRuntime's memory part here
 ```
 `backend/runtime.device_memory()` returns the backend's instance (cached, teardown-safe like `_metal_backend_table`).
 Streams, events and synchronisation stay in `backend/` (not memory).
