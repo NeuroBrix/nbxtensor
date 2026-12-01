@@ -43,6 +43,11 @@ flash:
 conv:
   weight_layout: KCRS
 
+# Autotune bucket ladders aligned with NVIDIA Tensor Core / CUDA warp tile multiples
+# (SOURCE: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html,
+# https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html;
+# elements/default/W ladder classes carried from measured NVIDIA Volta/Hopper profiles, architecture-specific
+# re-measurement owed when hardware is available).
 autotune:
   # a sweep candidate whose compile does not end within this bound is excluded and kept, never a hang
   # (backend/compile_bound.py): every class that compiles Triton kernels states it at its source;
