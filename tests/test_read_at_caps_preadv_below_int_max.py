@@ -1,4 +1,4 @@
-"""Regression test for macOS preadv/pread EINVAL on tensors >= 2 GiB (stat_runs id=854).
+"""Regression test for macOS preadv/pread EINVAL on tensors >= 2 GiB (macOS preadv EINVAL on tensors >= 2 GiB).
 
 On macOS (Darwin), `os.preadv(fd, [view], offset)` and `os.pread(fd, n, offset)`
 fail with `OSError(22, 'Invalid argument')` whenever the requested byte count
