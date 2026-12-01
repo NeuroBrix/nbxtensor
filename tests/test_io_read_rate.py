@@ -8,7 +8,7 @@ from nbxtensor.io import read_rate as M
 
 
 def test_a_flat_rate_takes_one_worker():
-    assert M.choose({1: 34.0, 2: 33.4, 4: 34.6, 8: 31.8}, 0.05) == 1     # a network-bound mount (the Mac's NFS)
+    assert M.choose({1: 34.0, 2: 33.4, 4: 34.6, 8: 31.8}, 0.05) == 1     # a network-bound mount (the reference Apple Silicon host's NFS)
 
 
 def test_a_rate_that_scales_takes_the_count_where_it_stops():

@@ -68,7 +68,7 @@ def _tensor_to_int_or_none(val):
 def _report_invented_shape(x, shape):
     """Report-only twin of the instrument in `metadata_ops._reshape`, at MODE 2's site.
 
-    Step one of the owner's two-step decision (2026-09-24): know which containers a refusing
+    Step one of the maintainer's two-step decision (2026-09-24): know which containers a refusing
     reshape would reject before writing the refusal. The first instrument sat in the compiled
     op set, which a `--modes triton,triton-sequential` census never enters, so it could not
     fire (a Kokoro-82M census with it set never created the file). `NBX_RESHAPE_REPORT=<file>`
@@ -256,7 +256,7 @@ def _meta_slice(x, dim, start=None, end=None, step=1):
     # branch (_strided_scatter) and scatter into the parent at the right stride.
     # Read consumers of a step>1 slice are flat-indexed kernels that already
     # self-guard with .contiguous() (the binary/elementwise _prepare_binary
-    # path — the rope-rotation muls — and the CLAUDE.md contiguous-guard at
+    # path — the rope-rotation muls — and the the design guide contiguous-guard at
     # split/matmul wrappers). The as_strided encodes the correct strided shape
     # (the historical "348 vs 174" bug was the MISSING as_strided, not the
     # missing materialisation).

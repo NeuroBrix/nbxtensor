@@ -1,5 +1,5 @@
 # The library's half of AMD cdna4 (MI350X / MI355X) — the keys nbxtensor reads (nbxtensor/docs/device_keys.txt).
-# Written 2026-11-06 (the owner's order: AMD code in 0.0.2); no such card has run it: validation_status analytical.
+# Written 2026-11-06 (the design requirement: AMD code in 0.0.2); no such card has run it: validation_status analytical.
 # The tiles, thresholds and screens are CDNA3's conservative rows, to be re-certified on a card.
 #
 # The family, wavefront and LDS limit: Triton v3.8.0, third_party/amd/lib/Dialect/TritonAMDGPU/IR/TargetFeatures.cpp
@@ -111,7 +111,7 @@ precision:
 # of this family measures it, the cap is 2: clamping can only cost
 # throughput, while allowing unvalidated pipelining could cost
 # correctness. Raising this is a first-light task
-# (docs/internal/amd_first_light.md), not a guess to make from here.
+# (internal design notes), not a guess to make from here.
 pipelining:
   max_num_stages: 2
 

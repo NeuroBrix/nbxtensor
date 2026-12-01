@@ -205,7 +205,7 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
        The flag comes from `PrismProfile.has_native_bf16` via
        `set_hardware_profile()` — ZERO V100 hardcode, data-driven
        hardware capability. See the NeuroBrix universal-engine rule
-       in CLAUDE.md §5.
+       in the design guide §5.
 
     2. **M <= 4 (decode path)**: store fp32 even with bf16 inputs or
        on bf16-capable hardware. Tiny tensors (1 row × N), negligible

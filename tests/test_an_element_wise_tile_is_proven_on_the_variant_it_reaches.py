@@ -1,5 +1,5 @@
 """An element-wise class tile is proven on each compiled variant it reaches before that binary runs on it
-(`ops/ew_tile.py`, `ops/ew_proof.py`; orchestrator rulings 23/11/2026 12:5x-13:1x). PixArt-XL on a V100: the class
+(`ops/ew_tile.py`, `ops/ew_proof.py`; coordinate rulings 23/11/2026 12:5x-13:1x). PixArt-XL on a V100: the class
 setting BLOCK_SIZE 4096 / 2 warps, swept on the copy, faulted (700) in `mul_scalar_strided_nd_kernel` fp32 — the
 assembler's -O3 build of that tile.
 

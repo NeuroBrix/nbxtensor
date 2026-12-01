@@ -133,7 +133,7 @@ def conv2d_reference_window(x, w: np.ndarray, *, stride: Sequence[int], padding:
     The input arrives either as a host array `x` or — when `slab_of` is given — through a reader
     `slab_of(n0, n1, u0, u1, v0, v1) -> float64 [n1-n0, Cin, u1-u0, v1-v0]` that fetches just the
     slab, with `shape` naming the whole input's `[N, Cin, H, W]`. The reader is what bounds the
-    runtime screen: a 128-channel 2048x1024 input is 2.1 GB in float64 whole (the Mac's 27.5 GB
+    runtime screen: a 128-channel 2048x1024 input is 2.1 GB in float64 whole (the reference Apple Silicon host's 27.5 GB
     footprint, 2026-09-25) and a few megabytes as the slab of a few output rows.
 
     One BLAS product per tap, the depthwise case as one broadcast product per tap — the
@@ -305,7 +305,7 @@ class RowOracle(NamedTuple):
 def oracle_row_bytes(kernel: str, named: dict) -> Optional[int]:
     """What one flat output row costs `kernel`'s reference, or None for a kernel this table does
     not window. A kernel the table DOES window whose cost cannot be formed raises `ValueError`:
-    that is a refusal, and a refusal sized to the output row would be the Mac's defect one layer
+    that is a refusal, and a refusal sized to the output row would be the reference Apple Silicon host's defect one layer
     down."""
     entry = ROW_ORACLES.get(kernel)
     if entry is None:

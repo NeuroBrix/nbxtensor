@@ -11,13 +11,13 @@ coherent PNG that the autotune-enabled run does not, autotune is
 confirmed as the cause.
 
 This is **not for production** — autotune is required to reach
-cuBLAS perf parity per CLAUDE.md autotune doctrine. Use only as a
+cuBLAS perf parity per the design guide autotune doctrine. Use only as a
 diagnostic / temporary workaround until a buggy config is removed
 from the search space or its kernel is fixed.
 
 Universal across hardware (R23): the fixed config is `BLOCK_M=64,
 BLOCK_N=64, BLOCK_K=32, num_warps=4, num_stages=2` for matmul-class
-kernels — Volta-viable per CLAUDE.md autotune policy and within
+kernels — Volta-viable per the design guide autotune policy and within
 sm_80+ SMEM headroom too.
 """
 

@@ -13,7 +13,7 @@ adoption — same pattern as mm/bmm/addmm/baddbmm (commits d514bdb +
 {32,64,128}, BLOCK_OUTF ∈ {32,64,128}, BLOCK_INF ∈ {16,32,64}, num_warps
 ∈ {2,4}, num_stages ∈ {2,3}). Triton compiler ejects configs that
 exceed sm_70's 96 KB SMEM at compile time (native fallback). See
-CLAUDE.md "Autotune policy" for the doctrinal exception scope.
+the design guide "Autotune policy" for the doctrinal exception scope.
 """
 
 import triton
@@ -58,7 +58,7 @@ _CONV2D_AUTOTUNE_VOLTA = [
 
 # Every tile in BOTH orientations (`SPATIAL_FAST`): the certifier picks per key per hardware. Metal takes the
 # spatial-fast tile (CogVideoX-2b VAE 3x3 (9,128,242x362) 109 -> 55 ms, Mac 2026-10-21); on V100 today's tile wins
-# five shapes of six (9-40 %, Dell 2026-10-21 01:53). Same key; an entry certified before the axis existed names no
+# five shapes of six (9-40 %, reference GPU host 2026-10-21 01:53). Same key; an entry certified before the axis existed names no
 # orientation and keeps today's tile.
 _CONV2D_AUTOTUNE = _CONV2D_AUTOTUNE_VOLTA + [
     triton.Config({**c.kwargs, 'SPATIAL_FAST': True}, num_stages=c.num_stages, num_warps=c.num_warps)

@@ -1,6 +1,6 @@
 # nbxtensor — the cost of an op, declared (M3 design, prototype)
 
-Written by the Mac agent on 29/10/2026 for the supervisor's order of 01:45, on branch `nbxtensor` 9ff939ab. It
+Written by the reference Apple Silicon host agent on 29/10/2026 for the maintainer's order of 01:45, on branch `nbxtensor` 9ff939ab. It
 implements rule 4 ("every op declares its cost; Prism asks instead of re-deriving") under rule 11 (plain data at
 the edges). It has three parts:
 
@@ -33,7 +33,7 @@ rule, two per multiply-add (`core/prism/work.py op_flops`).
 
 - the layout rules (`nbxtensor.shape`: contiguity, the view rule, broadcasting);
 - the widths (`nbxtensor.dtype`);
-- once `launch_keys` and the wrappers are in the library (the Dell's core move), the launch decisions themselves:
+- once `launch_keys` and the wrappers are in the library (the reference GPU host's core move), the launch decisions themselves:
   the attention route, a reduction's split, the conv fold, the matrix-unit representation.
 
 Until then, a decision the library does not hold yet is passed in by the caller. Examples: the binary result dtype
@@ -61,7 +61,7 @@ the walk's byte sums.
 | `memory_estimator.get_dtype_bytes_per_element` | a dtype's width, plus "absent dtype = 4 bytes" | `nbxtensor.dtype.itemsize.itemsize` | `itemsize(name)`. The one absent-dtype case (`InputConfig()` names none) states its float32 at that call: `itemsize(ic.dtype or "float32")` |
 | the 1.3 / per-device `triton_arena_activation_factor` | what the Triton allocator holds over the walked live set: the pool's parked blocks (measured on HAT-L x4, M4 Pro, 2026-10-28: live tensors 0.62x the walk, parked blocks 3 540 MB) | `nbxtensor.memory.simulate(events, allocator_policy) -> Simulation(peak_bytes, parked_bytes)`. It replays the walk's allocations and frees (outputs plus each op's declared buffers) through the allocator's own rules: the pool's exact-or-slack take-back (`alloc_pool_fit_slack_fraction`), the parked cap (`alloc_pool_parked_cap_fraction`), the flush on device growth (S4b). It is the same code the allocator runs, as a pure function of the event list | the component's peak = `simulate(walk events).peak_bytes`; the factor is deleted |
 | the 0.92 whole-component fraction | an unpriced envelope: runtime growth, the drain queue, the pool, and the attention scores (Wan2.2 16g, 2026-10-28) | the terms it hid, each declared: the runtime growth (`device.runtime_growth_bytes`, measured by the library on every run, unified devices included); the pool (the simulation above); the attention scores (the `sdpa` declaration below). The drain queue stays the engine's (its execution mode's cliff) | the budget = the rung less the measured growth; the component's peak from the simulation; no fraction |
-| `attention_scratch.scratch_bytes` (compiled) and the Dell's Triton scores pricing (`sdpa_route`) | the scores an attention writes, per route | `nbxtensor.ops.sdpa.cost(q, k, v, mask, device)`. It reads `launch_keys.sdpa_route` itself and declares, per route: math (fp32 scores plus softmax output, the two-buffer peak after the 28/10 fix, the q copy); chunked (one chunk's of those); flash (the log-sum-exp rows and the bias view) | `cost.peak_bytes` in the walk; `_attention_scratch_of` deleted |
+| `attention_scratch.scratch_bytes` (compiled) and the reference GPU host's Triton scores pricing (`sdpa_route`) | the scores an attention writes, per route | `nbxtensor.ops.sdpa.cost(q, k, v, mask, device)`. It reads `launch_keys.sdpa_route` itself and declares, per route: math (fp32 scores plus softmax output, the two-buffer peak after the 28/10 fix, the q copy); chunked (one chunk's of those); flash (the log-sum-exp rows and the bias view) | `cost.peak_bytes` in the walk; `_attention_scratch_of` deleted |
 | `profiler` in-op terms: operand casts (`op_casts`), the conv3d folds (`conv3d_one_shot_peak`), a band-tiled conv's band (`tiled_conv_band_bytes`), the per-op workspace table (`op_workspace`) | each op's transients, re-derived beside the kernel | each op's `cost(...).workspace` | the walk's `in_op += cost.peak_bytes - outputs already counted` |
 | `work.op_flops` and the walk's byte sums | the time estimate's work | `cost.flops`, `cost.bytes_moved` | `time_estimate` reads them per op |
 

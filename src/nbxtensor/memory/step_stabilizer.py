@@ -1,5 +1,5 @@
 """A decoding sequence's step slab, stabilized over its first runs (P-REPLAY-KV-DECODE B1; moved from the engine's
-replayer, the owner's red line 2026-11-13).
+replayer, the maintainer's red line 2026-11-13).
 
 Each sequence owns one `StepStabilizer` on the slab interceptor in force (`state`: a `SlabInterceptor`, the replayer's
 `frozen_plan.STATE`) and ticks it at each run's start. Runs 1-2 pass through (prefill and warm-up); run 3 measures the

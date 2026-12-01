@@ -522,7 +522,7 @@ def _expert_table(experts: List[Any]) -> Any:
     (`memory.pointer_tables.build_ptr_tables`): on Metal a shader dereferences captured addresses held under a pinned
     scope, never a buffer's `data_ptr()`. The last few keys' tables are kept, their pins AND the expert tensors with
     them: a table holds bare addresses, so a caller's temporary list freed after the build left CUDA reading freed
-    memory (every MoE config inf on Volta, the Dell, 2026-11-12 19:10; Metal's pins hid it)."""
+    memory (every MoE config inf on Volta, the reference GPU host, 2026-11-12 19:10; Metal's pins hid it)."""
     from nbxtensor.memory.pointer_tables import build_ptr_tables
     from nbxtensor.memory.allocator import DeviceAllocator
     tables = build_ptr_tables(experts, experts, experts)

@@ -1,6 +1,6 @@
 """The compiled index of a certified file, per memory class: what a launch reads instead of the file's JSON.
 
-The certified directory stays JSON — readable, contributed by pull request (the supervisor's decision, 2026-11-06 10:46).
+The certified directory stays JSON — readable, contributed by pull request (the maintainer's decision, 2026-11-06 10:46).
 Parsing and validating it cost every launch ~4 s on the Volta directory (126 MB: 2.9 s of json parsing, 1.2 s of
 validation, measured 2026-11-06). The first launch after a change validates the file once (`autotune_certified.validate`)
 and writes, per memory class, the entries that class is served: one binary file, never a pickle — a header, then each

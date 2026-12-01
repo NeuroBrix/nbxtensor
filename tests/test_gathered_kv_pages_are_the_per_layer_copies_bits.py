@@ -77,7 +77,7 @@ def test_the_paths_agree_bit_exact(pinned, out_fn, in_fn, cards, host_pages):
 def test_every_launch_goes_through_the_launch_contract(monkeypatch, cards):
     """backend/runtime.set_device is called before every Triton launch (it aligns Triton's driver with the tensor's
     device). The gathered path skipped it: on Metal the FIRST gathered launch of a fresh process failed ("Arg 0: expected
-    an MPS tensor") until another op had run (the Mac, 2026-11-09 21:16). Red if a launch is not preceded by it."""
+    an MPS tensor") until another op had run (the reference Apple Silicon host, 2026-11-09 21:16). Red if a launch is not preceded by it."""
     _cards(cards)
     from nbxtensor.backend import runtime
     from nbxtensor.memory import kv_host_pages as M

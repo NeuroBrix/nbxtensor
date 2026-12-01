@@ -6,13 +6,13 @@
 # that class: chunk MiB -> mean of 5 runs of the per-run median replay seconds (OFF/8/16/32/64 MiB round-robin x3 a
 # run, no stop bound; 0 = the driver segments, R16 OFF). The rule takes the largest measured chunk that is faster
 # than OFF AND within the allocator's bound (chunk_rule.bound_bytes, computed from the trace, not stated here).
-# Source of the grids: the Dell, V100-SXM2 cards 0 (16 GB) and 3 (32 GB), clocks 1290/877, 2026-11-22
+# Source of the grids: the reference GPU host, V100-SXM2 cards 0 (16 GB) and 3 (32 GB), clocks 1290/877, 2026-11-22
 # (transfer/dell_cards/first_launch_measure/stability_c0.txt, stability_c3.txt). The first-launch sweep on the same
 # cards chose 16 MiB once and 32 MiB nine times out of ten: its stop bound (OFF's max of 3 replays) sat on 16 MiB's
 # own time, so OFF's noise decided; the grid has no stop bound.
 classes:
   16g:
-    architecture: volta        # the grid's cards; another make of the class is not proven by it (qa 1232-4)
+    architecture: volta        # the grid's cards; another make of the class is not proven by it (review 1232-4)
     trace: sana-video-2b-720p.16g.2026-11-02.tsv
     grid_seconds: {0: 2.656, 8: 4.404, 16: 3.105, 32: 2.347, 64: 2.114}
   32g:

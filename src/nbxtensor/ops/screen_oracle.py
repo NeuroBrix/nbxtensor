@@ -177,7 +177,7 @@ ORACLES.update({
 #: receptive field (`conv2d_fp64.receptive_slab`, the certifier's arithmetic since 2026-09-07);
 #: until 2026-09-26 the family was absent here and an over-budget conv key fell to windowed
 #: CONSENSUS or to no screen at all, while an under-budget one read its WHOLE input in float64
-#: (a 128-channel 2048x1024 input: 2.1 GB, the Mac's 27.5 GB footprint). A kernel absent from
+#: (a 128-channel 2048x1024 input: 2.1 GB, the reference Apple Silicon host's 27.5 GB footprint). A kernel absent from
 #: this set falls back to windowed consensus, announced, rather than to nothing.
 ROW_WINDOWABLE = {"matmul_kernel", "addmm_kernel"} | set(_conv.ROW_ORACLES)
 

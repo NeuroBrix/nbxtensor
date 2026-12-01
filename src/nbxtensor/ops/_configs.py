@@ -138,7 +138,7 @@ def _announce_first_sweep(tuned):
         from nbxtensor.ops import autotune_certified as _cert_mode
         # A CONFIRMATION run (--certified-only) serves the certified directory and nothing else:
         # the local replay cache holds earlier SWEEPS, so it is never seeded here (a gate that
-        # read it looked "served" while 39 % of its key uses were replayed sweeps — the Mac,
+        # read it looked "served" while 39 % of its key uses were replayed sweeps — the reference Apple Silicon host,
         # 2026-09-28). A census shadow is not a confirmation run and keeps its own rules.
         _confirm = _cert_mode.certified_only() and not _census.active()
         if not _confirm:
@@ -660,7 +660,7 @@ def sdpa_launch_meta(seqlen_q: int, head_dim: int) -> dict:
     """The flash launch's `num_warps`, and its `qk_chunk` where the row states one (the row of an arch whose
     dot lowers to scalar FMA), from the hardware profile row matching this shape; `{}` when no row matches.
     Same row order and match rule as `sdpa_block_ceiling`. A matching row that states no `num_warps` is an
-    error naming it: the launch never takes Triton's hidden default (supervisor 2026-10-08 00:05).
+    error naming it: the launch never takes Triton's hidden default (maintainer 2026-10-08 00:05).
 
     Until 2026-10-08 `num_warps` was read only beside `qk_chunk`: every other row's stated warps were
     ignored, and the M4 Pro's head_dim-128 attention ran at 4 warps where 8 is 41-43 % faster."""

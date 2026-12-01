@@ -1,7 +1,7 @@
 """When a variant fails its element-wise class's winner, the class moves to the candidate NEAREST the winner on the
 class's ordered ladder (`elementwise_launch.class_candidates`) among those every proven variant passes, a tie to the
-earlier one: read from the ladder and the proofs, never timed (C17, orchestrator 17:41 23/11: the copy's timing,
-measured per fresh replay cache, re-picked 512x8, 2048x8 or 1024x4 run to run on the Dell — a search).
+earlier one: read from the ladder and the proofs, never timed (C17, coordinate 17:41 23/11: the copy's timing,
+measured per fresh replay cache, re-picked 512x8, 2048x8 or 1024x4 run to run on the reference GPU host — a search).
 
 What this test does if the code is wrong:
 1. two fresh homes holding the same proofs move the class to different tiles, or a timing child is asked;

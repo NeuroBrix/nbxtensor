@@ -26,7 +26,7 @@ Two rules this file keeps:
   encodes every launch on its own Metal stream (`metal_dispatch`): one serial compute encoder, so consecutive kernels
   are ordered by Metal and the host waits only where it reads. triton-ext's runtime (a command buffer and a fresh
   wrap per launch, on a queue of its own) is not used: Metal ran two of its launches overlapped, so it had to wait
-  after every one (131 493 waits, 19.58 s of a 30.36 s TinyLlama run, the Mac, 2026-11-12).
+  after every one (131 493 waits, 19.58 s of a 30.36 s TinyLlama run, the reference Apple Silicon host, 2026-11-12).
 """
 from __future__ import annotations
 

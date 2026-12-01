@@ -1,6 +1,6 @@
 """NeuroBrix kernel launcher — the dispatch layer launches, Triton compiles.
 
-Contract: docs/internal/metal_launcher_contract.md. The owner's universal R33
+Contract: internal design notes. the maintainer's universal R33
 (2026-09-05) counts upstream Triton's launch path (`kernel[grid]` →
 `triton.runtime.driver.active`, whose CUDA backend imports torch for the
 device, the stream and its benchmark buffers) as a violation on every
@@ -1230,7 +1230,7 @@ def set_launch_recorder(fn) -> None:
     launch as the DRIVER will take it — the resolved kernel, three grid extents, the
     parameters already packed, and the byte extent of each pointer's tensor when the driver
     binds by extent (`wants_extents`, else None): a replay that drops them makes the Metal
-    driver wrap every interior pointer to the end of its allocation (the Mac's RUN 40). `None`
+    driver wrap every interior pointer to the end of its allocation (the reference Apple Silicon host's RUN 40). `None`
     stops recording."""
     global _RECORDER
     _RECORDER = fn
@@ -1418,7 +1418,7 @@ def _needs_windowing(buffers, budget: int) -> Optional[str]:
     every element at 8 bytes. A convolution whose OUTPUT is small and whose INPUT is not
     (128 -> 3 channels at 2048x1024: 12 MB out, 537 MB in) passed the device-byte test and
     then held 2.1 GB of float64 input on the host before the first tap; on a 24 GB Apple
-    machine that was a 27.5 GB footprint and a kill (the Mac, 2026-09-25). So the full screen
+    machine that was a 27.5 GB footprint and a kill (the reference Apple Silicon host, 2026-09-25). So the full screen
     is taken only when its float64 footprint fits the budget too; otherwise the windowed
     screen, whose cost is set by the windows and not by the shape. On a 32 MiB budget this
     moves nearly every convolution whose input exceeds 4 MiB to the windowed screen."""
@@ -2181,11 +2181,11 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     total = sum(nbytes for _a, nbytes, _d in buffers)
     if _needs_windowing(buffers, int(budget)) is not None:
         # Two doors meet here and both stay. Beyond the SCREEN budget the compare
-        # is skipped (the Dell's ruling of 2026-09-12: the seat is announced as
+        # is skipped (the reference GPU host's ruling of 2026-09-12: the seat is announced as
         # UNSCREENED, never written to the certified directory). And Triton
         # would still time every candidate on these arguments; when they alone
         # exceed the machine's available memory the sweep measures the swap
-        # (the Mac, 2026-09-13: a baddbmm key carrying 5.9 GB of arguments
+        # (the reference Apple Silicon host, 2026-09-13: a baddbmm key carrying 5.9 GB of arguments
         # against 4.5 GB available), so the sweep is cut to the single
         # first-declared config, the cut is SAID, and the choice is marked
         # unmeasured so capture() never persists it — recorded, it would

@@ -1,6 +1,6 @@
 # nbxtensor — migration plan (before the stable)
 
-Order decided by the supervisor on 28/10/2026 20:45 after Hocine Benkelaya's decision of
+Order decided by the maintainer on 28/10/2026 20:45 after Hocine Benkelaya's decision of
 20:18. Each phase ends on proofs, never on a report. The representative set
 for "identical outputs" (sha against the judged artifacts, Triton engine,
 entry point, the machine's profile): TinyLlama, Qwen3-30B-A3B (4 cards),
@@ -8,11 +8,11 @@ whisper-large-v3-turbo, Kokoro-82M, PixArt-Sigma-XL-1024, Real-ESRGAN x4plus,
 Janus-Pro-7B, Wan2.2-I2V-A14B (16g), mochi-1-preview (8 GB rung) — and on the
 Mac the same families on Metal.
 
-## M0 — boundary (supervisor, done 28/10)
+## M0 — boundary (maintainer, done 28/10)
 Branch `nbxtensor`, package skeleton `nbxtensor/`, DESIGN / INVENTORY /
 MIGRATION, `scatter_scan.py`, `migration_list.tsv`, the two boundary guards.
 
-## M1 — move (Dell alone, one writer, no parallel edit of the moved files)
+## M1 — move (reference GPU host alone, one writer, no parallel edit of the moved files)
 Freeze first: every in-flight fix lands on lot-2026-10-28 and is merged into
 `nbxtensor` once; from then on new work goes to `nbxtensor` only.
 Move module by module into `nbxtensor/src/nbxtensor/<area>/` with `git mv`
@@ -27,22 +27,22 @@ green + representative set identical. The scatter list shrinks commit by commit.
 **Exit:** `kernels/` keeps only engine files (census, classification,
 metadata_ops of the PyTorch branch); the engine imports nbxtensor.
 
-## M2 — one fact once (Dell and Mac in parallel, by area)
+## M2 — one fact once (reference GPU host and Mac in parallel, by area)
 - Mac: `dtype/` (one table, one conversion module replacing the three bf16
   copies, promotion in one place), `shape/` (view rule from dispatch.py,
   broadcast, strides, numel), Metal backend and allocator; card-less tests.
-- Dell: split `nbx_tensor.py` (tensor / memory / backend), unify the
+- reference GPU host: split `nbx_tensor.py` (tensor / memory / backend), unify the
   allocators (DeviceAllocator + replay SlabAllocator + arena + pool behind one
   interface), split `wrappers.py` by op family into `ops/`.
 **Exit:** migration_list.tsv holds only Prism's re-derivations (M3).
 
-## M3 — cost declared, Prism asks (Dell, Mac reviews the Prism side)
+## M3 — cost declared, Prism asks (reference GPU host, Mac reviews the Prism side)
 `op.cost(...)` for every op, from launch_keys; `memory.plan(...)` returns the
 peak of a plan. Prism's `_arena_*` functions, `get_dtype_bytes_per_element`,
 the 1.3 factor and the 0.92 fraction are deleted. **Exit:** for every cell of
 the representative set, Prism's priced peak and the measured peak agree
 within the measured allocator envelope, printed per cell; migration_list.tsv
-empty. And (supervisor, 29/10 02:50) every README example runs in an environment
+empty. And (maintainer, 29/10 02:50) every README example runs in an environment
 WITHOUT NeuroBrix installed (a venv holding only the nbxtensor wheel), on
 CUDA and on Metal: each `nbxtensor.host` service is by then a fact the
 library owns or measures, an optional policy with a measured default, or an
@@ -68,7 +68,7 @@ named; the losses become the optimisation queue (rule 14).
 two sides in two environments — torch in the oracle environment, nbxtensor in the library's torch-free one —
 every row into the dated registry); the Apple instances build card-less (54 models); no device run yet, so no
 figure. It runs alone on each machine after the day's landings. Its per-operation summary of 2026-11-03 measured the
-wrong thing (the supervisor, 2026-11-03 17:22) and is cited nowhere; the engine's benchmark is the final gate's time per
+wrong thing (the maintainer, 2026-11-03 17:22) and is cited nowhere; the engine's benchmark is the final gate's time per
 model through the entry point.
 
 ## M5 — final gate S7 on the extracted engine

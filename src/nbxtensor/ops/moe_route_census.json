@@ -31,12 +31,12 @@
   "cuda": {
    "lowering": "Triton's NVIDIA backend (PTX)",
    "notes": "tl.exp lowers to the fast exp2 path; the reduction order of tl.sum and tl.max follows num_warps",
-   "certification": "NEEDS CARD: the Dell's V100 pool, command `dell` below"
+   "certification": "NEEDS CARD: the reference GPU host's V100 pool, command `dell` below"
   },
   "metal": {
    "lowering": "triton-ext's AppleGPU backend (the library's Metal Triton)",
    "notes": "every loop bound is 32-bit (the lowering refuses a 64-bit scf.for bound); bfloat16 runs only where the device has it natively (the device test skips it otherwise)",
-   "certification": "NEEDS CARD: the Mac, command `mac` below"
+   "certification": "NEEDS CARD: the reference Apple Silicon host, command `mac` below"
   },
   "cpu": {
    "lowering": "Triton's interpreter (numpy) on this repository's host test; triton-cpu is not certified",
