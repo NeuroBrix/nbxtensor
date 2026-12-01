@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a class with an entry the allocator takes the largest chunk of the class's measured grid that replayed faster than
   the driver segments, is whole units of the device's VMM granularity, and lies within the allocator's bound (what a
   refusal's reclaim can strand, (2 (B + 1) + 1) chunks for B large blocks live at the carried run's peak, within the
-  card's room over that peak; 75.7 MiB on the carried 16 GB trace). Both measured classes (16 and 32 GB) get 64 MiB, so
+  card's room over that peak; 75.7 MiB on the carried 16 GB recording). Both measured classes (16 and 32 GB) get 64 MiB, so
   their first launch owes no chunk sweep (40-48 s on the rack, and its choice varied between 16 and 32 MiB). A class
   with no entry is measured once and kept, as before.
 - The library's bits epoch (`autotune_certified.BITS_EPOCH`, now 1): one number raised by every change that moves a
@@ -75,8 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The expandable pool's chunk probe runs each replay on its own card alone, and stops a candidate once more than half
   of its replays lie on one side of the bound the driver segments set (with an odd count, a replay also stops at that
   bound). It picks the same chunk as the full sweep on every draw; on the recorded seconds of a 4-card V100 rack it runs
-  17 replays of 24 and about a tenth of their replay time. The replay still runs under the card size the trace was
-  recorded on: under the trace's own live peak the same events are refused and map more, not fewer.
+  17 replays of 24 and about a tenth of their replay time. The replay still runs under the card size the recording was
+  recorded on: under the recording's own live peak the same events are refused and map more, not fewer.
   `pool.simulate` now returns the chunks it maps and unmaps.
 - The library names no application in the autotune record's module walk: the kernel modules it walks for autotuners are
   its own (`nbxtensor.ops.`) and the prefixes the application registers (`autotune_cache.register_kernel_module_prefix`);
@@ -690,7 +690,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   that holds no kernel tuner; `generator=` takes the running generator a caller pricing many keys asked once (on a
   process with no card visible, each ask probes the driver again).
 - **`nbxtensor.terminal`, the one terminal rule of a command line built on the library** (`python -m nbxtensor`,
-  `neurobrix`): one stderr handler, INFO by default, `-v` the developer lines, `-vv` an error's traceback too, and
+  `neurobrix`): one stderr handler, INFO by default, `-v` the developer lines, `-vv` an error's full stack output too, and
   `NBX_LOG=debug|info|warning|error` from the environment (a name that is no level is refused by name).
 - **`backend.install_help.compiler_missing`**: names a machine without the C (or C++) compiler Triton builds a kernel
   with, read from the frame Triton raises in (`triton/runtime/build.py`, `_find_compiler`), never from the text.
@@ -698,7 +698,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   `CUDA_VISIBLE_DEVICES` on CUDA, ROCm's three on HIP — hides from this process, against the PCI bus) and
   **`backend.cpu_backend.triton_cpu_installed`**.
 - **`io.read_rate.read_seconds`** (how long this storage takes to read so many bytes, measured now) and
-  **`memory.trace_replay.first_replay` / `vmm_granularity`** (the chunk probe's first replay made ahead, its cost
+  **`memory.replay.first_replay` / `vmm_granularity`** (the chunk probe's first replay made ahead, its cost
   pricing the others).
 - **`pointer_tables.TablePins` and `end_call_pins`**: a holder for the pins of per-call pointer tables built for a cache
   of experts that outlives the call. The cache ends them before it lets the pages they cover go, and at its release; a
