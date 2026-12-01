@@ -235,18 +235,9 @@ def every_candidate_refused(tuned, key, exc: BaseException):
     own error names that one config and hides that none runs here (the matrix-unit split flash at head dim 192 on a
     V100: each tile over the 96 KB of shared memory once compiled, 2026-10-30)."""
     from nbxtensor.ops.autotune_refusals import all_refused, _is_backend_refusal
-    try:
-        from triton.runtime.errors import OutOfResources, PTXASError
-    except ImportError as _imp_err:
-        try:
-            import triton as _tr
-            _ver = getattr(_tr, "__version__", "unknown")
-        except Exception:
-            _ver = "unknown"
-        raise RuntimeError(
-            f"ZERO FALLBACK: Triton {_ver} does not provide PTXASError; "
-            f"Triton >= 3.5.0 (triton-windows >= 3.5.0 on Windows) is required."
-        ) from _imp_err
+    from nbxtensor.backend import triton_floor
+    triton_floor.ensure()
+    from triton.runtime.errors import OutOfResources, PTXASError
     from triton.compiler.errors import CompileTimeAssertionFailure
     # the classes Triton's own bench scores infinite (autotuner._bench), and the Metal seam's refusals
     refusal = isinstance(exc, (OutOfResources, CompileTimeAssertionFailure, PTXASError)) or _is_backend_refusal(exc)

@@ -291,8 +291,7 @@ class NoGpuRuntime(RuntimeError):
 
 def _nvml_gpu_count() -> int:
     """Return NVIDIA GPU count via NVML without opening a CUDA context, or 0 if NVML is absent."""
-    lib_names = ("nvml.dll",) if sys.platform == "win32" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
-    for lib_name in lib_names:
+    for lib_name in _LIB.NVML:
         try:
             nvml = ctypes.CDLL(lib_name)
         except OSError:

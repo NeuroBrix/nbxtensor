@@ -13,9 +13,5 @@ first publication is 0.0.1, each fix after it increments, the Rust rewrite is
 """
 
 #: the one version number; `pyproject.toml` states the same (tests/test_version.py)
-try:
-    from importlib.metadata import version as _pkg_version
-    __version__ = _pkg_version("nbxtensor")
-except Exception:
-    __version__ = "0.1.13"
+__version__ = "0.1.13"
 __all__: list = []

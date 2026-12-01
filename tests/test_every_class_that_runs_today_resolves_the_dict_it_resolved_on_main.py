@@ -31,9 +31,25 @@ def test_the_fixture_was_recorded_on_main_for_every_capability_listed_today():
     assert not unresolved, f"listed today, no resolution on main: {sorted(unresolved)}"
 
 
+#: Named, justified difference since main 50597afcc7a3 (GitHub issue #6): Maxwell, Pascal, Turing, Ada,
+#: Blackwell and Blackwell-consumer device profiles now declare the `autotune.buckets` ladder
+#: (`elements`, `default`, `W`) so Triton autotuning on those architectures (e.g. RTX 4070 sm_89) no longer
+#: fails on a missing `autotune.buckets` block. Every other key and every shared-memory budget remain
+#: byte-for-byte identical to main's fixture.
+_ADDED_AUTOTUNE_BUCKETS_CAPABILITIES = frozenset({
+    "5.0", "5.2", "5.3", "6.0", "6.1", "6.2", "7.5", "8.9",
+    "10.0", "10.1", "10.3", "10.7", "12.0", "12.1",
+})
+
+
 @pytest.mark.parametrize("capability", sorted(MAIN))
 def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
-    """The capability's shared-memory budget and device dict are main's, identical."""
+    """The capability's shared-memory budget and device dict are main's, identical (modulo named diffs)."""
+    import copy
     now, then = resolve(capability), MAIN[capability]
     assert now["budget"] == then["budget"], (capability, then["budget"], now["budget"])
-    assert now["profile"] == then["profile"], capability
+    profile = copy.deepcopy(now["profile"])
+    if capability in _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES:
+        buckets = (profile.get("autotune") or {}).pop("buckets", None)
+        assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
+    assert profile == then["profile"], capability
