@@ -103,7 +103,7 @@ class PagedTritonKVCache:
             # A new request of another batch (a serving process: requests of any batch): the cache holds
             # no position, so it re-pages for the new batch — pools, tables, lengths and block table rebuilt exactly as
             # at a first prefill. Addresses move: the generation moves once and every replay plan recorded under the
-            # previous one is retired, as `_grow` does (supervisor 2026-10-21 12:15: never refuse what can run).
+            # previous one is retired, as `_grow` does (maintainer 2026-10-21 12:15: never refuse what can run).
             self._repage()
         self.batch = batch
         self.capacity = self.initial_cache_len or self.max_cache_len

@@ -7,7 +7,7 @@ Ported from FlagGems sort (Apache-2.0 license).
 Extracts the uint-conversion helpers and the two main radix sort kernels
 (global histogram + sweep). The small-N bitonic sort kernel is also included.
 
-The radix sort orchestration (multi-pass loop, buffer allocation) must be
+The radix sort coordination (multi-pass loop, buffer allocation) must be
 done in the wrapper since it requires memory allocation.
 """
 

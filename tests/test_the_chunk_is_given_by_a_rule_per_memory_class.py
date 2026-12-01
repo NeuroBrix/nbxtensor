@@ -29,7 +29,7 @@ def test_the_memory_class_is_the_whole_gib_above():
 def test_the_bound_is_what_a_reclaim_can_strand_within_the_slack():
     # carried 16 GB trace: 2 500 MiB over its live peak, 15 large blocks live there -> 33 chunks
     assert 75 * MiB < chunk_rule.bound_bytes(traces()[0].name, 16384 * MiB) < 76 * MiB     # the nominal class size
-    # the card's own room (qa 1232-1): 16 160 MiB less its 306 MiB context -> 59.7 MiB, under 64
+    # the card's own room (review 1232-1): 16 160 MiB less its 306 MiB context -> 59.7 MiB, under 64
     assert 59 * MiB < chunk_rule.bound_bytes(traces()[0].name, ROOM[V100_16]) < 60 * MiB
 
 
@@ -87,7 +87,7 @@ def test_the_rules_chunk_replays_the_carried_run_without_a_refusal():
 
 def test_the_engine_s_two_argument_call_reads_the_architecture_from_the_profile_in_force(monkeypatch):
     """The engine's first launch asks `vmm_chunk_bytes(device, card_bytes)` (prism/facts_probe.py): the architecture is
-    read from the device file in force (with its runtime context: one reader), never a TypeError (the Mac serve on library C, 23/11) nor a guess."""
+    read from the device file in force (with its runtime context: one reader), never a TypeError (the reference Apple Silicon host serve on library C, 23/11) nor a guess."""
     from nbxtensor.memory import trace_replay
     from nbxtensor.memory.allocator import DeviceAllocator
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)

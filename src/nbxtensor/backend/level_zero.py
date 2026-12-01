@@ -1,6 +1,6 @@
 """Intel GPUs through Level Zero (oneAPI's driver API), torch-free and SYCL-free: the runtime the allocator speaks to
 (`LevelZeroRuntime`, the C ABI of a CUDA-style runtime emulated over Level Zero, as Metal's runtime emulates it) and the
-launch driver for the kernels Intel's Triton backend compiles (`LevelZeroDriver`). Written 2026-11-06 at the owner's
+launch driver for the kernels Intel's Triton backend compiles (`LevelZeroDriver`). Written 2026-11-06 at the maintainer's
 order (AMD and Intel in 0.0.2, to the NVIDIA and Apple drivers' level); no Intel card has run it.
 
 Sources, read 2026-11-06:

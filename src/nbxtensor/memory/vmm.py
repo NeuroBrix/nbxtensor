@@ -1,7 +1,7 @@
 """The device's virtual memory management primitives (CUDA's driver API: cuMemAddressReserve, cuMemCreate, cuMemMap,
 cuMemSetAccess, cuMemUnmap, cuMemRelease) — what an expandable range (`memory.expandable`) builds on: ONE virtual
 address range per device, physical chunks mapped into it as it grows and unmapped where a free block covers them whole
-(R16, the supervisor's GO 2026-11-02 01:30; the method of torch's `expandable_segments`, PR #96995).
+(R16, the maintainer's GO 2026-11-02 01:30; the method of torch's `expandable_segments`, PR #96995).
 
 Reached through ctypes on the driver library the backend table names (`driver_libs`); a backend without the API (HIP,
 Metal) or a device without the attribute (`CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED`) answers

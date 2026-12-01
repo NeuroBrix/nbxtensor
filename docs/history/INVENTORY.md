@@ -1,6 +1,6 @@
 # nbxtensor — inventory of the scatter, 28/10/2026
 
-Read by the supervisor on lot-2026-10-28 ced5ee7b (the branch point of
+Read by the maintainer on lot-2026-10-28 ced5ee7b (the branch point of
 `nbxtensor`). The machine-readable form is `migration_list.tsv`, produced by
 `nbxtensor/tools/scatter_scan.py` and kept honest by
 `tests/unit/nbxtensor_boundary/test_the_scatter_only_shrinks.py`.

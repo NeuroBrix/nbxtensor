@@ -13,7 +13,7 @@ killed and the candidate excluded.
 The bound is the device file's `autotune.compile_bound_s` (a value of the device file, never chosen here), stated in
 every device file (C20); a file that states none is refused by name; `null` is a class's explicit "unbounded".
 
-Three answers, never confused (C16, the Dell leg of 23/11: every "did not end within 120 s" of moe_route_kernel was a
+Three answers, never confused (C16, the reference GPU host leg of 23/11: every "did not end within 120 s" of moe_route_kernel was a
 worker that died at once on an AttributeError, read as a timeout): a compile that ENDS is a cache hit for the parent;
 one that does not end within the bound is EXCLUDED (`CompileUnbounded`); a candidate Triton's compiler REFUSES (its own
 error, e.g. out of resources) is reported as the in-process compile reports it (`CompileRefused`, counted as a
@@ -57,7 +57,7 @@ class CompileBoundUndeclared(RuntimeError):
 
 
 def bound_s() -> Optional[float]:
-    """The device file's compile bound in seconds. Every device file states it at its source (C20, qa 1278-2 and
+    """The device file's compile bound in seconds. Every device file states it at its source (C20, review 1278-2 and
     C12-2); an explicit `compile_bound_s: null` is a class's own statement that it compiles in-process, unbounded
     (said once). A file that states nothing, or no file in force, is refused by name; a read error is raised as it is,
     never read as "no bound" (qa C12-1)."""
@@ -87,7 +87,7 @@ def _describe(value: Any) -> Tuple[str, Any]:
 def _launch_only(kernel) -> set:
     """The keywords a launch takes and a compile does not: the keyword-only parameters of the kernel's own `run`
     (`grid`, `warmup` in Triton 3.x — an autotuner's launch hands them on), read from its signature, never listed
-    here; a compile handed `grid` refuses it ("Keyword argument grid was specified but unrecognised", the Mac 23/11,
+    here; a compile handed `grid` refuses it ("Keyword argument grid was specified but unrecognised", the reference Apple Silicon host 23/11,
     the second fault the dead worker of C16 had hidden)."""
     import inspect
     run = getattr(type(kernel), "run", None)

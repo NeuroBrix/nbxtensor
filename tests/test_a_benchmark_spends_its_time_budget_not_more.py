@@ -38,7 +38,7 @@ def test_a_fast_kernel_behind_a_slow_flush_runs_within_the_budget(monkeypatch):
 
 def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
     """Certification sizes its repetitions from the kernel's time (`size_repetitions_by="kernel"`, passed by name by
-    `ops.autotune_harness`): its tables stay comparable with every one certified before (the Orchestrateur's decision,
+    `ops.autotune_harness`): its tables stay comparable with every one certified before (the coordinator's decision,
     2026-11-12)."""
     import inspect
     from nbxtensor.backend import launcher as L

@@ -42,7 +42,7 @@ def pow_forward_kernel(
     #   x = +-0                   the THREE cases below, not one
     #
     # The zero lane read `0.0` for every exponent until 2026-09-19. That is
-    # wrong for two thirds of it, and the Dell measured it on CUDA against an
+    # wrong for two thirds of it, and the reference GPU host measured it on CUDA against an
     # fp64 oracle: `0.0 ** 0.0` gave 0.0 where the oracle gives 1.0, and
     # `0.0 ** -1.0` gave 0.0 where it gives inf. Mine, and the shape of the
     # mistake is worth naming: replacing a vendor intrinsic means reimplementing
@@ -72,7 +72,7 @@ def pow_forward_kernel(
     out = tl.where(x_fp32 > 0, _mag, tl.where(x_fp32 < 0, _neg, _zero))
     # THE EXACT ROUTE FOR A SMALL INTEGER EXPONENT — the branch the comment
     # below records as "available rather than taken". Taken on 2026-09-20,
-    # because the Dell measured the general route on CUDA against the fp64
+    # because the reference GPU host measured the general route on CUDA against the fp64
     # oracle and it is not a rounding footnote: x**2 lands up to 15 ulps from
     # the oracle where main's libdevice call sat within 2 (38 147 lanes, |x| a
     # standard normal with zero lanes), x**0.5 at 5 vs 2, x**-1 at 7 vs 2. A
@@ -107,7 +107,7 @@ def pow_forward_kernel(
     # THE ACCURACY COST OF THIS ROUTE, AND WHAT IT IS AND IS NOT INHERENT TO.
     #
     # `exp(e * log|x|)` loses precision as |x| moves away from 1, because the
-    # error in `log|x|` is multiplied by `e` before `exp` amplifies it. The Dell
+    # error in `log|x|` is multiplied by `e` before `exp` amplifies it. the reference GPU host
     # measured pow-to-the-third at 19x worse relative error than main's
     # libdevice call on CUDA. Measured here against fp64, on the ranges a
     # vocoder actually sees (probe_pow_error.py):

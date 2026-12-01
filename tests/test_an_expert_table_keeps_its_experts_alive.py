@@ -1,7 +1,7 @@
 """The MoE pointer table the certification harness launches through holds bare device addresses: the expert tensors
 it was built from must live as long as the table, whatever the caller kept.
 
-Before (the Dell, Volta, 2026-11-12 19:10): `_expert_table([upload(w) for w in ws])` let the uploaded experts die once
+Before (the reference GPU host, Volta, 2026-11-12 19:10): `_expert_table([upload(w) for w in ws])` let the uploaded experts die once
 the table was built; CUDA then read freed memory and every config of fused_moe_kernel, moe_gateup_vec_half_kernel and
 moe_down_split_vec_half_kernel diverged from the fp64 oracle with inf (main, which kept them in a local, passed).
 Metal's capture pins hid it.

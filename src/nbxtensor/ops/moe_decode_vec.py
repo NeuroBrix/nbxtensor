@@ -78,7 +78,7 @@ _PART_REDUCE_CONFIGS = [triton.Config({'BLOCK_N': bn}, num_warps=w) for bn in (1
 
 def _prune_half_vec(configs, named_args, **kwargs):
     """The [BLOCK_K, BLOCK_N] fp32 product block each step reduces across its warps fits the device's shared memory
-    (Metal, 32 KB: 256 x 64 asked 65 536 bytes and its emitter aborted the certifier, the Mac's RUN 24d, 2026-11-04)."""
+    (Metal, 32 KB: 256 x 64 asked 65 536 bytes and its emitter aborted the certifier, the reference Apple Silicon host's RUN 24d, 2026-11-04)."""
     return [c for c in configs if fits_shared_memory(4 * c.kwargs['BLOCK_K'] * c.kwargs['BLOCK_N'])]
 
 

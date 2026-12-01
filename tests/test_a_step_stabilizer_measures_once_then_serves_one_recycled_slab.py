@@ -5,7 +5,7 @@ What this test does if the code is wrong: the lifecycle cell fails when a slab i
 from anything but the measured bytes, or when it is cut again instead of recycled; the attribution cell fails when
 another sequence's tick banks the window into itself (the slab once sized from the sampler's tiny window and starved
 by 627 MB); the step-slab cell fails when a real StepSlab cannot carve (its carve record never set: every
-stabilized run failed with "'StepSlab' object has no attribute 'carve_sizes'", the Mac 2026-11-13, main too).
+stabilized run failed with "'StepSlab' object has no attribute 'carve_sizes'", the reference Apple Silicon host 2026-11-13, main too).
 """
 from __future__ import annotations
 

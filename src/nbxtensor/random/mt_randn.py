@@ -1,6 +1,6 @@
 """ONE draw for both engines: the vendor's CPU draw, torch-free.
 
-The owner's rule (2026-10-13 02:05): a model's initial noise is one draw, data-driven (the request's
+the maintainer's rule (2026-10-13 02:05): a model's initial noise is one draw, data-driven (the request's
 seed), identical between the compiled and the Triton branch and to the vendor at equal seed. Diffusers
 draws its initial latents on torch's CPU generator — `torch.Generator("cpu").manual_seed(seed)` then
 `randn` — which is MT19937 seeded by `init_genrand(seed)` (the low 32 bits), uniforms made of the 24

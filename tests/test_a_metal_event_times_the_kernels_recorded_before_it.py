@@ -2,7 +2,7 @@
 events is the GPU time of the work encoded between them, and the benchmark built on it (`launcher.do_bench`, the
 certifier's timer) measures the kernel.
 
-Before (the Mac, 2026-11-18): `event_record` committed a command buffer of its own while the launches before it were
+Before (the reference Apple Silicon host, 2026-11-18): `event_record` committed a command buffer of its own while the launches before it were
 still in the stream's open buffer, not yet committed. Both events retired before the kernel ran, so the interval was
 two empty buffers apart: every matmul read 0.08 to 0.10 ms whatever its size (2048^3 fp16: 0.08 ms against 3.0 ms by
 the wall clock; 1152x32768x5120: 0.10 ms against 63.9 ms, an implied 2700 TFLOP/s on a GPU of about 6). Every Apple

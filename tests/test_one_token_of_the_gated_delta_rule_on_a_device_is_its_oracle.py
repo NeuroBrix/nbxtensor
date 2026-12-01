@@ -4,7 +4,7 @@ bfloat16 (bfloat16 where the device has it natively), g and the state float32; q
 projection (strided, as a layer splits them), never copied.
 
 A card test: on a host with no device it skips by name (`_no_device.py`; the fixture below asks the one door). It runs
-on a V100 card job and on the Mac (Metal), the same file.
+on a V100 card job and on the reference Apple Silicon host (Metal), the same file.
 
 THE BOUNDS, stated from what was measured (2026-11-16, this lot's proof folder, `measure_tolerances.out`): a float32
 emulation of the kernel's order of operations at one token, against the oracle, worst over 8 draws: out 1.05e-06,

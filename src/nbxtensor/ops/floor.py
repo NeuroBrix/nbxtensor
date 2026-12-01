@@ -25,7 +25,7 @@ def _round_half_even(x):
     # A zero result keeps the SIGN of its input: round(-0.5) is -0.0, and so are
     # round(-0.3) and round(-0.0). `floor(x + 0.5)` cannot produce -0.0 at all —
     # it maps every x in (-0.5, 0] to +0.0 — so the sign is restored here. The
-    # Dell measured this on CUDA against an fp64 oracle: round(-0.5) gave +0.0
+    # reference GPU host measured this on CUDA against an fp64 oracle: round(-0.5) gave +0.0
     # where main and the oracle give -0.0. The ties were already right; only the
     # sign was lost, and a sign of zero is not cosmetic — it is what tells a
     # downstream divide which infinity to produce.
@@ -33,7 +33,7 @@ def _round_half_even(x):
     # Read from the sign bit rather than from `x < 0`, which is false for -0.0:
     # a bitcast to int32 is negative exactly when the sign bit is set.
     # Restored through the INTEGER view, not a floating select: on CUDA the
-    # Dell measured `tl.where(zero & neg, -0.0, out)` returning +0.0 for -0.5,
+    # reference GPU host measured `tl.where(zero & neg, -0.0, out)` returning +0.0 for -0.5,
     # -0.0 and -1e-7 (2026-09-20, against main and the fp64 oracle). Triton
     # compiles floating arithmetic with no-signed-zeros permitted, so a -0.0
     # constant selected into a zero is a value the compiler may write as +0.0.

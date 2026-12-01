@@ -472,7 +472,7 @@ class DeviceAllocator:
     @classmethod
     def _each_device_memory(cls, ndev: int) -> list[tuple[int, int]]:
         """`[(free, total)]` bytes of devices 0..ndev-1, each read by `_one_device_memory` (refused by name, the current
-        device restored in `finally`, an interrupt included: qa 2026-11-13)."""
+        device restored in `finally`, an interrupt included: review 2026-11-13)."""
         return [cls.mem_get_info(i) for i in range(ndev)]
 
     @classmethod
@@ -863,7 +863,7 @@ class DeviceAllocator:
                         DeviceAllocator.clear_last_error()
                         return False
                     # what this mapping still needs, never every free chunk: unmapping them all and mapping them back at
-                    # the next growths cost HAT-L x4 4 143 unmaps + remaps per run, 2 s of its 12 (the supervisor 10:55)
+                    # the next growths cost HAT-L x4 4 143 unmaps + remaps per run, 2 s of its 12 (the maintainer 10:55)
                     DeviceAllocator._range_reclaim(dev, need=(len(pairs) - pairs.index((r, i))) * r.chunk, keep=spare)
                     reclaimed = True
                 r.mapped.add(i)

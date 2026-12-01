@@ -1,5 +1,5 @@
 """A sweep candidate is compiled under the profile's bound (`backend/compile_bound.py`): one whose compile does not end
-in time is excluded with its text, never a hang (the Dell V100 23/11: three of moe_route's twelve candidates never
+in time is excluded with its text, never a hang (the reference GPU host V100 23/11: three of moe_route's twelve candidates never
 returned from Triton's make_llir; the run sat 30 minutes). Device-free: the worker is replaced by a fake that times out.
 Red on the base: `compile_bound` does not exist and the screen calls no precompile."""
 import pytest

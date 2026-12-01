@@ -41,7 +41,7 @@ def _no_cache(fd: int) -> None:
 
 def _evict(path: str, size: int) -> None:
     """The file's pages out of the cache before a trial: F_NOCACHE alone still SERVES pages cached earlier (measured
-    2026-10-30 on the Mac's NFS cache: 19 064 MiB/s cached, 32 MiB/s after this). macOS: msync(MS_INVALIDATE) on a
+    2026-10-30 on the reference Apple Silicon host's NFS cache: 19 064 MiB/s cached, 32 MiB/s after this). macOS: msync(MS_INVALIDATE) on a
     shared read-only mapping; Linux: posix_fadvise(DONTNEED)."""
     fd = os.open(path, os.O_RDONLY)
     try:

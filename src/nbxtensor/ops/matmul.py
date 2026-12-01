@@ -6,7 +6,7 @@ adapted for NeuroBrix:
   - NBXTensor inputs (handled by wrappers, kernel sees raw ptrs/strides)
   - Volta-aware static dtype path (PROMOTE_B + IEEE_PRECISION constexpr)
   - @triton.autotune across 18 configs (Phase 1.5, 2026-05): the only
-    proven path to ≥70% cuBLAS HMMA on Sana DiT shapes — see CLAUDE.md
+    proven path to ≥70% cuBLAS HMMA on Sana DiT shapes — see the design guide
     "Autotune policy" section for the doctrinal exception that allows
 # PROMOTE_A (and PROMOTE_BIAS) are NOT part of the key: the directory's certified
 # settings are indexed by the shape and the pre-existing flags, and a promotion of

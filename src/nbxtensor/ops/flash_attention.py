@@ -115,7 +115,7 @@ def flash_attention_forward_kernel(
     # done in chunks of QK_CHUNK, Q and K re-read per chunk — the form for a backend whose dot lowers
     # to scalar FMA (Triton >= 3.3 below sm_80: triton-lang/triton#5066), where holding a BLOCK_M x
     # BLOCK_HEADDIM Q tile and its K partner in registers ran the kernel at 0.18 TFLOP/s on a V100
-    # and the chunked form at 2.4-3.6 (2026-10-03, nbx/campaigns/2026_10_03_resume/flash_variant*.txt).
+    # and the chunked form at 2.4-3.6 (2026-10-03, benchmark records).
     # The arch profile says which (its sdpa_thresholds rows' qk_chunk).
     if QK_CHUNK == 0 or QK_CHUNK >= BLOCK_HEADDIM:
         # Load Q — stays in SRAM throughout

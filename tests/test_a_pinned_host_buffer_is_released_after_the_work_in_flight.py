@@ -1,6 +1,6 @@
 """On Metal a pinned host buffer (`cudaMallocHost`) is a shared MTLBuffer a kernel binds like any device buffer, so
 releasing it while a committed command buffer still runs is a use-after-free on the GPU's side. `free` waited for the
-queue before releasing; `free_host` did not (library C, 23/11/2026, orchestrator's line-3 scan: metal_device.py:495).
+queue before releasing; `free_host` did not (library C, 23/11/2026, coordinate's line-3 scan: metal_device.py:495).
 
 What this test does if the code is wrong: a kernel is left in flight, then a pinned host buffer is released through
 the allocator's own path (`DeviceAllocator.free_host_pinned`); at the moment the buffer leaves the runtime's tables

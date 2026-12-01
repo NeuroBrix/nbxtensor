@@ -1,4 +1,4 @@
-"""The expandable range's chunk, measured by replaying a REAL run's allocations (the supervisor 2026-11-02 17:15).
+"""The expandable range's chunk, measured by replaying a REAL run's allocations (the maintainer 2026-11-02 17:15).
 
 A run's mapping cost is what its refusals' reclaims map again (SANA-Video_2B_720p on a 16 GB V100: 89 GB mapped over a
 run at a 2 MiB chunk — registres/benchmarks/vmm_v100.md), and only the run's own allocation order produces those

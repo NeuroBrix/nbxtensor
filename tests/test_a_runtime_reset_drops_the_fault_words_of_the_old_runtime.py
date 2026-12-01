@@ -1,7 +1,7 @@
 """On Metal, `reset_runtime_for_tests` drops the runtime and every fault word bound to it: an armed kernel launched
 after the reset binds a fresh word, allocated by the new runtime, and an index out of range is still refused by name.
 
-Before (the Mac, 2026-11-24): the reset cleared the allocator pool, the shape/stride cache, the launcher's and the
+Before (the reference Apple Silicon host, 2026-11-24): the reset cleared the allocator pool, the shape/stride cache, the launcher's and the
 driver's caches, but not `faults._FAULT_BUFFERS`. The one-word status buffer an armed kernel binds stayed the one the
 old runtime's allocator handed out, so the first armed launch after the reset (an embedding, an index_select)
 handed a dead runtime's address to the new one (refused: "lies in no allocation of this Metal runtime"). The

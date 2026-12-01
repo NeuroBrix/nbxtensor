@@ -13,7 +13,7 @@ import os
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 # The bucket of a request-dependent key dimension (kernels/autotune_bucket.py): the key
-# carries the bucket's top, the kernel runs the true size (the owner's decision, 2026-09-21).
+# carries the bucket's top, the kernel runs the true size (the maintainer's decision, 2026-09-21).
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 
@@ -767,7 +767,7 @@ def _arch_param(section: str, key: str, default):
     devices = getattr(prof, "devices", None) if prof is not None else None
     if not devices:
         # the library alone, no application profile: the device the launch target names, read from its device file
-        # (`device_files.in_force`) — the facts the kernels read are the library's own (the supervisor 2026-11-04 06:00:
+        # (`device_files.in_force`) — the facts the kernels read are the library's own (the maintainer 2026-11-04 06:00:
         # an application's profile only lies over them); the conformance suite's reductions were refused here on CUDA
         from nbxtensor.backend.device_files import in_force
         sec = in_force().get(section)

@@ -6,7 +6,7 @@ What this test would do if the code were wrong: a library wrapper not taken for 
 or an engine file named by a tree that happens to be called nbxtensor (red)."""
 from nbxtensor.memory import allocator as A
 
-TREE = "/home/u/worktrees/nbxtensor"
+TREE = "/workspace/nbxtensor"
 
 
 def test_a_wrapper_of_the_library_is_a_site():

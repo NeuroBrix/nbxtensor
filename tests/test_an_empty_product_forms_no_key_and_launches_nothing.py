@@ -1,5 +1,5 @@
 """A GEMM with no output row or no output column does no work: its wrapper returns the empty output before any launch,
-and the key formers (`launch_keys.*_launches`, the census's own functions) form no key for it (qa 1249, verdict
+and the key formers (`launch_keys.*_launches`, the census's own functions) form no key for it (review 1249, verdict
 transfer/verdicts/1249_qa.txt: `bmm_launches(0, 512, 1, fp32, fp16, False)` formed an M-bucket-0 baddbmm key and
 `linalg_wrappers.bmm` reached the autotuner with it, a run-time sweep). A zero CONTRACTED dimension still writes its
 M x N values (zeros, or the bias) and keeps its launch and its key.
