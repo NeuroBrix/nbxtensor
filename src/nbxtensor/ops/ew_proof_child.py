@@ -61,6 +61,9 @@ IDLE_EXIT = 75
 DEVICE_EXIT = 76
 #: the exit code of a worker whose job could not run (any other exception): the proof could not run, never a fault
 UNRUN_EXIT = 77
+#: Minimum free device memory (bytes) required before spawning an isolated proof worker so a second CUDA context
+#: (~300 MiB) plus guarded synthetic buffers never OOMs a card already holding a loaded model.
+MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
 
 
 class ProofCouldNotRun(RuntimeError):
@@ -250,11 +253,13 @@ def proof_device() -> Tuple[int, int]:
                                f"process sees {seen} card(s), ordinals 0 to {seen - 1}")
     given = sorted({own, *declared})
     if len(given) == 1:
-        return own, -1
+        free = _card_free_bytes([own])
+        return own, (free[own] if free is not None and own in free else -1)
     arch = _card_arch(own)
     same = [i for i in given if i == own or (arch is not None and _card_arch(i) == arch)]
     if len(same) == 1:
-        return own, -1
+        free = _card_free_bytes([own])
+        return own, (free[own] if free is not None and own in free else -1)
     free = _card_free_bytes(same)
     if free is None:
         from nbxtensor.backend import runtime as _rt
@@ -345,6 +350,13 @@ class _Worker:
         self.err = tempfile.TemporaryFile("w+")
         from nbxtensor.memory.metal import SHADER_VALIDATION
         self.device = proof_device()
+        if self.device[1] >= 0 and self.device[1] < MIN_PROOF_FREE_BYTES:
+            free_mib = self.device[1] // (1024 * 1024)
+            need_mib = MIN_PROOF_FREE_BYTES // (1024 * 1024)
+            raise ProofCouldNotRun(
+                f"insufficient free GPU memory on proof card {self.device[0]} "
+                f"({free_mib} MiB free, need at least {need_mib} MiB to spawn an isolated proof worker without OOMing a loaded model)"
+            )
         from nbxtensor.memory.allocator import DeviceAllocator
         env = worker_env(self.device[0]) if DeviceAllocator.device_count() > 1 else dict(os.environ)    # one: as is
         env["CUDA_LAUNCH_BLOCKING"] = "1"
