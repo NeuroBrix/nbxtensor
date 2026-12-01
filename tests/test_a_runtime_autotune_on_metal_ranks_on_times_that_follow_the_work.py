@@ -3,7 +3,7 @@ configurations on are the GPU times of those configurations: they follow the wor
 
 The run-time sweep is Triton's autotuner with the library's timer handed to it (`ops/_configs.py`, `nbx_autotune`:
 `do_bench` = `launcher.do_bench`), so it goes through the same Metal timing events as the benchmark and the certifier.
-Before (the Mac, 2026-11-18) those events retired before the kernel ran: every configuration of every matmul read about
+Before (the reference Apple Silicon host, 2026-11-18) those events retired before the kernel ran: every configuration of every matmul read about
 0.1 ms whatever its size, and the sweep kept whichever configuration that number happened to favour.
 
 The sweep is forced with `NBX_AUTOTUNE_CERTIFIED=off` (the certified directory is not applied) and an empty replay

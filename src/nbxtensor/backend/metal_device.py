@@ -120,7 +120,7 @@ def _deref(arg):
 
 def _declared_dispatch_fact(key: str) -> int:
     """A `dispatch.<key>` the device file must state, positive — refused by name otherwise (ZERO FALLBACK: it was 32 / 512
-    written here under a bare `except`, the Dell's reading 2026-11-05 01:20; every Apple device file declares both)."""
+    written here under a bare `except`, the reference GPU host's reading 2026-11-05 01:20; every Apple device file declares both)."""
     from nbxtensor.ops.wrappers import _arch_dispatch_param
     value = _arch_dispatch_param(key, None)
     if value is None or int(value) <= 0:
@@ -1326,7 +1326,7 @@ def metal_device_available() -> bool:
     (`nbx_tensor` `_resolve_backend`) calls this to decide whether to name
     metal; answering False under census made every op that resolves the
     backend — `aten::embedding` first — fail with "No GPU runtime found",
-    though the same census completes on CUDA (the Dell's 9ea81cd2 covers the
+    though the same census completes on CUDA (the reference GPU host's 9ea81cd2 covers the
     rack, not Apple). So answer True here (naming) while `runtime()` stays
     unreachable (opening): keys are pure data and need no open device.
     """
@@ -1342,7 +1342,7 @@ def metal_device_available() -> bool:
 
 def device_limits() -> Dict[str, int]:
     """The Apple GPU's two memory limits in bytes, asked of the device; refused by name when the device cannot be asked
-    (each limit is judged on its own by `device_limit`: a non-positive one never takes the other with it, qa 1277).
+    (each limit is judged on its own by `device_limit`: a non-positive one never takes the other with it, review 1277).
 
     `working_set_bytes`: `MTLDevice.recommendedMaxWorkingSetSize()`, how much this process's GPU work may hold in all
     (the budget the allocator enforces, `MetalRuntime.budget_bytes`). `max_buffer_bytes`: `MTLDevice.maxBufferLength()`,

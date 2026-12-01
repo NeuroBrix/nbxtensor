@@ -20,7 +20,7 @@ __all__ = ["f32_to_bf16_bits", "bf16_bits_to_f32", "bf16_bits_to_f16", "bf16_bit
 # (torch/headeronly/util/BFloat16.h: `if (std::isnan(src)) return UINT16_C(0x7FC0);`).
 _QUIET_NAN = np.uint16(0x7FC0)
 # The elements one step of the rounding works on: its temporaries are one step's, never the operand's size (a 5.1 GB
-# operand took four full-size uint32 temporaries and the Mac's certifier to its 14 GB guard, 2026-09-28).
+# operand took four full-size uint32 temporaries and the reference Apple Silicon host's certifier to its 14 GB guard, 2026-09-28).
 _STEP = 1 << 18
 
 

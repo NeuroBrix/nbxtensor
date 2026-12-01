@@ -1,6 +1,6 @@
 """A replayed launch hands its driver the byte extent of each pointer's tensor, as the launch it recorded did.
 
-The Mac's RUN 40 (2026-11-05, Allegro-TI2V triton on an M4 Pro): at the replay's entry Metal held 7 098 MB, our allocator
+the reference Apple Silicon host's RUN 40 (2026-11-05, Allegro-TI2V triton on an M4 Pro): at the replay's entry Metal held 7 098 MB, our allocator
 7 097 (the 6 275 MB slab and 822 beside); 4 s later, at the 23rd replayed action, Metal held 27 998 MB and our allocator
 still 7 097 — and the command buffer died "Insufficient Memory"; the same launches without the replay passed. The Metal
 driver binds a pointer by wrapping memory and asks the launcher for each tensor's extent (`wants_extents`), wrapping the

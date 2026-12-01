@@ -81,7 +81,7 @@ class Reader:
     `ceiling`. One reader serves every load of a process: what it settled on holds for the process's later loads (a
     streamed plan's reloads). `start`: the width an earlier load settled on, as the CALLER kept it (the library keeps
     nothing): the reader starts there, settled, and goes on measuring it — its draws give the figure's spread.
-    Storing and reusing is the engine's decision (the supervisor, row 167: a measured fact is kept and never paid
+    Storing and reusing is the engine's decision (the maintainer, row 167: a measured fact is kept and never paid
     twice; the measuring primitive is the library's)."""
 
     def __init__(self, ceiling: int, start: Optional[int] = None):

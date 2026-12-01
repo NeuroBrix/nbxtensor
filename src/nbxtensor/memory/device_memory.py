@@ -5,7 +5,7 @@ decides: the pool, the rung, the OOM report).
 A primitive returns the backend's own status code beside its value (0 = success), as the runtime gives it: the account
 checks it and names the failure, exactly as it did when it called the runtime's symbols itself. One implementation
 serves every backend that exposes the C ABI of a CUDA-style runtime (`AbiMemory`: CUDA, HIP, and Metal's runtime
-emulation today); a backend with a native API implements `DeviceMemory` directly (Metal next, the Mac's M2).
+emulation today); a backend with a native API implements `DeviceMemory` directly (Metal next, the reference Apple Silicon host's M2).
 
 Built per call from the runtime in force (`backend.runtime.device_memory()`), never cached: a test that substitutes the
 runtime or its table is read at once. Torch-free, numpy-free.

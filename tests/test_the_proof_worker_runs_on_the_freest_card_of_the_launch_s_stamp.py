@@ -1,6 +1,6 @@
 """The element-wise proof's worker runs on the FREEST visible card of the launch's stamp, card-less.
 
-Register row 444 (the Dell pair, 24/11/2026): deepseek-moe-16b-chat, a Triton `run` on two V100 32 GB
+Register row 444 (the reference GPU host pair, 24/11/2026): deepseek-moe-16b-chat, a Triton `run` on two V100 32 GB
 (CUDA_VISIBLE_DEVICES=2,3). The plan put the whole model on card 2 (32 169 MiB used of 32 510); card 3 held 709 MiB.
 The proof of variant 863fce847ea79e39 (mul_scalar_strided_nd_kernel) could not run on card 2: "cuLaunchKernel failed
 (2: out of memory)" — its worker inherited the launch's environment and opened its context on the process's first

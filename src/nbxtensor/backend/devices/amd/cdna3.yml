@@ -120,7 +120,7 @@ precision:
 # MI-series card measures it, the cap is 2: clamping can only cost
 # throughput, while allowing unvalidated pipelining could cost
 # correctness. Raising this is a first-light task
-# (docs/internal/amd_first_light.md), not a guess to make from here.
+# (internal design notes), not a guess to make from here.
 pipelining:
   max_num_stages: 2
 

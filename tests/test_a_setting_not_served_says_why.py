@@ -1,5 +1,5 @@
 """A certified setting the directory holds but does not serve says why: proven under another code generator than the
-running one, or on another memory class. The Mac's new-user run on the published Metal wheels (2026-11-07): every Apple
+running one, or on another memory class. the reference Apple Silicon host's new-user run on the published Metal wheels (2026-11-07): every Apple
 entry was proven under the development environment's generator, none was served, and the line said "certified for
 18 GB, this card is 18 GB, not served (register 56)" — the memory class matched and the cause was not named.
 

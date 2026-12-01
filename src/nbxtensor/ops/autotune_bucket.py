@@ -1,6 +1,6 @@
 """The bucket of a request-dependent dimension in an autotune key.
 
-The owner's decision (2026-09-21): request-dependent dimensions — a prefill's token count,
+the maintainer's decision (2026-09-21): request-dependent dimensions — a prefill's token count,
 a decode's key length, a convolution's spatial extents and batch — are BUCKETED in the
 launcher's key. The bucket selects the configuration; the kernel still runs the true size
 with its masks. Without it a census can only cover the requests it is shown, a 57-token
@@ -36,7 +36,7 @@ _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 
 #: Dimensions that are NOT a tensor dimension and never take the profile's `default` ladder: an element-wise launch's
 #: element count is classed by the launch-overhead and bandwidth regimes (four classes on volta and apple_m4_pro), and
-#: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the Mac's census, 2026-10-24 12:26) —
+#: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference Apple Silicon host's census, 2026-10-24 12:26) —
 #: five days of certification for one launch tile. A profile without its own ladder for one of these is refused.
 NO_DEFAULT = frozenset({"elements"})
 

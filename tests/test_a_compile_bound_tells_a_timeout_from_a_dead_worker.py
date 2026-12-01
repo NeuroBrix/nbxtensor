@@ -1,4 +1,4 @@
-"""The compile bound (`backend/compile_bound.py`) gives three answers and never confuses them (C16, the Dell leg of
+"""The compile bound (`backend/compile_bound.py`) gives three answers and never confuses them (C16, the reference GPU host leg of
 23/11/2026 on f0dedbb): a compile that does not end within the bound is EXCLUDED; a candidate Triton's compiler refuses
 is a candidate that cannot run (as in-process); a worker that DIES on anything else is an ERROR with its own text.
 Every "moe_route_kernel: the candidate's compile did not end within 120 s — excluded" line of that leg was a worker that
@@ -8,7 +8,7 @@ worker looked the kernel up by its module-level name, which holds the AUTOTUNER 
 What this test does if the code is wrong:
 1. the worker's lookup of an autotuned library kernel (`moe_route_kernel`) does not reach its @triton.jit function;
 2. on a card, an autotuned kernel's candidate compiled through the bound raises (on the base: excluded as a timeout,
-   60 such lines on the Dell's prefill file);
+   60 such lines on the reference GPU host's prefill file);
 3. a worker that died is read as a timeout (an exclusion that hides a lost candidate), or a timeout as a death;
 4. the autotune screen swallows a dead worker as "a candidate that could not run";
 5. the launch's own keywords (`grid`, `warmup`, which an autotuner's launch hands on) reach the compile, which refuses

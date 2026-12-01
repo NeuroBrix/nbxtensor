@@ -1,6 +1,6 @@
 """The frozen plan: a device step recorded once and replayed as direct launches (nbxtensor's replay mechanism).
 
-Moved from the NeuroBrix engine (`triton/replay.py`, 2026-11-12: the owner's red line — replay is tensor work and lives
+Moved from the NeuroBrix engine (`triton/replay.py`, 2026-11-12: the maintainer's red line — replay is tensor work and lives
 in the library). What is here is MECHANISM: the recording interceptor (`STATE`: the allocator's copies, sets and
 synchronisations, the launcher's launches, recorded as actions), the seams that arm it, the plan that replays the
 actions (directly, or as captured device graphs: `replay_graph`) and the copies a replay makes into its frozen
@@ -648,7 +648,7 @@ def _run_action(tag, rec) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Orchestration — called from TritonSequence.run
+# Execution — called from TritonSequence.run
 # ---------------------------------------------------------------------------
 
 

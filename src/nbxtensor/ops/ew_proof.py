@@ -6,7 +6,7 @@ widths and divisibility, every constexpr), its options — before that binary ru
 first resolution of a variant carrying a class tile (`ops/ew_tile.EwTile`) to `settle`, once per compiled variant,
 never per launch.
 
-The proof (orchestrator rulings 23/11/2026 12:5x-13:1x; the synthetic cure, the project lead 23/11/2026 evening):
+The proof (coordinator rulings 23/11/2026 12:5x-13:1x; the synthetic cure, the project lead 23/11/2026 evening):
   * every candidate of the class runs the variant on the SAME SYNTHETIC launches, made from the variant alone
     (`ops/ew_synthetic.py`): a fixed ladder of counts that always holds masked tails (n = 1, s - 1, L - 1, L + 1,
     2L + 3 for the class's smallest tile s and largest L, each kept in the count's own specialization), layouts drawn
@@ -58,7 +58,7 @@ variant, the ladder, synthetic bytes, seconds), and kept. If the class's winner 
 candidate NEAREST the winner on the class's own ordered ladder (`elementwise_launch.class_candidates`, the copy's
 configs in order; a tie to the earlier one) among those every proven variant of the class passes: read, never timed,
 so two homes pick the same tile (C17: a timing measured per fresh replay cache re-picked 512x8, 2048x8 or 1024x4 run
-to run on the Dell, a search the owner's reset forbids). A confirmation run (`--certified-only`) proves nothing: an
+to run on the reference GPU host, a search the maintainer's reset forbids). A confirmation run (`--certified-only`) proves nothing: an
 unproven variant is refused by name there.
 """
 from __future__ import annotations

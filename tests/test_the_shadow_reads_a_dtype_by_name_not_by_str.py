@@ -2,7 +2,7 @@
 Python 3.10 gives `NBXDtype.bool_`, Python 3.11 gives `9`. The census shadow decided what a
 value-read answers by matching `"bool" in str(dtype)`, so on 3.11 a guard's
 `all(isfinite(x))` read 0.0, every diffusion shadow's step-boundary NaN gate ended the run at
-step 1, and no post-loop key was harvested — the Mac measured PixArt-XL going 16 -> 33 keys
+step 1, and no post-loop key was harvested — the reference Apple Silicon host measured PixArt-XL going 16 -> 33 keys
 once the name was read instead (2026-09-21). On this rack's 3.10.12 the old form matched,
 which is precisely why nothing here ever reported it: a census that silently harvests fewer
 keys looks exactly like a census. (Moved from the engine's census with the shadow.)

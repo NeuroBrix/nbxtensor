@@ -1,6 +1,6 @@
 """The autotuned kernels' launch decisions as PURE functions of shapes and dtypes.
 
-The owner's ruling (2026-09-29 01:37): the census is a DERIVATION from the graphs, never an
+the maintainer's ruling (2026-09-29 01:37): the census is a DERIVATION from the graphs, never an
 execution. Every key a run forms is a function of the op's operand shapes, operand dtypes and
 attributes, the hardware's `has_native_bf16`, and the profile's bucket ladders — so the key is
 computed here, from those alone, and the wrappers make their launch decisions through the SAME
@@ -92,7 +92,7 @@ def matmul_out_dtype(dt: NBXDtype, M: int, force_fp32: bool, native_bf16: bool,
     # ONE precision contract (the owner, 2026-10-25 15:26): on hardware that computes bf16 natively a half input
     # stores half — the batched attention GEMM (force_fp32) included; fp32 is stored only for an island or where the
     # hardware has no native half path (above). The compiled branch stores bf16 there (`_wrap_lower_precision`); the
-    # Triton branch stored fp32 and spread it (2 017 policy sites on Sana, the Mac). A DECODE ROW (M <= 4) keeps its
+    # Triton branch stored fp32 and spread it (2 017 policy sites on Sana, the reference Apple Silicon host). A DECODE ROW (M <= 4) keeps its
     # fp32 store on every hardware: stored half on the M4 Pro (native bf16), whisper-large-v3-turbo's Triton decoder
     # drifted from its first tokens ("Sierrachan... lateral lateral...", stable f8def0b9 -> 58b39d7e; bisected on the
     # Mac 2026-10-28 to d4809a47, this hunk alone) — the same drift the fp16 decode rows showed (MiniCPM-o "The!!!!!").
@@ -181,7 +181,7 @@ def matrix_unit_operands(a: NBXDtype, b: NBXDtype, M: int, unit: Optional[dict] 
 
 def empty_product(M: int, N: int) -> bool:
     """A product with no output row or no output column does no work: its wrapper returns the empty output before
-    any launch, so no key is formed for it (qa 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
+    any launch, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
     run time). A zero CONTRACTED dimension still writes M x N values (zeros, or the bias) and keeps its launch."""
     return M == 0 or N == 0
 
@@ -774,7 +774,7 @@ def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: i
     widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as `gemm_row_representative`
     does for M. At the bucket's top the unit may take the conv (no key): the bucket 65..80 keys in_w 80, M = 74 goes
     to the unit, while in_w 65..69 (M 59..63 < 64) launches the FMA kernel under the SAME key, never proven there
-    (qa 1244, 8 conv certifications). None: no width of the bucket forms the key."""
+    (review 1244, 8 conv certifications). None: no width of the bucket forms the key."""
     if not (int(in_h) == 1 and int(out_h) == 1):
         return int(in_w), conv_out_hw(1, in_w, 1, kw, 1, stride_w, 0, pad_w, 1, dil_w)[1]
     top = int(in_w)

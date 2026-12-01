@@ -1,7 +1,7 @@
 """The launch configuration of every element-wise kernel, certified (chantier 1).
 
 An element-wise kernel reads and writes each element once: its time is the memory's, and the program's tile and warps
-move it. Measured on V100 (2026-10-23, `campaigns/2026_10_12_mq25_gate/stable/c1rest/ew_bench.json`: add, mul, exp,
+move it. Measured on V100 (2026-10-23, `benchmark records`: add, mul, exp,
 silu, gelu, erf, pow and a copy, fp32 and fp16, 4 096 to 16 777 216 elements, 15 tiles x warps): at 16 M elements the
 best of the 15 is within 0.3 % (max 1.4 %) for every operation of the configuration that is best for the copy; below
 65 536 elements the launch itself dominates. The OPERATION does not move the optimum — the element count does, by

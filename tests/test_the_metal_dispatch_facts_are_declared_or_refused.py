@@ -1,5 +1,5 @@
 """The Metal runtime's two dispatch facts (command buffers in flight, dispatches per buffer) come from the device file, or the
-runtime refuses by name — they were 32 / 512 written in metal_device.py under a bare `except` (the Dell 2026-11-05 01:20).
+runtime refuses by name — they were 32 / 512 written in metal_device.py under a bare `except` (the reference GPU host 2026-11-05 01:20).
 What this does if the fallback came back: a silent 32 — RED."""
 import pytest
 

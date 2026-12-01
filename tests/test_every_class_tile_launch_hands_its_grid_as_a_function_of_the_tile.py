@@ -1,6 +1,6 @@
 """Every launch whose tile or warps come from the element-wise class (`ew_meta`) hands its grid as a FUNCTION of the
 tile — one of the helpers (`ew_grid`, `ew_grid_of`, `_1d_grid`, `_1d_grid_fixed`, `_ew_grid`) or a lambda — never a
-tuple computed from the tile it was handed (orchestrator 23/11/2026, the token bitmask: a grid computed from the class
+tuple computed from the tile it was handed (coordinate 23/11/2026, the token bitmask: a grid computed from the class
 tile by the caller ran the proof's candidates and the moved launch on a wrong grid, and the moved launch wrote part
 of its buffer only). The run-time refusal ("grid fixed by the caller", `ops/ew_proof.settle`) is the net for a kernel
 added later; this test is the proof it is unreachable on the shipped source.

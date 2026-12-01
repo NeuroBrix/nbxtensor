@@ -4,7 +4,7 @@
 """Unique — pure @triton.jit kernels.
 
 NOTE: The full unique implementation (FlagGems) requires a multi-phase
-pipeline (sort -> local-ne -> cumsum -> scatter -> fan-out) orchestrated
+pipeline (sort -> local-ne -> cumsum -> scatter -> fan-out) coordinated
 by Python wrapper code that allocates intermediate buffers and chains
 multiple kernel launches. The core algorithmic kernels are extracted below.
 

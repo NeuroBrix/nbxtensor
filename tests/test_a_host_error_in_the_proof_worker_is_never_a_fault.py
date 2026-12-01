@@ -1,4 +1,4 @@
-"""qa 1308-4 and 1308-5, card-less.
+"""review 1308-4 and 1308-5, card-less.
 
 1308-4: the WORKER side of the classification. A host exception inside the proof worker (here, the kernel's module
 cannot be imported) is written as "unrun" with exit UNRUN_EXIT, never as a "fault" with exit DEVICE_EXIT. qa's mutant,

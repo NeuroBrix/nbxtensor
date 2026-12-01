@@ -18,10 +18,10 @@ def _profile(mb, measured, architecture="volta"):
 
 @pytest.fixture(autouse=True)
 def _card(monkeypatch):
-    """The driver's (free, total) of a 16 GB card holding a 306 MiB context: the rule's room (qa 1232-1)."""
+    """The driver's (free, total) of a 16 GB card holding a 306 MiB context: the rule's room (review 1232-1)."""
     monkeypatch.setattr(DeviceAllocator, "mem_get_info", staticmethod(lambda dev: ((16160 - 306) * MiB, 16160 * MiB)))
     # what the process's own blocks hold is no part of the runtime's context: a suite that allocated before this test
-    # left live blocks, and the room then read as larger than the card's (the Mac suite, 23/11)
+    # left live blocks, and the room then read as larger than the card's (the reference Apple Silicon host suite, 23/11)
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})
     # the 16 GB class the rule answers reads its runtime context from its device file (volta's measured 306)
     monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile",

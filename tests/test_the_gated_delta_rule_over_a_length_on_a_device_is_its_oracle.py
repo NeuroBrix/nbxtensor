@@ -8,7 +8,7 @@ state and the outputs exactly as they were; and above the oracle's cap the refer
 batch rows, every row of the length kept.
 
 A card test: on a host with no device it skips by name (the fixture below asks the one door; `_no_device.py`). It runs
-on a V100 card job and on the Mac (Metal), the same file.
+on a V100 card job and on the reference Apple Silicon host (Metal), the same file.
 
 THE BOUNDS, stated from what was measured (2026-11-16, this lot's proof folder, `measure_tolerances.out`): a float32
 emulation of the kernel's order of operations over L = 1 to 200, against the oracle, worst over 8 draws a length: out
