@@ -3,7 +3,7 @@ message: "If you use this software, please cite it using the metadata from this 
 type: software
 title: "nbxtensor"
 abstract: "Torch-free tensor library for AI inference featuring Triton kernels, planned memory management, and hardware-certified tuning across NVIDIA and Apple Silicon GPUs."
-version: "0.1.15"
+version: "0.1.16"
 date-released: "2026-12-02"
 license: Apache-2.0
 repository-code: "https://github.com/NeuroBrix/nbxtensor"

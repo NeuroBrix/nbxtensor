@@ -152,39 +152,49 @@ def restore(k_pools: Sequence, v_pools: Sequence, host: HostPages, host_pages: S
 # 2026-11-09, campaigns 2026_11_09_release_063/kv_host_timing). Which path a machine takes is the engine's choice from its
 # profile (discrete or unified memory); both are bit-exact.
 
-import triton
-import triton.language as tl
-
-from nbxtensor.backend.launcher import install as _install_launcher
-
-# every kernel[grid] of this module goes through the library's launcher (ops/wrappers.py does the same at import): left
-# to Triton's default driver, the first launch of a fresh process met Triton's own Metal driver, which refuses an
-# NBXTensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one
-_install_launcher()
-
-_BITS = {1: tl.int8, 2: tl.int16, 4: tl.int32}        # the element's bits, copied as an integer of its size
 _NBX_BITS = {1: "int8", 2: "int16", 4: "int32"}
 
+try:
+    import triton
+    import triton.language as tl
+except ModuleNotFoundError:
+    # PyTorch (--compiled) installs without triton still import `HostPages` from this module;
+    # the gathered Triton kernel below is only used by the Triton engine's paged KV cache.
+    triton = None
+    tl = None
 
-@triton.jit
-def _kv_page_rows_kernel(table_ptr, pages_ptr, stage_ptr, page_elems, row_len, stage_page_elems, layer_elems, base,
-                         TO_STAGE: tl.constexpr, ELEM: tl.constexpr, BLOCK: tl.constexpr):
-    """One program per (page rank, layer slot, row): the row's `row_len` elements of pool[page] (the layer's pool read
-    through its address in `table`) copied, bits unchanged, to or from the staging buffer laid out as host pages
-    [page rank][layer slot][K, V] (`base`: the K or V offset inside a layer slot)."""
-    r = tl.program_id(0).to(tl.int64)
-    s = tl.program_id(1).to(tl.int64)
-    row = tl.program_id(2).to(tl.int64)
-    page = tl.load(pages_ptr + r).to(tl.int64)
-    pool = tl.cast(tl.load(table_ptr + s), tl.pointer_type(ELEM), bitcast=True)
-    offs = tl.arange(0, BLOCK)
-    m = offs < row_len
-    pool_at = pool + page * page_elems + row * row_len + offs
-    stage_at = stage_ptr + r * stage_page_elems + s * layer_elems + base + row * row_len + offs
-    if TO_STAGE:
-        tl.store(stage_at, tl.load(pool_at, mask=m), mask=m)
-    else:
-        tl.store(pool_at, tl.load(stage_at, mask=m), mask=m)
+if triton is not None:
+    from nbxtensor.backend.launcher import install as _install_launcher
+
+    # every kernel[grid] of this module goes through the library's launcher (ops/wrappers.py does the same at import): left
+    # to Triton's default driver, the first launch of a fresh process met Triton's own Metal driver, which refuses an
+    # NBXTensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one
+    _install_launcher()
+
+    _BITS = {1: tl.int8, 2: tl.int16, 4: tl.int32}        # the element's bits, copied as an integer of its size
+
+    @triton.jit
+    def _kv_page_rows_kernel(table_ptr, pages_ptr, stage_ptr, page_elems, row_len, stage_page_elems, layer_elems, base,
+                             TO_STAGE: tl.constexpr, ELEM: tl.constexpr, BLOCK: tl.constexpr):
+        """One program per (page rank, layer slot, row): the row's `row_len` elements of pool[page] (the layer's pool read
+        through its address in `table`) copied, bits unchanged, to or from the staging buffer laid out as host pages
+        [page rank][layer slot][K, V] (`base`: the K or V offset inside a layer slot)."""
+        r = tl.program_id(0).to(tl.int64)
+        s = tl.program_id(1).to(tl.int64)
+        row = tl.program_id(2).to(tl.int64)
+        page = tl.load(pages_ptr + r).to(tl.int64)
+        pool = tl.cast(tl.load(table_ptr + s), tl.pointer_type(ELEM), bitcast=True)
+        offs = tl.arange(0, BLOCK)
+        m = offs < row_len
+        pool_at = pool + page * page_elems + row * row_len + offs
+        stage_at = stage_ptr + r * stage_page_elems + s * layer_elems + base + row * row_len + offs
+        if TO_STAGE:
+            tl.store(stage_at, tl.load(pool_at, mask=m), mask=m)
+        else:
+            tl.store(pool_at, tl.load(stage_at, mask=m), mask=m)
+else:
+    _BITS = {}
+    _kv_page_rows_kernel = None
 
 
 def _layer_runs(k_pools):
@@ -236,6 +246,8 @@ def _address_table(pools):
 
 
 def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: bool, fence=None, owner=None) -> None:
+    if triton is None or _kv_page_rows_kernel is None:
+        raise ModuleNotFoundError("No module named 'triton'", name="triton")
     from nbxtensor.backend.runtime import set_device as launch_on     # Triton's driver on the tensor's device
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from nbxtensor.tensor import NBXTensor as _T
