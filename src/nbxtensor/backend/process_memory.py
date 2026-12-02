@@ -9,20 +9,37 @@ the visible ones). A backend without such an accounting (HIP, Metal) or a driver
 
 For the one-time hardware-profile context measurement (`measure_runtime_context`), per-process NVML is primary whenever
 it reports a real figure (Linux, Windows TCC). On Windows WDDM, where NVML reports per-process `usedGpuMemory` as
-`NVML_VALUE_NOT_AVAILABLE` (`None`), `measure_runtime_context` falls back to the device-level NVML used-memory delta
-(`nvmlDeviceGetMemoryInfo`) immediately before and after CUDA context initialization (`DeviceAllocator.mem_get_info`),
-clamping a non-positive delta (concurrent desktop free) to 0 and still returning `None` when even device-level NVML is
-unavailable.
+`NVML_VALUE_NOT_AVAILABLE` (`None`), `measure_runtime_context` measures the device-level NVML used-memory delta
+(`nvmlDeviceGetMemoryInfo`) around CUDA context initialization (`DeviceAllocator.mem_get_info`) inside a fresh child
+Python process that has not yet opened a CUDA context on that device, retrying up to 3 attempts if transient desktop
+activity produces a non-positive delta. A non-positive delta is never clamped to 0: if all attempts yield `delta <= 0`
+or device-level NVML is unavailable, `measure_runtime_context` returns `None` so the caller refuses by name.
 
 ctypes on the driver's management library; no torch, no vendor package.
 """
 from __future__ import annotations
 
 import ctypes
+import json
 import os
+import subprocess
+import sys
 from typing import Optional, Tuple
 
 _NVML = None
+
+_WDDM_CHILD_PROBE = (
+    "import json, sys; "
+    "from nbxtensor.backend.process_memory import device_memory_info; "
+    "from nbxtensor.memory.allocator import DeviceAllocator; "
+    "d = int(sys.argv[1]); "
+    "before = device_memory_info(d); "
+    "_, total = DeviceAllocator.mem_get_info(d); "
+    "after = device_memory_info(d); "
+    "out = None if (before is None or after is None or total is None or int(total) <= 0) "
+    "else [int(total), int(after[2]) - int(before[2])]; "
+    "print('NBX_WDDM_CTX ' + json.dumps(out))"
+)
 
 
 class _ProcInfo(ctypes.Structure):
@@ -104,19 +121,47 @@ def process_device_bytes(device: int) -> Optional[int]:
     return 0                                     # no context of ours on that device yet
 
 
-def measure_runtime_context(device: int) -> Optional[Tuple[int, int]]:
+def _measure_wddm_delta_in_child(device: int) -> Optional[Tuple[int, int]]:
+    """Measure `(runtime_total_bytes, device_used_delta_bytes)` for `device` in a fresh Python child process that has
+    not yet opened a CUDA context on that device, or return `None` if the child or NVML query fails."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _WDDM_CHILD_PROBE, str(int(device))],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in reversed(proc.stdout.splitlines()):
+        if line.startswith("NBX_WDDM_CTX "):
+            try:
+                payload = json.loads(line[len("NBX_WDDM_CTX "):])
+            except Exception:
+                return None
+            if not isinstance(payload, list) or len(payload) != 2:
+                return None
+            total_b, delta_b = int(payload[0]), int(payload[1])
+            if total_b <= 0:
+                return None
+            return (total_b, delta_b)
+    return None
+
+
+def measure_runtime_context(device: int, *, _wddm_attempts: int = 3) -> Optional[Tuple[int, int]]:
     """Measure `(runtime_total_bytes, runtime_context_bytes)` for the visible `device`.
 
     Primary (Linux / Windows TCC): exact per-process NVML `usedGpuMemory` after `DeviceAllocator.mem_get_info(device)`
     opens the runtime's context and reports its addressable total.
     Fallback (Windows WDDM, where per-process NVML returns `None` / `NVML_VALUE_NOT_AVAILABLE`): device-level NVML
-    `used` delta (`after - before`) taken immediately around `DeviceAllocator.mem_get_info(device)`. A non-positive
-    delta caused by concurrent desktop activity freeing memory on WDDM is clamped to 0. Returns `None` when the
-    runtime reports no total or when even device-level NVML is unavailable.
+    `used` delta (`after - before`) measured in a fresh child Python process with no pre-existing CUDA context on
+    `device`, retried up to `_wddm_attempts` times if transient desktop activity yields `delta <= 0`.
+    Never clamps `delta <= 0` to 0: returns `None` if all attempts yield `delta <= 0` or NVML is unavailable.
     """
     from nbxtensor.memory.allocator import DeviceAllocator
 
-    before = device_memory_info(device)
     _, total = DeviceAllocator.mem_get_info(device)
     if total is None or int(total) <= 0:
         return None
@@ -126,8 +171,14 @@ def measure_runtime_context(device: int) -> Optional[Tuple[int, int]]:
     if own is not None:
         return (total_b, int(own)) if own > 0 else None
 
-    after = device_memory_info(device)
-    if before is None or after is None:
+    if device_memory_info(device) is None:
         return None
-    delta = int(after[2]) - int(before[2])
-    return (total_b, max(0, delta))
+
+    for _ in range(max(1, int(_wddm_attempts))):
+        measured = _measure_wddm_delta_in_child(device)
+        if measured is None:
+            continue
+        child_total_b, delta_b = measured
+        if delta_b > 0:
+            return (child_total_b, delta_b)
+    return None

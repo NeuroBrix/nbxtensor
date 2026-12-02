@@ -154,22 +154,25 @@ def restore(k_pools: Sequence, v_pools: Sequence, host: HostPages, host_pages: S
 
 _NBX_BITS = {1: "int8", 2: "int16", 4: "int32"}
 
+from nbxtensor.backend.launcher import install as _install_launcher
+
+# every kernel[grid] of this module goes through the library's launcher (ops/wrappers.py does the same at import): left
+# to Triton's default driver, the first launch of a fresh process met Triton's own Metal driver, which refuses an
+# NBXTensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one.
+# Kept at module top level; returns False cleanly when Triton is absent or broken.
+_install_launcher()
+
 try:
     import triton
     import triton.language as tl
-except ModuleNotFoundError:
-    # PyTorch (--compiled) installs without triton still import `HostPages` from this module;
-    # the gathered Triton kernel below is only used by the Triton engine's paged KV cache.
+except Exception:
+    # PyTorch (--compiled) installs without triton (or with a broken/partial triton-windows install)
+    # still import `HostPages` from this module; the gathered Triton kernel below is only used by
+    # the Triton engine's paged KV cache.
     triton = None
     tl = None
 
 if triton is not None:
-    from nbxtensor.backend.launcher import install as _install_launcher
-
-    # every kernel[grid] of this module goes through the library's launcher (ops/wrappers.py does the same at import): left
-    # to Triton's default driver, the first launch of a fresh process met Triton's own Metal driver, which refuses an
-    # NBXTensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one
-    _install_launcher()
 
     _BITS = {1: tl.int8, 2: tl.int16, 4: tl.int32}        # the element's bits, copied as an integer of its size
 

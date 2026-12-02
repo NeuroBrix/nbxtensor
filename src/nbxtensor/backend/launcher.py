@@ -2444,7 +2444,7 @@ def install(force: Optional[bool] = None) -> bool:
         return False
     try:
         from triton.runtime.jit import JITFunction
-    except ModuleNotFoundError:
+    except Exception:
         # A compiled-only install (no Triton wheel: a Mac without it, a CPU
         # box) has no kernel launcher to route; the package import that
         # installs the seam must not be the import that ends the engine.
