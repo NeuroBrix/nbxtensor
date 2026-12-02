@@ -18,6 +18,7 @@ precedes, as PEP 440 orders them."""
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -95,8 +96,7 @@ def ensure(installed: Optional[str] = None) -> None:
         raise TritonBelowFloor(
             f"nbxtensor needs Triton {want} or later (declared in {where}); Triton {installed} is installed. The floor is "
             f"the first Triton that has the names the launch path calls (JITFunction._pack_args among them): refused "
-            f"here, by name, instead of an AttributeError at the first launch. Install Triton {want} or later (on a Mac, rebuild the "
-            f"source-built Triton from a {want} or later checkout).")
+            f"here, by name, instead of an AttributeError at the first launch. {install_hint(want)}.")
     if not explicit:
         _OK[0] = True
 
@@ -104,3 +104,20 @@ def ensure(installed: Optional[str] = None) -> None:
 def reset() -> None:
     """Forget the answer. For tests."""
     _OK[0] = False
+
+
+def declared_floor_str() -> Optional[str]:
+    """The declared minimum Triton version string from pyproject/metadata, or None."""
+    floor, _where = _declaration()
+    return ".".join(str(x) for x in floor) if floor is not None else None
+
+
+def install_hint(want: Optional[str] = None) -> str:
+    """Platform-specific install guidance naming triton-windows>=<floor> on Windows."""
+    v = want or declared_floor_str() or ""
+    if sys.platform == "win32":
+        pkg = f"triton-windows>={v}" if v else "triton-windows"
+        return f"On Windows, install {pkg} (pip install \"{pkg}\")"
+    if v:
+        return f"Install Triton {v} or later (on a Mac, rebuild the source-built Triton from a {v} or later checkout)"
+    return "Install a supported Triton release"

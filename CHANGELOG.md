@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Windows `triton-windows` floor & `PTXASError` import guidance (`backend/triton_floor.py`, `ops/_configs.py`)**: explicitly name `triton-windows>=3.5.0` (read from the single-source floor declaration) on `win32` both when the installed Triton is below the floor and when importing `triton` / `PTXASError` fails.
+
 ### Added
 - Public names for what a planner reads: `nbxtensor.ops.matrix_units.matrix_unit` (moved from `ops._configs`, the one
   decision point every library reader now goes through) and `nbxtensor.ops.operand.Spec` (moved from `ops._cost`,
