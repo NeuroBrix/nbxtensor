@@ -1,0 +1,40 @@
+# CodeRabbit — second reader on pull requests.
+#
+# It reads diffs; it runs nothing. Every finding is a hypothesis checked
+# against the code before acting.
+
+language: en-GB
+
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  review_status: false
+  poem: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - "!**/*.lock"
+    - "!dist/**"
+    - "!build/**"
+    - "!reports/**"
+
+  path_instructions:
+    - path: "src/nbxtensor/**/*.py"
+      instructions: >-
+        nbxtensor is a standalone tensor and memory library with no PyTorch
+        dependency. Flag any import of torch, any silent fallback or bare except
+        that swallows a device or allocation failure, any dtype mapping that
+        omits bfloat16, and any vendor or backend name leaking into shared
+        backend-agnostic modules.
+    - path: "tests/**"
+      instructions: >-
+        Flag assertions that hold even if the code under test does nothing,
+        silently skipped tests without a stated reason, and tests that assert
+        environment properties rather than library decisions.
+
+chat:
+  auto_reply: true
