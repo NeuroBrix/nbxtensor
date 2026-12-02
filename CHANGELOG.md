@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-02
+### Fixed
+- **Windows WDDM runtime context measurement (`backend/process_memory.py`)**: added `device_memory_info()` and `measure_runtime_context()` so per-process NVML remains primary on Linux/TCC while Windows WDDM (where NVML reports per-process `usedGpuMemory` as `NVML_VALUE_NOT_AVAILABLE`) falls back to the measured device-level NVML used-memory delta around CUDA context creation (clamping non-positive deltas caused by concurrent desktop frees to `0`, and still returning `None` when device-level NVML is absent).
+- **PyTorch (`--compiled`) path without Triton installed (`ops/_configs.py`, `memory/allocator.py`, `memory/kv_host_pages.py`)**: removed eager top-level `triton` imports from `ops/_configs.py` (making `next_power_of_2` pure Python and lazily importing `triton` in config builders), guarded `kv_host_pages.py` so `HostPages` imports without `triton` while preserving module-level Triton kernel and launcher-seam behavior when `triton` is installed, and avoided importing `ops.wrappers` in `DeviceAllocator` when no hardware profile has been stashed.
+
 ## [0.1.15] - 2026-12-02
 ### Fixed
 - **Windows `triton-windows` floor & `PTXASError` import guidance (`backend/triton_floor.py`, `ops/_configs.py`)**: explicitly name `triton-windows>=3.5.0` (read from the single-source floor declaration) on `win32` both when the installed Triton is below the floor and when importing `triton` / `PTXASError` fails.

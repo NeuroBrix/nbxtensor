@@ -5,14 +5,20 @@ V100 (sm_70) lacks cp.async — Triton's software pipelining with num_stages > 2
 emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 """
 
+from __future__ import annotations
+
 import inspect
 from typing import Dict, List, Optional
 
 from pathlib import Path
 
-import triton
-from triton import next_power_of_2
 import logging
+
+
+def next_power_of_2(n: int) -> int:
+    """Smallest power of 2 >= n (matches triton.next_power_of_2 without eagerly importing triton)."""
+    n = int(n)
+    return 1 if n <= 1 else 1 << (n - 1).bit_length()
 _log = logging.getLogger(__name__)
 
 
@@ -769,6 +775,7 @@ def configs_within_smem_budget(configs, budget: Optional[int],
 
 def element_wise_configs() -> List[triton.Config]:
     """Autotune configs for element-wise (1D) kernels."""
+    import triton
     return [
         triton.Config({'BLOCK_SIZE': 64}, num_warps=2),
         triton.Config({'BLOCK_SIZE': 128}, num_warps=2),
@@ -780,6 +787,7 @@ def element_wise_configs() -> List[triton.Config]:
 
 def warps_configs() -> List[triton.Config]:
     """Autotune configs sweeping warp counts (for row-wise kernels)."""
+    import triton
     return [triton.Config({}, num_warps=2**i) for i in range(6)]
 
 
@@ -806,6 +814,7 @@ def row_program_configs() -> List[triton.Config]:
     it was certified is among them (`batch_block_heuristic`: 1 row for a row of 64 or more, up to 128 rows for a short
     one; 4 warps) — a certified winner equal to it changes no bit. Rows per program partition independent rows and
     change no bit; the warps split a row's reduction and can."""
+    import triton
     return [triton.Config({'BLOCK_SIZE_BATCH': rows}, num_warps=warps)
             for rows in (1, 2, 4, 8, 16, 32, 64, 128) for warps in (1, 2, 4, 8)]
 
@@ -838,7 +847,7 @@ def prune_row_programs(configs, named_args, **kwargs):
     if regs is None:
         raise RuntimeError("ZERO FALLBACK: the hardware profile declares no memory.max_registers_per_block — the row "
                            "programs' tile has no bound")
-    feat = triton.next_power_of_2(int(named_args['feat_dim']))
+    feat = next_power_of_2(int(named_args['feat_dim']))
     rows = int(named_args['batch_dim'])
     cap = min(reduce_tile_max(), int(regs))
     keep = [c for c in configs
@@ -854,6 +863,7 @@ def gemv_vec_configs() -> List[triton.Config]:
     ran before it was certified are among them (8 x 256, 4 warps, 1 stage; Apple's 8 x 128). Every config reduces all
     of K inside one program in a fixed chunk order — no split-K, no atomics: the chunk width moves the summation
     order and so can move bits, rows per program cannot."""
+    import triton
     return [triton.Config({'BLOCK_N': bn, 'BLOCK_K': bk}, num_warps=w, num_stages=st)
             for bn in (4, 8, 16, 32) for bk in (128, 256, 512, 1024) for w in (2, 4, 8) for st in (1, 2)]
 
@@ -865,8 +875,8 @@ def prune_gemv_vec(configs, named_args, **kwargs):
     than K's next power of two nor more rows than N's but the smallest candidate."""
     from nbxtensor.backend.capabilities import reduce_tile_max, reduced_extent_max
     cap = reduce_tile_max()
-    k = triton.next_power_of_2(int(named_args['K']))
-    n = triton.next_power_of_2(int(named_args['N']))
+    k = next_power_of_2(int(named_args['K']))
+    n = next_power_of_2(int(named_args['N']))
     bk_min = min(c.kwargs['BLOCK_K'] for c in configs)
     bn_min = min(c.kwargs['BLOCK_N'] for c in configs)
     keep = [c for c in configs
@@ -884,6 +894,7 @@ def addmv_configs() -> List[triton.Config]:
     """The candidates the certifier proves for `addmv_kernel` (the decode projection WITH a bias, `addmm` at M <= 4):
     output rows x reduction tile x warps. The kernel keeps a BLOCK_N x BLOCK_M fp32 accumulator and reduces it after
     the loop. The tiles it ran before (64 x 256, 4 warps; Apple's 8 x 128 at 32 warps) are among them."""
+    import triton
     return [triton.Config({'BLOCK_N': bn, 'BLOCK_M': bm}, num_warps=w)
             for bn in (8, 16, 32, 64) for bm in (128, 256, 512) for w in (4, 8, 32)]
 
@@ -895,8 +906,8 @@ def prune_addmv(configs, named_args, **kwargs):
     Metal, measured 2026-09-07: 64 x 256 against a 128-thread group refused)."""
     from nbxtensor.backend.capabilities import reduce_tile_max, reduced_extent_max
     cap = reduce_tile_max()
-    m = triton.next_power_of_2(int(named_args['M']))
-    n = triton.next_power_of_2(int(named_args['N']))
+    m = next_power_of_2(int(named_args['M']))
+    n = next_power_of_2(int(named_args['N']))
     bm_min = min(c.kwargs['BLOCK_M'] for c in configs)
     bn_min = min(c.kwargs['BLOCK_N'] for c in configs)
     keep = [c for c in configs
@@ -914,6 +925,7 @@ def row_reduce_configs() -> List[triton.Config]:
     """The candidates the certifier proves for a looped row reduction (sum, mean, amax — chantier 1): rows per program x
     the feature tile the row is walked by x warps. What such a kernel ran before it was certified is among them
     (`batch_block_heuristic` rows, `reduction_feat_tile` tile, 4 warps)."""
+    import triton
     return [triton.Config({'BLOCK_SIZE_BATCH': rows, 'BLOCK_SIZE_FEAT': tile}, num_warps=warps)
             for rows in (1, 2, 4, 8, 16, 32, 64, 128) for tile in (64, 256, 1024, 4096) for warps in (2, 4, 8)]
 
@@ -952,6 +964,7 @@ def batch_block_heuristic(args: Dict) -> int:
 
 def reduction_configs() -> List[triton.Config]:
     """Autotune configs for row-wise reduction kernels (BLOCK_M x BLOCK_N)."""
+    import triton
     return [
         triton.Config({'BLOCK_M': 8, 'BLOCK_N': 1024}, num_warps=8),
         triton.Config({'BLOCK_M': 8, 'BLOCK_N': 2048}, num_warps=8),
@@ -967,6 +980,7 @@ def matmul_configs() -> List[triton.Config]:
 
     num_stages clamped to 2 on V100 via _safe_num_stages().
     """
+    import triton
     return [
         triton.Config({'BLOCK_M': 128, 'BLOCK_N': 256, 'BLOCK_K': 64, 'GROUP_M': 8},
                       num_stages=_safe_num_stages(3), num_warps=8),

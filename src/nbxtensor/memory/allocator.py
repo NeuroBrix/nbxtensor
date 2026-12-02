@@ -576,10 +576,10 @@ class DeviceAllocator:
         # layer up (kernels/wrappers.py); the import is function-scoped —
         # no import cycle at load — and the profile global is Prism's.
         try:
-            from nbxtensor.ops.wrappers import get_hardware_profile, _arch_memory_param
-            prof = get_hardware_profile()
+            prof = DeviceAllocator._stashed_hardware_profile()
             if prof is None or not getattr(prof, "devices", None):
                 return 0
+            from nbxtensor.ops.wrappers import _arch_memory_param
             frac = float(_arch_memory_param("alloc_pool_parked_cap_fraction", 0.0))
         except Exception:
             return 0
@@ -710,6 +710,12 @@ class DeviceAllocator:
     _VMM: Dict[int, Any] = {}
 
     @staticmethod
+    def _stashed_hardware_profile():
+        """Return the PrismProfile stashed in `nbxtensor.ops.wrappers`, or None without importing `wrappers` (and triton)."""
+        w = sys.modules.get("nbxtensor.ops.wrappers")
+        return w.get_hardware_profile() if w is not None else None
+
+    @staticmethod
     def _vmm_chunk_fact(dev: int) -> int:
         """The expandable pool's chunk on `dev`: the RULE for the card's memory class (`memory.chunk_rule`, its
         `chunk_rule.yml`) when the class has an entry; else the hardware profile's measured `vmm_chunk_bytes` (the
@@ -717,8 +723,7 @@ class DeviceAllocator:
         installed (a tool, a test): 0. A class with no rule whose profile states no measurement: refused by name —
         never a chunk the code chose."""
         from nbxtensor.memory import chunk_rule
-        from nbxtensor.ops.wrappers import get_hardware_profile
-        prof = get_hardware_profile()
+        prof = DeviceAllocator._stashed_hardware_profile()
         if prof is None or not getattr(prof, "devices", None):
             return 0
         spec = next((d for d in prof.devices if getattr(d, "index", None) == dev), None)
@@ -782,9 +787,8 @@ class DeviceAllocator:
     def _range_reserve(dev: int, v) -> None:
         """Reserve one more address range for `dev`'s large class: the card's memory as the hardware profile declares
         it (rule 1), whole chunks; registered as device memory for the pointer checks (`holds`)."""
-        from nbxtensor.ops.wrappers import get_hardware_profile
         given = getattr(v, "range_bytes", None)        # a replay names its card's size (use_expandable)
-        prof = get_hardware_profile() if given is None else None
+        prof = DeviceAllocator._stashed_hardware_profile() if given is None else None
         spec = next((d for d in (getattr(prof, "devices", None) or []) if getattr(d, "index", None) == dev), None)
         mb = (int(given) >> 20) if given is not None else int(getattr(spec, "memory_mb", 0) or 0)
         if mb <= 0:
