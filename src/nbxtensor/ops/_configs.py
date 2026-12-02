@@ -236,9 +236,14 @@ def every_candidate_refused(tuned, key, exc: BaseException):
     V100: each tile over the 96 KB of shared memory once compiled, 2026-10-30)."""
     from nbxtensor.ops.autotune_refusals import all_refused, _is_backend_refusal
     from nbxtensor.backend import triton_floor
-    triton_floor.ensure()
-    from triton.runtime.errors import OutOfResources, PTXASError
-    from triton.compiler.errors import CompileTimeAssertionFailure
+    try:
+        triton_floor.ensure()
+        from triton.runtime.errors import OutOfResources, PTXASError
+        from triton.compiler.errors import CompileTimeAssertionFailure
+    except ImportError as imp_exc:
+        raise ImportError(
+            f"Failed to import Triton runtime error classes ({imp_exc}). {triton_floor.install_hint()}."
+        ) from imp_exc
     # the classes Triton's own bench scores infinite (autotuner._bench), and the Metal seam's refusals
     refusal = isinstance(exc, (OutOfResources, CompileTimeAssertionFailure, PTXASError)) or _is_backend_refusal(exc)
     name = getattr(getattr(tuned, "base_fn", None), "__name__", None) or getattr(tuned, "__name__", "?")

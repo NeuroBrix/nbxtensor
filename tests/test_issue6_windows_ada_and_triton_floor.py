@@ -118,3 +118,58 @@ def test_all_device_profiles_have_no_duplicate_yaml_keys():
     assert ymls, "no device YAML profiles found"
     for p in ymls:
         yaml.load(p.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+
+
+def test_triton_floor_names_triton_windows_on_win32(monkeypatch):
+    from nbxtensor.backend import triton_floor
+
+    triton_floor.reset()
+    monkeypatch.setattr(triton_floor.sys, "platform", "win32")
+    try:
+        with pytest.raises(triton_floor.TritonBelowFloor, match=r"triton-windows>=3\.5\.0"):
+            triton_floor.ensure("3.2.0")
+    finally:
+        triton_floor.reset()
+
+
+def test_every_candidate_refused_names_triton_windows_when_ptxas_import_fails_on_win32(monkeypatch):
+    from nbxtensor.backend import triton_floor
+    from nbxtensor.ops import _configs
+
+    triton_floor.reset()
+    monkeypatch.setattr(triton_floor.sys, "platform", "win32")
+    fake_errors = types.ModuleType("triton.runtime.errors")
+    fake_errors.OutOfResources = type("OutOfResources", (Exception,), {})
+    # Intentionally omit PTXASError even when __version__ claims 3.5.0
+    monkeypatch.setitem(sys.modules, "triton.runtime.errors", fake_errors)
+    fake_triton = types.ModuleType("triton")
+    fake_triton.__version__ = "3.5.0"
+    monkeypatch.setitem(sys.modules, "triton", fake_triton)
+    try:
+        with pytest.raises(ImportError, match=r"triton-windows>=3\.5\.0"):
+            _configs.every_candidate_refused(object(), (), RuntimeError("boom"))
+    finally:
+        triton_floor.reset()
+
+
+def test_gpu_backend_on_windows_names_cuda_runtime_package_and_never_falls_back_to_hip(monkeypatch):
+    from nbxtensor.backend import runtime
+
+    runtime.gpu_backend.cache_clear()
+    monkeypatch.delenv("NBX_GPU_BACKEND", raising=False)
+    monkeypatch.setattr(runtime, "_nvml_gpu_count", lambda: 1)
+
+    def fake_load(lib):
+        if "hip" in str(lib).lower():
+            return object()
+        raise OSError(f"cannot load {lib}")
+
+    monkeypatch.setattr(ctypes.cdll, "LoadLibrary", fake_load)
+    try:
+        with pytest.raises(runtime.NoGpuRuntime) as ei:
+            runtime.gpu_backend()
+        msg = str(ei.value)
+        assert "nvidia-cuda-runtime-cu12" in msg
+        assert "NVIDIA GPU detected via NVML" in msg
+    finally:
+        runtime.gpu_backend.cache_clear()
