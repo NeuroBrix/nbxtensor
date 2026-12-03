@@ -7,12 +7,15 @@ emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 from typing import Dict, List, Optional
 
 from pathlib import Path
 
 import logging
+
+from nbxtensor.memory import slab as _slab
 
 
 def next_power_of_2(n: int) -> int:
@@ -199,8 +202,13 @@ def _announce_first_sweep(tuned):
                     _cert.refuse_missing(qual, tuned, key)   # raises KeyNotCertified: never a sweep
                 _cert.announce_missing(qual, tuned, key)
         before = len(cache)
+        # A launch whose key the tuner does not hold sweeps first: what the sweep allocates (candidates, screening
+        # copies, the bench's flush scratch) is freed when it ends and is not the step's memory — kept out of the
+        # watermark a replay slab is sized from (`memory.slab.unmeasured`), else the slab holds it for the plan's life.
+        sweeps = key is None or key not in cache
         try:
-            result = original(*args, **kwargs)
+            with (_slab.unmeasured() if sweeps else contextlib.nullcontext()):
+                result = original(*args, **kwargs)
         except Exception as exc:
             refused = every_candidate_refused(tuned, key, exc)
             if refused is not None:

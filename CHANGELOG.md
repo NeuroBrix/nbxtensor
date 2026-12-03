@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- **A runtime autotune sweep is no longer counted as the step's memory**: a launch whose key the tuner does not hold sweeps first, and what the sweep allocates (candidates, screening copies, `do_bench`'s 256 MiB flush scratch) is freed when it ends. Allocated inside a step whose memory was being measured, it was counted in the watermark a replay slab is sized from, and the slab then held it for the plan's life (a 1 MB plan measured 269 MB). The sweep now runs inside `memory.slab.unmeasured()`, so the watermark counts the step alone.
 - **`install-metal` installs only Apple GPU wheels that are actually published**: a Python counts as covered once
   every wheel it needs is uploaded to the release, read live by asking each wheel's own download address
   (`published_tags()`; no API, so no API rate limit). A Python whose wheels are still on their way is refused by
