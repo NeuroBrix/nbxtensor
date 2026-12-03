@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **`install-metal` installs only Apple GPU wheels that are actually published**: a Python counts as covered once
+  every wheel it needs is uploaded to the release, read live from the release itself (`published_tags()`). A Python
+  whose wheels are still on their way is refused by name, with the missing file and the Pythons that are covered,
+  instead of failing on a download error. Coverage grows by itself as wheels are uploaded, and a release list that
+  cannot be read is refused by name too.
 
 ## [0.1.17] - 2026-12-03
 ### Fixed
