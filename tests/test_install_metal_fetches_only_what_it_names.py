@@ -63,6 +63,14 @@ EXPECTED_METAL_WHEELS: dict = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _every_named_asset_uploaded(monkeypatch):
+    """Here every asset the table names (the real one or a test's own) is uploaded: whether it is, is read live and
+    proven in test_install_metal_covers_only_published_wheels.py. No network."""
+    monkeypatch.setattr(M, "_PUBLISHED", {})
+    monkeypatch.setattr(M, "_read_published", lambda url: True)
+
+
 def _mac(monkeypatch, macos="15.4"):
     monkeypatch.setattr(M.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(M.platform, "machine", lambda: "arm64")
@@ -162,10 +170,11 @@ def test_a_tag_with_two_builds_installs_the_newest_one_its_macos_satisfies(monke
     build, a Mac on 14 the 14.0 build, a Mac on 13 is refused naming 14. Red if the table holds one build per tag only
     (macOS 14 refused) or if the 14.0 build is chosen on 15 (the published build no longer served where it runs)."""
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    t15 = f"triton-3.8.0-{tag}-{tag}-macosx_15_0_arm64.whl"
-    a15 = f"nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_15_0_arm64.whl"
-    t14 = f"triton-3.8.0-{tag}-{tag}-macosx_14_0_arm64.whl"
-    a14 = f"nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_14_0_arm64.whl"
+    base = M.RELEASES + "apple-v0.1.0+triton3.8.0/"
+    t15 = f"{base}triton-3.8.0-{tag}-{tag}-macosx_15_0_arm64.whl"
+    a15 = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_15_0_arm64.whl"
+    t14 = f"{base}triton-3.8.0-{tag}-{tag}-macosx_14_0_arm64.whl"
+    a14 = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_14_0_arm64.whl"
     monkeypatch.setattr(M.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(M.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(M, "METAL_WHEELS", {tag: ((t15, "a" * 64), (a15, "b" * 64), (t14, "c" * 64), (a14, "d" * 64))})
