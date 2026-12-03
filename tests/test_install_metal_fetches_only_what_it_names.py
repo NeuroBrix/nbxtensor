@@ -67,9 +67,8 @@ EXPECTED_METAL_WHEELS: dict = {
 def _every_named_asset_uploaded(monkeypatch):
     """Here every asset the table names (the real one or a test's own) is uploaded: whether it is, is read live and
     proven in test_install_metal_covers_only_published_wheels.py. No network."""
-    monkeypatch.setattr(M, "_RELEASE_ASSETS", {})
-    monkeypatch.setattr(M, "_read_release_assets", lambda release: frozenset(
-        url for entries in M.METAL_WHEELS.values() for url, _ in entries if M._release_of(url) == release))
+    monkeypatch.setattr(M, "_PUBLISHED", {})
+    monkeypatch.setattr(M, "_read_published", lambda url: True)
 
 
 def _mac(monkeypatch, macos="15.4"):
