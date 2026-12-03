@@ -102,7 +102,7 @@ def fault_channel(message: str, spare: 'NBXTensor') -> tuple:
 
     The bounded kernels (embedding, index_select, index_put, gather, the scatter family, index_add) compile WITHOUT
     `debug=True`: Triton's debug mode keeps `tl.device_assert` but also arms its integer-overflow sanitizer over the
-    kernel's index arithmetic, a cost on the hot path (qa 1550 D1, 2026-12-03). A lane out of range instead STORES
+    kernel's index arithmetic, a cost on the hot path (2026-12-03). A lane out of range instead STORES
     its code into this word, predicated on that lane, and is masked off; the word is read at the syncs and the
     device-to-host reads that already happen (`check_device_faults`): directly where the host reads device memory,
     by one 4-byte copy where it does not, and only once one of these kernels has run. `spare` names the device.

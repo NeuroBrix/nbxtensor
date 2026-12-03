@@ -28,7 +28,7 @@ def index_select_kernel(
     the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
-    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03).
+    arithmetic, a hot-path cost (2026-12-03).
     The FlagGems port skipped the store instead, leaving the output
     element as whatever the allocation held — silent, and invisible to
     a byte gate whose two sides share the defect
@@ -119,7 +119,7 @@ def index_select_mid_kernel(
     The refusal is the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
-    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03). This kernel once arrived carrying only a
+    arithmetic, a hot-path cost (2026-12-03). This kernel once arrived carrying only a
     device assert, which Metal discards — so on Apple this path gathered an
     out-of-range index in silence while its own docstring promised a trap. It
     was not caught by the merge (no conflict: the two works touched different

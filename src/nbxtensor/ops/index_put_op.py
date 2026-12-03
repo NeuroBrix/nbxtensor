@@ -67,7 +67,7 @@ def index_put_kernel(
     is refused by name, through the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
-    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03),
+    arithmetic, a hot-path cost (2026-12-03),
     where torch's index_put raises — the FlagGems-lineage kernel wrote
     through it to memory outside the tensor, silently
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
