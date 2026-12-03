@@ -10,6 +10,7 @@ watermark a slab will be sized from. Torch-free.
 """
 from __future__ import annotations
 
+import contextlib
 from typing import Dict, List, Optional, Tuple
 
 from nbxtensor.memory.allocator import AllocatorInterceptor, DeviceAllocator
@@ -200,7 +201,9 @@ class SlabInterceptor(AllocatorInterceptor):
     * `stab_slab`: the recycled per-step slab in force; an allocation over it is served by the allocator (address
       stability degrades for that tensor only).
     * `measuring`: the allocator serves, and the aligned bytes are counted per pointer and device (`live`,
-      `high_water`, `live_by_dev`, `high_water_by_dev`, `total_measured`) — what a slab is sized from.
+      `high_water`, `live_by_dev`, `high_water_by_dev`, `total_measured`) — what a slab is sized from. An allocation
+      made inside `unmeasured()` (a runtime sweep) is served and not counted; a counted pointer freed there still
+      leaves the count.
 
     A block outside the pool (`pooled=False`, a weight arena) is never a slab's. A free returns to the slab that
     carved the pointer, if any, before the allocator sees it."""
@@ -225,6 +228,8 @@ class SlabInterceptor(AllocatorInterceptor):
         self.events_by_dev: Dict[int, List[Tuple[int, int, int]]] = {}
         self._seq = 0
         self._key_of_ptr: Dict[int, int] = {}
+        # depth of `unmeasured()` scopes in force: what is allocated there is not the measured run's
+        self.unmeasured = 0
 
     def slab_refused(self, reason: str) -> None:
         """A recording the slabs cannot serve: the owner decides (a replayer abandons the plan, by name)."""
@@ -249,7 +254,7 @@ class SlabInterceptor(AllocatorInterceptor):
             if ptr:
                 return ptr
         ptr = direct(nbytes, dev_idx, True)
-        if self.measuring and ptr:
+        if self.measuring and not self.unmeasured and ptr:
             need = (int(nbytes) + ALIGN - 1) // ALIGN * ALIGN
             self.measured[ptr] = need
             self.total_measured += need
@@ -280,3 +285,21 @@ class SlabInterceptor(AllocatorInterceptor):
                 if _k is not None:
                     self.events_by_dev.setdefault(_d, []).append((-1, _k, 0))
         return direct(ptr)
+
+
+@contextlib.contextmanager
+def unmeasured():
+    """Allocations made inside are not the measured run's: a runtime sweep (`ops._configs.run_with_notice`) allocates
+    its candidates, its screening copies and `do_bench`'s flush scratch, frees them before it returns and releases them
+    to the driver (`backend.launcher.screen_configs`). Counted, they sized every replay slab measured over a sweep and
+    stayed held for the plan's life (a 1 MB lm_head plan measured 269 MB). A counted pointer freed inside still leaves
+    the count. Without a slab interceptor in force, nothing changes."""
+    i = DeviceAllocator._interceptor
+    if not isinstance(i, SlabInterceptor):
+        yield
+        return
+    i.unmeasured += 1
+    try:
+        yield
+    finally:
+        i.unmeasured -= 1
