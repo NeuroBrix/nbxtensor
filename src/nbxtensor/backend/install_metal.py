@@ -27,6 +27,9 @@ RELEASES = "https://github.com/NeuroBrix/triton-ext/releases/download/"
 #: Triton 3.8.0 (git 4a15f415) built with TRITON_EXT_ENABLED=1 and nbx-triton-apple 0.1.0 for CPython 3.12, macOS 15.0
 #: arm64; apple-v0.1.0+triton3.8.0-macos14 (2026-11-09), the same sources for CPython 3.10-3.13, macOS 14.0 arm64. A Mac
 #: on macOS 15 or later under CPython 3.12 installs the 15.0 build, any other covered Mac the 14.0 build (`wheels`).
+#: CPython 3.14 and 3.15 joined the macos14 release (2026-12-03): 3.14 from the same sources; 3.15 from Triton 4a15f415
+#: with upstream's own MAX_PYTHON (3, 15) bump (git 12d320ee) and a backend whose torch bridge is built only where torch
+#: is (torch 2.14 publishes no 3.15 build; its native Metal runtime serves it).
 #: sha256 read on the downloaded assets (each matches the release's SHA256SUMS).
 METAL_WHEELS: dict = {
     "cp310": (
@@ -56,6 +59,18 @@ METAL_WHEELS: dict = {
          "4099a5199cc4b0114aae75a325a139acdc737b2d7ed56493c27a3ca4e7a5a703"),
         (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp313-cp313-macosx_14_0_arm64.whl",
          "21d96a90e3d74c6bd4a478610de4135a2fb71bed245f10684ba5eab7829528c7"),
+    ),
+    "cp314": (
+        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp314-cp314-macosx_14_0_arm64.whl",
+         "307178740f59059100e80a1d478c0408fa98d366bd24ee20b26ced5310c07d48"),
+        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp314-cp314-macosx_14_0_arm64.whl",
+         "fc546ce668f71a8d9b2539c8f1983e7acfc31cd003bf2e86c0341f89c0c6d6ea"),
+    ),
+    "cp315": (
+        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit12d320ee.nbx1-cp315-cp315-macosx_14_0_arm64.whl",
+         "ab5838504a1dc8e83599a8c4a31a733272a50c3c5d072e0d1abd9e6994b060ae"),
+        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp315-cp315-macosx_14_0_arm64.whl",
+         "49c94c1e34671ecf7d92fe5041efd77d6e8f5f26df434485504df810baac6378"),
     ),
 }
 
