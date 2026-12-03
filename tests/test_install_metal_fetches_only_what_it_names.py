@@ -48,6 +48,18 @@ EXPECTED_METAL_WHEELS: dict = {
         (_R14 + "nbx_triton_apple-0.1.0-cp313-cp313-macosx_14_0_arm64.whl",
          "21d96a90e3d74c6bd4a478610de4135a2fb71bed245f10684ba5eab7829528c7"),
     ),
+    "cp314": (
+        (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp314-cp314-macosx_14_0_arm64.whl",
+         "307178740f59059100e80a1d478c0408fa98d366bd24ee20b26ced5310c07d48"),
+        (_R14 + "nbx_triton_apple-0.1.0-cp314-cp314-macosx_14_0_arm64.whl",
+         "fc546ce668f71a8d9b2539c8f1983e7acfc31cd003bf2e86c0341f89c0c6d6ea"),
+    ),
+    "cp315": (
+        (_R14 + "triton-3.8.0%2Bgit12d320ee.nbx1-cp315-cp315-macosx_14_0_arm64.whl",
+         "ab5838504a1dc8e83599a8c4a31a733272a50c3c5d072e0d1abd9e6994b060ae"),
+        (_R14 + "nbx_triton_apple-0.1.0-cp315-cp315-macosx_14_0_arm64.whl",
+         "49c94c1e34671ecf7d92fe5041efd77d6e8f5f26df434485504df810baac6378"),
+    ),
 }
 
 

@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Windows `triton-windows` floor & `PTXASError` import guidance (`backend/triton_floor.py`, `ops/_configs.py`)**: explicitly name `triton-windows>=3.5.0` (read from the single-source floor declaration) on `win32` both when the installed Triton is below the floor and when importing `triton` / `PTXASError` fails.
 
 ### Added
+- **The Apple GPU on Python 3.14 and 3.15**: `python -m nbxtensor install-metal` (and `neurobrix setup` through it)
+  now installs Triton for Metal under CPython 3.14 and 3.15 on Apple-silicon Macs with macOS 14 or later, from the
+  same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
+  the Metal runtime is the native one (no PyTorch build exists there yet).
 - Public names for what a planner reads: `nbxtensor.ops.matrix_units.matrix_unit` (moved from `ops._configs`, the one
   decision point every library reader now goes through) and `nbxtensor.ops.operand.Spec` (moved from `ops._cost`,
   which imports it); and `nbxtensor.backend.metal_device.device_limits()` (each limit asked through the device door, `nbxtensor.device.apple_gpu_limit(key)`, judged on its own), the Apple GPU's working-set budget and
