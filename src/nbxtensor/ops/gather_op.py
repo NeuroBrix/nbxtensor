@@ -21,8 +21,8 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 #: the extent of the gathered operand along the gather dim in a synthetic launch (`_gather_recipe`): every index is
 #: drawn in [0, this)
 SYNTH_INDEXED_EXTENT = 3
-#: The contract `gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never wrapped). The kernel
-#: repeats the literal (a @jit body reads no module global); a permanent test pins the two equal.
+#: The contract `gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never wrapped),
+#: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 GATHER_OOB = "gather: index out of range"
 
 
@@ -95,7 +95,7 @@ _gather_recipe.description = "gather(N over (outer, dim_size, inner_size), indic
 
 @synthetic(_gather_recipe)
 @tile_independent
-@triton.jit(debug=True)
+@triton.jit
 def gather_kernel(
     inp, index, out,
     N,
@@ -128,14 +128,14 @@ def gather_kernel(
     # Load the gather index value
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
-    # aten's contract 0 <= index < index_bound (the input's extent on dim). A lane outside is refused by name (the
-    # assert where the backend honours it, the fault word where it does not) and masked off, so nothing is read from
+    # aten's contract 0 <= index < index_bound (the input's extent on dim). A lane outside is refused by name through
+    # the fault word, armed on every backend (`backend/faults.fault_channel`), and masked off, so nothing is read from
     # outside the input: its output element is never written from memory the call does not own.
     in_range = (cur_index >= 0) & (cur_index < index_bound)
-    tl.device_assert(in_range | (mask == 0), "gather: index out of range")
     if FAULT_CODE != 0:
-        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (in_range == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     mask = mask & in_range
 
     # Load from input: same outer/inner position, but use cur_index for the gather dim

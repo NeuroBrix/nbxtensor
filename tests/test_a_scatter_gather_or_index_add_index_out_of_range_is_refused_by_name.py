@@ -1,9 +1,9 @@
 """aten's contract for scatter, scatter_add, scatter_reduce, gather and index_add is 0 <= index < size along `dim`
 (unlike index_select, a negative index is NOT counted from the end). An index outside it is refused BY NAME: the
 kernels wrote past the output (scatter family), read past the input (gather) or dropped the source row silently
-(index_add). Each op runs with an index of `size`, of -1 and of -size-1 in a child process (a CUDA device assert ends
-the context: the next sync raises), and the child's output names the op's contract. Each kernel's literal is pinned
-equal to its module constant (a @jit body reads no module global, so the kernel repeats it)."""
+(index_add). Each op runs with an index of `size`, of -1 and of -size-1 in a child process, and the child's output
+names the op's contract: the kernel stores it into the library's fault word, read at the next device-to-host read.
+No bounded kernel compiles in debug mode (it would arm Triton's overflow sanitizer: qa 1550 D1)."""
 import ast
 import inspect
 import os
@@ -14,18 +14,18 @@ import textwrap
 import pytest
 
 OPS = ["scatter", "scatter_add", "scatter_reduce_sum", "scatter_reduce_amax", "scatter_reduce_amin",
-       "scatter_reduce_amax_without_self", "gather", "index_add"]
+       "scatter_reduce_amax_without_self", "gather", "index_add", "embedding", "index_select", "index_put"]
+#: ops that count a negative index from the end (torch's index_select / index_put): -1 is in range for them
+WRAPS = {"index_select", "index_put"}
 NAMES = {"scatter": "scatter: index out of range", "scatter_add": "scatter_add: index out of range",
-         "gather": "gather: index out of range", "index_add": "index_add: index out of range"}
+         "gather": "gather: index out of range", "index_add": "index_add: index out of range",
+         "embedding": "embedding: index out of range", "index_select": "index_select: index out of range",
+         "index_put": "index_put: index out of range"}
 
 
 def _name(op):
-    """The contract the FIRST kernel the op launches names: scatter_reduce's sum runs the scatter_add kernel, and
-    without include_self the identity is written first by the scatter kernel, which meets the bad index first."""
-    if op == "scatter_reduce_sum":
-        return NAMES["scatter_add"]
-    if op.endswith("without_self"):
-        return NAMES["scatter"]
+    """The op's own contract: every kernel a scatter_reduce launches (the identity's scatter, the reduction) reports
+    under the scatter_reduce word."""
     return NAMES.get(op, "scatter_reduce: index out of range")
 
 
@@ -39,7 +39,8 @@ _CHILD = textwrap.dedent('''
     import sys
     import numpy as np
     from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops.index_wrappers import scatter_wrapper, scatter_add_wrapper, gather_wrapper, index_add_wrapper
+    from nbxtensor.ops.index_wrappers import (scatter_wrapper, scatter_add_wrapper, gather_wrapper, index_add_wrapper,
+                                              embedding, index_select_wrapper, index_put_wrapper)
     from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
     op, bad = sys.argv[1], int(sys.argv[2])
     size = 6
@@ -57,6 +58,14 @@ _CHILD = textwrap.dedent('''
         out = scatter_reduce_wrapper(x, 1, index, src, mode, include_self=not op.endswith("without_self"))
     elif op == "gather":
         out = gather_wrapper(x, 1, index)
+    elif op == "embedding":
+        row = {6: 4, -1: -1, -7: -5}[bad]              # the weight x holds 4 rows: 4, -1 and -5 are outside it
+        out = embedding(x, NBXTensor.from_numpy(np.array([0, row, 1], dtype=np.int64)))
+    elif op == "index_select":
+        out = index_select_wrapper(x, 1, NBXTensor.from_numpy(np.array([0, bad, 1], dtype=np.int64)))
+    elif op == "index_put":
+        rows = NBXTensor.from_numpy(np.array([0, 4 if bad >= 0 else -5, 1], dtype=np.int64))   # 4 rows: -5 + 4 < 0
+        out = index_put_wrapper(x, [rows], NBXTensor.from_numpy(np.ones((3, size), np.float32)))
     else:
         ia = np.array([0, bad, 1], dtype=np.int64)
         out = index_add_wrapper(x, 1, NBXTensor.from_numpy(ia), NBXTensor.from_numpy(np.ones((4, 3), np.float32)))
@@ -71,6 +80,8 @@ _CHILD = textwrap.dedent('''
 @pytest.mark.parametrize("op", OPS)
 def test_an_index_out_of_range_is_refused_by_name(op, bad):
     _accelerator()
+    if op in WRAPS and bad == "-1":
+        pytest.skip(f"{op} counts a negative index from the end: -1 is in range")
     value = {"size": 6, "-1": -1, "-size-1": -7}[bad]
     r = subprocess.run([sys.executable, "-c", _CHILD, op, str(value)], capture_output=True, text=True, timeout=600,
                        env=dict(os.environ))
@@ -80,20 +91,28 @@ def test_an_index_out_of_range_is_refused_by_name(op, bad):
     assert _name(op) in said, f"{op} with index {value} failed without naming its contract:\n{said[-2000:]}"
 
 
-def _literals(fn):
-    """The string literals passed to tl.device_assert in the kernel's source."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(fn.fn if hasattr(fn, "fn") else fn)))
-    return [n.args[1].value for n in ast.walk(tree) if isinstance(n, ast.Call)
-            and ast.unparse(n.func).endswith("device_assert") and len(n.args) > 1]
+def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():
+    # qa 1550 D1: debug=True keeps tl.device_assert but also arms Triton's integer-overflow sanitizer over the index
+    # arithmetic; the refusal goes through the library's fault word instead, armed on every backend
+    from nbxtensor.ops import embedding, gather_op, index_add, index_put_op, index_select, scatter_op
+    kernels = [scatter_op.scatter_kernel, scatter_op.scatter_add_kernel, scatter_op.scatter_reduce_amax_kernel,
+               scatter_op.scatter_reduce_amin_kernel, gather_op.gather_kernel, index_add.index_add_gather_kernel,
+               embedding.embedding_kernel, index_put_op.index_put_kernel, index_select.index_select_kernel,
+               index_select.index_select_mid_kernel]
+    for k in kernels:
+        assert not getattr(k, "debug", False), k
+        tree = ast.parse(textwrap.dedent(inspect.getsource(k.fn)))
+        calls = {ast.unparse(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        assert not any(c.endswith("device_assert") for c in calls), (k, calls)
+        assert any(isinstance(n, ast.Name) and n.id == "FAULT_CODE" for n in ast.walk(tree)), k
 
 
-def test_each_kernel_names_its_module_constant():
+def test_each_wrapper_arms_the_word_with_its_ops_contract():
+    from nbxtensor.backend import faults
     from nbxtensor.ops import gather_op, index_add, scatter_op
-    pairs = [(scatter_op.scatter_kernel, scatter_op.SCATTER_OOB),
-             (scatter_op.scatter_add_kernel, scatter_op.SCATTER_ADD_OOB),
-             (scatter_op.scatter_reduce_amax_kernel, scatter_op.SCATTER_REDUCE_OOB),
-             (scatter_op.scatter_reduce_amin_kernel, scatter_op.SCATTER_REDUCE_OOB),
-             (gather_op.gather_kernel, gather_op.GATHER_OOB),
-             (index_add.index_add_gather_kernel, index_add.INDEX_ADD_OOB)]
-    for kernel, const in pairs:
-        assert _literals(kernel) == [const], (kernel, _literals(kernel), const)
+    src = inspect.getsource(__import__("nbxtensor.ops.index_wrappers", fromlist=["x"]))
+    src += inspect.getsource(__import__("nbxtensor.ops.reduction_wrappers", fromlist=["x"]))
+    for const in ("GATHER_OOB", "SCATTER_OOB", "SCATTER_ADD_OOB", "SCATTER_REDUCE_OOB", "INDEX_ADD_OOB",
+                  "EMBEDDING_OOB", "INDEX_SELECT_OOB", "INDEX_PUT_OOB"):
+        assert f"fault_channel({const}," in src, const
+    assert faults.device_fault_code_cached_armed(gather_op.GATHER_OOB) != 0      # armed: never the disarmed 0

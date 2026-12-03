@@ -67,6 +67,9 @@ _BACKEND_MEMORY_IS_HOST_READABLE = {"cuda": False, "hip": False, "metal": True}
 _FAULT_MESSAGES: list = []
 _FAULT_BUFFERS: dict = {}
 _FAULT_LOCK = threading.Lock()
+#: whether a bounded kernel has been handed the word: until then a backend whose memory the host cannot read has
+#: nothing to copy back at a sync
+_BOUND_ARMED = False
 
 
 def register_device_fault(message: str) -> int:
@@ -95,29 +98,25 @@ def device_fault_code_cached(message: str) -> int:
 
 
 def fault_channel(message: str, spare: 'NBXTensor') -> tuple:
-    """`(pointer_argument, FAULT_CODE)` for a kernel that carries the channel.
+    """`(fault word, FAULT_CODE)` for a kernel that bounds its indices: ARMED on every backend.
 
-    Where the backend HONOURS `tl.device_assert`, the code is 0 and the
-    generated kernel contains no fault store at all — proven on the emitted
-    code, not assumed: with FAULT_CODE=0 the body carries neither the store nor
-    the reduction that feeds it. The pointer is then a bound-but-unread
-    argument, so `spare` — a tensor the call already owns — is handed over and
-    NOTHING IS ALLOCATED.
+    The bounded kernels (embedding, index_select, index_put, gather, the scatter family, index_add) compile WITHOUT
+    `debug=True`: Triton's debug mode keeps `tl.device_assert` but also arms its integer-overflow sanitizer over the
+    kernel's index arithmetic, a cost on the hot path (qa 1550 D1, 2026-12-03). A lane out of range instead STORES
+    its code into this word, predicated on that lane, and is masked off; the word is read at the syncs and the
+    device-to-host reads that already happen (`check_device_faults`): directly where the host reads device memory,
+    by one 4-byte copy where it does not, and only once one of these kernels has run. `spare` names the device.
 
-    That matters because the fault buffer is never freed by contract (a frozen
-    replay plan records its raw pointer), so allocating it on a backend that
-    can never write to it is a permanent allocation for a dead path. Reported
-    from the other machine 2026-09-11, whose CUDA proof also says the guard
-    itself holds: three kernels refuse an out-of-range index by name, six
-    outputs identical, +0.13% wall.
+    The word is never freed by contract (a frozen replay plan records its raw pointer)."""
+    global _BOUND_ARMED
+    _BOUND_ARMED = True
+    return device_fault_buffer(spare._device_idx), device_fault_code_cached_armed(message)
 
-    `spare` is never dereferenced through this argument on that path; passing
-    the output tensor is therefore safe and costs nothing.
-    """
-    code = device_fault_code_cached(message)
-    if code == 0:
-        return spare, 0
-    return device_fault_buffer(spare._device_idx), code
+
+@functools.lru_cache(maxsize=None)
+def device_fault_code_cached_armed(message: str) -> int:
+    """The non-zero code of `message`, memoised: it runs at every launch of a bounded kernel."""
+    return register_device_fault(message)
 
 
 def device_fault_buffer(device_idx: int) -> 'NBXTensor':
@@ -159,27 +158,43 @@ def drop_device_fault_buffers() -> None:
 def check_device_faults() -> None:
     """Raise if any kernel reported a broken contract since the last check.
 
-    Reads the status word straight at its own address: this runs only after
-    a flush (a completed sync, or a copy that flushed), and only on a
-    backend whose device memory the host can read directly. The word is
-    cleared as it is read, so one violation raises once.
+    Runs only after a flush (a completed sync, or a device-to-host copy that flushed). Where the host reads device
+    memory directly the word is read at its own address; elsewhere (CUDA, HIP) by ONE 4-byte device-to-host copy per
+    device word through the runtime's own copy (`DeviceAllocator.memcpy_direct`: no interceptor, no check of its
+    own), and only once a bounded kernel has been handed the word (`fault_channel`). The word is cleared as it is
+    read, so one violation raises once.
     """
     if not _FAULT_BUFFERS:
         return
-    if not _caps._backend_capability(
-            _BACKEND_MEMORY_IS_HOST_READABLE, "_BACKEND_MEMORY_IS_HOST_READABLE",
-            "whether the host can read its device memory directly"):
+    readable = _caps._backend_capability(
+        _BACKEND_MEMORY_IS_HOST_READABLE, "_BACKEND_MEMORY_IS_HOST_READABLE",
+        "whether the host can read its device memory directly")
+    if not readable and not _BOUND_ARMED:
         return
     for device_idx, buf in list(_FAULT_BUFFERS.items()):
-        word = ctypes.c_int32.from_address(buf.data_ptr())
-        code = word.value
+        code = _read_and_clear(buf, readable)
         if code:
-            word.value = 0
             message = (_FAULT_MESSAGES[code - 1]
                        if 1 <= code <= len(_FAULT_MESSAGES)
                        else f"unregistered fault code {code}")
             raise RuntimeError(
                 f"device-side contract violated on device {device_idx}: "
                 f"{message}. The kernel reported it through the fault "
-                f"channel because this backend does not honour "
-                f"`tl.device_assert`; the fault is at or before this point.")
+                f"word; the fault is at or before this point.")
+
+
+def _read_and_clear(buf: 'NBXTensor', readable: bool) -> int:
+    """The word's code, then the word zeroed: in place where the host reads device memory, else one 4-byte copy back
+    and a 4-byte device memset."""
+    if readable:
+        word = ctypes.c_int32.from_address(buf.data_ptr())
+        code = word.value
+        if code:
+            word.value = 0
+        return code
+    from nbxtensor.memory.allocator import DeviceAllocator
+    host = ctypes.c_int32(0)
+    DeviceAllocator.memcpy_direct(ctypes.addressof(host), buf.data_ptr(), 4, kind=2)
+    if host.value:
+        DeviceAllocator.memset_direct(buf.data_ptr(), 0, 4)
+    return host.value

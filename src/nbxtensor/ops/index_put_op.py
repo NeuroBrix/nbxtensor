@@ -25,9 +25,7 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 
-#: The contract this kernel enforces. Triton forbids reading a module global
-#: from inside a @jit body, so the kernel repeats the literal; the permanent
-#: test pins the two equal so they cannot drift.
+#: The contract this kernel enforces: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 INDEX_PUT_OOB = "index_put: index out of range"
 
 
@@ -53,7 +51,7 @@ _index_put_recipe.description = "index_put(N values into R rows of T, in-range r
 
 @synthetic(_index_put_recipe)
 @tile_dependent("duplicate indices write one address (an accumulate, or the last writer)")
-@triton.jit(debug=True)
+@triton.jit
 def index_put_kernel(
     out_ptr, idx_ptr, val_ptr,
     T, N, R, fault_ptr,
@@ -66,13 +64,15 @@ def index_put_kernel(
 
     `R` = rows of `out` (its leading dim). A negative index counts from
     the end (torch semantics); an index still out of [0, R) after that
-    TRAPS via `tl.device_assert` (kept in the binary by `debug=True`)
+    is refused by name, through the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
+    code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
+    and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
+    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03),
     where torch's index_put raises — the FlagGems-lineage kernel wrote
     through it to memory outside the tensor, silently
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
 
-    That assert is honoured on CUDA and ROCm and NOT on Metal, which
-    computes its predicate and discards it (measured 2026-09-10). Here
+    (History: a device assert is discarded on Metal, measured 2026-09-10.) Here
     that was not a wrong value, it was the WRITE ITSELF: the store's mask
     was `off < N` alone, so `dst = row * T + t` with an out-of-range row
     wrote outside the tensor — 8 floats past the end of a 24-float
@@ -96,12 +96,12 @@ def index_put_kernel(
     row = tl.where(row < 0, row + R, row)
     # Masked lanes loaded `other=0` and are in range by construction.
     row_valid = (row >= 0) & (row < R)
-    tl.device_assert(row_valid, "index_put: index out of range")
     if FAULT_CODE != 0:
         # Lanes past N loaded `other=0`; they must not report (and `R == 0`
         # would make even row 0 invalid, so `mask` has to gate this).
-        if tl.max(tl.where(mask & (row_valid == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (row_valid == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     # A legal address, so no memory outside the tensor is touched before the
     # refusal is observed. Not a rescue: the run refuses either way.
     dst = tl.where(row_valid, row, 0) * T + t

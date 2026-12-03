@@ -47,7 +47,7 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 SYNTH_OUTER = 2
 
 #: The contract `index_add_gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never dropped).
-#: The kernel repeats the literal (a @jit body reads no module global); a permanent test pins the two equal.
+#: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 INDEX_ADD_OOB = "index_add: index out of range"
 
 
@@ -79,7 +79,7 @@ _index_add_recipe.description = "index_add(inner_size, outer 2 x inp_shape_dim r
 
 @synthetic(_index_add_recipe)
 @tile_independent
-@triton.jit(debug=True)
+@triton.jit
 def index_add_gather_kernel(
     x, src, index, out,
     dim_size, inp_shape_dim, inner_size, alpha,
@@ -108,6 +108,20 @@ def index_add_gather_kernel(
     out_base = o * (inp_shape_dim * inner_size) + d * inner_size + inner
     base = tl.load(x + out_base, mask=inner_mask, other=0.0).to(tl.float32)
 
+    # aten's contract 0 <= index < inp_shape_dim: a source row whose destination lies outside was DROPPED (no
+    # program owns it). It is refused by name through the fault word, armed on every backend: ONE program (the first
+    # cell) scans the index once, INNER_BLOCK entries at a time, and each failing entry stores the code (predicated).
+    # Checked inside the fold loop below by every program, it cost 1.6x on a 2048-row index_add (V100, 2026-12-03).
+    if FAULT_CODE != 0:
+        if pid == 0:
+            for j0 in range(0, dim_size, INNER_BLOCK):
+                jj = j0 + tl.arange(0, INNER_BLOCK)
+                live = jj < dim_size
+                dj = tl.load(index + jj, mask=live, other=0).to(tl.int64)
+                _bad = live & ((dj < 0) | (dj >= inp_shape_dim))
+                _zero = tl.zeros_like(_bad).to(tl.int32)
+                tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
+
     # torch's deterministic CUDA index_add_ computes the per-destination
     # segment sum SEPARATELY (0-initialised, ascending-j sequential
     # fold) and adds it to `self` ONCE at the end — NOT folding into
@@ -120,14 +134,6 @@ def index_add_gather_kernel(
     # differently and break bit-exactness vs torch.
     for j in range(0, dim_size):
         dest = tl.load(index + j).to(tl.int64)
-        # aten's contract 0 <= index < inp_shape_dim: a source row whose destination lies outside was DROPPED (no
-        # program owns it). It is refused by name: the assert where the backend honours it, the fault word where it
-        # does not; only the program of destination 0 reports, so one bad row stores the word once per slab.
-        in_range = (dest >= 0) & (dest < inp_shape_dim)
-        tl.device_assert(in_range | (d != 0), "index_add: index out of range")
-        if FAULT_CODE != 0:
-            if (d == 0) & (in_range == 0):
-                tl.store(fault_ptr, FAULT_CODE)
         if dest == d:
             sv = tl.load(src + src_o + j * src_stride_dim,
                          mask=inner_mask, other=0.0).to(tl.float32)

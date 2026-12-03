@@ -18,8 +18,7 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 #: The contracts these kernels enforce: aten's 0 <= index < size along `dim` (an index outside is refused, never
-#: wrapped, never written past the output). Triton forbids reading a module global inside a @jit body, so each kernel
-#: repeats its literal; a permanent test pins the two equal.
+#: wrapped, never written past the output), each the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 SCATTER_OOB = "scatter: index out of range"
 SCATTER_ADD_OOB = "scatter_add: index out of range"
 SCATTER_REDUCE_OOB = "scatter_reduce: index out of range"
@@ -107,7 +106,7 @@ _scatter_recipe.description = "scatter(N over (outer, dim_size, inner_size), ind
 
 @synthetic(_scatter_recipe)
 @tile_dependent("duplicate indices write one address: the last writer wins, an order")
-@triton.jit(debug=True)
+@triton.jit
 def scatter_kernel(
     src, index, out,
     N,
@@ -133,15 +132,14 @@ def scatter_kernel(
     # Load scatter index
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
-    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name: the
-    # assert halts it where the backend honours it (CUDA, ROCm: the next sync raises), the fault word reports it where
-    # the backend does not (FAULT_CODE != 0), and the lane is masked off so nothing is written past the output before
-    # the refusal arrives.
+    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name through
+    # the fault word, armed on every backend (`backend/faults.fault_channel`: no debug=True, no device assert), and is
+    # masked off so nothing is written past the output before the refusal arrives at the next sync.
     in_range = (cur_index >= 0) & (cur_index < index_bound)
-    tl.device_assert(in_range | (mask == 0), "scatter: index out of range")
     if FAULT_CODE != 0:
-        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (in_range == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     mask = mask & in_range
 
     # Load source value
@@ -154,7 +152,7 @@ def scatter_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may add into one address (an atomic accumulate)")
-@triton.jit(debug=True)
+@triton.jit
 def scatter_add_kernel(
     src, index, out,
     N,
@@ -179,15 +177,14 @@ def scatter_add_kernel(
 
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
-    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name: the
-    # assert halts it where the backend honours it (CUDA, ROCm: the next sync raises), the fault word reports it where
-    # the backend does not (FAULT_CODE != 0), and the lane is masked off so nothing is written past the output before
-    # the refusal arrives.
+    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name through
+    # the fault word, armed on every backend (`backend/faults.fault_channel`: no debug=True, no device assert), and is
+    # masked off so nothing is written past the output before the refusal arrives at the next sync.
     in_range = (cur_index >= 0) & (cur_index < index_bound)
-    tl.device_assert(in_range | (mask == 0), "scatter_add: index out of range")
     if FAULT_CODE != 0:
-        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (in_range == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     mask = mask & in_range
 
     src_offset = outer_idx * src_stride_outer + dim_idx * src_stride_dim + inner_idx * src_stride_inner
@@ -202,7 +199,7 @@ def scatter_add_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may reduce into one address (an atomic max)")
-@triton.jit(debug=True)
+@triton.jit
 def scatter_reduce_amax_kernel(
     src, index, out,
     N,
@@ -227,15 +224,14 @@ def scatter_reduce_amax_kernel(
 
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
-    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name: the
-    # assert halts it where the backend honours it (CUDA, ROCm: the next sync raises), the fault word reports it where
-    # the backend does not (FAULT_CODE != 0), and the lane is masked off so nothing is written past the output before
-    # the refusal arrives.
+    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name through
+    # the fault word, armed on every backend (`backend/faults.fault_channel`: no debug=True, no device assert), and is
+    # masked off so nothing is written past the output before the refusal arrives at the next sync.
     in_range = (cur_index >= 0) & (cur_index < index_bound)
-    tl.device_assert(in_range | (mask == 0), "scatter_reduce: index out of range")
     if FAULT_CODE != 0:
-        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (in_range == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     mask = mask & in_range
 
     src_offset = outer_idx * src_stride_outer + dim_idx * src_stride_dim + inner_idx * src_stride_inner
@@ -246,7 +242,7 @@ def scatter_reduce_amax_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may reduce into one address (an atomic min)")
-@triton.jit(debug=True)
+@triton.jit
 def scatter_reduce_amin_kernel(
     src, index, out,
     N,
@@ -271,15 +267,14 @@ def scatter_reduce_amin_kernel(
 
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
-    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name: the
-    # assert halts it where the backend honours it (CUDA, ROCm: the next sync raises), the fault word reports it where
-    # the backend does not (FAULT_CODE != 0), and the lane is masked off so nothing is written past the output before
-    # the refusal arrives.
+    # aten's contract 0 <= index < index_bound (the output's extent on dim). A lane outside is refused by name through
+    # the fault word, armed on every backend (`backend/faults.fault_channel`: no debug=True, no device assert), and is
+    # masked off so nothing is written past the output before the refusal arrives at the next sync.
     in_range = (cur_index >= 0) & (cur_index < index_bound)
-    tl.device_assert(in_range | (mask == 0), "scatter_reduce: index out of range")
     if FAULT_CODE != 0:
-        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (in_range == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     mask = mask & in_range
 
     src_offset = outer_idx * src_stride_outer + dim_idx * src_stride_dim + inner_idx * src_stride_inner

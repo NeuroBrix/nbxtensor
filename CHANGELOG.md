@@ -14,9 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name before any launch.
 - **An index out of range is refused by name** in `scatter`, `scatter_add`, `scatter_reduce`, `gather` and
   `index_add` (aten's contract 0 <= index < size; a negative index is not counted from the end): `"<op>: index out of
-  range"`, through the device assert where the backend honours it and the fault word where it does not. The lane is
-  masked off, so nothing is written past the output or read past the input before the refusal arrives, and
-  `index_add` no longer drops the source row silently.
+  range"`, through the library's fault word, now armed on every backend: the failing lane stores its code (a
+  predicated store) and the word is read at the next sync or device-to-host read (on CUDA and HIP by one 4-byte
+  copy, only once a bounded kernel has run). The lane is masked off, so nothing is written past the output or read
+  past the input before the refusal arrives, and `index_add` no longer drops the source row silently.
+- **No bounded index kernel compiles in Triton's debug mode** (`embedding`, `index_select`, `index_put`, `gather`,
+  the scatter family, `index_add`): debug mode kept `tl.device_assert` but also armed Triton's integer-overflow
+  sanitizer over the index arithmetic; the refusal by name now goes through the fault word above.
 - **Public text**: the README says `macOS (Metal)`, and platform caveats are reworded.
 
 ## [0.1.14] - 2026-12-01
