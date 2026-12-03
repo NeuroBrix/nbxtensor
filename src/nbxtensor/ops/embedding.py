@@ -32,7 +32,7 @@ def embedding_kernel(
     It is refused through the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
-    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03). (The Metal backend discards a
+    arithmetic, a hot-path cost (2026-12-03). (The Metal backend discards a
     device assert's predicate, measured 2026-09-10: this kernel read 4 floats past a 24-float weight there before the
     word existed.)
 

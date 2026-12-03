@@ -3,7 +3,7 @@
 kernels wrote past the output (scatter family), read past the input (gather) or dropped the source row silently
 (index_add). Each op runs with an index of `size`, of -1 and of -size-1 in a child process, and the child's output
 names the op's contract: the kernel stores it into the library's fault word, read at the next device-to-host read.
-No bounded kernel compiles in debug mode (it would arm Triton's overflow sanitizer: qa 1550 D1)."""
+No bounded kernel compiles in debug mode (it would arm Triton's overflow sanitizer)."""
 import ast
 import inspect
 import os
@@ -92,7 +92,7 @@ def test_an_index_out_of_range_is_refused_by_name(op, bad):
 
 
 def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():
-    # qa 1550 D1: debug=True keeps tl.device_assert but also arms Triton's integer-overflow sanitizer over the index
+    # debug=True keeps tl.device_assert but also arms Triton's integer-overflow sanitizer over the index
     # arithmetic; the refusal goes through the library's fault word instead, armed on every backend
     from nbxtensor.ops import embedding, gather_op, index_add, index_put_op, index_select, scatter_op
     kernels = [scatter_op.scatter_kernel, scatter_op.scatter_add_kernel, scatter_op.scatter_reduce_amax_kernel,
