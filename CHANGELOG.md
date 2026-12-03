@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.17] - 2026-12-03
 ### Fixed
 - **`scatter_reduce` with `include_self=False` keeps what no index reaches**: a position no index reaches keeps the
   input's value, a reached one is the reduction of the values scattered there alone (the whole output was filled with
@@ -34,8 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Element-wise tile proof free-VRAM pre-check (`ops/ew_proof_child.py`)**: query NVML free memory on single-card runs in `proof_device()` and refuse by name with `ProofCouldNotRun` before spawning a child CUDA context when free VRAM is below 512 MiB, preventing on-the-spot proofs from OOMing a card holding a loaded model.
-
-## [Unreleased]
 
 ## [0.1.16] - 2026-12-02
 ### Fixed
