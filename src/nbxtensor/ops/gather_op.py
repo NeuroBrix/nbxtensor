@@ -21,6 +21,9 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 #: the extent of the gathered operand along the gather dim in a synthetic launch (`_gather_recipe`): every index is
 #: drawn in [0, this)
 SYNTH_INDEXED_EXTENT = 3
+#: The contract `gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never wrapped). The kernel
+#: repeats the literal (a @jit body reads no module global); a permanent test pins the two equal.
+GATHER_OOB = "gather: index out of range"
 
 
 def radix_strides(S, names, extents):
@@ -65,8 +68,10 @@ def _gather_recipe(S):
     inner_size), each through its stride parameters (`radix_strides`: no two positions of the output collide, so the
     result is the same at every tile). Each buffer's extent is 1 + the largest offset the kernel forms over its N
     positions (`flat_reach`), the input's with the largest index an in-range index can take; every index drawn in
-    [0, SYNTH_INDEXED_EXTENT). The grid is the call site's: cdiv(N, tile) on one axis."""
+    [0, SYNTH_INDEXED_EXTENT), the bound `index_bound` that extent. The grid is the call site's: cdiv(N, tile) on one
+    axis."""
     n, k = S.n, SYNTH_INDEXED_EXTENT
+    bound = S.int("index_bound", k)     # the variant's own specialization of the bound; every index drawn below it
     inner = S.int("inner_size", 3)
     dim = S.int("dim_size", 2)
     inner = outer_kept_at_zero(S, ["idx_stride_outer", "out_stride_outer", "inp_stride_outer"], inner, dim)
@@ -77,8 +82,8 @@ def _gather_recipe(S):
     args = {"N": n, "outer_size": S.int("outer_size", outer), "dim_size": dim, "inner_size": inner,
             "idx_stride_outer": io, "idx_stride_dim": idd, "idx_stride_inner": ii,
             "out_stride_outer": oo, "out_stride_dim": od, "out_stride_inner": oi,
-            "inp_stride_outer": po, "inp_dim_stride": pk, "inp_stride_inner": pi}
-    args["index"] = S.index("index", flat_reach(n, dim, inner, io, idd, ii), k)
+            "inp_stride_outer": po, "inp_dim_stride": pk, "inp_stride_inner": pi, "index_bound": bound}
+    args["index"] = S.index("index", flat_reach(n, dim, inner, io, idd, ii), min(k, bound))
     args["out"] = S.buf("out", flat_reach(n, dim, inner, oo, od, oi))
     args["inp"] = S.buf("inp", flat_reach(n, dim, inner, po, 0, pi) + (k - 1) * pk)
     return args, None
@@ -90,7 +95,7 @@ _gather_recipe.description = "gather(N over (outer, dim_size, inner_size), indic
 
 @synthetic(_gather_recipe)
 @tile_independent
-@triton.jit
+@triton.jit(debug=True)
 def gather_kernel(
     inp, index, out,
     N,
@@ -99,6 +104,8 @@ def gather_kernel(
     inp_stride_outer, inp_stride_inner,
     out_stride_outer, out_stride_dim, out_stride_inner,
     outer_size, dim_size, inner_size,
+    index_bound, fault_ptr,
+    FAULT_CODE: tl.constexpr,
     BLOCK_SIZE: tl.constexpr,
 ):
     """Gather kernel — works for any tensor rank via pre-computed strides.
@@ -121,6 +128,15 @@ def gather_kernel(
     # Load the gather index value
     idx_offset = outer_idx * idx_stride_outer + dim_idx * idx_stride_dim + inner_idx * idx_stride_inner
     cur_index = tl.load(index + idx_offset, mask=mask, other=0)
+    # aten's contract 0 <= index < index_bound (the input's extent on dim). A lane outside is refused by name (the
+    # assert where the backend honours it, the fault word where it does not) and masked off, so nothing is read from
+    # outside the input: its output element is never written from memory the call does not own.
+    in_range = (cur_index >= 0) & (cur_index < index_bound)
+    tl.device_assert(in_range | (mask == 0), "gather: index out of range")
+    if FAULT_CODE != 0:
+        if tl.max(tl.where(mask & (in_range == 0), 1, 0)) != 0:
+            tl.store(fault_ptr, FAULT_CODE)
+    mask = mask & in_range
 
     # Load from input: same outer/inner position, but use cur_index for the gather dim
     inp_offset = outer_idx * inp_stride_outer + cur_index * inp_dim_stride + inner_idx * inp_stride_inner

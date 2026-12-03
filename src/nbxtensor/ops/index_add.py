@@ -46,6 +46,10 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 #: the outer extent of a synthetic launch of `index_add_gather_kernel` (not an argument of the kernel: the grid's)
 SYNTH_OUTER = 2
 
+#: The contract `index_add_gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never dropped).
+#: The kernel repeats the literal (a @jit body reads no module global); a permanent test pins the two equal.
+INDEX_ADD_OOB = "index_add: index out of range"
+
 
 def _index_add_recipe(S):
     """The synthetic launch of `index_add_gather_kernel` (`ops/ew_synthetic.py`): inner_size = the ladder's count,
@@ -75,11 +79,13 @@ _index_add_recipe.description = "index_add(inner_size, outer 2 x inp_shape_dim r
 
 @synthetic(_index_add_recipe)
 @tile_independent
-@triton.jit
+@triton.jit(debug=True)
 def index_add_gather_kernel(
     x, src, index, out,
     dim_size, inp_shape_dim, inner_size, alpha,
     src_stride_outer, src_stride_dim, src_stride_inner,
+    fault_ptr,
+    FAULT_CODE: tl.constexpr,
     INNER_BLOCK: tl.constexpr,
 ):
     """One program == one (outer, dest, inner-tile) output cell.
@@ -114,6 +120,14 @@ def index_add_gather_kernel(
     # differently and break bit-exactness vs torch.
     for j in range(0, dim_size):
         dest = tl.load(index + j).to(tl.int64)
+        # aten's contract 0 <= index < inp_shape_dim: a source row whose destination lies outside was DROPPED (no
+        # program owns it). It is refused by name: the assert where the backend honours it, the fault word where it
+        # does not; only the program of destination 0 reports, so one bad row stores the word once per slab.
+        in_range = (dest >= 0) & (dest < inp_shape_dim)
+        tl.device_assert(in_range | (d != 0), "index_add: index out of range")
+        if FAULT_CODE != 0:
+            if (d == 0) & (in_range == 0):
+                tl.store(fault_ptr, FAULT_CODE)
         if dest == d:
             sv = tl.load(src + src_o + j * src_stride_dim,
                          mask=inner_mask, other=0.0).to(tl.float32)
