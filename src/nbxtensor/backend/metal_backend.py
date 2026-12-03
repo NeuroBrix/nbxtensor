@@ -593,7 +593,7 @@ def ensure_triton_metal_or_raise() -> None:
             "supply-chain surface you did not consent to.\n"
             "\n"
             "Alternative: the PyTorch engine (--compiled) runs on the Apple GPU "
-            "through MPS (pip install torch \"neurobrix[pytorch]\")."
+            "through MPS (pip install neurobrix, then neurobrix setup --branch pytorch)."
         )
 
     if not metal_binding_available():
