@@ -46,6 +46,10 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 #: the outer extent of a synthetic launch of `index_add_gather_kernel` (not an argument of the kernel: the grid's)
 SYNTH_OUTER = 2
 
+#: The contract `index_add_gather_kernel` enforces: aten's 0 <= index < size along `dim` (refused, never dropped).
+#: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
+INDEX_ADD_OOB = "index_add: index out of range"
+
 
 def _index_add_recipe(S):
     """The synthetic launch of `index_add_gather_kernel` (`ops/ew_synthetic.py`): inner_size = the ladder's count,
@@ -80,6 +84,8 @@ def index_add_gather_kernel(
     x, src, index, out,
     dim_size, inp_shape_dim, inner_size, alpha,
     src_stride_outer, src_stride_dim, src_stride_inner,
+    fault_ptr,
+    FAULT_CODE: tl.constexpr,
     INNER_BLOCK: tl.constexpr,
 ):
     """One program == one (outer, dest, inner-tile) output cell.
@@ -101,6 +107,20 @@ def index_add_gather_kernel(
 
     out_base = o * (inp_shape_dim * inner_size) + d * inner_size + inner
     base = tl.load(x + out_base, mask=inner_mask, other=0.0).to(tl.float32)
+
+    # aten's contract 0 <= index < inp_shape_dim: a source row whose destination lies outside was DROPPED (no
+    # program owns it). It is refused by name through the fault word, armed on every backend: ONE program (the first
+    # cell) scans the index once, INNER_BLOCK entries at a time, and each failing entry stores the code (predicated).
+    # Checked inside the fold loop below by every program, it cost 1.6x on a 2048-row index_add (V100, 2026-12-03).
+    if FAULT_CODE != 0:
+        if pid == 0:
+            for j0 in range(0, dim_size, INNER_BLOCK):
+                jj = j0 + tl.arange(0, INNER_BLOCK)
+                live = jj < dim_size
+                dj = tl.load(index + jj, mask=live, other=0).to(tl.int64)
+                _bad = live & ((dj < 0) | (dj >= inp_shape_dim))
+                _zero = tl.zeros_like(_bad).to(tl.int32)
+                tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
 
     # torch's deterministic CUDA index_add_ computes the per-destination
     # segment sum SEPARATELY (0-initialised, ascending-j sequential

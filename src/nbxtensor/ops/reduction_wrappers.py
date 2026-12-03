@@ -7,7 +7,7 @@ import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -91,6 +91,7 @@ from nbxtensor.ops.depthwise_conv2d import depthwise_conv2d_kernel
 from nbxtensor.ops.batch_norm import batch_norm_forward_kernel
 from nbxtensor.ops.cumsum import scan_part_sum_kernel, add_base_sum_kernel
 from nbxtensor.ops.scatter_op import scatter_kernel, scatter_add_kernel, scatter_reduce_amax_kernel, scatter_reduce_amin_kernel
+from nbxtensor.ops.scatter_op import SCATTER_REDUCE_OOB
 from nbxtensor.ops.scatter_op import collapsed_strides
 from nbxtensor.ops.gather_op import gather_kernel
 from nbxtensor.ops.avg_pool2d import avg_pool2d_forward_kernel
@@ -791,28 +792,42 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
         return out_flat.to(x.dtype).view(shape)
 
 
+#: the reduction modes `scatter_reduce_wrapper` runs, each with its kernel; any other (aten also names prod and mean)
+#: is refused by name before anything is launched
+_SCATTER_REDUCE_KERNELS = {"sum": scatter_add_kernel, "add": scatter_add_kernel,
+                           "amax": scatter_reduce_amax_kernel, "amin": scatter_reduce_amin_kernel}
+
+
+def _scatter_reduce_identity(reduce: str, dtype):
+    """The identity of `reduce` in `dtype`, what a reached position starts from when include_self is False: 0 for a
+    sum, -inf / +inf for amax / amin on a floating dtype, the integer's lowest / highest value otherwise."""
+    if reduce in ("sum", "add"):
+        return 0
+    if dtype in _FLOATING_DTYPES:
+        return float("-inf") if reduce == "amax" else float("inf")
+    import numpy as np
+    numpy_name = next(n for n, d in _NUMPY_DTYPE_MAP.items() if d == dtype)     # the table maps numpy name -> dtype
+    info = np.iinfo(numpy_name)
+    return int(info.min) if reduce == "amax" else int(info.max)
+
+
 def scatter_reduce_wrapper(input, dim: int, index,
                            src, reduce: str,
                            include_self: bool = True) :
     """scatter_reduce: accumulate src into input along dim using reduce mode.
-    Supported modes: sum, amax, amin. All use Triton atomic ops."""
+    Supported modes: sum, amax, amin (Triton atomics); prod and mean are refused by name.
+
+    include_self=False (aten): a position some index reaches is the reduction of the values scattered there alone;
+    a position no index reaches keeps `input`'s value. The output starts as a copy of `input`; one scatter writes the
+    mode's identity at the REACHED positions only (duplicates write the same value), then the reduction runs."""
+    if reduce not in _SCATTER_REDUCE_KERNELS:
+        raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, amax, amin are)")
     input = input.contiguous()
     src = src.contiguous()
     index = index.contiguous()
     dim = dim % input.ndim
 
-    if include_self:
-        out = input.clone()
-    else:
-        if reduce == "sum" or reduce == "add":
-            out = NBXTensor.zeros_like(input)
-        elif reduce == "amax":
-            out = NBXTensor.empty_like(input, float('-inf'))
-        elif reduce == "amin":
-            out = NBXTensor.empty_like(input, float('inf'))
-        else:
-            out = input.clone()
-
+    out = input.clone()
     N = index.numel()
     if N == 0:
         return out
@@ -826,23 +841,19 @@ def scatter_reduce_wrapper(input, dim: int, index,
     dim_size = index.shape[dim]
 
     out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_reduce")
-    stride_args = (
-        src, index, out, N,
-        out_dim,
-        *collapsed_strides(src, dim, index, "scatter_reduce", bounded_on_dim=True),
-        *collapsed_strides(index, dim, index, "scatter_reduce"),
-        out_outer, out_inner,
-        outer_size, dim_size, inner_size,
-    )
+    index_strides = collapsed_strides(index, dim, index, "scatter_reduce")
+    tail = (out_outer, out_inner, outer_size, dim_size, inner_size,
+            out.shape[dim], *fault_channel(SCATTER_REDUCE_OOB, out))
 
     set_device(out)
-    if reduce == "sum" or reduce == "add":
-        scatter_add_kernel[_ew._1d_grid(N)](*stride_args, **_ew_meta(N))
-    elif reduce == "amax":
-        scatter_reduce_amax_kernel[_ew._1d_grid(N)](*stride_args, **_ew_meta(N))
-    elif reduce == "amin":
-        scatter_reduce_amin_kernel[_ew._1d_grid(N)](*stride_args, **_ew_meta(N))
-    else:
-        raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented")
-
+    if not include_self:
+        identity = NBXTensor.empty_like(index, dtype=out.dtype).fill_(_scatter_reduce_identity(reduce, out.nbx_dtype))
+        scatter_kernel[_ew._1d_grid(N)](
+            identity, index, out, N, out_dim,
+            *collapsed_strides(identity, dim, index, "scatter_reduce", bounded_on_dim=True),
+            *index_strides, *tail, **_ew_meta(N))
+    _SCATTER_REDUCE_KERNELS[reduce][_ew._1d_grid(N)](
+        src, index, out, N, out_dim,
+        *collapsed_strides(src, dim, index, "scatter_reduce", bounded_on_dim=True),
+        *index_strides, *tail, **_ew_meta(N))
     return out

@@ -7,13 +7,11 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 
-#: The contract this kernel enforces. Triton forbids reading a module global
-#: from inside a @jit body, so the kernel repeats the literal; the permanent
-#: test pins the two equal so they cannot drift.
+#: The contract this kernel enforces: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 EMBEDDING_OOB = "embedding: index out of range"
 
 
-@triton.jit(debug=True)
+@triton.jit
 def embedding_kernel(
     output_ptr, indices_ptr, weight_ptr,
     V, fault_ptr,
@@ -31,28 +29,18 @@ def embedding_kernel(
     raises, and the port read the weight row at that address, silently
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
 
-    It is refused through TWO channels because one of them is not
-    universal:
-
-      `tl.device_assert`, kept in the binary by `debug=True`, halts the
-      thread on CUDA and ROCm and the next sync raises.
-
-      `FAULT_CODE`, a compile-time constant, is the same refusal for a
-      backend that does NOT honour that assert. The Metal backend
-      computes the assert predicate and discards it (measured
-      2026-09-10), so this kernel read past the end of the weight there
-      — 4 floats past a 24-float tensor in the eight-float reproducer.
-      A non-zero code makes the kernel store it into the fault word,
-      which `check_device_faults` raises on at the next host
-      observation. The wrapper passes 0 where the assert is honoured,
-      and then not one instruction of this is emitted.
+    It is refused through the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
+    code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
+    and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
+    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03). (The Metal backend discards a
+    device assert's predicate, measured 2026-09-10: this kernel read 4 floats past a 24-float weight there before the
+    word existed.)
 
     The address is also made LEGAL before it is used. That is not a
     fallback and it does not rescue the run — the run refuses at the
     next observation either way. It is there because the refusal is
-    asynchronous on this path, and a kernel must not corrupt memory in
-    the interval before it arrives. On CUDA the assert halts the thread
-    first, so this changes nothing there.
+    asynchronous on every backend, and a kernel must not corrupt memory in
+    the interval before it arrives.
     """
     pid = tl.program_id(0).to(tl.int64)
     output_ptr += pid * N
@@ -63,7 +51,6 @@ def embedding_kernel(
 
     row_idx = tl.load(indices_ptr)
     in_range = (row_idx >= 0) & (row_idx < V)
-    tl.device_assert(in_range, "embedding: index out of range")
     if FAULT_CODE != 0:
         if not in_range:
             tl.store(fault_ptr, FAULT_CODE)

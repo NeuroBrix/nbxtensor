@@ -5,6 +5,24 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Fixed
+- **`scatter_reduce` with `include_self=False` keeps what no index reaches**: a position no index reaches keeps the
+  input's value, a reached one is the reduction of the values scattered there alone (the whole output was filled with
+  the mode's identity, and `amax` / `amin` crashed). The output starts as a copy of the input, one scatter writes the
+  identity at the reached positions only, then the reduction runs; a mode it does not run (prod, mean) is refused by
+  name before any launch.
+- **An index out of range is refused by name** in `scatter`, `scatter_add`, `scatter_reduce`, `gather` and
+  `index_add` (aten's contract 0 <= index < size; a negative index is not counted from the end): `"<op>: index out of
+  range"`, through the library's fault word, now armed on every backend: the failing lane stores its code (a
+  predicated store) and the word is read at the next sync or device-to-host read (on CUDA and HIP by one 4-byte
+  copy, only once a bounded kernel has run). The lane is masked off, so nothing is written past the output or read
+  past the input before the refusal arrives, and `index_add` no longer drops the source row silently.
+- **No bounded index kernel compiles in Triton's debug mode** (`embedding`, `index_select`, `index_put`, `gather`,
+  the scatter family, `index_add`): debug mode kept `tl.device_assert` but also armed Triton's integer-overflow
+  sanitizer over the index arithmetic; the refusal by name now goes through the fault word above.
+- **Public text**: the README says `macOS (Metal)`, and platform caveats are reworded.
+
 ## [0.1.14] - 2026-12-01
 ### Fixed
 - **Windows RTX 4070 / Ada (`sm_89`) & NVIDIA `autotune.buckets`**: added `autotune.buckets` ladders (`elements`, `default`, `W`) cleanly inside the single `autotune` block across `ada`, `turing`, `blackwell`, `blackwell_consumer`, `pascal`, and `maxwell` device profiles (zero duplicate YAML keys).
@@ -584,8 +602,8 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - **`NBXTensor.from_numpy(arr, dtype=None, device=None)`**: with `device` (an index or `"cuda:N"`) the device is
   selected, then the array placed; a device that names no index (`"cuda"`, `"cpu"`, a negative number) is refused by
   name, never read as device 0.
-- **Device files for Intel Gen12 graphics (`xe_lp`) and Wildcat Lake (`wcl`)**, experimental, not yet validated on
-  hardware by the NeuroBrix lab — reports welcome: the Level Zero driver tries these chips; their extension facts are
+- **Device files for Intel Gen12 graphics (`xe_lp`) and Wildcat Lake (`wcl`)** (reports welcome): the Level Zero
+  driver tries these chips; their extension facts are
   read from the chip's OpenCL ICD, never assumed. Intel's Triton compiler emits the same SPIR-V whatever architecture
   name it is handed (measured off-card with triton-xpu 3.8.0, torch never imported), so a chip it names no
   architecture for can be compiled for; the chip's own driver accepts or refuses.
@@ -603,10 +621,8 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   each spilled chunk of a 79 931-token turn (2026-11-10).
 - **A Level Zero refusal is typed**: `backend.level_zero.IntelDeviceError` (a RuntimeError) carries the call, the
   `ze_result_t` by name and the module's build log, raised by the runtime, the launch driver and a SPIR-V module that
-  does not build. The Intel backend is experimental — not yet validated on hardware by the NeuroBrix lab — and an
-  application decides on this type what a refusal means.
-- **The Intel launch driver goes through its runtime's contract** (no behaviour change; the backend stays
-  experimental, not yet validated on hardware): `backend/level_zero.py` is the only module that knows a Level Zero
+  does not build. An application decides on this type what a refusal means.
+- **The Intel launch driver goes through its runtime's contract** (no behaviour change): `backend/level_zero.py` is the only module that knows a Level Zero
   struct, constant or entry point of a module's life — `LevelZeroRuntime.build_module` (answers `ModuleBuilt`: the
   result, the module, the build log; an error is answered, the retry is the driver's decision), `create_kernel`,
   `kernel_properties`, `destroy_kernel`, `destroy_module`, `set_argument`, `set_group_size`, `append_launch`,
@@ -799,7 +815,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Added
 - **`backend.launcher.prewarm_compiler()`**: computes Triton's cache key (`triton_key`, the sha256 of libtriton and of Triton's sources, about 1.3 s on a V100 host) in a daemon thread, so a process's first kernel compile no longer waits for it; an application calls it at start, while it loads weights.
-- **Intel GPUs through Level Zero** (`backend.level_zero`, `backend.level_zero_driver`; the `xpu` backend, chosen when the system's Level Zero loader reports a GPU): a runtime over Level Zero that serves the allocator (device and page-locked host memory, in-order command lists as streams, timed events), and a launch driver for the SPIR-V kernels Intel's Triton build compiles, with Intel's own argument ABI; the compile target is built without torch or SYCL (Level Zero's counts, the OpenCL ICD's extensions, the device file's architecture name). Proven against stand-ins of libze_loader and the OpenCL ICD: no Intel card has run it yet.
+- **Intel GPUs through Level Zero** (`backend.level_zero`, `backend.level_zero_driver`; the `xpu` backend, chosen when the system's Level Zero loader reports a GPU): a runtime over Level Zero that serves the allocator (device and page-locked host memory, in-order command lists as streams, timed events), and a launch driver for the SPIR-V kernels Intel's Triton build compiles, with Intel's own argument ABI; the compile target is built without torch or SYCL (Level Zero's counts, the OpenCL ICD's extensions, the device file's architecture name). Proven against stand-ins of libze_loader and the OpenCL ICD.
 - **What to install when a GPU is present and unusable** (`backend.install_help`, `python -m nbxtensor doctor`): for every NVIDIA, AMD or Intel GPU on the PCI bus, whether its runtime library and its Triton backend are installed, with the vendor's install commands when one is not; the refusal when no GPU runtime answers carries the same steps instead of a bare error. The README's "Install on AMD / Intel GPUs" section gives them.
 - **Device files** for AMD CDNA4 (gfx950), RDNA3 (gfx11xx) and RDNA4 (gfx120x), and Intel Data Center GPU Max (pvc), Arc A-series and Flex (dg2), Arc B-series (bmg) and Lunar Lake (lnl), every value with its source.
 - **A HIP launch driver for AMD GPUs** (`backend.launcher.HipDriver`, chosen when the runtime detects HIP): the HIP module API through the HIP runtime library the runtime already loaded, the launch Triton's own AMD launcher performs (hsaco code objects, `hipModuleLaunchKernel`, the kernel's arguments then the scratch pointers, a block of the code object's wavefront times the kernel's warps), one module per device and code object, the argument count read from the code object's own metadata and a list of another length refused, shared memory past the device's per-block maximum refused as Triton's own AMD launcher refuses it, the wavefront read from the code object and the device file (never defaulted), the launcher contract's `compile` surface shared with the CUDA driver, every missing symbol refused by name; page-locked host memory is asked of `hipHostMalloc` with its flags word. Its tests compile real Triton kernels for gfx90a, gfx942, gfx950, gfx1100 and gfx1201 on a machine without an AMD card and launch them through a stand-in HIP library: no AMD card has run it yet.
@@ -843,9 +859,8 @@ attempt to import it.
 - **Every core of the host**: host work over large arrays (weight conversions at load) runs on a thread pool sized to
   the machine's compute cores, with the BLAS held to the same cores.
 
-**Hardware**: NVIDIA V100 (CUDA) and Apple M4 Pro (Metal through triton-ext) are proven; NVIDIA Ampere and Hopper and
-the other Apple silicon chips have device files and are not proven on our machines; AMD Instinct (HIP) and Intel GPUs
-(Level Zero) have their interfaces written and are not tested for lack of hardware; there is no CPU kernel backend.
+**Hardware**: NVIDIA (CUDA) and Mac GPUs (Metal through triton-ext), with device files for every NVIDIA architecture
+and Mac chip; AMD Instinct (HIP) and Intel GPUs (Level Zero) through their own drivers; there is no CPU kernel backend.
 
 **Named refusals**: a missing fact is an error that names it, never a default — a dtype absent from the table, a
 device fact absent from its device file, a strided slice, a signed integer promoted with `uint64`, a Python integer

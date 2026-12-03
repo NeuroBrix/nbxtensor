@@ -14,28 +14,27 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 
-#: The contract this kernel enforces. Triton forbids reading a module global
-#: from inside a @jit body, so the kernel repeats the literal; the permanent
-#: test pins the two equal so they cannot drift.
+#: The contract this kernel enforces: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
 INDEX_SELECT_OOB = "index_select: index out of range"
 
 
-@triton.jit(debug=True)
+@triton.jit
 def index_select_kernel(
     inp, out, M, N, index, index_len, fault_ptr,
     FAULT_CODE: tl.constexpr,
     BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr,
 ):
-    """`debug=True` keeps the `tl.device_assert` below in the compiled
-    kernel regardless of TRITON_DEBUG: an out-of-range index TRAPS (the
-    next device sync raises) exactly where torch's index_select raises.
+    """An out-of-range index is refused by name exactly where torch's index_select raises, through
+    the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
+    code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
+    and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
+    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03).
     The FlagGems port skipped the store instead, leaving the output
     element as whatever the allocation held — silent, and invisible to
     a byte gate whose two sides share the defect
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
 
-    That assert is honoured on CUDA and ROCm and NOT on Metal, which
-    computes its predicate and discards it (measured 2026-09-10). This
+    (History: a device assert is discarded on Metal, measured 2026-09-10. This
     kernel never went out of bounds there — its load and its store are
     both masked by `index_valid_mask` — so what survived was exactly the
     FlagGems silence it was written to end: the output element stayed
@@ -64,14 +63,14 @@ def index_select_kernel(
     valid_upper_bound = indices < N
     index_valid_mask = valid_lower_bound & valid_upper_bound
     # Masked lanes loaded `other=0` and are in range by construction.
-    tl.device_assert(index_valid_mask, "index_select: index out of range")
     if FAULT_CODE != 0:
         # Lanes past `index_len` loaded `other=0` and are in range by
         # construction; they must not report. Reduce to one scalar so the
         # store below is a single conditional word, not a vector.
         live = cols_offsets < index_len
-        if tl.max(tl.where(live & (index_valid_mask == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = live & (index_valid_mask == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
 
     inp_off = rows_offsets * N + indices[None, :]
     out_off = rows_offsets * index_len + cols_offsets[None, :]
@@ -105,7 +104,7 @@ _index_select_mid_recipe.description = "index_select_mid(inner, outer x index_le
 
 @synthetic(_index_select_mid_recipe)
 @tile_independent
-@triton.jit(debug=True)
+@triton.jit
 def index_select_mid_kernel(
     inp, out, outer, N, inner, index, index_len, fault_ptr,
     FAULT_CODE: tl.constexpr,
@@ -117,9 +116,11 @@ def index_select_mid_kernel(
     88 strided copies a decode token on TinyLlama for 44 gathers). Same values as the
     last-axis kernel — a gather moves bytes, it computes nothing. The same out-of-range trap.
 
-    That trap needs BOTH channels, and this kernel arrived carrying only one.
-    `tl.device_assert` is honoured on CUDA and ROCm and elided on Metal, which
-    computes its predicate and discards it — so on Apple this path gathered an
+    The refusal is the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
+    code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
+    and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
+    arithmetic, a hot-path cost (qa 1550 D1, 2026-12-03). This kernel once arrived carrying only a
+    device assert, which Metal discards — so on Apple this path gathered an
     out-of-range index in silence while its own docstring promised a trap. It
     was not caught by the merge (no conflict: the two works touched different
     lines) and not by a count (164 against 150 reads like noise). The failure
@@ -140,13 +141,13 @@ def index_select_mid_kernel(
     idx = tl.load(index + i, mask=mask, other=0)
     idx = tl.where(idx < 0, idx + N, idx)
     valid = (idx >= 0) & (idx < N)
-    tl.device_assert(valid | (~mask), "index_select: index out of range")
     if FAULT_CODE != 0:
         # Lanes past `total` loaded `other=0` and are in range by construction;
         # they must not report. Reduced to one scalar so the store is a single
         # conditional word rather than a vector.
-        if tl.max(tl.where(mask & (valid == 0), 1, 0)) != 0:
-            tl.store(fault_ptr, FAULT_CODE)
+        _bad = mask & (valid == 0)                  # the failing lanes: each stores the code, predicated
+        _zero = tl.zeros_like(_bad).to(tl.int32)
+        tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
     src = o * (N * inner) + idx * inner + r
     v = tl.load(inp + src, mask=mask & valid, other=0.0)
     tl.store(out + e, v, mask=mask & valid)

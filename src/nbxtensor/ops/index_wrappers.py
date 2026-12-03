@@ -91,7 +91,9 @@ from nbxtensor.ops.depthwise_conv2d import depthwise_conv2d_kernel
 from nbxtensor.ops.batch_norm import batch_norm_forward_kernel
 from nbxtensor.ops.cumsum import scan_part_sum_kernel, add_base_sum_kernel
 from nbxtensor.ops.scatter_op import scatter_kernel, scatter_add_kernel, scatter_reduce_amax_kernel, scatter_reduce_amin_kernel
-from nbxtensor.ops.scatter_op import collapsed_strides
+from nbxtensor.ops.scatter_op import collapsed_strides, SCATTER_OOB, SCATTER_ADD_OOB
+from nbxtensor.ops.gather_op import GATHER_OOB
+from nbxtensor.ops.index_add import INDEX_ADD_OOB
 from nbxtensor.ops.gather_op import gather_kernel
 from nbxtensor.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor.ops.max_pool2d import max_pool2d_forward_kernel
@@ -386,6 +388,7 @@ def gather_wrapper(input, dim: int, index) :
         inp_outer, inp_inner,
         *collapsed_strides(out, dim, index, "gather"),
         outer_size, dim_size, inner_size,
+        input.shape[dim], *fault_channel(GATHER_OOB, out),
         **_ew_meta(N),
     )
     return out
@@ -480,6 +483,7 @@ def scatter_wrapper(input, dim: int, index,
         *collapsed_strides(index, dim, index),
         out_outer, out_inner,
         outer_size, dim_size, inner_size,
+        out.shape[dim], *fault_channel(SCATTER_OOB, out),
         **_ew_meta(N),
     )
     return out
@@ -514,6 +518,7 @@ def scatter_add_wrapper(input, dim: int, index,
         *collapsed_strides(index, dim, index, "scatter_add"),
         out_outer, out_inner,
         outer_size, dim_size, inner_size,
+        out.shape[dim], *fault_channel(SCATTER_ADD_OOB, out),
         **_ew_meta(N),
     )
     return out
@@ -561,6 +566,7 @@ def index_add_wrapper(x, dim: int, index,
         x, source, index, out,
         dim_size, inp_shape_dim, inner_size, alpha,
         src_stride_outer, src_stride_dim, src_stride_inner,
+        *fault_channel(INDEX_ADD_OOB, out),
         INNER_BLOCK=_inner['BLOCK_SIZE'], num_warps=_inner['num_warps'],
     )
     return out
