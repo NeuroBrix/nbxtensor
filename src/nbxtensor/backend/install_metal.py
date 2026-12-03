@@ -7,6 +7,11 @@ the URLs written below, each checked against the sha256 written beside it (`pip 
 never through an extra index and never by a package name pip would look up on PyPI — anyone can publish a package
 named "triton-apple-backend" there (dependency confusion). A machine other than an Apple-silicon Mac, or a Python the
 table does not cover, is refused by name.
+
+A Python is covered only once its wheels are PUBLISHED (`published_tags`): the table names what a release will carry
+and its sha256, the release's own asset list, read live, says what it carries now. A tag whose assets are not uploaded
+yet is refused by name, never handed to pip as a URL that answers 404; an asset list that cannot be read is refused by
+name too (`MetalReleaseUnreadable`), never guessed.
 """
 from __future__ import annotations
 
@@ -14,13 +19,27 @@ import logging
 import os
 import platform
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
-from typing import List, Tuple
+import urllib.error
+import urllib.request
+from urllib.parse import unquote
+from typing import Dict, List, Tuple
 
 #: the only place the wheels are fetched from: the releases of the project's fork of triton-ext
 RELEASES = "https://github.com/NeuroBrix/triton-ext/releases/download/"
+#: seconds one publication check of a wheel URL may take before it is refused by name: a network bound, not a hardware
+#: fact; long enough for a slow link to answer a HEAD request, short enough that setup never hangs on it
+RELEASE_READ_TIMEOUT_S = 20
+#: what the releases' download URL answers a HEAD request, redirects NOT followed (the same URL pip fetches; no API, so
+#: no API rate limit): an uploaded asset redirects to its storage, an asset not uploaded yet is not found
+PUBLISHED_STATUSES = frozenset({200, 301, 302, 303, 307, 308})
+NOT_PUBLISHED_STATUS = 404
+#: the certificate authorities macOS itself ships: the python.org installer's Python trusts no authority until its
+#: "Install Certificates" step is run (pip carries its own), so the read trusts the system's bundle too on macOS
+MACOS_SYSTEM_CA = "/etc/ssl/cert.pem"
 
 #: the Metal wheels per CPython tag: (URL of the release asset, sha256 of the file), Triton first within each build;
 #: a tag absent here is refused by name. Two releases of the project's fork: apple-v0.1.0+triton3.8.0 (2026-11-07),
@@ -76,7 +95,73 @@ METAL_WHEELS: dict = {
 
 
 class InstallMetalRefused(RuntimeError):
-    """This machine or this Python has no Metal wheels in this version's table."""
+    """This machine or this Python has no published Metal wheels in this version's table."""
+
+
+class MetalReleaseUnreadable(InstallMetalRefused):
+    """A wheel's publication could not be read: which Pythons have published wheels cannot be said on this machine."""
+
+
+#: table URL -> whether its asset is uploaded; read once per process
+_PUBLISHED: Dict[str, bool] = {}
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Python's default trust (SSL_CERT_FILE and the interpreter's own store) and, on macOS, the system's bundle."""
+    context = ssl.create_default_context()
+    if platform.system() == "Darwin":
+        context.load_verify_locations(cafile=MACOS_SYSTEM_CA)
+    return context
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is the answer itself (the asset exists), never followed: nothing is downloaded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _read_published(url: str) -> bool:
+    """Whether the release asset at `url` is uploaded, by a HEAD request on the URL pip fetches, redirects not followed;
+    a named refusal when the answer says neither (network, timeout, any other HTTP status)."""
+    if not url.startswith(RELEASES):
+        raise InstallMetalRefused(f"not an asset of the fork's releases: {url}")
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "nbxtensor-install-metal"})
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls_context()))
+    try:
+        with opener.open(request, timeout=RELEASE_READ_TIMEOUT_S) as answer:
+            status = answer.status
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+    except (urllib.error.URLError, OSError) as exc:
+        status = exc
+    if status in PUBLISHED_STATUSES:
+        return True
+    if status == NOT_PUBLISHED_STATUS:
+        return False
+    said = f"HTTP {status}" if isinstance(status, int) else f"{type(status).__name__}: {status}"
+    raise MetalReleaseUnreadable(
+        f"whether {unquote(url.rsplit('/', 1)[1])} is published on github.com/NeuroBrix/triton-ext could not be read "
+        f"({said}): which Pythons have published Metal wheels cannot be said.")
+
+
+def _is_published(url: str) -> bool:
+    if url not in _PUBLISHED:
+        _PUBLISHED[url] = _read_published(url)
+    return _PUBLISHED[url]
+
+
+def _unpublished(tag: str) -> List[str]:
+    """The URLs of `tag`'s table entries not uploaded to their release yet (every build of the tag, so the plan,
+    which judges a Python without its macOS, and `wheels` agree)."""
+    return [url for url, _sha in METAL_WHEELS[tag] if not _is_published(url)]
+
+
+def published_tags() -> Tuple[str, ...]:
+    """The CPython tags of `METAL_WHEELS` whose every asset is published, ascending by version: the Pythons the Metal
+    branch covers. Raises `MetalReleaseUnreadable` when a wheel's publication cannot be read."""
+    ordered = sorted(METAL_WHEELS, key=lambda t: (int(t[2]), int(t[3:])))
+    return tuple(t for t in ordered if not _unpublished(t))
 
 
 def _python_tag() -> str:
@@ -95,6 +180,12 @@ def wheels(version: str) -> List[Tuple[str, str]]:
         raise InstallMetalRefused(
             f"nbxtensor {version} carries no Metal wheels for Python {sys.version_info.major}.{sys.version_info.minor} "
             f"({tag}); covered: {covered}.")
+    missing = _unpublished(tag)
+    if missing:
+        raise InstallMetalRefused(
+            f"the Metal wheels of nbxtensor {version} for Python {sys.version_info.major}.{sys.version_info.minor} "
+            f"({tag}) are not published yet: {', '.join(unquote(u.rsplit('/', 1)[1]) for u in missing)} not in the release; "
+            f"published: {', '.join(published_tags()) or 'none yet'}.")
     # A tag may carry one build per minimum macOS (the wheels' platform tag, e.g. macosx_15_0 and macosx_14_0): the
     # Mac installs the NEWEST build its macOS satisfies; one too old for every build is refused by name.
     builds: dict = {}
@@ -131,7 +222,6 @@ def pip_command(requirements: str) -> List[str]:
 def _wheel_identity(url: str) -> Tuple[str, str]:
     """(distribution, version) a wheel installs, read from its file name (PEP 427: `{name}-{version}-...whl`, the
     version's `+` URL-quoted in a release asset)."""
-    from urllib.parse import unquote
     name, version = unquote(url.rsplit("/", 1)[1]).split("-")[:2]
     return name.replace("_", "-"), version
 
