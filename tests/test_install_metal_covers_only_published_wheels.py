@@ -101,6 +101,7 @@ class _Opener:
 
 def _opener(monkeypatch, outcome):
     seen = {}
+    monkeypatch.setattr(M, "_tls_context", lambda: None)       # the trust store is its own test: portable on Linux
 
     def build_opener(*handlers):
         seen["handlers"] = handlers
