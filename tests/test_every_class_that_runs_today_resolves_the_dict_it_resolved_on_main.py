@@ -42,6 +42,22 @@ _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES = frozenset({
 })
 
 
+#: Named, justified difference since main 50597afcc7a3 (GitHub issue #34): the same capabilities' device files now
+#: declare the autotune correctness screen's settings, which a Triton launch refuses without ("the hardware profile
+#: declares no `autotune_screen_max_bytes`" on an RTX 4070). The values are volta's, ampere's and hopper's, with their
+#: source: they belong to the dtype and the host, not the card. Each added key is popped below; nothing else may move.
+_ADDED_SCREEN_KEYS = (("autotune_screen_rtol",), ("autotune_screen_max_bytes",))
+
+
+def _pop(profile, path):
+    """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
+    *parents, leaf = path
+    node = profile
+    for key in parents:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node.pop(leaf, None) if isinstance(node, dict) else None
+
+
 @pytest.mark.parametrize("capability", sorted(MAIN))
 def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     """The capability's shared-memory budget and device dict are main's, identical (modulo named diffs)."""
@@ -52,4 +68,6 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     if capability in _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES:
         buckets = (profile.get("autotune") or {}).pop("buckets", None)
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
+        for path in _ADDED_SCREEN_KEYS:
+            assert _pop(profile, path) is not None, (capability, path)
     assert profile == then["profile"], capability
