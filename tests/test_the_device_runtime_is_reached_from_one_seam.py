@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+import nbxtensor
 from nbxtensor import tensor as nbx_tensor
 import nbxtensor.backend.runtime as _nbx_runtime
 
@@ -133,8 +134,9 @@ def test_no_other_module_reaches_the_device_runtime_directly():
     loading `libcudart` itself, the port has two coupling points instead of
     one."""
     # the library's own package: the engine that uses it is held to the same seam by its own suite
-    own = Path(inspect.getfile(nbx_tensor)).resolve()
-    roots = (own.parent.parent,)
+    # the nbxtensor package itself, where it lives: the source tree or an installed
+    # site-packages, never the directory around it (other packages are not ours to scan)
+    roots = (Path(inspect.getfile(nbxtensor)).resolve().parent,)
     offenders = []
     for path in (p for r in roots for p in r.rglob("*.py")):
         root = next(r for r in roots if r in path.resolve().parents)
