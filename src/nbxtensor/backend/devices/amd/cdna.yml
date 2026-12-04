@@ -24,13 +24,6 @@ block_sizes:
 
   # Generic reduction block size
   reduction: 1024
-  # M=1 dequant-GEMV occupancy rule — see nvidia/volta.yml for the
-  # full rationale (pinned parity BLOCK_N under-fills small-N grids;
-  # the wrapper halves BLOCK_N until the grid reaches min_programs).
-  # 240 = 2 waves x 120 CUs (MI100); validation_status: analytical.
-  # Key absent or 0 -> no adaptation.
-  dequant_gemv:
-    min_programs: 240
 
 # Scaled Dot-Product Attention block size thresholds.
 # Schema documented in volta.yml. Decode entries first.

@@ -56,6 +56,13 @@ _ADDED_SCREEN_KEYS = (
 )
 
 
+#: Named, justified difference since main 50597afcc7a3 (ORCH 2026-12-04 23:11): the M=1 dequant-GEMV grid target is
+#: two waves times the device's live multiprocessor count (`linalg_wrappers._dequant_gemv_min_programs`), so these
+#: classes' device files no longer state `block_sizes.dequant_gemv.min_programs` (each was 2 waves x one named card's
+#: count). It is popped from main's side and must be absent now; nothing else may move.
+_REMOVED_DEQUANT_GEMV_CAPABILITIES = frozenset({"7.0", "7.2", "8.0", "8.6", "8.7", "9.0", "gfx908", "gfx90a", "gfx942"})
+
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -77,4 +84,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
         for path in _ADDED_SCREEN_KEYS:
             assert _pop(profile, path) is not None, (capability, path)
-    assert profile == then["profile"], capability
+    main = then["profile"]
+    if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
+        main = copy.deepcopy(main)
+        assert _pop(main, ("block_sizes", "dequant_gemv")) is not None, capability
+        assert _pop(copy.deepcopy(profile), ("block_sizes", "dequant_gemv")) is None, capability
+    assert profile == main, capability

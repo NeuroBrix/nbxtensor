@@ -253,7 +253,54 @@ def _apply_matmul_epilogue(c, epilogue_code: int):
     return _ew.gelu(c, approximate=('tanh' if epilogue_code == 3 else 'none'))
 
 
-_DEQUANT_GEMV_MIN_PROGRAMS = None  # lazy: vendor-yml read once per process
+_DEQUANT_GEMV_MIN_PROGRAMS = None  # lazy: read once per process
+
+#: Waves of programs per multiprocessor the M=1 dequant-GEMV grid aims for: the value behind every figure the device
+#: files stated before the count was read live (V100 2 x 80 = 160, A100 2 x 108 = 216, H100 2 x 132 = 264, MI100
+#: 2 x 120 = 240). A device file may state its own (`block_sizes.dequant_gemv.waves`).
+DEQUANT_GEMV_WAVES = 2
+
+
+def _dequant_gemv_config() -> dict:
+    """The device file's `block_sizes.dequant_gemv` entry for the profiled device, `{}` when it states none or no
+    hardware profile is bound."""
+    prof = _core.get_hardware_profile()
+    devices = getattr(prof, "devices", None) if prof else None
+    if not devices:
+        return {}
+    from nbxtensor.backend.device_files import describe   # the device, both halves
+    brand = getattr(devices[0].brand, "value", devices[0].brand)
+    entry = (describe(brand, devices[0].architecture).get("block_sizes") or {}).get("dequant_gemv")
+    return entry if isinstance(entry, dict) else {}
+
+
+def _whole(config: dict, key: str, low: int):
+    """`config[key]` as a whole number >= `low`, None when absent; anything else refused by name."""
+    if key not in config:
+        return None
+    value = config[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < low:
+        raise ValueError(f"block_sizes.dequant_gemv.{key} must be a whole number >= {low}, the device file says "
+                         f"{value!r}")
+    return value
+
+
+def _dequant_gemv_min_programs() -> int:
+    """The grid the M=1 dequant-GEMV aims for: the device file's `min_programs` where it states one (0 turns the
+    adaptation off), else `waves` (default `DEQUANT_GEMV_WAVES`) times the device's live multiprocessor count. A
+    backend that reports no count keeps the pinned BLOCK_N (0), and says so once."""
+    config = _dequant_gemv_config()
+    stated = _whole(config, "min_programs", 0)
+    waves = _whole(config, "waves", 1) or DEQUANT_GEMV_WAVES
+    if stated is not None:
+        return stated
+    from nbxtensor.backend.launcher import multiprocessor_count
+    count = multiprocessor_count()
+    if count is None:
+        _log.info("[DEQUANT_GEMV] this backend reports no multiprocessor count: the M=1 dequant-GEMV keeps its "
+                  "pinned BLOCK_N at every width.")
+        return 0
+    return waves * count
 
 
 def _dequant_gemv_block_n(N: int) -> int:
@@ -262,31 +309,15 @@ def _dequant_gemv_block_n(N: int) -> int:
     The tier's pinned parity BLOCK_N under-fills the device at small N
     (the MoE router mv is N=128 -> a 2-program grid on 80 SMs, ~38 us
     latency-bound). Halve BLOCK_N (pow2, floor 1) until the grid
-    reaches `block_sizes.dequant_gemv.min_programs` from the vendor
-    arch YAML (R7/R24). BLOCK_N only partitions OUTPUT columns; the
-    parity oracle runs the SAME adapted config, so fused == ref by
-    construction at every width. Key absent / 0 / any config error ->
-    the pinned BLOCK_N (prior behavior). Large-N grids that already
-    meet the target are untouched.
+    reaches `_dequant_gemv_min_programs()`, read once per process.
+    BLOCK_N only partitions OUTPUT columns; the parity oracle runs the
+    SAME adapted config, so fused == ref by construction at every width.
+    Large-N grids that already meet the target are untouched.
     """
     from nbxtensor.ops.dequant_gemv import BLOCK_N
     global _DEQUANT_GEMV_MIN_PROGRAMS
     if _DEQUANT_GEMV_MIN_PROGRAMS is None:
-        target = 0
-        try:
-            prof = _core.get_hardware_profile()
-            devices = getattr(prof, "devices", None) if prof else None
-            if devices:
-                from nbxtensor.backend.device_files import describe as get_vendor_config   # the device, both halves
-                _brand = devices[0].brand
-                _vendor = getattr(_brand, "value", _brand)
-                cfg = get_vendor_config(_vendor, devices[0].architecture)
-                target = int(cfg.get("block_sizes", {})
-                             .get("dequant_gemv", {})
-                             .get("min_programs", 0))
-        except Exception:
-            target = 0
-        _DEQUANT_GEMV_MIN_PROGRAMS = max(0, target)
+        _DEQUANT_GEMV_MIN_PROGRAMS = _dequant_gemv_min_programs()
     bn = BLOCK_N
     target = _DEQUANT_GEMV_MIN_PROGRAMS
     if target:

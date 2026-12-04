@@ -112,6 +112,12 @@ class TritonExtDriver(Driver):
         from nbxtensor.backend.metal_backend import metal_target
         return metal_target()
 
+    def multiprocessor_count(self) -> int:
+        """The GPU's core count, as the IORegistry states it (`metal_dispatch.gpu_cores`, refused by name there
+        when it does not)."""
+        from nbxtensor.backend.metal_dispatch import gpu_cores
+        return gpu_cores()
+
     def max_shared_memory_per_block(self) -> int:
         """triton-ext's own threadgroup budget, by the name it actually uses.
 
