@@ -45,8 +45,15 @@ _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES = frozenset({
 #: Named, justified difference since main 50597afcc7a3 (GitHub issue #34): the same capabilities' device files now
 #: declare the autotune correctness screen's settings, which a Triton launch refuses without ("the hardware profile
 #: declares no `autotune_screen_max_bytes`" on an RTX 4070). The values are volta's, ampere's and hopper's, with their
-#: source: they belong to the dtype and the host, not the card. Each added key is popped below; nothing else may move.
-_ADDED_SCREEN_KEYS = (("autotune_screen_rtol",), ("autotune_screen_max_bytes",))
+#: source: they belong to the dtype and the host, not the card. The same files state, each with its source, the
+#: settings they left to an absence: the pipelining cap and the math attention's budget (by whether the class has
+#: asynchronous copies, compute capability 8.0 and up), the math prefill's row floor and the pool's parked cap (the
+#: policy bounds of volta, ampere and hopper). Each added key is popped below; nothing else may move.
+_ADDED_SCREEN_KEYS = (
+    ("autotune_screen_rtol",), ("autotune_screen_max_bytes",), ("pipelining",),
+    ("memory", "sdpa_math_max_scores_bytes"), ("memory", "sdpa_math_min_chunk_rows"),
+    ("memory", "alloc_pool_parked_cap_fraction"),
+)
 
 
 def _pop(profile, path):

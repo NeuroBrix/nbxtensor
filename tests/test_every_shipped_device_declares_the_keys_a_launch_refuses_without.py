@@ -83,3 +83,30 @@ def test_every_shipped_device_file_declares_every_refused_key():
             if profile.get(key) in (None, {}, []):
                 missing.append(f"{path.relative_to(DEVICES)}: {key} (refused at {where})")
     assert not missing, "shipped device files without a key a launch refuses without:\n  " + "\n  ".join(missing)
+
+
+#: The settings a launch reads with a meaning for their ABSENCE (no cap, unbounded, no floor): a file that leaves one
+#: out runs differently from the classes that state it. Every NVIDIA file states each, with its source beside it.
+NVIDIA_STATES = (
+    ("pipelining", "max_num_stages"),
+    ("memory", "sdpa_math_max_scores_bytes"),
+    ("memory", "sdpa_math_min_chunk_rows"),
+    ("memory", "alloc_pool_parked_cap_fraction"),
+)
+
+
+def _value(profile, path):
+    node = profile
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
+
+
+def test_every_nvidia_device_file_states_what_a_launch_reads_by_its_absence():
+    files = sorted((DEVICES / "nvidia").glob("*.yml"))
+    assert files, f"no NVIDIA device file under {DEVICES}"
+    missing = [f"{path.name}: {'.'.join(key)}" for path in files
+               for key in NVIDIA_STATES if _value(yaml.safe_load(path.read_text()) or {}, key) is None]
+    assert not missing, "NVIDIA device files leaving a setting to its absence:\n  " + "\n  ".join(missing)

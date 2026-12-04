@@ -7,6 +7,17 @@ architecture: blackwell_consumer
 compute_capability: "12.0"
 
 memory:
+  # Compute capability 12.x has asynchronous copies (cp.async) and the flash kernel is the fast path, as on
+  # ampere and hopper: math attention is never taken on size. 0 = never (the VALUE is the gate).
+  # hand_curated_from_docs, the same reasoning as ampere.yml and hopper.yml; not measured on this class.
+  sdpa_math_max_scores_bytes: 0
+  # Row block (alignment and floor) of the chunked deterministic math prefill; the chunk-halving retry on a
+  # refused allocation never goes below it. The same policy bound as volta, ampere and hopper.
+  sdpa_math_min_chunk_rows: 128
+  # The allocator pool's parked blocks are capped at this fraction of the device's memory (2026-09-02, pool
+  # default-on gate; measured +3.4 GB on the xlong int4 row unbounded). 0 = unbounded. The same policy bound
+  # as volta, ampere and hopper.
+  alloc_pool_parked_cap_fraction: 0.50
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null
@@ -48,6 +59,13 @@ conv:
 # Source: the same values as volta, ampere, hopper and every AMD, Apple and Intel file: the tolerances belong to
 # the dtype's precision and the byte bound to the host's copy traffic, not to the card (2026-12-04, issue #34:
 # this file lacked both and `serve --triton` refused).
+# Software-pipelining budget (schema in volta.yml). Compute capability 12.x has cp.async, so the cap is set
+# above anything the config space emits (its widest tops out at 5) and never binds, as on ampere and hopper.
+# SOURCE: NVIDIA CUDA C++ Programming Guide, "Asynchronous Data Copies" (cp.async / memcpy_async from global to
+# shared memory): hardware-accelerated on devices of compute capability 8.0 and higher.
+pipelining:
+  max_num_stages: 8
+
 # Autotune correctness screen. The engine runs every candidate config once and
 # compares its result against a reference config's before timing any of them,
 # because an autotuner that ranks on speed alone selects whichever WRONG
