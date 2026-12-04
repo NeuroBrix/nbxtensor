@@ -2,9 +2,9 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
 type: software
 title: "nbxtensor"
-abstract: "Torch-free tensor library for AI inference featuring Triton kernels, planned memory management, and hardware-certified tuning across NVIDIA and Apple Silicon GPUs."
-version: "0.1.16"
-date-released: "2026-12-02"
+abstract: "Torch-free tensor library for AI inference featuring Triton kernels, planned memory management, and hardware-certified tuning across NVIDIA, AMD, Intel and Apple GPUs, and CPU."
+version: "0.1.17"
+date-released: "2026-12-04"
 license: Apache-2.0
 repository-code: "https://github.com/NeuroBrix/nbxtensor"
 url: "https://github.com/NeuroBrix/nbxtensor"

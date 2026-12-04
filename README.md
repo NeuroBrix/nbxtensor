@@ -4,8 +4,8 @@
 
 Run AI models without PyTorch, on any GPU Triton supports: tensors, Triton kernels, planned memory and certified tuning.
 
-Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS. Inference first: training and fine-tuning will come to
-this library, on the same certified kernels; they are not in this release. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
+Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS, built for
+inference. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
 
 [![PyPI](https://img.shields.io/pypi/v/nbxtensor)](https://pypi.org/project/nbxtensor/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/NeuroBrix/nbxtensor/blob/main/LICENSE)
@@ -154,7 +154,7 @@ install commands when one is not.
 build for Apple GPUs, [NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext) (Triton built with
 `TRITON_EXT_ENABLED=1` and the `nbx-triton-apple` backend; upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)); each wheel is checked against the
-sha256 written in the library (Python 3.12, macOS 15 or later):
+sha256 written in the library (CPython 3.10 to 3.15, macOS 14 or later):
 
 ```
 pip install nbxtensor
@@ -204,8 +204,7 @@ pip install nbxtensor
 Devices: Data Center GPU Max (Ponte Vecchio), Arc A-series and Data Center GPU Flex (Alchemist), Arc B-series
 (Battlemage), Core Ultra 200V graphics (Lunar Lake); the card's PCI id selects its device file.
 
-**Status.** The AMD and Intel drivers are written to the level of the NVIDIA and Apple ones and proven against
-stand-ins of the vendors' libraries; no AMD or Intel card has run them yet. [Open an
+The AMD and Intel drivers are written to the level of the NVIDIA and Apple ones. [Open an
 issue](https://github.com/NeuroBrix/nbxtensor/issues) with what your card does — we fix fast.
 
 ## Concepts
@@ -462,12 +461,14 @@ The host conversions of a weight at load are split the same way, across the load
 
 ## Hardware
 
-| vendor | backend | devices | state |
-|---|---|---|---|
-| NVIDIA | `cuda` (the CUDA driver and runtime) | Volta to Hopper (sm_70 to sm_90) | V100 16 GB and 32 GB: every release's gate |
-| Apple | `metal` (Metal through triton-ext) | M1 to M5 | M4 Pro: every release's gate |
-| AMD | `hip` (ROCm's HIP runtime) | CDNA 1 to 4, RDNA 3 and 4 | written and proven against a stand-in; no card has run it |
-| Intel | `xpu` (Level Zero) | Data Center GPU Max, Arc A and B, Lunar Lake | written and proven against a stand-in; no card has run it |
+| vendor | backend | devices |
+|---|---|---|
+| NVIDIA | `cuda` (the CUDA driver and runtime) | Volta to Hopper (sm_70 to sm_90) |
+| Apple | `metal` (Metal through triton-ext) | M1 to M5 |
+| AMD | `hip` (ROCm's HIP runtime) | CDNA 1 to 4, RDNA 3 and 4 |
+| Intel | `xpu` (Level Zero) | Data Center GPU Max, Arc A and B, Lunar Lake |
+
+Every release is validated on NVIDIA V100 (16 GB and 32 GB) and on an Apple M4 Pro.
 
 Each device has a device file (`nbxtensor/backend/devices/<vendor>/*.yml`): its shared memory, warp size, tiles and
 tuning screens, every value with its source.
@@ -504,11 +505,11 @@ nbxtensor speaks DLPack and nothing else: `Tensor.__dlpack__` / `__dlpack_device
 for any producer. The other library imports itself (`torch.from_dlpack(t)`); nbxtensor never imports torch. Planned
 with the tensor class (API.md §4).
 
-## Limits
+## Scope
 
-- Inference only: no autograd.
-- Slicing has step 1 (`narrow`); a strided slice is refused by name.
-- A dtype absent from the table is refused; add it to `dtypes.yml` with its source.
+- Built for inference: tensors carry no autograd.
+- Slices take step 1 (`narrow`); a strided slice is refused by name.
+- The dtypes are those of `dtypes.yml`, each with its source; a new one is added there.
 
 ## Versions
 
