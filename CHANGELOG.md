@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the scatter family, `index_add`): debug mode kept `tl.device_assert` but also armed Triton's integer-overflow
   sanitizer over the index arithmetic; the refusal by name now goes through the fault word above.
 - **Public text**: the README says `macOS (Metal)`, and platform caveats are reworded.
+- The library's own tests hold its index-fault channel, its device-runtime seam and its expandable large-class pool,
+  written against this release (they lived in the engine's tests): a bounded kernel stores into the fault word behind
+  its compile-time gate, the channel is armed on every backend, backend selection names every condition it tests,
+  and the chunk rule's granularity question is answered by the stand-in driver.
 
 ## [0.1.14] - 2026-12-01
 ### Fixed
