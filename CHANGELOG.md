@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Metal runtime is the native one.
 
 ### Fixed
+- **A tuning sweep on a nearly full card no longer stops every later tuning**: the sweep's compile worker only
+  fills the on-disk compile cache, so it now compiles without loading the kernel and opens no device context of its
+  own. A card too full to give it memory is a named, recoverable answer (`CompileWorkerNoContext`): the memory the
+  previous key left in the pool is returned first and the worker is asked once more, then the candidate is recorded
+  as unable to compile for lack of device memory and the sweep goes on with the next candidate and the next key.
+  Before, one out-of-memory context refusal made every later key fail, the smallest included, and the autotune
+  headroom guard misread the worker's refusal as a refused benchmark buffer and retried it.
 - **A runtime autotune sweep is no longer counted as the step's memory**: a launch whose key the tuner does not hold sweeps first, and what the sweep allocates (candidates, screening copies, `do_bench`'s 256 MiB flush scratch) is freed when it ends. Allocated inside a step whose memory was being measured, it was counted in the watermark a replay slab is sized from, and the slab then held it for the plan's life (a 1 MB plan measured 269 MB). The sweep now runs inside `memory.slab.unmeasured()`, so the watermark counts the step alone.
 - **`install-metal` installs only Apple GPU wheels that are actually published**: a Python counts as covered once
   every wheel it needs is uploaded to the release, read live by asking each wheel's own download address
