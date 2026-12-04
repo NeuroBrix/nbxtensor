@@ -344,9 +344,28 @@ class _Worker:
         return (code if reply is not None else TIMED_OUT), (text if reply is not None
                                                      else f"timed out after {limit:g} s: {text[-400:]}")
 
+    def _reap(self):
+        """Close and reap the worker that ended (its idle bound, a fault, a timeout) before another starts: its stdin
+        may still hold the job line that could not reach it, and left to the collector it would be flushed into the
+        dead pipe ("Exception ignored ... BrokenPipeError"); its stderr file is closed (no descriptor kept per
+        restart)."""
+        if self.proc is not None:
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:              # the undelivered line: the descriptor is closed all the same
+                pass
+            self.proc.stdout.close()
+            self.proc.wait()
+            self.proc = None
+        if self.err is not None:
+            self.err.close()
+            self.err = None
+
     def _start(self):
         """Start the worker process on the freest of the run's declared cards of the launch's stamp (`proof_device`,
-        carried by its environment: `worker_env`), its stderr kept in a temporary file."""
+        carried by its environment: `worker_env`), its stderr kept in a temporary file. A worker that ended is
+        reaped first (`_reap`)."""
+        self._reap()
         self.err = tempfile.TemporaryFile("w+")
         from nbxtensor.memory.metal import SHADER_VALIDATION
         self.device = proof_device()

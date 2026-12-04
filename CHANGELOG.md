@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Triton on Turing, Ada, Blackwell, Pascal and Maxwell cards**: running with Triton on these NVIDIA cards was refused because their device files lacked the autotune screen's settings. They now carry the same values as every other card, and a test checks that every shipped device file declares each setting a launch needs. On these cards the attention kernel picks its tiles from the candidates that fit the card's shared memory, as the compiler reports it, rather than from a table measured on other cards.
 - **Quantized decode fills every card**: the single-token int4 matrix-vector product sizes its grid from the number of multiprocessors the card itself reports, so a card whose device file never named its count gets the same occupancy as the ones that did; a backend that reports no count keeps the fixed tile, and a malformed setting in a device file is refused by name.
+- **A restarted element-wise proof process closes its predecessor first**: the process that ended on its idle bound is
+  closed and reaped before the next one starts, so its pipe is no longer left to the garbage collector (a
+  `BrokenPipeError` printed while finalizing on Python 3.15) and its error file no longer stays open.
 - **`scatter_reduce` with `include_self=False` keeps what no index reaches**: a position no index reaches keeps the
   input's value, a reached one is the reduction of the values scattered there alone (the whole output was filled with
   the mode's identity, and `amax` / `amin` crashed). The output starts as a copy of the input, one scatter writes the
