@@ -4,8 +4,8 @@
 
 Run AI models without PyTorch, on any GPU Triton supports: tensors, Triton kernels, planned memory and certified tuning.
 
-Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS. Inference first: training and fine-tuning will come to
-this library, on the same certified kernels; they are not in this release. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
+Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS, built for
+inference. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
 
 [![PyPI](https://img.shields.io/pypi/v/nbxtensor)](https://pypi.org/project/nbxtensor/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/NeuroBrix/nbxtensor/blob/main/LICENSE)
@@ -505,11 +505,11 @@ nbxtensor speaks DLPack and nothing else: `Tensor.__dlpack__` / `__dlpack_device
 for any producer. The other library imports itself (`torch.from_dlpack(t)`); nbxtensor never imports torch. Planned
 with the tensor class (API.md §4).
 
-## Limits
+## Scope
 
-- Inference only: no autograd.
-- Slicing has step 1 (`narrow`); a strided slice is refused by name.
-- A dtype absent from the table is refused; add it to `dtypes.yml` with its source.
+- Built for inference: tensors carry no autograd.
+- Slices take step 1 (`narrow`); a strided slice is refused by name.
+- The dtypes are those of `dtypes.yml`, each with its source; a new one is added there.
 
 ## Versions
 
