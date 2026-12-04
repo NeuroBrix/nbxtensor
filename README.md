@@ -154,7 +154,7 @@ install commands when one is not.
 build for Apple GPUs, [NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext) (Triton built with
 `TRITON_EXT_ENABLED=1` and the `nbx-triton-apple` backend; upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)); each wheel is checked against the
-sha256 written in the library (CPython 3.10 to 3.13, macOS 14 or later):
+sha256 written in the library (CPython 3.10 to 3.15, macOS 14 or later):
 
 ```
 pip install nbxtensor

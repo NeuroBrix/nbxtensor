@@ -5,14 +5,13 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.17] - 2026-12-04
 ### Added
 - **The Apple GPU on Python 3.14 and 3.15**: `python -m nbxtensor install-metal` (and `neurobrix setup` through it)
-  now installs Triton for Metal under CPython 3.14 and 3.15 on Apple-silicon Macs with macOS 14 or later, from the
+  installs Triton for Metal under CPython 3.14 and 3.15 on Apple-silicon Macs with macOS 14 or later, from the
   same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
-  the Metal runtime is the native one (no PyTorch build exists there yet).
+  the Metal runtime is the native one.
 
-## [0.1.17] - 2026-12-03
 ### Fixed
 - **A runtime autotune sweep is no longer counted as the step's memory**: a launch whose key the tuner does not hold sweeps first, and what the sweep allocates (candidates, screening copies, `do_bench`'s 256 MiB flush scratch) is freed when it ends. Allocated inside a step whose memory was being measured, it was counted in the watermark a replay slab is sized from, and the slab then held it for the plan's life (a 1 MB plan measured 269 MB). The sweep now runs inside `memory.slab.unmeasured()`, so the watermark counts the step alone.
 - **`install-metal` installs only Apple GPU wheels that are actually published**: a Python counts as covered once
@@ -47,6 +46,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.15] - 2026-12-02
 ### Fixed
 - **Windows `triton-windows` floor & `PTXASError` import guidance (`backend/triton_floor.py`, `ops/_configs.py`)**: explicitly name `triton-windows>=3.5.0` (read from the single-source floor declaration) on `win32` both when the installed Triton is below the floor and when importing `triton` / `PTXASError` fails.
+
+## [0.1.14] - 2026-12-01
+### Fixed
+- **Windows RTX 4070 / Ada (`sm_89`) & NVIDIA `autotune.buckets`**: added `autotune.buckets` ladders (`elements`, `default`, `W`) cleanly inside the single `autotune` block across `ada`, `turing`, `blackwell`, `blackwell_consumer`, `pascal`, and `maxwell` device profiles (zero duplicate YAML keys).
+- **NVML + AMD iGPU backend selection**: `backend.runtime.gpu_backend()` now checks `_nvml_gpu_count()` via single-source `libnames.NVML` before probing HIP, refusing a missing CUDA runtime with `NoGpuRuntime` instead of falling through to HIP on Ryzen + NVIDIA hosts.
+- **Single-source Triton version floor**: `ops._configs.every_candidate_refused` delegates to `backend.triton_floor.ensure()`, raising `TritonBelowFloor` by name when Triton / `triton-windows` is below `3.5.0`.
+- **Wheel hygiene**: source comments and docstrings reworded so the built wheel and sdist pass `tools/check_wheel_hygiene.py` with 0 hits.
+
+## [0.1.13] - 2026-12-01
+
+### Fixed
+- **Element-wise tile proof free-VRAM pre-check (`ops/ew_proof_child.py`)**: query NVML free memory on single-card runs in `proof_device()` and refuse by name with `ProofCouldNotRun` before spawning a child CUDA context when free VRAM is below 512 MiB, preventing on-the-spot proofs from OOMing a card holding a loaded model.
+
+## [0.1.12] - 2026-11-28
 
 ### Added
 - Public names for what a planner reads: `nbxtensor.ops.matrix_units.matrix_unit` (moved from `ops._configs`, the one
@@ -231,18 +244,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   baddbmm, and require one set of bits. A norm over a feature width of 1 computes (the single product), and a GEMV
   candidate whose K chunk is not a whole number of sub-chunks is refused when it is compiled instead of storing a
   partial sum.
-
-## [0.1.14] - 2026-12-01
-### Fixed
-- **Windows RTX 4070 / Ada (`sm_89`) & NVIDIA `autotune.buckets`**: added `autotune.buckets` ladders (`elements`, `default`, `W`) cleanly inside the single `autotune` block across `ada`, `turing`, `blackwell`, `blackwell_consumer`, `pascal`, and `maxwell` device profiles (zero duplicate YAML keys).
-- **NVML + AMD iGPU backend selection**: `backend.runtime.gpu_backend()` now checks `_nvml_gpu_count()` via single-source `libnames.NVML` before probing HIP, refusing a missing CUDA runtime with `NoGpuRuntime` instead of falling through to HIP on Ryzen + NVIDIA hosts.
-- **Single-source Triton version floor**: `ops._configs.every_candidate_refused` delegates to `backend.triton_floor.ensure()`, raising `TritonBelowFloor` by name when Triton / `triton-windows` is below `3.5.0`.
-- **Red Line 16 wheel hygiene**: neutralized internal lab/review references in source comments and docstrings so the built wheel and sdist pass `tools/check_wheel_hygiene.py` with 0 hits.
-
-## [0.1.13] - 2026-12-01
-
-### Fixed
-- **Element-wise tile proof free-VRAM pre-check (`ops/ew_proof_child.py`)**: query NVML free memory on single-card runs in `proof_device()` and refuse by name with `ProofCouldNotRun` before spawning a child CUDA context when free VRAM is below 512 MiB, preventing on-the-spot proofs from OOMing a card holding a loaded model.
 
 ## [0.1.11] - 2026-11-18
 
