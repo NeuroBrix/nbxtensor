@@ -983,24 +983,28 @@ class LaunchUnderTest:
         """Every configuration run once, measured, its run timed: (accepted [(cfg, deviation, run_s)], excluded
         [{config, deviation, tolerance}] beyond `tolerance`, unrun [{config, kind, error}] that could not run, each with
         its KIND: "compile did not end" (the profile's bound), "compiler refused" (Triton's own error), "launch
-        refused" (the backend at launch). A compile worker that DIES is an error of this library: raised, never
-        written into a certificate as a candidate that could not run (qa C16-1)."""
+        refused" (the backend at launch), "no device memory to compile" (the card refused the compile worker the memory
+        it needs, after the pool was released: `CompileWorkerNoContext`, recoverable — the next candidate and the next
+        key still run). A compile worker that DIES is an error of this library: raised, never written into a
+        certificate as a candidate that could not run (qa C16-1)."""
         results, excluded, unrun = [], [], []
-        from nbxtensor.backend.compile_bound import CompileRefused, CompileUnbounded, CompileWorkerDied, precompile
+        from nbxtensor.backend import compile_bound as CB
         for cfg in configs:
             self.poison()
             try:
-                precompile(self.tuner.fn, self.args, {**self.kwargs, **cfg.all_kwargs()})    # bounded, in the worker
+                CB.precompile(self.tuner.fn, self.args, {**self.kwargs, **cfg.all_kwargs()})    # bounded, in the worker
                 t_one = time.time()
                 self.launch(cfg)
                 _sync()
                 run_s = time.time() - t_one
                 dev = F.deviation_against(self.out, oracle)
-            except CompileWorkerDied:
+            except CB.CompileWorkerDied:
                 raise                                    # a fault of this library: never certified around
             except Exception as exc:                     # a config that cannot run: counted with its kind, never trusted
-                kind = ("compile did not end" if isinstance(exc, CompileUnbounded) else
-                        "compiler refused" if isinstance(exc, CompileRefused) else "launch refused")
+                kind = ("compile did not end" if isinstance(exc, CB.CompileUnbounded) else
+                        "compiler refused" if isinstance(exc, CB.CompileRefused) else
+                        "no device memory to compile" if isinstance(exc, CB.CompileWorkerNoContext) else
+                        "launch refused")
                 unrun.append({"config": config_dict(cfg), "kind": kind, "error": f"{kind}: {exc}"[:300]})
                 continue
             if not (dev <= tolerance):

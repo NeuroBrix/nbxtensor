@@ -19,6 +19,16 @@ one that does not end within the bound is EXCLUDED (`CompileUnbounded`); a candi
 error, e.g. out of resources) is reported as the in-process compile reports it (`CompileRefused`, counted as a
 candidate that could not run); a worker that DIES on anything else is an ERROR of this library, raised with the
 worker's own text (`CompileWorkerDied`), never an exclusion.
+
+A fourth answer (the V100-32GB certify run of 2026-12-04): a worker the DEVICE refuses for lack of memory
+(`CompileWorkerNoContext`). The worker compiles without loading (`launcher.compile_only`: Triton's compile writes its
+on-disk cache and needs device attributes only, never a context), so a full card no longer reaches it through a
+module load; a device call that still answers out of memory is written for the parent, never a death. The parent
+then releases what it holds parked (`memory_pool.release_flow_memory`: the pool a finished key left behind), restarts
+the worker and asks ONCE more; a second refusal is `CompileWorkerNoContext`, recoverable: the sweep records the
+candidate as unable to compile for lack of device memory and goes on with the next candidate and the next key.
+Before, the worker died on `cuDevicePrimaryCtxRetain failed (2: out of memory)` and every later key of the campaign,
+the smallest included, failed the same way.
 """
 from __future__ import annotations
 
@@ -39,6 +49,12 @@ class CompileRefused(RuntimeError):
     cannot run, as an in-process compile that raises."""
 
 
+class CompileWorkerNoContext(RuntimeError):
+    """The device refused the worker the memory its compile needs (a context, an out-of-memory status), even after the
+    parent released what it held parked: the candidate cannot be compiled on this card now. Recoverable: the sweep
+    records it and goes on; never read as a fault of the candidate nor of this library."""
+
+
 class CompileWorkerDied(RuntimeError):
     """The worker died on the compile for a reason that is not the candidate's (a fault of this library): raised with
     the worker's text, never read as an exclusion."""
@@ -46,6 +62,25 @@ class CompileWorkerDied(RuntimeError):
 
 #: the file the worker writes when Triton's compiler refuses the candidate
 _REFUSED = "refused.txt"
+
+#: the file the worker writes when the device refuses it memory (`answer_no_context`)
+_NO_CONTEXT = "no_context.txt"
+
+#: the driver status of a refusal for lack of device memory (CUDA_ERROR_OUT_OF_MEMORY)
+_OUT_OF_MEMORY = 2
+
+
+def answer_no_context(where: str, text: str) -> None:
+    """The worker's answer when the device refuses it memory: written for the parent, read as `CompileWorkerNoContext`."""
+    with open(os.path.join(where, _NO_CONTEXT), "w") as fh:
+        fh.write(text[:2000])
+
+
+def _release_parked() -> None:
+    """What this process holds parked given back to the driver before the worker is asked again: the pool a finished
+    key left behind (`memory_pool.release_flow_memory`)."""
+    from nbxtensor.memory.memory_pool import release_flow_memory
+    release_flow_memory()
 
 
 _SAID = [False]
@@ -157,7 +192,22 @@ def _compile_in(where, kernel, args: tuple, kwargs: Dict[str, Any], bound: float
             "kwargs": {k: _describe(v) for k, v in kwargs.items() if k not in launch_only}}
     with open(os.path.join(where, "compile.pkl"), "wb") as fh:      # read back only by the worker this process starts
         pickle.dump(spec, fh)
-    code, text = ew_proof_child._WORKER.ask({"mode": "compile", "where": where, "start": 0}, timeout=bound)
+    job = {"mode": "compile", "where": where, "start": 0}
+    code, text = ew_proof_child._WORKER.ask(job, timeout=bound)
+    no_context = os.path.join(where, _NO_CONTEXT)
+    if code == 0 and os.path.exists(no_context):
+        # the card is full: release what this process holds parked, a fresh worker, asked once more
+        os.remove(no_context)
+        _release_parked()
+        reap = getattr(ew_proof_child._WORKER, "_reap", None)
+        if reap is not None:
+            reap()
+        code, text = ew_proof_child._WORKER.ask(job, timeout=bound)
+        if code == 0 and os.path.exists(no_context):
+            raise CompileWorkerNoContext(
+                f"{kernel.__name__} {candidate_text(kernel, kwargs)}: no device memory for the compile worker, even "
+                f"after the pool was released ({open(no_context).read().strip()[-300:]}) — the candidate could not "
+                f"be compiled on this card now")
     if code == ew_proof_child.TIMED_OUT:
         raise CompileUnbounded(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the candidate's compile did not end "
                                f"within {bound:g} s (autotune.compile_bound_s) — excluded")
@@ -186,16 +236,24 @@ def jit_of(obj):
 def compile_in_worker(where: str) -> None:
     """The worker's side: rebuild the arguments (pointers at an address of the same alignment) and compile; a refusal
     by Triton's compiler (an exception of a `triton` module) is written for the parent, anything else kills the
-    worker with its traceback."""
+    worker with its traceback. The compile only fills Triton's on-disk cache (`launcher.compile_only`): nothing is
+    loaded, no context is opened; a device call that answers out of memory is written for the parent
+    (`answer_no_context`), never a death."""
     import importlib
-    from nbxtensor.backend.launcher import prepare
+    from nbxtensor.backend import launcher
+    from nbxtensor.backend.faults import DeviceStatusError
     from nbxtensor.ops.ew_proof_child import _View
     spec = pickle.load(open(os.path.join(where, "compile.pkl"), "rb"))
     kernel = jit_of(getattr(importlib.import_module(spec["module"]), spec["name"]))
     rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], d[1][2], d[1][3], d[1][4])  # noqa: E731
                          if d[0] == "ptr" else d[1])
     try:
-        prepare(kernel, tuple(rebuild(d) for d in spec["args"]), {k: rebuild(d) for k, d in spec["kwargs"].items()})
+        launcher.compile_only(kernel, tuple(rebuild(d) for d in spec["args"]),
+                              {k: rebuild(d) for k, d in spec["kwargs"].items()})
+    except DeviceStatusError as exc:
+        if exc.status != _OUT_OF_MEMORY:
+            raise
+        answer_no_context(where, str(exc))
     except Exception as exc:
         if not type(exc).__module__.startswith("triton"):
             raise

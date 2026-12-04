@@ -91,12 +91,20 @@ def _autotune_headroom_guard(launch):
     launch ONCE; a second failure raises unchanged. Zero cost on the
     cached-key path (one try/except around the call). 2026-09-02,
     xlong int4 row: the first attention chunk's autotune bench found
-    121 MiB free on a 32 GB card."""
+    121 MiB free on a 32 GB card.
+
+    A compile worker's answer (`backend/compile_bound`) is never read as
+    a refused buffer, whatever its text: it carried the worker's
+    "out of memory" and was retried here as one (the V100-32GB certify
+    run of 2026-12-04); the sweep answers it itself."""
+    from nbxtensor.backend import compile_bound as _cb
+    _worker_answers = (_cb.CompileWorkerDied, _cb.CompileWorkerNoContext, _cb.CompileRefused, _cb.CompileUnbounded)
+
     def _run(*args, **kwargs):
         try:
             return launch(*args, **kwargs)
         except RuntimeError as exc:
-            if "out of memory" not in str(exc).lower():
+            if isinstance(exc, _worker_answers) or "out of memory" not in str(exc).lower():
                 raise
             freed = DeviceAllocator.empty_cache_pool()
             reclaimed = 0

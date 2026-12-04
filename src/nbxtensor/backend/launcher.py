@@ -1161,6 +1161,50 @@ def _forward_debug(kernel, options: Dict[str, Any]) -> None:
 _DEBUG_KNOB = None      # the process's Triton debug knob, read once (a launch may not import)
 
 
+def _bind(kernel, args, kwargs) -> tuple:
+    """(compile kwargs, bound arguments, specialisation, options) of one launch: the kernel's debug flag and an
+    element-wise tile's stated stages carried into the kwargs, then our binder. Shared by `prepare` and
+    `compile_only`, so both compile the same binary."""
+    kwargs = dict(kwargs)
+    _forward_debug(kernel, kwargs)      # into kwargs: `_pack_args` parses the compile options from THEM
+    if "num_stages" not in kwargs and type(kwargs.get("num_warps")) is EwTile and kwargs["num_warps"].stages is not None:
+        # an element-wise class's warps carry the stages its tile is proven at: the launch compiles at them, never at
+        # the backend's own default (`ops/ew_tile.stated_stages`, the same answer the proof keys the tile by)
+        kwargs["num_stages"] = stated_stages(kwargs)
+    bound_args, specialization, options = nbx_binder(kernel, args, kwargs)
+    return kwargs, bound_args, specialization, options
+
+
+def _compile(kernel, backend, kwargs, bound_args, specialization, options) -> tuple:
+    """(Triton's compiled kernel, its signature): Triton's compiler run for the engine's target, which writes every
+    artefact into Triton's on-disk cache before it returns. Nothing is loaded and no device context is needed: the
+    target is a device ATTRIBUTE (`_compute_capability`), read without one. Refused by name for what the launcher
+    cannot launch (cluster launches, scratch memory)."""
+    from triton.compiler import compile as triton_compile
+    options, signature, constexprs, attrs = kernel._pack_args(backend, kwargs, bound_args, specialization, options)
+    src = _source(kernel, signature, constexprs, attrs)
+    compiled = triton_compile(src, target=target(), options=options.__dict__)
+    md = compiled.metadata
+    if getattr(md, "num_ctas", 1) != 1:
+        raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
+    if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
+        raise RuntimeError(f"NeuroBrix launcher: {kernel.__name__} asks for scratch memory "
+                           f"the launcher does not provide yet")
+    return compiled, signature
+
+
+def compile_only(kernel, args, kwargs) -> None:
+    """Compile `kernel` for this launch as `prepare` would, and stop there: Triton's on-disk cache is filled, nothing
+    is loaded, no device context is opened. The sweep's compile worker (`compile_bound.compile_in_worker`) exists
+    only so the parent's own compile is a cache hit; a worker that loaded the module needed a context of its own,
+    which a nearly full card refuses (`cuDevicePrimaryCtxRetain` out of memory, the V100-32GB certify run of
+    2026-12-04)."""
+    _triton_floor.ensure()
+    _kernel_cache, _key_cache, backend = _binder(kernel)
+    kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
+    _compile(kernel, backend, kwargs, bound_args, specialization, options)
+
+
 def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     """Specialise (our binder), compile (Triton's compiler with the engine's
     target), load (our driver) — once per specialisation and device.
@@ -1175,16 +1219,9 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     the launcher held ten times the decode rate of the engine).
     """
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
-    from triton.compiler import compile as triton_compile
     from triton.runtime.jit import compute_cache_key
     kernel_cache, key_cache, backend = _binder(kernel)
-    kwargs = dict(kwargs)
-    _forward_debug(kernel, kwargs)      # into kwargs: `_pack_args` parses the compile options from THEM
-    if "num_stages" not in kwargs and type(kwargs.get("num_warps")) is EwTile and kwargs["num_warps"].stages is not None:
-        # an element-wise class's warps carry the stages its tile is proven at: the launch compiles at them, never at
-        # the backend's own default (`ops/ew_tile.stated_stages`, the same answer the proof keys the tile by)
-        kwargs["num_stages"] = stated_stages(kwargs)
-    bound_args, specialization, options = nbx_binder(kernel, args, kwargs)
+    kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend.runtime import _cached_device_idx
     dev = _cached_device_idx()
@@ -1198,15 +1235,8 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
-        options, signature, constexprs, attrs = kernel._pack_args(backend, kwargs, bound_args, specialization, options)
-        src = _source(kernel, signature, constexprs, attrs)
-        compiled = triton_compile(src, target=target(), options=options.__dict__)
+        compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
         md = compiled.metadata
-        if getattr(md, "num_ctas", 1) != 1:
-            raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
-        if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
-            raise RuntimeError(f"NeuroBrix launcher: {kernel.__name__} asks for scratch memory "
-                               f"the launcher does not provide yet")
         drv = active_driver()
         artifact = compiled.asm.get(drv.artifact_kind)
         if artifact is None:
