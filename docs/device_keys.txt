@@ -19,11 +19,7 @@ block_sizes.argmin
 block_sizes.argmin.block_m
 block_sizes.argmin.num_warps
 block_sizes.argmin.tile_n
-block_sizes.bmm
-block_sizes.conv2d
-block_sizes.default
 block_sizes.dequant_gemv
-block_sizes.reduction
 block_sizes.reduction_2d
 block_sizes.reduction_2d.block_m
 block_sizes.reduction_2d.block_n

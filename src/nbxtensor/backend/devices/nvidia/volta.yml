@@ -5,26 +5,6 @@
 architecture: volta
 compute_capability: "7.0"
 
-block_sizes:
-  # Default block size for simple kernels
-  default: 1024
-
-  # Batched Matrix Multiply configuration
-  bmm:
-    block_m: 64
-    block_n: 64
-    block_k: 32
-    num_warps: 4
-
-  # Convolution configuration
-  conv2d:
-    block_h: 16          # Tile height
-    block_w: 16          # Tile width
-    num_warps: 4
-
-  # Generic reduction block size
-  reduction: 1024
-
 # Scaled Dot-Product Attention block size thresholds.
 #
 # Schema: each entry is a (BLOCK_M, BLOCK_N) selection rule. Optional

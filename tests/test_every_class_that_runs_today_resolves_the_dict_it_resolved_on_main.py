@@ -63,6 +63,12 @@ _ADDED_SCREEN_KEYS = (
 _REMOVED_DEQUANT_GEMV_CAPABILITIES = frozenset({"7.0", "7.2", "8.0", "8.6", "8.7", "9.0", "gfx908", "gfx90a", "gfx942"})
 
 
+#: Named, justified difference since main (ORCH 2026-12-04 23:28): the `block_sizes` rows nothing reads
+#: (`test_no_device_file_carries_a_block_size_nothing_reads`) are gone from every device file. Each is popped from
+#: main's side where main had it and must be absent now; a `block_sizes` left empty is the file's section removed.
+_REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")
+
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -89,4 +95,10 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         main = copy.deepcopy(main)
         assert _pop(main, ("block_sizes", "dequant_gemv")) is not None, capability
         assert _pop(copy.deepcopy(profile), ("block_sizes", "dequant_gemv")) is None, capability
+    main = copy.deepcopy(main)
+    for key in _REMOVED_UNREAD_BLOCK_SIZES:
+        _pop(main, ("block_sizes", key))
+        assert _pop(copy.deepcopy(profile), ("block_sizes", key)) is None, (capability, key)
+    if main.get("block_sizes") == {}:
+        del main["block_sizes"]
     assert profile == main, capability

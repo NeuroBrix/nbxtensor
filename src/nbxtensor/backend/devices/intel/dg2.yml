@@ -12,27 +12,6 @@ compute_capability: "dg2"
 validation_status: analytical
 pci_device_ids: [0x56A0, 0x56A1, 0x56A2, 0x56BE, 0x56BF, 0x5690, 0x5691, 0x5692, 0x56A5, 0x56A6, 0x56B0, 0x56B1, 0x56BA, 0x56BB, 0x56BC, 0x56BD, 0x5693, 0x5694, 0x5695, 0x56A3, 0x56A4, 0x56B2, 0x56B3, 0x5696, 0x5697, 0x56C0, 0x56C2, 0x56C1]
 
-block_sizes:
-  # Default block size for simple kernels
-  default: 1024
-
-  # Batched Matrix Multiply configuration
-  bmm:
-    block_m: 64
-    block_n: 64
-    block_k: 16
-    num_warps: 4
-
-  # Convolution configuration
-  conv2d:
-    block_h: 16
-    block_w: 16
-    num_warps: 4
-
-  # Generic reduction block size
-  reduction: 1024
-  # dequant_gemv.min_programs: absent (no width adaptation) until a card measures its Xe-core waves
-
 # Scaled Dot-Product Attention block size thresholds.
 # Schema documented in volta.yml. Decode entries first.
 # Values: CDNA3's conservative rows (analytical; owed at first light, docs/reference/owed-proofs.md 2026-11-06).

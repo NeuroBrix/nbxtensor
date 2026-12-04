@@ -25,21 +25,6 @@ compute_capability_matches:
   - "apple-m3-pro"
 
 block_sizes:
-  default: 1024
-
-  bmm:
-    block_m: 32
-    block_n: 32
-    block_k: 32
-    num_warps: 4
-
-  conv2d:
-    block_h: 16
-    block_w: 16
-    num_warps: 4
-
-  reduction: 1024
-
   # Row-wise reductions over a dim (min / max / prod / all / any) and argmin.
   #
   # MEASURED 2026-09-07: `min` and `max` over a dim return a VALUE AND ITS

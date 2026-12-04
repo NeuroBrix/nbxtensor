@@ -15,27 +15,6 @@ compute_capability: "ptl_h"
 validation_status: analytical
 pci_device_ids: [0xB080, 0xB081, 0xB082, 0xB083, 0xB084, 0xB085, 0xB086, 0xB087, 0xB08F, 0xB0A0, 0xB0A1, 0xB0B0]
 
-block_sizes:
-  # Default block size for simple kernels
-  default: 1024
-
-  # Batched Matrix Multiply configuration
-  bmm:
-    block_m: 64
-    block_n: 64
-    block_k: 16
-    num_warps: 4
-
-  # Convolution configuration
-  conv2d:
-    block_h: 16
-    block_w: 16
-    num_warps: 4
-
-  # Generic reduction block size
-  reduction: 1024
-  # dequant_gemv.min_programs: absent (no width adaptation) until a card measures its Xe-core waves
-
 # Scaled Dot-Product Attention block size thresholds.
 # Schema documented in volta.yml. Decode entries first.
 # Values: CDNA3's conservative rows (analytical; owed at first light, docs/reference/owed-proofs.md 2026-11-06).
