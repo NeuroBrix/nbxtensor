@@ -148,3 +148,10 @@ autotune:
       - {up_to: 524288, step: 65536}
       - {up_to: null, step: 131072}
 
+# sdpa_thresholds: absent on purpose (2026-12-04). No card of this architecture has been run, so no
+# hand table of flash tiles is stated: the flash kernel takes its certified path
+# (nbxtensor.ops.launch_keys.flash_tiles_certified), whose tile candidates are pruned by the shared
+# memory the compiler reports for each specialisation, never by a formula. A table copied from
+# another architecture would replace that with unmeasured rows: that is what asked 164 352 bytes of
+# a card declaring 101 376 (ops/attention_wrappers.py). The per-block limit above is the CUDA C
+# Programming Guide's technical specifications per compute capability.

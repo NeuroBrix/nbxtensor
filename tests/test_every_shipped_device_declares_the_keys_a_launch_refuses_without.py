@@ -110,3 +110,16 @@ def test_every_nvidia_device_file_states_what_a_launch_reads_by_its_absence():
     missing = [f"{path.name}: {'.'.join(key)}" for path in files
                for key in NVIDIA_STATES if _value(yaml.safe_load(path.read_text()) or {}, key) is None]
     assert not missing, "NVIDIA device files leaving a setting to its absence:\n  " + "\n  ".join(missing)
+
+
+#: NVIDIA architectures no card of ours has run: no hand table of flash tiles, so the flash kernel takes the
+#: certified path (tiles pruned by the compiler's shared memory). Each file says why, in one marked comment.
+UNRUN_NVIDIA = ("ada", "turing", "pascal", "maxwell", "blackwell", "blackwell_consumer")
+
+
+def test_an_architecture_never_run_takes_the_certified_flash_path_and_says_why():
+    for arch in UNRUN_NVIDIA:
+        path = DEVICES / "nvidia" / f"{arch}.yml"
+        text = path.read_text()
+        assert "sdpa_thresholds" not in (yaml.safe_load(text) or {}), f"{path.name}: a hand table of unmeasured tiles"
+        assert "# sdpa_thresholds: absent on purpose" in text, f"{path.name}: no note saying why it has no table"
