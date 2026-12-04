@@ -9,6 +9,17 @@ architecture: turing
 compute_capability: "7.5"
 
 memory:
+  # Compute capability 7.5 has no asynchronous copies, like volta (sm_70), where the flash kernel
+  # holds no advantage and scores up to 2 GiB go to the deterministic math attention (volta.yml, measured
+  # there). UNCERTIFIED on this class: volta's measured value for the same missing feature, not measured here.
+  sdpa_math_max_scores_bytes: 2147483648
+  # Row block (alignment and floor) of the chunked deterministic math prefill; the chunk-halving retry on a
+  # refused allocation never goes below it. The same policy bound as volta, ampere and hopper.
+  sdpa_math_min_chunk_rows: 128
+  # The allocator pool's parked blocks are capped at this fraction of the device's memory (2026-09-02, pool
+  # default-on gate; measured +3.4 GB on the xlong int4 row unbounded). 0 = unbounded. The same policy bound
+  # as volta, ampere and hopper.
+  alloc_pool_parked_cap_fraction: 0.50
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null
@@ -48,6 +59,49 @@ conv:
 # https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html;
 # elements/default/W ladder classes carried from measured NVIDIA Volta/Hopper profiles, architecture-specific
 # re-measurement owed when hardware is available).
+# Source: the same values as volta, ampere, hopper and every AMD, Apple and Intel file: the tolerances belong to
+# the dtype's precision and the byte bound to the host's copy traffic, not to the card (2026-12-04, issue #34:
+# this file lacked both and `serve --triton` refused).
+# Software-pipelining budget (schema in volta.yml). Compute capability 7.5 has no cp.async: more than
+# 2 stages makes Triton emit async-copy instructions, which faulted with CUDA_ERROR_MISALIGNED_ADDRESS on volta
+# (measured there). The same missing feature, the same cap; not measured on this class.
+# SOURCE: NVIDIA CUDA C++ Programming Guide, "Asynchronous Data Copies" (cp.async / memcpy_async from global to
+# shared memory): hardware-accelerated on devices of compute capability 8.0 and higher.
+pipelining:
+  max_num_stages: 2
+
+# Autotune correctness screen. The engine runs every candidate config once and
+# compares its result against a reference config's before timing any of them,
+# because an autotuner that ranks on speed alone selects whichever WRONG
+# kernel is fastest — a kernel that writes half its output does half the
+# stores and wins. Measured on Apple 2026-09-07: fp16 mm [64,32]@[32,64] chose
+# a config that left half the columns zero.
+#
+# These are the tolerances that separate "a different but valid summation
+# order" from "a different answer". Two configs with different block sizes
+# reduce in a different order, so their results differ in the last bits; a
+# config that drops output differs by the scale of the output itself. The
+# gap between those two is several orders of magnitude, and these sit in it.
+#
+# Relative to the reference's own magnitude: max|a - b| / max|b|. Integer
+# and boolean results are compared BIT-IDENTICALLY and ignore this table —
+# there is no valid reordering that changes an integer.
+autotune_screen_rtol:
+  float16: 2.0e-2
+  bfloat16: 4.0e-2
+  float32: 1.0e-4
+  float64: 1.0e-8
+  int64: 0.0               # an integer result (the MoE alignment's routing tables) is met exactly
+
+# Above this many bytes of buffer, the autotune correctness screen does not
+# run. Screening copies every argument out and back once per candidate, so a
+# very large tensor turns a tuning step into hundreds of megabytes of traffic
+# — and on unified memory that pressure is the machine's, not a card's.
+# MEASURED 2026-09-07: unbounded screening of a 151936-wide softmax perturbed
+# six unrelated tests in the same process. A skipped screen is announced, not
+# silent.
+autotune_screen_max_bytes: 33554432
+
 autotune:
   # a sweep candidate whose compile does not end within this bound is excluded and kept, never a hang
   # (backend/compile_bound.py): every class that compiles Triton kernels states it at its source;
@@ -86,3 +140,10 @@ autotune:
       - {up_to: 524288, step: 65536}
       - {up_to: null, step: 131072}
 
+# sdpa_thresholds: absent on purpose (2026-12-04). No card of this architecture has been run, so no
+# hand table of flash tiles is stated: the flash kernel takes its certified path
+# (nbxtensor.ops.launch_keys.flash_tiles_certified), whose tile candidates are pruned by the shared
+# memory the compiler reports for each specialisation, never by a formula. A table copied from
+# another architecture would replace that with unmeasured rows: that is what asked 164 352 bytes of
+# a card declaring 101 376 (ops/attention_wrappers.py). The per-block limit above is the CUDA C
+# Programming Guide's technical specifications per compute capability.

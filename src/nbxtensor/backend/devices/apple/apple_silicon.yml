@@ -74,10 +74,10 @@ block_sizes:
     tile_n: 1024
     num_warps: 32
 
-  # M=1 dequant-GEMV occupancy rule — see nvidia/volta.yml for the rationale
-  # (the wrapper halves BLOCK_N until the grid reaches min_programs).
-  # 2 waves x 40 GPU cores (M3/M4 Max class); validation_status: analytical.
-  # Key absent or 0 -> no adaptation.
+  # M=1 dequant-GEMV occupancy rule (ops/linalg_wrappers.py, _dequant_gemv_min_programs): the wrapper
+  # halves BLOCK_N until the grid reaches min_programs. Without this key it is 2 waves x the GPU's live core
+  # count; this file states an override, kept as it was: 2 waves x 40 GPU cores (M3/M4 Max class),
+  # validation_status: analytical, until it is measured.
   dequant_gemv:
     min_programs: 80
 

@@ -42,6 +42,36 @@ _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES = frozenset({
 })
 
 
+#: Named, justified difference since main 50597afcc7a3 (GitHub issue #34): the same capabilities' device files now
+#: declare the autotune correctness screen's settings, which a Triton launch refuses without ("the hardware profile
+#: declares no `autotune_screen_max_bytes`" on an RTX 4070). The values are volta's, ampere's and hopper's, with their
+#: source: they belong to the dtype and the host, not the card. The same files state, each with its source, the
+#: settings they left to an absence: the pipelining cap and the math attention's budget (by whether the class has
+#: asynchronous copies, compute capability 8.0 and up), the math prefill's row floor and the pool's parked cap (the
+#: policy bounds of volta, ampere and hopper). Each added key is popped below; nothing else may move.
+_ADDED_SCREEN_KEYS = (
+    ("autotune_screen_rtol",), ("autotune_screen_max_bytes",), ("pipelining",),
+    ("memory", "sdpa_math_max_scores_bytes"), ("memory", "sdpa_math_min_chunk_rows"),
+    ("memory", "alloc_pool_parked_cap_fraction"),
+)
+
+
+#: Named, justified difference since main 50597afcc7a3 (ORCH 2026-12-04 23:11): the M=1 dequant-GEMV grid target is
+#: two waves times the device's live multiprocessor count (`linalg_wrappers._dequant_gemv_min_programs`), so these
+#: classes' device files no longer state `block_sizes.dequant_gemv.min_programs` (each was 2 waves x one named card's
+#: count). It is popped from main's side and must be absent now; nothing else may move.
+_REMOVED_DEQUANT_GEMV_CAPABILITIES = frozenset({"7.0", "7.2", "8.0", "8.6", "8.7", "9.0", "gfx908", "gfx90a", "gfx942"})
+
+
+def _pop(profile, path):
+    """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
+    *parents, leaf = path
+    node = profile
+    for key in parents:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node.pop(leaf, None) if isinstance(node, dict) else None
+
+
 @pytest.mark.parametrize("capability", sorted(MAIN))
 def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     """The capability's shared-memory budget and device dict are main's, identical (modulo named diffs)."""
@@ -52,4 +82,11 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     if capability in _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES:
         buckets = (profile.get("autotune") or {}).pop("buckets", None)
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
-    assert profile == then["profile"], capability
+        for path in _ADDED_SCREEN_KEYS:
+            assert _pop(profile, path) is not None, (capability, path)
+    main = then["profile"]
+    if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
+        main = copy.deepcopy(main)
+        assert _pop(main, ("block_sizes", "dequant_gemv")) is not None, capability
+        assert _pop(copy.deepcopy(profile), ("block_sizes", "dequant_gemv")) is None, capability
+    assert profile == main, capability

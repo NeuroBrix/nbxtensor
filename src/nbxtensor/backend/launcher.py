@@ -101,6 +101,25 @@ def max_shared_memory_per_block() -> Optional[int]:
     return _SMEM_LIMIT
 
 
+_UNREAD = object()
+_SM_COUNT = _UNREAD
+
+
+def multiprocessor_count() -> Optional[int]:
+    """The executing device's multiprocessor count (SMs on CUDA, compute units on HIP, GPU cores on Metal), or None.
+
+    Asked of the driver once and cached for the process. None means the backend has no such query
+    (`Driver.multiprocessor_count` raises NotImplementedError): the caller keeps its pinned choice rather than invent
+    a count. A driver that has the query and fails raises its own named error."""
+    global _SM_COUNT
+    if _SM_COUNT is _UNREAD:
+        try:
+            _SM_COUNT = int(active_driver().multiprocessor_count())
+        except NotImplementedError:
+            _SM_COUNT = None
+    return _SM_COUNT
+
+
 def bind_target(compile_target) -> None:
     """Bind this process's compile target without asking a driver: a derivation that compiles and launches nothing
     (a key census) states the target its hardware description declares. `target()` answers it from then on."""
@@ -343,6 +362,11 @@ class Driver:
         and Metal; the module build flags Intel's compiler records (`build_flags`) on Level Zero."""
         return {}
 
+    def multiprocessor_count(self) -> int:
+        """The device's multiprocessor count, asked of the vendor runtime. A backend without the query raises
+        NotImplementedError, which `multiprocessor_count()` reads as "no count"."""
+        raise NotImplementedError(f"{type(self).__name__} has no multiprocessor-count query")
+
     def max_shared_memory_per_block(self):  # pragma: no cover - interface
         """The device's per-block shared-memory ceiling, in bytes.
 
@@ -482,6 +506,7 @@ class CudaDriver(ModuleDriver):
     # than 48 KB must opt in per function, and this is the ceiling on that ask.
     # It is the number an over-large tile is refused against.
     CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN = 97
+    CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
 
     @classmethod
     def instance(cls) -> "CudaDriver":
@@ -581,6 +606,15 @@ class CudaDriver(ModuleDriver):
             ctypes.byref(out),
             self.CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN, dev),
             "cuDeviceGetAttribute")
+        return int(out.value)
+
+    def multiprocessor_count(self) -> int:
+        """The current device's streaming multiprocessors (CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)."""
+        from nbxtensor.memory.allocator import DeviceAllocator
+        dev = ctypes.c_int(int(DeviceAllocator.get_device()))
+        out = ctypes.c_int()
+        self._check(self.lib.cuDeviceGetAttribute(ctypes.byref(out), self.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev),
+                    "cuDeviceGetAttribute")
         return int(out.value)
 
     def load(self, binary: bytes, name: str, shared: int):
@@ -686,6 +720,7 @@ class HipDriver(ModuleDriver):
     artifact_kind = "hsaco"
     backend = "hip"
     ATTR_MAX_SHARED_PER_BLOCK = 74
+    ATTR_MULTIPROCESSOR_COUNT = 63    # hipDeviceAttributeMultiprocessorCount, the same header
     _SYMBOLS = ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel", "hipDeviceGetAttribute",
                 "hipGetErrorString")
 
@@ -748,6 +783,9 @@ class HipDriver(ModuleDriver):
 
     def max_shared_memory_per_block(self) -> int:
         return self._attribute(self.ATTR_MAX_SHARED_PER_BLOCK)
+
+    def multiprocessor_count(self) -> int:
+        return self._attribute(self.ATTR_MULTIPROCESSOR_COUNT)
 
     def load(self, binary: bytes, name: str, shared: int):
         from nbxtensor.memory.allocator import DeviceAllocator
