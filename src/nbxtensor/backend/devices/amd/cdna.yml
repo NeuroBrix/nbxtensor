@@ -5,26 +5,6 @@
 architecture: cdna
 compute_capability: "gfx908"  # MI100
 
-block_sizes:
-  # Default block size for simple kernels
-  default: 1024
-
-  # Batched Matrix Multiply configuration
-  bmm:
-    block_m: 64
-    block_n: 64
-    block_k: 16
-    num_warps: 4
-
-  # Convolution configuration
-  conv2d:
-    block_h: 16
-    block_w: 16
-    num_warps: 4
-
-  # Generic reduction block size
-  reduction: 1024
-
 # Scaled Dot-Product Attention block size thresholds.
 # Schema documented in volta.yml. Decode entries first.
 # CDNA1/2 values conservative for the 64 KB SMEM budget. CDNA3

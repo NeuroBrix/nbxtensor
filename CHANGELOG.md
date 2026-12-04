@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written against this release (they lived in the engine's tests): a bounded kernel stores into the fault word behind
   its compile-time gate, the channel is armed on every backend, backend selection names every condition it tests,
   and the chunk rule's granularity question is answered by the stand-in driver.
+- **Device files carry only the tile settings the library reads**: the generic `default`, `bmm`, `conv2d` and
+  `reduction` tile entries, which no kernel read, are gone from every device file, so a value in a device file
+  is one that changes what runs; a test keeps it so.
 
 ## [0.1.16] - 2026-12-02
 ### Fixed

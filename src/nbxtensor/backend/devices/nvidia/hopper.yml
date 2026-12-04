@@ -5,26 +5,6 @@
 architecture: hopper
 compute_capability: "9.0"
 
-block_sizes:
-  # Default block size for simple kernels
-  default: 1024
-
-  # Batched Matrix Multiply configuration
-  bmm:
-    block_m: 64
-    block_n: 128
-    block_k: 32
-    num_warps: 8
-
-  # Convolution configuration
-  conv2d:
-    block_h: 32
-    block_w: 32
-    num_warps: 8
-
-  # Generic reduction block size
-  reduction: 2048
-
 # Scaled Dot-Product Attention block size thresholds.
 # Schema documented in volta.yml. Decode entries first.
 # Hopper values not yet empirically calibrated; tile sizes scaled
