@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **A tuning directory that ships its element-wise tile proofs checks clean**: the certificate check no longer
   reads the tile proof table as a kernel certificate and refuses it; the table keeps its own reader.
+- **Element-wise tile proofs are shared by compiler builds proven to produce the same binaries**: a build that the
+  tuning directory already serves through a checked alias, because it compiles byte-identical kernels, now also reads
+  and keeps the element-wise tile proofs of the build it is aliased to, instead of needing its own proofs.
 - **A tuning proven again under a newer compiler is kept as one tuning with two proofs**: when the same setting and
   the same matrix-unit tile are proven again, the new proof now joins the stored one instead of being filed as a
   second, competing setting because the run's measured timings differed. A different tile is still a different setting.

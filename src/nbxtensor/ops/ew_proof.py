@@ -90,15 +90,17 @@ _STAMP: List[Optional[dict]] = [None]
 
 def stamp() -> dict:
     """Device class, compiler, assembler and proof method of this process, read once: a table made under another
-    stamp is not read."""
+    stamp is not read. The compiler is named through the profile's validated generator alias (one hop): a build proven
+    to compile the same binaries as another reads and keeps that build's proofs."""
     if _STAMP[0] is None:
-        from nbxtensor.ops.autotune_certified import active_profile, generator_identity
+        from nbxtensor.ops.autotune_certified import active_profile, aliased_identity, directory, generator_identity
         prof = active_profile()
         if prof is None:
             raise TileUnproven("ZERO FALLBACK: the element-wise tile proof names its device class, and no vendor "
                                "profile is in force")
         from nbxtensor.ops.ew_synthetic import METHOD
-        _STAMP[0] = {"vendor": prof[0], "profile": prof[1], "generator": generator_identity(),
+        gen = aliased_identity(generator_identity(), directory() / prof[0] / prof[1])
+        _STAMP[0] = {"vendor": prof[0], "profile": prof[1], "generator": gen,
                      "assembler": _assembler(), "method": METHOD}
     return _STAMP[0]
 
