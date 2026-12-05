@@ -273,16 +273,16 @@ def proof_device() -> Tuple[int, int]:
 
 def worker_env(ordinal: int, base: Dict[str, str] = None) -> Dict[str, str]:
     """The environment of a worker on the visible card `ordinal`: the backend's visibility variable (its table's
-    `visible_env`; the innermost one this process has set, else the last the backend names) narrowed to the one entry
-    that IS that card in this process's numbering. A backend with no such variable (Metal: one device) is unchanged.
-    An ordinal past the entries this process's variable lists is refused by name."""
+    `visible_env`; the innermost one its runtime reads, `install_help.visible_env_read`, else the last the backend
+    names) narrowed to the one entry that IS that card in this process's numbering. A backend with no such variable
+    (Metal: one device) is unchanged. An ordinal past the entries this process's variable lists is refused by name."""
     from nbxtensor.backend import runtime as _rt
+    from nbxtensor.backend.install_help import visible_env_read
     env = dict(os.environ if base is None else base)
-    names = tuple(_rt.backend_table().get("visible_env") or ())
+    names, var = visible_env_read(_rt.backend_table(), env)
     if not names:
         return env
-    present = [n for n in names if env.get(n) is not None]
-    var = present[-1] if present else names[-1]
+    var = var or names[-1]
     if var not in env:
         env[var] = str(int(ordinal))
         return env

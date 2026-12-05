@@ -75,7 +75,8 @@ def fp16_range_scan(paths) -> Fp16RangeScan:
     elements): the peak extra memory is a few steps of float32 (about 3 MB) whatever the model's size, never the model
     widened to fp32. Non-finite values: NaN is ignored, an infinity is outside the range. Stops at the first tensor
     outside the range, in the order of `paths` then of the file's header. Integer and other dtypes are not floating and
-    are skipped; a bad header raises."""
+    are skipped; a bad header raises — among it, `data_offsets` outside the file's payload (a truncated shard): a slice
+    past the end of the map is short or empty, and values never read would be counted as in range."""
     scanned = 0
     for path in paths:
         path = str(path)
@@ -83,11 +84,15 @@ def fp16_range_scan(paths) -> Fp16RangeScan:
             (hsize,) = struct.unpack("<Q", f.read(8))
             header = json.loads(f.read(hsize))
         raw = np.memmap(path, dtype=np.uint8, mode="r")
+        payload = raw.size - 8 - hsize
         for key, entry in header.items():
             if key == "__metadata__":
                 continue
             dt = entry.get("dtype")
             begin, end = entry["data_offsets"]
+            if not 0 <= begin <= end <= payload:
+                raise ValueError(f"{path}: the data_offsets {[begin, end]} of {key!r} lie outside the file's "
+                                 f"{payload}-byte payload (a truncated or corrupt shard): no range is read from it")
             body = raw[8 + hsize + begin:8 + hsize + end]
             if dt == "BF16":
                 top = bf16_abs_max(body.view(np.uint16))
