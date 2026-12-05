@@ -1,4 +1,4 @@
-"""R16 (the supervisor's GO 2026-11-02 01:30): on a device with virtual memory management, the pool's large class grows
+"""R16: on a device with virtual memory management, the pool's large class grows
 in ONE reserved address range — chunks mapped as it grows — and a refusal unmaps every chunk lying whole inside a free
 block before it retries, so a free remainder beside a live block gives its pages back (Wan2.1-I2V triton 16g: 1.1 GB of
 48 MB remainders pinned in driver segments refused a 731 MB attention product).
