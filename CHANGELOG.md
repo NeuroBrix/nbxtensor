@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installs Triton for Metal under CPython 3.14 and 3.15 on Apple-silicon Macs with macOS 14 or later, from the
   same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
   the Metal runtime is the native one.
+- **Weights kept in host memory between runs are placed from there, with the bytes a read from the file gives**: `io.safetensors.held_form` keeps a weight once in the form its placement reads and `io.safetensors.place_held` places a set of kept weights on a device at each weight's named dtype, with no file read.
 
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the

@@ -15,17 +15,17 @@ import math
 import mmap
 import os
 import struct
-from typing import NamedTuple, Optional, Sequence, Union
+from typing import Dict, Mapping, NamedTuple, Optional, Sequence, Set, Union
 
 import numpy as np
 
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.itemsize import FP16_MAX
+from nbxtensor.dtype.itemsize import FP16_MAX, itemsize
 from nbxtensor.dtype.convert import bf16_abs_max, bf16_bits_to_f16, f32_to_bf16_bits
 from nbxtensor.shape import contiguous_strides, numel
-from nbxtensor.memory.memory_pool import ComponentArena, HostPinnedArena
+from nbxtensor.memory.memory_pool import ComponentArena, HostPinnedArena, WeightArenas
 
 _STEP = 1 << 18
 PAGE = mmap.PAGESIZE      # os.sysconf does not exist on Windows (its import stopped every plan there)
@@ -579,3 +579,45 @@ def place_in_arena(raw, shape: tuple, nbx_dtype: NBXDtype, np_dtype, target_dtyp
     # the channels-innermost memory)
     return NBXTensor(ptr, shape, strides, final_dtype, 'cuda',
                      owns_data=False, device_idx=target_dev)
+
+
+#: numpy's dtype for a stored safetensors dtype (bfloat16: none, read as its bits)
+_NUMPY_OF = {nbx: np_dtype for np_dtype, nbx, _ in SF_DTYPE_INFO.values()}
+
+
+def held_form(raw, shape: tuple, nbx_dtype: NBXDtype, np_dtype, target_dtype: NBXDtype, io):
+    """A weight's stored bytes in the form a streamed piece held in host RAM keeps them: (bytes, dtype, numpy dtype)
+    that `place_in_arena` places to the very bytes it places from the stored ones. The host conversions are the
+    placement's own, made once here (fp32 -> half by `cast`, fp32 or fp16 -> bfloat16 by `to_bf16_bits`), so the held
+    bytes are the bytes the device receives; bfloat16 under a float16 compute stays as stored (the placement widens it
+    on the device, `half_in_place`), and a weight stored in its compute dtype stays as read. The host holds what the
+    plan priced (the compute dtype's bytes) and the device gets the disk path's bytes."""
+    if nbx_dtype == target_dtype or nbx_dtype == NBXDtype.bfloat16:
+        return raw, nbx_dtype, np_dtype
+    arr = np.frombuffer(raw, dtype=np_dtype).reshape(shape)
+    if target_dtype == NBXDtype.float16:
+        return cast(arr, np.float16, io).reshape(-1).view(np.uint8), NBXDtype.float16, np.float16
+    return to_bf16_bits(arr, io).reshape(-1).view(np.uint8), NBXDtype.bfloat16, None
+
+
+def place_held(held: Dict[str, tuple], device_idx: int, targets: Mapping[str, NBXDtype],
+               krsc: Optional[Set[str]] = None) -> Dict[str, NBXTensor]:
+    """A streamed piece held in host RAM (`held`: {key: (bytes, shape, dtype)}, each in its `held_form`) placed on
+    `device_idx` as its disk load places it, with no container read: one weight arena sized at each weight's target
+    dtype (`targets`: {key: dtype}, the application's rule for the dtype a weight takes in memory), each weight by
+    `place_in_arena`, channels-innermost when its key is in `krsc`. A held weight with no target is refused by name.
+    The current device is the caller's to set; the arenas are returned under `_arenas`, the loader's own key."""
+    missing = [key for key in held if key not in targets]
+    if missing:
+        raise RuntimeError(f"place_held: no target dtype for held weight(s) {missing[:4]!r} "
+                           f"({len(missing)} of {len(held)}): the application names each weight's target")
+    memory = WeightArenas()
+    for key, (raw, shape, nbx_dtype) in held.items():
+        memory.reserve(device_idx, numel(shape) * itemsize(targets[key]))
+    memory.allocate()
+    weights: Dict[str, NBXTensor] = {}
+    for key, (raw, shape, nbx_dtype) in held.items():
+        weights[key] = place_in_arena(raw, shape, nbx_dtype, _NUMPY_OF.get(nbx_dtype), targets[key],
+                                      bool(krsc) and key in krsc, memory.devices[device_idx], device_idx, None)
+    weights['_arenas'] = memory.devices  # type: ignore
+    return weights
