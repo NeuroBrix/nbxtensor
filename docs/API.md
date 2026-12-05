@@ -3718,10 +3718,32 @@ def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dic
     # another generator's proof is never replaced (same configuration: added to `also_proven`; another: an alternate)
 def entry_covers(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional[int], need_clock: bool = False,
                  need_generator: Optional[str] = None) -> bool
-    # --only-missing's question, per memory class
+    # --only-missing's question, per PROFILE: a proof of any memory class of the file (under the generator asked)
+    # covers the key on every class, as the runtime serves it
 def coverage_asked(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional[int], only_missing: bool,
                    reprove_unclocked: bool, reprove_generator: bool, running_generator: Optional[str]) -> bool
     # the certifier's one question: is this key to be (re)certified on this run?
+def entry_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int], other_class: bool = False,
+                        refused: bool = False) -> Optional[Dict[str, Any]]
+    # strict (default, the certifier's question): the head proven at memory class `cls`, or None. With `other_class`
+    # (the serving question): that head first, else a head proven at the profile's other class, unless `refused`.
+    # One file = one profile = one die at one clock: a proof made on one memory class serves the other (owner
+    # 2026-12-05; the V100 16 GB and 32 GB proofs agree, winners' best_ms ratio median 1.015). This REVERSES
+    # register 56 (2026-09-13), which served an entry only on the class it was proven on.
+def serving_heads(entry, cls, other_class: bool = True, refused: bool = False) -> List[Dict[str, Any]]
+    # the class heads serving class `cls`, in serving order: its own class first, then the profile's other classes
+def served_for_memory_gb(entry, cls, gen, refused: bool = False) -> Optional[Dict[str, Any]]
+    # the first head in serving order holding a certification under generator `gen` (the generator rule unchanged)
+def refused_path(vendor: str, profile: str, memory_class: int, root: Optional[Path] = None) -> Path
+    # a memory class's size-refusal register, `refused.<cls>g.jsonl`, beside the profile's proof files
+def read_refused(path: Path) -> Dict[Tuple[str, str], Dict[str, Any]]
+    # THE one public reader of a size-refusal register: {(kernel qual, key text): its refusal}; the key text is
+    # `key_repr` of the launcher key, the text entries are filed under. Absent file = empty register; a line that does
+    # not parse is a ValueError naming `<path>:<line>`. A line: {"kernel": "nbxtensor.ops.matmul.matmul_kernel",
+    # "key": "(61440, 131072, 3072, True, True, 'fp32', 'fp16', 'fp32')", "asked_bytes": ..., "usable_bytes": ...,
+    # "card_bytes": ..., "date": ..., "reason": ...}
+def size_refused(vendor, profile, kernel_qual, ktext, memory_class) -> bool
+    # the class's register names this key: no other class's proof is served for it on that class
 def entry_for_generator(entry: Optional[Dict[str, Any]], gen: Optional[str]) -> Optional[Dict[str, Any]]
     # the certification proven under THIS generator, over every class: the primary's, a variant's, or None
 def generator_identity() -> Dict[str, Any]     # the compiler's identity, one door for the stamp writer and the gate

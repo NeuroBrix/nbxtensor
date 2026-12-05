@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
   the Metal runtime is the native one.
 
+### Changed
+- **On V100 cards, a tuning proven on one memory size now serves the other**: a 16 GB or 32 GB card no longer
+  misses tunings the other size holds. A card's own tuning still comes first, a tuning is still served only under
+  the compiler it was proven with, and a shape too large for the card's size is still not served.
+
 ### Fixed
 - **A tuning sweep on a nearly full card no longer stops every later tuning**: the sweep's compile worker only
   fills the on-disk compile cache, so it now compiles without loading the kernel and opens no device context of its
