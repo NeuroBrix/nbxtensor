@@ -12,6 +12,8 @@ stopped on "no synthesizer for ...gated_delta_rule_scan_kernel", and every model
   `LaunchUnderTest` against the oracle: the faithful one accepted, a configuration that drops the decay, one that reads
   key head h % Hk for value head h (interleaved, not grouped), and one that writes half the tile REFUSED.
 - The output the key is filed and judged under is the scan's output (`o_ptr`, v's dtype), not its float32 state out.
+- The final state (`s_out_ptr`) is judged too, at its own float32 tolerance (the device file's `autotune_screen_rtol`):
+  a configuration with the output exact and one element of the state wrong is refused, naming the state.
 
 Host only: no kernel is compiled or launched (Triton is imported for the tuner's names, skipped by name without it).
 Seen red before the change (2026-12-05): `synthesize` returned None for the scan's key, and `output_dtype` named fp32.
@@ -125,9 +127,11 @@ class _Cfg:
 
 
 class _HostScan:
-    """The scan kernel on the host, in float32, from the launch's own arguments: "good" as the kernel computes,
-    "no_decay" without exp(g), "interleaved" value head h reading key head h % Hk (not h // GROUPS), "half" writing half of v's
-    columns."""
+    """The scan kernel on the host, in float32, from the launch's own arguments, writing its output AND its final state
+    (as the kernel does at every key: `tl.store(s_out_ptr, ...)` is unconditional): "good" as the kernel computes,
+    "no_decay" without exp(g), "interleaved" value head h reading key head h % Hk (not h // GROUPS), "half" writing half
+    of v's columns, "state_one" the output exact and ONE element of the final state moved by 1e-3 of the state's largest
+    magnitude (within the output's fp16 tolerance, beyond the state's float32 one)."""
 
     def __init__(self, arg_names):
         self.arg_names = arg_names
@@ -156,10 +160,24 @@ class _HostScan:
         cols = v.shape[3] // 2 if MODE == "half" else v.shape[3]
         res[..., :cols] = out[..., :cols].astype(res.dtype)
         o.copy_(NBXTensor.from_numpy(res))
+        if MODE == "state_one":
+            s[0, 0, 0, 0] += np.float32(1e-3) * np.abs(s).max()
+        a["s_out_ptr"].copy_(NBXTensor.from_numpy(np.ascontiguousarray(s)))
+
+
+def _profile_in_force(monkeypatch) -> dict:
+    """The M4 Pro device file as the one in force, whatever this host resolves: the final state's tolerance is read
+    from it (`autotune_screen_rtol.float32`), so the test is the same on a host with no device."""
+    from nbxtensor.backend import device_files
+    from nbxtensor.ops import _configs
+    profile = device_files.describe("apple", "apple_m4_pro")
+    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: dict(profile))
+    return profile
 
 
 def test_one_key_is_certified_end_to_end_and_a_wrong_candidate_is_refused(monkeypatch):
     pytest.importorskip("triton")
+    _profile_in_force(monkeypatch)
     from nbxtensor.ops import autotune_cache as atc
     from nbxtensor.ops import gated_delta_rule as GDR
     tuner = GDR.gated_delta_rule_scan_kernel
@@ -181,7 +199,8 @@ def test_one_key_is_certified_end_to_end_and_a_wrong_candidate_is_refused(monkey
     assert kwargs["HAS_STATE"] and kwargs["QK_L2NORM"]
 
     oracle = oracle_fn()
-    assert oracle.shape == (2, 24, 4, 8) and np.isfinite(oracle).all() and np.abs(oracle).max() > 0
+    o_ref = getattr(oracle, "main", oracle)
+    assert o_ref.shape == (2, 24, 4, 8) and np.isfinite(o_ref).all() and np.abs(o_ref).max() > 0
     fake = type("T", (), {"arg_names": list(tuner.arg_names), "fn": _HostScan(list(tuner.arg_names))})()
     launch = H.LaunchUnderTest(fake, args, kwargs, out_name, "gated_delta_rule test")
     cfgs = [_Cfg("good"), _Cfg("no_decay"), _Cfg("interleaved"), _Cfg("half")]
@@ -190,3 +209,34 @@ def test_one_key_is_certified_end_to_end_and_a_wrong_candidate_is_refused(monkey
     assert accepted[0][1] < 2e-3                                           # an fp16 rounding of the float64 values
     assert [e["config"]["kwargs"]["MODE"] for e in excluded] == ["no_decay", "interleaved", "half"] and not unrun
     assert excluded[-1]["deviation"] == float("inf")                       # the poisoned half: NaN, never credited
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# (d) the final state is an output: judged at its own dtype's tolerance (ORCH 05/12, ruling 3)
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_configuration_that_corrupts_only_the_final_state_is_refused_naming_it(monkeypatch):
+    """The scan writes two outputs: o (v's dtype, the key's filed output) and the final state (float32, the next call's
+    start). A configuration whose o is exact but whose state is wrong is REFUSED, by the state's name, at the state's
+    own tolerance: the device file's `autotune_screen_rtol.float32` (the same table the output's tolerance comes from),
+    never the output's fp16 one, which a 1e-3 corruption meets. The faithful configuration is still accepted.
+    Seen red on 93e44304: `state_one` accepted (only `o_ptr` was measured)."""
+    pytest.importorskip("triton")
+    from nbxtensor.ops import gated_delta_rule as GDR
+    profile = _profile_in_force(monkeypatch)
+    fp32_tol = float(profile["autotune_screen_rtol"]["float32"])
+    tuner = GDR.gated_delta_rule_scan_kernel
+    key = (8, 8, "fp16", "fp16", "fp16", "fp32", "fp32", "fp32", "fp16", "fp32")
+    monkeypatch.setattr(H, "gdr_drawn_at", lambda dk, dv, v_dt: {"B": 2, "Hk": 2, "Hv": 4, "L": 24})
+    run, oracle_fn, out_name = H.synthesize(LK.GATED_DELTA_RULE, tuner, key, np.random.default_rng(5))
+    seen = {}
+    monkeypatch.setattr(tuner, "run", lambda *args, **kwargs: seen.update(args=args, kwargs=kwargs))
+    run()
+    oracle = oracle_fn()
+    fake = type("T", (), {"arg_names": list(tuner.arg_names), "fn": _HostScan(list(tuner.arg_names))})()
+    launch = H.LaunchUnderTest(fake, seen["args"], seen["kwargs"], out_name, "gated_delta_rule test")
+    accepted, excluded, unrun = launch.sweep([_Cfg("good"), _Cfg("state_one")], oracle, 2e-2)
+    assert [c.kwargs["MODE"] for c, _d, _s in accepted] == ["good"], excluded
+    assert not unrun and [e["config"]["kwargs"]["MODE"] for e in excluded] == ["state_one"]
+    refused = excluded[0]
+    assert refused["output"] == "s_out_ptr" and refused["tolerance"] == fp32_tol
+    assert fp32_tol < refused["deviation"] < 2e-2                     # beyond the state's tolerance, within o's

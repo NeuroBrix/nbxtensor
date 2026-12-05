@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   certification harness now draws the rule's serial scan at the heads of its census cell and proves every candidate
   against the recurrence in float64, so its settings can be certified per card like the other kernels. Its
   certificates are filed and judged under the scan's output precision (its bf16 or fp16 output), not its float32
-  state.
+  state. The final state the scan hands to the next call is proven too, at the float32 tolerance of the card's
+  description: a setting whose output is right but whose state is wrong is refused, naming the state.
 
 ### Fixed
 - **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime

@@ -886,9 +886,11 @@ def _gdr(k):
     """The serial scan through the op's own wrapper (`gated_delta_rule_wrapper`, which forms the key) at the call
     `gdr_drawn_at` names and the attributes `_GDR_CERTIFIED_AT` holds: g a log-decay (at most zero: the kernel applies
     exp), beta at least zero, a state in. Measured on its output [B, L, Hv, dv] against `oracles.fp64.delta_rule_oracle`
-    (the same recurrence in float64: the read after the write, q and k L2-normalised then q scaled); the output at
-    every step reads the state, so a state that drifts shows in it. A dtype the wrapper does not take is refused there,
-    by name."""
+    (the same recurrence in float64: the read after the write, q and k L2-normalised then q scaled), AND on its final
+    state [B, Hv, dk, dv] (`s_out_ptr`, the next call's start, written at every key: the kernel's store of it is
+    unconditional) against the same oracle's state, at the state's own dtype (the key's last, float32) and tolerance
+    (`F.WithOutputs`): an output that is right while the state handed on is wrong breaks the NEXT call. A dtype the
+    wrapper does not take is refused there, by name."""
     ops = _ops_gdr(k.short, k.key, k.dts, k.out_dt, lambda i, default="fp32": k.d(i, default))
     k.room.refuse([(shape, dt) for _, shape, dt in ops["inputs"]] + [ops["out"], ops["state_out"]], k.short)
     named = {name: k.arr(shape, dt) for name, shape, dt in ops["inputs"]}
@@ -902,8 +904,11 @@ def _gdr(k):
         from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
         return gated_delta_rule_wrapper(upload(q), upload(kk), upload(v), upload(g), upload(beta), upload(state),
                                         compute_dtype="float32", **a)[0]
-    oracle = (lambda: F.delta_rule_oracle(q, kk, v, g, beta, state, **a)()[0]) if k.values else None
-    return run, oracle, "o_ptr"
+
+    def oracle():
+        o_ref, state_ref = F.delta_rule_oracle(q, kk, v, g, beta, state, **a)()
+        return F.WithOutputs(o_ref, {"s_out_ptr": (ops["state_out"][1], state_ref)})
+    return run, (oracle if k.values else None), "o_ptr"
 
 
 _FAMILIES = {"matmul_kernel": _mm, "addmm_kernel": _mm, "ew_launch_kernel": _ew, "gemv_vec_kernel": _gemv,
@@ -985,6 +990,19 @@ def launch_and_measure(tuner, args, kwargs, cfg, out, oracle):
     return ret, F.deviation_against(out, oracle)
 
 
+def output_tolerance(dtype: str, name: str, label: str) -> float:
+    """The tolerance a further output of `dtype` is judged at: the device file in force's `autotune_screen_rtol` of that
+    dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `_tolerance_for`); a dtype
+    the file states none for is refused by name: a certification never invents a tolerance."""
+    from nbxtensor.backend import launcher as L
+    canon = {"fp16": "float16", "bf16": "bfloat16", "fp32": "float32", "fp64": "float64"}.get(dtype, dtype)
+    tol = L._screen_rtol(canon)
+    if tol is None:
+        raise RuntimeError(f"{label}: the device file in force states no autotune_screen_rtol for {canon}, the dtype "
+                           f"of output {name!r}: add it to the device file")
+    return float(tol)
+
+
 class LaunchUnderTest:
     """One intercepted launch of an autotuned kernel, as the autotuner receives it (`args`, `kwargs`), whose output is
     the argument `out_name`. Every run poisons the output first — every byte 0xFF, NaN in every float dtype, on the
@@ -995,7 +1013,11 @@ class LaunchUnderTest:
     `reset_to_zero` are zeroed, then the configuration's `pre_hook` runs (a tuner's own `pre_hook` replaces the
     zeroing, as in Triton). Before, the harness launched the kernel bare: a kernel that overwrites an input (the
     chunked gated delta rule's state kernel and its `u_ptr`) gave every candidate after the first the previous
-    candidate's output as its input, and a kernel that accumulates added onto the previous candidate's sums."""
+    candidate's output as its input, and a kernel that accumulates added onto the previous candidate's sums.
+
+    A kernel that writes several outputs (an oracle `F.WithOutputs`: the gated delta rule's output and final state) has
+    each of the others poisoned and measured too, at its own dtype's tolerance (`output_tolerance`); a configuration
+    any output refuses is excluded, naming that output."""
 
     def __init__(self, tuner, args, kwargs, out_name: str, label: str):
         from nbxtensor.backend import launcher as L
@@ -1006,6 +1028,7 @@ class LaunchUnderTest:
             raise RuntimeError(f"{label}: a strided view among the arguments — not certifiable")
         self.tuner, self.args, self.kwargs, self.out = tuner, args, kwargs, args[idx]
         self._span = (int(self.out.data_ptr()), int(self.out.nbytes()))
+        self._label, self._also_spans = label, []
         named = {**dict(zip(tuner.arg_names, args)), **kwargs}
         for which in ("restore_value", "reset_to_zero"):
             absent = [n for n in (getattr(tuner, which, None) or []) if n not in named]
@@ -1031,7 +1054,23 @@ class LaunchUnderTest:
 
     def poison(self) -> None:
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.memset_cuda(self._span[0], 0xFF, self._span[1])
+        for ptr, nbytes in [self._span] + self._also_spans:
+            DeviceAllocator.memset_cuda(ptr, 0xFF, nbytes)
+
+    def _also(self, oracle) -> List[Tuple[str, Any, Any, float]]:
+        """(argument name, its buffer, its reference, its tolerance) of every output the oracle names beside the main
+        one (`F.WithOutputs`), each buffer then poisoned with the main one; [] for a one-output oracle."""
+        declared = getattr(oracle, "also", None)
+        if not declared:
+            return []
+        named = dict(zip(self.tuner.arg_names, self.args))
+        also = []
+        for name, (dt, ref) in declared.items():
+            if named.get(name) is None:
+                raise RuntimeError(f"{self._label}: output argument {name!r} not among the kernel's arguments")
+            also.append((name, named[name], ref, output_tolerance(dt, name, self._label)))
+        self._also_spans = [(int(t.data_ptr()), int(t.nbytes())) for _n, t, _r, _tol in also]
+        return also
 
     def launch(self, cfg):
         self._prepare(cfg)
@@ -1055,6 +1094,7 @@ class LaunchUnderTest:
         certificate as a candidate that could not run (qa C16-1)."""
         results, excluded, unrun = [], [], []
         from nbxtensor.backend import compile_bound as CB
+        also = self._also(oracle)
         for cfg in configs:
             self.poison()
             try:
@@ -1075,6 +1115,13 @@ class LaunchUnderTest:
                 continue
             if not (dev <= tolerance):
                 excluded.append({"config": config_dict(cfg), "deviation": dev, "tolerance": tolerance})
+                continue
+            refused = next(((name, d, tol) for name, d, tol in
+                            ((name, F.deviation_against(t, ref), tol) for name, t, ref, tol in also)
+                            if not (d <= tol)), None)
+            if refused is not None:                      # the main output met, another not: excluded by its name
+                excluded.append({"config": config_dict(cfg), "deviation": refused[1], "tolerance": refused[2],
+                                 "output": refused[0]})
             else:
                 results.append((cfg, dev, run_s))
         return results, excluded, unrun
