@@ -74,6 +74,8 @@ _GPU_BACKENDS = {
         "malloc_host": "cudaMallocHost", "free_host": "cudaFreeHost",
         "malloc_host_flags": None,          # cudaMallocHost(ptr, size): no flags argument
         "host_register": "cudaHostRegister", "host_unregister": "cudaHostUnregister",
+        # the status code's own name, for a refusal said by name (`memory.host_pin`): const char* cudaGetErrorName(int)
+        "error_name": "cudaGetErrorName",
         # Stream-ordered memory allocator (CUDA 11.2+). The driver
         # handles kernel-lifetime correctness per-stream, so freeing a
         # tensor while an async kernel is still reading from it is
@@ -132,6 +134,7 @@ _GPU_BACKENDS = {
         "malloc_host": "hipHostMalloc", "free_host": "hipHostFree",
         "malloc_host_flags": 0,             # hipHostMalloc(ptr, size, flags): hipHostMallocDefault (hip_runtime_api.h)
         "host_register": "hipHostRegister", "host_unregister": "hipHostUnregister",
+        "error_name": "hipGetErrorName",   # const char* hipGetErrorName(hipError_t), as CUDA's
         # ROCm 4.3+ exposes the same stream-ordered API under hip*
         # names. Not tested in this pass (investigation was V100-only),
         # but the symbol mapping is kept for symmetry.

@@ -313,12 +313,20 @@ def test_thread_safety_concurrent_alloc_free():
     assert pool.stats()["reserved_bytes"] == 0
 
 
+def _pool_path(monkeypatch):
+    """These tests prove the caching host pool. On unified memory (Metal) the allocator bypasses it on purpose
+    (`DeviceAllocator._host_pinned_pool_active`), so the backend of the machine running them is not the one they
+    are about: the pool path is stated, not read from the machine."""
+    monkeypatch.setattr(DeviceAllocator, "_host_pinned_pool_active", staticmethod(lambda: True))
+
+
 # ---------------------------------------------------------------------------
 # 2. NBXTensor pinned lifecycle integration (empty_cpu + finalization)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
-def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool():
+def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
+    _pool_path(monkeypatch)
     backend = FakeHostBackend()
     pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
     prev = set_pinned_host_allocator(pool)
@@ -440,6 +448,7 @@ def test_copy_async_h2d_d2h_d2d_and_validation():
 
 @pytest.mark.cardless
 def test_tensor_to_non_blocking_with_stream(monkeypatch):
+    _pool_path(monkeypatch)
     ops = FakeStreamOps()
     s = NBXStream(handle=888, _ops=ops)
 

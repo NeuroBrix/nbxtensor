@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
   the Metal runtime is the native one.
 - **Weights kept in host memory between runs are placed from there, with the bytes a read from the file gives**: `io.safetensors.held_form` keeps a weight once in the form its placement reads and `io.safetensors.place_held` places a set of kept weights on a device at each weight's named dtype, with no file read.
+- **Weights already in host memory can be page-locked for faster uploads, and a refusal is never a crash**:
+  `nbxtensor.memory.pin_host_buffer(buffer)` page-locks a host buffer the application already holds (a numpy array,
+  bytes, or an address and a size) so the card reads it at full transfer speed, and `unpin_host_buffer(pin)` gives it
+  back (dropping the pin does too). Every answer is a named result (`pinned`, `unified_memory`, `refused`,
+  `unsupported`, ...) with its reason, never an exception: when page-locking is not available, the bytes stay in
+  ordinary memory and the run goes on. Where the GPU already reads host memory in place, as on Apple silicon, the
+  answer says so.
 
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
