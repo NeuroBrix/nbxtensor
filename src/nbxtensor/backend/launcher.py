@@ -2631,8 +2631,12 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.backend import completion_bound as _completion
     fn()
-    DeviceAllocator.stream_synchronize(0)
+    # the candidate's first completion waited on within the device file's bound: one that never completes is
+    # refused by name (`completion_bound`), never a hang of the sweep
+    _completion.wait(lambda: DeviceAllocator.stream_synchronize(0), _completion.bound_s(),
+                     getattr(fn, "__qualname__", "a sweep candidate"))
     # an L2-sized scratch flushed before every timed call, as upstream does.
     # The SIZE is `_BENCH_FLUSH_BYTES`, not a literal repeated here:
     # `bench_would_swap` counts this allocation when it decides whether a sweep

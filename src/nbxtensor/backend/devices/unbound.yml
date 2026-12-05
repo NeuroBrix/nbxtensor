@@ -1,0 +1,12 @@
+# The library's ONE generic device entry: the values a launch reads when NO device file is in force (a library user
+# timing a kernel before binding a hardware profile, a unit test). Nothing here is certified for any device; each
+# value states its source. It is never a device's description, and it sits outside the <vendor>/<name>.yml tree so
+# no device scan reads it as one (backend/device_files.py `unbound`).
+uncertified: true
+autotune:
+  # a sweep candidate whose first launch does not complete within this bound is refused by name and the sweep goes
+  # on (backend/completion_bound.py), never a hang; source: measured on the Apple M4 Pro 2026-12-05 (record
+  # nbx-atelier/campagnes/2026-12-05_alias_gate/hang1748/attempts.log, a1_cp314 and a2_cp315 out.log): the slowest
+  # completing launches of a runtime sweep, MoE align stage 3 at n = 229 376, took 0.29-4.45 s each; 60 s is above
+  # every completing launch measured, with margin. Uncertified for any other device.
+  completion_bound_s: 60

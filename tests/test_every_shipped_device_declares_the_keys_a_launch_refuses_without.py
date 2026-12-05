@@ -64,7 +64,9 @@ def refused_keys():
 
 
 def shipped_device_files():
-    return sorted(p for p in DEVICES.rglob("*.yml"))
+    from nbxtensor.backend.device_files import UNBOUND
+    # the generic entry (read only when no device file is in force) is not a device file
+    return sorted(p for p in DEVICES.rglob("*.yml") if p != UNBOUND)
 
 
 def test_the_scan_sees_the_screen_refusals_it_is_built_on():
