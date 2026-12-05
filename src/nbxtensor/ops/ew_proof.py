@@ -73,6 +73,8 @@ from typing import Any, Dict, List, Optional, Tuple
 HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no fault, and for a tile-independent "
           "kernel the same bits as the agreeing candidates on the same inputs. A defect every candidate shares passes "
           "it; the kernel's own tests are the proof of its values. Not an oracle.")
+#: the table's file name, in a certified profile directory (shipped) and in the replay cache (kept)
+TABLE = "ew_tile_proof.json"
 FLOOR = 3                   # the agreeing set holds at least this many candidates (ruling 13:1x, condition 2)
 
 
@@ -170,13 +172,13 @@ class _Table:
         """The shipped table's path: <certified directory>/<vendor>/<profile>/ew_tile_proof.json."""
         from nbxtensor.ops.autotune_certified import directory
         st = stamp()
-        return directory() / st["vendor"] / st["profile"] / "ew_tile_proof.json"
+        return directory() / st["vendor"] / st["profile"] / TABLE
 
     @staticmethod
     def _kept_path():
         """The kept table's path: the replay cache's ew_tile_proof.json."""
         from nbxtensor.ops.autotune_cache import _dir
-        return os.path.join(_dir(), "ew_tile_proof.json")
+        return os.path.join(_dir(), TABLE)
 
     def _read(self, path) -> Dict[str, dict]:
         """This stamp's block of a table file; a proof made with another compiler or assembler is not read."""
