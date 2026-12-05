@@ -95,9 +95,18 @@ def _stated(profile: dict):
 
 def bound_s() -> Optional[float]:
     """The completion bound in seconds of the device file in force, else of its family profile; `None` when the
-    profile states `null`."""
+    profile states `null`. With NO device file in force (a library user timing a kernel before binding a profile, a
+    unit test) the bound is the library's generic entry (`device_files.unbound`, sourced and uncertified): never a
+    refusal, never a value in code."""
     from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor.backend import device_files
     profile = active_vendor_profile()
+    if not profile:
+        stated, value = _stated(device_files.unbound())
+        if not stated:
+            raise CompletionBoundUndeclared(f"ZERO FALLBACK: the library's generic device entry "
+                                            f"{device_files.UNBOUND} states no autotune.completion_bound_s")
+        return float(value) if value is not None else None
     for source in [profile] + (_family_profiles(profile) if profile else []):
         stated, value = _stated(source)
         if stated:

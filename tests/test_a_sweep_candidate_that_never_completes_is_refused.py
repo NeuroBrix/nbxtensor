@@ -112,3 +112,37 @@ def test_every_device_file_states_its_completion_bound():
     assert files
     missing = [f.name for f in files if "completion_bound_s" not in (yaml.safe_load(f.read_text()).get("autotune") or {})]
     assert not missing, f"no autotune.completion_bound_s in {missing}"
+
+
+
+def test_an_unbound_do_bench_runs_and_is_bounded_by_the_library_generic_entry(monkeypatch):
+    """With no device file in force, nothing is refused: the bound is the library's ONE generic entry (sourced,
+    marked uncertified), and do_bench's first launch is bounded by it."""
+    from nbxtensor.ops import _configs
+    from nbxtensor.backend import device_files
+    generic = device_files.unbound()
+    assert generic.get("uncertified") is True
+    for none in ({}, None):
+        monkeypatch.setattr(_configs, "active_vendor_profile", lambda none=none: none)
+        assert CB.bound_s() == float(generic["autotune"]["completion_bound_s"])
+    seen = {}
+    real_wait = CB.wait
+    def spy(sync, bound, what):
+        seen["bound"] = bound
+        return real_wait(sync, bound, what)
+    monkeypatch.setattr(CB, "wait", spy)
+    from nbxtensor.backend import launcher
+    from nbxtensor.memory.allocator import DeviceAllocator
+    import nbxtensor.tensor as T
+
+    class Flush:
+        _nbytes = 4
+
+        def data_ptr(self):
+            return 0
+    monkeypatch.setattr(launcher, "_time_ms", lambda fn, n: 0.01)
+    monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
+    monkeypatch.setattr(DeviceAllocator, "memset_cuda", staticmethod(lambda *a: None))
+    monkeypatch.setattr(T.NBXTensor, "empty", staticmethod(lambda *a, **k: Flush()))
+    launcher.do_bench(lambda: None, warmup=1, rep=1, budget_ms=1e9)
+    assert seen.get("bound") == float(generic["autotune"]["completion_bound_s"])

@@ -18,9 +18,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 DEVICES = Path(__file__).resolve().parent / "devices"
+# the one generic entry read when no device file is in force: outside the <vendor>/<name>.yml tree, never a device
+UNBOUND = DEVICES / "unbound.yml"
 
-__all__ = ["DEVICES", "names", "read", "merge", "merged", "describe", "param", "in_force", "for_arch", "for_pci_id",
-           "forget"]
+__all__ = ["DEVICES", "UNBOUND", "names", "read", "merge", "merged", "describe", "param", "in_force", "for_arch",
+           "for_pci_id", "unbound", "forget"]
 
 
 @functools.lru_cache(maxsize=None)
@@ -34,6 +36,14 @@ def read(vendor: str, name: str) -> Dict[str, Any]:
     """The library's half of device `vendor/name` (a copy), `{}` when the library describes none."""
     path = DEVICES / vendor / f"{name}.yml"
     return copy.deepcopy(_parsed(str(path))) if path.is_file() else {}
+
+
+def unbound() -> Dict[str, Any]:
+    """The library's generic entry (a copy): the sourced, uncertified values a launch reads when no device file is in
+    force. Refused by name when the file is absent (a broken install), never replaced by a value in code."""
+    if not UNBOUND.is_file():
+        raise LookupError(f"ZERO FALLBACK: the library's generic device entry {UNBOUND} is missing (a broken install)")
+    return copy.deepcopy(_parsed(str(UNBOUND)))
 
 
 def merge(library: Dict[str, Any], application: Dict[str, Any], where: str = "") -> Dict[str, Any]:
