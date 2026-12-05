@@ -7,6 +7,11 @@ reference (numpy's stable argsort, `_moe_align_before.reference`), on any host: 
 CPU buffers in a child process (`_moe_align_interpreter_run.py`), each tuned kernel pinned to a configuration its
 pruning keeps, the configuration changing from case to case.
 
+The prune reads `memory.max_shared_memory_per_block` of the profile in force, and a host with no device has none (the
+library refuses by name): each child PINS a named device file's budget, never the host's, so the proof is the same on
+any host. It runs twice, concurrently: at the Metal file (apple_m4_pro, 32 KB) and at a CUDA class file (volta, 96 KB),
+both prune spaces proven; the wider budget must keep more configurations somewhere, or the second run proves nothing new.
+
 The cases: experts 32/64/128/256 x top_k 1/4/6/8, routings uniform (ties everywhere), hot (one expert in every token),
 sparse (most experts empty) and out of range (ids < 0 or >= E, skipped by both); n from 1 to several chunks, n not a
 multiple of the chunk, with the library's chunk and with chunks of 128 and 32 (many chunks: the scan crosses its row tiles); every
@@ -59,6 +64,10 @@ CASES["all-to-one-expert-k1"] = dict(tokens=900, top_k=1, E=32, BS=16, mode="hot
                                      nb=65536)
 
 
+#: the device files whose shared-memory budgets prune the kernels in the two runs: Metal 32 KB, a CUDA class 96 KB
+PINS = ("apple/apple_m4_pro", "nvidia/volta")
+
+
 @pytest.fixture(scope="module")
 def results():
     try:
@@ -67,21 +76,39 @@ def results():
         pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
     env = dict(os.environ, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join([str(SRC), str(HERE), os.environ.get("PYTHONPATH", "")]))
-    run = subprocess.run([sys.executable, str(HERE / "_moe_align_interpreter_run.py"), json.dumps(list(CASES.values()))],
-                         env=env, capture_output=True, text=True, timeout=3600)
-    assert run.returncode == 0, f"the interpreter run failed:\n{run.stderr[-3000:]}"
-    rows = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
-    assert len(rows) == len(CASES), f"{len(rows)} results for {len(CASES)} cases:\n{run.stderr[-3000:]}"
-    return dict(zip(CASES, rows))
+    cases = json.dumps(list(CASES.values()))
+    children = {pin: subprocess.Popen([sys.executable, str(HERE / "_moe_align_interpreter_run.py"), cases, pin],
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for pin in PINS}
+    out = {}
+    for pin, child in children.items():
+        stdout, stderr = child.communicate(timeout=3600)
+        assert child.returncode == 0, f"the interpreter run at {pin} failed:\n{stderr[-3000:]}"
+        rows = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
+        assert len(rows) == len(CASES), f"{pin}: {len(rows)} results for {len(CASES)} cases:\n{stderr[-3000:]}"
+        out[pin] = dict(zip(CASES, rows))
+    return out
 
 
+@pytest.mark.parametrize("pin", PINS)
 @pytest.mark.parametrize("name", list(CASES))
-def test_the_alignment_is_the_kernel_it_replaced_and_the_stable_sort_byte_for_byte(results, name):
-    r = results[name]
+def test_the_alignment_is_the_kernel_it_replaced_and_the_stable_sort_byte_for_byte(results, name, pin):
+    r = results[pin][name]
     outs = ("sorted ids", "block experts", "padded total")
     assert all(r["old_ref"]), f"{name}: the frozen kernels differ from the reference in {r['old_ref']} (the test's own check)"
-    assert all(r["new_ref"]), f"{name} (n={r['n']}): {[o for o, s in zip(outs, r['new_ref']) if not s]} differ from the stable sort"
-    assert all(r["new_old"]), f"{name} (n={r['n']}): {[o for o, s in zip(outs, r['new_old']) if not s]} differ from the replaced kernels"
+    assert all(r["new_ref"]), f"{name} at {pin} (n={r['n']}): {[o for o, s in zip(outs, r['new_ref']) if not s]} differ from the stable sort"
+    assert all(r["new_old"]), f"{name} at {pin} (n={r['n']}): {[o for o, s in zip(outs, r['new_old']) if not s]} differ from the replaced kernels"
+
+
+def test_each_run_pruned_at_its_own_device_files_budget_and_the_wider_one_keeps_more(results):
+    from nbxtensor.backend import device_files
+    for pin in PINS:
+        want = device_files.describe(*pin.split("/"))["memory"]["max_shared_memory_per_block"]
+        assert {r["budget"] for r in results[pin].values()} == {want}, f"{pin}: not pruned at its file's {want} bytes"
+    narrow, wide = (results[p] for p in PINS)
+    assert all(wide[c]["kept"][k] >= narrow[c]["kept"][k] for c in CASES for k in narrow[c]["kept"])
+    assert any(wide[c]["kept"][k] > narrow[c]["kept"][k] for c in CASES for k in narrow[c]["kept"]), \
+        "the 96 KB budget kept no configuration the 32 KB one pruned: both runs proved the same space"
 
 
 def test_the_cases_cover_every_census_key_and_both_chunk_sizes():

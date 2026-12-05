@@ -477,7 +477,9 @@ def _row_reduce(k):
 def _align_reference(route, n_exp: int, nb: int, bs: int, kernel: str) -> F.Exact:
     """The routing alignment's host sort (numpy's STABLE argsort), the reference each of its kernels is met EXACTLY
     against, on that kernel's own output: the chunks' counts (count), the chunks' bases per expert (scan), the blocks'
-    experts (stage 2), the routed slots of the sorted ids (scatter; the other slots keep the harness's poison)."""
+    experts (stage 2), the routed slots of the sorted ids (scatter; the other slots keep the harness's poison).
+    The scan is judged on `base_ptr` only: its other outputs (the padded offsets, the padded per-expert counts and
+    `num_post_pad`) are judged downstream, through stage 2's block experts and the scatter's slots, which read them."""
     from nbxtensor.ops.moe_align import CHUNK
     be = max(1 << (n_exp - 1).bit_length(), 16)
     chunks = np.stack([np.bincount(route[c:c + CHUNK], minlength=be) for c in range(0, route.size, CHUNK)])
