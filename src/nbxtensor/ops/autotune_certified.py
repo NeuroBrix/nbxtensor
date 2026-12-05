@@ -1218,7 +1218,8 @@ def files(root: Optional[Path] = None) -> Iterator[Path]:
     base = root or directory()
     if not base.exists():
         return iter(())
-    return iter(sorted(p for p in base.glob("*/*/*.json") if p.name != GENERATOR_ALIASES))
+    from nbxtensor.ops.ew_proof import TABLE as TILE_PROOF_TABLE      # a table of its own kind, read by ew_proof
+    return iter(sorted(p for p in base.glob("*/*/*.json") if p.name not in (GENERATOR_ALIASES, TILE_PROOF_TABLE)))
 
 
 # ---------------------------------------------------------------------------
