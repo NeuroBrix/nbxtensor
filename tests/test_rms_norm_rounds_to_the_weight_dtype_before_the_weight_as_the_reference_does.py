@@ -63,6 +63,7 @@ def _run(x, w, out_name, scale_by_weight=True):
         x, w, y, rows, feat, bucket_of("M", rows), softmax_feat_bucket(feat),
         x.stride(0), x.stride(1), y.stride(0), y.stride(1), 1e-5,
         scale_by_weight=scale_by_weight, BLOCK_SIZE_BATCH=b, BLOCK_SIZE_FEAT=triton.next_power_of_2(feat),
+        WEIGHT_ROUND=R.weight_round_code(w.nbx_dtype) if scale_by_weight else 0,  # declared = the weight's own here
         num_warps=c.num_warps)
     return np.asarray(host_values(y), dtype=np.float32)
 
@@ -117,4 +118,51 @@ def test_no_weight_rounds_the_row_once_at_the_store(out_name):
     x = _dev(a, "float32")
     got = _run(x, x, out_name, scale_by_weight=False)
     want = _round_to(n, out_name)
+    assert np.array_equal(got.view(np.uint32), want.view(np.uint32))
+
+
+# The DECLARED weight dtype (`rms_norm(..., weight_dtype=)`): a caller that binds a half weight in fp32 once at load
+# (the engine's fp32-constant binding, a per-call cast saved) still declares the dtype the graph gives the weight. The
+# rounding follows the declaration, not the pointer: an fp32 pointer holding bf16 or fp16 values declared half gives the
+# reference's two roundings; declared fp32 (or not declared, with an fp32 pointer) it gives the fp32 product, as before.
+# Through the public wrapper, the launch key of the call unchanged (the declaration is not in it).
+DECLARED_CASES = [("bfloat16", "bfloat16"), ("bfloat16", "float32"), ("float16", "float16"), ("float16", "float32")]
+
+
+def _wrapper(x, w, out_name, weight_dtype):
+    from nbxtensor.ops.norm_wrappers import rms_norm
+    from nbxtensor.ops.oracles.fp64 import host_values
+    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    wd = None if weight_dtype is None else NBXDtype[weight_dtype]
+    y = rms_norm(x, w, eps=1e-5, out_dtype=NBXDtype[out_name], weight_dtype=wd)
+    return np.asarray(host_values(y), dtype=np.float32)
+
+
+@pytest.mark.parametrize("declared,out_name", DECLARED_CASES, ids=["-".join(c) for c in DECLARED_CASES])
+@pytest.mark.parametrize("rows,feat", SHAPES, ids=[f"{r}x{f}" for r, f in SHAPES])
+def test_an_fp32_weight_declared_half_rounds_as_the_half_weight_does(rows, feat, declared, out_name):
+    a, w = _case(rows, feat, rows * 13 + feat)
+    w_vals = _round_to(w, declared)               # the half weight's values, bound in fp32
+    n = _normalised(a, "float32")
+    want = _round_to(_round_to(n, declared) * w_vals, out_name)
+    got = _wrapper(_dev(a, "float32"), _dev(w_vals, "float32"), out_name, declared)
+    differ = int(np.count_nonzero(got.view(np.uint32) != want.view(np.uint32)))
+    assert differ == 0, f"{differ} of {got.size} elements differ from the reference's two roundings"
+
+
+@pytest.mark.parametrize("declared", [None, "float32"], ids=["undeclared", "declared-fp32"])
+def test_an_fp32_weight_declared_fp32_or_undeclared_gives_the_fp32_product(declared):
+    a, w = _case(18, 2048, 3)
+    n = _normalised(a, "float32")
+    got = _wrapper(_dev(a, "float32"), _dev(w, "float32"), "float32", declared)
+    assert np.array_equal(got.view(np.uint32), (n * w).astype(np.float32).view(np.uint32))
+
+
+@pytest.mark.parametrize("w_name", ["bfloat16", "float16"])
+def test_an_undeclared_half_weight_rounds_to_its_own_dtype(w_name):
+    a, w = _case(18, 2048, 9)
+    w_in = _round_to(w, w_name)
+    n = _normalised(a, "float32")
+    want = _round_to(_round_to(n, w_name) * w_in, w_name)
+    got = _wrapper(_dev(a, "float32"), _dev(w_in, w_name), w_name, None)
     assert np.array_equal(got.view(np.uint32), want.view(np.uint32))

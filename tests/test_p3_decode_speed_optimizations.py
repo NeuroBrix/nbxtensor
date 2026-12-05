@@ -313,11 +313,13 @@ def test_frozen_plan_direct_actions_uses_metal_batch_when_enabled(monkeypatch):
 _SRC = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
 
 
-def test_f1_rmsnorm_kernel_rounds_to_the_weight_dtype_then_multiplies_in_fp32_and_stores_at_pointer_dtype():
+def test_f1_rmsnorm_kernel_rounds_to_the_declared_weight_dtype_then_multiplies_in_fp32_and_stores_at_pointer_dtype():
     src = (_SRC / "ops" / "rmsnorm.py").read_text()
     # the reference's two roundings (bit equality proven on a device in
     # test_rms_norm_rounds_to_the_weight_dtype_before_the_weight_as_the_reference_does.py)
-    assert "output = output.to(w_raw.dtype).to(tl.float32) * w_raw.to(tl.float32)" in src
+    assert "weight = tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)" in src
+    assert "output = output.to(tl.bfloat16).to(tl.float32)" in src
+    assert "output = output.to(tl.float16).to(tl.float32)" in src
     assert "tl.store(output_ptr, output.to(output_ptr.dtype.element_ty)," in src
     # Verify fp16 -> fp32 -> fp16 numerical parity on CPU
     rng = np.random.default_rng(42)
