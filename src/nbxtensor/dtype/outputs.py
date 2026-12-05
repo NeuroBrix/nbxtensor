@@ -44,7 +44,9 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
     """The OUTPUT dtype (a name) of an op computed in float32 inside under the half compute dtype `compute_dtype`.
 
     * bfloat16 on a bfloat16 graph (`graph_dtype`, the dtype the model was built in): bfloat16 — a float32 result
-      always fits bfloat16's range, and the model's own forward returns its input's dtype there.
+      always fits bfloat16's range, and the model's own forward returns its input's dtype there — except an op
+      `built` in float32 (the model's own float32 island: a recurrent decay), which keeps float32 unless `narrowed`,
+      exactly as under float16: a bfloat16 decay has lost the precision the recurrence needs.
     * bfloat16 on a graph of another floating dtype (a float32 model computed in bfloat16): float32, the dtype the
       model's forward returned. A graph dtype that is no floating dtype is refused by name.
     * float16 on a half graph: float16 only under the precision contract — `safe` (narrows every such op) or
@@ -60,7 +62,10 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
             raise ValueError(
                 f"amp_fp32_output_dtype: under bfloat16 compute the output follows the graph dtype, and "
                 f"{graph_dtype!r} is none of {sorted(_GRAPH_FLOAT_NAMES)} — the container's graph must state it")
-        return "bfloat16" if graph_dtype == "bfloat16" else "float32"
+        if graph_dtype != "bfloat16":
+            return "float32"
+        # a bfloat16 graph's own float32 island (`built`) keeps float32 unless the record narrows it, as under float16
+        return "bfloat16" if (built != "float32" or narrowed) else "float32"
     if compute_dtype == "float16":
         if built == "float32" and graph_dtype in _HALF_GRAPH_NAMES:
             return "float16" if narrowed else "float32"

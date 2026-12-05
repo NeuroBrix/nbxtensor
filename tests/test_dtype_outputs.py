@@ -61,3 +61,18 @@ def test_a_float32_model_under_float16_keeps_float32_unless_the_record_narrows()
 def test_a_compute_dtype_that_is_not_half_is_refused(compute):
     with pytest.raises(ValueError, match="not a half"):
         amp_fp32_output_dtype(compute, "bfloat16", False, False)
+
+
+def test_under_bfloat16_an_op_built_in_float32_on_a_half_graph_stays_float32_unless_narrowed():
+    """A half graph's own float32 island (an op the container built in float32: a recurrent decay, the gated delta
+    rule's g on Qwen3.8-27B) keeps float32 under bfloat16 compute exactly as under float16; only `narrowed` (the
+    record's measured set) brings it down, never `safe`. Before, the bfloat16 branch cast every fp32-internal output of
+    a bfloat16 graph to bfloat16 whatever the container built, and the decay lost the precision the recurrence needs."""
+    for safe in (False, True):
+        assert amp_fp32_output_dtype("bfloat16", "bfloat16", safe, False, "float32") == "float32"
+        assert amp_fp32_output_dtype("bfloat16", "bfloat16", safe, True, "float32") == "bfloat16"
+        for built in (None, "bfloat16"):                       # not an island: the graph's dtype, as before
+            assert amp_fp32_output_dtype("bfloat16", "bfloat16", safe, False, built) == "bfloat16"
+    for g in ("float16", "float32", "float64"):                # a graph that is not bfloat16: unchanged, float32
+        for narrowed in (False, True):
+            assert amp_fp32_output_dtype("bfloat16", g, False, narrowed, "float32") == "float32"

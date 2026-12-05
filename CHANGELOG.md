@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A tuning proven again under a newer compiler is kept as one tuning with two proofs**: when the same setting and
   the same matrix-unit tile are proven again, the new proof now joins the stored one instead of being filed as a
   second, competing setting because the run's measured timings differed. A different tile is still a different setting.
+- A value a model keeps in float32 inside a bfloat16 model (such as the decay of a recurrent layer) stays float32 on bfloat16 hardware, as it already did on float16 hardware, instead of being rounded to bfloat16 and losing the precision its recurrence needs.
 - **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime
   tuning sweep is waited on within the device file's `autotune.completion_bound_s` (60 s on every shipped class).
   A candidate whose launch does not complete in time is excluded and named (`[AUTOTUNE_DID_NOT_COMPLETE]`, with
