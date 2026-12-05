@@ -517,7 +517,7 @@ def running_generator() -> Optional[str]:
     everything because the question is unanswerable is worse than serving.
     """
     try:
-        import triton
+        import triton  # noqa: F401  (the probe: no Triton, no generator to name)
         return proof_backend({"backend": generator_identity()})
     except Exception:
         # Triton missing, or the target/backend cannot be identified
@@ -664,6 +664,7 @@ def generator_identity() -> Dict[str, Any]:
         import importlib.metadata as _md
         ver = _md.version("triton")
     except Exception:
+        import triton
         ver = str(triton.__version__)
     from nbxtensor.backend.launcher import target as _target
     tgt = _target()
@@ -1122,7 +1123,7 @@ def _validate_certification(where: str, entry: Any, fmt: str, expected_tol, key,
             problems.append(f"{where}: a matrix-unit choice without its tile ({', '.join(_UNIT_TILE_FIELDS)})")
         else:
             try:
-                udev, ums = float(unit["deviation"]), float(unit["best_ms"])
+                udev, _ums = float(unit["deviation"]), float(unit["best_ms"])
             except (KeyError, TypeError, ValueError):
                 problems.append(f"{where}: a matrix-unit choice without its deviation and its timing")
             else:
@@ -1237,7 +1238,7 @@ def files(root: Optional[Path] = None) -> Iterator[Path]:
 #: kernels byte-identical (.ttir/.ttgir/.msl/.metallib) to the published macOS 15 build's; they are aliased, not
 #: re-proven key by key. A proof naming the running generator always wins; an alias is one hop, never a chain.
 GENERATOR_ALIASES = "generator_aliases.json"
-_ALIASES: Dict[str, Dict[str, str]] = {}
+_ALIASES: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
 
 def _alias_label(ident: Any) -> Optional[str]:
@@ -1253,22 +1254,34 @@ def say_aliased(kernel_qual: str, frm: str, to: str) -> None:
                f"(the same compiled code, proven: {GENERATOR_ALIASES})")
 
 
-def generator_aliases(profile_dir: Path) -> Dict[str, str]:
-    """{from label: to label} of this directory's alias file (empty when there is none). A file the gate refuses
-    serves nothing (`validate_generator_aliases`)."""
+def _alias_targets(profile_dir: Path) -> Dict[str, Dict[str, Any]]:
+    """{from label: to identity} of this directory's alias file (empty when there is none), read once: the ONE reader
+    of the alias table. A file the gate refuses serves nothing (`validate_generator_aliases`)."""
     key = str(profile_dir)
     if key not in _ALIASES:
         path = Path(profile_dir) / GENERATOR_ALIASES
-        out: Dict[str, str] = {}
+        out: Dict[str, Dict[str, Any]] = {}
         if path.is_file():
             doc = json.loads(path.read_text(encoding="utf-8"))
             problems = validate_generator_aliases(doc, Path(profile_dir))
             if problems:
                 say_once(f"[autotune] {path}: refused, nothing served through it ({'; '.join(problems[:3])})")
             else:
-                out = {_alias_label(a["from"]): _alias_label(a["to"]) for a in doc["aliases"]}
+                out = {_alias_label(a["from"]): dict(a["to"]) for a in doc["aliases"]}
         _ALIASES[key] = out
     return _ALIASES[key]
+
+
+def generator_aliases(profile_dir: Path) -> Dict[str, str]:
+    """{from label: to label} of this directory's alias file (empty when there is none)."""
+    return {frm: _alias_label(to) for frm, to in _alias_targets(profile_dir).items()}
+
+
+def aliased_identity(ident: Dict[str, Any], profile_dir: Path) -> Dict[str, Any]:
+    """The generator identity `ident` is proven byte-identical to through ONE alias hop of this directory, else
+    `ident` itself: what a proof keyed by the compiled binaries (the element-wise tile proof's stamp) names."""
+    to = _alias_targets(profile_dir).get(proof_backend({"backend": ident}))
+    return dict(to) if to is not None else ident
 
 
 def through_generator_alias(cert: Optional[Dict[str, Any]], gen: Optional[str],
