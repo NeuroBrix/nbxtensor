@@ -105,11 +105,13 @@ def moe_align_count_kernel(
     pid = tl.program_id(0).to(tl.int64)
     c0 = pid * CH
     c1 = tl.minimum(c0 + CH, n)
+    # the loop bound is a count and stays 32-bit (the Metal lowering refuses a 64-bit bound); the addresses stay 64-bit
+    span = (c1 - c0).to(tl.int32)
     for f0 in tl.static_range(0, BE, BF):
         f = f0 + tl.arange(0, BF)
         counts = tl.zeros((BF,), dtype=tl.int32)
-        for start in range(c0, c1, BT):
-            t = start + tl.arange(0, BT)
+        for s in range(0, span, BT):
+            t = c0 + s + tl.arange(0, BT)
             ids = tl.load(topk_ids_ptr + t, mask=t < c1, other=-1)
             m = (ids[None, :] == f[:, None]) & (t[None, :] < c1)
             counts += tl.sum(m.to(tl.int32), axis=1)
@@ -232,8 +234,11 @@ def moe_align_scatter_kernel(
     in_i = in_i & (my >= 0) & (my < E)
     chunk = t0 // CH
     rank = tl.load(base_ptr + chunk * BE + my, mask=in_i, other=0).to(tl.int32)
-    for start in range(chunk * CH, t0 + BLKT, BN):
-        j = start + tl.arange(0, BN)
+    lo = chunk * CH
+    # the loop bound is a count and stays 32-bit (the Metal lowering refuses a 64-bit bound); the addresses stay 64-bit
+    span = (t0 + BLKT - lo).to(tl.int32)
+    for s in range(0, span, BN):
+        j = lo + s + tl.arange(0, BN)
         idj = tl.load(topk_ids_ptr + j, mask=j < n, other=-2)
         m = (idj[None, :] == my[:, None]) & (j[None, :] < i[:, None])
         rank += tl.sum(m.to(tl.int32), axis=1)
