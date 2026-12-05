@@ -273,6 +273,10 @@ XPU_BACKEND = {
     "event_create": "event_create", "event_create_flags": "event_create_flags", "event_destroy": "event_destroy",
     "event_record": "event_record", "event_sync": "event_sync", "event_elapsed": "event_elapsed",
     "stream_wait_event": "stream_wait_event", "memcpy_async": "memcpy_async",
+    # no "host_register": the Level Zero specification has no call that page-locks host memory the process already
+    # holds (zeMemAllocHost allocates new page-locked memory); `memory.host_pin` answers with this sentence
+    "host_register_absent": ("the Level Zero specification has no call that page-locks existing host memory "
+                             "(zeMemAllocHost only allocates new page-locked memory); the buffer stays pageable"),
 }
 
 

@@ -1324,27 +1324,42 @@ class DeviceAllocator:
         allocation is: in `holds()`'s ranges (device-mapped under UVA) and in the pinned live / peak bytes.
         `unregister_host_pinned` undoes it. A backend without the primitive is refused by name — the caller asks
         `supports("host_register")` first."""
-        dm = _rt.device_memory()
-        if not dm.supports("host_register"):
+        if not _rt.device_memory().supports("host_register"):
             raise RuntimeError(f"host memory registration unsupported on backend {_rt.gpu_backend()!r}")
-        ret = dm.host_register(int(ptr), int(nbytes))
+        ret = DeviceAllocator.try_register_host_pinned(ptr, nbytes)
+        if ret != 0:
+            raise RuntimeError(f"Host memory registration failed (error {ret}) for {nbytes} bytes")
+
+    @staticmethod
+    def try_register_host_pinned(ptr: int, nbytes: int) -> int:
+        """`register_host_pinned` answering the runtime's status instead of raising: 0, the bytes page-locked and
+        accounted; else the runtime's refusal, nothing accounted and its sticky error cleared (`memory.host_pin` says
+        it by name). The caller asks `supports("host_register")` first."""
+        ret = _rt.device_memory().host_register(int(ptr), int(nbytes))
         if ret != 0:
             DeviceAllocator.clear_last_error()
-            raise RuntimeError(f"Host memory registration failed (error {ret}) for {nbytes} bytes")
+            return ret
         DeviceAllocator._host_pinned_ptr_size[ptr] = nbytes
         DeviceAllocator._range_add(ptr, nbytes)
         DeviceAllocator._host_pinned_live_bytes += nbytes
         if DeviceAllocator._host_pinned_live_bytes > DeviceAllocator._host_pinned_peak_bytes:
             DeviceAllocator._host_pinned_peak_bytes = DeviceAllocator._host_pinned_live_bytes
+        return 0
 
     @staticmethod
-    def unregister_host_pinned(ptr: int) -> None:
-        if ptr:
-            _rt.device_memory().host_unregister(int(ptr))
-            nbytes = DeviceAllocator._host_pinned_ptr_size.pop(ptr, None)
-            DeviceAllocator._range_del(ptr)
-            if nbytes is not None:
-                DeviceAllocator._host_pinned_live_bytes -= nbytes
+    def unregister_host_pinned(ptr: int) -> int:
+        """Give back the page-locking of `register_host_pinned`: the runtime's status (0 done), the account released
+        either way; a refusal's sticky error cleared."""
+        if not ptr:
+            return 0
+        ret = _rt.device_memory().host_unregister(int(ptr))
+        if ret != 0:
+            DeviceAllocator.clear_last_error()
+        nbytes = DeviceAllocator._host_pinned_ptr_size.pop(ptr, None)
+        DeviceAllocator._range_del(ptr)
+        if nbytes is not None:
+            DeviceAllocator._host_pinned_live_bytes -= nbytes
+        return ret
 
     @staticmethod
     def free_host_pinned(ptr: int):

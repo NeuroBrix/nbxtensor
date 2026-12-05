@@ -43,6 +43,8 @@ class MetalMemory(DeviceMemory):
         self._rt = runtime
 
     def supports(self, primitive):
+        if primitive == "host_visible":   # host bytes the device reads as they are: the device's own unified-memory answer
+            return bool(self._rt.has_unified_memory)
         return primitive in _PRIMITIVES
 
     def malloc(self, nbytes):

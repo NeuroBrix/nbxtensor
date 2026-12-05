@@ -56,6 +56,9 @@ class DeviceMemory:
     def host_unregister(self, ptr: int) -> int:
         raise NotImplementedError
 
+    def error_name(self, rc: int) -> str:                        # the runtime's name of a status code; "" unknown
+        return ""
+
     def set_device(self, index: int) -> int:
         raise NotImplementedError
 
@@ -132,6 +135,17 @@ class AbiMemory(DeviceMemory):
 
     def host_unregister(self, ptr):
         return self._fn("host_unregister")(ctypes.c_void_p(int(ptr)))
+
+    def error_name(self, rc):
+        """The runtime's own name of status `rc` (`cudaGetErrorName` / `hipGetErrorName`), "" where the table names no
+        such call."""
+        if "error_name" not in self._table:
+            return ""
+        fn = self._fn("error_name")
+        if hasattr(fn, "restype"):       # a C function answers an int unless told; a Python runtime answers its own
+            fn.restype = ctypes.c_char_p
+        name = fn(ctypes.c_int(int(rc)))
+        return name.decode() if isinstance(name, bytes) else str(name or "")
 
     def set_device(self, index):
         rc = self._fn("set_device")(ctypes.c_int(int(index)))

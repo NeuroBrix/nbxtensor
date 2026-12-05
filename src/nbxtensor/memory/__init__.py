@@ -20,6 +20,20 @@ def release_weights(weights: dict) -> bool:
     return release(weights)
 
 
+def pin_host_buffer(buffer=None, *, address=None, nbytes=None):
+    """Page-lock a host buffer the application already holds (a numpy array, bytes, or `address=`/`nbytes=`) for the
+    device in force: a named `HostPin` (`status`, `pinned`, `device_visible`, `reason`), never an exception on a
+    driver's refusal — the caller keeps the bytes pageable (`host_pin.pin_host_buffer`)."""
+    from nbxtensor.memory.host_pin import pin_host_buffer as pin
+    return pin(buffer, address=address, nbytes=nbytes)
+
+
+def unpin_host_buffer(pin):
+    """Give back what `pin_host_buffer` page-locked: a named `HostPin`, never raised (`host_pin.unpin_host_buffer`)."""
+    from nbxtensor.memory.host_pin import unpin_host_buffer as unpin
+    return unpin(pin)
+
+
 def join_weights(held: dict, loaded: dict) -> dict:
     """`loaded` with its arenas joined to `held`'s, to update `held` with (`memory_pool.join_weights`)."""
     from nbxtensor.memory.memory_pool import join_weights as join
