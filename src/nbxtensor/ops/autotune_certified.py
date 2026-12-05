@@ -1214,12 +1214,19 @@ def _validate_parameter_names(where: str, cert: Any, spaces: set, problems: List
                         f"{' or '.join(str(sorted(s)) for s in sorted(spaces, key=sorted))}")
 
 
+def not_certificates() -> Tuple[str, ...]:
+    """The files of a certified profile directory that are NOT certificates, each named by its owner: the generator
+    alias file (this module) and the element-wise tile proof table (`ew_proof`). Every walk of certificates skips them;
+    each has its own reader and gate."""
+    from nbxtensor.ops.ew_proof import TABLE as TILE_PROOF_TABLE
+    return (GENERATOR_ALIASES, TILE_PROOF_TABLE)
+
+
 def files(root: Optional[Path] = None) -> Iterator[Path]:
     base = root or directory()
     if not base.exists():
         return iter(())
-    from nbxtensor.ops.ew_proof import TABLE as TILE_PROOF_TABLE      # a table of its own kind, read by ew_proof
-    return iter(sorted(p for p in base.glob("*/*/*.json") if p.name not in (GENERATOR_ALIASES, TILE_PROOF_TABLE)))
+    return iter(sorted(p for p in base.glob("*/*/*.json") if p.name not in not_certificates()))
 
 
 # ---------------------------------------------------------------------------

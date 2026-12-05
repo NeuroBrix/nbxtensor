@@ -20,3 +20,9 @@ def test_a_certificate_walk_never_yields_the_tile_proof_table(tmp_path):
     (prof / ew_proof.TABLE).write_text(json.dumps({"header": "a tile proof", "stamps": {}}))
     (prof / C.GENERATOR_ALIASES).write_text(json.dumps({"aliases": []}))
     assert [p.name for p in C.files(tmp_path)] == ["matmul_kernel.fp16.json"]
+
+
+def test_the_walk_skips_exactly_the_files_their_owners_declare_and_nothing_named_twice():
+    assert C.not_certificates() == (C.GENERATOR_ALIASES, ew_proof.TABLE)
+    import inspect
+    assert "ew_tile_proof" not in inspect.getsource(C.files) and "GENERATOR_ALIASES" not in inspect.getsource(C.files)
