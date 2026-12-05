@@ -131,7 +131,8 @@ class _HostScan:
     (as the kernel does at every key: `tl.store(s_out_ptr, ...)` is unconditional): "good" as the kernel computes,
     "no_decay" without exp(g), "interleaved" value head h reading key head h % Hk (not h // GROUPS), "half" writing half
     of v's columns, "state_one" the output exact and ONE element of the final state moved by 1e-3 of the state's largest
-    magnitude (within the output's fp16 tolerance, beyond the state's float32 one)."""
+    magnitude (within the output's fp16 tolerance, beyond the state's float32 one), "state_always_read" exact with a
+    state handed in but reading s_in_ptr even without one (HAS_STATE=False), where it holds no state: garbage."""
 
     def __init__(self, arg_names):
         self.arg_names = arg_names
@@ -141,7 +142,10 @@ class _HostScan:
         a = {**dict(zip(self.arg_names, args)), **kwargs}
         q, k, v, g, beta = (F.host_values(a[n]).astype(np.float32) for n in ("q_ptr", "k_ptr", "v_ptr", "g_ptr",
                                                                                "beta_ptr"))
-        s = F.host_values(a["s_in_ptr"]).astype(np.float32).copy()
+        if a["HAS_STATE"] or MODE == "state_always_read":
+            s = F.host_values(a["s_in_ptr"]).astype(np.float32).copy()
+        else:                                         # a prompt's first call: the state starts at zero, s_in unread
+            s = np.zeros((v.shape[0], v.shape[2], q.shape[3], v.shape[3]), dtype=np.float32)
         groups = int(a["GROUPS"])
         heads = np.arange(v.shape[2])
         heads = heads % q.shape[2] if MODE == "interleaved" else heads // groups
@@ -240,3 +244,36 @@ def test_a_configuration_that_corrupts_only_the_final_state_is_refused_naming_it
     refused = excluded[0]
     assert refused["output"] == "s_out_ptr" and refused["tolerance"] == fp32_tol
     assert fp32_tol < refused["deviation"] < 2e-2                     # beyond the state's tolerance, within o's
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# (e) the call without a state is proven too (ORCH 05/12, condition M2): a request's first prefill launches it
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_configuration_wrong_only_without_a_state_is_refused_naming_that_variant(monkeypatch):
+    """The engine launches the scan WITHOUT a state on a request's first prefill (no state stored yet: the wrapper's
+    `state=None`, HAS_STATE=False, its s_in_ptr the state-out buffer) and WITH one on every later call; HAS_STATE is a
+    constexpr outside the key, so the configuration certified with a state is served without one. Every candidate is
+    therefore also launched as the wrapper launches it without a state and judged against the oracle from zeros: a
+    configuration exact with a state but reading s_in_ptr without one (the poisoned state-out buffer: NaN) is REFUSED,
+    naming the variant; the faithful one is still accepted, its time the call with a state (the token step's).
+    Seen red on f2718ee2: `state_always_read` accepted (only the call with a state was launched)."""
+    pytest.importorskip("triton")
+    from nbxtensor.ops import gated_delta_rule as GDR
+    _profile_in_force(monkeypatch)
+    tuner = GDR.gated_delta_rule_scan_kernel
+    key = (8, 8, "fp16", "fp16", "fp16", "fp32", "fp32", "fp32", "fp16", "fp32")
+    monkeypatch.setattr(H, "gdr_drawn_at", lambda dk, dv, v_dt: {"B": 2, "Hk": 2, "Hv": 4, "L": 24})
+    run, oracle_fn, out_name = H.synthesize(LK.GATED_DELTA_RULE, tuner, key, np.random.default_rng(5))
+    seen = {}
+    monkeypatch.setattr(tuner, "run", lambda *args, **kwargs: seen.update(args=args, kwargs=kwargs))
+    run()
+    assert seen["kwargs"]["HAS_STATE"]                       # the launch timed and filed: the call with a state
+    oracle = oracle_fn()
+    fake = type("T", (), {"arg_names": list(tuner.arg_names), "fn": _HostScan(list(tuner.arg_names))})()
+    launch = H.LaunchUnderTest(fake, seen["args"], seen["kwargs"], out_name, "gated_delta_rule test")
+    accepted, excluded, unrun = launch.sweep([_Cfg("good"), _Cfg("state_always_read")], oracle, 2e-2)
+    assert [c.kwargs["MODE"] for c, _d, _s in accepted] == ["good"], excluded
+    assert not unrun and [e["config"]["kwargs"]["MODE"] for e in excluded] == ["state_always_read"]
+    refused = excluded[0]
+    assert refused["variant"] == "no state" and refused["output"] == "o_ptr"
+    assert refused["deviation"] == float("inf")                   # the poisoned state read: NaN, never credited

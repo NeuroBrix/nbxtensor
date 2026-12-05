@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   against the recurrence in float64, so its settings can be certified per card like the other kernels. Its
   certificates are filed and judged under the scan's output precision (its bf16 or fp16 output), not its float32
   state. The final state the scan hands to the next call is proven too, at the float32 tolerance of the card's
-  description: a setting whose output is right but whose state is wrong is refused, naming the state.
+  description: a setting whose output is right but whose state is wrong is refused, naming the state. Every setting
+  is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
 - **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime

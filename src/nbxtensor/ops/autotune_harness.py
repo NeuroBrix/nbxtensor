@@ -840,10 +840,18 @@ def _moe_route(k):
     return run, oracle, "wt_ptr"
 
 
-#: The attributes the gated delta rule's serial scan is certified at: the model's (`qk_l2norm` with its epsilon, the
-#: scale 1/sqrt(dk), the PyTorch branch's default), always from a state handed in, the token step's case (a prompt's
-#: first call, from zeros, runs the same code minus the state's load). Its key holds none of them: every variant of
-#: one (dk, dv, dtypes) is served the configuration proven here.
+#: The attributes the gated delta rule's serial scan is certified at. Its key (dk, dv, dtypes) holds none of them, so
+#: every call of one key is served the configuration proven here; each call the census's model makes is proven:
+#: - BOTH STATE CALLS. The timed launch is the one with a state handed in (HAS_STATE=True: every later prefill chunk and
+#:   every decode token, the frequent one); the call without one (HAS_STATE=False, s_in_ptr the state-out buffer, as the
+#:   wrapper launches a request's first prefill, when the engine holds no state yet) is launched too at every candidate
+#:   and judged against the oracle from zeros (`_gdr`'s variant "no state"). The census (8 rows: Apple M4 Pro 18g 4,
+#:   Volta 16g 2, Volta 32g 2; one model, Qwen3.8-27B, container 92b6d6207b4d9a63) records no flag: both are launched.
+#: - qk_l2norm True, eps 1e-6: the one census model's text config (qwen3_5_text) has 48 linear-attention layers of one
+#:   gated delta net, whose vendor modeling (transformers `modeling_qwen3_5.py`) passes use_qk_l2norm_in_kernel=True at
+#:   both its calls (the chunked prefill from no state, the recurrent decode from the state); the engine's fusion pass
+#:   reads it from the graph's L2 norms. No census row launches qk_l2norm False: that variant is not drawn.
+#: - The scale 1/sqrt(dk), the PyTorch branch's default.
 _GDR_CERTIFIED_AT = dict(qk_l2norm=True, eps=1e-6)
 
 
@@ -889,8 +897,10 @@ def _gdr(k):
     (the same recurrence in float64: the read after the write, q and k L2-normalised then q scaled), AND on its final
     state [B, Hv, dk, dv] (`s_out_ptr`, the next call's start, written at every key: the kernel's store of it is
     unconditional) against the same oracle's state, at the state's own dtype (the key's last, float32) and tolerance
-    (`F.WithOutputs`): an output that is right while the state handed on is wrong breaks the NEXT call. A dtype the
-    wrapper does not take is refused there, by name."""
+    (`F.WithOutputs`): an output that is right while the state handed on is wrong breaks the NEXT call. Every candidate
+    is also launched WITHOUT a state (variant "no state": HAS_STATE False, s_in_ptr the state-out buffer, as the wrapper
+    launches a prompt's first call) and judged, output and state, against the oracle from zeros. A dtype the wrapper
+    does not take is refused there, by name."""
     ops = _ops_gdr(k.short, k.key, k.dts, k.out_dt, lambda i, default="fp32": k.d(i, default))
     k.room.refuse([(shape, dt) for _, shape, dt in ops["inputs"]] + [ops["out"], ops["state_out"]], k.short)
     named = {name: k.arr(shape, dt) for name, shape, dt in ops["inputs"]}
@@ -907,7 +917,11 @@ def _gdr(k):
 
     def oracle():
         o_ref, state_ref = F.delta_rule_oracle(q, kk, v, g, beta, state, **a)()
-        return F.WithOutputs(o_ref, {"s_out_ptr": (ops["state_out"][1], state_ref)})
+        o_zero, state_zero = F.delta_rule_oracle(q, kk, v, g, beta, None, **a)()
+        state_dt = ops["state_out"][1]
+        no_state = F.LaunchVariant({"HAS_STATE": False}, F.WithOutputs(o_zero, {"s_out_ptr": (state_dt, state_zero)}),
+                                   alias={"s_in_ptr": "s_out_ptr"})
+        return F.WithOutputs(o_ref, {"s_out_ptr": (state_dt, state_ref)}, variants={"no state": no_state})
     return run, (oracle if k.values else None), "o_ptr"
 
 
@@ -1017,7 +1031,12 @@ class LaunchUnderTest:
 
     A kernel that writes several outputs (an oracle `F.WithOutputs`: the gated delta rule's output and final state) has
     each of the others poisoned and measured too, at its own dtype's tolerance (`output_tolerance`); a configuration
-    any output refuses is excluded, naming that output."""
+    any output refuses is excluded, naming that output.
+
+    A key served at several calls (an oracle's `variants`, `F.LaunchVariant`: the gated delta rule without a state, a
+    prompt's first call) has every configuration its main call accepts launched at each variant too, on poisoned
+    outputs, and judged against the variant's reference: a configuration any variant refuses is excluded, naming the
+    variant. The time is the main call's alone (the one the wrapper's call returns, `final`)."""
 
     def __init__(self, tuner, args, kwargs, out_name: str, label: str):
         from nbxtensor.backend import launcher as L
@@ -1028,7 +1047,7 @@ class LaunchUnderTest:
             raise RuntimeError(f"{label}: a strided view among the arguments — not certifiable")
         self.tuner, self.args, self.kwargs, self.out = tuner, args, kwargs, args[idx]
         self._span = (int(self.out.data_ptr()), int(self.out.nbytes()))
-        self._label, self._also_spans = label, []
+        self._label, self._also_spans, self._out_name = label, [], out_name
         named = {**dict(zip(tuner.arg_names, args)), **kwargs}
         for which in ("restore_value", "reset_to_zero"):
             absent = [n for n in (getattr(tuner, which, None) or []) if n not in named]
@@ -1057,20 +1076,54 @@ class LaunchUnderTest:
         for ptr, nbytes in [self._span] + self._also_spans:
             DeviceAllocator.memset_cuda(ptr, 0xFF, nbytes)
 
-    def _also(self, oracle) -> List[Tuple[str, Any, Any, float]]:
+    def _also(self, oracle, args=None) -> List[Tuple[str, Any, Any, float]]:
         """(argument name, its buffer, its reference, its tolerance) of every output the oracle names beside the main
-        one (`F.WithOutputs`), each buffer then poisoned with the main one; [] for a one-output oracle."""
+        one (`F.WithOutputs`), in `args` (the launch's own by default); [] for a one-output oracle."""
         declared = getattr(oracle, "also", None)
         if not declared:
             return []
-        named = dict(zip(self.tuner.arg_names, self.args))
+        named = dict(zip(self.tuner.arg_names, self.args if args is None else args))
         also = []
         for name, (dt, ref) in declared.items():
             if named.get(name) is None:
                 raise RuntimeError(f"{self._label}: output argument {name!r} not among the kernel's arguments")
             also.append((name, named[name], ref, output_tolerance(dt, name, self._label)))
-        self._also_spans = [(int(t.data_ptr()), int(t.nbytes())) for _n, t, _r, _tol in also]
         return also
+
+    def _variant_args(self, variant) -> tuple:
+        """The launch's arguments with each of the variant's `alias` given the other argument's buffer."""
+        idx = {n: i for i, n in enumerate(self.tuner.arg_names)}
+        unknown = [n for pair in variant.alias.items() for n in pair if n not in idx or idx[n] >= len(self.args)]
+        if unknown:
+            raise RuntimeError(f"{self._label}: a variant aliases {unknown}, not among the launch's arguments")
+        return tuple(self.args[idx[variant.alias[n]]] if n in variant.alias else a
+                     for n, a in zip(self.tuner.arg_names, self.args))
+
+    @staticmethod
+    def _refused(outputs) -> Optional[Tuple[str, float, float]]:
+        """(name, deviation, tolerance) of the first output [(name, buffer, reference, tolerance)] beyond its tolerance."""
+        return next(((name, d, tol) for name, d, tol in
+                     ((name, F.deviation_against(t, ref), tol) for name, t, ref, tol in outputs)
+                     if not (d <= tol)), None)
+
+    def _variant_refusal(self, cfg, name: str, variant, tolerance: float) -> Optional[dict]:
+        """The configuration launched at one variant on poisoned outputs and judged: None when every output meets its
+        tolerance, else the exclusion (naming the variant and the output)."""
+        args = self._variant_args(variant)
+        kwargs = {**self.kwargs, **variant.kwargs, **cfg.all_kwargs()}
+        self.poison()
+        from nbxtensor.backend import compile_bound as CB
+        CB.precompile(self.tuner.fn, args, kwargs)
+        self._prepare(cfg)
+        self.tuner.fn.run(*args, **kwargs)
+        _sync()
+        idx = next(i for i, n in enumerate(self.tuner.arg_names) if n == self._out_name)
+        refused = self._refused([(self._out_name, args[idx], variant.oracle, tolerance)] +
+                                self._also(variant.oracle, args))
+        if refused is None:
+            return None
+        return {"config": config_dict(cfg), "deviation": refused[1], "tolerance": refused[2], "output": refused[0],
+                "variant": name}
 
     def launch(self, cfg):
         self._prepare(cfg)
@@ -1095,6 +1148,9 @@ class LaunchUnderTest:
         results, excluded, unrun = [], [], []
         from nbxtensor.backend import compile_bound as CB
         also = self._also(oracle)
+        variants = getattr(oracle, "variants", None) or {}
+        self._also_spans = [(int(t.data_ptr()), int(t.nbytes())) for _n, t, _r, _tol in
+                            also + [o for v in variants.values() for o in self._also(v.oracle, self._variant_args(v))]]
         for cfg in configs:
             self.poison()
             try:
@@ -1116,14 +1172,26 @@ class LaunchUnderTest:
             if not (dev <= tolerance):
                 excluded.append({"config": config_dict(cfg), "deviation": dev, "tolerance": tolerance})
                 continue
-            refused = next(((name, d, tol) for name, d, tol in
-                            ((name, F.deviation_against(t, ref), tol) for name, t, ref, tol in also)
-                            if not (d <= tol)), None)
+            refused = self._refused(also)
             if refused is not None:                      # the main output met, another not: excluded by its name
                 excluded.append({"config": config_dict(cfg), "deviation": refused[1], "tolerance": refused[2],
                                  "output": refused[0]})
-            else:
+                continue
+            wrong = None
+            for name, variant in variants.items():      # every other call of the key this configuration is served at
+                try:
+                    wrong = self._variant_refusal(cfg, name, variant, tolerance)
+                except CB.CompileWorkerDied:
+                    raise
+                except Exception as exc:                 # served at a call it cannot run: never certified for the key
+                    wrong = {"config": config_dict(cfg), "kind": "variant could not run", "variant": name,
+                             "error": f"variant {name}: {exc}"[:300]}
+                if wrong is not None:
+                    break
+            if wrong is None:
                 results.append((cfg, dev, run_s))
+            else:
+                (unrun if "kind" in wrong else excluded).append(wrong)
         return results, excluded, unrun
 
     def sweep_units(self, runs, oracle, tolerance: float, bench, excluded: list, unrun: list) -> list:
