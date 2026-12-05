@@ -1,0 +1,168 @@
+"""A streamed piece held in host RAM (`io.safetensors.held_form`, `place_held`) gives the device the bytes its stored
+form gives it (`place_in_arena` from the container's bytes): the host conversions are made once at the first read and
+kept, and every later placement from host memory lands the same bytes, dtype, shape and strides. The held form and its
+placement were the engine's Triton loader's own until 2026-12-05 (moved here, bit for bit).
+
+The target dtype of each weight is the application's rule, handed in per weight (`targets`); the oracle table below is
+that rule written out pair by pair for this test.
+
+What this test would do if the code were wrong: a held fp32 weight kept 4 bytes wide under a half compute, a bf16 weight
+narrowed on the host instead of widened on the device, a KRSC weight placed in its stored order, an arena sized from the
+held bytes instead of the target's, a weight placed with no target named — RED."""
+import ctypes
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
+from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.io import safetensors as sf
+from nbxtensor.memory.allocator import DeviceAllocator as DA
+
+BF16, F16, F32 = NBXDtype.bfloat16, NBXDtype.float16, NBXDtype.float32
+_NP = {F16: np.float16, F32: np.float32, BF16: None}
+
+# (stored, compute) -> the dtype the weight takes in memory: the application's rule, pair by pair
+TARGET = {
+    (BF16, F16): F16, (BF16, BF16): BF16, (BF16, F32): BF16,
+    (F16, F16): F16, (F16, BF16): BF16, (F16, F32): F16,
+    (F32, F16): F16, (F32, BF16): BF16, (F32, F32): F32,
+}
+SHAPE = (4, 3, 2, 2)        # a (K, C, R, S) weight, so KRSC moves its bytes
+
+
+@pytest.fixture(scope="module")
+def io():
+    pool = ThreadPoolExecutor(2)
+    yield (2, pool)
+    pool.shutdown()
+
+
+def _stored(dtype) -> np.ndarray:
+    """A weight's bytes as the container stores them; values that round differently in every narrowing."""
+    v = np.random.default_rng(7).standard_normal(int(np.prod(SHAPE))).astype(np.float32) * 3.7
+    if dtype == BF16:
+        return f32_to_bf16_bits(v, out=np.empty(v.size, np.uint16)).view(np.uint8)
+    return v.astype(_NP[dtype]).view(np.uint8)
+
+
+class _HostDevice:
+    """A device kept in host bytes, card-less: an arena hands out addresses, a copy writes there, the in-place
+    widening is the library's own host conversion."""
+
+    def __init__(self):
+        self.mem, self.next = {}, 1 << 20
+
+    def alloc(self, n):
+        ptr, self.next = self.next, self.next + max(n, 1) + 256
+        self.mem[ptr] = b"\0" * n
+        return ptr
+
+    def memcpy(self, dst, src, nbytes, kind=3):
+        assert kind == 1, "a placement copies host to device only"
+        self.mem[dst] = ctypes.string_at(src, nbytes)
+
+    def half_in_place(self, ptr, count, device_idx):
+        bits = np.frombuffer(self.mem[ptr], np.uint16)
+        self.mem[ptr] = bf16_bits_to_f16(bits, out=np.empty(count, np.float16)).tobytes()
+
+
+class _HostArenas:
+    """`WeightArenas` over `_HostDevice`: what it reserved is kept to be read."""
+    last = None
+
+    def __init__(self):
+        self.reserved, self.devices = {}, {}
+        _HostArenas.last = self
+
+    def reserve(self, device, nbytes):
+        self.reserved[device] = self.reserved.get(device, 0) + nbytes
+
+    def allocate(self):
+        self.devices = {d: _HostArenas.dev for d in self.reserved}
+        return self
+
+
+@pytest.fixture
+def host_device(monkeypatch):
+    dev = _HostDevice()
+    _HostArenas.dev = dev
+    monkeypatch.setattr(sf.DeviceAllocator, "memcpy", staticmethod(dev.memcpy))
+    monkeypatch.setattr(sf, "half_in_place", dev.half_in_place)
+    monkeypatch.setattr(sf, "WeightArenas", _HostArenas, raising=False)
+    return dev
+
+
+CASES = [(s, c) for s in (BF16, F16, F32) for c in (F16, BF16, F32)]
+
+
+@pytest.mark.parametrize("stored,compute", [(F32, F16), (F32, BF16), (F16, BF16), (BF16, BF16), (F16, F16),
+                                            (F32, F32)])
+def test_the_held_bytes_are_the_bytes_the_stored_form_places(stored, compute, io, host_device):
+    """fp32 -> fp16, fp32 -> bf16, fp16 -> bf16 converted once on the host; bf16 kept and a dtype kept as read."""
+    raw, target = _stored(stored), TARGET[(stored, compute)]
+    held, held_dtype, held_np = sf.held_form(raw, SHAPE, stored, _NP[stored], target, io)
+    placed = sf.place_in_arena(raw, SHAPE, stored, _NP[stored], target, False, host_device, 0, io)
+    assert held_dtype == target and held_np is _NP[target]
+    assert held.tobytes() == host_device.mem[placed.data_ptr()]
+    if stored == target:
+        assert held is raw          # kept as read, no copy
+
+
+def test_a_bf16_weight_under_a_half_compute_is_held_as_stored(io, host_device):
+    """bf16 under fp16 stays bf16 on the host: the placement widens it on the device."""
+    raw = _stored(BF16)
+    held, held_dtype, held_np = sf.held_form(raw, SHAPE, BF16, None, F16, io)
+    assert held is raw and held_dtype == BF16 and held_np is None
+
+
+@pytest.mark.parametrize("krsc", [False, True])
+@pytest.mark.parametrize("stored,compute", CASES)
+def test_a_held_piece_places_what_its_stored_bytes_place(stored, compute, krsc, io, host_device):
+    raw, target = _stored(stored), TARGET[(stored, compute)]
+    disk = sf.place_in_arena(raw, SHAPE, stored, _NP[stored], target, krsc, host_device, 0, io)
+    h_raw, h_dtype, _ = sf.held_form(raw, SHAPE, stored, _NP[stored], target, io)
+    b_raw, b_dtype, _ = sf.held_form(raw[:4 * {F16: 2, BF16: 2, F32: 4}[stored]].copy(), (2, 2), stored,
+                                     _NP[stored], target, io)
+    held = {"w": (h_raw, SHAPE, h_dtype), "b": (b_raw, (2, 2), b_dtype)}
+    targets = {"w": target, "b": target}
+    out = sf.place_held(held, 0, targets, {"w"} if krsc else None)
+    w = out["w"]
+    assert host_device.mem[w.data_ptr()] == host_device.mem[disk.data_ptr()]
+    assert (w.dtype, tuple(w.shape), tuple(w.stride())) == (disk.dtype, tuple(disk.shape), tuple(disk.stride()))
+    assert out["_arenas"] == _HostArenas.last.devices
+    itemsize = {F16: 2, BF16: 2, F32: 4}[target]
+    assert _HostArenas.last.reserved == {0: (int(np.prod(SHAPE)) + 4) * itemsize}
+
+
+def test_a_held_weight_with_no_target_is_refused_by_name(io, host_device):
+    raw = _stored(F16)
+    with pytest.raises(RuntimeError, match="'w'"):
+        sf.place_held({"w": (raw, SHAPE, F16)}, 0, {}, None)
+
+
+def _device_bytes(t) -> bytes:
+    n = t.nbytes()
+    buf = np.empty(n, np.uint8)
+    DA.memcpy(buf.ctypes.data, t.data_ptr(), n, kind=2)
+    return buf.tobytes()
+
+
+@pytest.mark.parametrize("krsc", [False, True])
+@pytest.mark.parametrize("stored,compute", CASES)
+def test_on_the_card_a_held_piece_places_what_its_stored_bytes_place(stored, compute, krsc, io):
+    if DA.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
+        pytest.skip("no accelerator on this machine")
+    from nbxtensor.memory import weight_arenas
+    dev = DA.get_device()
+    raw, target = _stored(stored), TARGET[(stored, compute)]
+    arenas = weight_arenas()
+    arenas.reserve(dev, int(np.prod(SHAPE)) * 4)
+    arenas.allocate()
+    disk = sf.place_in_arena(raw, SHAPE, stored, _NP[stored], target, krsc, arenas.devices[dev], dev, io)
+    h_raw, h_dtype, _ = sf.held_form(raw, SHAPE, stored, _NP[stored], target, io)
+    out = sf.place_held({"w": (h_raw, SHAPE, h_dtype)}, dev, {"w": target}, {"w"} if krsc else None)
+    DA.sync_device()
+    assert _device_bytes(out["w"]) == _device_bytes(disk)
+    assert out["w"].dtype == disk.dtype and tuple(out["w"].stride()) == tuple(disk.stride())
