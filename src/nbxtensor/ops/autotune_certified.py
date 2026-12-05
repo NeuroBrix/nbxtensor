@@ -283,11 +283,17 @@ def _tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]:
 
 
 # ---------------------------------------------------------------------------
-# the memory size a proof covers (register entry 56)
+# the memory size a proof was made on, and the classes it serves
 # ---------------------------------------------------------------------------
 # One architecture can be carried by cards of different memory: this rack's V100s are two of 16 GB and two of 32 GB.
-# A proof was made on ONE card, and an entry serves only cards of the memory it was proven on — a card of another
-# size sweeps at runtime, announced. The size is the card's memory rounded to GB (`device_facts.memory_gb`), read from
+# A proof was made on ONE card and is FILED under that card's memory class (the primary slot or a variant). It SERVES
+# every class of its profile: one file is one profile, one die at one clock, and the V100 16 GB and 32 GB proofs agree
+# (owner 2026-12-05: of the keys proven on both, 8,208 hold the same configuration and 6,458 differ with a winners'
+# best_ms ratio of median 1.015, near-ties within noise). This reverses register 56 (2026-09-13: "an entry serves only
+# the class it was proven on"). The running class's own proof is served first, the other class's otherwise
+# (`entry_for_memory_gb(..., other_class=True)`); the served proof must still name the running generator; a key the
+# running class's size-refusal register names (`refused_path`, `read_refused`) is not served another class's proof.
+# The size is the card's memory rounded to GB (`device_facts.memory_gb`), read from
 # the proof's device record (every committed proof carries one: 76 133 of 76 133 on 2026-10-29) and, for the card
 # running, from the device or what the application declared of it (`device_facts.device_memory_gb`).
 from nbxtensor.backend.device_facts import memory_gb, device_memory_gb, declared_device_memory
@@ -302,6 +308,53 @@ def proof_memory_gb(proof: Optional[Dict[str, Any]]) -> Optional[int]:
 
 def _variant_slot(cls: int) -> str:
     return f"{int(cls)}g"
+
+
+def refused_path(vendor: str, profile: str, memory_class: int, root: Optional[Path] = None) -> Path:
+    """The memory class's register of keys refused by size (`refused.<cls>g.jsonl`), in the certified directory beside
+    the profile's proof files; one JSON line per (kernel, key)."""
+    return file_for(vendor, profile, "x", "x", root=root).parent / f"refused.{int(memory_class)}g.jsonl"
+
+
+def read_refused(path: Path) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """THE one public reader of a size-refusal register (`refused_path`): {(kernel qual, key text): its refusal}. The
+    key text is `key_repr` of the launcher key, the text entries are filed under. An absent register is an empty one;
+    a line that does not parse is refused by name (`<path>:<line>`) — a register that silently dropped a line would
+    serve, retry or skip the wrong key."""
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    path = Path(path)
+    if not path.exists():
+        return out
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+            out[(r["kernel"], r["key"])] = r
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"{path}:{n}: not a refusal line ({exc}): {line[:120]}") from exc
+    return out
+
+
+_SIZE_REFUSED: Dict[str, Tuple[tuple, Dict[Tuple[str, str], Dict[str, Any]]]] = {}   # path -> (stat, register)
+
+
+def size_refused(vendor: str, profile: str, kernel_qual: str, ktext: str, memory_class: Optional[int]) -> bool:
+    """True when the memory class's size-refusal register names this key: no card of that class can hold its operands,
+    so it is not served another class's proof. Read once per register state (path, size, mtime)."""
+    if memory_class is None:
+        return False
+    path = refused_path(vendor, profile, memory_class)
+    try:
+        st = path.stat()
+        stamp = (st.st_size, st.st_mtime_ns)
+    except FileNotFoundError:
+        return False
+    held = _SIZE_REFUSED.get(str(path))
+    if held is None or held[0] != stamp:
+        held = (stamp, read_refused(path))
+        _SIZE_REFUSED[str(path)] = held
+    return (kernel_qual, ktext) in held[1]
 
 
 def proof_backend(proof: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -636,9 +689,9 @@ def entry_for_generator(entry: Optional[Dict[str, Any]],
     """The certification proven under THIS generator — the entry when its own
     proof names it, a variant that does, or None.
 
-    Symmetric with `entry_for_memory_gb`. Register 56 established that an
-    entry serves only the memory class it was proven on; the same argument
-    applies to the compiler, and `entry_covers(..., need_generator=...)`
+    A setting is a property of the compiler that produced it (where the
+    memory class of one profile is not: a proof serves every class of its
+    profile, `entry_for_memory_gb`), and `entry_covers(..., need_generator=...)`
     already encodes it for the CERTIFIER (`--reprove-generator`). Nothing asked
     it at the serving side, which is the gap this closes: measured 2026-09-19,
     all 9,655 NVIDIA entries on `main` carry `triton 3.6.0`, the production
@@ -659,18 +712,52 @@ def generator_refusals() -> Dict[str, int]:
     return dict(_GEN_REFUSED)
 
 
-def entry_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int]) -> Optional[Dict[str, Any]]:
-    """The certification that covers this memory class — the entry itself when
-    its primary proof was made at that class, the variant filed under it
-    otherwise — or None. None for an unknown class: an engine that cannot say
-    which card it is on cannot say it is covered."""
-    if entry is None or cls is None:
-        return None
+def serving_heads(entry: Optional[Dict[str, Any]], cls: Optional[int], other_class: bool = True,
+                       refused: bool = False) -> List[Dict[str, Any]]:
+    """The class heads (the primary, a variant) that serve a card of memory class `cls`, in SERVING ORDER: the head
+    proven at `cls` first, then — with `other_class` and unless `refused` (the key is in `cls`'s size-refusal
+    register) — the heads proven at the profile's other classes (one file = one profile = one die), primary first,
+    variants by slot. A head whose proof names no class serves none. Empty for an unknown class: an engine that cannot
+    say which card it is on cannot say it is covered."""
+    if not isinstance(entry, dict) or cls is None:
+        return []
+    own: List[Dict[str, Any]] = []
     if proof_memory_gb(entry.get("proof")) == cls:
-        return entry
-    var = (entry.get("variants") or {}).get(_variant_slot(cls))
-    if var and proof_memory_gb(var.get("proof")) == cls:
-        return var
+        own.append(entry)
+    variants = entry.get("variants") or {}
+    var = variants.get(_variant_slot(cls))
+    if isinstance(var, dict) and proof_memory_gb(var.get("proof")) == cls:
+        own.append(var)
+    if not other_class or refused:
+        return own[:1]
+    others = [entry] + [variants[s] for s in sorted(variants) if isinstance(variants[s], dict)]
+    others = [h for h in others if proof_memory_gb(h.get("proof")) not in (None, cls)]
+    return own[:1] + others
+
+
+def entry_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int], other_class: bool = False,
+                        refused: bool = False) -> Optional[Dict[str, Any]]:
+    """The certification for a card of memory class `cls`, or None.
+
+    Strict (the default, the certifier's question "what has THIS class proven"): the entry itself when its primary
+    proof was made at that class, the variant filed under it otherwise. With `other_class` (the SERVING question): the
+    running class's own proof first, else a proof of the same profile's other class — one profile is one die at one
+    clock, and a proof made on one memory class serves the other (owner 2026-12-05, reversing register 56) — unless
+    `refused`: the key is in the running class's size-refusal register (`size_refused`), and no other class's proof
+    is served for it. Which generator the served proof must name is asked after (`served_for_memory_gb`).
+    None for an unknown class."""
+    heads = serving_heads(entry, cls, other_class=other_class, refused=refused)
+    return heads[0] if heads else None
+
+
+def served_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int], gen: Optional[str],
+                         refused: bool = False) -> Optional[Dict[str, Any]]:
+    """The certification served on class `cls` under generator `gen`: the first head in serving order
+    (`serving_heads`) that holds a certification naming `gen` (`certification_for_generator`), or None."""
+    for head in serving_heads(entry, cls, other_class=True, refused=refused):
+        got = certification_for_generator(head, gen)
+        if got is not None:
+            return got
     return None
 
 
@@ -696,28 +783,25 @@ proof_records_clock = proof_records_regime
 
 def entry_covers(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional[int],
                  need_clock: bool = False, need_generator: Optional[str] = None) -> bool:
-    """`--only-missing`'s question, asked per memory class; with `need_clock`
-    (`--reprove-unclocked`) a certification whose proof records no clock does
-    not count as coverage — it is re-proven at the protocol clock; with
-    `need_generator` (`--reprove-generator`, the running code generator's label,
-    e.g. `triton 3.8.0`) a certification proven under another generator does
-    not count either — a Triton upgrade changes the code it emits, so every
-    setting is re-proven under the new one (owner, 2026-09-16)."""
-    cert = entry_for_memory_gb(entries.get(ktext), cls)
-    if cert is None:
-        return False
+    """`--only-missing`'s question, asked per PROFILE: a proof of any memory class of the file covers the key on
+    every class, as the runtime serves it (`serving_heads`; owner 2026-12-05), so no key is swept on one class
+    while the other class holds a proof. With `need_clock` (`--reprove-unclocked`) a certification whose proof
+    records no clock does not count as coverage — it is re-proven at the protocol clock; with `need_generator`
+    (`--reprove-generator`, the running code generator's label, e.g. `triton 3.8.0`) a certification proven under
+    another generator does not count either — a Triton upgrade changes the code it emits, so every setting is
+    re-proven under the new one (owner, 2026-09-16). `cls` None (an unknown card) is never covered."""
+    certs = serving_heads(entries.get(ktext), cls, other_class=True)
     if need_generator is not None:
-        cert = certification_for_generator(cert, need_generator)   # any proof of the class naming it
-        if cert is None:
-            return False
-    if need_clock and not proof_records_clock(cert.get("proof")):
-        return False
-    return True
+        certs = [c for h in certs if (c := certification_for_generator(h, need_generator)) is not None]
+    if need_clock:
+        certs = [c for c in certs if proof_records_clock(c.get("proof"))]
+    return bool(certs)
 
 
 def coverage_asked(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional[int], only_missing: bool,
                    reprove_unclocked: bool, reprove_generator: bool, running_generator: Optional[str]) -> bool:
-    """The certifier's one question before a key: is it covered already, for what the flags ask? `--only-missing`
+    """The certifier's one question before a key: is it covered already, for what the flags ask? Asked per profile:
+    a proof of either memory class covers the key on both (`entry_covers`). `--only-missing`
     asks for a certification THE RUNTIME SERVES — the running code generator's (`entry_for_generator`): an entry
     proven under a retired generator is not served, so it is missing, not present (the reference Apple Silicon host, 2026-10-25 02:43: 17
     addmm fp32 entries under a retired generator counted present and withheld HAT's cells). `--reprove-unclocked`
@@ -1247,9 +1331,11 @@ _LOADED_CLASS: Dict[tuple, Optional[Mapping[str, Dict]]] = {}   # (vendor, profi
 
 
 def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, memory_gb: int):
-    """{key text: the certification this memory class is served} of one certified file, read from its compiled index
-    (`ops.certified_index`) when one matches the file's fingerprint; else the file is parsed and validated once
-    (`_load`) and the index written. None when the file is absent or refused."""
+    """{key text: the certification this memory class is served} of one certified file — its own class's proof, else
+    the other class's unless the class's size-refusal register names the key (`entry_for_memory_gb(...,
+    other_class=True)`) — read from its compiled index (`ops.certified_index`) when one matches the fingerprint of the
+    file and of the class's register; else the file is parsed and validated once (`_load`) and the index written.
+    None when the file is absent or refused."""
     from nbxtensor.ops import certified_index as CI
     ident = (vendor, profile, kernel_qual, dtype, memory_gb)
     if ident in _LOADED_CLASS:
@@ -1257,21 +1343,42 @@ def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, 
     path = file_for(vendor, profile, kernel_qual, dtype)
     served = None
     if path.exists():
-        where = CI.path_for(path, memory_gb, CI.fingerprint(path.read_bytes(), _tolerance_for(vendor, profile, dtype),
-                                                           tuner))
+        source = path.read_bytes()
+        register = refused_path(vendor, profile, memory_gb)
+        if register.exists():                 # the register decides what is served: a changed one is a new index
+            source += b"\0" + register.read_bytes()
+        where = CI.path_for(path, memory_gb, CI.fingerprint(source, _tolerance_for(vendor, profile, dtype), tuner))
         served = CI.read(where)
         if served is None and (entries := _load(vendor, profile, kernel_qual, dtype, tuner)) is not None:
-            served = {k: c for k, e in entries.items() if (c := entry_for_memory_gb(e, memory_gb)) is not None}
+            served = {k: c for k, e in entries.items()
+                      if (c := entry_for_memory_gb(e, memory_gb, other_class=True,
+                                                   refused=size_refused(vendor, profile, kernel_qual, k, memory_gb)))
+                      is not None}
             CI.write(where, memory_gb, served)
     _LOADED_CLASS[ident] = served
     return served
 
 
+def _served_under_generator(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, key_text: str,
+                            memory_gb: int, cert: Dict[str, Any], gen: str) -> Optional[Dict[str, Any]]:
+    """The certification served under `gen` on class `memory_gb`: the indexed head's own (`cert`, the first head in
+    serving order), else the next head in serving order that names `gen` — read from the file's entry, asked only when
+    the first does not name it (`served_for_memory_gb`, with the class's size-refusal register)."""
+    matched = certification_for_generator(cert, gen)
+    if matched is not None:
+        return matched
+    entries = _load(vendor, profile, kernel_qual, dtype, tuner)
+    return served_for_memory_gb((entries or {}).get(key_text), memory_gb, gen,
+                                refused=size_refused(vendor, profile, kernel_qual, key_text, memory_gb))
+
+
 def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
            memory_gb: Optional[int] = None, any_class: bool = False) -> Optional[Dict[str, Any]]:
     """The certification for this profile, kernel, dtype, shape AND the memory
-    class of the executing card, or None. An entry proven on another class is
-    not served (`entry_for_memory_gb`); `memory_gb` None means the card
+    class of the executing card, or None. The class's own proof is served
+    first, the profile's other class's otherwise unless the class's
+    size-refusal register names the key (`entry_for_memory_gb(...,
+    other_class=True)`); `memory_gb` None means the card
     is unknown, and unknown is served nothing. `any_class`: the raw entry
     whatever its class — for a report that must name what exists, never to
     serve. `ignore_switch`: read the directory even when
@@ -1287,7 +1394,8 @@ def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
         return entries.get(key_repr(key)) if entries else None
     if memory_gb is None:
         return None
-    served = _load_class(ident[0], ident[1], kernel_qual, output_dtype(tuner, key), tuner, memory_gb)
+    dtype = output_dtype(tuner, key)
+    served = _load_class(ident[0], ident[1], kernel_qual, dtype, tuner, memory_gb)
     cert = served.get(key_repr(key)) if served else None
     if cert is None:
         return None
@@ -1303,7 +1411,8 @@ def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
     gen = running_generator()
     if gen is None:
         return cert                       # cannot ask: do not refuse
-    matched = certification_for_generator(cert, gen)   # this class's certifications only, never another class's
+    # the served head's certifications, else the next class in serving order naming the running generator
+    matched = _served_under_generator(ident[0], ident[1], kernel_qual, dtype, tuner, key_repr(key), memory_gb, cert, gen)
     if matched is not None:
         return matched
     aliased = through_generator_alias(cert, gen, file_for(ident[0], ident[1], kernel_qual, "x").parent)
@@ -1349,7 +1458,7 @@ def served_certification(vendor: str, profile: str, kernel_qual: str, dtype: str
     gen = running_generator() if generator is _ASK else generator
     if gen is None or os.environ.get("NBX_AUTOTUNE_ANY_GENERATOR") == "1":
         return cert
-    matched = entry_for_generator(cert, gen)
+    matched = _served_under_generator(vendor, profile, kernel_qual, dtype, None, key_text, int(memory_gb), cert, gen)
     if matched is not None:
         return matched
     # the same one alias hop a launch's lookup takes: a planner is served what the launch will be served
@@ -1554,18 +1663,33 @@ def _explain_miss(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str
         return f" (the application's explanation of the miss failed: {type(exc).__name__}: {exc})."
 
 
-def _not_served_because(raw: Dict[str, Any], here: Optional[int]) -> str:
+def _not_served_because(raw: Dict[str, Any], here: Optional[int], refused: bool = False) -> str:
     """Why an entry the directory holds for this key is not served here: proven under another code generator than the
-    running one (for this card's memory class), or on another memory class (register 56). the reference Apple Silicon host's new-user run on the
-    published Metal wheels (2026-11-07): every Apple entry carried the dev environment's generator and the line said
-    "certified for 18 GB, this card is 18 GB, not served" — a memory class that matched, the cause unnamed."""
+    running one, or proven only on another memory class while this card's class refuses the key by size (`refused`,
+    its size-refusal register), or this card's class is unknown. A proof of one class otherwise serves every class of
+    its profile (owner 2026-12-05). The reference Apple Silicon host's new-user run on the published Metal wheels
+    (2026-11-07): every Apple entry carried the dev environment's generator and the line said "certified for 18 GB,
+    this card is 18 GB, not served" — a memory class that matched, the cause unnamed."""
     covered = sorted(covered_memory_gbs(raw))
     gens, gen = sorted(proof_backends(raw)), running_generator()
+    said = ", ".join(f"{c} GB" for c in covered) or "no known memory class"
     if here is not None and here in covered and gen is not None and gen not in gens:
         return (f"certified for this card's {here} GB under {', '.join(gens) or 'no named generator'}, and this machine "
                 f"runs {gen}: not served — re-proven under it by `neurobrix autotune certify --reprove-generator`")
-    return (f"certified for {', '.join(f'{c} GB' for c in covered) or 'no known memory class'}, this card is "
-            f"{f'{here} GB' if here is not None else 'of unknown memory'}, not served (register 56)")
+    if here is None:
+        return f"certified for {said}, this card is of unknown memory, not served"
+    if here not in covered and refused:
+        return (f"certified for {said}, this card is {here} GB and its class's size-refusal register names the key: "
+                f"another class's proof is not served")
+    if gen is not None and gen not in gens:
+        return (f"certified for {said} under {', '.join(gens) or 'no named generator'}, and this machine runs {gen}: "
+                f"not served — re-proven under it by `neurobrix autotune certify --reprove-generator`")
+    return f"certified for {said}, this card is {here} GB, not served"
+
+
+def _key_size_refused(prof: Optional[tuple], kernel_qual: str, key: tuple, here: Optional[int]) -> bool:
+    """`size_refused` for a miss's explanation, the profile in force (`active_profile()`) given."""
+    return bool(prof) and size_refused(prof[0], prof[1], kernel_qual, key_repr(key), here)
 
 
 def refuse_missing(kernel_qual: str, tuner, key: tuple) -> None:
@@ -1582,7 +1706,8 @@ def refuse_missing(kernel_qual: str, tuner, key: tuple) -> None:
     try:
         raw = lookup(kernel_qual, tuner, key, ignore_switch=True, any_class=True)
         if raw is not None:
-            why = f"; the directory holds it: {_not_served_because(raw, here)}"
+            why = (f"; the directory holds it: "
+                   f"{_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}")
     except Exception as exc:  # noqa: BLE001 — the reason failed to compute: said, the refusal stands
         why = f"; (could not read what the directory holds for it: {exc})"
     raise KeyNotCertified(
@@ -1611,7 +1736,7 @@ def announce_missing(kernel_qual: str, tuner, key: tuple) -> None:
         raw = lookup(kernel_qual, tuner, key, ignore_switch=True, any_class=True)
         if raw is not None:
             here = executing_memory_gb(list((getattr(tuner, "nargs", None) or {}).values()) or None)
-            why = f" — {_not_served_because(raw, here)}"
+            why = f" — {_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}"
     except Exception as exc:                # the reason failed to compute: say that, never an empty reason
         why = f" — (could not read what the directory holds for it: {exc})"
     _log.debug(f"[autotune] no certified setting for {kernel_short(kernel_qual)} {output_dtype(tuner, key)} "

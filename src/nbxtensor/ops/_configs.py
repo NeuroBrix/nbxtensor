@@ -179,8 +179,8 @@ def _announce_first_sweep(tuned):
             qual = _atc.qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", "?")
             try:
                 # the card this launch executes on: its tensor's device, read in
-                # the Prism profile — an entry serves only the memory class it
-                # covered (register 56)
+                # the Prism profile — its memory class's own proof is served
+                # first, the profile's other class's otherwise (`lookup`)
                 mcls = _cert.executing_memory_gb(args)
                 # its own key; then an operand widened on load keyed by its computed dtype, or the kernel's
                 # certified default (a q < Tk flash: the square key) — never a sweep for a served shape
