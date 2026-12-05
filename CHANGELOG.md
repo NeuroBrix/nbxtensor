@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **A tuning proven again under a newer compiler is kept as one tuning with two proofs**: when the same setting and
+  the same matrix-unit tile are proven again, the new proof now joins the stored one instead of being filed as a
+  second, competing setting because the run's measured timings differed. A different tile is still a different setting.
 - **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime
   tuning sweep is waited on within the device file's `autotune.completion_bound_s` (60 s on every shipped class).
   A candidate whose launch does not complete in time is excluded and named (`[AUTOTUNE_DID_NOT_COMPLETE]`, with
