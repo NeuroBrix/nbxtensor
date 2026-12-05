@@ -316,12 +316,12 @@ def _band(c: _Call, band: str, split_down: bool):
 def _grouped(c: _Call):
     """The grouped GEMMs: the routing aligned by expert on the activations' device, then the three passes where the
     experts are (one device), or the layer handed to the split op (several)."""
-    aligned = _moe.moe_align_block_size(c.flat_indices, _moe.MOE_BLOCK_M, c.num_experts, c.act_dev)
     if len(c.tables.device_experts) != 1:
         # a layer whose experts sit on several devices: one share per device, summed (the placement is the caller's,
-        # read from the tables)
+        # read from the tables); each device aligns its own share, so the layer's whole routing is never aligned
         return fused_moe_across_devices(c.hidden, c.flat_indices, c.flat_scores, c.tables, c.top_k, c.num_experts,
                                         c.n_gate, _moe.MOE_BLOCK_M, c.act_dev)
+    aligned = _moe.moe_align_block_size(c.flat_indices, _moe.MOE_BLOCK_M, c.num_experts, c.act_dev)
     dev = next(iter(c.tables.device_experts))
     hidden, scores, *aligned = _onto(c, dev, c.hidden, c.flat_scores, *aligned)
     if c.dump is not None:

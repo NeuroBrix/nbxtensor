@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Metal runtime is the native one.
 
 ### Changed
+- **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
+  prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of
+  407 ms for a 32 768-token prompt at 8 experts per token on an Apple M4 Pro, 17 ms instead of 25 s at 262 144
+  tokens), with the same order of tokens and the same results. A layer spread over several cards no longer sorts
+  the whole prompt once before each card sorts its own share.
 - **On V100 cards, a tuning proven on one memory size now serves the other**: a 16 GB or 32 GB card no longer
   misses tunings the other size holds. A card's own tuning still comes first, a tuning is still served only under
   the compiler it was proven with, and a shape too large for the card's size is still not served.

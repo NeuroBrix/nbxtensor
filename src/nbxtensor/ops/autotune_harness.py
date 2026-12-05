@@ -474,44 +474,59 @@ def _row_reduce(k):
     return (lambda: fn(upload(x), -1)), (F.row_reduce_oracle(x, red) if k.values else None), "output_ptr"
 
 
-def _align_reference(route, n_exp: int, nb: int, bs: int, stage: int) -> F.Exact:
-    """The routing alignment's host sort, the reference its stages are met EXACTLY against."""
+def _align_reference(route, n_exp: int, nb: int, bs: int, kernel: str) -> F.Exact:
+    """The routing alignment's host sort (numpy's STABLE argsort), the reference each of its kernels is met EXACTLY
+    against, on that kernel's own output: the chunks' counts (count), the chunks' bases per expert (scan), the blocks'
+    experts (stage 2), the routed slots of the sorted ids (scatter; the other slots keep the harness's poison).
+    The scan is judged on `base_ptr` only: its other outputs (the padded offsets, the padded per-expert counts and
+    `num_post_pad`) are judged downstream, through stage 2's block experts and the scatter's slots, which read them."""
+    from nbxtensor.ops.moe_align import CHUNK
+    be = max(1 << (n_exp - 1).bit_length(), 16)
+    chunks = np.stack([np.bincount(route[c:c + CHUNK], minlength=be) for c in range(0, route.size, CHUNK)])
+    if kernel == "count":
+        return F.Exact(chunks.reshape(-1))
+    if kernel == "scan":
+        return F.Exact((np.cumsum(chunks, axis=0) - chunks).reshape(-1))
     counts = np.bincount(route, minlength=n_exp)
     padded = -(-counts // bs) * bs
     offsets = np.concatenate([[0], np.cumsum(padded)[:-1]])
-    if stage == 1:
-        return F.Exact(offsets)
     bound = min(nb * bs, nb + n_exp * (bs - 1))
     max_total = -(-bound // bs) * bs
-    if stage == 2:
+    if kernel == "stage2":
         starts = np.arange(max_total // bs) * bs
         own = (starts[:, None] >= offsets[None, :]) & (starts[:, None] < (offsets + padded)[None, :])
         return F.Exact(np.where(own.any(axis=1), own.argmax(axis=1), -1))
-    ref = np.full(max_total, -1, dtype=np.int64)          # stage 3 writes the routed slots only (the poison)
+    ref = np.full(max_total, -1, dtype=np.int64)
+    order = np.argsort(route, kind="stable")
     for e in range(n_exp):
-        tok = np.nonzero(route == e)[0]
-        ref[offsets[e]:offsets[e] + tok.size] = tok
+        ref[offsets[e]:offsets[e] + counts[e]] = order[counts[:e].sum():counts[:e + 1].sum()]
     return F.Exact(ref)
+
+
+#: the alignment's kernels: (their key's block, experts and length class positions — None: the FMA kernel's block),
+#: the output each is met on
+_ALIGN_KEYS = {"count": ((None, 1, 2), "counts_ptr"), "scan": ((0, 2, 3), "base_ptr"),
+               "stage2": ((0, 2, 3), "expert_ids_ptr"), "scatter": ((None, 0, 1), "sorted_ids_ptr")}
 
 
 def _align(k):
     """The class's (token, expert) pairs at its floor, routed uniformly over the key's experts, through the library's
-    own `moe_align_block_size` (stage 3, whose key names no block, at the FMA kernel's block)."""
+    own `moe_align_block_size` (a key that names no block at the FMA kernel's block)."""
     from nbxtensor.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
     from nbxtensor.ops.autotune_bucket import class_floor
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.memory.allocator import DeviceAllocator
-    stage = int(k.short[len("moe_align_stage")])
-    key = k.key
-    bs, n_exp, nb = (MOE_BLOCK_M, int(key[0]), int(key[1])) if stage == 3 else (int(key[0]), int(key[2]), int(key[3]))
-    nb = class_floor("elements", nb)
+    kernel = k.short[len("moe_align_"):-len("_kernel")]
+    (at_bs, at_e, at_nb), out = _ALIGN_KEYS[kernel]
+    bs = MOE_BLOCK_M if at_bs is None else int(k.key[at_bs])
+    n_exp, nb = int(k.key[at_e]), class_floor("elements", int(k.key[at_nb]))
     route = k.rng.integers(0, n_exp, size=nb).astype(np.int64)
 
     def run():
         sids, eids, _npad = moe_align_block_size(NBXTensor.from_numpy(route), bs, n_exp, DeviceAllocator.get_device())
-        return eids if stage == 2 else sids
-    oracle = (lambda: _align_reference(route, n_exp, nb, bs, stage)) if k.values else None
-    return run, oracle, {1: "offsets_ptr", 2: "expert_ids_ptr", 3: "sorted_ids_ptr"}[stage]
+        return eids if kernel == "stage2" else sids
+    oracle = (lambda: _align_reference(route, n_exp, nb, bs, kernel)) if k.values else None
+    return run, oracle, out
 
 
 _EXPERT_TABLES: List[Any] = []
@@ -929,7 +944,8 @@ _FAMILIES = {"matmul_kernel": _mm, "addmm_kernel": _mm, "ew_launch_kernel": _ew,
              "addmv_kernel": _gemv, "baddbmm_kernel": _bmm, "flash_attention_m8n8k4_kernel": _flash,
              "flash_attention_certified_kernel": _flash, "mean_forward_kernel": _row_reduce,
              "sum_forward_kernel": _row_reduce, "amax_forward_kernel": _row_reduce,
-             "moe_align_stage1_kernel": _align, "moe_align_stage2_kernel": _align, "moe_align_stage3_kernel": _align,
+             "moe_align_count_kernel": _align, "moe_align_scan_kernel": _align, "moe_align_stage2_kernel": _align,
+             "moe_align_scatter_kernel": _align,
              "fused_moe_kernel": _fused_moe, "moe_part_reduce_kernel": _moe_part_reduce,
              "moe_gateup_vec_half_kernel": _moe_vec_half, "moe_down_split_vec_half_kernel": _moe_vec_half,
              "decode_attn_vec_split_kernel": _decode_vec, "flash_decode_reduce_kernel": _decode_reduce,
