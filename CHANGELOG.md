@@ -16,10 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `nbxtensor.memory.pin_host_buffer(buffer)` page-locks a host buffer the application already holds (a numpy array,
   bytes, or an address and a size) so the card reads it at full transfer speed, and `unpin_host_buffer(pin)` gives it
   back (dropping the pin does too). Every answer is a named result (`pinned`, `unified_memory`, `refused`,
-  `unsupported`, ...) with its reason, never an exception: when the driver refuses, as Windows does past its
-  page-locked memory limit, the bytes simply stay in ordinary memory and the run goes on. On NVIDIA and AMD cards the
-  driver page-locks the buffer; on Apple silicon the GPU already reads host memory in place, and the answer says so;
-  on Intel GPUs, which offer no such call, the answer says that.
+  `unsupported`, ...) with its reason, never an exception: when page-locking is not available, the bytes stay in
+  ordinary memory and the run goes on. Where the GPU already reads host memory in place, as on Apple silicon, the
+  answer says so.
 
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the

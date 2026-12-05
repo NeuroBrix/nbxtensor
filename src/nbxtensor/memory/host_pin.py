@@ -16,7 +16,8 @@ Contract
 Decision (from the backend's own answers, `DeviceMemory.supports`, never a backend name):
   "host_register"  -> the runtime page-locks the range (CUDA cudaHostRegister / HIP hipHostRegister, flags Default:
                       portable and mapped under unified addressing), accounted as pinned by the allocator;
-  "host_visible"   -> unified memory (Metal on Apple silicon): already device-visible, a no-op that says so;
+  else, the device shares the host's memory (`device_facts.host_shares_memory_with_device`, the one reader of that
+                      fact: Metal on Apple silicon, an integrated card) -> already device-visible, a no-op that says so;
   neither          -> unsupported, with the backend table's `host_register_absent` sentence where it has one
                       (Level Zero: its specification has no such call).
 Torch-free.
@@ -91,6 +92,17 @@ def _memory():
         return None, None, f"no device backend in this process: {exc}"
 
 
+def _shares_host_memory() -> bool:
+    """The device's own answer to whether it reads host memory in place (`device_facts.host_shares_memory_with_device`,
+    the library's one reader of that fact). A device that cannot answer is not counted as sharing: the pin then answers
+    `unsupported` by name."""
+    from nbxtensor.backend.device_facts import host_shares_memory_with_device
+    try:
+        return bool(host_shares_memory_with_device())
+    except (RuntimeError, OSError, ImportError, AttributeError):
+        return False
+
+
 def pin_host_buffer(buffer=None, *, address=None, nbytes=None) -> HostPin:
     """Page-lock an existing host buffer for the device in force; the answer is a named `HostPin`, never raised."""
     addr, size, owner = _span(buffer, address, nbytes)
@@ -108,7 +120,7 @@ def pin_host_buffer(buffer=None, *, address=None, nbytes=None) -> HostPin:
         return HostPin(REFUSED, backend, addr, size, code=rc,
                        reason=f"{backend}: the runtime refused to page-lock {size} bytes (status {rc}"
                               f"{', ' + name if name else ''}); the buffer stays pageable")
-    if dm.supports("host_visible"):
+    if _shares_host_memory():
         return HostPin(UNIFIED, backend, addr, size,
                        reason=f"{backend}: unified memory, the device reads host memory in place; nothing page-locked")
     absent = table.get("host_register_absent") or "this backend has no call that page-locks existing host memory"
