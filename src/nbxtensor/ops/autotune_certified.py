@@ -192,7 +192,8 @@ def output_dtype(tuner, key: tuple) -> str:
     """The dtype of the buffer the kernel WRITES — the file's dtype and the
     tolerance's. `key_of` appends one dtype per tensor argument in the
     kernel's argument order, so the i-th dtype belongs to the i-th pointer
-    argument; the output pointer is the one named for it."""
+    argument; the output pointer is the one named for it (`o_ptr`, the gated delta rule's: read without it, the serial
+    scan's state out, its last float32 pointer, set a bf16 output's file and tolerance)."""
     dts = key_dtypes(key)
     if not dts:
         return "any"
@@ -203,7 +204,7 @@ def output_dtype(tuner, key: tuple) -> str:
         names = list(getattr(tuner, "arg_names", []))[:len(dts)]
     for i, name in enumerate(names):
         low = name.lower()
-        if i < len(dts) and (low.startswith(("out", "c_", "output", "y_")) or low in ("c_ptr", "out_ptr", "output_pointer")):
+        if i < len(dts) and (low.startswith(("out", "c_", "output", "y_")) or low in ("c_ptr", "out_ptr", "output_pointer", "o_ptr")):
             return dts[i]
     return dts[-1]
 

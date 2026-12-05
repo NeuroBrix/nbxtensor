@@ -840,6 +840,71 @@ def _moe_route(k):
     return run, oracle, "wt_ptr"
 
 
+#: The attributes the gated delta rule's serial scan is certified at: the model's (`qk_l2norm` with its epsilon, the
+#: scale 1/sqrt(dk), the PyTorch branch's default), always from a state handed in, the token step's case (a prompt's
+#: first call, from zeros, runs the same code minus the state's load). Its key holds none of them: every variant of
+#: one (dk, dv, dtypes) is served the configuration proven here.
+_GDR_CERTIFIED_AT = dict(qk_l2norm=True, eps=1e-6)
+
+
+def gdr_drawn_at(dk: int, dv: int, v_dt: str) -> Dict[str, int]:
+    """The call a gated delta rule scan key (dk, dv, v's dtype) is drawn at: the heads (Hk, Hv) and the smallest batch
+    of the op's census cell of those dimensions (`ops/gated_delta_rule_census.json`), at the cell's shortest measured
+    prompt (the length is the kernel's loop bound, never its key; the grid is B x Hv x dv tiles, so the heads are the
+    model's, never invented). A key no cell names is refused by name: the census lists every call the op takes."""
+    from nbxtensor.ops.gated_delta_rule import _gated_delta_rule_census
+    cells = [c for c in _gated_delta_rule_census()["cells"]
+             if c["dk"] == dk and c["dv"] == dv and c["dtype"] == _nbx(v_dt).name]
+    if not cells:
+        raise ValueError(f"gated_delta_rule_scan_kernel: no cell of the op's census for dk {dk}, dv {dv}, "
+                         f"{_nbx(v_dt).name}; the heads and length a key is drawn at are its cell's: add the cell to "
+                         f"ops/gated_delta_rule_census.json")
+    c = min(cells, key=lambda c: c["B"])
+    return dict(B=int(c["B"]), Hk=int(c["Hk"]), Hv=int(c["Hv"]), L=int(min(c["lengths"])))
+
+
+def _ops_gdr(short, key, dts, out_dt, d):
+    """The serial scan's key (dk, dv, then q, k, v, g, beta, the state in, the output, the state out): its operands at
+    the call `gdr_drawn_at` names. Not in `_KEY_OPERANDS` yet: the engine's certifier prices a family it does not
+    name as a convolution (its `price_key` reads a conv geometry), so this family's price is wired there first."""
+    dk, dv = int(key[0]), int(key[1])
+    at = gdr_drawn_at(dk, dv, d(2))
+    B, L, Hk, Hv = at["B"], at["L"], at["Hk"], at["Hv"]
+    ins = [("q", (B, L, Hk, dk), d(0)), ("k", (B, L, Hk, dk), d(1)), ("v", (B, L, Hv, dv), d(2)),
+           ("g", (B, L, Hv), d(3)), ("beta", (B, L, Hv), d(4)), ("state", (B, Hv, dk, dv), d(5, "fp32"))]
+    return {"family": "gated_delta_rule", "inputs": ins, "out": ((B, L, Hv, dv), d(6, d(2))),
+            "state_out": ((B, Hv, dk, dv), d(7, "fp32")), "drawn_at": at}
+
+
+def _signed(a: Synth, sign: float) -> Synth:
+    """`a`'s magnitudes at the sign asked, at its own width (a bf16 value's magnitude is a bf16 value: exact)."""
+    x = sign * np.abs(F.values(a).astype(np.float32))
+    return Synth(f32_to_bf16_bits(x) if a.key_dtype == "bf16" else x.astype(a.dtype), a.key_dtype)
+
+
+def _gdr(k):
+    """The serial scan through the op's own wrapper (`gated_delta_rule_wrapper`, which forms the key) at the call
+    `gdr_drawn_at` names and the attributes `_GDR_CERTIFIED_AT` holds: g a log-decay (at most zero: the kernel applies
+    exp), beta at least zero, a state in. Measured on its output [B, L, Hv, dv] against `oracles.fp64.delta_rule_oracle`
+    (the same recurrence in float64: the read after the write, q and k L2-normalised then q scaled); the output at
+    every step reads the state, so a state that drifts shows in it. A dtype the wrapper does not take is refused there,
+    by name."""
+    ops = _ops_gdr(k.short, k.key, k.dts, k.out_dt, lambda i, default="fp32": k.d(i, default))
+    k.room.refuse([(shape, dt) for _, shape, dt in ops["inputs"]] + [ops["out"], ops["state_out"]], k.short)
+    named = {name: k.arr(shape, dt) for name, shape, dt in ops["inputs"]}
+    if k.values:
+        named["g"], named["beta"] = _signed(named["g"], -1.0), _signed(named["beta"], 1.0)
+    q, kk, v, g, beta = (named[n] for n in ("q", "k", "v", "g", "beta"))
+    state = named["state"]
+    a = dict(_GDR_CERTIFIED_AT, scale=float(q.shape[3]) ** -0.5)
+
+    def run():
+        from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+        return gated_delta_rule_wrapper(upload(q), upload(kk), upload(v), upload(g), upload(beta), upload(state),
+                                        compute_dtype="float32", **a)[0]
+    oracle = (lambda: F.delta_rule_oracle(q, kk, v, g, beta, state, **a)()[0]) if k.values else None
+    return run, oracle, "o_ptr"
+
 
 _FAMILIES = {"matmul_kernel": _mm, "addmm_kernel": _mm, "ew_launch_kernel": _ew, "gemv_vec_kernel": _gemv,
              "addmv_kernel": _gemv, "baddbmm_kernel": _bmm, "flash_attention_m8n8k4_kernel": _flash,
@@ -852,7 +917,8 @@ _FAMILIES = {"matmul_kernel": _mm, "addmm_kernel": _mm, "ew_launch_kernel": _ew,
              "paged_decode_attn_split_kernel": _paged, "group_norm_forward_kernel": _group_norm,
              "layer_norm_forward_kernel": _row_norm, "rms_norm_forward_kernel": _row_norm,
              "softmax_forward_kernel": _softmax, "softmax_forward_looped_kernel": _softmax,
-             "conv2d_forward_kernel": _conv, "depthwise_conv2d_kernel": _depthwise, "moe_route_kernel": _moe_route}
+             "conv2d_forward_kernel": _conv, "depthwise_conv2d_kernel": _depthwise, "moe_route_kernel": _moe_route,
+             "gated_delta_rule_scan_kernel": _gdr}
 
 
 def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, values: bool = True,
