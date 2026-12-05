@@ -2184,12 +2184,16 @@ def mma_k4(sa, a_row0, sb, b_row0, acc, MB: gl.constexpr, NB: gl.constexpr, LA: 
 `nbxtensor.ops.moe_align`
 
 ```python
-def moe_align_stage1_kernel(topk_ids_ptr, offsets_ptr, padded_ptr, num_post_pad_ptr, n, BS: tl.constexpr, BE: tl.constexpr, E: tl.constexpr, BT: tl.constexpr, BF: tl.constexpr)
+def moe_align_count_kernel(topk_ids_ptr, counts_ptr, n, N_BUCKET, BE: tl.constexpr, E: tl.constexpr, CH: tl.constexpr, BT: tl.constexpr, BF: tl.constexpr)
+    # Grid over chunks
+def moe_align_scan_kernel(counts_ptr, base_ptr, offsets_ptr, padded_ptr, num_post_pad_ptr, P, N_BUCKET, BS: tl.constexpr, BE: tl.constexpr, E: tl.constexpr, BP: tl.constexpr, BF: tl.constexpr)
     # Single program
 def moe_align_stage2_kernel(offsets_ptr, padded_ptr, sorted_ids_ptr, expert_ids_ptr, n, max_total, BS: tl.constexpr, BE: tl.constexpr, E: tl.constexpr, BLK: tl.constexpr, BF: tl.constexpr)
     # Grid over output positions
-def moe_align_stage3_kernel(topk_ids_ptr, offsets_ptr, sorted_ids_ptr, n, E: tl.constexpr, BLKT: tl.constexpr, BN: tl.constexpr)
-    # Grid over tokens
+def moe_align_scatter_kernel(topk_ids_ptr, base_ptr, offsets_ptr, sorted_ids_ptr, n, N_BUCKET, BE: tl.constexpr, E: tl.constexpr, CH: tl.constexpr, BLKT: tl.constexpr, BN: tl.constexpr)
+    # Grid over tiles of pairs
+def launch(ids, counts, base, offsets, padded, sorted_ids, expert_ids, num_post_pad, n, max_total, BS, BE, E, nb, CH=CHUNK)
+    # The four launches of the alignment on the caller's buffers
 ```
 
 `nbxtensor.ops.moe_decode_vec`

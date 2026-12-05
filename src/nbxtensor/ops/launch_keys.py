@@ -51,7 +51,8 @@ GATED_DELTA_RULE = "nbxtensor.ops.gated_delta_rule.gated_delta_rule_scan_kernel"
 GATED_DELTA_RULE_CHUNKED = tuple(f"nbxtensor.ops.gated_delta_rule_chunked.gated_delta_rule_chunk_{part}_kernel"
                                  for part in ("prepare", "state", "output"))
 MOE_ROUTE = "nbxtensor.ops.moe_route.moe_route_kernel"
-MOE_ALIGN = tuple(f"nbxtensor.ops.moe_align.moe_align_stage{i}_kernel" for i in (1, 2, 3))
+MOE_ALIGN = tuple(f"nbxtensor.ops.moe_align.moe_align_{part}_kernel"     # in launch order
+                  for part in ("count", "scan", "stage2", "scatter"))
 
 F32, BF16, F16 = NBXDtype.float32, NBXDtype.bfloat16, NBXDtype.float16
 _HALF = (F16, BF16)
@@ -1097,10 +1098,10 @@ def moe_align_classes(experts: int, pairs: int) -> Tuple[int, int]:
 
 
 def moe_align_launches(tokens: int, top_k: int, experts: int, w: NBXDtype) -> List[Launch]:
-    """The three alignment stages a fused MoE layer launches (`moe_wrappers.moe_align_block_size`), the routing ids
-    int64: at the FMA kernel's block (`moe_wrappers._MOE_BM`) and, on a matrix unit that takes the experts' dtype,
-    at every unit tile's rows (`fused_moe_unit_tiles` — the layer aligns again at the tile its certificate chose,
-    one of these)."""
+    """The four alignment launches of a fused MoE layer (`moe_wrappers.moe_align_block_size`: the chunks' counts, their
+    scan, the sentinel fill, the scatter), every buffer int64: at the FMA kernel's block (`moe_wrappers._MOE_BM`) and,
+    on a matrix unit that takes the experts' dtype, at every unit tile's rows (`fused_moe_unit_tiles` — the layer
+    aligns again at the tile its certificate chose, one of these). The count and the scatter name no block."""
     if tokens < 1:
         return []
     from nbxtensor.ops.moe_wrappers import _MOE_BM
@@ -1110,11 +1111,11 @@ def moe_align_launches(tokens: int, top_k: int, experts: int, w: NBXDtype) -> Li
     blocks = [_MOE_BM]
     if w == F16:
         blocks += sorted({int(r["block_m"]) for r in ((matrix_unit() or {}).get("mm") or [])} - {_MOE_BM})
-    out: List[Launch] = []
+    out: List[Launch] = [(MOE_ALIGN[0], (be, e, nb, i64, i64))]
     for bs in blocks:
-        out += [(MOE_ALIGN[0], (bs, be, e, nb, i64, i64, i64, i64)),
-                (MOE_ALIGN[1], (bs, be, e, nb, i64, i64, i64, i64))]
-    return out + [(MOE_ALIGN[2], (e, nb, i64, i64, i64))]
+        out += [(MOE_ALIGN[1], (bs, be, e, nb) + (i64,) * 5),
+                (MOE_ALIGN[2], (bs, be, e, nb) + (i64,) * 4)]
+    return out + [(MOE_ALIGN[3], (e, nb) + (i64,) * 4)]
 
 
 def moe_decode_vec_half_launches(top_k: int, hidden: int, inter: int, w: NBXDtype) -> List[Launch]:

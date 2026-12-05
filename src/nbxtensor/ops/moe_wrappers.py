@@ -355,11 +355,12 @@ def invoke_fused_moe_wna16(
 def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pairs=None):
     """Sort tokens by expert, pad to block_size alignment — ON DEVICE.
 
-    Three constant-tuple Triton kernels (ops/moe_align.py) replace a host path (D2H of topk_ids -> numpy sort -> H2D
-    of tables): the routing tables are recomputed from the CURRENT router output at every launch, which removes one
-    D2H sync per MoE layer per step AND makes the MoE band replay-eligible (the host D2H was a structural plan-breaker
-    at recording). The deterministic pairwise rank in stage 3 preserves the host sort's exact token order — the swap
-    was byte-gated against the removed implementation.
+    A stable counting sort in constant-tuple Triton kernels (ops/moe_align.py: count per chunk, scan, sentinel
+    fill, scatter) replaces a host path (D2H of topk_ids -> numpy sort -> H2D of tables): the routing tables are
+    recomputed from the CURRENT router output at every launch, which removes one D2H sync per MoE layer per step AND
+    makes the MoE band replay-eligible (the host D2H was a structural plan-breaker at recording). The deterministic
+    rank (the chunk's base plus the earlier pairs of the same expert in the chunk) preserves the host sort's exact
+    token order, and its cost grows linearly with the pairs.
 
     Outputs are sized on the shape-derived worst case min(n*BS, n + E*(BS-1)) rounded up to BS; the TRUE total lives
     only in the device scalar (every fused variant early-exits on it — the launch grids depend on host shapes alone,
@@ -379,7 +380,7 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
         expert_ids: NBXTensor [max_blocks] — expert id per block (-1 pad)
         num_tokens_post_padded: NBXTensor [1] — total entries after padding
     """
-    from nbxtensor.ops.moe_align import moe_align_stage1_kernel, moe_align_stage2_kernel, moe_align_stage3_kernel
+    from nbxtensor.ops import moe_align as _align
     from nbxtensor.ops.launch_keys import moe_align_classes
 
     n = topk_ids_flat.numel()
@@ -387,26 +388,25 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
     bound = min(n * bs, n + num_experts * (bs - 1))
     max_total = ((bound + bs - 1) // bs) * bs
     max_blocks = max_total // bs
+    # the tile widths and warps of each kernel are its key's certified configuration (ops/moe_align.py), keyed by
+    # the layer's pairs (`launch_keys.moe_align_launches`)
+    BE, nb = moe_align_classes(num_experts, n if pairs is None else pairs)
+    chunks = triton.cdiv(n, _align.CHUNK)
 
     DeviceAllocator.set_device(device_idx)
     dev = f"cuda:{device_idx}"
     sorted_ids = NBXTensor.empty((max_total,), dtype=NBXDtype.int64, device=dev)
     expert_ids = NBXTensor.empty((max_blocks,), dtype=NBXDtype.int64, device=dev)
     num_post_pad = NBXTensor.empty((1,), dtype=NBXDtype.int64, device=dev)
+    counts_ws = NBXTensor.empty((chunks * BE,), dtype=NBXDtype.int64, device=dev)
+    base_ws = NBXTensor.empty((chunks * BE,), dtype=NBXDtype.int64, device=dev)
     offsets_ws = NBXTensor.empty((num_experts,), dtype=NBXDtype.int64, device=dev)
     padded_ws = NBXTensor.empty((num_experts,), dtype=NBXDtype.int64, device=dev)
 
     ids = topk_ids_flat.contiguous()
     set_device(sorted_ids)
-    # the chunk widths and warps of each stage are its key's certified configuration (ops/moe_align.py), keyed by
-    # the layer's pairs (`launch_keys.moe_align_launches`)
-    BE, nb = moe_align_classes(num_experts, n if pairs is None else pairs)
-    moe_align_stage1_kernel[(1,)](
-        ids, offsets_ws, padded_ws, num_post_pad, n, nb, BS=bs, BE=BE, E=num_experts)
-    moe_align_stage2_kernel[lambda META: (triton.cdiv(max_total, META["BLK"]),)](
-        offsets_ws, padded_ws, sorted_ids, expert_ids, n, max_total, nb, BS=bs, BE=BE, E=num_experts)
-    moe_align_stage3_kernel[lambda META: (triton.cdiv(n, META["BLKT"]),)](
-        ids, offsets_ws, sorted_ids, n, nb, E=num_experts)
+    _align.launch(ids, counts_ws, base_ws, offsets_ws, padded_ws, sorted_ids, expert_ids, num_post_pad, n, max_total,
+                  bs, BE, num_experts, nb)
 
     return sorted_ids, expert_ids, num_post_pad
 
