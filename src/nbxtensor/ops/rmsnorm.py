@@ -60,8 +60,12 @@ def rms_norm_forward_kernel(
     output = inp * inv_rms[:, None]
 
     if scale_by_weight:
-        weight = tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)
-        output *= weight
+        # the reference's two roundings: the normalised row is rounded to the WEIGHT's dtype, then multiplied by the
+        # weight, and the product rounded again at the store (`x_normed.to(weight.dtype) * weight`, the reference
+        # RMSNorm). A half weight's product of two half values is exact in fp32, so the store rounds it once, as a
+        # half multiply does. An fp32 weight makes the first rounding the identity: fp32 bits are unchanged.
+        w_raw = tl.load(weight_ptr + feat_offset, mask=feat_mask)
+        output = output.to(w_raw.dtype).to(tl.float32) * w_raw.to(tl.float32)
 
     if SATURATE_F16:
         # The store narrows to fp16: the same protected conversion the dtype
