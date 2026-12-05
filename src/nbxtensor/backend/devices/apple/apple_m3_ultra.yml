@@ -186,6 +186,12 @@ autotune:
   # (backend/compile_bound.py): every class that compiles Triton kernels states it at its source;
   # 120 s, the bound measured against on the V100 (moe_route candidates 4.2-14.7 s, three never returned)
   compile_bound_s: 120
+  # a sweep candidate whose first launch does not complete within this bound is refused by name and the
+  # sweep goes on (backend/completion_bound.py), never a hang;
+  # source, measured on the Apple M4 Pro 2026-12-05 (record nbx-atelier/campagnes/2026-12-05_alias_gate/hang1748/attempts.log (a1_cp314, a2_cp315 out.log)): the slowest completing candidates
+  # of a runtime sweep, MoE align stage 3 at n = 229 376, took 0.29-4.45 s per launch (24 candidates,
+  # 208-250 s for the stage); 60 s is above every completing launch measured, with margin
+  completion_bound_s: 60
   buckets:
     # elements — an element-wise launch's element count (`kernels/ops/elementwise_launch.py`), NEVER the `default`
     # dimension ladder (`autotune_bucket.ladder_for` refuses it). NOT measured on this architecture (no such device on

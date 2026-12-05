@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the compiler it was proven with, and a shape too large for the card's size is still not served.
 
 ### Fixed
+- **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime
+  tuning sweep is waited on within the device file's `autotune.completion_bound_s` (60 s on every shipped class).
+  A candidate whose launch does not complete in time is excluded and named (`[AUTOTUNE_DID_NOT_COMPLETE]`, with
+  the kernel and its settings), and the sweep goes on with the next one once the device has finished its work.
+  If the device never finishes it, the run ends with a named error (`DeviceDidNotDrain`) instead of waiting for
+  ever. Before, the wait had no bound: a single launch that never completed held the run with no message.
 - **RMS normalisation with a half-precision weight rounds as the reference does**: the normalised row is rounded
   to the weight's precision before the weight multiply, then once more at the store, so the Triton branch's
   kernel gives the reference's bits for bf16 and fp16 weights. `rms_norm(..., weight_dtype=)` names the precision

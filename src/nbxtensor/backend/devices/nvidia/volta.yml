@@ -159,6 +159,11 @@ autotune:
   # a sweep candidate whose compile does not end within this bound is excluded and recorded, never a hang
   # (backend/compile_bound.py): the reference GPU host V100 23/11: moe_route's softmax-topk candidates compiled in 4.2-14.7 s, three never returned within 120 s (BLOCK_H/warps 32 and 64)
   compile_bound_s: 120
+  # a sweep candidate whose first launch does not complete within this bound is refused by name and the
+  # sweep goes on (backend/completion_bound.py), never a hang;
+  # source: no measurement on this class yet; the value is the Apple M4 Pro measurement 2026-12-05 (record
+  # nbx-atelier/campagnes/2026-12-05_alias_gate/hang1748/attempts.log (a1_cp314, a2_cp315 out.log): slowest completing launch 4.45 s), to be replaced by this class's own
+  completion_bound_s: 60
   buckets:
     # M — the rows of a GEMM (a prefill's token count; the SDPA scores' batched GEMM): classes of EIGHT below the
     # matrix unit's 64-row tile, where the ladder measured on 2026-09-21 keyed every row exactly. Decision

@@ -244,23 +244,36 @@ def note_candidate_time(single_launch_ms: float) -> None:
         _SWEEP["best_ms"] = float(single_launch_ms)
 
 
-def exclude_slow_candidates(bench, say=None):
+def exclude_slow_candidates(bench, say=None, candidate: str = "a candidate"):
     """Wrap a per-config benchmark so an over-budget candidate scores `inf`.
 
     Same shape as `exclude_refused_configs`, same two rules: only the
     dedicated exception is caught -- everything else propagates -- and the
     exclusion is SAID with both of its numbers, because a candidate scored
     out for time without its time is a silent narrowing.
+
+    A candidate whose first launch did not complete within the device file's
+    bound (`backend.completion_bound`, alias gate 2026-12-05) is scored out
+    the same way, named by `candidate`, once its work has drained
+    (`DeviceDidNotDrain` ends the run by name if it never does).
     """
     def _say(line):
         (say or (lambda l: _log.debug("%s", l)))(line)
 
     def _run(*args, **kwargs):
         from nbxtensor.backend.launcher import CandidateOverTimeBudget
+        from nbxtensor.backend import completion_bound as CB
 
         _SWEEP["budget_ms"] = _compute_budget()
         try:
             out = bench(*args, **kwargs)
+        except CB.CandidateDidNotComplete as exc:
+            CB.drain(exc, candidate)
+            (say or (lambda l: _log.warning("%s", l)))(
+                f"[AUTOTUNE_DID_NOT_COMPLETE] {candidate}: its first launch did not complete within "
+                f"{exc.bound_s:g} s (the device file's autotune.completion_bound_s); excluded from the sweep, "
+                f"which continues")
+            return list(_INF)
         except CandidateOverTimeBudget as exc:
             _say(f"[AUTOTUNE_SLOW] a candidate took {exc.took_ms:.1f} ms for "
                  f"ONE launch against a budget of {exc.budget_ms:.1f} ms "
@@ -371,7 +384,8 @@ def install() -> bool:
             _SWEEP["token"] = _token
             note_sweep_swap_baseline()
         _out = exclude_slow_candidates(exclude_refused_configs(
-            lambda: original(self, *args, config=config, **kwargs)))()
+            lambda: original(self, *args, config=config, **kwargs)),
+            candidate=f"{getattr(self.base_fn, '__name__', '?')} {config}")()
         _grew = sweep_grew_the_swap()
         if _grew:
             mark_sweep_unmeasured(self, _key_for_cache(self, args, kwargs), _grew)
