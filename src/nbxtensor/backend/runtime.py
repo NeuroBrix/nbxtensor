@@ -62,6 +62,7 @@ _GPU_BACKENDS = {
         "pci_bus_id": "cudaDeviceGetPCIBusId",
         # the environment variables the runtime reads to hide devices (CUDA programming guide, "CUDA Environment Variables")
         "visible_env": ("CUDA_VISIBLE_DEVICES",),
+        "visible_env_either": (),          # none of CUDA's are alternatives of each other (hip's are: see there)
         "malloc": "cudaMalloc", "free": "cudaFree",
         "memcpy": "cudaMemcpy", "memset": "cudaMemset",
         "set_device": "cudaSetDevice",
@@ -113,6 +114,10 @@ _GPU_BACKENDS = {
         # measured there, said) — never a CUDA library tried on an AMD card.
         # ROCm's (rocm.docs.amd.com, "GPU isolation techniques"): ROCR_ and HIP_VISIBLE_DEVICES, and HIP honours CUDA's
         "visible_env": ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"),
+        # ...but HIP's two are ALTERNATIVES, not layers: ROCm 7.2 rocclr `device/rocm/rocdevice.cpp` (tag rocm-7.2.0,
+        # lines 362-363) takes the ordinals from HIP_VISIBLE_DEVICES when it is set and non-empty, else from
+        # CUDA_VISIBLE_DEVICES, never both; ROCR_ filters before either. Listed in that order of precedence.
+        "visible_env_either": ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"),
         "driver_libs": [],
         "management_libs": [],
         "pci_bus_id": "hipDeviceGetPCIBusId",

@@ -89,6 +89,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Device files carry only the tile settings the library reads**: the generic `default`, `bmm`, `conv2d` and
   `reduction` tile entries, which no kernel read, are gone from every device file, so a value in a device file
   is one that changes what runs; a test keeps it so.
+- **On AMD GPUs a helper process runs on the card it was given**: when both `HIP_VISIBLE_DEVICES` and
+  `CUDA_VISIBLE_DEVICES` are set, the HIP runtime reads only the first (ROCm 7.2), and the library now narrows that
+  one for a child process (the replay probe and the element-wise proof worker), instead of the one HIP ignores,
+  which showed the child every card in the wrong order. `ROCR_VISIBLE_DEVICES` keeps filtering before either.
+- **A truncated weight file is refused by the float16 range check**: a tensor whose stored bytes lie past the end
+  of its file (a cut download) is now named in a refusal, instead of being counted as checked and answering that
+  the weights fit float16 when the missing values were never read.
+- **The storage read-rate measure releases what it opens**: a failed file mapping during cache eviction is reported
+  as such and never synced, a mapping is always unmapped, a trial closes every file it opened even when one fails
+  to open, and a file shorter than its read pieces ends its read instead of looping.
 
 ## [0.1.16] - 2026-12-02
 ### Fixed

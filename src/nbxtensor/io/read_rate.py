@@ -55,9 +55,13 @@ def _evict(path: str, size: int) -> None:
             libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
             libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
             addr = libc.mmap(None, size, 1, 1, fd, 0)                    # PROT_READ, MAP_SHARED
-            if libc.msync(addr, size, 2) != 0:                           # MS_INVALIDATE
-                raise OSError(ctypes.get_errno(), f"msync(MS_INVALIDATE) {path}")
-            libc.munmap(addr, size)
+            if addr in (None, ctypes.c_void_p(-1).value):                # MAP_FAILED: nothing mapped, nothing synced
+                raise OSError(ctypes.get_errno(), f"mmap {path}")
+            try:
+                if libc.msync(addr, size, 2) != 0:                       # MS_INVALIDATE
+                    raise OSError(ctypes.get_errno(), f"msync(MS_INVALIDATE) {path}")
+            finally:
+                libc.munmap(addr, size)
         elif hasattr(os, "posix_fadvise"):
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     finally:
@@ -113,27 +117,32 @@ def trial(pieces, workers: int) -> float:
     for path in {p for p, _, _ in pieces}:
         _evict(path, os.path.getsize(path))
     fds = {}
-    for path, _, _ in pieces:
-        if path not in fds:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-            _no_cache(fd)
-            fds[path] = fd
-    bufs = [bytearray(PIECE) for _ in range(workers)]
+    try:                                   # every descriptor opened is closed, whatever fails after it
+        for path, _, _ in pieces:
+            if path not in fds:
+                fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+                fds[path] = fd
+                _no_cache(fd)
+        bufs = [bytearray(PIECE) for _ in range(workers)]
 
-    def read(i):
-        path, off, n = pieces[i]
-        buf = memoryview(bufs[i % workers])[:n]
-        got = 0
-        while got < n:
-            got += _read_at(fds[path], buf[got:], off + got)
-        return n
+        def read(i):
+            path, off, n = pieces[i]
+            buf = memoryview(bufs[i % workers])[:n]
+            got = 0
+            while got < n:
+                step = _read_at(fds[path], buf[got:], off + got)
+                if step <= 0:              # the end of a file shorter than its piece: the bytes read are counted
+                    break
+                got += step
+            return got
 
-    t = time.perf_counter()
-    with ThreadPoolExecutor(workers) as pool:
-        total = sum(pool.map(read, range(len(pieces))))
-    dt = time.perf_counter() - t
-    for fd in fds.values():
-        os.close(fd)
+        t = time.perf_counter()
+        with ThreadPoolExecutor(workers) as pool:
+            total = sum(pool.map(read, range(len(pieces))))
+        dt = time.perf_counter() - t
+    finally:
+        for fd in fds.values():
+            os.close(fd)
     return total / dt
 
 

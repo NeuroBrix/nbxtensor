@@ -231,20 +231,31 @@ def main() -> int:
 
 
 
+def visible_env_read(table: dict, env) -> tuple:
+    """(the backend's visibility variables outermost first, the innermost one its runtime READS in `env` or None):
+    the one a child is narrowed on. A variable is read when it is set; among the table's `visible_env_either` (names
+    the runtime reads as alternatives, in their order of precedence: ROCm's HIP_ then CUDA_), only the first set and
+    non-empty one is — the others are ignored by the runtime, so narrowing them would show the child every card."""
+    names = tuple(table.get("visible_env") or ())
+    either = tuple(table.get("visible_env_either") or ())
+    chosen = next((n for n in either if env.get(n)), None)
+    read = [n for n in names if (n == chosen if n in either else env.get(n) is not None)]
+    return names, (read[-1] if read else None)
+
+
 def one_device_env(device: int, environ=None) -> dict:
     """The environment of a child process that sees ONE device: this process's `device` (an index in what THIS process
     sees), through the variable the backend's runtime reads to hide devices (its table's `visible_env`, listed outermost
-    first: ROCm's ROCR_ filters what HIP_/CUDA_ then index). The innermost one set here is narrowed to its own entry for
-    `device` (the outer ones kept: the inner indexes into them); none set, the innermost is set to `device`. The child
-    then knows that device as its device 0. A backend whose table names no such variable, or a `device` this process
-    does not see, is refused by name: never a child shown every card."""
+    first: ROCm's ROCR_ filters what HIP_/CUDA_ then index). The innermost one the runtime reads (`visible_env_read`)
+    is narrowed to its own entry for `device` (the outer ones kept: the inner indexes into them); none read, the
+    innermost is set to `device`. The child then knows that device as its device 0. A backend whose table names no such
+    variable, or a `device` this process does not see, is refused by name: never a child shown every card."""
     from nbxtensor.backend import runtime as _rt   # the table read beside install_help's own read of it
-    names = tuple(_rt.backend_table().get("visible_env") or ())
+    env = dict(os.environ if environ is None else environ)
+    names, inner = visible_env_read(_rt.backend_table(), env)
     if not names:
         raise RuntimeError(f"ZERO FALLBACK: the {_rt.gpu_backend()} runtime names no variable that hides devices: a child "
                            f"cannot be shown device {device} alone")
-    env = dict(os.environ if environ is None else environ)
-    inner = next((n for n in reversed(names) if env.get(n) is not None), None)
     if inner is None:
         env[names[-1]] = str(int(device))
         return env
