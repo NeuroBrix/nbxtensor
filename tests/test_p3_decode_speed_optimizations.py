@@ -313,9 +313,13 @@ def test_frozen_plan_direct_actions_uses_metal_batch_when_enabled(monkeypatch):
 _SRC = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
 
 
-def test_f1_rmsnorm_kernel_casts_weight_to_fp32_and_output_to_pointer_dtype():
+def test_f1_rmsnorm_kernel_rounds_to_the_declared_weight_dtype_then_multiplies_in_fp32_and_stores_at_pointer_dtype():
     src = (_SRC / "ops" / "rmsnorm.py").read_text()
-    assert "tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)" in src
+    # the reference's two roundings (bit equality proven on a device in
+    # test_rms_norm_rounds_to_the_weight_dtype_before_the_weight_as_the_reference_does.py)
+    assert "weight = tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)" in src
+    assert "output = output.to(tl.bfloat16).to(tl.float32)" in src
+    assert "output = output.to(tl.float16).to(tl.float32)" in src
     assert "tl.store(output_ptr, output.to(output_ptr.dtype.element_ty)," in src
     # Verify fp16 -> fp32 -> fp16 numerical parity on CPU
     rng = np.random.default_rng(42)
@@ -325,7 +329,8 @@ def test_f1_rmsnorm_kernel_casts_weight_to_fp32_and_output_to_pointer_dtype():
     x32 = x_f16.astype(np.float32)
     w32 = w_f16.astype(np.float32)
     inv_rms = 1.0 / np.sqrt(np.mean(x32 * x32, axis=-1, keepdims=True) + eps)
-    ref = np.clip(x32 * inv_rms * w32, -65504.0, 65504.0).astype(np.float16)
+    normed = (x32 * inv_rms).astype(np.float16).astype(np.float32)
+    ref = np.clip(normed * w32, -65504.0, 65504.0).astype(np.float16)
     assert ref.dtype == np.float16 and np.all(np.isfinite(ref))
 
 

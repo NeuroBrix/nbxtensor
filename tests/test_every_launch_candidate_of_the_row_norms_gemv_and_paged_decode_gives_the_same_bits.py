@@ -77,6 +77,33 @@ def test_rms_norm_every_candidate_gives_the_same_bits(rows, feat):
     assert float(np.abs(next(iter(outs.values())) - ref).max()) <= 1e-4
 
 
+@pytest.mark.parametrize("weight_round", [1, 2], ids=["declared-bf16", "declared-fp16"])
+@pytest.mark.parametrize("rows,feat", RMS_SHAPES, ids=[f"{r}x{f}" for r, f in RMS_SHAPES])
+def test_rms_norm_declared_half_weight_every_candidate_gives_the_same_bits(rows, feat, weight_round):
+    """The variant a declared half weight compiles (`WEIGHT_ROUND`, not in the launch key): every candidate a certified
+    entry of the key may seat gives the same bits, so the entries certified on the fp32 variant serve it unchanged."""
+    from nbxtensor.ops import rmsnorm as R
+    from nbxtensor.ops._configs import row_program_configs, prune_row_programs
+    from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
+    from nbxtensor.tensor import NBXTensor
+    rng = np.random.default_rng(rows * 37 + feat)
+    a = (rng.standard_normal((rows, feat)) * 4.0).astype(np.float32)
+    w = rng.standard_normal(feat).astype(np.float32)
+    x, wt = _dev(a), _dev(w)
+    y = NBXTensor.empty_like(x)
+    kernel = R.rms_norm_forward_kernel.fn
+    outs = {}
+    for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):
+        b, nw = c.kwargs["BLOCK_SIZE_BATCH"], c.num_warps
+        kernel[(triton.cdiv(rows, b),)](x, wt, y, rows, feat, bucket_of("M", rows), softmax_feat_bucket(feat),
+                                        x.stride(0), x.stride(1), y.stride(0), y.stride(1), 1e-6,
+                                        scale_by_weight=True, BLOCK_SIZE_BATCH=b,
+                                        BLOCK_SIZE_FEAT=triton.next_power_of_2(feat), WEIGHT_ROUND=weight_round,
+                                        num_warps=nw)
+        outs[(b, nw)] = y.numpy().copy()
+    _same_within_groups(outs, lambda cfg: "all", f"rms_norm {rows}x{feat} WEIGHT_ROUND={weight_round}")
+
+
 GEMV_SHAPES = [(1024, 2048), (2880, 2880), (512, 4096)]
 
 

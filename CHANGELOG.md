@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the compiler it was proven with, and a shape too large for the card's size is still not served.
 
 ### Fixed
+- **RMS normalisation with a half-precision weight rounds as the reference does**: the normalised row is rounded
+  to the weight's precision before the weight multiply, then once more at the store, so the Triton branch's
+  kernel gives the reference's bits for bf16 and fp16 weights. `rms_norm(..., weight_dtype=)` names the precision
+  the weight is declared in, so a weight kept in float32 for speed still rounds as its half-precision original
+  (by default, the weight's own precision). A float32 weight gives the same bits as before, and the tuned
+  settings already certified for RMS normalisation keep serving.
 - **A tuning sweep on a nearly full card no longer stops every later tuning**: the sweep's compile worker only
   fills the on-disk compile cache, so it now compiles without loading the kernel and opens no device context of its
   own. A card too full to give it memory is a named, recoverable answer (`CompileWorkerNoContext`): the memory the

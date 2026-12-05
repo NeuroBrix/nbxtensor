@@ -31,6 +31,7 @@ def rms_norm_forward_kernel(
     BLOCK_SIZE_BATCH: tl.constexpr,
     BLOCK_SIZE_FEAT: tl.constexpr,
     SATURATE_F16: tl.constexpr = False,   # the protected fp16 store: finite values clamp to ±65504
+    WEIGHT_ROUND: tl.constexpr = 0,       # the weight's DECLARED dtype (`weight_round_code`): 0 none, 1 bf16, 2 fp16
 ):
     """RMS normalization forward.
 
@@ -60,7 +61,16 @@ def rms_norm_forward_kernel(
     output = inp * inv_rms[:, None]
 
     if scale_by_weight:
+        # the reference's two roundings: the normalised row is rounded to the weight's DECLARED dtype, then multiplied
+        # by the weight, and the product rounded again at the store (`x_normed.to(weight.dtype) * weight`, the reference
+        # RMSNorm). The declaration, not the pointer: a half weight bound in fp32 once at load still rounds as a half
+        # weight. A half weight's product of two half values is exact in fp32, so the store rounds it once, as a half
+        # multiply does. Declared fp32 (code 0): no first rounding, the fp32 product bit for bit as before.
         weight = tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)
+        if WEIGHT_ROUND == 1:
+            output = output.to(tl.bfloat16).to(tl.float32)
+        elif WEIGHT_ROUND == 2:
+            output = output.to(tl.float16).to(tl.float32)
         output *= weight
 
     if SATURATE_F16:
@@ -74,3 +84,18 @@ def rms_norm_forward_kernel(
         output = tl.where(is_finite, clamped, output)
     tl.store(output_ptr, output.to(output_ptr.dtype.element_ty),
              mask=batch_mask[:, None] & feat_mask[None, :])
+
+
+# the weight's declared dtype -> the kernel's `WEIGHT_ROUND` code. A dtype at least as wide as the fp32 accumulator
+# rounds nothing (code 0); any other declared dtype is refused by name, never computed without its rounding.
+_WEIGHT_ROUND_CODES = {"float32": 0, "float64": 0, "bfloat16": 1, "float16": 2}
+
+
+def weight_round_code(weight_dtype) -> int:
+    """The `WEIGHT_ROUND` constexpr for a weight declared in `weight_dtype` (an NBXDtype or its name)."""
+    name = getattr(weight_dtype, "name", weight_dtype)
+    try:
+        return _WEIGHT_ROUND_CODES[name]
+    except KeyError:
+        raise ValueError(f"rms_norm: no rounding of the normalised row to a declared weight dtype {name!r} "
+                         f"(known: {sorted(_WEIGHT_ROUND_CODES)})") from None

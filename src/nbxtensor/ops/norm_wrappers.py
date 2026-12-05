@@ -67,6 +67,7 @@ from nbxtensor.ops.eq import eq_forward_kernel, eq_scalar_kernel
 from nbxtensor.ops.ne import ne_forward_kernel, ne_scalar_kernel
 from nbxtensor.ops.layernorm import layer_norm_forward_kernel
 from nbxtensor.ops.rmsnorm import rms_norm_forward_kernel
+from nbxtensor.ops.rmsnorm import weight_round_code as _rms_weight_round_code
 from nbxtensor.ops.softmax import softmax_forward_kernel, softmax_forward_looped_kernel
 from nbxtensor.ops.matmul import matmul_kernel, addmm_kernel
 from nbxtensor.ops._autotune_policy import NBX_FORCE_FP32_ACCUM
@@ -233,8 +234,11 @@ def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-5,
     return out[0] if isinstance(out, (tuple, list)) else out
 
 
-def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None):
+def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=None):
     """RMSNorm wrapper. `out_dtype`: the dtype the output is stored in (default: x's).
+    `weight_dtype`: the dtype the weight is DECLARED in (default: the weight tensor's own dtype). The normalised
+    row is rounded to it before the weight multiply, as the reference does; a caller that binds a half weight in
+    fp32 once at load passes the declared half dtype and keeps the reference's bits.
 
     The kernel widens every input load to fp32 and stores in the output buffer's dtype, so a
     half input needs no materialised fp32 copy before the call and an fp32 output no cast
@@ -270,6 +274,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None):
         output_2d = NBXTensor.empty(x_2d.shape, dtype=out_dt, device=x_2d.device)
 
     has_weight = weight is not None
+    w_round = _rms_weight_round_code(weight_dtype if weight_dtype is not None else weight.nbx_dtype) if has_weight else 0
 
     # rows per program and warps: the certified configuration of this key (workstream 1) — the key the derived census
     # forms (`launch_keys.rms_norm_launches`)
@@ -283,6 +288,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None):
         eps,
         scale_by_weight=has_weight,
         SATURATE_F16=_nbx_saturating_cast(NBXDtype.float32, out_dt),
+        WEIGHT_ROUND=w_round,
     )
     return output_2d.view_as(x)
 
