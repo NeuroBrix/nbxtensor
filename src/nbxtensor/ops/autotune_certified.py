@@ -870,6 +870,14 @@ def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dic
     cur.setdefault("variants", {})[slot] = body
 
 
+def _unit_choice(cert: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """What a certification CHOOSES on the matrix unit: its tile, or None for the FMA kernel. The unit's measured
+    figures (`deviation`, `best_ms`, `fma_best_ms`) are what one run saw, never part of the choice: a re-proof that
+    measures them again is the same certification."""
+    unit = cert.get("unit")
+    return unit.get("tile") if isinstance(unit, dict) else None
+
+
 def _with_proofs(cert: Dict[str, Any], proofs: List[Dict[str, Any]]) -> Dict[str, Any]:
     out = {k: v for k, v in cert.items() if k not in ("proof", ALSO_PROVEN, ALTERNATES)}
     out["proof"] = proofs[0]
@@ -904,11 +912,14 @@ def _merge_into_class(head: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, A
                 emptied = len(certs)
             certs.append(None)
     same = next((i for i, c in enumerate(certs) if c is not None and c.get("config") == body["config"]
-                 and c.get("unit") == body.get("unit")), None)
+                 and _unit_choice(c) == _unit_choice(body)), None)
     if same is not None:
         proofs = certification_proofs(certs[same])
         at = where[same] if where[same] is not None else len(proofs)     # a replaced proof keeps its place
-        certs[same] = _with_proofs(certs[same], proofs[:at] + [body["proof"]] + proofs[at:])
+        joined = _with_proofs(certs[same], proofs[:at] + [body["proof"]] + proofs[at:])
+        if at == 0 and body.get("unit"):
+            joined["unit"] = body["unit"]    # the head proof's run measured the unit: its figures go with it
+        certs[same] = joined
     elif emptied is not None:
         certs[emptied] = dict(body)
     else:
