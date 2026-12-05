@@ -433,6 +433,32 @@ def _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale
     return out[None], s[None]
 
 
+class LaunchVariant:
+    """Another launch of the SAME key a configuration is served at, proven beside the one timed: the kernel's arguments
+    of the launch under test with `kwargs` replaced (a constexpr outside the key: the gated delta rule's HAS_STATE) and
+    each argument of `alias` {argument: other argument} given the other's buffer (as the wrapper launches that call),
+    judged against `oracle` (a reference, or a `WithOutputs` with its own other outputs) at the same tolerances."""
+
+    def __init__(self, kwargs, oracle, alias=None):
+        self.kwargs, self.oracle, self.alias = dict(kwargs), oracle, dict(alias or {})
+
+
+class WithOutputs:
+    """The reference of a kernel that writes MORE THAN ONE output: `main`, the reference of the output its key is filed
+    and judged under (the argument the family names); `also`, {argument name: (dtype, reference)} of every other output
+    it writes, each judged at ITS dtype's tolerance (`autotune_harness.LaunchUnderTest.sweep`): a configuration is
+    accepted only when every output meets its own. A reader that measures one output measures `main`. `variants`,
+    {name: `LaunchVariant`}: the other calls of the same key, each launched and judged too; a configuration any of them
+    refuses is excluded, naming the variant."""
+
+    def __init__(self, main, also, variants=None):
+        self.main, self.also, self.variants = main, dict(also), dict(variants or {})
+        self.describe = "; ".join(([main.describe] if hasattr(main, "describe") else []) +
+                                  [f"also {name} ({dt})" + (f" {ref.describe}" if hasattr(ref, "describe") else "")
+                                   for name, (dt, ref) in self.also.items()] +
+                                  [f"variant {name} {v.kwargs}" for name, v in self.variants.items()])
+
+
 def delta_rule_oracle(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float
                       ) -> Callable[[], Tuple[Any, Any]]:
     """The reference of the gated delta rule (`ops.gated_delta_rule`) over q, k [B, L, Hk, dk], v [B, L, Hv, dv], g,
@@ -521,7 +547,10 @@ def materialise(piece):
 
 def deviation_against(out_tensor, oracle) -> float:
     """The deviation of a kernel's output against `oracle`, reading from the device only what the oracle measures (a
-    windowed oracle's windows, cut where the output lives)."""
+    windowed oracle's windows, cut where the output lives). Of a several-output reference (`WithOutputs`), its main
+    output's: the others are measured each on its own buffer, by the caller that holds them."""
+    if isinstance(oracle, WithOutputs):
+        oracle = oracle.main
     if hasattr(oracle, "device_slices"):
         return max(oracle_deviation(host_values(piece) if hasattr(piece, "data_ptr") else piece, ref)
                    for piece, ref in oracle.device_slices(out_tensor))

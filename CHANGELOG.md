@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On V100 cards, a tuning proven on one memory size now serves the other**: a 16 GB or 32 GB card no longer
   misses tunings the other size holds. A card's own tuning still comes first, a tuning is still served only under
   the compiler it was proven with, and a shape too large for the card's size is still not served.
+- **Models using the gated delta rule are served a certified setting instead of tuning at first run**: the
+  certification harness now draws the rule's serial scan at the heads of its census cell and proves every candidate
+  against the recurrence in float64, so its settings can be certified per card like the other kernels. Its
+  certificates are filed and judged under the scan's output precision (its bf16 or fp16 output), not its float32
+  state. The final state the scan hands to the next call is proven too, at the float32 tolerance of the card's
+  description: a setting whose output is right but whose state is wrong is refused, naming the state. Every setting
+  is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
 - **A tuning candidate that never completes no longer holds the run**: a candidate's first launch in a runtime
