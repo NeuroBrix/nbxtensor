@@ -115,27 +115,39 @@ def test_a_class_tile_launch_with_a_fixed_grid_is_refused_by_name():
         ew_proof.settle(K(), (2, 16), {}, [], {"num_warps": 8}, tiles)
 
 
-class _Empty:
-    key = "test"
-
-    def __init__(self):
-        self.seen_classes = {}
-
-    def status(self, vid, tile):
-        return None
-
-
-def test_a_confirmation_run_refuses_an_unproven_variant_by_name(monkeypatch):
+def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_proves_it_again(monkeypatch, tmp_path):
+    """Under `--certified-only` a variant no table holds is proven on its synthetic launches at its first launch
+    (no model data, no timing: the proof reads the variant alone), kept in the replay cache's table, and read from
+    there at the next launch and in the next run: never proven twice. On the base it was refused by name."""
     monkeypatch.setenv("NBX_AUTOTUNE_CERTIFIED_ONLY", "1")
-    monkeypatch.setattr(ew_proof, "table", lambda: _Empty())
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))
+    from nbxtensor.ops import autotune_cache
+    monkeypatch.setattr(autotune_cache, "_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(ew_proof, "_STAMP", [{"vendor": "v", "profile": "p", "generator": "g", "assembler": "a",
+                                             "method": "m"}])
+    monkeypatch.setattr(ew_proof._Table, "_shipped_path", staticmethod(lambda: tmp_path / "shipped" / ew_proof.TABLE))
+    monkeypatch.setattr(ew_proof, "_TABLE", [None])
+    proofs = []
+
+    def prove(kernel, specialization, options, tiles, vid):
+        proofs.append(vid)
+        return {"kernel": kernel.__name__, "passed": [[4096, 2, 3]], "faults": [], "dissent": []}
+    monkeypatch.setattr(ew_proof, "prove", prove)
 
     class K:
         __name__ = "mul_scalar_strided_nd_kernel"
         fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
-    with pytest.raises(ew_proof.TileUnproven, match="no proof table holds"):
-        ew_proof.settle(K(), lambda meta: (1,), {}, spec, {"num_warps": tiles["warps"], "num_stages": 3}, tiles)
+    opts = {"num_warps": tiles["warps"], "num_stages": 3}
+    assert ew_proof.settle(K(), lambda meta: (1,), {}, spec, opts, tiles) is None       # proven, runs as asked
+    assert ew_proof.settle(K(), lambda meta: (1,), {}, spec, opts, tiles) is None       # second launch: read
+    assert len(proofs) == 1
+    kept = json.load(open(tmp_path / ew_proof.TABLE))
+    assert [list(b["variants"]) for b in kept["stamps"].values()] == [proofs]
+    monkeypatch.setattr(ew_proof, "_TABLE", [None])                                     # the run after: a new table
+    assert ew_proof.settle(K(), lambda meta: (1,), {}, spec, opts, tiles) is None
+    assert len(proofs) == 1
 
 
 def test_the_variant_holds_warps_stages_and_every_constexpr():

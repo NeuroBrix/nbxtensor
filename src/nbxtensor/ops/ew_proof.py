@@ -58,8 +58,10 @@ variant, the ladder, synthetic bytes, seconds), and kept. If the class's winner 
 candidate NEAREST the winner on the class's own ordered ladder (`elementwise_launch.class_candidates`, the copy's
 configs in order; a tie to the earlier one) among those every proven variant of the class passes: read, never timed,
 so two homes pick the same tile (C17: a timing measured per fresh replay cache re-picked 512x8, 2048x8 or 1024x4 run
-to run on the reference GPU host, a search the maintainer's reset forbids). A confirmation run (`--certified-only`) proves nothing: an
-unproven variant is refused by name there.
+to run on the reference GPU host, a search the maintainer's reset forbids). A confirmation run (`--certified-only`)
+proves an unproven variant the same way and keeps it (ruling 06/12/2026 01:40): the proof is no search — no model
+data, no timing, the move is read from the ladder — and `--certified-only` keeps forbidding every timing sweep
+(`ops/_configs.nbx_autotune`). The Prism arena probe child, a confirmation run, proves and keeps the same way.
 """
 from __future__ import annotations
 
@@ -79,7 +81,7 @@ FLOOR = 3                   # the agreeing set holds at least this many candidat
 
 
 class TileUnproven(RuntimeError):
-    """A variant of the element-wise class whose tile cannot be proven, or is not proven in a confirmation run."""
+    """A variant of the element-wise class whose tile cannot be proven."""
 
 
 # ---------------------------------------------------------------------------
@@ -272,10 +274,6 @@ def settle(kernel, grid, bound: Dict[str, Any], specialization, options: Dict[st
     tab.seen_classes.setdefault(str(tiles["tile"].ew_class), set()).add(vid)
     status = tab.status(vid, tile)
     if status is None:
-        from nbxtensor.ops.autotune_certified import certified_only
-        if certified_only():
-            raise TileUnproven(f"ZERO FALLBACK: a confirmation run met element-wise variant {kernel.__name__} "
-                               f"{vid} at tile {tile}, which no proof table holds (stamp {tab.key})")
         rec = prove(kernel, specialization, options, tiles, vid)
         if rec.get("unkept"):
             tab.unkept[vid] = rec           # a refusal that measured nothing: said this run, never written

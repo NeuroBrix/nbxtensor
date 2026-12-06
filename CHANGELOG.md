@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **A confirmation run (`--certified-only`) no longer stops on an element-wise kernel the shipped tables do not
+  list**: it checks that kernel once on generated inputs at its first launch, with no model data and no timing, and
+  keeps the result, so the next launch and the next run read it instead of checking again. A confirmation run still
+  never runs a tuning sweep.
 - **A tuning directory that ships its element-wise tile proofs checks clean**: the certificate check no longer
   reads the tile proof table as a kernel certificate and refuses it; the table keeps its own reader.
 - **Element-wise tile proofs are shared by compiler builds proven to produce the same binaries**: a build that the
