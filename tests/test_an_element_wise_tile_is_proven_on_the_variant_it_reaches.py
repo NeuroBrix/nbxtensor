@@ -162,6 +162,27 @@ def test_the_variant_holds_warps_stages_and_every_constexpr():
     assert vid != other and json.loads(vid)[1][1] == ["tile", "tile"]
 
 
+
+def test_a_launch_that_states_its_warps_and_stages_asks_no_backend(monkeypatch):
+    """The variant of a launch stating its warps and stages is computed from the launch alone: the backend's own
+    defaults (`_default_option`, which binds the kernel and reaches the device driver) are never asked. Seen
+    2026-12-06 on a host whose driver does not answer: the default was asked even for a stated count, and the two
+    tests above failed there for want of a driver."""
+    from nbxtensor.backend import launcher
+
+    def no_backend(kernel):
+        raise AssertionError("the backend was asked for a default the launch states")
+    monkeypatch.setattr(launcher, "_binder", no_backend)
+    monkeypatch.setattr(ew_proof, "_DEFAULTS", {})
+
+    class K:
+        __name__ = "k"
+        fn = type("F", (), {"__module__": "m"})
+    tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
+    spec = [("*fp32", "D"), ("constexpr", tiles["tile"])]
+    assert ew_proof.variant_of(K(), spec, {"num_warps": 2, "num_stages": 3}, tiles)[1] == (4096, 2, 3)
+    assert ew_proof.variant_of(K(), spec, {"num_warps": tiles["warps"], "num_stages": 1}, tiles)[1] == (4096, 2, 1)
+
 def _cuda():
     try:
         from nbxtensor.backend.launcher import target
