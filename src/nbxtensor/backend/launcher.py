@@ -1376,7 +1376,7 @@ def launch(kernel, grid, *args, **kwargs):
         if moved is not None:
             return launch(kernel, moved[0], **moved[1])
     if _BUILD:
-        with open(_BUILD, "a") as fh:
+        with open(_BUILD, "a", encoding="utf-8") as fh:
             fh.write(f"{kernel.__name__}\t{grid if not callable(grid) else 'callable'}\n")
     if callable(grid):
         grid = grid(bound_args)
@@ -2034,7 +2034,7 @@ def configs_agreeing_with_oracle(results, oracle, dtype_name):
         return None
     kept = []
     for entry in results:
-        config, produced = entry[0], entry[1]
+        produced = entry[1]
         if produced == oracle:
             kept.append(entry)
             continue
@@ -2243,6 +2243,17 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
             DeviceAllocator.empty_cache_pool()
 
 
+def _screen_max_bytes() -> int:
+    """The bytes of buffer above which the screen compares on row windows: the hardware profile in force, resolved in
+    the library's one order (`device_files.merged`): stated in its device file, else the library's policy."""
+    from nbxtensor.backend import device_files
+    from nbxtensor.ops._configs import active_vendor_profile
+
+    key = "autotune_screen_max_bytes"
+    profile = device_files.merged(active_vendor_profile(), where="the hardware profile in force", required=(key,))
+    return int(profile[key])
+
+
 def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     """Run every candidate once and keep the ones that agree with each other.
 
@@ -2295,16 +2306,9 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         return _seat_unscreened(kernel_name, _rk, configs, len(configs),
                                 "no writable buffer to compare")
 
-    from nbxtensor.ops._configs import active_vendor_profile
-
-    budget = active_vendor_profile().get("autotune_screen_max_bytes")
-    if budget is None:
-        raise RuntimeError(
-            "the hardware profile declares no `autotune_screen_max_bytes`: "
-            "the screen will not decide for itself how much memory traffic a "
-            "tuning step may cost")
+    budget = _screen_max_bytes()
     total = sum(nbytes for _a, nbytes, _d in buffers)
-    if _needs_windowing(buffers, int(budget)) is not None:
+    if _needs_windowing(buffers, budget) is not None:
         # Two doors meet here and both stay. Beyond the SCREEN budget the compare
         # is skipped (the reference GPU host's ruling of 2026-09-12: the seat is announced as
         # UNSCREENED, never written to the certified directory). And Triton
@@ -2328,7 +2332,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             return _seat_unscreened(
                 kernel_name, _rk, configs[:1], 1,
                 f"arguments total {total} bytes, over the profile's screening "
-                f"budget {int(budget)} and over the {_avail_mb} MB available: "
+                f"budget {budget} and over the {_avail_mb} MB available: "
                 f"the sweep was cut to the first declared config, unmeasured")
         # OVER THE SCREENING BUDGET — screen on NAMED ROW WINDOWS rather than not at all.
         #
@@ -2342,13 +2346,13 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         # The last window is anchored at the final row on purpose: an index that wraps shows
         # at the largest linear index or nowhere.
         windowed = _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta,
-                                      buffers, int(budget), total)
+                                      buffers, budget, total)
         if windowed is not None:
             return windowed
         return _seat_unscreened(
             kernel_name, _rk, configs, len(configs),
             f"arguments total {total} bytes, over the profile's screening "
-            f"budget {int(budget)}, and the output could not be row-windowed")
+            f"budget {budget}, and the output could not be row-windowed")
 
     before = _snapshot(buffers)
     meta = dict(meta or {})
@@ -2474,7 +2478,6 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             + ", ".join(str(len(c)) for c in clusters)
             + "). Refusing to choose one on speed.")
 
-    winners = {id(c) for c, _ in clusters[0]}
     dropped = []
     for cluster in clusters[1:]:
         for config, result in cluster:

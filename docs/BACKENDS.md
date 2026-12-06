@@ -121,6 +121,15 @@ measurement on the device (never a neighbouring part's value).
 What the driver can answer is asked of it at start instead (`max_shared_memory_per_block`, Metal's
 `maxThreadgroupMemoryLength`, CUDA's device attributes); the file holds what no driver call answers.
 
+A key resolves in one order (`device_files.merged`): stated in the file > read from the driver > measured once >
+how the library launches > documented by the vendor > a policy. The library's own policies are data in the backend
+table, `backend/backend_constants.py` `POLICIES`, each with its source; an application's policy for the same key
+replaces it. A policy is conservative: it is never wrong, only less fast than a value stated for the device.
+
+| key | policy | source |
+|---|---|---|
+| `autotune_screen_max_bytes` | 33554432 (32 MiB) | the smallest screening size a device file states (volta.yml); a smaller screen only screens fewer bytes, it never gives a wrong result |
+
 ## 5. Certified kernel settings
 
 The autotune measures each kernel's candidate settings on the device and keeps the fastest one that the fp64 oracle

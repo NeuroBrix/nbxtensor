@@ -3974,7 +3974,7 @@ def read(vendor: str, name: str) -> dict              # the library's half of on
 def merge(library: dict, application: dict, where="") -> dict   # one description; a key in both refused
 def merged(file, facts=None, measured=None, policies=None, *, backend=None, required=()) -> dict
     # ONE resolution of a device's keys: stated > read (device_facts.read) > measured once > launch fact >
-    # documented > policy; file = (vendor, name) or a merged description ({} for a card no file covers); pure
+    # documented > policy (the application's, else backend_constants.POLICIES); file = (vendor, name) or a merged description ({} for a card no file covers); pure
     # (no driver call); a required key nothing answers: DeviceKeyUnresolved. Library and Triton branch only.
 class DeviceKeyUnresolved(LookupError)               # .key, .where, .why (the driver's words where it refused)
 def describe(vendor: str, name: str) -> dict          # the device whole, refused by name when nothing describes it
