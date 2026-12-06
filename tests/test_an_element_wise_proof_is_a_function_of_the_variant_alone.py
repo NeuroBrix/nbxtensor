@@ -513,6 +513,10 @@ def test_a_proof_that_could_not_run_is_refused_by_name_and_nothing_is_written(mo
     from nbxtensor.ops.mul import mul_scalar_kernel as k
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     monkeypatch.setattr(ew_proof, "canary", lambda guard: "")
+    # the stamp the refusal names, pinned: the test is about the proof that could not run, on any host (with no vendor
+    # profile in force, stamp() refuses first, by its own name)
+    monkeypatch.setattr(ew_proof, "_STAMP", [{"vendor": "v", "profile": "p", "generator": "g", "assembler": "a",
+                                             "method": "m"}])
 
     def cannot(where, cands):
         raise ew_proof_child.ProofCouldNotRun("candidate (256, 2, 3): ValueError: refused, not launched")
