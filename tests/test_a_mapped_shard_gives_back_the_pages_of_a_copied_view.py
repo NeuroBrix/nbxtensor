@@ -66,3 +66,23 @@ def test_a_tensor_over_no_noted_span_is_refused_by_name():
     maps = MS.ShardMaps(mmap.ACCESS_READ)
     with pytest.raises(RuntimeError, match="no view of a mapped weight file"):
         maps.give_back(_Host(12345))
+
+
+def test_can_drop_pages_reflects_mmap_madvise_and_madv_dontneed(monkeypatch):
+    assert MS.can_drop_pages() is (hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED"))
+    monkeypatch.delattr(mmap, "MADV_DONTNEED", raising=False)
+    assert MS.can_drop_pages() is False
+    monkeypatch.undo()
+    monkeypatch.setattr(mmap, "mmap", type("_NoMadviseMmap", (), {}))
+    assert MS.can_drop_pages() is False
+
+
+def test_drop_pages_delegates_to_can_drop_pages(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, 256)
+    with open(shard, "rb") as f:
+        m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
+    calls = []
+    monkeypatch.setattr(MS, "can_drop_pages", lambda: calls.append(True) or False)
+    with pytest.raises(RuntimeError, match="madvise/MADV_DONTNEED"):
+        MS.drop_pages(m, 0, 16)
+    assert calls == [True]
