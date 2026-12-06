@@ -5,6 +5,15 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- **A process can give a device back whole before it exits**: `nbxtensor.device.release_device_context(index)` gives
+  the library's cached blocks, expandable-range chunks, cached page-locked buffers and loaded kernel modules on that
+  device back first, then resets the device's context, so the driver frees everything the process held there (the
+  context itself included) for another process to use at once. A tensor dropped afterwards frees nothing twice and its
+  address is never handed out again. The answer is named (`released`, `nothing_held`, `refused` with its reason), never
+  an exception: on Apple GPUs and on a host without a GPU it is `nothing_held`.
+
 ## [0.1.17] - 2026-12-04
 ### Added
 - **The Apple GPU on Python 3.14 and 3.15**: `python -m nbxtensor install-metal` (and `neurobrix setup` through it)

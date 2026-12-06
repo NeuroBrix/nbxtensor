@@ -607,6 +607,31 @@ class DeviceAllocator:
             cls._range_reclaim(dev, None)
         cls._pool_flush(dev)
 
+    @classmethod
+    def retire_device(cls, dev: int) -> int:
+        """Forget every address issued on `dev`: its device context is being given back (`memory.device_context`), and
+        every allocation goes with it. The pool drops the device's segments, free blocks and expandable ranges; a
+        pointer a tensor still holds is marked as issued by a runtime that no longer exists, so its later free is a
+        no-op (the epoch rule of `free_direct`), never a park of a dead address nor a driver call. The bytes the
+        device still held live, now counted 0."""
+        ranges = cls._POOL.ranges.get(dev) or []
+        for r in ranges:
+            cls._range_del(r.base)
+        free = {p for p, b in cls._POOL.blocks.items() if b[4] == dev and b[3]}
+        pool_ptrs = cls._POOL.forget_device(dev)
+        for p in free:                           # no tensor holds a free block: nothing will free it, nothing to keep
+            cls._cuda_ptr_device.pop(p, None)
+            cls._cuda_ptr_size.pop(p, None)
+            cls._cuda_ptr_epoch.pop(p, None)
+            cls._range_del(p)
+        for p in {p for p, d in cls._cuda_ptr_device.items() if d == dev} | (set(pool_ptrs) - free):
+            cls._cuda_ptr_epoch[p] = -1          # no epoch issues -1: the free of `p` is a dead runtime's
+            cls._range_del(p)
+        cls._VMM.pop(dev, None)
+        held = cls._cuda_live_bytes.get(dev, 0)
+        cls._cuda_live_bytes[dev] = 0
+        return held
+
     @staticmethod
     def _pool_flush(dev: Optional[int] = None) -> int:
         """Return every wholly free segment to the driver (a segment still holding a live block stays). Returns the

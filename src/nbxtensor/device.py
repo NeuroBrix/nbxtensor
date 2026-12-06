@@ -10,7 +10,7 @@ from typing import Optional, Tuple
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
            "target_name", "DeviceQueryError", "NoGpuRuntime", "install_shadow", "DevicesVisible", "declare_target",
-           "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError"]
+           "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError", "release_device_context"]
 
 
 def __getattr__(name):
@@ -85,6 +85,16 @@ def mem_info(index: Optional[int] = None) -> Tuple[int, int]:
     (`DeviceAllocator.mem_get_info`). On Metal, total is the recommended working set: never read total - free as
     the process's footprint."""
     return _allocator().mem_get_info(index)
+
+
+def release_device_context(index: int):
+    """Give back to the driver everything this process holds on device `index`: the library's caches and handles
+    there first, then the device's context with every allocation, module and stream in it
+    (`memory.device_context.release_device_context`). A named `ContextRelease` (`status`: "released",
+    "nothing_held" — no context there, Metal, or no device backend — or "refused" with its `reason`), never raised.
+    Using the device again afterwards opens a new context."""
+    from nbxtensor.memory.device_context import release_device_context as release
+    return release(index)
 
 
 def most_free() -> int:

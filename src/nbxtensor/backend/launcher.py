@@ -465,6 +465,13 @@ class ModuleDriver(Driver):
         from nbxtensor.memory.allocator import DeviceAllocator
         return DeviceAllocator
 
+    def forget_device(self, device: int) -> None:
+        """Drop the modules this driver loaded on `device` and the argument buffers of every function: the device's
+        context is being given back (`memory.device_context`), and a handle of it would dangle."""
+        for key in [k for k in self._modules if k[0] == int(device)]:
+            del self._modules[key]
+        self._arg_buffers.clear()
+
     def create_stream(self) -> int:
         return self._allocator().create_stream()
 

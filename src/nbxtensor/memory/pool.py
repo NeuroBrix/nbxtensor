@@ -260,6 +260,22 @@ class SegmentPool:
         self.alloc_size.pop(ptr, None)
         return blk[0]
 
+    def forget_device(self, dev: int) -> List[int]:
+        """Every block, free index and expandable range of `dev` leaves the pool, none given to the driver (the
+        device's context is being given back, and its memory with it). The blocks' pointers, for the caller's tables."""
+        gone = [p for p, b in self.blocks.items() if b[4] == dev]
+        for p in gone:
+            del self.blocks[p]
+            self.alloc_size.pop(p, None)
+        self.free.pop(dev, None)
+        self.sizes.pop(dev, None)
+        for key in [k for k in self._cls_free if k[0] == dev]:
+            del self._cls_free[key]
+            self._cls_sizes.pop(key, None)
+        self.cached.pop(dev, None)
+        self.ranges.pop(dev, None)
+        return gone
+
     def evict(self, dev: int, want: int, to_driver: Callable[[int, int], int]) -> int:
         """Wholly free segments on `dev` to the driver (`to_driver(dev, ptr)`), largest first, until at least `want`
         bytes are freed or none is left. Returns the bytes freed."""

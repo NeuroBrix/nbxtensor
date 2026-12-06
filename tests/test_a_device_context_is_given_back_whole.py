@@ -1,0 +1,182 @@
+"""`nbxtensor.device.release_device_context(device)` gives back to the driver everything the process holds on the
+device: the library's own caches and handles there first, then the device's primary context (CUDA
+`cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`). A process that waits on a child taking the device next
+keeps nothing on it.
+
+Before: the library had no such call. A process could give back its cached blocks (`give_back_cached`) but the
+context itself (some hundreds of MB on a card) stayed with the process until it exited.
+
+What this test does if the code is wrong: the reset is called before the library dropped its own blocks and module
+handles (they would dangle), or on another device, or not at all; a host with no backend, or Metal, raises instead of
+answering "nothing_held"; a context the process never opened is reset anyway; a pointer a tensor still holds on the
+released device is parked or freed through the driver after the release — RED.
+
+Card-less: the driver is a stand-in table.
+
+Run: python -m pytest tests/test_a_device_context_is_given_back_whole.py
+"""
+import ctypes
+
+import pytest
+
+from nbxtensor.backend import runtime as _rt
+from nbxtensor.memory import device_context as dc
+from nbxtensor.memory.allocator import DeviceAllocator as DA
+from nbxtensor.memory.pool import SegmentPool
+
+
+class _FakeDriver:
+    """A driver library: the device handle is the ordinal plus 100, so a call on the ordinal itself shows."""
+
+    def __init__(self, events, active=1, reset_rc=0, prefix="cu"):
+        self.events, self.active, self.reset_rc = events, active, reset_rc
+        setattr(self, f"{prefix}DeviceGet", self._get)
+        setattr(self, f"{prefix}DevicePrimaryCtxGetState", self._state)
+        setattr(self, f"{prefix}DevicePrimaryCtxReset", self._reset)
+
+    @staticmethod
+    def _get(ref, ordinal):
+        ctypes.cast(ref, ctypes.POINTER(ctypes.c_int)).contents.value = ordinal.value + 100
+        return 0
+
+    def _state(self, handle, flags, active):
+        ctypes.cast(active, ctypes.POINTER(ctypes.c_int)).contents.value = self.active
+        return 0
+
+    def _reset(self, handle):
+        self.events.append(("reset", handle.value))
+        return self.reset_rc
+
+
+_CUDA = ("driver_libs", "cuDeviceGet", "cuDevicePrimaryCtxGetState", "cuDevicePrimaryCtxReset")
+_HIP = ("rt_libs", "hipDeviceGet", "hipDevicePrimaryCtxGetState", "hipDevicePrimaryCtxReset")
+
+
+@pytest.fixture
+def driver(monkeypatch):
+    """A two-device backend of the stand-in driver; the library's own release steps recorded."""
+    events = []
+
+    def install(backend="cuda", calls=_CUDA, **kw):
+        lib = _FakeDriver(events, prefix="hip" if backend == "hip" else "cu", **kw)
+        monkeypatch.setattr(_rt, "gpu_backend", lambda: backend)
+        monkeypatch.setattr(_rt, "backend_table", lambda: {"context_reset": calls, "driver_libs": ["stand-in"]})
+        monkeypatch.setattr(dc, "_load_library", lambda table, which: events.append(("load", which)) or lib)
+        monkeypatch.setattr(DA, "device_count", staticmethod(lambda: 2))
+        monkeypatch.setattr(dc, "_drop_what_the_library_holds", lambda dev: events.append(("library", dev)))
+        return events
+    return install
+
+
+def test_the_library_lets_go_first_then_the_context_of_that_device_is_reset(driver):
+    events = driver()
+    from nbxtensor import device
+    got = device.release_device_context(1)
+    assert got.released and got.status == dc.RELEASED and got.backend == "cuda" and got.device == 1
+    assert events == [("load", "driver_libs"), ("library", 1), ("reset", 101)]
+
+
+def test_hip_resets_through_its_runtime(driver):
+    events = driver("hip", _HIP)
+    got = dc.release_device_context(0)
+    assert got.released and events == [("load", "rt_libs"), ("library", 0), ("reset", 100)]
+
+
+def test_a_context_never_opened_is_left_alone(driver):
+    events = driver(active=0)
+    got = dc.release_device_context(1)
+    assert got.status == dc.NOTHING_HELD and not got.released
+    assert ("library", 1) not in events and not [e for e in events if e[0] == "reset"]
+
+
+def test_a_refused_reset_is_an_answer_with_its_code(driver):
+    driver(reset_rc=201)
+    got = dc.release_device_context(0)
+    assert got.status == dc.REFUSED and got.code == 201 and "cuDevicePrimaryCtxReset(0)" in got.reason
+
+
+def test_a_device_the_process_does_not_see_is_refused_untouched(driver):
+    events = driver()
+    got = dc.release_device_context(5)
+    assert got.status == dc.REFUSED and "sees 2 device(s)" in got.reason and events == []
+
+
+def test_no_backend_and_metal_hold_nothing_and_never_raise(monkeypatch):
+    def none():
+        raise _rt.NoGpuRuntime("GPU runtime not found")
+    monkeypatch.setattr(_rt, "gpu_backend", none)
+    assert dc.release_device_context(0).status == dc.NOTHING_HELD
+    monkeypatch.setattr(_rt, "gpu_backend", lambda: "metal")
+    monkeypatch.setattr(dc, "_drop_what_the_library_holds", lambda dev: pytest.fail("Metal holds no context"))
+    got = dc.release_device_context(0)
+    assert got.status == dc.NOTHING_HELD and got.backend == "metal"
+
+
+def test_a_backend_without_a_reset_is_refused_by_name(monkeypatch):
+    monkeypatch.setattr(_rt, "gpu_backend", lambda: "xpu")
+    monkeypatch.setattr(_rt, "backend_table", lambda: {})
+    got = dc.release_device_context(0)
+    assert got.status == dc.REFUSED and "xpu" in got.reason
+
+
+def test_the_library_gives_its_caches_back_then_forgets_the_device_and_its_modules(monkeypatch):
+    seen = []
+    monkeypatch.setattr(DA, "give_back_cached", classmethod(lambda cls, dev: seen.append(("give_back_cached", dev))))
+    monkeypatch.setattr(DA, "retire_device", classmethod(lambda cls, dev: seen.append(("retire_device", dev))))
+    import nbxtensor.memory.pinned_pool as pp
+    monkeypatch.setattr(pp, "empty_host_pinned_cache", lambda: seen.append(("pinned", None)) or 0)
+    from nbxtensor.backend import launcher
+
+    class _Drv:
+        def forget_device(self, dev):
+            seen.append(("forget_device", dev))
+    monkeypatch.setattr(launcher, "_DRIVER", _Drv())
+    monkeypatch.setattr(launcher, "reset_caches", lambda: seen.append(("reset_caches", None)))
+    dc._drop_what_the_library_holds(1)
+    assert seen == [("give_back_cached", 1), ("pinned", None), ("retire_device", 1), ("forget_device", 1),
+                    ("reset_caches", None)]
+
+
+@pytest.fixture
+def two_devices(monkeypatch):
+    """The allocator's tables on a pool of two devices, each with a block a tensor holds and a free remainder."""
+    pool = SegmentPool(on_block=DA._block_reported)
+    for name, value in (("_POOL", pool), ("_cuda_ptr_device", {}), ("_cuda_ptr_size", {}), ("_cuda_ptr_epoch", {}),
+                        ("_cuda_live_bytes", {}), ("_range_bases", []), ("_range_size", {}), ("_VMM", {})):
+        monkeypatch.setattr(DA, name, value)
+    monkeypatch.setattr(_rt, "device_memory", lambda: pytest.fail("the driver was asked to free a retired address"))
+    held = {}
+    for dev, base in ((0, 1 << 32), (1, 2 << 32)):
+        pool.add_free_segment(dev, base, 4 << 20, 2 << 20)
+        ptr = pool.take(dev, 2 << 20)
+        size = pool.alloc_size.pop(ptr)
+        DA._cuda_ptr_size[ptr], DA._cuda_ptr_device[ptr] = size, dev
+        DA._cuda_ptr_epoch[ptr] = DA._alloc_epoch
+        DA._range_add(ptr, size)
+        DA._cuda_live_bytes[dev] = 4 << 20
+        held[dev] = ptr
+    return pool, held
+
+
+def test_a_retired_device_s_addresses_are_never_handed_out_nor_freed_through_the_driver(two_devices):
+    pool, held = two_devices
+    assert DA.retire_device(1) == 4 << 20
+    assert not [p for p, b in pool.blocks.items() if b[4] == 1] and pool.take(1, 2 << 20) is None
+    assert not DA.holds(held[1]) and DA.holds(held[0])
+    DA.free_direct(held[1])                     # a tensor dropped after the release: no park, no driver call
+    assert pool.take(1, 2 << 20) is None and DA._cuda_live_bytes[1] == 0
+    assert [p for p, b in pool.blocks.items() if b[4] == 0] and DA._cuda_live_bytes[0] == 4 << 20
+
+
+def test_a_driver_forgets_the_modules_of_that_device_only():
+    from nbxtensor.backend.launcher import ModuleDriver
+    drv = ModuleDriver.__new__(ModuleDriver)
+    drv._modules = {(0, b"a"): 1, (1, b"a"): 2, (1, b"b"): 3}
+    drv._arg_buffers = {(7, ("ptr",)): object()}
+    drv.forget_device(1)
+    assert drv._modules == {(0, b"a"): 1} and drv._arg_buffers == {}
+
+
+def test_the_backend_tables_name_the_reset():
+    assert _rt._GPU_BACKENDS["cuda"]["context_reset"] == _CUDA
+    assert _rt._GPU_BACKENDS["hip"]["context_reset"] == _HIP
