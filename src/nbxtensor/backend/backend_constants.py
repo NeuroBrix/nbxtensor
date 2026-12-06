@@ -1,7 +1,7 @@
 """The backend table: what each backend's driver call for a device fact is named, the facts a backend has no driver call
-for (stated once per backend, with the vendor page they come from), the description key each fact answers, and how the library launches on each
-backend. Data only, one place; `backend.device_facts` (`read`, `launch_facts`) and `backend.device_files` (`merged`)
-read it, nothing else does.
+for (stated once per backend, with the vendor page they come from), the description key each fact answers, how the
+library launches on each backend, and the library's own policies (`POLICIES`). Data only, one place;
+`backend.device_facts` (`read`, `launch_facts`) and `backend.device_files` (`merged`) read it, nothing else does.
 
 A documented constant is never a per-chip value and never a read fact: it is the backend's, its source is
 `documented:<the vendor page's URL>`, `read` returns it apart (`documented`), and `device_files.merged` ranks it below
@@ -97,4 +97,13 @@ LAUNCH = {
     "metal": {"async_release": {"value": False, "source": (
         "nbxtensor's Metal launch drains its queue before every kernel (backend/triton_ext_driver.py; "
         "docs/BACKENDS.md)")}},
+}
+
+#: the library's own policies: {description key: policy} (`device_files._policy_value` forms, each with its `source`),
+#: the last level of `device_files.merged`, below every stated, read, measured, launch and documented answer. A policy
+#: is a conservative choice that is never wrong, only less fast; an application's policy for the same key replaces it.
+POLICIES = {
+    "autotune_screen_max_bytes": {"value": 33554432, "source": (
+        "policy: the smallest screening size a device file states, volta.yml's 32 MiB (measured 2026-09-07); "
+        "conservative: a smaller screen only screens fewer bytes, it never gives a wrong result")},
 }

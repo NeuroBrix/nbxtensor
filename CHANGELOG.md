@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The Triton engine no longer stops on a graphics card whose description states no screening size**: it takes the
+  library's conservative default (32 MiB), which screens fewer bytes at a time and never changes a result. A size
+  stated for the card is still the one used.
 - **A confirmation run (`--certified-only`) no longer stops on an element-wise kernel the shipped tables do not
   list**: it checks that kernel once on generated inputs at its first launch, with no model data and no timing, and
   keeps the result, so the next launch and the next run read it instead of checking again. A confirmation run still

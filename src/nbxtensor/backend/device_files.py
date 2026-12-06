@@ -12,9 +12,10 @@ written once. With no application, the library's half is the whole description.
 
 A key of a description RESOLVES in one order (`merged`): stated in the device file > read from the card's driver
 (`backend.device_facts.read`) > measured once by the application > how the library launches on the backend > a
-documented backend value > the application's policy; a key nothing answers stays absent, or is refused by name where
-the caller requires it. This serves the library and the Triton branch of an application only: a PyTorch branch keeps
-its own twin of the rule, fed by its framework's reads (NeuroBrix red line R34).
+documented backend value > a policy (the application's, else the library's: `backend_constants.POLICIES`); a key
+nothing answers stays absent, or is refused by name where the caller requires it. This serves the library and the
+Triton branch of an application only: a PyTorch branch keeps its own twin of the rule, fed by its framework's reads
+(NeuroBrix red line R34).
 """
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ _SAID: set = set()
 @functools.lru_cache(maxsize=None)
 def _parsed(path: str) -> Dict[str, Any]:
     import yaml
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
@@ -175,7 +176,8 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
     file a description handed as a mapping comes from, named in what is said of it (each file warns once). `backend`:
     the library backend the card runs on (`cuda`, `hip`, `xpu`, `metal`), for how the library launches there
     (`backend_constants.LAUNCH` through `LAUNCH_KEYS`) and for `per_backend` policies; None: neither applies.
-    `policies`: {dotted key: policy} the application states (`_policy_value`), its own data; the library holds none.
+    `policies`: {dotted key: policy} the application states (`_policy_value`), its own data; they are applied over the
+    library's own (`backend_constants.POLICIES`), an application's policy replacing the library's for the same key.
 
     A pure function: no driver call, no framework, no cache — everything it decides from is passed in (or is the
     library's backend table), so an application's other branch can mirror it line for line from its own reads. It
@@ -212,7 +214,7 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
         if entry is not None and not _at(out, key)[0]:
             _put(out, key, entry["value"])
     budget = (read_facts.get("device_memory_budget_bytes") or {}).get("value")
-    for key, policy in (policies or {}).items():                    # policy
+    for key, policy in {**table.POLICIES, **(policies or {})}.items():    # policy
         if _at(out, key)[0]:
             continue
         applies, value = _policy_value(key, policy, backend, budget)

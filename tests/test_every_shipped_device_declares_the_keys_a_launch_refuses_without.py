@@ -2,8 +2,8 @@
 
 A key read from the device profile and refused by name when absent (`raise` on a missing value) stops a run on a
 card whose file lacks it: `serve --triton` on an RTX 4070 (ada) refused "the hardware profile declares no
-`autotune_screen_max_bytes`" (issue #34). No card is ever refused for a value we can source, so the walk below reads
-the refused keys from the library's own source (an assignment from `active_vendor_profile().get("<key>")` whose
+`autotune_screen_max_bytes`" (issue #34; that key now resolves to the library's policy where no file states it). No
+card is ever refused for a value we can source, so the walk below reads the refused keys from the library's own source (an assignment from `active_vendor_profile().get("<key>")` whose
 `None`/falsy branch raises) and fails on any shipped file that lacks one. A new refused key is found without a list
 to keep up to date.
 
@@ -46,7 +46,7 @@ def refused_keys():
     """{key: "file:line"} of every profile key a function raises without."""
     found = {}
     for path in sorted(PACKAGE.rglob("*.py")):
-        tree = ast.parse(path.read_text(), filename=str(path))
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
             read = {}
             for node in ast.walk(fn):
@@ -69,9 +69,9 @@ def shipped_device_files():
     return sorted(p for p in DEVICES.rglob("*.yml") if p != UNBOUND)
 
 
-def test_the_scan_sees_the_screen_refusals_it_is_built_on():
+def test_the_scan_sees_the_screen_refusal_it_is_built_on():
     keys = refused_keys()
-    assert {"autotune_screen_max_bytes", "autotune_screen_rtol"} <= set(keys), keys
+    assert "autotune_screen_rtol" in keys, keys
 
 
 def test_every_shipped_device_file_declares_every_refused_key():
@@ -80,7 +80,7 @@ def test_every_shipped_device_file_declares_every_refused_key():
     assert files, f"no device file under {DEVICES}"
     missing = []
     for path in files:
-        profile = yaml.safe_load(path.read_text()) or {}
+        profile = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for key, where in sorted(keys.items()):
             if profile.get(key) in (None, {}, []):
                 missing.append(f"{path.relative_to(DEVICES)}: {key} (refused at {where})")
@@ -110,7 +110,7 @@ def test_every_nvidia_device_file_states_what_a_launch_reads_by_its_absence():
     files = sorted((DEVICES / "nvidia").glob("*.yml"))
     assert files, f"no NVIDIA device file under {DEVICES}"
     missing = [f"{path.name}: {'.'.join(key)}" for path in files
-               for key in NVIDIA_STATES if _value(yaml.safe_load(path.read_text()) or {}, key) is None]
+               for key in NVIDIA_STATES if _value(yaml.safe_load(path.read_text(encoding="utf-8")) or {}, key) is None]
     assert not missing, "NVIDIA device files leaving a setting to its absence:\n  " + "\n  ".join(missing)
 
 
@@ -122,6 +122,6 @@ UNRUN_NVIDIA = ("ada", "turing", "pascal", "maxwell", "blackwell", "blackwell_co
 def test_an_architecture_never_run_takes_the_certified_flash_path_and_says_why():
     for arch in UNRUN_NVIDIA:
         path = DEVICES / "nvidia" / f"{arch}.yml"
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         assert "sdpa_thresholds" not in (yaml.safe_load(text) or {}), f"{path.name}: a hand table of unmeasured tiles"
         assert "# sdpa_thresholds: absent on purpose" in text, f"{path.name}: no note saying why it has no table"
