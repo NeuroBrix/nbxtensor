@@ -58,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
-- **A seeded draw refuses a distribution it cannot sample**: when every candidate token is masked out or a score is not a number or infinite, the draw now stops with a named error instead of quietly choosing the first token, and the seeded stream stays in step.
+- **A seeded draw refuses a distribution it cannot sample**: when every candidate token is masked out or a score is not a number or infinite, the draw now stops with a named error instead of quietly choosing the first token, and the seeded stream stays in step. This holds for a greedy draw (temperature 0 or below) too, and a score that is not a number is refused before top-k or top-p could hide it.
 - **The Triton engine no longer stops on a graphics card whose description states no screening size**: it takes the
   library's conservative default (32 MiB), which screens fewer bytes at a time and never changes a result. A size
   stated for the card is still the one used.

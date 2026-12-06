@@ -118,6 +118,14 @@ class UnusableDistribution(ValueError):
     name before the stream is drawn, so no draw is consumed."""
 
 
+def _refuse_unusable(z: np.ndarray, where: str) -> None:
+    """Refuse logits no draw can use: a NaN or +inf logit, or no finite logit at all. Read on the logits as they come
+    in, before the greedy branch and before top-k / top-p, which would otherwise mask a NaN to -inf and draw on."""
+    if np.isnan(z).any() or np.isposinf(z).any() or not np.isfinite(z).any():
+        raise UnusableDistribution(f"SeededDrawStream.{where}: the probabilities are not finite (a NaN or +inf "
+                                   "logit, or every logit masked); no token is drawn from them")
+
+
 class SeededDrawStream:
     """One seeded uniform stream; the draw ORDER is the R30 contract."""
 
@@ -131,6 +139,7 @@ class SeededDrawStream:
         """Sample one token id from a single 1-D fp64 logits vector."""
         z = np.array(logits_fp64, dtype=np.float64).reshape(-1)
         apply_repetition_penalty(z, seen_ids, repetition_penalty)
+        _refuse_unusable(z, "draw")
         _diag_rec = None
         if _DIAG_PATH:
             _t4 = np.argsort(z)[::-1][:4]
@@ -175,7 +184,7 @@ class SeededDrawStream:
             p = np.where(mask, p, 0.0)
             p /= p.sum()
 
-        if not np.all(np.isfinite(p)):      # a NaN or +inf logit, or every logit masked: 0/0 or inf-inf above
+        if not np.all(np.isfinite(p)):      # a temperature that overflows a logit to +inf: inf-inf above
             raise UnusableDistribution("SeededDrawStream.draw: the probabilities are not finite (a NaN or +inf logit, "
                                        "or every logit masked); no token is drawn from them")
         u = self._rng.random()
@@ -200,6 +209,7 @@ class SeededDrawStream:
         softmax -> ONE multinomial from the stream. Same seeded stream,
         same draw-order contract as draw() (R30 coupling)."""
         z = np.array(logits_fp64, dtype=np.float64).reshape(-1)
+        _refuse_unusable(z, "draw_chattts")
         if temperature is not None and temperature <= 0:
             return int(np.argmax(z))          # greedy contract
         if temperature and temperature != 1.0:
@@ -236,9 +246,7 @@ class SeededDrawStream:
                 "margin": round(float(z[_t4[0]] - z[_t4[1]]), 6)
                 if _t4.size > 1 else None,
             }
-        if np.isnan(z).any() or np.isposinf(z).any() or not np.isfinite(z).any():
-            raise UnusableDistribution("SeededDrawStream.draw_chattts: the probabilities are not finite (a NaN or "
-                                       "+inf logit, or every logit masked); no token is drawn from them")
+        _refuse_unusable(z, "draw_chattts")   # again: the eos mask or a temperature overflow can leave none usable
         zk = z - z[np.isfinite(z)].max()
         p = np.exp(zk)
         p[~np.isfinite(zk)] = 0.0
