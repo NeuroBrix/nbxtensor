@@ -125,13 +125,13 @@ def _put(desc: Dict[str, Any], dotted: str, value: Any) -> None:
     node[leaf] = copy.deepcopy(value)
 
 
-def _leaves(tree: Any, prefix: str = "") -> Iterator[Tuple[str, Any]]:
-    """(dotted key, value) of every non-mapping value of `tree`, a mapping in a description's shape."""
-    for key, value in (tree or {}).items():
-        if isinstance(value, dict):
-            yield from _leaves(value, f"{prefix}{key}.")
-        else:
-            yield f"{prefix}{key}", value
+def _measured_keys(measured: Any) -> Iterator[Tuple[str, Any]]:
+    """(`section.key`, value) of each measured-once fact, `measured` in a description's shape (`{"memory": {...}}`): a
+    fact's value is ONE value, a table included and an empty one included, never walked leaf by leaf (a measured
+    `{}` is a measured answer, and a stated table is kept whole, not completed key by key)."""
+    for section, entries in (measured or {}).items():
+        for key, value in (entries or {}).items():
+            yield f"{section}.{key}", value
 
 
 def _policy_value(key: str, policy: Dict[str, Any], backend: Optional[str], budget: Optional[int]) -> Tuple[bool, Any]:
@@ -158,7 +158,7 @@ def _say_once(message: str) -> None:
 
 def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict[str, Any]] = None,
            policies: Optional[Dict[str, Any]] = None, *, backend: Optional[str] = None,
-           required=()) -> Dict[str, Any]:
+           required=(), where: Optional[str] = None) -> Dict[str, Any]:
     """A device's description with every key it can resolve, in ONE order (a copy; nothing is edited):
 
         stated in its file  >  read from its driver  >  measured once  >  how the library launches  >  documented
@@ -170,7 +170,9 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
     fact fills the description key it answers (`backend_constants.DESCRIPTION_KEYS`); a stated value that differs
     from the read is KEPT and the difference said once as a WARNING naming both (a value stated in a device file is
     one measured on a real card of that family); a documented value ranks below the measured and launch facts.
-    `measured`: the application's measured-once facts, in the description's shape (`{"memory": {...}}`). `backend`:
+    `measured`: the application's measured-once facts, in the description's shape (`{"memory": {...}}`): each
+    `section.key` is ONE value (a table, even an empty one, is taken whole; a stated key is kept whole). `where`: the
+    file a description handed as a mapping comes from, named in what is said of it (each file warns once). `backend`:
     the library backend the card runs on (`cuda`, `hip`, `xpu`, `metal`), for how the library launches there
     (`backend_constants.LAUNCH` through `LAUNCH_KEYS`) and for `per_backend` policies; None: neither applies.
     `policies`: {dotted key: policy} the application states (`_policy_value`), its own data; the library holds none.
@@ -183,7 +185,7 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
     if isinstance(file, tuple):
         where, out = f"{file[0]}/{file[1]}", _halves(*file)
     else:
-        where, out = "the device's description", copy.deepcopy(dict(file or {}))
+        where, out = where or "the device's description", copy.deepcopy(dict(file or {}))
     answer = facts or {}
     read_facts, documented, refused = (answer.get(k) or {} for k in ("facts", "documented", "refused"))
     stated = {key for key in table.DESCRIPTION_KEYS.values() if _at(out, key)[0]}
@@ -198,7 +200,7 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
                           f"{entry['source']}")
             continue
         _put(out, key, entry["value"])
-    for key, value in _leaves(measured):                            # measured once
+    for key, value in _measured_keys(measured):                     # measured once, each fact whole
         if not _at(out, key)[0]:
             _put(out, key, value)
     for fact, key in table.LAUNCH_KEYS.items():                     # how the library launches
