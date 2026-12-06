@@ -1,7 +1,7 @@
 """The certificate gate (`autotune_certified._tolerance_for`) reads the tolerance a profile states for a dtype from
 the device's description, through the one resolution `device_files.merged((vendor, profile))`.
 
-Seen 2026-12-06 (qa 1260 on the device-facts round): `merged` took the device file as one `(vendor, name)` pair and
+The fault this holds shut: `merged` took the device file as one `(vendor, name)` pair and
 its second argument became the card's read facts, while the gate still called `merged(vendor, profile)`: the profile
 name was taken for a facts answer and every certified file's proof re-read raised `ValueError` instead of reading
 its tolerance. What this test would see if the call were wrong again: an error, or None, for a dtype Volta states."""
