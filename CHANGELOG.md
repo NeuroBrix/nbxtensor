@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device back first, then resets the device's context, so the driver frees everything the process held there (the
   context itself included) for another process to use at once. A tensor dropped afterwards frees nothing twice and its
   address is never handed out again. The answer is named (`released`, `nothing_held`, `refused` with its reason), never
-  an exception: on Apple GPUs and on a host without a GPU it is `nothing_held`.
+  an exception: on Apple GPUs and on a host without a GPU it is `nothing_held`. When the driver refuses the reset, the
+  device stays usable as it was: the library forgets nothing that names it.
 
 ## [0.1.17] - 2026-12-04
 ### Added

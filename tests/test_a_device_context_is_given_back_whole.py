@@ -63,36 +63,38 @@ def driver(monkeypatch):
         monkeypatch.setattr(_rt, "backend_table", lambda: {"context_reset": calls, "driver_libs": ["stand-in"]})
         monkeypatch.setattr(dc, "_load_library", lambda table, which: events.append(("load", which)) or lib)
         monkeypatch.setattr(DA, "device_count", staticmethod(lambda: 2))
-        monkeypatch.setattr(dc, "_drop_what_the_library_holds", lambda dev: events.append(("library", dev)))
+        monkeypatch.setattr(dc, "_give_back_the_caches", lambda dev: events.append(("caches", dev)))
+        monkeypatch.setattr(dc, "_forget_the_device", lambda dev: events.append(("forget", dev)))
         return events
     return install
 
 
-def test_the_library_lets_go_first_then_the_context_of_that_device_is_reset(driver):
+def test_the_caches_go_back_then_the_context_is_reset_then_the_library_forgets_the_device(driver):
     events = driver()
     from nbxtensor import device
     got = device.release_device_context(1)
     assert got.released and got.status == dc.RELEASED and got.backend == "cuda" and got.device == 1
-    assert events == [("load", "driver_libs"), ("library", 1), ("reset", 101)]
+    assert events == [("load", "driver_libs"), ("caches", 1), ("reset", 101), ("forget", 1)]
 
 
 def test_hip_resets_through_its_runtime(driver):
     events = driver("hip", _HIP)
     got = dc.release_device_context(0)
-    assert got.released and events == [("load", "rt_libs"), ("library", 0), ("reset", 100)]
+    assert got.released and events == [("load", "rt_libs"), ("caches", 0), ("reset", 100), ("forget", 0)]
 
 
 def test_a_context_never_opened_is_left_alone(driver):
     events = driver(active=0)
     got = dc.release_device_context(1)
     assert got.status == dc.NOTHING_HELD and not got.released
-    assert ("library", 1) not in events and not [e for e in events if e[0] == "reset"]
+    assert not [e for e in events if e[0] in ("caches", "reset", "forget")]
 
 
-def test_a_refused_reset_is_an_answer_with_its_code(driver):
-    driver(reset_rc=201)
+def test_a_refused_reset_is_an_answer_with_its_code_and_the_library_keeps_its_tables(driver):
+    events = driver(reset_rc=201)
     got = dc.release_device_context(0)
     assert got.status == dc.REFUSED and got.code == 201 and "cuDevicePrimaryCtxReset(0)" in got.reason
+    assert ("forget", 0) not in events and "kept" in got.reason       # the context lives: nothing that names it dropped
 
 
 def test_a_device_the_process_does_not_see_is_refused_untouched(driver):
@@ -107,7 +109,7 @@ def test_no_backend_and_metal_hold_nothing_and_never_raise(monkeypatch):
     monkeypatch.setattr(_rt, "gpu_backend", none)
     assert dc.release_device_context(0).status == dc.NOTHING_HELD
     monkeypatch.setattr(_rt, "gpu_backend", lambda: "metal")
-    monkeypatch.setattr(dc, "_drop_what_the_library_holds", lambda dev: pytest.fail("Metal holds no context"))
+    monkeypatch.setattr(dc, "_give_back_the_caches", lambda dev: pytest.fail("Metal holds no context"))
     got = dc.release_device_context(0)
     assert got.status == dc.NOTHING_HELD and got.backend == "metal"
 
@@ -132,9 +134,10 @@ def test_the_library_gives_its_caches_back_then_forgets_the_device_and_its_modul
             seen.append(("forget_device", dev))
     monkeypatch.setattr(launcher, "_DRIVER", _Drv())
     monkeypatch.setattr(launcher, "reset_caches", lambda: seen.append(("reset_caches", None)))
-    dc._drop_what_the_library_holds(1)
-    assert seen == [("give_back_cached", 1), ("pinned", None), ("retire_device", 1), ("forget_device", 1),
-                    ("reset_caches", None)]
+    dc._give_back_the_caches(1)
+    assert seen == [("give_back_cached", 1), ("pinned", None)]                 # driver calls, before the reset
+    dc._forget_the_device(1)
+    assert seen[2:] == [("retire_device", 1), ("forget_device", 1), ("reset_caches", None)]   # tables, after it
 
 
 @pytest.fixture

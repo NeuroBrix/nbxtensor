@@ -13,12 +13,13 @@ Contract
 Order (each step the library's own path, then the driver's):
   1. the library's caches on the device go back first — the allocator's free blocks and expandable range chunks
      (`DeviceAllocator.give_back_cached`), the cached page-locked host buffers (`pinned_pool.empty_host_pinned_cache`);
-  2. the library forgets the device: the allocator retires every address it issued there, so a tensor dropped later
-     frees nothing and the pool never hands a dead address out (`DeviceAllocator.retire_device`); the launcher drops
-     the modules it loaded there and its compiled-kernel handles (`ModuleDriver.forget_device`,
-     `launcher.reset_caches`);
-  3. the device's primary context is reset (CUDA `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`): the driver
-     frees every allocation, module, stream and event of the process on the device, the runtime's included.
+  2. the device's primary context is reset (CUDA `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`): the driver
+     frees every allocation, module, stream and event of the process on the device, the runtime's included;
+  3. only once the driver has answered the reset with success, the library forgets the device: the allocator retires
+     every address it issued there, so a tensor dropped later frees nothing and the pool never hands a dead address
+     out (`DeviceAllocator.retire_device`); the launcher drops the modules it loaded there and its compiled-kernel
+     handles (`ModuleDriver.forget_device`, `launcher.reset_caches`). A refused reset leaves the context alive and
+     every table of the library as it was ("refused"): the device stays usable, minus the caches step 1 gave back.
 A context the process never opened is left alone ("nothing_held", step 1-3 skipped). Using the device again afterwards
 opens a new context, as a first use does.
 
@@ -63,17 +64,23 @@ def _load_library(table: dict, which: str):
     return Vmm.load(table.get(which))
 
 
-def _drop_what_the_library_holds(device: int) -> None:
-    """Steps 1 and 2 of the module's order: the library's caches on `device` given back, then the device forgotten."""
+def _give_back_the_caches(device: int) -> None:
+    """Step 1 of the module's order: the library's caches on `device` given back to the driver."""
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.memory.pinned_pool import empty_host_pinned_cache
     try:
         DeviceAllocator.give_back_cached(device)
     except RuntimeError:
-        # a device that refuses its synchronisation (an earlier fault) keeps its cached blocks: the reset below frees
-        # them with everything else, and the retire keeps the library from handing their addresses out again
+        # a device that refuses its synchronisation (an earlier fault) keeps its cached blocks: the reset frees them
+        # with everything else, and the retire after it keeps the library from handing their addresses out again
         DeviceAllocator.clear_last_error()
     empty_host_pinned_cache()
+
+
+def _forget_the_device(device: int) -> None:
+    """Step 3 of the module's order, after a reset the driver answered with success: the library's tables of `device`
+    (addresses, modules, kernel handles) dropped; no driver call, everything they named is gone with the context."""
+    from nbxtensor.memory.allocator import DeviceAllocator
     DeviceAllocator.retire_device(device)
     import sys
     launcher = sys.modules.get("nbxtensor.backend.launcher")      # never loaded: no module, no kernel handle held
@@ -123,9 +130,12 @@ def release_device_context(device: int) -> ContextRelease:
         return ContextRelease(REFUSED, backend, device, rc, f"{state_name}({device}) failed ({rc})")
     if not active.value:
         return ContextRelease(NOTHING_HELD, backend, device, reason="this process never opened a context there")
-    _drop_what_the_library_holds(device)
+    _give_back_the_caches(device)
     rc = getattr(lib, reset_name)(handle)
+    if rc != 0:                          # the context lives on: the library keeps every table that names it
+        return ContextRelease(REFUSED, backend, device, rc,
+                              f"{reset_name}({device}) failed ({rc}); the device's context and the library's state "
+                              f"there are kept")
+    _forget_the_device(device)
     _rt.invalidate_current_device_cache()
-    if rc != 0:
-        return ContextRelease(REFUSED, backend, device, rc, f"{reset_name}({device}) failed ({rc})")
     return ContextRelease(RELEASED, backend, device)
