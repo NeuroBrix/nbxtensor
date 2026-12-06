@@ -5,7 +5,7 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.17] - 2026-12-06
 ### Added
 - **A process can give a device back whole before it exits**: `nbxtensor.device.release_device_context(index)` gives the
   library's cached blocks, expandable-range chunks, cached page-locked buffers and loaded kernel modules on that device
@@ -16,9 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tensors. The answer is named (`released`, `nothing_held`, `refused` with its reason), never an exception: on Apple
   GPUs and on a host without a GPU it is `nothing_held`. When the driver refuses the reset, the device stays usable as
   it was: the library forgets nothing that names it.
-
-## [0.1.17] - 2026-12-04
-### Added
 - **The Apple GPU on Python 3.14 and 3.15**: `python -m nbxtensor install-metal` (and `neurobrix setup` through it)
   installs Triton for Metal under CPython 3.14 and 3.15 on Apple-silicon Macs with macOS 14 or later, from the
   same release of the project's fork as 3.10-3.13, each wheel checked against the sha256 written beside it. On 3.15
