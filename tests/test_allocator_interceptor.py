@@ -27,7 +27,7 @@ def fake_direct(monkeypatch):
         return p
 
     monkeypatch.setattr(DA, "malloc_direct", staticmethod(malloc))
-    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr: calls.append(("free", ptr))))
+    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr, *owner: calls.append(("free", ptr))))
     monkeypatch.setattr(DA, "memcpy_direct", staticmethod(lambda d, s, n, k=3: calls.append(("memcpy", d, s, n, k))))
     monkeypatch.setattr(DA, "memset_direct", staticmethod(lambda p, v, n: calls.append(("memset", p, v, n))))
     monkeypatch.setattr(DA, "sync_direct", staticmethod(lambda: calls.append(("sync",))))

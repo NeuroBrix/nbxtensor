@@ -457,6 +457,9 @@ class NBXTensor:
                               # to dispatch to free_host_pinned instead of free_cuda
                  '_elem_size',  # C6b: dtype_size(_dtype) cached at construction
                  '_contig',     # C6a: contiguity flag cached at construction
+                 '_generation',  # the generation of its device's context its owned storage was made in
+                                 # (`DeviceAllocator.generation`); __del__ frees with it, a no-op once the device
+                                 # was given back (`release_device_context`), whoever holds the address since
                  )
 
     def __init__(self, data_ptr: int, shape: Tuple[int, ...],
@@ -471,6 +474,8 @@ class NBXTensor:
         self._offset = offset
         self._owns_data = owns_data
         self._device_idx = device_idx
+        # read before anything here can raise: a tensor that owns its storage must reach the free in __del__
+        self._generation = DeviceAllocator._device_generation.get(device_idx, 0) if owns_data else 0
         self._base = base  # keep parent alive to prevent use-after-free on views
         self._pinned = pinned
         self._numel = math.prod(shape) if shape else 1
@@ -521,7 +526,7 @@ class NBXTensor:
         # it cannot own device memory. Ownership is recorded FROM the
         # `owns_data` argument, never established inside the tensor.
         try:
-            owns, ptr = self._owns_data, self._data_ptr
+            owns, ptr, gen = self._owns_data, self._data_ptr, self._generation
         except AttributeError:
             return
 
@@ -535,7 +540,7 @@ class NBXTensor:
             if _finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
                 return
             if self._device == 'cuda':
-                DeviceAllocator.free_cuda(ptr)
+                DeviceAllocator.free_cuda(ptr, self._device_idx, gen)
             elif self._device == 'cpu' and self._pinned:
                 # Pinned host memory allocated via cudaMallocHost.
                 DeviceAllocator.free_host_pinned(ptr)

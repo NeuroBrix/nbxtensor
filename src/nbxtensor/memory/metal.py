@@ -131,10 +131,14 @@ class GuardedMetalBuffer:
         page = int(rt._page_size)
         self.nbytes = int(nbytes)
         self.length = -(-(self.nbytes + UNIT) // page) * page
-        self.base = int(DeviceAllocator.malloc_cuda(self.length, pooled=False))
+        # the device and its generation the buffer is made in, for its free (`DeviceAllocator.free_cuda`); an Apple GPU
+        # holds no per-process context to give back, so the generation never moves there
+        self.device = DeviceAllocator.get_device()
+        self.generation = DeviceAllocator.generation(self.device)
+        self.base = int(DeviceAllocator.malloc_cuda(self.length, self.device, pooled=False))
         buffer, offset = rt.buffer_for_pointer(self.base)
         if buffer is None or offset != 0 or int(buffer.length()) != self.length:
-            DeviceAllocator.free_cuda(self.base)
+            DeviceAllocator.free_cuda(self.base, self.device, self.generation)
             raise RuntimeError(f"ZERO FALLBACK: a guarded Metal buffer of {self.length} bytes was not a dedicated "
                                f"MTLBuffer of that length (offset {offset}); its end is no guard")
         self.address = place(self.base + self.length, self.nbytes, int(elem), bool(aligned))
@@ -147,4 +151,4 @@ class GuardedMetalBuffer:
     def free(self) -> None:
         """Give the dedicated MTLBuffer back through the account."""
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.free_cuda(self.base)
+        DeviceAllocator.free_cuda(self.base, self.device, self.generation)

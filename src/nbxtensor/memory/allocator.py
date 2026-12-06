@@ -276,6 +276,17 @@ class DeviceAllocator:
     # for reuse. The epoch is what the flush cannot see.
     _alloc_epoch: int = 0
     _cuda_ptr_epoch: Dict[int, int] = {}             # ptr -> the epoch that issued it
+
+    # The generation of each device's context (`generation`): 0 until the device is given back
+    # (`memory.device_context.release_device_context` -> `retire_device`), one more at each release. The tables above
+    # are keyed by address, and a new context hands the same addresses out again: an owner records the generation its
+    # allocation was made in and passes it with its free, which is a no-op for a dead generation (`free_cuda`).
+    # Mutated in place, never rebound.
+    _device_generation: Dict[int, int] = {}          # device -> its context's generation
+    # The addresses still owned when their device was retired: ptr -> (device, the generation they died in). Only the
+    # free of an owner that carries no generation reads it, so that the free of a dead address the library no longer
+    # records never reaches the driver (`free_direct`).
+    _retired_ptrs: Dict[int, Tuple[int, int]] = {}
     _host_pinned_live_bytes: int = 0
     _host_pinned_peak_bytes: int = 0
     _host_pinned_ptr_size: Dict[int, int] = {}       # ptr -> nbytes
@@ -606,6 +617,41 @@ class DeviceAllocator:
         if cls._range_vmm(dev) is not None:
             cls._range_reclaim(dev, None)
         cls._pool_flush(dev)
+
+    @classmethod
+    def generation(cls, dev: int) -> int:
+        """The generation of `dev`'s context: 0 until the device is given back, one more at each release
+        (`retire_device`). An owner of device memory records it when the allocation is made and passes it with the
+        free (`free_cuda`)."""
+        return cls._device_generation.get(dev, 0)
+
+    @classmethod
+    def retire_device(cls, dev: int) -> int:
+        """Forget every address issued on `dev`: its device context is being given back (`memory.device_context`), and
+        every allocation goes with it. The device's generation moves on (`generation`); the pool drops the device's
+        segments, free blocks and expandable ranges; the records of the pointers owners still hold are dropped, so that
+        a new context handing the same address out again owns its records whole. An owner's later free with its dead
+        generation is a no-op (`free_cuda`); one without a generation finds the address among the retired ones and is a
+        no-op too, never a driver call. Returns the bytes the device still held live, now counted 0."""
+        gen = cls._device_generation.get(dev, 0)
+        cls._device_generation[dev] = gen + 1
+        ranges = cls._POOL.ranges.get(dev) or []
+        for r in ranges:
+            cls._range_del(r.base)
+        free = {p for p, b in cls._POOL.blocks.items() if b[4] == dev and b[3]}
+        pool_ptrs = cls._POOL.forget_device(dev)
+        owned = ({p for p, d in cls._cuda_ptr_device.items() if d == dev} | set(pool_ptrs)) - free
+        for p in free | owned:
+            cls._cuda_ptr_device.pop(p, None)
+            cls._cuda_ptr_size.pop(p, None)
+            cls._cuda_ptr_epoch.pop(p, None)
+            cls._range_del(p)
+        for p in owned:                          # a free block has no owner: nothing will free it
+            cls._retired_ptrs[p] = (dev, gen)
+        cls._VMM.pop(dev, None)
+        held = cls._cuda_live_bytes.get(dev, 0)
+        cls._cuda_live_bytes[dev] = 0
+        return held
 
     @staticmethod
     def _pool_flush(dev: Optional[int] = None) -> int:
@@ -1130,16 +1176,39 @@ class DeviceAllocator:
         return p
 
     @staticmethod
-    def free_cuda(ptr: int):
-        """Free GPU memory: through the interceptor in force, else directly (`free_direct`)."""
+    def free_cuda(ptr: int, device: Optional[int] = None, generation: Optional[int] = None):
+        """Free GPU memory: through the interceptor in force, else directly (`free_direct`).
+
+        The generation rule: an owner passes the device and the generation it allocated in (`generation(device)`,
+        recorded at the allocation). When that generation is no longer the device's (the device was given back by
+        `release_device_context` since), the free is a named no-op: the memory went with the old context, and the
+        address may already be a new context's block, so no table a new allocation could own is read or changed (only
+        the allocation's own retired-address entry goes), no live byte counted, no interceptor consulted, no driver
+        called; logged at debug. Without a generation (an owner that records none) the free is the
+        address's, as before: a retired address that no new allocation took is still a no-op (`free_direct`), but a
+        reused one cannot be told from the new block — every owner in the library passes its generation."""
+        if generation is not None and generation != DeviceAllocator._device_generation.get(device, 0):
+            DeviceAllocator._dead_free(ptr, device, generation)
+            return
         i = DeviceAllocator._interceptor
         if i is None:
             return DeviceAllocator.free_direct(ptr)
         return i.free(DeviceAllocator.free_direct, ptr)
 
     @staticmethod
-    def free_direct(ptr: int):
+    def _dead_free(ptr: int, device: Optional[int], generation: int) -> None:
+        """The free of an allocation whose device context was given back (`free_cuda`'s generation rule): nothing to
+        give back; only the retired-address entry of that same allocation goes, never a table a new one owns."""
+        if DeviceAllocator._retired_ptrs.get(ptr) == (device, generation):
+            del DeviceAllocator._retired_ptrs[ptr]
+        _log.debug(f"[NBX-ALLOC] free of {ptr:#x} on device {device}: its generation {generation} was given back "
+                   f"(now {DeviceAllocator._device_generation.get(device, 0)}), nothing to free")
+
+    @staticmethod
+    def free_direct(ptr: int, device: Optional[int] = None, generation: Optional[int] = None):
         """Free GPU memory.
+
+        `device`, `generation`: the generation rule of `free_cuda`, for an owner that frees directly.
 
         Default path: cudaFree. Blocks the calling thread until the
         device is idle for the relevant stream, so TritonSequence
@@ -1156,6 +1225,9 @@ class DeviceAllocator:
         eventually fires from _pool_flush() on OOM-retry or from
         empty_cache_pool().
         """
+        if generation is not None and generation != DeviceAllocator._device_generation.get(device, 0):
+            DeviceAllocator._dead_free(ptr, device, generation)
+            return
         if not ptr:
             return
         DeviceAllocator._maybe_init_pool()
@@ -1208,6 +1280,12 @@ class DeviceAllocator:
             return
 
         alloc_dev = DeviceAllocator._cuda_ptr_device.pop(ptr, None)
+        if alloc_dev is None and ptr in DeviceAllocator._retired_ptrs:
+            # an address of a device given back, freed by an owner that carries no generation: no record of it is left
+            # (`retire_device`) and no new allocation took it (that would have recorded it), so it is the dead one —
+            # its memory went with the context; the driver of the new one is never asked to free it
+            DeviceAllocator._dead_free(ptr, *DeviceAllocator._retired_ptrs[ptr])
+            return
         _rc = _rt.device_memory().free(ptr)
         if _rc not in (None, 0):
             # Finalizer context — raising here cascades through GC; a

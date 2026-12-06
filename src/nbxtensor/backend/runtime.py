@@ -107,6 +107,9 @@ _GPU_BACKENDS = {
         # is per ORDERED pair and per process.
         "device_can_access_peer": "cudaDeviceCanAccessPeer",
         "device_enable_peer_access": "cudaDeviceEnablePeerAccess",
+        # a device handed back whole (`memory.device_context`): the library the calls live in (the driver API's), then
+        # the device handle, the primary context's state and its reset — the driver frees all the process held there
+        "context_reset": ("driver_libs", "cuDeviceGet", "cuDevicePrimaryCtxGetState", "cuDevicePrimaryCtxReset"),
     },
     "hip": {
         "rt_libs": _LIB.HIP_RUNTIME,
@@ -154,6 +157,8 @@ _GPU_BACKENDS = {
         # role NVLink plays here.
         "device_can_access_peer": "hipDeviceCanAccessPeer",
         "device_enable_peer_access": "hipDeviceEnablePeerAccess",
+        # the same four facts as cuda's: HIP's primary-context calls live in its runtime library (hip_runtime_api.h)
+        "context_reset": ("rt_libs", "hipDeviceGet", "hipDevicePrimaryCtxGetState", "hipDevicePrimaryCtxReset"),
     },
 }
 

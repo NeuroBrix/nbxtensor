@@ -3322,6 +3322,7 @@ def drain(index: Optional[int] = None) -> None   # every stream of a device drai
 def apple_gpu_limit(key: str) -> int      # one Apple GPU limit in bytes ("working_set_bytes" | "max_buffer_bytes"), each judged on its own; MetalUnavailableError
 def mem_info(index: Optional[int] = None) -> Tuple[int, int]   # (free, total) bytes, as the runtime reports them
 def most_free() -> int                   # the device with the most free memory; the current device restored
+def release_device_context(index: int) -> ContextRelease   # everything the process holds on a device given back (memory.device_context): "released" | "nothing_held" | "refused", never raised
 def target_name() -> str                 # what the process compiles for, `<backend>-<arch>` (cuda-70); a driver's refusal raised
 class DeviceQueryError(RuntimeError)     # a device question the runtime refused: the call, the device, its code
 NoGpuRuntime                             # (backend.runtime) no GPU runtime on this host: the one refusal meaning no device

@@ -152,6 +152,7 @@ class ComponentArena:
         self._offset = 0
 
         DeviceAllocator.set_device(device_idx)
+        self._generation = DeviceAllocator.generation(device_idx)   # its free is a no-op once the device is given back
         # never pooled: once freed, its bytes go back to the driver whole (DeviceAllocator.malloc_cuda `pooled`)
         self._base_ptr = DeviceAllocator.malloc_cuda(self._total, pooled=False)
         if self._base_ptr == 0 and self._total > 0:
@@ -177,8 +178,11 @@ class ComponentArena:
     def free(self):
         """Release the entire arena block."""
         if self._base_ptr:
-            DeviceAllocator.set_device(self.device_idx)
-            DeviceAllocator.free_cuda(self._base_ptr)
+            # a device given back since (`release_device_context`) is not made current again only to free nothing:
+            # that would open a new context there
+            if self._generation == DeviceAllocator.generation(self.device_idx):
+                DeviceAllocator.set_device(self.device_idx)
+            DeviceAllocator.free_cuda(self._base_ptr, self.device_idx, self._generation)
             self._base_ptr = 0
             self._offset = 0
             self._total = 0
