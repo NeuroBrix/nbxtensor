@@ -34,6 +34,8 @@ _ST_DRIVER_PROPERTIES, _ST_DEVICE_COMPUTE, _ST_QUEUE_GROUP, _ST_DEVICE_MEMORY = 
 _ST_CONTEXT_DESC, _ST_QUEUE_DESC, _ST_EVENT_POOL_DESC, _ST_EVENT_DESC = 0xD, 0xE, 0x10, 0x11
 _ST_DEVICE_MEM_ALLOC, _ST_HOST_MEM_ALLOC, _ST_MODULE_DESC, _ST_KERNEL_DESC, _ST_KERNEL_PROPS = 0x15, 0x16, 0x1B, 0x1D, 0x1E
 _ST_DEVICE_PROPERTIES_1_2, _ST_USABLE_MEM = 0x00020006, 0x00020041
+# ze_api.h of oneapi-src/level-zero (master, read 2026-12-06): ZE_extension_device_cache_line_size
+_ST_DEVICE_CACHE_PROPERTIES, _ST_DEVICE_CACHELINE_SIZE_EXT = 0x9, 0x00020028
 _DEVICE_TYPE_GPU, _QUEUE_GROUP_COMPUTE, _QUEUE_FLAG_IN_ORDER = 1, 1, 2
 _MODULE_FORMAT_IL_SPIRV, _KERNEL_FLAG_FORCE_RESIDENCY = 0, 1
 _EVENT_POOL_HOST_VISIBLE, _EVENT_SCOPE_HOST = 1, 4
@@ -77,6 +79,15 @@ class _DeviceMemAllocDesc(ctypes.Structure):
 
 class _UsableMem(ctypes.Structure):
     _fields_ = [("stype", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("currUsableMemSize", ctypes.c_uint64)]
+
+
+class _CacheProps(ctypes.Structure):
+    _fields_ = [("stype", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("flags", ctypes.c_uint32),
+                ("cacheSize", ctypes.c_size_t)]
+
+
+class _CacheLineSizeExt(ctypes.Structure):
+    _fields_ = [("stype", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("cacheLineSize", ctypes.c_size_t)]
 
 
 class _DeviceProps(ctypes.Structure):
@@ -478,6 +489,31 @@ class LevelZeroRuntime:
         self._check(self.lib.zeDeviceGetComputeProperties(self.device(index), ctypes.byref(props)),
                     "zeDeviceGetComputeProperties")
         return props
+
+    def cache_line_size(self, index: Optional[int] = None) -> Optional[int]:
+        """The device's cache line in bytes, asked through `ZE_extension_device_cache_line_size`
+        (`ze_device_cache_line_size_ext_t` chained to the first `ze_device_cache_properties_t` of
+        zeDeviceGetCacheProperties); None when the driver leaves the extension unanswered (a driver without it). A
+        failed call is refused by name."""
+        n = ctypes.c_uint32(0)
+        self._check(self.lib.zeDeviceGetCacheProperties(self.device(index), ctypes.byref(n), None),
+                    "zeDeviceGetCacheProperties")
+        if n.value == 0:
+            return None
+        line = _CacheLineSizeExt(stype=_ST_DEVICE_CACHELINE_SIZE_EXT, cacheLineSize=0)
+        caches = (_CacheProps * n.value)(*[_CacheProps(stype=_ST_DEVICE_CACHE_PROPERTIES) for _ in range(n.value)])
+        caches[0].pNext = ctypes.cast(ctypes.pointer(line), ctypes.c_void_p)
+        self._check(self.lib.zeDeviceGetCacheProperties(self.device(index), ctypes.byref(n), caches),
+                    "zeDeviceGetCacheProperties")
+        return int(line.cacheLineSize) or None
+
+    def vmm_page_size(self, index: Optional[int] = None) -> int:
+        """The page a virtual-memory reservation of the smallest size aligns to on the device
+        (zeVirtualMemQueryPageSize(context, device, size=1)), in bytes. A failed call is refused by name."""
+        page = ctypes.c_size_t(0)
+        self._check(self.lib.zeVirtualMemQueryPageSize(self.context(index), self.device(index), ctypes.c_size_t(1),
+                                                       ctypes.byref(page)), "zeVirtualMemQueryPageSize")
+        return int(page.value)
 
     def driver_version(self, index: Optional[int] = None) -> str:
         """The driver version as SYCL's Level Zero adapter states it (intel/llvm, unified-runtime level_zero

@@ -4,10 +4,24 @@ Each answers from the device or from the backend's own documented capability —
 An application may still provide its own answer through `nbxtensor.host` (NeuroBrix provides the one its hardware
 profile declares); with none provided, the library's reading here is the answer.
 
-- `host_shares_memory_with_device()`: Metal asks the device (`MTLDevice.hasUnifiedMemory`); CUDA asks the runtime
-  (`cudaDeviceGetAttribute(cudaDevAttrIntegrated)`, attribute 18 of the CUDA runtime API's `cudaDeviceAttr`); Level
-  Zero asks the device (`ZE_DEVICE_PROPERTY_FLAG_INTEGRATED` of zeDeviceGetProperties). A backend whose answer is not
-  read here is refused by name.
+- `read(device_index)`: the card's own facts, read from its driver (an application calls it once, at the card's first
+  launch, and keeps the answer), keyed by the hardware-profile key each answers — `state_page_granule_bytes`,
+  `unified_memory`, `shared_memory_per_block_bytes`, `compute_units`, `vmm_granularity_bytes`,
+  `device_memory_budget_bytes`, `max_buffer_bytes` — in THREE maps:
+    `facts`: {fact: {"value": int | bool, "source": the driver call}}, what the driver answered now;
+    `documented`: {fact: {"value", "source": "documented:<vendor URL> ..."}}, a backend value no driver call answers,
+      never mixed with the read facts (`device_files.merged` ranks it below them, with the policies);
+    `refused`: {fact: {"why", "source"}}, a fact the backend offers whose call failed here (the HIP cache line on a
+      host with no HSA runtime): refused PER FACT, one refusal never drops the others.
+  A fact the backend does not offer is in none of them. Only a backend with no reader at all is refused whole
+  (`DeviceFactUnreadable`, fact "*"). Never None, never a default. The driver calls are the wrappers the library
+  already has (`launcher.CudaDriver` / `HipDriver`, `memory.vmm.Vmm`, `process_memory`, `level_zero`,
+  `metal_device.device_answers`, `hsa`); the call behind each fact and the documented values are the backend table's (`backend_constants`). `facts_from` is the decision alone (raw answers -> the three maps), so a
+  backend this machine does not have is proven on recorded answers.
+  It serves the library and the Triton branch of an application ONLY: a PyTorch branch reads its facts with its own
+  framework's calls and never calls nbxtensor (NeuroBrix red line R34).
+- `launch_facts(backend)`: how the library launches on the backend (`async_release`), the backend table's.
+- `host_shares_memory_with_device()`: the current device's `unified_memory`, through the same reader.
 - `kernels_carry_fp64()`: whether the backend's kernels compute float64 — Metal: no (the Metal Shading Language has
   no double type); CUDA and HIP: yes (every NVIDIA and AMD GPU computes it, at whatever rate).
 - `memory_gb(memory_mb)` / `device_memory_gb(device_idx)`: a card's memory rounded to GB, the size a certified kernel
@@ -20,14 +34,13 @@ profile declares); with none provided, the library's reading here is the answer.
 """
 from __future__ import annotations
 
-import ctypes
+import copy
 import os
 from pathlib import Path
 
-__all__ = ["host_shares_memory_with_device", "kernels_carry_fp64", "certified_dir", "memory_gb", "declare_device_memory",
-           "device_memory_gb"]
+__all__ = ["read", "facts_from", "launch_facts", "DeviceFactUnreadable", "host_shares_memory_with_device",
+           "kernels_carry_fp64", "certified_dir", "memory_gb", "declare_device_memory", "device_memory_gb"]
 
-_CUDA_DEV_ATTR_INTEGRATED = 18      # cudaDevAttrIntegrated (CUDA Runtime API, enum cudaDeviceAttr)
 _FP64 = {"cuda": True, "hip": True, "metal": False}
 _DECLARED_MEMORY: dict = {}          # device index -> bytes an application declared
 _MEASURED_MEMORY: dict = {}          # device index -> bytes the driver reported, read once
@@ -71,28 +84,294 @@ def device_memory_gb(device_idx: int) -> "int | None":
     return memory_gb(nbytes / (1 << 20)) if nbytes and nbytes > 0 else None
 
 
-def host_shares_memory_with_device() -> bool:
-    """Does the current device draw from the host's memory pool?"""
-    from . import runtime as _rt
-    name = _rt.gpu_backend()
-    if name == "metal":
-        return bool(_rt.gpu_runtime().has_unified_memory)
-    if name == "cuda":
-        rt = _rt.gpu_runtime()
-        rc, dev = _rt.device_memory().get_device()
-        value = ctypes.c_int()
-        if rc == 0:
-            rc = rt.cudaDeviceGetAttribute(ctypes.byref(value), ctypes.c_int(_CUDA_DEV_ATTR_INTEGRATED),
-                                           ctypes.c_int(dev))
+class DeviceFactUnreadable(RuntimeError):
+    """A fact the backend offers and could not answer: `fact`, `backend`, and `why` (the driver's own words)."""
+
+    def __init__(self, fact: str, backend: str, why: str) -> None:
+        super().__init__(f"ZERO FALLBACK: the {backend} device fact {fact!r} cannot be read: {why}")
+        self.fact, self.backend, self.why = fact, backend, why
+
+
+#: a reader's answer for a fact the device does not offer (a CUDA card without virtual memory management)
+_ABSENT = object()
+
+
+def _current_ordinal(index):
+    """`index`, or the current device's when None (the allocator's one door)."""
+    if index is not None:
+        return int(index)
+    from nbxtensor.memory.allocator import DeviceAllocator
+    return int(DeviceAllocator.get_device())
+
+
+class _CudaAnswers:
+    """The CUDA wrappers' raw answers for device `index` (None: the current device)."""
+
+    def __init__(self, index):
+        self.index = index
+
+    @staticmethod
+    def _driver():
+        from nbxtensor.backend.launcher import CudaDriver
+        return CudaDriver.instance()
+
+    def integrated(self):
+        return self._driver()._attribute(self._driver().CU_DEVICE_ATTRIBUTE_INTEGRATED, self.index)
+
+    def shared_memory_per_block(self):
+        return self._driver().max_shared_memory_per_block(self.index)
+
+    def multiprocessor_count(self):
+        return self._driver().multiprocessor_count(self.index)
+
+    def vmm_granularity(self):
+        """The minimum granularity, or None when the device has no virtual memory management."""
+        from nbxtensor.memory.vmm import Vmm
+        vmm = Vmm(self._driver().lib, _current_ordinal(self.index))
+        if not vmm.supported():
+            return None
+        rc, granularity = vmm.granularity()
         if rc != 0:
-            raise RuntimeError(f"ZERO FALLBACK: cudaDeviceGetAttribute(cudaDevAttrIntegrated) failed (error {rc}): "
-                               f"whether this device shares the host's memory is not known")
-        return bool(value.value)
-    if name == "xpu":
-        from . import level_zero as _ze
-        return bool(_ze.runtime().properties().flags & _ze._DEVICE_FLAG_INTEGRATED)
-    raise RuntimeError(f"ZERO FALLBACK: whether a {name!r} device shares the host's memory is not read by nbxtensor; "
-                       f"provide it (nbxtensor.host.provide('host_shares_memory_with_device', ...))")
+            raise RuntimeError(f"cuMemGetAllocationGranularity failed (status {rc})")
+        return granularity
+
+    def total_bytes(self):
+        from nbxtensor.backend.process_memory import device_memory_info
+        info = device_memory_info(_current_ordinal(self.index))
+        return None if info is None else info[0]
+
+
+class _HipAnswers:
+    """The HIP wrappers' raw answers for device `index` (None: the current device)."""
+
+    def __init__(self, index):
+        self.index = index
+
+    @staticmethod
+    def _driver():
+        from nbxtensor.backend.launcher import HipDriver
+        return HipDriver.instance()
+
+    def integrated(self):
+        return self._driver().integrated(self.index)
+
+    def shared_memory_per_block(self):
+        return self._driver().max_shared_memory_per_block(self.index)
+
+    def multiprocessor_count(self):
+        return self._driver().multiprocessor_count(self.index)
+
+    def vmm_granularity(self):
+        """The minimum granularity, or None when the device has no virtual memory management."""
+        return self._driver().vmm_granularity(self.index)
+
+    def cache_line_size(self):
+        """The cache line of the HSA agent at the device's PCI location (`backend.hsa`; refused where the host has no
+        HSA runtime, as on Windows)."""
+        from nbxtensor.backend.hsa import HsaAgents
+        return HsaAgents().cacheline_size(self._driver().pci_location(self.index))
+
+    def total_bytes(self):
+        from nbxtensor.memory.allocator import DeviceAllocator
+        return DeviceAllocator.device_total_bytes(self.index)
+
+
+class _LevelZeroAnswers:
+    """The Level Zero runtime's raw answers for device `index` (None: the current device)."""
+
+    def __init__(self, index):
+        self.index = index
+
+    @staticmethod
+    def _rt():
+        from nbxtensor.backend import level_zero
+        return level_zero.runtime()
+
+    def integrated(self):
+        from nbxtensor.backend.level_zero import _DEVICE_FLAG_INTEGRATED
+        return bool(self._rt().properties(self.index).flags & _DEVICE_FLAG_INTEGRATED)
+
+    def shared_memory_per_block(self):
+        return int(self._rt().compute_properties(self.index).maxSharedLocalMemory)
+
+    def multiprocessor_count(self):
+        p = self._rt().properties(self.index)
+        return int(p.numSlices * p.numSubslicesPerSlice)
+
+    def cache_line_size(self):
+        return self._rt().cache_line_size(self.index)
+
+    def vmm_granularity(self):
+        return self._rt().vmm_page_size(self.index)
+
+    def max_buffer_bytes(self):
+        return int(self._rt().properties(self.index).maxMemAllocSize)
+
+    def total_bytes(self):
+        from nbxtensor.backend.level_zero import gpu_facts
+        rt = self._rt()
+        index = rt.current_device if self.index is None else int(self.index)
+        return gpu_facts(rt.lib)[index]["memory_bytes"]
+
+
+class _MetalAnswers:
+    """The Apple GPU's raw answers: Metal has one system device, index 0, asked with no runtime opened; None (the
+    current device) asks the runtime in force, the one the process launches on, for whether it shares the host's
+    memory."""
+
+    def __init__(self, index):
+        self.index = index
+        self._answers = None
+
+    def device_answers(self):
+        if self.index not in (None, 0):
+            raise RuntimeError(f"Metal answers for its one system device (index 0), not device {self.index}")
+        if self._answers is None:
+            from nbxtensor.backend.metal_device import device_answers
+            self._answers = device_answers()
+        return self._answers
+
+    def integrated(self):
+        if self.index is None:
+            from . import runtime as _rt
+            return bool(_rt.gpu_runtime().has_unified_memory)
+        answer = self.device_answers()["has_unified_memory"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+#: backend -> its raw answers for one device index
+_ANSWERS = {"cuda": _CudaAnswers, "hip": _HipAnswers, "xpu": _LevelZeroAnswers, "metal": _MetalAnswers}
+
+
+def _driver_plan(a) -> dict:
+    """CUDA, HIP and Level Zero: fact -> the call answering it (the calls a backend lacks are not asked)."""
+    plan = {"unified_memory": lambda: bool(a.integrated()),
+            "shared_memory_per_block_bytes": a.shared_memory_per_block,
+            "compute_units": a.multiprocessor_count,
+            "device_memory_budget_bytes": a.total_bytes}
+    if hasattr(a, "vmm_granularity"):
+        plan["vmm_granularity_bytes"] = lambda: _ABSENT if (g := a.vmm_granularity()) is None else g
+    if hasattr(a, "cache_line_size"):
+        plan["state_page_granule_bytes"] = lambda: _ABSENT if (n := a.cache_line_size()) is None else n
+    if hasattr(a, "max_buffer_bytes"):
+        plan["max_buffer_bytes"] = a.max_buffer_bytes
+    return plan
+
+
+def _metal_plan(a) -> dict:
+    """Metal: one question to the device, each fact one of its answers (an answer the device refused is that fact's
+    refusal alone); the heap alignment must be ONE value."""
+    asked = {}
+
+    def raw(key):
+        if not asked:
+            asked.update(a.device_answers())
+        value = asked[key]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def granule():
+        aligns = raw("heap_aligns")
+        if len(set(aligns.values())) != 1:
+            raise RuntimeError(f"the shared heap alignment varies with the length ({aligns}): no one page granule")
+        return next(iter(aligns.values()))
+    return {"unified_memory": lambda: bool(a.integrated()),
+            "shared_memory_per_block_bytes": lambda: raw("max_threadgroup_memory"),
+            "device_memory_budget_bytes": lambda: raw("working_set_bytes"),
+            "max_buffer_bytes": lambda: raw("max_buffer_bytes"),
+            "state_page_granule_bytes": granule}
+
+
+#: backend -> its plan (named strategies; the data they label is `backend_constants`)
+_PLANS = {"cuda": _driver_plan, "hip": _driver_plan, "xpu": _driver_plan, "metal": _metal_plan}
+
+
+def _ask(fact: str, backend: str, call):
+    """One fact's answer, judged: a bool, a positive int, or `_ABSENT`; anything else refused by name."""
+    try:
+        value = call()
+    except DeviceFactUnreadable:
+        raise
+    except Exception as exc:                                        # the driver's words, never swallowed
+        raise DeviceFactUnreadable(fact, backend, f"{type(exc).__name__}: {exc}") from exc
+    if value is _ABSENT or isinstance(value, bool):
+        return value
+    if value is None or not isinstance(value, int) or value <= 0:
+        raise DeviceFactUnreadable(fact, backend, f"the driver answered {value!r}")
+    return int(value)
+
+
+def _plan_for(backend: str, answers) -> dict:
+    if backend not in _PLANS:
+        raise DeviceFactUnreadable("*", backend, f"nbxtensor reads the device facts of {sorted(_PLANS)}, not this "
+                                                 f"backend's")
+    return _PLANS[backend](answers)
+
+
+def facts_from(backend: str, answers) -> dict:
+    """The facts of one device of `backend` from its raw driver answers (`answers`: the backend's wrappers, or a
+    recording of them): {"facts", "documented", "refused"} (the module's docstring), each fact judged on its own."""
+    from nbxtensor.backend import backend_constants as table
+    sources = table.FACT_SOURCES.get(backend, {})
+    facts, refused = {}, {}
+    for fact, call in _plan_for(backend, answers).items():
+        try:
+            value = _ask(fact, backend, call)
+        except DeviceFactUnreadable as exc:                         # this fact's refusal; the others are still read
+            refused[fact] = {"why": exc.why, "source": sources[fact]}
+            continue
+        if value is not _ABSENT:
+            facts[fact] = {"value": value, "source": sources[fact]}
+    documented = {fact: copy.deepcopy(entry) for fact, entry in table.DOCUMENTED.get(backend, {}).items()
+                  if fact not in facts}                             # what the driver answers is never shadowed
+    return {"facts": facts, "documented": documented, "refused": refused}
+
+
+def read(device_index: "int | None" = 0) -> dict:
+    """The facts of device `device_index` (None: the current device) of the backend in force, read from its driver
+    now (no cache: an application reads them once, at the card's first launch, and keeps them). Refused whole
+    (`DeviceFactUnreadable`, fact "*") only when no backend is in force or the library has no reader for it."""
+    from . import runtime as _rt
+    try:
+        backend = _rt.gpu_backend()
+    except Exception as exc:                                        # no runtime to read from: said by name
+        raise DeviceFactUnreadable("*", "none", f"no GPU backend in force ({type(exc).__name__}: {exc})") from exc
+    if backend not in _ANSWERS:
+        raise DeviceFactUnreadable("*", backend, f"nbxtensor reads the device facts of {sorted(_ANSWERS)}, not this "
+                                                 f"backend's")
+    if device_index is None:
+        try:
+            device_index = 0 if backend == "metal" else _current_ordinal(None)
+        except Exception as exc:
+            raise DeviceFactUnreadable("*", backend, f"the current device is unknown ({type(exc).__name__}: "
+                                                     f"{exc})") from exc
+    return facts_from(backend, _ANSWERS[backend](int(device_index)))
+
+
+def launch_facts(backend: "str | None" = None) -> dict:
+    """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"}}."""
+    from nbxtensor.backend import backend_constants as table
+    if backend is None:
+        from . import runtime as _rt
+        backend = _rt.gpu_backend()
+    if backend not in table.LAUNCH:
+        raise DeviceFactUnreadable("async_release", backend, "the library states no launch fact for this backend")
+    return copy.deepcopy(table.LAUNCH[backend])
+
+
+def host_shares_memory_with_device() -> bool:
+    """Does the current device draw from the host's memory pool? (`unified_memory`, through the one reader)"""
+    from . import runtime as _rt
+    backend = _rt.gpu_backend()
+    if backend not in _ANSWERS:
+        raise DeviceFactUnreadable("unified_memory", backend,
+                                   "not read by nbxtensor for this backend; provide it "
+                                   "(nbxtensor.host.provide('host_shares_memory_with_device', ...))")
+    call = _plan_for(backend, _ANSWERS[backend](None))["unified_memory"]
+    return bool(_ask("unified_memory", backend, call))
 
 
 def kernels_carry_fp64(profile=None) -> bool:

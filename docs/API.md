@@ -3971,7 +3971,11 @@ DEVICES: Path                                         # nbxtensor/backend/device
 def names() -> Iterator[Tuple[str, str, Path]]        # every device described, by the library or the application
 def read(vendor: str, name: str) -> dict              # the library's half of one device ({} when none)
 def merge(library: dict, application: dict, where="") -> dict   # one description; a key in both refused
-def merged(vendor: str, name: str) -> dict            # the library's half with the application's (vendors_dir)
+def merged(file, facts=None, measured=None, policies=None, *, backend=None, required=()) -> dict
+    # ONE resolution of a device's keys: stated > read (device_facts.read) > measured once > launch fact >
+    # documented > policy; file = (vendor, name) or a merged description ({} for a card no file covers); pure
+    # (no driver call); a required key nothing answers: DeviceKeyUnresolved. Library and Triton branch only.
+class DeviceKeyUnresolved(LookupError)               # .key, .where, .why (the driver's words where it refused)
 def describe(vendor: str, name: str) -> dict          # the device whole, refused by name when nothing describes it
 def param(vendor, name, section, key, default)        # one key of it (the per-op reader: merged once per process)
 def in_force() -> dict                                # the device the launch target names ({} when none matches)

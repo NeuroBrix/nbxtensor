@@ -104,7 +104,7 @@ def test_every_minor_a_file_lists_is_one_nvidia_documents_with_those_figures():
     for vendor, name, path in device_files.names():
         if vendor != "nvidia":
             continue
-        listed = ((device_files.merged(vendor, name).get("memory") or {}).get("by_capability") or {})
+        listed = ((device_files.merged((vendor, name)).get("memory") or {}).get("by_capability") or {})
         for cc in listed:
             assert cc in DOCUMENTED, f"{path.name} lists {cc}, which no NVIDIA column documents here"
             budget, profile = _resolve(cc)
@@ -116,6 +116,11 @@ def test_the_refusal_names_the_capability_in_force_only(monkeypatch):
     process resolved before (the reasons are kept per capability)."""
     from nbxtensor.backend import launcher
     monkeypatch.setattr(_configs, "_UNDOCUMENTED", {})
+    # the arch is faked, so the card is too: one whose driver answers no shared memory (a card that answers it runs on
+    # its own read budget: test_a_device_key_resolves_stated_read_measured_launch_documented_policy.py)
+    monkeypatch.setattr(_configs, "_DEVICE_FACTS", {"backend": "cuda", "answer": {
+        "facts": {}, "documented": {}, "refused": {"shared_memory_per_block_bytes": {
+            "why": "CUDA_ERROR_INVALID_DEVICE", "source": "cuDeviceGetAttribute(97)"}}}})
     said = {}
     for arch in (81, 109):
         monkeypatch.setattr(launcher, "arch_name", lambda a=arch: a)

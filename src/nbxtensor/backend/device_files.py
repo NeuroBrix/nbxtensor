@@ -9,11 +9,18 @@ An application may keep its own facts about the same devices in its own files (N
 rates, in `config/vendors/<vendor>/<name>.yml`) and give the library their directory (`nbxtensor.host`,
 `vendors_dir`, optional). The two halves of one device are MERGED, and a key in both is refused by name: a fact is
 written once. With no application, the library's half is the whole description.
+
+A key of a description RESOLVES in one order (`merged`): stated in the device file > read from the card's driver
+(`backend.device_facts.read`) > measured once by the application > how the library launches on the backend > a
+documented backend value > the application's policy; a key nothing answers stays absent, or is refused by name where
+the caller requires it. This serves the library and the Triton branch of an application only: a PyTorch branch keeps
+its own twin of the rule, fed by its framework's reads (NeuroBrix red line R34).
 """
 from __future__ import annotations
 
 import copy
 import functools
+import logging
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
@@ -22,7 +29,10 @@ DEVICES = Path(__file__).resolve().parent / "devices"
 UNBOUND = DEVICES / "unbound.yml"
 
 __all__ = ["DEVICES", "UNBOUND", "names", "read", "merge", "merged", "describe", "param", "in_force", "for_arch",
-           "for_pci_id", "unbound", "forget"]
+           "for_pci_id", "unbound", "forget", "DeviceKeyUnresolved"]
+
+_log = logging.getLogger(__name__)
+_SAID: set = set()
 
 
 @functools.lru_cache(maxsize=None)
@@ -78,13 +88,142 @@ def names() -> Iterator[Tuple[str, str, Path]]:
         yield vendor, name, path
 
 
-def merged(vendor: str, name: str) -> Dict[str, Any]:
-    """Device `vendor/name` whole: the library's half merged with the application's, when it gave its directory."""
+def _halves(vendor: str, name: str) -> Dict[str, Any]:
+    """Device `vendor/name` as its files state it: the library's half merged with the application's, when it gave its
+    directory (`{}` when neither describes it)."""
     app = _application_dir()
     app_half = {}
     if app is not None and (app / vendor / f"{name}.yml").is_file():
         app_half = copy.deepcopy(_parsed(str(app / vendor / f"{name}.yml")))
     return merge(read(vendor, name), app_half, f"{vendor}/{name}: ")
+
+
+class DeviceKeyUnresolved(LookupError):
+    """A key a caller requires that no level answers (`merged`): `key`, `where`, and `why` (what each level said)."""
+
+    def __init__(self, key: str, where: str, why: str) -> None:
+        super().__init__(f"ZERO FALLBACK: {where}: {key} is stated in no device file, read from no driver, measured "
+                         f"by no application, launched by no rule, documented by no vendor page and set by no policy "
+                         f"({why})")
+        self.key, self.where, self.why = key, where, why
+
+
+def _at(desc: Dict[str, Any], dotted: str) -> Tuple[bool, Any]:
+    node: Any = desc
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _put(desc: Dict[str, Any], dotted: str, value: Any) -> None:
+    *parents, leaf = dotted.split(".")
+    node = desc
+    for part in parents:
+        node = node.setdefault(part, {})
+    node[leaf] = copy.deepcopy(value)
+
+
+def _leaves(tree: Any, prefix: str = "") -> Iterator[Tuple[str, Any]]:
+    """(dotted key, value) of every non-mapping value of `tree`, a mapping in a description's shape."""
+    for key, value in (tree or {}).items():
+        if isinstance(value, dict):
+            yield from _leaves(value, f"{prefix}{key}.")
+        else:
+            yield f"{prefix}{key}", value
+
+
+def _policy_value(key: str, policy: Dict[str, Any], backend: Optional[str], budget: Optional[int]) -> Tuple[bool, Any]:
+    """One policy of the application, as it applies here: `{"value": v}`, `{"fraction_of_device_memory": f}` (of the
+    memory budget read from the card; not applied when none was read) or `{"per_backend": {backend: v}}` (not applied
+    on a backend it does not name). Each states its `source`; a policy of no known form is refused by name."""
+    if not isinstance(policy, dict) or not policy.get("source"):
+        raise ValueError(f"policy {key}: {policy!r} states no source (each policy says where it comes from)")
+    if "value" in policy:
+        return True, policy["value"]
+    if "fraction_of_device_memory" in policy:
+        return (False, None) if not budget else (True, int(float(policy["fraction_of_device_memory"]) * int(budget)))
+    if "per_backend" in policy:
+        table = policy["per_backend"] or {}
+        return (backend in table, table.get(backend))
+    raise ValueError(f"policy {key}: {policy!r} is none of value, fraction_of_device_memory, per_backend")
+
+
+def _say_once(message: str) -> None:
+    if message not in _SAID:
+        _SAID.add(message)
+        _log.warning(message)
+
+
+def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict[str, Any]] = None,
+           policies: Optional[Dict[str, Any]] = None, *, backend: Optional[str] = None,
+           required=()) -> Dict[str, Any]:
+    """A device's description with every key it can resolve, in ONE order (a copy; nothing is edited):
+
+        stated in its file  >  read from its driver  >  measured once  >  how the library launches  >  documented
+        >  policy  >  absent (refused by name, `DeviceKeyUnresolved`, for a key in `required`).
+
+    `file`: the device file, as a `(vendor, name)` pair (both halves, the library's and the application's) or as a
+    description already merged (`{}` for a card no device file covers: what its driver answers is then its whole
+    description). `facts`: the card's `backend.device_facts.read` answer (`facts`, `documented`, `refused`): a read
+    fact fills the description key it answers (`backend_constants.DESCRIPTION_KEYS`); a stated value that differs
+    from the read is KEPT and the difference said once as a WARNING naming both (a value stated in a device file is
+    one measured on a real card of that family); a documented value ranks below the measured and launch facts.
+    `measured`: the application's measured-once facts, in the description's shape (`{"memory": {...}}`). `backend`:
+    the library backend the card runs on (`cuda`, `hip`, `xpu`, `metal`), for how the library launches there
+    (`backend_constants.LAUNCH` through `LAUNCH_KEYS`) and for `per_backend` policies; None: neither applies.
+    `policies`: {dotted key: policy} the application states (`_policy_value`), its own data; the library holds none.
+
+    A pure function: no driver call, no framework, no cache — everything it decides from is passed in (or is the
+    library's backend table), so an application's other branch can mirror it line for line from its own reads. It
+    serves the library and the Triton branch of an application only (a PyTorch branch never calls nbxtensor: NeuroBrix
+    red line R34)."""
+    from nbxtensor.backend import backend_constants as table
+    if isinstance(file, tuple):
+        where, out = f"{file[0]}/{file[1]}", _halves(*file)
+    else:
+        where, out = "the device's description", copy.deepcopy(dict(file or {}))
+    answer = facts or {}
+    read_facts, documented, refused = (answer.get(k) or {} for k in ("facts", "documented", "refused"))
+    stated = {key for key in table.DESCRIPTION_KEYS.values() if _at(out, key)[0]}
+    for fact, key in table.DESCRIPTION_KEYS.items():                # read
+        entry = read_facts.get(fact)
+        if entry is None:
+            continue
+        if key in stated:
+            value = _at(out, key)[1]
+            if value != entry["value"]:
+                _say_once(f"[device facts] {where}: {key} stated {value!r} (kept), read {entry['value']!r} from "
+                          f"{entry['source']}")
+            continue
+        _put(out, key, entry["value"])
+    for key, value in _leaves(measured):                            # measured once
+        if not _at(out, key)[0]:
+            _put(out, key, value)
+    for fact, key in table.LAUNCH_KEYS.items():                     # how the library launches
+        entry = (table.LAUNCH.get(backend) or {}).get(fact)
+        if entry is not None and not _at(out, key)[0]:
+            _put(out, key, entry["value"])
+    for fact, key in table.DESCRIPTION_KEYS.items():                # documented
+        entry = documented.get(fact)
+        if entry is not None and not _at(out, key)[0]:
+            _put(out, key, entry["value"])
+    budget = (read_facts.get("device_memory_budget_bytes") or {}).get("value")
+    for key, policy in (policies or {}).items():                    # policy
+        if _at(out, key)[0]:
+            continue
+        applies, value = _policy_value(key, policy, backend, budget)
+        if applies:
+            _put(out, key, value)
+    for key in required:
+        if not _at(out, key)[0]:
+            fact = next((f for f, k in table.DESCRIPTION_KEYS.items() if k == key), None)
+            said = refused.get(fact) or refused.get("*")
+            why = (f"the driver refused it: {said['why']}" if said else
+                   "no fact read answers it" if fact else "no level answers this key")
+            raise DeviceKeyUnresolved(key, where, why)
+    return out
 
 
 @functools.lru_cache(maxsize=256)
@@ -146,6 +285,8 @@ def for_pci_id(vendor: str, device_id: int) -> Optional[Tuple[str, Dict[str, Any
 
 
 def forget() -> None:
-    """Forget the description in force: the next reader resolves it again (after the launch target is bound)."""
+    """Forget the description in force and the card's facts the picker read: the next reader resolves them again
+    (after the launch target is bound)."""
     from nbxtensor.ops import _configs
     _configs._ACTIVE_PROFILE.clear()
+    _configs._DEVICE_FACTS.clear()

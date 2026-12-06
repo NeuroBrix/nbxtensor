@@ -1354,18 +1354,53 @@ def device_limits() -> Dict[str, int]:
     bindings do not import, no device answers, or the device raises, the refusal is `MetalUnavailableError` and its
     text is the reason alone ("MTLCreateSystemDefaultDevice() returned no device", or the exception's type and text),
     for the caller to state in its own words. The values are returned as the device states them."""
+    return _ask_system_device(lambda Metal, device: {"working_set_bytes": int(device.recommendedMaxWorkingSetSize()),
+                                                     "max_buffer_bytes": int(device.maxBufferLength())})
+
+
+def _ask_system_device(ask):
+    """`ask(Metal, device)` on the system's default device, asked through `Metal.MTLCreateSystemDefaultDevice()` and
+    nothing else (no runtime, no queue); every failure is `MetalUnavailableError` with its reason alone."""
     try:
         import Metal                                    # pyobjc-framework-Metal
         device = Metal.MTLCreateSystemDefaultDevice()
         if device is None:
             raise MetalUnavailableError("MTLCreateSystemDefaultDevice() returned no device")
-        limits = {"working_set_bytes": int(device.recommendedMaxWorkingSetSize()),
-                  "max_buffer_bytes": int(device.maxBufferLength())}
+        return ask(Metal, device)
     except MetalUnavailableError:
         raise
     except Exception as exc:                            # said, never swallowed
         raise MetalUnavailableError(f"{type(exc).__name__}: {exc}") from exc
-    return limits
+
+
+#: the lengths the heap alignment is asked at: every power of two from 1 B to 1 MiB, and the odd lengths around a page
+HEAP_ALIGN_LENGTHS = tuple(sorted({1 << k for k in range(21)} | {255, 257, 4095, 4097, 65535, 65537}))
+
+
+def device_answers(lengths=HEAP_ALIGN_LENGTHS) -> Dict[str, object]:
+    """The Apple GPU's own answers to the facts the library reads at first launch, asked of the system device as
+    `device_limits` asks it (no runtime opened; refused as it is when no device answers at all):
+    `has_unified_memory` (`hasUnifiedMemory`), `max_threadgroup_memory` (`maxThreadgroupMemoryLength`),
+    `working_set_bytes` (`recommendedMaxWorkingSetSize`), `max_buffer_bytes` (`maxBufferLength`) and `heap_aligns`,
+    the alignment `heapBufferSizeAndAlignWithLength:options:` gives a shared-storage buffer, by length. Each answer is
+    asked on its own: one the device raises on is that answer's `MetalUnavailableError` (the reason alone), never the
+    loss of the others. Raw: whether the alignment is one value is the reader's question (`backend.device_facts`)."""
+    def ask(Metal, device):
+        shared = Metal.MTLResourceStorageModeShared
+        calls = {"has_unified_memory": lambda: bool(device.hasUnifiedMemory()),
+                 "max_threadgroup_memory": lambda: int(device.maxThreadgroupMemoryLength()),
+                 "working_set_bytes": lambda: int(device.recommendedMaxWorkingSetSize()),
+                 "max_buffer_bytes": lambda: int(device.maxBufferLength()),
+                 "heap_aligns": lambda: {int(n): int(device.heapBufferSizeAndAlignWithLength_options_(n, shared).align)
+                                         for n in lengths}}
+        out = {}
+        for key, call in calls.items():
+            try:
+                out[key] = call()
+            except Exception as exc:                    # this answer's refusal, kept beside the others
+                out[key] = MetalUnavailableError(f"{type(exc).__name__}: {exc}")
+        return out
+    return _ask_system_device(ask)
 
 
 #: each limit's device call, named in its refusal
