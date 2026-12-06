@@ -92,7 +92,11 @@ def release_device_context(index: int):
     there first, then the device's context with every allocation, module and stream in it
     (`memory.device_context.release_device_context`). A named `ContextRelease` (`status`: "released",
     "nothing_held" — no context there, Metal, or no device backend — or "refused" with its `reason`), never raised.
-    Using the device again afterwards opens a new context."""
+
+    The device may be used again afterwards: that opens a new context, as a first use does. Tensors still alive at the
+    release are not refused: their memory went with the old context, and their later frees are no-ops for its dead
+    generation, even when the new context has handed their addresses out again — the new allocations there are never
+    freed nor parked by them, and the device's live bytes count exactly what the new context holds."""
     from nbxtensor.memory.device_context import release_device_context as release
     return release(index)
 

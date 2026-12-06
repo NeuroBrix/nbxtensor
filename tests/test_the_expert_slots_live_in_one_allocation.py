@@ -46,7 +46,7 @@ class _Driver:
         self.mallocs.append((ptr, int(nbytes)))
         return ptr
 
-    def free_cuda(self, ptr):
+    def free_cuda(self, ptr, *owner):
         self.frees.append(ptr)
 
 

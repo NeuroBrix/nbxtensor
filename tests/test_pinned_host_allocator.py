@@ -454,7 +454,7 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
 
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(ops.set_device))
     monkeypatch.setattr(DeviceAllocator, "malloc_cuda", staticmethod(lambda n: 0x9000))
-    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda p: None))
+    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda p, *owner: None))
     monkeypatch.setattr(DeviceAllocator, "memcpy_async", staticmethod(ops.memcpy_async))
 
     cpu_t = NBXTensor(0x2000, (8,), (1,), NBXDtype.float32, "cpu", owns_data=False, pinned=True)

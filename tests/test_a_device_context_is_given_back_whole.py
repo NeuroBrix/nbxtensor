@@ -145,7 +145,8 @@ def two_devices(monkeypatch):
     """The allocator's tables on a pool of two devices, each with a block a tensor holds and a free remainder."""
     pool = SegmentPool(on_block=DA._block_reported)
     for name, value in (("_POOL", pool), ("_cuda_ptr_device", {}), ("_cuda_ptr_size", {}), ("_cuda_ptr_epoch", {}),
-                        ("_cuda_live_bytes", {}), ("_range_bases", []), ("_range_size", {}), ("_VMM", {})):
+                        ("_cuda_live_bytes", {}), ("_range_bases", []), ("_range_size", {}), ("_VMM", {}),
+                        ("_device_generation", {}), ("_retired_ptrs", {}), ("_interceptor", None)):
         monkeypatch.setattr(DA, name, value)
     monkeypatch.setattr(_rt, "device_memory", lambda: pytest.fail("the driver was asked to free a retired address"))
     held = {}
@@ -183,3 +184,106 @@ def test_a_driver_forgets_the_modules_of_that_device_only():
 def test_the_backend_tables_name_the_reset():
     assert _rt._GPU_BACKENDS["cuda"]["context_reset"] == _CUDA
     assert _rt._GPU_BACKENDS["hip"]["context_reset"] == _HIP
+
+
+def _issue(pool, dev, base, seg=4 << 20, size=2 << 20):
+    """The driver hands `base` to the current context of `dev` (a new segment) and the pool carves a block from it,
+    the allocator's tables recording it as `malloc_direct` does; the block's pointer."""
+    pool.add_free_segment(dev, base, seg, size)
+    ptr = pool.take(dev, size)
+    DA._cuda_ptr_size[ptr], DA._cuda_ptr_device[ptr] = pool.alloc_size.pop(ptr, size), dev
+    DA._cuda_ptr_epoch[ptr] = DA._alloc_epoch
+    DA._range_add(ptr, seg)
+    DA._cuda_live_bytes[dev] = DA._cuda_live_bytes.get(dev, 0) + seg
+    return ptr
+
+
+def test_an_address_reused_after_the_release_is_never_freed_by_its_dead_owner(two_devices, monkeypatch):
+    # qa B1: the old owner of X holds generation g; the device is released; the new context's driver hands X out
+    # again; the old owner's free must not park nor free the NEW block, nor touch the new context's live bytes
+    pool, held = two_devices
+    x, g = held[1], DA.generation(1)
+    DA.retire_device(1)
+    assert DA.generation(1) == g + 1 and DA.generation(0) == 0
+    assert _issue(pool, 1, x) == x                       # the same address, now the new context's block
+    DA.free_direct(x, 1, g)                              # the old tensor dropped after the reuse
+    assert not pool.blocks[x][3] and DA.holds(x)         # the new block: still allocated, not parked
+    assert DA._cuda_ptr_device[x] == 1 and DA._cuda_live_bytes[1] == 4 << 20
+    DA.free_cuda(x, 1, g)                                # the same through the interceptor seam
+    assert not pool.blocks[x][3] and DA._cuda_live_bytes[1] == 4 << 20
+    DA.free_direct(x, 1, DA.generation(1))               # the new owner's free works as ever: parked in its segment
+    assert pool.blocks[x][3] and DA._cuda_live_bytes[1] == 4 << 20
+    assert pool.take(1, 2 << 20) == x                    # and handed out again on the live context
+
+
+def test_a_dead_generation_s_free_never_reaches_an_interceptor(two_devices, monkeypatch):
+    from nbxtensor.memory.allocator import AllocatorInterceptor
+    seen = []
+
+    class _Seam(AllocatorInterceptor):
+        def free(self, direct, ptr):
+            seen.append(ptr)
+            return direct(ptr)
+    monkeypatch.setattr(DA, "_interceptor", _Seam())
+    pool, held = two_devices
+    g = DA.generation(1)
+    DA.retire_device(1)
+    DA.free_cuda(held[1], 1, g)
+    assert seen == []                                    # a slab keyed by address never sees it either
+    DA.free_cuda(held[0], 0, DA.generation(0))
+    assert seen == [held[0]]
+
+
+@pytest.mark.parametrize("free", ["free_direct", "free_cuda"])
+def test_a_legacy_free_of_a_dead_pointer_never_reaches_the_driver(two_devices, free):
+    # an owner that carries no generation: the retired address has no record left, and the free of an address the
+    # library has no record of would go to the driver; the retired addresses are what stops it
+    pool, held = two_devices
+    DA.retire_device(1)
+    assert held[1] not in DA._cuda_ptr_device and held[1] not in DA._cuda_ptr_size   # the dead records are dropped
+    getattr(DA, free)(held[1])                           # the fixture's driver fails the test if it is asked
+    assert DA._cuda_live_bytes[1] == 0 and DA._cuda_live_bytes[0] == 4 << 20
+
+
+def test_an_owned_tensor_records_its_generation_and_frees_with_it(monkeypatch):
+    import gc
+    from nbxtensor.tensor import NBXTensor, NBXDtype
+    freed = []
+    monkeypatch.setattr(DA, "_device_generation", {1: 3})
+    monkeypatch.setattr(DA, "free_cuda", staticmethod(lambda *a: freed.append(a)))
+    t = NBXTensor(0x7000, (4,), (1,), NBXDtype.float32, "cuda", owns_data=True, device_idx=1)
+    v = NBXTensor(0x7000, (4,), (1,), NBXDtype.float32, "cuda", owns_data=False, device_idx=1, base=t)
+    assert t._generation == 3
+    del v
+    gc.collect()
+    assert freed == []                                   # a view owns nothing
+    del t
+    gc.collect()
+    assert freed == [(0x7000, 1, 3)]
+
+
+def test_a_tensor_alive_at_the_release_leaves_the_new_block_at_its_address_alone(two_devices):
+    import gc
+    from nbxtensor.tensor import NBXTensor, NBXDtype
+    pool, held = two_devices
+    x = held[1]
+    t = NBXTensor(x, (1 << 19,), (1,), NBXDtype.float32, "cuda", owns_data=True, device_idx=1)
+    DA.retire_device(1)
+    assert _issue(pool, 1, x) == x
+    del t
+    gc.collect()
+    assert not pool.blocks[x][3] and DA._cuda_ptr_device[x] == 1 and DA._cuda_live_bytes[1] == 4 << 20
+
+
+def test_the_slabs_of_a_released_device_leave_the_active_list(two_devices, monkeypatch):
+    # a dead slab left in the list would claim the free of a new tensor the new context put at the same address
+    from nbxtensor.memory import slab as S
+    monkeypatch.setattr(DA, "malloc_direct", staticmethod(lambda n, dev=None, pooled=True: (dev + 1) << 40))
+    monkeypatch.setattr(S, "ACTIVE_SLABS", [])
+    s0, s1 = S.SlabAllocator(1 << 16, 0), S.SlabAllocator(1 << 16, 1)
+    assert (s1.device, s1.generation) == (1, 0)
+    DA.retire_device(1)
+    S.forget_device(1)
+    assert S.ACTIVE_SLABS == [s0]
+    s1.retire()                                          # its release: a dead generation's free, no driver call
+    assert s1.base == 0

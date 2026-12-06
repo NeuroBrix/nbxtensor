@@ -38,7 +38,7 @@ def host(monkeypatch):
         return ctypes.addressof(buf)
 
     monkeypatch.setattr(DA, "malloc_direct", staticmethod(malloc))
-    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr: blocks.pop(ptr, None)))
+    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr, *owner: blocks.pop(ptr, None)))
     monkeypatch.setattr(DA, "memcpy_direct", staticmethod(lambda d, s, n, k=3: ctypes.memmove(d, s, n)))
     monkeypatch.setattr(DA, "memset_direct", staticmethod(lambda p, v, n: ctypes.memset(p, v, n)))
     monkeypatch.setattr(DA, "sync_direct", staticmethod(lambda: None))

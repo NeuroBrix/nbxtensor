@@ -20,8 +20,15 @@ Order (each step the library's own path, then the driver's):
      out (`DeviceAllocator.retire_device`); the launcher drops the modules it loaded there and its compiled-kernel
      handles (`ModuleDriver.forget_device`, `launcher.reset_caches`). A refused reset leaves the context alive and
      every table of the library as it was ("refused"): the device stays usable, minus the caches step 1 gave back.
-A context the process never opened is left alone ("nothing_held", step 1-3 skipped). Using the device again afterwards
-opens a new context, as a first use does.
+A context the process never opened is left alone ("nothing_held", step 1-3 skipped).
+
+After a release (the contract of reuse): the device may be used again, which opens a new context, as a first use does.
+The release is never refused because tensors are still alive (whoever asks for it cannot know that the collector ran):
+the retire moves the device's GENERATION on (`DeviceAllocator.generation`), and every owner of device memory in the
+library (a tensor, an arena, a slab, a staging buffer) frees with the generation it allocated in, so the free of an
+allocation of the old context is a named no-op (`DeviceAllocator.free_cuda`) — even when the new context's driver has
+handed the same address to a new allocation, which that free never releases, parks or uncounts. The device's live
+bytes count exactly what the new context holds.
 
 Backends: CUDA and HIP reset the context (the backend table's `context_reset`); Metal and a host without a GPU runtime
 hold no per-process device context, "nothing_held"; a backend whose table states no reset is "refused", naming it.
@@ -79,10 +86,14 @@ def _give_back_the_caches(device: int) -> None:
 
 def _forget_the_device(device: int) -> None:
     """Step 3 of the module's order, after a reset the driver answered with success: the library's tables of `device`
-    (addresses, modules, kernel handles) dropped; no driver call, everything they named is gone with the context."""
+    (addresses, slabs, modules, kernel handles) dropped; no driver call, everything they named is gone with the
+    context."""
     from nbxtensor.memory.allocator import DeviceAllocator
     DeviceAllocator.retire_device(device)
     import sys
+    slab = sys.modules.get("nbxtensor.memory.slab")              # never loaded: no slab carved
+    if slab is not None:
+        slab.forget_device(device)
     launcher = sys.modules.get("nbxtensor.backend.launcher")      # never loaded: no module, no kernel handle held
     if launcher is not None:
         forget = getattr(launcher._DRIVER, "forget_device", None)
@@ -93,7 +104,10 @@ def _forget_the_device(device: int) -> None:
 
 def release_device_context(device: int) -> ContextRelease:
     """Give back to the driver everything this process holds on `device` (module docstring): a named
-    `ContextRelease`, never an exception on a backend's or a driver's answer."""
+    `ContextRelease`, never an exception on a backend's or a driver's answer.
+
+    The device may be used again afterwards (a new context). The frees of the owners still alive at the release are
+    no-ops for their dead generation, whoever holds their addresses since; the device's live bytes stay exact."""
     device = int(device)
     try:
         backend = _rt.gpu_backend()

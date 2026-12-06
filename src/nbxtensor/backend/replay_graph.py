@@ -135,7 +135,7 @@ class CapturedPlan:
     """One bucket's action list as an instantiated CUDA graph."""
 
     __slots__ = ("api", "stream", "pre_event", "post_event",
-                 "graph", "gexec", "staging", "launches")
+                 "graph", "gexec", "staging", "staging_owner", "launches")
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  dev_idx) -> None:
@@ -151,6 +151,7 @@ class CapturedPlan:
         api = _CudaGraphAPI.get()
         self.api = api
         self.staging: List[int] = []
+        self.staging_owner = (None, None)   # (device, generation) the staging buffers were made in
         self.stream = ctypes.c_void_p()
         self.pre_event = ctypes.c_void_p()
         self.post_event = ctypes.c_void_p()
@@ -254,6 +255,9 @@ class CapturedPlan:
         malloc/memcpy are not capture-legal; the snapshots are plan constants, so one upload serves every launch).
         Returns {record index: device buffer}; the buffers are kept in `self.staging` for `destroy`."""
         staged = {}
+        if any(tag == "h" for tag, _ in records):
+            dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+            self.staging_owner = (dev, DeviceAllocator.generation(dev))
         for i, (tag, rec) in enumerate(records):
             if tag == "h":
                 dst, snap = rec
@@ -305,7 +309,7 @@ class CapturedPlan:
         for p in self.staging:
             if p:
                 # device staging buffers (see the "h" action handler)
-                DeviceAllocator.free_cuda(p)
+                DeviceAllocator.free_cuda(p, *self.staging_owner)
         self.staging = []
         if self.post_event.value:
             api.event_destroy(self.post_event)

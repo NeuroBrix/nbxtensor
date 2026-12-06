@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- **A process can give a device back whole before it exits**: `nbxtensor.device.release_device_context(index)` gives
-  the library's cached blocks, expandable-range chunks, cached page-locked buffers and loaded kernel modules on that
-  device back first, then resets the device's context, so the driver frees everything the process held there (the
-  context itself included) for another process to use at once. A tensor dropped afterwards frees nothing twice and its
-  address is never handed out again. The answer is named (`released`, `nothing_held`, `refused` with its reason), never
-  an exception: on Apple GPUs and on a host without a GPU it is `nothing_held`. When the driver refuses the reset, the
-  device stays usable as it was: the library forgets nothing that names it.
+- **A process can give a device back whole before it exits**: `nbxtensor.device.release_device_context(index)` gives the
+  library's cached blocks, expandable-range chunks, cached page-locked buffers and loaded kernel modules on that device
+  back first, then resets the device's context, so the driver frees everything the process held there (the context
+  itself included) for another process to use at once. The device may be used again afterwards: tensors still alive at
+  the release are not refused, and dropping them later frees nothing, even when the new context has handed their
+  addresses to new tensors, which they never touch; the memory the library reports for the device counts exactly the new
+  tensors. The answer is named (`released`, `nothing_held`, `refused` with its reason), never an exception: on Apple
+  GPUs and on a host without a GPU it is `nothing_held`. When the driver refuses the reset, the device stays usable as
+  it was: the library forgets nothing that names it.
 
 ## [0.1.17] - 2026-12-04
 ### Added

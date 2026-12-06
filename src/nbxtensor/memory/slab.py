@@ -23,6 +23,13 @@ ALIGN = 512       # matches typical device allocation granularity
 ACTIVE_SLABS: List["SlabAllocator"] = []
 
 
+def forget_device(dev: int) -> None:
+    """The slabs of `dev`'s context leave `ACTIVE_SLABS` once the device was given back (`release_device_context`): their
+    memory went with the context, their carved tensors' frees are no-ops (`DeviceAllocator.free_cuda`'s generation
+    rule), and a slab left there would claim the free of a new tensor the new context put at the same address."""
+    ACTIVE_SLABS[:] = [s for s in ACTIVE_SLABS if s.device != dev or s.generation == DeviceAllocator.generation(dev)]
+
+
 def _carve(free_list: List[Tuple[int, int]], need: int) -> Optional[int]:
     """First fit: the offset of the first free range holding `need` aligned bytes, the range shrunk; None if none."""
     for i, (off, sz) in enumerate(free_list):
@@ -79,7 +86,11 @@ class SlabAllocator:
     def __init__(self, nbytes: int, dev_idx: Optional[int]) -> None:
         self.size = int(nbytes)
         self.dev_idx = dev_idx
-        self.base = DeviceAllocator.malloc_direct(self.size, dev_idx)
+        # the device and its context's generation the slab is made in: its release frees with them (a no-op once the
+        # device is given back, `DeviceAllocator.free_cuda`)
+        self.device = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+        self.generation = DeviceAllocator.generation(self.device)
+        self.base = DeviceAllocator.malloc_direct(self.size, self.device)
         self.free_list: List[Tuple[int, int]] = [(0, self.size)]
         self.allocs: Dict[int, Tuple[int, int]] = {}  # ptr -> (off, sz)
         self.shortfall = 0  # aligned bytes we could not serve
@@ -122,7 +133,7 @@ class SlabAllocator:
 
     def _release_now(self) -> None:
         if self.base:
-            DeviceAllocator.free_direct(self.base)
+            DeviceAllocator.free_direct(self.base, self.device, self.generation)
             self.base = 0
         if self in ACTIVE_SLABS:
             ACTIVE_SLABS.remove(self)

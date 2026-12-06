@@ -36,7 +36,7 @@ def fake_direct(monkeypatch):
         return p
 
     monkeypatch.setattr(DA, "malloc_direct", staticmethod(malloc))
-    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr: None))
+    monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr, *owner: None))
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DA, "_interceptor", None)
     monkeypatch.setattr(S, "ACTIVE_SLABS", [])
