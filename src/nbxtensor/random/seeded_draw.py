@@ -113,6 +113,20 @@ def draw_from_masked_logits(logits: np.ndarray, temperature: float, *, top_p: fl
     return int((rng if rng is not None else np.random).choice(len(probs), p=probs))
 
 
+class UnusableDistribution(ValueError):
+    """A draw was asked of probabilities it cannot sample: not finite, or holding no mass (every logit -inf, a NaN
+    logit). Refused by name before the stream is drawn, so no draw is consumed."""
+
+
+def _refuse_unusable(p: np.ndarray, where: str) -> None:
+    """Refuse, by name, probabilities with a non-finite entry or no mass, before an inverse-CDF selection."""
+    if not np.all(np.isfinite(p)):
+        raise UnusableDistribution(f"{where}: the probabilities are not finite (a NaN or infinite logit, or every "
+                                   f"logit masked); no token is drawn from them")
+    if not p.sum() > 0.0:
+        raise UnusableDistribution(f"{where}: the probabilities hold no probability mass; no token is drawn from them")
+
+
 class SeededDrawStream:
     """One seeded uniform stream; the draw ORDER is the R30 contract."""
 
@@ -170,6 +184,7 @@ class SeededDrawStream:
             p = np.where(mask, p, 0.0)
             p /= p.sum()
 
+        _refuse_unusable(p, "SeededDrawStream.draw")
         u = self._rng.random()
         self.draws += 1
         chosen = int(np.searchsorted(np.cumsum(p), u,
@@ -228,10 +243,14 @@ class SeededDrawStream:
                 "margin": round(float(z[_t4[0]] - z[_t4[1]]), 6)
                 if _t4.size > 1 else None,
             }
+        if np.isnan(z).any() or not np.isfinite(z).any():
+            raise UnusableDistribution("SeededDrawStream.draw_chattts: the probabilities are not finite (a NaN logit, "
+                                       "or every logit masked); no token is drawn from them")
         zk = z - z[np.isfinite(z)].max()
         p = np.exp(zk)
         p[~np.isfinite(zk)] = 0.0
         p /= p.sum()
+        _refuse_unusable(p, "SeededDrawStream.draw_chattts")
         u = self._rng.random()
         self.draws += 1
         chosen = int(np.searchsorted(np.cumsum(p), u,
