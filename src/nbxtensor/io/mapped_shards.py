@@ -16,10 +16,16 @@ import mmap
 from typing import Dict, Tuple
 
 
+def can_drop_pages() -> bool:
+    """Whether this OS and Python mmap module can advise the kernel to reclaim mapped file pages
+    (`mmap.mmap.madvise(mmap.MADV_DONTNEED)`)."""
+    return hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
+
+
 def drop_pages(m: mmap.mmap, offset: int, nbytes: int) -> Tuple[int, int]:
     """The page-aligned range around `nbytes` at `offset` in the mapping given back to the kernel; returns (start,
     length). A platform whose mmap cannot advise is refused by name, never left to swap."""
-    if not hasattr(m, "madvise") or not hasattr(mmap, "MADV_DONTNEED"):
+    if not can_drop_pages():
         raise RuntimeError("ZERO FALLBACK: this platform's mmap carries no madvise/MADV_DONTNEED — a mapped weight's "
                            "pages cannot be given back after a copy")
     start = offset - offset % mmap.PAGESIZE
