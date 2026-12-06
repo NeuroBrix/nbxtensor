@@ -486,11 +486,14 @@ def fits_shared_memory(nbytes: int) -> bool:
 def arch_smem_budget() -> Optional[int]:
     """`memory.max_shared_memory_per_block` for the executing hardware.
 
-    Read from the vendor YAML, never from the driver — the driver is asked
-    only WHICH profile applies, which is identification and not a hardware
-    parameter. Returns None when no profile matches, and the caller must then
-    leave the config space alone rather than guess a budget: filtering on an
-    invented number would silently delete working configs.
+    A hardware limit is resolved in one order: STATED in the device file wins
+    (a value measured on a real card of that family); otherwise READ from the
+    driver at the card's first launch (`backend.device_facts.read`, kept by the
+    application and merged into the device's description, where this reads
+    it); otherwise REFUSED by name. Returns None when no profile matches, and
+    the caller must then leave the config space alone rather than guess a
+    budget: filtering on an invented number would silently delete working
+    configs.
     """
     # yaml FIRST, before anything touches the launcher. Measured 2026-09-16 on
     # M4 Pro: resolving the target imports the Metal backend's compiler, which is

@@ -507,6 +507,7 @@ class CudaDriver(ModuleDriver):
     # It is the number an over-large tile is refused against.
     CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN = 97
     CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
+    CU_DEVICE_ATTRIBUTE_INTEGRATED = 18        # the device draws on the host's memory (CUdevice_attribute)
 
     @classmethod
     def instance(cls) -> "CudaDriver":
@@ -573,11 +574,8 @@ class CudaDriver(ModuleDriver):
     def capability_of(self, ordinal: int) -> int:
         """Compute capability (70 for sm_70) of the visible device `ordinal`, asked of the driver by its ordinal: a
         device attribute, read without selecting the device and without a context on it."""
-        dev = ctypes.c_int(int(ordinal))
-        major, minor = ctypes.c_int(), ctypes.c_int()
-        self._check(self.lib.cuDeviceGetAttribute(ctypes.byref(major), self.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev), "cuDeviceGetAttribute")
-        self._check(self.lib.cuDeviceGetAttribute(ctypes.byref(minor), self.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev), "cuDeviceGetAttribute")
-        return major.value * 10 + minor.value
+        return (self._attribute(self.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, ordinal) * 10
+                + self._attribute(self.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, ordinal))
 
     def pci_bus_id_of(self, ordinal: int) -> str:
         """The PCI bus id ("0000:3B:00.0") of the visible device `ordinal`, asked of the driver
@@ -589,33 +587,34 @@ class CudaDriver(ModuleDriver):
         self._check(self.lib.cuDeviceGetPCIBusId(bus, ctypes.c_int(64), dev), "cuDeviceGetPCIBusId")
         return bus.value.decode()
 
-    def max_shared_memory_per_block(self) -> int:
-        """The device's opt-in shared-memory ceiling per block, in bytes.
+    def _attribute(self, attr: int, ordinal: Optional[int] = None) -> int:
+        """Device attribute `attr` (cuDeviceGetAttribute) of the visible device `ordinal` (None: the current one), read
+        without a context on it."""
+        if ordinal is None:
+            from nbxtensor.memory.allocator import DeviceAllocator
+            ordinal = DeviceAllocator.get_device()
+        out = ctypes.c_int()
+        self._check(self.lib.cuDeviceGetAttribute(ctypes.byref(out), attr, ctypes.c_int(int(ordinal))),
+                    "cuDeviceGetAttribute")
+        return int(out.value)
+
+    def max_shared_memory_per_block(self, ordinal: Optional[int] = None) -> int:
+        """The device's opt-in shared-memory ceiling per block, in bytes (`ordinal`: a visible device, None the current
+        one).
 
         Asked of the DRIVER, not of a table of names. A table is right until
-        the next card ships; a driver query is right forever. The vendor YAMLs
-        keep their role — good defaults and the name in a certificate path —
-        but a hard limit is never one of their answers.
+        the next card ships; a driver query is right forever. A device file
+        that states it was measured on a card of that family; elsewhere the
+        driver's answer is the fact (ops/_configs.arch_smem_budget).
 
         Read once per process and cached by the caller, never per launch.
         """
-        from nbxtensor.memory.allocator import DeviceAllocator
-        dev = ctypes.c_int(int(DeviceAllocator.get_device()))
-        out = ctypes.c_int()
-        self._check(self.lib.cuDeviceGetAttribute(
-            ctypes.byref(out),
-            self.CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN, dev),
-            "cuDeviceGetAttribute")
-        return int(out.value)
+        return self._attribute(self.CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN, ordinal)
 
-    def multiprocessor_count(self) -> int:
-        """The current device's streaming multiprocessors (CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)."""
-        from nbxtensor.memory.allocator import DeviceAllocator
-        dev = ctypes.c_int(int(DeviceAllocator.get_device()))
-        out = ctypes.c_int()
-        self._check(self.lib.cuDeviceGetAttribute(ctypes.byref(out), self.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev),
-                    "cuDeviceGetAttribute")
-        return int(out.value)
+    def multiprocessor_count(self, ordinal: Optional[int] = None) -> int:
+        """The device's streaming multiprocessors (CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT; `ordinal` None: the
+        current device)."""
+        return self._attribute(self.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, ordinal)
 
     def load(self, binary: bytes, name: str, shared: int):
         self._ensure_context()
@@ -721,6 +720,7 @@ class HipDriver(ModuleDriver):
     backend = "hip"
     ATTR_MAX_SHARED_PER_BLOCK = 74
     ATTR_MULTIPROCESSOR_COUNT = 63    # hipDeviceAttributeMultiprocessorCount, the same header
+    ATTR_INTEGRATED = 16              # hipDeviceAttributeIntegrated, the same header
     _SYMBOLS = ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel", "hipDeviceGetAttribute",
                 "hipGetErrorString")
 
@@ -756,10 +756,13 @@ class HipDriver(ModuleDriver):
             raise RuntimeError(f"NeuroBrix launcher: {what} failed ({ret}: "
                                f"{(msg or b'?').decode() if isinstance(msg, bytes) else msg})")
 
-    def _attribute(self, attr: int) -> int:
-        from nbxtensor.memory.allocator import DeviceAllocator
+    def _attribute(self, attr: int, ordinal: Optional[int] = None) -> int:
+        """Device attribute `attr` (hipDeviceGetAttribute) of the visible device `ordinal` (None: the current one)."""
+        if ordinal is None:
+            from nbxtensor.memory.allocator import DeviceAllocator
+            ordinal = DeviceAllocator.get_device()
         out = ctypes.c_int()
-        self._check(self.lib.hipDeviceGetAttribute(ctypes.byref(out), attr, ctypes.c_int(int(DeviceAllocator.get_device()))),
+        self._check(self.lib.hipDeviceGetAttribute(ctypes.byref(out), attr, ctypes.c_int(int(ordinal))),
                     "hipDeviceGetAttribute")
         return int(out.value)
 
@@ -781,11 +784,15 @@ class HipDriver(ModuleDriver):
         its warps — read, never defaulted: a wave32 kernel launched as wave64 runs twice its threads."""
         return (int(metadata.warp_size) * int(metadata.num_warps), 1, 1)
 
-    def max_shared_memory_per_block(self) -> int:
-        return self._attribute(self.ATTR_MAX_SHARED_PER_BLOCK)
+    def max_shared_memory_per_block(self, ordinal: Optional[int] = None) -> int:
+        return self._attribute(self.ATTR_MAX_SHARED_PER_BLOCK, ordinal)
 
-    def multiprocessor_count(self) -> int:
-        return self._attribute(self.ATTR_MULTIPROCESSOR_COUNT)
+    def multiprocessor_count(self, ordinal: Optional[int] = None) -> int:
+        return self._attribute(self.ATTR_MULTIPROCESSOR_COUNT, ordinal)
+
+    def integrated(self, ordinal: Optional[int] = None) -> int:
+        """1 when the device draws on the host's memory (hipDeviceAttributeIntegrated)."""
+        return self._attribute(self.ATTR_INTEGRATED, ordinal)
 
     def load(self, binary: bytes, name: str, shared: int):
         from nbxtensor.memory.allocator import DeviceAllocator

@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unsupported`, ...) with its reason, never an exception: when page-locking is not available, the bytes stay in
   ordinary memory and the run goes on. Where the GPU already reads host memory in place, as on Apple silicon, the
   answer says so.
+- **The library reads the card's own facts from its driver at first launch**: `backend.device_facts.read(device)`
+  answers, for the card in the machine, its memory page granule, whether it shares the host's memory, its shared
+  memory per block, its compute units, its virtual-memory granularity and its memory budget, each with the driver
+  call it came from. A card no description file covers is no longer refused for want of those numbers; a fact the
+  card does not offer is left out, and one the driver cannot answer is refused by name, never guessed. A fact a
+  description file states from a measurement on a real card still wins over the reading.
 
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
