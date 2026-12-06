@@ -134,8 +134,9 @@ def variant_of(kernel, specialization, options, tiles) -> Tuple[str, Tuple[int, 
     qual = f"{getattr(kernel.fn, '__module__', '?')}.{kernel.__name__}"
     vid = json.dumps([qual, spec, rest])
     from nbxtensor.ops.ew_tile import stated_stages
-    stages = stated_stages(options)
-    return vid, (int(tiles["tile"]), int(options.get("num_warps", _default_option(kernel, "num_warps"))),
+    warps, stages = options.get("num_warps"), stated_stages(options)
+    # the backend's own default is asked only for what the launch leaves unstated (a stated launch reads no device)
+    return vid, (int(tiles["tile"]), int(_default_option(kernel, "num_warps") if warps is None else warps),
                  int(_default_option(kernel, "num_stages") if stages is None else stages))
 
 
