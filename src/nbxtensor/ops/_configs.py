@@ -362,8 +362,12 @@ def smem_bytes_for_config(config, dtype_bytes: int = 2) -> int:
     return (m * k + k * n) * dtype_bytes * stages
 
 
-def _profiles_for(wanted: str):
+def _profiles_for(wanted: str, facts=None, backend=None):
     """Match the hardware profiles against one arch string.
+
+    `facts` (with `backend`): the read facts (`backend.device_facts.read`) of the card whose arch `wanted` is: a file
+    that describes that card is resolved through `device_files.merged` with them (stated > read > ... ), so a key the
+    file leaves unstated is the card's read answer. None: the files as stated (an arch asked without its card).
 
     Lifted verbatim out of `arch_smem_budget` on 2026-09-17 so that the
     profile can be resolved from an arch ALONE. It used to be reachable
@@ -389,13 +393,15 @@ def _profiles_for(wanted: str):
     _UNDOCUMENTED.pop(wanted, None)
     for vendor, name, path in device_files.names():
         try:
-            cfg = device_files.merged(vendor, name)      # a key written in both halves is refused, never skipped
+            cfg = device_files.merged((vendor, name))    # a key written in both halves is refused, never skipped
         except yaml.YAMLError:                            # pragma: no cover — an unparsable file describes nothing
             continue
         declared = str(cfg.get("compute_capability", "")).strip().lower()
         if not declared:
             continue
         cfg = _for_capability(cfg, wanted)
+        if facts is not None and _describes(declared, wanted, cfg):
+            cfg = device_files.merged(cfg, facts, backend=backend)
         budget = (cfg.get("memory") or {}).get("max_shared_memory_per_block")
         if not budget:
             continue
@@ -446,6 +452,66 @@ def _profiles_for(wanted: str):
     return exact if exact is not None else same_family
 
 
+def _describes(declared: str, wanted: str, cfg: dict) -> bool:
+    """Whether a file declaring `declared` (its `compute_capability_matches` in `cfg`) is one `_profiles_for` may
+    choose for `wanted`: the same capability, the same major, or a declared prefix of it."""
+    if declared == wanted:
+        return True
+    if "." in declared and "." in wanted and declared.split(".")[0] == wanted.split(".")[0]:
+        return True
+    return any(wanted.startswith(str(m).strip().lower()) for m in (cfg.get("compute_capability_matches") or []))
+
+
+#: the facts of the card the process launches on, as the picker read them once (`device_files.forget` clears):
+#: {"backend", "answer"}; an answer refused whole is kept as {"refused": {"*": {"why", "source"}}}
+_DEVICE_FACTS: dict = {}
+
+
+def _device_facts():
+    """(backend, the current card's `device_facts.read` answer), read once per process — only when no device file
+    states what the picker needs (a file that states it is never second-guessed by a driver call here)."""
+    if "answer" not in _DEVICE_FACTS:
+        from nbxtensor.backend import device_facts
+        try:
+            from nbxtensor.backend import runtime
+            backend = runtime.gpu_backend()
+            answer = device_facts.read(None)
+        except device_facts.DeviceFactUnreadable as exc:
+            backend, answer = None, {"facts": {}, "documented": {}, "refused": {"*": {"why": str(exc),
+                                                                                     "source": "device_facts.read"}}}
+        _DEVICE_FACTS.update(backend=backend, answer=answer)
+    return _DEVICE_FACTS["backend"], _DEVICE_FACTS["answer"]
+
+
+def _read_budget(wanted: str) -> Optional[int]:
+    """The shared memory per block of the card in force when no device file states it for `wanted`: its file resolved
+    with the card's read facts, else — a card no file covers, or a minor no file of its major documents — the card's
+    own read answer (`device_files.merged({}, facts)`), said once. None when the driver answered nothing (its refusal
+    kept for `fits_shared_memory` to name)."""
+    from nbxtensor.backend import device_files
+    backend, answer = _device_facts()
+    if not answer.get("facts"):
+        return None
+    budget = _profiles_for(wanted, answer, backend)
+    if budget is not None:
+        return budget
+    own = device_files.merged({}, answer, backend=backend)
+    budget = (own.get("memory") or {}).get("max_shared_memory_per_block")
+    if budget:
+        _UNDOCUMENTED.pop(wanted, None)
+        source = answer["facts"]["shared_memory_per_block_bytes"]["source"]
+        if wanted not in _READ_ANNOUNCED:
+            _READ_ANNOUNCED.add(wanted)
+            _log.warning(f"[PROFILE] {wanted!r}: no device file states its shared memory per block; read from its "
+                         f"driver: {budget} ({source}). A device file of its own is what makes it optimal.")
+        return int(budget)
+    return None
+
+
+#: capabilities whose budget was said read from the driver, once per process
+_READ_ANNOUNCED: set = set()
+
+
 #: {capability: [the files of its major that do not document it]} — the reason a budget resolved to None. Kept per
 #: capability: `fits_shared_memory`'s refusal names only the capability in force (`_IN_FORCE`), never another one a
 #: process resolved earlier.
@@ -478,6 +544,10 @@ def fits_shared_memory(nbytes: int) -> bool:
         files = _UNDOCUMENTED.get(c)
         why = (f"capability {c} is documented by no file of its major ({', '.join(files)}: not in their "
                f"memory.by_capability)") if files else ""
+        refused = ((_DEVICE_FACTS.get("answer") or {}).get("refused") or {})
+        said = refused.get("shared_memory_per_block_bytes") or refused.get("*")
+        if said:
+            why = (why + "; " if why else "") + f"the driver did not answer it: {said['why']}"
         raise RuntimeError("ZERO FALLBACK: a config space is pruned by memory.max_shared_memory_per_block, which the "
                            "hardware profile in force does not declare" + (f" ({why})" if why else ""))
     return int(nbytes) <= int(budget)
@@ -486,14 +556,14 @@ def fits_shared_memory(nbytes: int) -> bool:
 def arch_smem_budget() -> Optional[int]:
     """`memory.max_shared_memory_per_block` for the executing hardware.
 
-    A hardware limit is resolved in one order: STATED in the device file wins
-    (a value measured on a real card of that family); otherwise READ from the
-    driver at the card's first launch (`backend.device_facts.read`, kept by the
-    application and merged into the device's description, where this reads
-    it); otherwise REFUSED by name. Returns None when no profile matches, and
-    the caller must then leave the config space alone rather than guess a
-    budget: filtering on an invented number would silently delete working
-    configs.
+    A hardware limit is resolved in one order (`backend.device_files.merged`):
+    STATED in the device file wins (a value measured on a real card of that
+    family); otherwise READ from the card's driver (`backend.device_facts.read`,
+    asked once per process and only when no file states it: `_read_budget`), so
+    a card no device file covers runs on its own answer; otherwise None, which
+    `fits_shared_memory` refuses by name (with the driver's refusal). The caller
+    must then leave the config space alone rather than guess a budget:
+    filtering on an invented number would silently delete working configs.
     """
     # yaml FIRST, before anything touches the launcher. Measured 2026-09-16 on
     # M4 Pro: resolving the target imports the Metal backend's compiler, which is
@@ -547,7 +617,8 @@ def arch_smem_budget() -> Optional[int]:
     wanted = (f"{arch // 10}.{arch % 10}" if isinstance(arch, int)
               else str(arch).strip().lower())
     _IN_FORCE["capability"] = wanted
-    return _profiles_for(wanted)
+    budget = _profiles_for(wanted)
+    return budget if budget is not None else _read_budget(wanted)
 
 
 #: (target, profile) pairs already announced, so the notice is said once per

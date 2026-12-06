@@ -507,6 +507,14 @@ class LevelZeroRuntime:
                     "zeDeviceGetCacheProperties")
         return int(line.cacheLineSize) or None
 
+    def vmm_page_size(self, index: Optional[int] = None) -> int:
+        """The page a virtual-memory reservation of the smallest size aligns to on the device
+        (zeVirtualMemQueryPageSize(context, device, size=1)), in bytes. A failed call is refused by name."""
+        page = ctypes.c_size_t(0)
+        self._check(self.lib.zeVirtualMemQueryPageSize(self.context(index), self.device(index), ctypes.c_size_t(1),
+                                                       ctypes.byref(page)), "zeVirtualMemQueryPageSize")
+        return int(page.value)
+
     def driver_version(self, index: Optional[int] = None) -> str:
         """The driver version as SYCL's Level Zero adapter states it (intel/llvm, unified-runtime level_zero
         common/platform.cpp): Intel's version string (zeIntelGetDriverVersionString) when the driver exports it, else

@@ -1,10 +1,12 @@
 """The backend table: what each backend's driver call for a device fact is named, the facts a backend has no driver call
-for (stated once per backend, with the document they come from), and how the library launches on each backend. Data
-only, one place; `backend.device_facts` reads it (`read`, `launch_facts`), nothing else does.
+for (stated once per backend, with the vendor page they come from), the description key each fact answers, and how the library launches on each
+backend. Data only, one place; `backend.device_facts` (`read`, `launch_facts`) and `backend.device_files` (`merged`)
+read it, nothing else does.
 
-A documented constant is never a per-chip value: it is the backend's, and a chip of that backend whose driver answers
-the fact is read instead. Each constant names its document; one not yet checked against its document says
-"UNVERIFIED: <what>" in its source until it is.
+A documented constant is never a per-chip value and never a read fact: it is the backend's, its source is
+`documented:<the vendor page's URL>`, `read` returns it apart (`documented`), and `device_files.merged` ranks it below
+what the driver answers. A fact whose value differs from chip to chip is never documented here: it is read (the AMD
+cache line, through HSA), and where it cannot be read an application's policy answers it, below the read.
 """
 from __future__ import annotations
 
@@ -17,19 +19,24 @@ FACT_SOURCES = {
         "vmm_granularity_bytes": "cuMemGetAllocationGranularity(CU_MEM_ALLOC_GRANULARITY_MINIMUM)",
         "device_memory_budget_bytes": "nvmlDeviceGetMemoryInfo(total)",
     },
-    # attribute ids as hip_runtime_api.h numbers them (the header Triton ships in backends/amd/include, checked
-    # 2026-12-06: Integrated 16, MultiprocessorCount 63, MaxSharedMemoryPerBlock 74)
+    # attribute ids as hip_runtime_api.h numbers them (the header Triton ships in backends/amd/include, counted
+    # 2026-12-06: Integrated 16, MultiprocessorCount 63, MaxSharedMemoryPerBlock 74,
+    # VirtualMemoryManagementSupported 89)
     "hip": {
         "unified_memory": "hipDeviceGetAttribute(hipDeviceAttributeIntegrated=16)",
         "shared_memory_per_block_bytes": "hipDeviceGetAttribute(hipDeviceAttributeMaxSharedMemoryPerBlock=74)",
         "compute_units": "hipDeviceGetAttribute(hipDeviceAttributeMultiprocessorCount=63)",
+        "vmm_granularity_bytes": "hipMemGetAllocationGranularity(hipMemAllocationGranularityMinimum)",
         "device_memory_budget_bytes": "hipMemGetInfo(total)",
+        "state_page_granule_bytes": "hsa_agent_get_info(HSA_AMD_AGENT_INFO_CACHELINE_SIZE)",
     },
     "xpu": {
         "unified_memory": "zeDeviceGetProperties(ZE_DEVICE_PROPERTY_FLAG_INTEGRATED)",
         "shared_memory_per_block_bytes": "zeDeviceGetComputeProperties(maxSharedLocalMemory)",
         "compute_units": "zeDeviceGetProperties(numSlices * numSubslicesPerSlice)",
+        "vmm_granularity_bytes": "zeVirtualMemQueryPageSize(size=1)",
         "device_memory_budget_bytes": "zeDeviceGetMemoryProperties(sum of totalSize)",
+        "max_buffer_bytes": "zeDeviceGetProperties(maxMemAllocSize)",
         "state_page_granule_bytes": ("zeDeviceGetCacheProperties(ze_device_cache_line_size_ext_t.cacheLineSize, "
                                      "ZE_extension_device_cache_line_size)"),
     },
@@ -37,41 +44,45 @@ FACT_SOURCES = {
         "unified_memory": "MTLDevice.hasUnifiedMemory",
         "shared_memory_per_block_bytes": "MTLDevice.maxThreadgroupMemoryLength",
         "device_memory_budget_bytes": "MTLDevice.recommendedMaxWorkingSetSize",
+        "max_buffer_bytes": "MTLDevice.maxBufferLength",
         "state_page_granule_bytes": ("MTLDevice.heapBufferSizeAndAlign(length, MTLResourceStorageModeShared).align, "
                                      "the same for every length 1 B..1 MiB"),
     },
 }
 
-#: facts a backend has no driver call for, stated once for the backend with their document. Level Zero's line is
-#: read through its extension where the driver has it, and this is its answer only where the driver does not.
+#: facts a backend has no driver call for, stated once for the backend with the vendor page they come from (ranked below
+#: a read fact). Level Zero's line is read through its extension where the driver has it; this is its answer only where
+#: the driver does not.
 DOCUMENTED = {
     "cuda": {
-        # The CUDA runtime's cudaDeviceAttr has no cache-line or transaction-size attribute (checked 2026-12-06
-        # against the CUDA Runtime API reference, enum cudaDeviceAttr).
+        # no cudaDeviceAttr / CUdevice_attribute states a line or transaction size (the CUDA Runtime API reference,
+        # enum cudaDeviceAttr, read 2026-12-06)
         "state_page_granule_bytes": {
             "value": 128,
-            "source": ("documented:CUDA C++ Best Practices Guide, 10.2.1 Coalesced Access to Global Memory "
-                       "(128-byte aligned segments; no cudaDeviceAttr states a line size)"),
-        },
-    },
-    "hip": {
-        "state_page_granule_bytes": {
-            "value": 128,
-            "source": ("documented:AMD CDNA 3 white paper, L2 cache line (UNVERIFIED: the 128-byte line is not stated "
-                       "in the ROCm GPU architecture pages read 2026-12-06; HSA_AMD_AGENT_INFO_CACHELINE_SIZE=0xA001 "
-                       "(hsa_ext_amd.h) answers it on Linux and is not read by nbxtensor yet: no HSA wrapper, and "
-                       "no HSA on Windows)"),
+            "source": ("documented:https://docs.nvidia.com/cuda/archive/12.2.2/cuda-c-programming-guide/index.html"
+                       "#device-memory-accesses (device memory is accessed via 32-, 64- or 128-byte transactions, "
+                       "naturally aligned: 128 bytes is the widest)"),
         },
     },
     "xpu": {
         "state_page_granule_bytes": {
             "value": 64,
-            "source": ("documented:oneAPI GPU Optimization Guide, Prefetch (a 64-byte cache line) and GPU Roofline "
-                       "(DRAM to L2 by 64-byte lines), read 2026-12-06; the driver does not answer "
-                       "ZE_extension_device_cache_line_size"),
+            "source": ("documented:https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/"
+                       "2025-2/prefetching.html (the hardware fetches the whole 64-byte cache line; the driver does "
+                       "not answer ZE_extension_device_cache_line_size)"),
         },
     },
 }
+
+#: the device-description key each fact answers (`device_files.merged`); the facts not listed are the device's own
+#: (its memory budget, its compute units, ...) and are read, never written into a description
+DESCRIPTION_KEYS = {
+    "state_page_granule_bytes": "memory.state_page_granule_bytes",
+    "shared_memory_per_block_bytes": "memory.max_shared_memory_per_block",
+}
+
+#: the description key each launch fact answers (`device_files.merged`)
+LAUNCH_KEYS = {"async_release": "memory.async_release"}
 
 #: how the library launches on each backend, a fact of the library and not of a chip
 LAUNCH = {

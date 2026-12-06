@@ -5,14 +5,21 @@ An application may still provide its own answer through `nbxtensor.host` (NeuroB
 profile declares); with none provided, the library's reading here is the answer.
 
 - `read(device_index)`: the card's own facts, read from its driver (an application calls it once, at the card's first
-  launch, and keeps the answer): one entry per fact the backend answers, `{"value": int | bool, "source": str}`, keyed
-  by the hardware-profile key it answers — `state_page_granule_bytes`, `unified_memory`,
-  `shared_memory_per_block_bytes`, `compute_units`, `vmm_granularity_bytes`, `device_memory_budget_bytes`. A fact the
-  backend does not offer is ABSENT; a fact it offers and cannot answer is refused by name (`DeviceFactUnreadable`),
-  never None and never a default. The driver calls are the wrappers the library already has (`launcher.CudaDriver` /
-  `HipDriver`, `memory.vmm.Vmm`, `process_memory`, `level_zero`, `metal_device.device_answers`); the call behind each
-  fact and the facts a backend has no call for are the backend table's (`backend_constants`). `facts_from` is the
-  decision alone (raw answers -> facts), so a backend this machine does not have is proven on recorded answers.
+  launch, and keeps the answer), keyed by the hardware-profile key each answers — `state_page_granule_bytes`,
+  `unified_memory`, `shared_memory_per_block_bytes`, `compute_units`, `vmm_granularity_bytes`,
+  `device_memory_budget_bytes`, `max_buffer_bytes` — in THREE maps:
+    `facts`: {fact: {"value": int | bool, "source": the driver call}}, what the driver answered now;
+    `documented`: {fact: {"value", "source": "documented:<vendor URL> ..."}}, a backend value no driver call answers,
+      never mixed with the read facts (`device_files.merged` ranks it below them, with the policies);
+    `refused`: {fact: {"why", "source"}}, a fact the backend offers whose call failed here (the HIP cache line on a
+      host with no HSA runtime): refused PER FACT, one refusal never drops the others.
+  A fact the backend does not offer is in none of them. Only a backend with no reader at all is refused whole
+  (`DeviceFactUnreadable`, fact "*"). Never None, never a default. The driver calls are the wrappers the library
+  already has (`launcher.CudaDriver` / `HipDriver`, `memory.vmm.Vmm`, `process_memory`, `level_zero`,
+  `metal_device.device_answers`, `hsa`); the call behind each fact and the documented values are the backend table's (`backend_constants`). `facts_from` is the decision alone (raw answers -> the three maps), so a
+  backend this machine does not have is proven on recorded answers.
+  It serves the library and the Triton branch of an application ONLY: a PyTorch branch reads its facts with its own
+  framework's calls and never calls nbxtensor (NeuroBrix red line R34).
 - `launch_facts(backend)`: how the library launches on the backend (`async_release`), the backend table's.
 - `host_shares_memory_with_device()`: the current device's `unified_memory`, through the same reader.
 - `kernels_carry_fp64()`: whether the backend's kernels compute float64 — Metal: no (the Metal Shading Language has
@@ -154,6 +161,16 @@ class _HipAnswers:
     def multiprocessor_count(self):
         return self._driver().multiprocessor_count(self.index)
 
+    def vmm_granularity(self):
+        """The minimum granularity, or None when the device has no virtual memory management."""
+        return self._driver().vmm_granularity(self.index)
+
+    def cache_line_size(self):
+        """The cache line of the HSA agent at the device's PCI location (`backend.hsa`; refused where the host has no
+        HSA runtime, as on Windows)."""
+        from nbxtensor.backend.hsa import HsaAgents
+        return HsaAgents().cacheline_size(self._driver().pci_location(self.index))
+
     def total_bytes(self):
         from nbxtensor.memory.allocator import DeviceAllocator
         return DeviceAllocator.device_total_bytes(self.index)
@@ -184,6 +201,12 @@ class _LevelZeroAnswers:
     def cache_line_size(self):
         return self._rt().cache_line_size(self.index)
 
+    def vmm_granularity(self):
+        return self._rt().vmm_page_size(self.index)
+
+    def max_buffer_bytes(self):
+        return int(self._rt().properties(self.index).maxMemAllocSize)
+
     def total_bytes(self):
         from nbxtensor.backend.level_zero import gpu_facts
         rt = self._rt()
@@ -212,7 +235,10 @@ class _MetalAnswers:
         if self.index is None:
             from . import runtime as _rt
             return bool(_rt.gpu_runtime().has_unified_memory)
-        return self.device_answers()["has_unified_memory"]
+        answer = self.device_answers()["has_unified_memory"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 #: backend -> its raw answers for one device index
@@ -229,26 +255,33 @@ def _driver_plan(a) -> dict:
         plan["vmm_granularity_bytes"] = lambda: _ABSENT if (g := a.vmm_granularity()) is None else g
     if hasattr(a, "cache_line_size"):
         plan["state_page_granule_bytes"] = lambda: _ABSENT if (n := a.cache_line_size()) is None else n
+    if hasattr(a, "max_buffer_bytes"):
+        plan["max_buffer_bytes"] = a.max_buffer_bytes
     return plan
 
 
 def _metal_plan(a) -> dict:
-    """Metal: one question to the device, each fact one of its answers; the heap alignment must be ONE value."""
+    """Metal: one question to the device, each fact one of its answers (an answer the device refused is that fact's
+    refusal alone); the heap alignment must be ONE value."""
     asked = {}
 
-    def raw():
+    def raw(key):
         if not asked:
             asked.update(a.device_answers())
-        return asked
+        value = asked[key]
+        if isinstance(value, Exception):
+            raise value
+        return value
 
     def granule():
-        aligns = raw()["heap_aligns"]
+        aligns = raw("heap_aligns")
         if len(set(aligns.values())) != 1:
             raise RuntimeError(f"the shared heap alignment varies with the length ({aligns}): no one page granule")
         return next(iter(aligns.values()))
     return {"unified_memory": lambda: bool(a.integrated()),
-            "shared_memory_per_block_bytes": lambda: raw()["max_threadgroup_memory"],
-            "device_memory_budget_bytes": lambda: raw()["working_set_bytes"],
+            "shared_memory_per_block_bytes": lambda: raw("max_threadgroup_memory"),
+            "device_memory_budget_bytes": lambda: raw("working_set_bytes"),
+            "max_buffer_bytes": lambda: raw("max_buffer_bytes"),
             "state_page_granule_bytes": granule}
 
 
@@ -280,27 +313,41 @@ def _plan_for(backend: str, answers) -> dict:
 
 def facts_from(backend: str, answers) -> dict:
     """The facts of one device of `backend` from its raw driver answers (`answers`: the backend's wrappers, or a
-    recording of them): {fact: {"value", "source"}}, the facts the backend offers only."""
+    recording of them): {"facts", "documented", "refused"} (the module's docstring), each fact judged on its own."""
     from nbxtensor.backend import backend_constants as table
     sources = table.FACT_SOURCES.get(backend, {})
-    out = {}
+    facts, refused = {}, {}
     for fact, call in _plan_for(backend, answers).items():
-        value = _ask(fact, backend, call)
+        try:
+            value = _ask(fact, backend, call)
+        except DeviceFactUnreadable as exc:                         # this fact's refusal; the others are still read
+            refused[fact] = {"why": exc.why, "source": sources[fact]}
+            continue
         if value is not _ABSENT:
-            out[fact] = {"value": value, "source": sources[fact]}
-    for fact, entry in table.DOCUMENTED.get(backend, {}).items():
-        out.setdefault(fact, copy.deepcopy(entry))
-    return out
+            facts[fact] = {"value": value, "source": sources[fact]}
+    documented = {fact: copy.deepcopy(entry) for fact, entry in table.DOCUMENTED.get(backend, {}).items()
+                  if fact not in facts}                             # what the driver answers is never shadowed
+    return {"facts": facts, "documented": documented, "refused": refused}
 
 
-def read(device_index: int = 0) -> dict:
-    """The facts of device `device_index` of the backend in force, read from its driver now (no cache: an application
-    reads them once, at the card's first launch, and keeps them)."""
+def read(device_index: "int | None" = 0) -> dict:
+    """The facts of device `device_index` (None: the current device) of the backend in force, read from its driver
+    now (no cache: an application reads them once, at the card's first launch, and keeps them). Refused whole
+    (`DeviceFactUnreadable`, fact "*") only when no backend is in force or the library has no reader for it."""
     from . import runtime as _rt
-    backend = _rt.gpu_backend()
+    try:
+        backend = _rt.gpu_backend()
+    except Exception as exc:                                        # no runtime to read from: said by name
+        raise DeviceFactUnreadable("*", "none", f"no GPU backend in force ({type(exc).__name__}: {exc})") from exc
     if backend not in _ANSWERS:
         raise DeviceFactUnreadable("*", backend, f"nbxtensor reads the device facts of {sorted(_ANSWERS)}, not this "
                                                  f"backend's")
+    if device_index is None:
+        try:
+            device_index = 0 if backend == "metal" else _current_ordinal(None)
+        except Exception as exc:
+            raise DeviceFactUnreadable("*", backend, f"the current device is unknown ({type(exc).__name__}: "
+                                                     f"{exc})") from exc
     return facts_from(backend, _ANSWERS[backend](int(device_index)))
 
 

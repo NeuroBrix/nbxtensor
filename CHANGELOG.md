@@ -19,13 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unsupported`, ...) with its reason, never an exception: when page-locking is not available, the bytes stay in
   ordinary memory and the run goes on. Where the GPU already reads host memory in place, as on Apple silicon, the
   answer says so.
-- **The library reads the card's own facts from its driver at first launch**: `backend.device_facts.read(device)`
-  answers, for the card in the machine, its memory page granule, whether it shares the host's memory, its shared
-  memory per block, its compute units, its virtual-memory granularity and its memory budget, each with the driver
-  call it came from. A card no description file covers is no longer refused for want of those numbers; a fact the
-  card does not offer is left out, and one the driver cannot answer is refused by name, never guessed. A fact a
-  description file states from a measurement on a real card still wins over the reading.
-
+- **The library reads the card's own facts from its driver, and a card no description file covers runs on them**:
+  `backend.device_facts.read(device)` answers, for the card in the machine, its memory page granule, whether it
+  shares the host's memory, its shared memory per block, its compute units, its virtual-memory granularity, its
+  memory budget and the largest single buffer it grants, each with the driver call it came from. A value the driver
+  has no call for comes back apart, with the vendor page it is taken from; a fact the driver cannot answer is refused
+  by name on its own, and the others are still read. `backend.device_files.merged` resolves every key of a device in
+  one order: what its description file states (measured on a real card), then what its driver answers, then what an
+  application measured once, then how the library launches, then the vendor's documented value, then the
+  application's policy; a key nothing answers is refused by name. The kernel tile filter goes through it: a card
+  with no description file of its own, or a version of a chip no file documents, now takes its shared memory per
+  block from its own driver instead of being refused. Cards whose description files state the value read them
+  exactly as before.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of

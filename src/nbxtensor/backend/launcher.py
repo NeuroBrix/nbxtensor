@@ -704,6 +704,25 @@ def _amd_device_file(arch: str) -> dict:
     return found
 
 
+#: hipMemAllocationProp as hip_runtime_api.h lays it out (the header Triton ships in backends/amd/include):
+#: hipMemAllocationTypePinned 1, hipMemLocationTypeDevice 1 (driver_types.h), hipMemAllocationGranularityMinimum 0
+_HIP_ALLOC_PINNED, _HIP_LOC_DEVICE, _HIP_GRAN_MINIMUM = 1, 1, 0
+
+
+class _HipLoc(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("id", ctypes.c_int)]
+
+
+class _HipAllocFlags(ctypes.Structure):
+    _fields_ = [("compressionType", ctypes.c_ubyte), ("gpuDirectRDMACapable", ctypes.c_ubyte),
+                ("usage", ctypes.c_ushort)]
+
+
+class _HipAllocProp(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("requestedHandleType", ctypes.c_int), ("location", _HipLoc),
+                ("win32HandleMetaData", ctypes.c_void_p), ("allocFlags", _HipAllocFlags)]
+
+
 class HipDriver(ModuleDriver):
     """The HIP runtime's module API through ctypes, modelled on `CudaDriver`; no AMD card has run it yet.
 
@@ -721,6 +740,8 @@ class HipDriver(ModuleDriver):
     ATTR_MAX_SHARED_PER_BLOCK = 74
     ATTR_MULTIPROCESSOR_COUNT = 63    # hipDeviceAttributeMultiprocessorCount, the same header
     ATTR_INTEGRATED = 16              # hipDeviceAttributeIntegrated, the same header
+    ATTR_VMM_SUPPORTED = 89           # hipDeviceAttributeVirtualMemoryManagementSupported, the same header
+    ATTR_PCI_BUS, ATTR_PCI_DEVICE, ATTR_PCI_DOMAIN = 67, 68, 69   # hipDeviceAttributePci{BusId,DeviceId,DomainID}
     _SYMBOLS = ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel", "hipDeviceGetAttribute",
                 "hipGetErrorString")
 
@@ -793,6 +814,28 @@ class HipDriver(ModuleDriver):
     def integrated(self, ordinal: Optional[int] = None) -> int:
         """1 when the device draws on the host's memory (hipDeviceAttributeIntegrated)."""
         return self._attribute(self.ATTR_INTEGRATED, ordinal)
+
+    def pci_location(self, ordinal: Optional[int] = None) -> Tuple[int, int, int]:
+        """(PCI domain, bus, device) of the visible device `ordinal` (None: the current one): what matches it to its
+        HSA agent (`backend.hsa`), whatever devices the process is shown."""
+        return (self._attribute(self.ATTR_PCI_DOMAIN, ordinal), self._attribute(self.ATTR_PCI_BUS, ordinal),
+                self._attribute(self.ATTR_PCI_DEVICE, ordinal))
+
+    def vmm_granularity(self, ordinal: Optional[int] = None) -> Optional[int]:
+        """The minimum granularity of a virtual-memory allocation on the visible device `ordinal` (None: the current
+        one), hipMemGetAllocationGranularity(hipMemAllocationGranularityMinimum) for a pinned allocation on the device;
+        None when the device has no virtual memory management (hipDeviceAttributeVirtualMemoryManagementSupported 0).
+        A failed call is refused by name."""
+        if ordinal is None:
+            from nbxtensor.memory.allocator import DeviceAllocator
+            ordinal = DeviceAllocator.get_device()
+        if not self._attribute(self.ATTR_VMM_SUPPORTED, ordinal):
+            return None
+        prop = _HipAllocProp(type=_HIP_ALLOC_PINNED, location=_HipLoc(_HIP_LOC_DEVICE, int(ordinal)))
+        out = ctypes.c_size_t(0)
+        self._check(self.lib.hipMemGetAllocationGranularity(ctypes.byref(out), ctypes.byref(prop),
+                                                            _HIP_GRAN_MINIMUM), "hipMemGetAllocationGranularity")
+        return int(out.value)
 
     def load(self, binary: bytes, name: str, shared: int):
         from nbxtensor.memory.allocator import DeviceAllocator
