@@ -274,7 +274,7 @@ def _tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]:
     """The profile's `autotune_screen_rtol[dtype]`, read from the profile file itself."""
     try:
         from nbxtensor.backend import device_files
-        cfg = device_files.merged(vendor, profile)       # the device's description (library half + application's)
+        cfg = device_files.merged((vendor, profile))     # the device's description (library half + application's)
     except FileNotFoundError:
         return None
     table = cfg.get("autotune_screen_rtol") or {}
