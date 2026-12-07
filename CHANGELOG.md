@@ -85,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scaled_dot_product_attention`, the pooling functions and the losses. Each gives torch's answer on the same input,
   and an argument torch has that the library does not take (`out=`, `inplace=True`, `generator=`) is refused by
   name, never ignored.
+- **Each part of the library lists what it offers.** `nbxtensor.memory`, `nbxtensor.dtype`, `nbxtensor.random`,
+  `nbxtensor.io` and `nbxtensor.quant` each state their public names, which `dir()` and editors show, and each is
+  read the first time it is used, so `import nbxtensor` stays as light as before.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of

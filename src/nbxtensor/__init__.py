@@ -21,17 +21,18 @@ from nbxtensor.functional import __all__ as _functional  # noqa: E402  (names on
 #: name -> the module defining it; resolved at first use (`__getattr__`), so `import nbxtensor` opens no runtime
 _LAZY = {**{name: "nbxtensor.functional" for name in _functional}, "finfo": "nbxtensor.dtype.itemsize"}
 
-__all__: list = ["Device", *_LAZY, "linalg", "random"]
+__all__: list = ["Device", *_LAZY, "linalg", "nn", "random"]
 
 
 def __getattr__(name):
-    """A functional name (`nbxtensor.zeros`), `finfo`, or the `linalg` / `random` namespace, imported at first use."""
+    """A functional name (`nbxtensor.zeros`), `finfo`, or the `linalg` / `nn` / `random` namespace, imported at first
+    use."""
     import importlib
     if name == "tensor":                    # the submodule, callable as the functional `tensor` (tensor.py's end)
         value = importlib.import_module("nbxtensor.tensor")
     elif name in _LAZY:
         value = getattr(importlib.import_module(_LAZY[name]), name)
-    elif name in ("linalg", "random"):
+    elif name in ("linalg", "nn", "random"):
         value = importlib.import_module(f"nbxtensor.{name}")
     else:
         raise AttributeError(f"module 'nbxtensor' has no attribute {name!r}")

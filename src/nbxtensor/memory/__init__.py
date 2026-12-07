@@ -273,6 +273,19 @@ def weight_arenas():
     return WeightArenas()
 
 
+#: the application's door to the library's memory, as `torch.cuda`'s memory functions (resolved where they live)
+__all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer", "gather_and_pin",
+           "host_tensor_bytes", "pin_host_tensors", "join_weights", "bind_tied", "tied_params", "weight_bytes",
+           "pool_enabled", "pool_parked_cap_bytes", "pool_fit_slack", "memory_allocated", "peak_memory_allocated",
+           "reset_peak_memory", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
+           "device_total_bytes", "free_memory_mb", "peak_device_bytes", "host_pinned_allocated",
+           "empty_host_pinned_cache", "host_pinned_pool_stats", "get_pinned_host_allocator", "empty_cache_pool",
+           "empty_cache", "AllocatorStats", "stats", "give_back_cached", "open_window", "window_start",
+           "close_window", "register_idle_reclaimer", "weight_arenas", "TiedWeightError", "CachingHostAllocator",
+           "NBXEvent", "NBXStream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
+           "release_store", "store_held_bytes", "store_contents"]
+
+
 def __getattr__(name):
     """`SlotStore` and its lifecycle (`memory.slot_stores`), read from their module only when asked."""
     import importlib

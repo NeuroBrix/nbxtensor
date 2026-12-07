@@ -171,8 +171,16 @@ CASES = [
     # spectral
     ("stft", "M.view_as_real(M.stft(a, 16, 4, window=w, return_complex=True))", {"a": ("f32", (64,)), "w": ("pos", (16,))}),
     ("stft_nocenter", "M.view_as_real(M.stft(a, 16, 4, window=w, center=False, return_complex=True))", {"a": ("f32", (2, 64)), "w": ("pos", (16,))}),
+    ("istft", "M.istft(M.stft(a, 16, 4, window=w, return_complex=True), 16, 4, window=w, length=64)", {"a": ("f32", (64,)), "w": ("pos", (16,))}),
+    # draws whose inputs leave no chance: probabilities 0 or 1, one-hot weights
+    ("bernoulli", "M.bernoulli(a)", {"a": ("binf", (4, 6))}),
+    ("multinomial", "M.multinomial(a, 1)", {"a": ("onehot", (5, 7))}),
     # nn.functional
     ("F.relu", "F.relu(a)", {"a": ("f32", (4, 4))}),
+    ("F.conv1d", "F.conv1d(a, w, None, 1, 2, 2)", {"a": ("f32", (1, 2, 9)), "w": ("f32", (3, 2, 3))}),
+    ("F.conv3d", "F.conv3d(a, w, b, 1, 1)", {"a": ("f32", (1, 2, 4, 5, 5)), "w": ("f32", (3, 2, 3, 3, 3)), "b": ("f32", (3,))}),
+    ("F.conv_transpose1d", "F.conv_transpose1d(a, w, None, 2)", {"a": ("f32", (1, 3, 5)), "w": ("f32", (3, 2, 4))}),
+    ("F.pixel_unshuffle", "F.pixel_unshuffle(a, 2)", {"a": ("f32", (1, 1, 4, 4))}),
     ("F.leaky_relu", "F.leaky_relu(a, 0.2)", {"a": ("f32", (4, 4))}),
     ("F.elu", "F.elu(a, 0.7)", {"a": ("f32", (4, 4))}),
     ("F.celu", "F.celu(a, 1.5)", {"a": ("f32", (4, 4))}),
@@ -227,7 +235,7 @@ EXACT = {"abs", "bitwise_not", "bitwise_and", "bitwise_or", "bitwise_left_shift"
          "gather", "index_select", "scatter", "scatter_add", "scatter_reduce", "select_scatter", "slice_scatter",
          "zeros_like", "ones_like", "full_like", "empty_like", "clamp", "clip", "imag", "real", "view_as_complex",
          "view_as_real", "complex", "angle", "F.relu", "F.threshold", "F.max_pool2d", "F.max_pool3d", "F.unfold",
-         "F.pad", "F.pixel_shuffle", "F.embedding", "F.dropout_eval", "F.interpolate_nearest"}
+         "F.pad", "F.pixel_shuffle", "F.pixel_unshuffle", "F.embedding", "bernoulli", "multinomial", "F.dropout_eval", "F.interpolate_nearest"}
 
 
 def draw(case_id: str, spec):
@@ -248,6 +256,12 @@ def draw(case_id: str, spec):
         return rng.integers(spec[2], spec[3], shape, dtype=np.int32)
     if kind == "bool":
         return rng.integers(0, 2, shape).astype(bool)
+    if kind == "binf":
+        return rng.integers(0, 2, shape).astype(np.float32)
+    if kind == "onehot":
+        out = np.zeros(shape, np.float32)
+        out[np.arange(shape[0]), rng.integers(0, shape[1], shape[0])] = 1.0
+        return out
     if kind == "c64":
         return (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
     raise ValueError(kind)
