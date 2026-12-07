@@ -254,6 +254,65 @@ class HostPin   # what one pin or unpin did: .status (PINNED, UNIFIED, EMPTY, RE
     # .device_visible -> bool; a live pin (PINNED) keeps its buffer and unpins when dropped
 ```
 
+### `nbxtensor.memory.host` — how this process's host memory is allocated: two switches, each set once
+
+```python
+def set_mmap_threshold(nbytes: int) -> Optional[int]
+    # glibc's mmap threshold pinned to nbytes (a freed large block goes back to the OS); None where the C library is
+    # not glibc (nothing done); ValueError below 1
+def set_huge_pages(enabled: bool) -> bool
+    # whether numpy's large arrays may ask for transparent huge pages (numpy's own switch; no effect off Linux)
+class HostSwitchAlreadySet(RuntimeError)
+    # a second call with another value: the first already shaped every allocation since (the same value is accepted)
+```
+
+### `nbxtensor.memory.parked` — a tensor parked in host memory between two runs, brought back once
+
+```python
+class ParkedTensor(t: NBXTensor)
+    # t copied to host memory (page-locked when it came from a device); .shape, .dtype kept for symbol binding
+    def nbytes(self) -> int        # the device bytes it holds: 0
+    def upload(self) -> NBXTensor  # back on its device (a host tensor as it is), once; a second call: AlreadyUploaded
+class AlreadyUploaded(RuntimeError)
+```
+
+### `nbxtensor.memory.prefetch` — host-to-device copies a few layers ahead of the compute
+
+```python
+class LayerPrefetcher(depth: int, device)
+    # copies of host tensors to `device` (an ordinal or "cuda:N"), keyed by the caller's keys, on one copy stream of
+    # its own; no stream (every copy synchronous) at depth 0, on a device sharing host memory, for a host target, and
+    # for a host tensor that is not page-locked. depth < 0, a device text without ordinal: ValueError
+    .depth -> int   .device -> str   .device_idx -> int   .copy_stream_handle -> int (0: synchronous)
+    .cached_keys -> tuple   key in p   len(p)
+    def next_keys(self, ordered_keys, current_key) -> list   # the first `depth` keys above current_key
+    def prefetch(self, key, host_tensors: Mapping[str, NBXTensor], device=None) -> Dict[str, NBXTensor]
+        # the copies started (None entries skipped, a device tensor kept); a key already prefetched: its first copies
+    def wait(self, key, compute_stream=None) -> Dict[str, NBXTensor]
+        # the copies once compute_stream is ordered after them (no stream: the host waits)
+    def drop(self, key) -> None                   # one key's copies forgotten
+    def clear(self, keep=None) -> None            # every key's but keep's
+    def close(self) -> None                       # everything, and the copy stream (idempotent); also a context manager
+```
+
+### `nbxtensor.memory.block_ratchet` — the memory half of streaming a model's blocks through a device
+
+```python
+class BlockRatchet(prefetcher: LayerPrefetcher, host_blocks: Mapping[int, Mapping[str, NBXTensor]], resident=())
+    # blocks of host tensors copied to the device and dropped again; `resident` blocks stay across passes. Binding a
+    # block's copies (or its host originals) to the ops that read them is the caller's executor's: rebind to
+    # host_originals(b) first, then evict(b)
+    .prefetcher   .resident -> frozenset   .blocks_on_device -> list
+    def on_device(self, block) -> Optional[dict]          # its device copies, or None
+    def prefetch(self, block) -> Optional[dict]           # copies started; None for a block it does not hold
+    def wait(self, block, compute_stream=None) -> dict    # the copies, compute_stream ordered after them
+    def host_originals(self, block) -> dict               # its host tensors
+    def evict(self, block) -> bool                        # copies dropped, then the device waited for; False if absent
+    def streamed_on_device(self) -> list                  # the non-resident blocks on the device
+    def end_pass(self) -> None                            # copies not waited for forgotten, the resident blocks' kept
+    def close(self) -> None                               # every block forgotten, the prefetcher closed
+```
+
 `nbxtensor.memory.allocator`
 
 ```python
@@ -714,6 +773,8 @@ Written over the methods a tensor shares with torch's: an NBXTensor, or the tens
 ```python
 def crossfade_ramp(n: int, before: int, after: int) -> np.ndarray
     # float32 weights along one axis: 1 inside, (i + 0.5) / overlap across each overlap (two tiles sum to 1)
+def tile_starts(extent: int, tile: int, stride: int) -> List[int]
+    # every tile's start along one axis: 0, stride, ... while a whole tile fits, then one flush with the far edge
 def tile_window(x, starts, sizes)
     # the NBXTensor tile at `starts` on the trailing axes, its two trailing axes edge-replicated up to `sizes`, contiguous
 class TileBlend(like, out_shape, weight_shape, axes)   # axes: (axis, every tile's output start, a tile's length)
@@ -722,6 +783,15 @@ class TileBlend(like, out_shape, weight_shape, axes)   # axes: (axis, every tile
 ```
 
 The caller decides where the tiles sit; `TileBlend` calls only methods a tensor shares with torch's.
+
+### `nbxtensor.ops.inplace` — an element-wise activation written into the buffer it reads
+
+```python
+INPLACE_SAFE: frozenset   # leaky_relu, relu, silu, gelu, hardswish, elu, mish: matched-offset kernels
+def unary_(name: str, x, *args, min_bytes: int, **kwargs)
+    # the activation of x written INTO x when x holds >= min_bytes and is contiguous, a new tensor otherwise; a name
+    # outside INPLACE_SAFE: ValueError. Its in-place add twin: elementwise_wrappers.add_inplace_nbx
+```
 
 ### `nbxtensor.ops.token_bitmask` — a token bitmask applied to a decode step's logits (constrained decoding)
 
@@ -3265,6 +3335,11 @@ def load_to_pinned_host(raw: bytes, shape: tuple, source_dtype: NBXDtype, target
 def place_in_arena(raw, shape: tuple, nbx_dtype: NBXDtype, np_dtype, target_dtype: NBXDtype, krsc: bool,
                    arena: ComponentArena, target_dev: int, io) -> NBXTensor
     # one safetensors tensor's raw bytes placed in a component's device arena at its target dtype
+def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: WeightArenas, held_dtype,
+                     devices: Mapping[str, int], default_device: int, host_keys=frozenset(), only=None, krsc=None,
+                     keep=None, weights=None) -> Dict[str, NBXTensor]
+    # one shard's tensors read into the arenas: each at held_dtype(stored), on devices.get(name, default_device) or
+    # in page-locked host memory (host_keys); every decision the caller's, passed as data; an unknown dtype refused
 def stack_shards(sources: Sequence[ShardRef | ShardConcat | ShardStack], axis: int, out_dtype=None) -> NBXTensor
 def concat_shards(sources, axis: int, out_dtype=None) -> NBXTensor
     # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to NBXTensor.stack / cat; peak memory =
