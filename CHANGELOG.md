@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `quantile` computes as PyTorch does, and a `device` is a `nbxtensor.Device`, its text (`"metal:0"`) or an index. `nbxtensor.random.Generator(seed)`
   draws the same normals, uniforms and integers as PyTorch's CPU generator with the same seed, on every machine.
   Importing the package still opens no GPU runtime.
+- **Streaming a model through a device smaller than it, piece by piece, is the library's**: a
+  `memory.prefetch.LayerPrefetcher` copies the next layers' weights to the device while the current one computes, a
+  `memory.block_ratchet.BlockRatchet` keeps a window of blocks on the device and gives the rest back, and
+  `io.safetensors.load_into_arenas` reads a weight file straight into a model's device and host memory at the
+  precision the caller asks. A `memory.parked.ParkedTensor` waits in host memory between two runs and comes back to its
+  device once; `ops.inplace.unary_` writes an activation into the memory it reads, so a large activation needs no second
+  buffer; `ops.tiles.tile_starts` places the tiles of a tiled computation. `memory.host.set_mmap_threshold` and
+  `set_huge_pages` set, once per process, how large host arrays are allocated, so a model load gives its temporary
+  memory back. Each gives the answers the engine computed before, bit for bit.
 - **The compute precision settings are one record**: `nbxtensor.dtype.policy.compute()` gives the compute dtype, the
   calibrated half-precision verdict, the device's native bfloat16 and the hardware profile in one read-only record,
   and `set_compute(...)` replaces it whole, returning the one it replaced so a caller can restore it.

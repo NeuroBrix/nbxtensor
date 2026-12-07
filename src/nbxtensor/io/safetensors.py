@@ -621,3 +621,52 @@ def place_held(held: Dict[str, tuple], device_idx: int, targets: Mapping[str, NB
                                       bool(krsc) and key in krsc, memory.devices[device_idx], device_idx, None)
     weights['_arenas'] = memory.devices  # type: ignore
     return weights
+
+
+def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: WeightArenas, held_dtype,
+                     devices: Mapping[str, int], default_device: int, host_keys: Set[str] = frozenset(),
+                     only: Optional[Set[str]] = None, krsc: Optional[Set[str]] = None,
+                     keep: Optional[Dict[str, tuple]] = None,
+                     weights: Optional[Dict[str, NBXTensor]] = None) -> Dict[str, NBXTensor]:
+    """Read the tensors of one safetensors shard into `arenas` (`WeightArenas`): every tensor of `header` (its parsed
+    JSON header; `data_offset` the byte where its data starts), or the ones in `only`. Returns {name: NBXTensor},
+    added to `weights` when given.
+
+    Each decision is the caller's, passed in as data:
+    * `held_dtype(stored)` — the dtype a tensor stored as `stored` (an NBXDtype) is held at in memory;
+    * `devices` — a device ordinal for a tensor by name; one it does not name goes to `default_device`;
+    * `host_keys` — the tensors that stay in page-locked host memory (`arenas.host`), at their held dtype;
+    * `krsc` — the convolution weights laid out channels-innermost (`host_weight_layout`);
+    * `keep` — when given, each device tensor's bytes are also kept there in the form a host copy is read in
+      (`held_form`), as (bytes, shape, dtype).
+    `reader` is the application's `nbxtensor.io.reader.Reader` (`read_bytes` and its `io` pool). A dtype outside the
+    format's table is refused by name."""
+    from nbxtensor import device as _device
+    out = weights if weights is not None else {}
+    with open(path, "rb") as f:
+        for key, info in header.items():
+            if key == "__metadata__":
+                continue
+            if only is not None and key not in only:
+                continue
+            sf_dtype = info["dtype"]
+            shape = tuple(info["shape"])
+            start, end = info["data_offsets"]
+            dtype_info = SF_DTYPE_INFO.get(sf_dtype)
+            if dtype_info is None:
+                raise RuntimeError(f"Unknown safetensors dtype: {sf_dtype}")
+            np_dtype, nbx_dtype, _ = dtype_info
+            raw = reader.read_bytes(f.fileno(), data_offset + start, end - start)
+            target_dtype = held_dtype(nbx_dtype)
+            if key in host_keys:
+                out[key] = load_to_pinned_host(raw, shape, nbx_dtype, target_dtype, reader.io, arenas.host)
+                continue
+            if keep is not None:
+                raw, nbx_dtype, np_dtype = held_form(raw, shape, nbx_dtype, np_dtype, target_dtype, reader.io)
+                keep[key] = (raw, shape, nbx_dtype)
+            dev = devices.get(key)
+            dev = default_device if dev is None else dev
+            _device.select(dev)
+            out[key] = place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype, bool(krsc) and key in krsc,
+                                      arenas.devices[dev], dev, reader.io)
+    return out

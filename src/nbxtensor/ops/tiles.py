@@ -18,7 +18,7 @@ from typing import Any, List, Sequence, Tuple
 
 import numpy as np
 
-__all__ = ["crossfade_ramp", "tile_window", "TileBlend"]
+__all__ = ["crossfade_ramp", "tile_starts", "tile_window", "TileBlend"]
 
 
 def crossfade_ramp(n: int, before: int, after: int) -> np.ndarray:
@@ -32,6 +32,17 @@ def crossfade_ramp(n: int, before: int, after: int) -> np.ndarray:
         k = min(after, n)
         r[n - k:] = np.minimum(r[n - k:], (np.arange(k, 0, -1, dtype=np.float32) - 0.5) / after)
     return r
+
+
+def tile_starts(extent: int, tile: int, stride: int) -> List[int]:
+    """The start of every tile along one axis `extent` long: `0, stride, 2 * stride, ...` while a whole tile fits, then
+    one last tile flush with the far edge (`extent - tile`), unless the grid already ends there. A tile longer than the
+    axis gives the single start 0 (`tile_window` pads it). The same law for height, width and time."""
+    starts = list(range(0, max(1, extent - tile + 1), stride))
+    last = max(0, extent - tile)
+    if not starts or starts[-1] != last:
+        starts.append(last)
+    return starts
 
 
 def tile_window(x, starts: Sequence[int], sizes: Sequence[int]):

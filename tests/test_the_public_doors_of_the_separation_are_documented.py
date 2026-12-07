@@ -1,4 +1,4 @@
-"""Every name the separation's first library lot makes public, or that applications already reach, is documented in
+"""Every name the separation's library lots make public, or that applications already reach, is documented in
 docs/API.md with its docstring in the code (DESIGN rule 10)."""
 import inspect
 import re
@@ -38,4 +38,16 @@ LOT2 = [("nbxtensor.functional", n) for n in ["tensor", "zeros", "ones", "full",
 
 @pytest.mark.parametrize("module, name", LOT2, ids=[f"{m}.{n}" for m, n in LOT2])
 def test_a_lot_two_name_is_in_the_api_with_its_docstring(module, name):
+    test_the_name_is_in_the_api_with_its_docstring(module, name)
+
+
+LOT3 = [("nbxtensor.ops.tiles", "tile_starts"), ("nbxtensor.memory.host", "set_mmap_threshold"),
+        ("nbxtensor.memory.host", "set_huge_pages"), ("nbxtensor.memory.host", "HostSwitchAlreadySet"),
+        ("nbxtensor.memory.parked", "ParkedTensor"), ("nbxtensor.memory.parked", "AlreadyUploaded"),
+        ("nbxtensor.ops.inplace", "unary_"), ("nbxtensor.memory.prefetch", "LayerPrefetcher"),
+        ("nbxtensor.memory.block_ratchet", "BlockRatchet"), ("nbxtensor.io.safetensors", "load_into_arenas")]
+
+
+@pytest.mark.parametrize("module, name", LOT3, ids=[f"{m}.{n}" for m, n in LOT3])
+def test_a_lot_three_name_is_in_the_api_with_its_docstring(module, name):
     test_the_name_is_in_the_api_with_its_docstring(module, name)
