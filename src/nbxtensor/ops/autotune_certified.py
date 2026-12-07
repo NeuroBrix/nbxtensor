@@ -1519,11 +1519,8 @@ def _promotions_by_policy(tuner, tags: List[str]) -> Dict[str, bool]:
     names = [n for n in getattr(tuner, "arg_names", []) if n.endswith("_ptr") or n.endswith("_pointer")]
     if "PROMOTE_A" not in getattr(tuner, "arg_names", []):
         return {}
-    try:
-        from nbxtensor.dtype.policy import compute
-        native_bf16 = compute().native_bf16
-    except Exception:
-        return {}
+    from nbxtensor.dtype.policy import compute
+    native_bf16 = compute().native_bf16
     def tag(ptr):
         return str(tags[names.index(ptr)]).lower() if ptr in names and names.index(ptr) < len(tags) else ""
     a_narrow = tag("a_ptr") in ("fp16", "bf16")
