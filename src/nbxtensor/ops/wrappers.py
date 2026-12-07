@@ -319,106 +319,31 @@ from nbxtensor.ops.repeat_interleave import repeat_interleave_tensor_kernel
 from nbxtensor.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid as _ew_grid
 
 
-# ---------------------------------------------------------------------------
-# Hardware capability surface — single source of truth for the Triton side.
-#
-# Default is True (modern hardware). The CLI / serving layer calls
-# set_hardware_profile(profile) once at executor construction to override
-# with the actual PrismProfile.has_native_bf16. Kernel wrappers then read
-# _NBX_HAS_NATIVE_BF16 for runtime dtype decisions (e.g. forcing fp32
-# output on fp16 mm/bmm/addmm when bf16 is unavailable).
-#
-# Rationale: NeuroBrix is universal-data-driven. The fp16 overflow
-# protection mirrors what the native DtypeEngine's AMP rules already do
-# on pre-Ampere GPUs — so it's an existing policy, not a V100 hardcode.
-# On Ampere+ (has_native_bf16=True) the protection path is a no-op and
-# all kernel wrappers behave identically to before this was introduced.
-# ---------------------------------------------------------------------------
-_NBX_HAS_NATIVE_BF16 = True
-_NBX_HW_PROFILE = None
+# The process's compute settings (compute dtype, fp16-safe verdict, native bfloat16, hardware profile) live in ONE
+# record, `nbxtensor.dtype.policy.Compute`; these names are its doors, imported (the same functions), never copies.
+from nbxtensor.dtype.policy import (compute as _compute, set_compute as _set_compute,  # noqa: E402,F401
+                                    has_native_bf16, set_compute_dtype, get_compute_dtype,
+                                    set_activations_fp16_safe, get_activations_fp16_safe)
 
 
 def set_hardware_profile(profile) -> None:
-    """Configure Triton kernel wrappers from a PrismProfile.
-
-    Called once per process, typically by the CLI and serving entry
-    points right before constructing RuntimeExecutor. Plumbs the
-    hardware capability into a module-level flag so kernel wrappers
-    can make dtype-safety decisions without carrying a profile through
-    every call site. The full profile is also stashed so the weight
-    loader can query per-device VRAM when deciding whether to
-    bind-time upcast fp16 weights to fp32 on pre-Ampere hardware.
-
-    Accepts any object with `has_native_bf16` and `devices` (each with `brand` and
-    `architecture`), duck-typed so tests can pass a mock without importing the full Prism
-    stack; the kernels' float64 capability is the backend's fact, declared to the capabilities
-    (`set_backend_has_fp64`).
-    """
-    global _NBX_HAS_NATIVE_BF16, _NBX_HW_PROFILE
+    """Bind the application's hardware profile (any object with `has_native_bf16` and `devices`, each with `brand`
+    and `architecture`; None changes nothing): `Compute.hardware_profile` and `Compute.native_bf16` from it, and the
+    kernels' float64 capability, the backend's own fact (`device_facts.kernels_carry_fp64`), declared to the
+    capabilities the integer-division widening and the cast door ask; an application that states it otherwise sets it
+    after this call (`capabilities.set_backend_has_fp64`). (API.md section 11: a NeuroBrix notion, going back to the
+    engine.)"""
     if profile is None:
         return
-    _NBX_HW_PROFILE = profile
-    _NBX_HAS_NATIVE_BF16 = bool(getattr(profile, "has_native_bf16", True))
-    # The kernels' float64 capability, the backend's own fact (`device_facts.kernels_carry_fp64`), declared to the
-    # capabilities the integer-division widening and the cast door ask; an application that states it otherwise sets
-    # it after this call (`capabilities.set_backend_has_fp64`, NeuroBrix: `triton.dtype.declare_hardware_profile`).
+    _set_compute(hardware_profile=profile, native_bf16=bool(getattr(profile, "has_native_bf16", True)))
     from nbxtensor.backend.device_facts import kernels_carry_fp64
     from nbxtensor.backend.capabilities import set_backend_has_fp64
     set_backend_has_fp64(kernels_carry_fp64())
 
 
-def has_native_bf16() -> bool:
-    """Expose the cached hardware capability flag for non-kernel callers."""
-    return _NBX_HAS_NATIVE_BF16
-
-
 def get_hardware_profile():
-    """Return the PrismProfile stashed by set_hardware_profile, or None."""
-    return _NBX_HW_PROFILE
-
-
-# ---------------------------------------------------------------------------
-# Per-component runtime context: compute_dtype + activations_fp16_safe flag.
-# These globals are set by TritonSequence.run() at hot-loop entry and
-# restored at exit (try/finally). Single-threaded NeuroBrix runtime by
-# convention (sequence.py:325 docstring), so module-level state is safe.
-#
-# - _NBX_COMPUTE_DTYPE: the per-component compute dtype Prism allocated
-#   for this sequence. Read by self-managed wrappers (conv2d_wrapper)
-#   to decide output dtype, mirroring what cuDNN does in compiled mode.
-# - _NBX_ACTIVATIONS_FP16_SAFE: per-component flag of the precision
-#   contract (calibration record). Read under an fp16 compute dtype only:
-#   when True, ops in AMP_FP32_OPS that produce fp32 internally cast their
-#   output back to compute_dtype (rms_norm, div, etc.) — VRAM-preserving for
-#   models whose activations are confirmed within fp16 range by the
-#   calibration record (neurobrix calibrate); False keeps the conservative
-#   fp32 output. Under bf16 the output is cast back whatever the flag says
-#   (triton/dtype.py `amp_fp32_output_dtype`).
-# ---------------------------------------------------------------------------
-_NBX_COMPUTE_DTYPE = None
-_NBX_ACTIVATIONS_FP16_SAFE: bool = False
-
-
-def set_compute_dtype(dt) -> None:
-    """Set the active per-component compute dtype. Called by TritonSequence.run."""
-    global _NBX_COMPUTE_DTYPE
-    _NBX_COMPUTE_DTYPE = dt
-
-
-def get_compute_dtype():
-    """Return the active per-component compute dtype, or None if not set."""
-    return _NBX_COMPUTE_DTYPE
-
-
-def set_activations_fp16_safe(safe: bool) -> None:
-    """Set the activations-fp16-safe opt-in flag for the active component."""
-    global _NBX_ACTIVATIONS_FP16_SAFE
-    _NBX_ACTIVATIONS_FP16_SAFE = bool(safe)
-
-
-def get_activations_fp16_safe() -> bool:
-    """Return the activations-fp16-safe flag for the active component."""
-    return _NBX_ACTIVATIONS_FP16_SAFE
+    """`Compute.hardware_profile`: the profile `set_hardware_profile` was given, or None."""
+    return _compute().hardware_profile
 
 
 # --- Fixed block sizes for kernels without @triton.autotune ---

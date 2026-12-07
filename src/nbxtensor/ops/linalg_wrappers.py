@@ -236,8 +236,8 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     dt = a.nbx_dtype if hasattr(a, 'nbx_dtype') else a.dtype
     # The decision is `launch_keys.matmul_out_dtype` — the one the derived census computes keys
     # with (NBX_FORCE_FP32_ACCUM first, then the hardware gate, then the M / force_fp32 gate).
-    return _lk.matmul_out_dtype(dt, M, force_fp32, _core._NBX_HAS_NATIVE_BF16, NBX_FORCE_FP32_ACCUM,
-                                contract_half=bool(_core._NBX_ACTIVATIONS_FP16_SAFE))
+    return _lk.matmul_out_dtype(dt, M, force_fp32, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
+                                contract_half=bool(_core._compute().activations_fp16_safe))
 
 
 def _apply_matmul_epilogue(c, epilogue_code: int):
@@ -533,7 +533,7 @@ def mm(a, b, _epilogue: int = 0) :
     # numbers the copy produced (an exact widening), without the copy per matmul. The store
     # dtype is decided by _matmul_out_dtype from the hardware gate, as before (fp32 here).
     a_to, b_to, promote_a, promote_b = _lk.mm_dtypes(a.nbx_dtype, b.nbx_dtype,
-                                                     _core._NBX_HAS_NATIVE_BF16, NBX_FORCE_FP32_ACCUM)
+                                                     _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
     if a.nbx_dtype != a_to:
         a = a.to(a_to)
     if b.nbx_dtype != b_to:
@@ -551,7 +551,7 @@ def mm(a, b, _epilogue: int = 0) :
     #
     # `PROMOTE_B` makes the kernel do `b = b.to(a.dtype)` on the loaded tile —
     # it is dtype-agnostic (matmul.py:243) and has always been able to take
-    # bf16. The `not _NBX_HAS_NATIVE_BF16` guard is a pre-Ampere CUDA
+    # bf16. The `not Compute.native_bf16` guard is a pre-Ampere CUDA
     # condition, and it excluded every machine that HAS native bf16 from a path
     # that has nothing to do with bf16 arithmetic: here `a_eff` is fp32, so the
     # math is fp32 either way and the only question is whether the weight is
@@ -621,7 +621,7 @@ def mm(a, b, _epilogue: int = 0) :
     # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
     # inputs to fp32 for overflow protection. Otherwise tl.dot silently
     # casts fp32 → fp16 HMMA → saturates at ±65504 → NaN/Inf cascade.
-    ieee = (not _core._NBX_HAS_NATIVE_BF16) and (out_dtype == NBXDtype.float32)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
     # Phase 1.5 autotune: BLOCK_*/GROUP_M/num_warps/num_stages chosen
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses
     # META lambda so autotune-selected blocks drive the launch shape.
@@ -689,8 +689,8 @@ def bmm(a, b, allow_strided_b: bool = False) :
         b = _core._transfer_to_device(b, a._device_idx)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return NBXTensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
-            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._NBX_HAS_NATIVE_BF16, NBX_FORCE_FP32_ACCUM,
-            bool(_core._NBX_ACTIVATIONS_FP16_SAFE)))
+            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
+            bool(_core._compute().activations_fp16_safe)))
 
     # The matrix unit takes two operands of its operand dtype as they are in memory: the widening below exists
     # because the tl.dot kernel has no PROMOTE_A, and an fp16 value is exact in fp32 with fp16 x fp16 products
@@ -713,7 +713,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
     # native bf16 — bmm has no PROMOTE_A; an fp16 weight under fp32 widened in the kernel there;
     # any other mismatch widened to the widest). The wrapper only casts.
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
-                                           _core._NBX_HAS_NATIVE_BF16, NBX_FORCE_FP32_ACCUM)
+                                           _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
     if a.nbx_dtype != a_to:
         a = a.to(a_to)
     if b.nbx_dtype != b_to:
@@ -728,7 +728,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
         b = b.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=True)
     c = NBXTensor.empty((B, M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._NBX_HAS_NATIVE_BF16) and (out_dtype == NBXDtype.float32)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
 
     # Match mm() — sync Triton driver to a's device immediately before launch.
     # NBXTensor.empty(...) above can cudaSetDevice without updating Triton's
@@ -862,7 +862,7 @@ def addmm(bias, a, b,
     # without native bf16; any other mismatch widened to the widest; the bias widened in-kernel
     # under an fp32 activation, else cast to the activation's dtype). The wrapper only casts.
     a_to, b_to, bias_to, promote_a, promote_b, promote_bias = _lk.addmm_dtypes(
-        a.nbx_dtype, b.nbx_dtype, bias.nbx_dtype, _core._NBX_HAS_NATIVE_BF16, NBX_FORCE_FP32_ACCUM)
+        a.nbx_dtype, b.nbx_dtype, bias.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
     if a.nbx_dtype != a_to:
         a = a.to(a_to)
     if b.nbx_dtype != b_to:
@@ -921,7 +921,7 @@ def addmm(bias, a, b,
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = NBXTensor.empty((M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._NBX_HAS_NATIVE_BF16) and (out_dtype == NBXDtype.float32)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
     # Row banding above 2^31 output elements, exactly as `mm` — see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
     bands = [(0, M)]
@@ -1249,9 +1249,9 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     rest die at the return."""
     from nbxtensor.ops import _cost as C
     from nbxtensor.shape import is_contiguous
-    native_bf16 = bool(_core._NBX_HAS_NATIVE_BF16) if native_bf16 is None else native_bf16
+    native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._NBX_ACTIVATIONS_FP16_SAFE) if contract_half is None else contract_half
+    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
     st = C._Steps()
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
@@ -1309,9 +1309,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper)."""
     from nbxtensor.ops import _cost as C
     from nbxtensor.shape import is_contiguous
-    native_bf16 = bool(_core._NBX_HAS_NATIVE_BF16) if native_bf16 is None else native_bf16
+    native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._NBX_ACTIVATIONS_FP16_SAFE) if contract_half is None else contract_half
+    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
     st = C._Steps()
     held = {}
 
@@ -1383,9 +1383,9 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     the new one exists; the rest die at the return."""
     from nbxtensor.ops import _cost as C
     from nbxtensor.shape import is_contiguous
-    native_bf16 = bool(_core._NBX_HAS_NATIVE_BF16) if native_bf16 is None else native_bf16
+    native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._NBX_ACTIVATIONS_FP16_SAFE) if contract_half is None else contract_half
+    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
     st = C._Steps()
     Bz, M, K = (int(d) for d in a.shape)
     N = int(b.shape[2])

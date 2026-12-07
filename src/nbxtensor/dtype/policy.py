@@ -16,6 +16,12 @@ says (rule 11: what a Rust core would take as a struct).
 
 An application builds the policy from what it knows (NeuroBrix: its DtypeEngine, from the hardware profile and the
 container) and passes it; the library knows no model and no profile.
+
+The process's compute settings (`Compute`): what the kernel wrappers read at call time where no policy is passed to
+them — the component's compute dtype, the calibration's fp16-safe verdict, whether the device computes bfloat16
+natively, and the hardware profile the application gave. ONE frozen record (rule 11: a struct), read with `compute()`
+and replaced whole with `set_compute(...)`, which returns the record it replaced for the caller to restore; the
+setters and getters below are one-line doors to it. No other module keeps a copy.
 """
 from __future__ import annotations
 
@@ -30,7 +36,9 @@ from nbxtensor.dtype.promotion import binary_result
 _FILE = Path(__file__).resolve().parent / "policy.yml"
 CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "creation_fill")
 
-__all__ = ["Policy", "default_classes", "get_policy", "CLASSES"]
+__all__ = ["Policy", "default_classes", "get_policy", "CLASSES", "Compute", "compute", "set_compute",
+           "set_compute_dtype", "get_compute_dtype", "set_activations_fp16_safe", "get_activations_fp16_safe",
+           "has_native_bf16"]
 
 
 @functools.lru_cache(maxsize=1)
@@ -153,3 +161,63 @@ def get_policy(spec: str, classes: Optional[Mapping[str, Sequence[str]]] = None)
     if classes is not None:
         fields["classes"] = tuple((c, frozenset(classes[c])) for c in CLASSES)
     return Policy(**fields)
+
+
+@dataclasses.dataclass(frozen=True)
+class Compute:
+    """The process's compute settings, read by the kernel wrappers at call time (the module docstring).
+
+    - `dtype`: the running component's compute dtype (an `NBXDtype`; None: an op writes its input's dtype). A
+      self-managed wrapper (the convolutions) writes its output in it.
+    - `activations_fp16_safe`: the calibration's verdict for the running component; under a float16 compute dtype an
+      op that computes in float32 casts its output back to it when True.
+    - `native_bf16`: whether the device computes bfloat16 natively (the hardware profile's `has_native_bf16`); the
+      matrix products keep a float32 output from half inputs when False.
+    - `hardware_profile`: the profile the application gave (`ops.wrappers.set_hardware_profile`, a name API.md
+      section 11 sends back to the engine), None before."""
+
+    dtype: object = None
+    activations_fp16_safe: bool = False
+    native_bf16: bool = True
+    hardware_profile: object = None
+
+
+_HELD = [Compute()]                 # the one record; replaced whole, never mutated
+
+
+def compute() -> Compute:
+    """The process's compute settings now."""
+    return _HELD[0]
+
+
+def set_compute(**changes) -> Compute:
+    """Replace the settings by a copy with `changes` (the `Compute` fields); returns the record replaced, for the
+    caller to restore (`set_compute(**dataclasses.asdict(previous))`). An unknown field is refused by name."""
+    previous = _HELD[0]
+    _HELD[0] = dataclasses.replace(previous, **changes)
+    return previous
+
+
+def set_compute_dtype(dt) -> None:
+    """The running component's compute dtype (`Compute.dtype`); None: an op writes its input's."""
+    set_compute(dtype=dt)
+
+
+def get_compute_dtype():
+    """`Compute.dtype`, None when no component set one."""
+    return _HELD[0].dtype
+
+
+def set_activations_fp16_safe(safe: bool) -> None:
+    """The running component's fp16-safe verdict (`Compute.activations_fp16_safe`)."""
+    set_compute(activations_fp16_safe=bool(safe))
+
+
+def get_activations_fp16_safe() -> bool:
+    """`Compute.activations_fp16_safe`."""
+    return _HELD[0].activations_fp16_safe
+
+
+def has_native_bf16() -> bool:
+    """`Compute.native_bf16`: whether the device computes bfloat16 natively."""
+    return _HELD[0].native_bf16

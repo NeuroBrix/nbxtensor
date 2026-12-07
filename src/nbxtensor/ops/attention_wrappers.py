@@ -1349,7 +1349,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # registers and serialises — arch-gate to a smaller tile. Data-driven
         # via the hardware capability flag (same single source of truth as
         # the dtype-protection path); Ampere+ keeps 128.
-        if not _core._NBX_HAS_NATIVE_BF16:
+        if not _core._compute().native_bf16:
             # Measured on V100 (sm_70), seq=8192 hd=64: BLOCK_M 128 -> 9.2 s,
             # 64 -> 6.1 s, 32 -> 0.42 s. The 128-row Q tile spills registers to
             # local memory (DRAM); 64 cuts that ~1.5x and stays NUMERICALLY
@@ -1372,7 +1372,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # undo that.
     #
     # Why it is needed at all: every branch above decides on
-    # `_NBX_HAS_NATIVE_BF16`, which separates Volta from Ampere and means
+    # `Compute.native_bf16`, which separates Volta from Ampere and means
     # nothing off CUDA. On an Apple GPU the cascade therefore took the
     # Ampere branch and asked for a 128-row Q tile — four times the 32 that
     # apple_silicon.yml has declared since it was written, over the 32 KB
@@ -1528,7 +1528,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 
     # The tile is offered only if the DEVICE says it can hold it.
     #
-    # Everything above proposes on `_NBX_HAS_NATIVE_BF16`, which separates Volta
+    # Everything above proposes on `Compute.native_bf16`, which separates Volta
     # from Ampere and says nothing else — so sm_86 takes the branch written for
     # sm_80 and asks a 128-row Q tile of a card declaring 99 KB where sm_80
     # declares 163. That is what stopped every language model on an A40: 164 352

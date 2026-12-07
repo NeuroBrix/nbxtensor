@@ -16,5 +16,24 @@ first publication is 0.0.1, each fix after it increments, the Rust rewrite is
 __version__ = "0.1.17"
 
 from nbxtensor.device import Device  # noqa: E402  (plain data: importing it opens no device runtime)
+from nbxtensor.functional import __all__ as _functional  # noqa: E402  (names only: nothing is opened at import)
 
-__all__: list = ["Device"]
+#: name -> the module defining it; resolved at first use (`__getattr__`), so `import nbxtensor` opens no runtime
+_LAZY = {**{name: "nbxtensor.functional" for name in _functional}, "finfo": "nbxtensor.dtype.itemsize"}
+
+__all__: list = ["Device", *_LAZY, "linalg", "random"]
+
+
+def __getattr__(name):
+    """A functional name (`nbxtensor.zeros`), `finfo`, or the `linalg` / `random` namespace, imported at first use."""
+    import importlib
+    if name == "tensor":                    # the submodule, callable as the functional `tensor` (tensor.py's end)
+        value = importlib.import_module("nbxtensor.tensor")
+    elif name in _LAZY:
+        value = getattr(importlib.import_module(_LAZY[name]), name)
+    elif name in ("linalg", "random"):
+        value = importlib.import_module(f"nbxtensor.{name}")
+    else:
+        raise AttributeError(f"module 'nbxtensor' has no attribute {name!r}")
+    globals()[name] = value
+    return value

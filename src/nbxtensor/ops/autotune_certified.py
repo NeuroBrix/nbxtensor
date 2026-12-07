@@ -1520,7 +1520,8 @@ def _promotions_by_policy(tuner, tags: List[str]) -> Dict[str, bool]:
     if "PROMOTE_A" not in getattr(tuner, "arg_names", []):
         return {}
     try:
-        from nbxtensor.ops.wrappers import _NBX_HAS_NATIVE_BF16 as native_bf16
+        from nbxtensor.dtype.policy import compute
+        native_bf16 = compute().native_bf16
     except Exception:
         return {}
     def tag(ptr):

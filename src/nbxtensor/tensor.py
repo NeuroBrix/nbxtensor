@@ -2063,3 +2063,17 @@ class NBXTensor:
     def __repr__(self) -> str:
         return (f"NBXTensor(shape={self._shape}, dtype={self._dtype.name}, "
                 f"device={self._device}, ptr=0x{self._data_ptr:x})")
+
+
+class _CallableTensorModule(type(sys)):
+    """`nbxtensor.tensor` is this module (`NBXTensor` and its helpers) AND, called, the functional
+    `nbxtensor.tensor(data, dtype=None, device=None)` (`functional.tensor`): the package's functional name and its
+    submodule share the one spelling, as torch's `torch.tensor` reads, without breaking `from nbxtensor.tensor import
+    NBXTensor` or `import nbxtensor.tensor as T`."""
+
+    def __call__(self, data, dtype=None, device=None):
+        from nbxtensor.functional import tensor
+        return tensor(data, dtype=dtype, device=device)
+
+
+sys.modules[__name__].__class__ = _CallableTensorModule

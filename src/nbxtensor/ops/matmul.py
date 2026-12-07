@@ -189,7 +189,7 @@ def matmul_kernel(
     when fp32 inputs carry magnitudes > fp16_max on pre-Ampere GPUs,
     because `tl.dot` otherwise lowers through fp16 HMMA tensor cores which
     saturate the inputs to fp16 before the multiply. Set by the wrapper
-    when `not _NBX_HAS_NATIVE_BF16` and inputs were promoted to fp32.
+    when `not Compute.native_bf16` and inputs were promoted to fp32.
 
     PROMOTE_B=True casts the b tile to a's dtype after load and before
     tl.dot. Triton's type checker rejects `tl.dot(fp32, fp16)` at compile
