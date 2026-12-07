@@ -1870,13 +1870,9 @@ def topk_wrapper(x, k: int, dim: int = -1,
         dim = dim + x.ndim
     assert dim == x.ndim - 1, "topk currently supports last dim only"
 
-    # Kernel uses _get_finfo_val which handles fp16/bf16/fp32.
-    # Cast fp32→fp16 for the kernel (it upcasts to fp32 internally anyway),
-    # then cast output values back.
-    input_dtype = x._dtype
-    if input_dtype == NBXDtype.float32:
-        x = x.to(NBXDtype.float16)
-
+    # The kernels read the input in its own dtype (`_get_finfo_val` has the fp16, bf16 and fp32 limits) and compare
+    # in float32: a float32 input is never narrowed (rounded through float16 it lost its values, past 65504 became
+    # inf, and values float16 cannot tell apart ranked by chance; #1925).
     descending = largest
     topk_n = x.shape[dim]
     batch_size = x.numel() // topk_n
@@ -1946,8 +1942,6 @@ def topk_wrapper(x, k: int, dim: int = -1,
     if chunk_num == 1:
         s1_vals = s1_vals.reshape(out_shape)
         s1_idxs = s1_idxs.reshape(out_shape)
-        if input_dtype == NBXDtype.float32:
-            s1_vals = s1_vals.to(NBXDtype.float32)
         return s1_vals, s1_idxs
 
     # Stage 2 buffers
@@ -1961,10 +1955,6 @@ def topk_wrapper(x, k: int, dim: int = -1,
     topk_stage2_kernel[batch_size,](
         s2_vals, s2_idxs, s1_vals, s1_idxs,
         dim, k, stage2_n, BLOCK, descending)
-
-    # Cast values back to original dtype if we downcast for the kernel
-    if input_dtype == NBXDtype.float32:
-        s2_vals = s2_vals.to(NBXDtype.float32)
 
     return s2_vals, s2_idxs
 

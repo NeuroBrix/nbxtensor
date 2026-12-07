@@ -119,14 +119,8 @@ def full(size, fill_value, dtype=None, device=None):
 
 def arange(start, end=None, step=1, dtype=None, device=None):
     """The values from `start` (0 when only one bound is given) up to `end`, excluded, every `step` (op `arange`);
-    int64 when the bounds and step are ints and `dtype` is not given, else float32 (torch's choice, passed to the op
-    whole)."""
-    if dtype is None:
-        whole = all(isinstance(v, int) and not isinstance(v, bool) for v in (start, step, 0 if end is None else end))
-        want = _scalar_dtype(1 if whole else 1.0)
-    else:
-        want = _dtype(dtype)
-    return _op("arange")(start, end, step, dtype=want, device=_placement(device, "nbxtensor.arange"))
+    int64 when the bounds and step are ints and `dtype` is not given, else float32 (the op's choice, torch's)."""
+    return _op("arange")(start, end, step, dtype=_dtype(dtype), device=_placement(device, "nbxtensor.arange"))
 
 
 def cat(tensors: Sequence, dim: int = 0):

@@ -657,6 +657,8 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
         start, end = 0, start_or_end
     else:
         start = start_or_end
+    # torch's dtype, decided on the bounds as given (after the float conversion below every bound is a float)
+    whole = all(isinstance(v, int) and not isinstance(v, bool) for v in (start, end, step))
     start = float(start)
     end = float(end)
     step = float(step)
@@ -665,7 +667,7 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
     size = max(0, math.ceil((end - start) / step))
     if dtype is None:
         from nbxtensor.dtype.nbx_dtype import NBXDtype
-        dtype = NBXDtype.int64 if isinstance(start_or_end, int) and (end is None or isinstance(end, int)) else NBXDtype.float32
+        dtype = NBXDtype.int64 if whole else NBXDtype.float32
     out = NBXTensor.empty((size,), dtype=dtype, device=device or 'cuda')
     if size > 0:
         BLOCK_SIZE = 128

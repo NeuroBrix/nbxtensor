@@ -76,6 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Top-k of float32 values keeps the values exactly**: the top-k operation used to round float32 inputs through half
+  precision, so the values it returned were slightly off, values above 65 504 came back infinite, and values half
+  precision cannot tell apart could be ranked in the wrong order. It now works in float32 throughout. Mixture-of-experts
+  models choose their experts from their exact gate scores, and top-k sampling keeps exactly the k most likely tokens.
+- **`arange` with whole-number bounds gives 64-bit integers**, as PyTorch does, when no dtype is asked.
 - **A seeded draw refuses a distribution it cannot sample**: when every candidate token is masked out or a score is not a number or infinite, the draw now stops with a named error instead of quietly choosing the first token, and the seeded stream stays in step. This holds for a greedy draw (temperature 0 or below) too, and a score that is not a number is refused before top-k or top-p could hide it.
 - **The Triton engine no longer stops on a graphics card whose description states no screening size**: it takes the
   library's conservative default (32 MiB), which screens fewer bytes at a time and never changes a result. A size
