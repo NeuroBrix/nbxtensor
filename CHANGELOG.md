@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Streaming a model's layers no longer hides a failed copy stream**: when the device's copy stream could not be
+  opened, the copies used to fall back to synchronous ones without a word, and the run went slower for a reason nobody
+  saw. `LayerPrefetcher` now stops with the driver's reason.
+- **Whether a device shares the host's memory is read from the device**: it used to be guessed from the device's name,
+  so a device with an unexpected name could be wrongly treated as needing copies, or as needing none. It is now the
+  device's own answer.
 - **Top-k of float32 values keeps the values exactly**: the top-k operation used to round float32 inputs through half
   precision, so the values it returned were slightly off, values above 65 504 came back infinite, and values half
   precision cannot tell apart could be ranked in the wrong order. It now works in float32 throughout. Mixture-of-experts
