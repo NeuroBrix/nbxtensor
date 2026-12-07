@@ -88,6 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Each part of the library lists what it offers.** `nbxtensor.memory`, `nbxtensor.dtype`, `nbxtensor.random`,
   `nbxtensor.io` and `nbxtensor.quant` each state their public names, which `dir()` and editors show, and each is
   read the first time it is used, so `import nbxtensor` stays as light as before.
+- **The API reference opens with the public face.** `docs/API.md` now starts with every top-level function,
+  every `nbxtensor.nn.functional` function and every name of each part of the library, each with its signature, the
+  first sentence of its documentation and an example. Every example of a torch-named function is checked against
+  torch's answer by the library's tests.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of

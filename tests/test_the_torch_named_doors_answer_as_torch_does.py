@@ -84,3 +84,15 @@ def test_each_door_is_its_op(name, fn):
     assert ops and all(dispatch(op) is not None for op in ops), f"{name}: {ops} not all in the op map"
     called = set(re.findall(r'_op\("([a-z0-9_]+)"\)', inspect.getsource(fn)))
     assert called <= ops, f"{name}: calls {called - ops} its docstring does not name"
+
+
+def test_every_example_of_the_face_in_the_api_is_a_case_checked_here():
+    """docs/API.md section 0 shows the doors through these cases: each example line is one of them, so every example
+    the reader copies is an answer this file holds to torch's."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "docs" / "API.md").read_text(encoding="utf-8")
+    section = text[text.index("## 0. The public face"):text.index("### The namespaces:")]
+    lines = [line for block in re.findall(r"```python\n(.*?)```", section, flags=re.S) for line in block.splitlines()
+             if line.startswith(("nt.", "F."))]
+    expressions = {expr.replace("M.", "nt.") for _, expr, _ in CASES}
+    assert lines and not [line for line in lines if line not in expressions]
