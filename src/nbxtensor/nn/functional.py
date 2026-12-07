@@ -1,0 +1,243 @@
+"""torch.nn.functional's names (`nbxtensor.nn.functional.gelu`, `layer_norm`, `scaled_dot_product_attention`, ...): each
+one call of the op map, with torch.nn.functional's arguments (names, order, defaults). `inplace=True`, a `generator`
+and the legacy `size_average` / `reduce` arguments are refused by name, never ignored. The names torch also keeps at its
+top level with the same arguments (`conv2d`, `pad`, `pixel_shuffle`, ...) are the top-level functions themselves."""
+from __future__ import annotations
+
+from nbxtensor.functional._door import _dtype, _op, _refuse
+from nbxtensor.functional.creation import conv3d, pad
+from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
+from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
+
+__all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d", "conv_transpose1d",
+           "dropout", "elu", "embedding", "gelu", "glu", "group_norm", "interpolate", "layer_norm", "leaky_relu",
+           "linear", "log_softmax", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss", "pad", "pixel_shuffle",
+           "pixel_unshuffle", "relu", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax",
+           "softplus", "tanh", "threshold", "unfold"]
+
+_REDUCTION = {"none": 0, "mean": 1, "sum": 2}
+
+
+def _reduction(door: str, reduction: str, size_average, reduce) -> int:
+    _refuse(door, size_average=size_average, reduce=reduce)
+    if reduction not in _REDUCTION:
+        raise ValueError(f"nbxtensor.nn.functional.{door}: reduction={reduction!r}; one of {sorted(_REDUCTION)}")
+    return _REDUCTION[reduction]
+
+
+# --- activations ---------------------------------------------------------------------------------------------------
+
+def relu(input, inplace=False):
+    """max(input, 0), element-wise (op `relu`)."""
+    _refuse("nn.functional.relu", inplace=inplace)
+    return _op("relu")(input)
+
+
+def leaky_relu(input, negative_slope=0.01, inplace=False):
+    """input where positive, negative_slope * input elsewhere (op `leaky_relu`)."""
+    _refuse("nn.functional.leaky_relu", inplace=inplace)
+    return _op("leaky_relu")(input, negative_slope)
+
+
+def elu(input, alpha=1.0, inplace=False):
+    """input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`)."""
+    _refuse("nn.functional.elu", inplace=inplace)
+    return _op("elu")(input, alpha)
+
+
+def celu(input, alpha=1.0, inplace=False):
+    """max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`)."""
+    _refuse("nn.functional.celu", inplace=inplace)
+    return _op("celu")(input, alpha)
+
+
+def selu(input, inplace=False):
+    """The scaled exponential linear unit, torch's constants (op `selu`)."""
+    _refuse("nn.functional.selu", inplace=inplace)
+    return _op("selu")(input)
+
+
+def gelu(input, approximate="none"):
+    """The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`)."""
+    return _op("gelu")(input, approximate)
+
+
+def silu(input, inplace=False):
+    """input * sigmoid(input) (op `silu`)."""
+    _refuse("nn.functional.silu", inplace=inplace)
+    return _op("silu")(input)
+
+
+def mish(input, inplace=False):
+    """input * tanh(softplus(input)) (op `mish`)."""
+    _refuse("nn.functional.mish", inplace=inplace)
+    return _op("mish")(input)
+
+
+def sigmoid(input):
+    """1 / (1 + exp(-input)) (op `sigmoid`)."""
+    return _op("sigmoid")(input)
+
+
+def tanh(input):
+    """The hyperbolic tangent (op `tanh`)."""
+    return _op("tanh")(input)
+
+
+def softplus(input, beta=1.0, threshold=20.0):
+    """log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`)."""
+    return _op("softplus")(input, beta, threshold)
+
+
+def threshold(input, threshold, value, inplace=False):
+    """input where input > threshold, `value` elsewhere (op `threshold`)."""
+    _refuse("nn.functional.threshold", inplace=inplace)
+    return _op("threshold")(input, threshold, value)
+
+
+def glu(input, dim=-1):
+    """The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`)."""
+    return _op("glu")(input, dim)
+
+
+def softmax(input, dim=None, _stacklevel=3, dtype=None):
+    """exp(input) / sum(exp(input)) along `dim`, the input cast to `dtype` first when given (op `softmax`); `dim` is
+    required (torch's implicit choice is deprecated)."""
+    if dim is None:
+        raise TypeError("nbxtensor.nn.functional.softmax: name the dim")
+    if dtype is not None:
+        input = input.to(_dtype(dtype))
+    return _op("softmax")(input, dim)
+
+
+def log_softmax(input, dim=None, _stacklevel=3, dtype=None):
+    """log(softmax(input)) along `dim`, computed stably, the input cast to `dtype` first when given
+    (op `log_softmax`)."""
+    if dim is None:
+        raise TypeError("nbxtensor.nn.functional.log_softmax: name the dim")
+    if dtype is not None:
+        input = input.to(_dtype(dtype))
+    return _op("log_softmax")(input, dim)
+
+
+def dropout(input, p=0.5, training=True, inplace=False):
+    """Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself
+    otherwise (op `dropout`)."""
+    _refuse("nn.functional.dropout", inplace=inplace)
+    return _op("dropout")(input, p, training)
+
+
+# --- linear, embedding, normalisation ------------------------------------------------------------------------------
+
+def linear(input, weight, bias=None):
+    """input @ weight.T + bias (op `linear`)."""
+    return _op("linear")(input, weight, bias)
+
+
+def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False):
+    """The rows of `weight` at the indices `input` (op `embedding`); `max_norm` is refused. `padding_idx` only shapes
+    gradients in torch: the rows read are the same."""
+    _refuse("nn.functional.embedding", max_norm=max_norm, scale_grad_by_freq=scale_grad_by_freq, sparse=sparse)
+    if padding_idx is None:
+        padding_idx = -1
+    elif padding_idx < 0:
+        padding_idx = weight.shape[0] + padding_idx
+    return _op("embedding")(weight, input, padding_idx)
+
+
+def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05):
+    """`input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and
+    shifted by `bias` (op `layer_norm`)."""
+    return _op("layer_norm")(input, normalized_shape, weight, bias, eps)
+
+
+def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05):
+    """`input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted
+    per channel (op `group_norm`)."""
+    return _op("group_norm")(input, num_groups, weight, bias, eps)[0]     # the op answers (output, mean, rstd)
+
+
+def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05):
+    """`input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones
+    updated, when `training`), then scaled and shifted (op `batch_norm`)."""
+    return _op("batch_norm")(input, weight, bias, running_mean, running_var, training, momentum, eps)
+
+
+def rms_norm(input, normalized_shape, weight=None, eps=None):
+    """`input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is
+    the input dtype's machine epsilon, as torch's. Normalising over more than the last axis is refused by name."""
+    shape = (normalized_shape,) if isinstance(normalized_shape, int) else tuple(normalized_shape)
+    if len(shape) != 1 or shape[0] != input.shape[-1]:
+        raise NotImplementedError(f"nbxtensor.nn.functional.rms_norm: normalized_shape={tuple(shape)}; the library "
+                                  f"normalises over the last axis only ({input.shape[-1]})")
+    if eps is None:
+        from nbxtensor.dtype.itemsize import finfo
+        eps = finfo(input.nbx_dtype).eps
+    if weight is None:
+        weight = _op("ones")(shape, dtype=input.nbx_dtype, device=input._device)
+    return _op("rms_norm")(input, weight, eps)
+
+
+# --- pooling, resampling, patches ----------------------------------------------------------------------------------
+
+def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True,
+               divisor_override=None):
+    """The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`)."""
+    return _op("avg_pool2d")(input, kernel_size, stride, padding, ceil_mode, count_include_pad, divisor_override)
+
+
+def adaptive_avg_pool2d(input, output_size):
+    """The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`)."""
+    return _op("adaptive_avg_pool2d")(input, output_size)
+
+
+def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False):
+    """The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices`
+    (ops `max_pool2d` / `max_pool2d_with_indices`)."""
+    if return_indices:
+        return _op("max_pool2d_with_indices")(input, kernel_size, stride, padding, dilation, ceil_mode)
+    return _op("max_pool2d")(input, kernel_size, stride, padding, dilation, ceil_mode)
+
+
+def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False):
+    """The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices`
+    (ops `max_pool3d` / `max_pool3d_with_indices`)."""
+    if return_indices:
+        return _op("max_pool3d_with_indices")(input, kernel_size, stride, padding, dilation, ceil_mode)
+    return _op("max_pool3d")(input, kernel_size, stride, padding, dilation, ceil_mode)
+
+
+def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None,
+                antialias=False):
+    """`input` resampled to `size` or by `scale_factor` in `mode` (op `interpolate`); `recompute_scale_factor` and
+    `antialias` are refused."""
+    _refuse("nn.functional.interpolate", recompute_scale_factor=recompute_scale_factor, antialias=antialias)
+    return _op("interpolate")(input, size, scale_factor, mode, align_corners)
+
+
+def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
+    """The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`)."""
+    return _op("im2col")(input, kernel_size, dilation, padding, stride)
+
+
+# --- attention and losses ------------------------------------------------------------------------------------------
+
+def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
+                                 enable_gqa=False):
+    """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
+    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first)."""
+    _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale)
+
+
+def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None):
+    """The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`);
+    `weight` is refused."""
+    _refuse("nn.functional.mse_loss", weight=weight)
+    return _op("mse_loss")(input, target, _reduction("mse_loss", reduction, size_average, reduce))
+
+
+def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean"):
+    """The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`)."""
+    return _op("nll_loss")(input, target, weight, ignore_index,
+                           _reduction("nll_loss", reduction, size_average, reduce))

@@ -17,6 +17,1004 @@ A reference `nbx_tensor.py:N` (or `kernels/nbx_tensor.py:N`) names the engine fi
 move (one file until M1, 2026-10-28): its provenance, not where it lives now — the module each section documents
 is where it lives.
 
+## 0. The public face: torch's names
+
+The top level holds the functions torch documents at its own top level, with torch's arguments;
+`nbxtensor.nn.functional` holds torch.nn.functional's. Each is one call of the op map entry its docstring names, and
+each gives torch's answer on the same input: `tests/test_the_torch_named_doors_answer_as_torch_does.py` checks every
+one against answers recorded once with torch 2.14 on the CPU (the suite imports no torch). An argument torch takes
+that the library does not serve (`out=`, `inplace=True`, `generator=`, `layout`, `requires_grad`, `memory_format`) is
+refused by name, never ignored. Every name is resolved at first use: `import nbxtensor` opens no runtime.
+
+```python
+import nbxtensor as nt
+import nbxtensor.nn.functional as F
+```
+
+#### `nbxtensor` — pointwise (`nbxtensor/functional/pointwise.py`)
+
+```python
+def abs(input, *, out=None)
+    # |input|, element-wise (op `abs`).
+def add(input, other, *, alpha=1, out=None)
+    # input + alpha * other (op `add`).
+def addcdiv(input, tensor1, tensor2, *, value=1, out=None)
+    # input + value * tensor1 / tensor2 (op `addcdiv`).
+def addcmul(input, tensor1, tensor2, *, value=1, out=None)
+    # input + value * tensor1 * tensor2 (op `addcmul`).
+def angle(input, *, out=None)
+    # The argument of each complex entry, 0 or pi for a real one (op `angle`).
+def bitwise_and(input, other, *, out=None)
+    # input & other for integer and bool tensors (op `bitwise_and`).
+def bitwise_left_shift(input, other, *, out=None)
+    # input << other for integer tensors (op `bitwise_left_shift`).
+def bitwise_not(input, *, out=None)
+    # ~input for integer and bool tensors (op `bitwise_not`).
+def bitwise_or(input, other, *, out=None)
+    # input | other for integer and bool tensors (op `bitwise_or`).
+def bitwise_right_shift(input, other, *, out=None)
+    # input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`).
+def bucketize(input, boundaries, *, out_int32=False, right=False, out=None)
+    # The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`).
+def ceil(input, *, out=None)
+    # The smallest integer value not below each entry (op `ceil`).
+def clamp(input, min=None, max=None, *, out=None)
+    # Each entry held within [min, max]; either bound may be None, not both (op `clamp`).
+def clip(input, min=None, max=None, *, out=None)
+    # `clamp`'s other name (op `clip`).
+def complex(real, imag, *, out=None)
+    # The complex tensor real + i * imag (op `complex`).
+def cos(input, *, out=None)
+    # cos(input), element-wise (op `cos`).
+def div(input, other, *, rounding_mode=None, out=None)
+    # input / other; `rounding_mode` None (true division), "trunc" or "floor" (op `div`).
+def eq(input, other, *, out=None)
+    # input == other, element-wise (op `eq`).
+def erf(input, *, out=None)
+    # The error function, element-wise (op `erf`).
+def exp(input, *, out=None)
+    # e ** input, element-wise (op `exp`).
+def exp2(input, *, out=None)
+    # 2 ** input, element-wise (op `exp2`).
+def floor(input, *, out=None)
+    # The largest integer value not above each entry (op `floor`).
+def floor_divide(input, other, *, out=None)
+    # input / other rounded down (op `floor_divide`).
+def ge(input, other, *, out=None)
+    # input >= other, element-wise (op `ge`).
+def gt(input, other, *, out=None)
+    # input > other, element-wise (op `gt`).
+def imag(input)
+    # The imaginary parts of a complex tensor (op `imag`).
+def isfinite(input)
+    # True where an entry is neither infinite nor NaN (op `isfinite`).
+def isin(elements, test_elements, *, assume_unique=False, invert=False)
+    # True where an entry of `elements` is in `test_elements` (False with `invert`) (op `isin`).
+def isinf(input)
+    # True where an entry is +inf or -inf (op `isinf`).
+def isnan(input)
+    # True where an entry is NaN (op `isnan`).
+def le(input, other, *, out=None)
+    # input <= other, element-wise (op `le`).
+def lerp(input, end, weight, *, out=None)
+    # input + weight * (end - input) (op `lerp`).
+def log(input, *, out=None)
+    # The natural logarithm, element-wise (op `log`).
+def logical_and(input, other, *, out=None)
+    # Both entries non-zero (op `logical_and`).
+def logical_not(input, *, out=None)
+    # True where an entry is zero (op `logical_not`).
+def logical_or(input, other, *, out=None)
+    # Either entry non-zero (op `logical_or`).
+def logical_xor(input, other, *, out=None)
+    # Exactly one entry non-zero (op `logical_xor`).
+def lt(input, other, *, out=None)
+    # input < other, element-wise (op `lt`).
+def maximum(input, other, *, out=None)
+    # The larger of the two, element-wise; NaN when either is NaN (op `maximum`).
+def minimum(input, other, *, out=None)
+    # The smaller of the two, element-wise; NaN when either is NaN (op `minimum`).
+def mul(input, other, *, out=None)
+    # input * other (op `mul`).
+def nan_to_num(input, nan=0.0, posinf=None, neginf=None, *, out=None)
+    # NaN replaced by `nan`, +inf by `posinf` and -inf by `neginf`; a bound left None is the largest (or lowest) finite value of the input's dtype, as torch's (op `nan_to_num`).
+def ne(input, other, *, out=None)
+    # input != other, element-wise (op `ne`).
+def neg(input, *, out=None)
+    # -input, element-wise (op `neg`).
+def pow(input, exponent, *, out=None)
+    # input ** exponent (op `pow`).
+def real(input)
+    # The real parts of a complex tensor; a real tensor as it is (op `real`).
+def reciprocal(input, *, out=None)
+    # 1 / input, element-wise (op `reciprocal`).
+def remainder(input, other, *, out=None)
+    # input - floor(input / other) * other: the remainder with the divisor's sign (op `remainder`).
+def round(input, *, decimals: "int" = 0, out=None)
+    # Each entry rounded to the nearest integer, halves to even (op `round`); `decimals` other than 0 is refused.
+def rsqrt(input, *, out=None)
+    # 1 / sqrt(input), element-wise (op `rsqrt`).
+def sigmoid(input, *, out=None)
+    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`).
+def sin(input, *, out=None)
+    # sin(input), element-wise (op `sin`).
+def sqrt(input, *, out=None)
+    # The square root, element-wise (op `sqrt`).
+def sub(input, other, *, alpha=1, out=None)
+    # input - alpha * other (op `sub`).
+def tan(input, *, out=None)
+    # tan(input), element-wise (op `tan`).
+def tanh(input, *, out=None)
+    # The hyperbolic tangent, element-wise (op `tanh`).
+def trunc(input, *, out=None)
+    # Each entry with its fractional part dropped (op `trunc`).
+def view_as_complex(input)
+    # A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`).
+def view_as_real(input)
+    # A complex tensor read as a float tensor with a last dimension of 2 (op `view_as_real`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.abs(a)
+nt.angle(a)
+nt.bitwise_not(a)
+nt.ceil(a)
+nt.cos(a)
+nt.erf(a)
+nt.exp(a)
+nt.exp2(a)
+nt.floor(a)
+nt.imag(a)
+nt.real(a)
+nt.isfinite(nt.div(a, b))
+nt.isinf(nt.div(a, b))
+nt.isnan(nt.sqrt(a))
+nt.log(a)
+nt.logical_not(a)
+nt.neg(a)
+nt.reciprocal(a)
+nt.round(nt.mul(a, 4))
+nt.rsqrt(a)
+nt.sigmoid(a)
+nt.sin(a)
+nt.sqrt(a)
+nt.tan(a)
+nt.tanh(a)
+nt.trunc(nt.mul(a, 3))
+nt.view_as_real(nt.view_as_complex(a))
+nt.view_as_real(a)
+nt.add(a, b, alpha=2.5)
+nt.add(a, 3)
+nt.sub(a, b, alpha=0.5)
+nt.mul(a, b)
+nt.div(a, b)
+nt.div(a, b, rounding_mode='floor')
+nt.div(a, b, rounding_mode='trunc')
+nt.floor_divide(a, b)
+nt.remainder(a, b)
+nt.pow(a, b)
+nt.pow(a, 2)
+nt.maximum(a, b)
+nt.minimum(a, b)
+nt.eq(a, b)
+nt.ne(a, b)
+nt.ge(a, b)
+nt.gt(a, b)
+nt.le(a, b)
+nt.lt(a, b)
+nt.logical_and(a, b)
+nt.logical_or(a, b)
+nt.logical_xor(a, b)
+nt.bitwise_and(a, b)
+nt.bitwise_or(a, b)
+nt.bitwise_left_shift(a, b)
+nt.bitwise_right_shift(a, b)
+nt.view_as_real(nt.complex(a, b))
+nt.addcdiv(a, b, c, value=0.5)
+nt.addcmul(a, b, c, value=-2.0)
+nt.lerp(a, b, 0.3)
+nt.clamp(a, -0.5, 0.7)
+nt.clamp(a, min=0.1)
+nt.clamp(a, max=0.1)
+nt.clip(a, -1.0, 1.0)
+nt.nan_to_num(nt.div(a, b), nan=7.0)
+nt.isin(a, b)
+nt.isin(a, b, invert=True)
+nt.bucketize(a, nt.sort(b)[0])
+nt.bucketize(a, nt.sort(b)[0], right=True)
+nt.view_as_real(nt.stft(a, 16, 4, window=w, return_complex=True))
+nt.view_as_real(nt.stft(a, 16, 4, window=w, center=False, return_complex=True))
+```
+
+#### `nbxtensor` — reduction (`nbxtensor/functional/reduction.py`)
+
+```python
+def all(input, dim=None, keepdim=False, *, out=None)
+    # True where every entry along `dim` is non-zero (op `all`).
+def amax(input, dim=(), keepdim=False, *, out=None)
+    # The largest entries along `dim` (every axis when empty), values only (op `amax`).
+def any(input, dim=None, keepdim=False, *, out=None)
+    # True where some entry along `dim` is non-zero (op `any`).
+def argmax(input, dim=None, keepdim=False)
+    # The index of the largest entry, of the flattened input when `dim` is None (op `argmax`).
+def argmin(input, dim=None, keepdim=False)
+    # The index of the smallest entry, of the flattened input when `dim` is None (op `argmin`).
+def bincount(input, weights=None, minlength=0)
+    # How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins (op `bincount`); `weights` is refused.
+def cumsum(input, dim, *, dtype=None, out=None)
+    # The running sum along `dim`, in `dtype` when given (op `cumsum`).
+def equal(input, other) -> "bool"
+    # True when both have the same shape and entries (op `equal`).
+def is_nonzero(input) -> "bool"
+    # Whether a one-entry tensor's entry is non-zero; refused for any other size (op `is_nonzero`).
+def max(input, dim=None, keepdim=False, *, out=None)
+    # The largest entry (`dim` None), or (values, indices) along `dim` (ops `max`, `maximum`).
+def mean(input, dim=None, keepdim=False, *, dtype=None, out=None)
+    # The mean of `input`'s entries along `dim`, computed in `dtype` when given (op `mean`).
+def min(input, dim=None, keepdim=False, *, out=None)
+    # The smallest entry (`dim` None), or (values, indices) along `dim` (ops `min`, `minimum`).
+def norm(input, p="fro", dim=None, keepdim=False, out=None, dtype=None)
+    # The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s) (op `norm`).
+def numel(input) -> "int"
+    # The number of entries of `input` (op `numel`).
+def prod(input, dim=None, keepdim=False, *, dtype=None)
+    # The product of `input`'s entries along one `dim`, or of all of them (op `prod`); `dtype` is refused.
+def softmax(input, dim, *, dtype=None)
+    # exp(input) / sum(exp(input)) along `dim`; the input is cast to `dtype` first when given, as torch's (op `softmax`).
+def sort(input, dim=-1, descending=False, *, stable=False, out=None)
+    # (values, indices) of `input` sorted along `dim` (op `sort`).
+def std(input, dim=None, *, correction=1, keepdim=False, out=None)
+    # The standard deviation along `dim`, `correction` subtracted from the count (1: Bessel's) (op `std`).
+def sum(input, dim=None, keepdim=False, *, dtype=None)
+    # The sum of `input`'s entries along `dim`, accumulated in `dtype` when given (op `sum`).
+def trace(input)
+    # The sum of a matrix's diagonal (op `trace`).
+def var(input, dim=None, *, correction=1, keepdim=False, out=None)
+    # The variance along `dim`, `correction` subtracted from the count (1: Bessel's) (op `var`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.bucketize(a, nt.sort(b)[0])
+nt.bucketize(a, nt.sort(b)[0], right=True)
+nt.sum(a)
+nt.sum(a, 1, keepdim=True)
+nt.sum(a, (0, 2))
+nt.mean(a, -1)
+nt.prod(a, 1)
+nt.amax(a, 0)
+nt.amax(a)
+nt.max(a)
+tuple(nt.max(a, 1))
+nt.max(a, b)
+nt.min(a)
+tuple(nt.min(a, 0, keepdim=True))
+nt.argmax(a)
+nt.argmax(a, 1)
+nt.argmin(a, 0, keepdim=True)
+nt.all(a)
+nt.all(a, 1)
+nt.any(a, 0)
+nt.std(a, 1)
+nt.var(a, 0, correction=0)
+nt.norm(a)
+nt.norm(a, 2, 1)
+nt.cumsum(a, 1)
+nt.softmax(a, -1)
+tuple(nt.sort(a, 1, descending=True))
+nt.bincount(a, minlength=9)
+nt.trace(a)
+nt.numel(a)
+nt.equal(a, a)
+nt.is_nonzero(a)
+nt.atleast_1d(nt.sum(a))
+```
+
+#### `nbxtensor` — linear (`nbxtensor/functional/linear.py`)
+
+```python
+def addmm(input, mat1, mat2, *, beta=1, alpha=1, out=None)
+    # beta * input + alpha * (mat1 @ mat2) (op `addmm`).
+def addmv(input, mat, vec, *, beta=1, alpha=1, out=None)
+    # beta * input + alpha * (mat @ vec) (op `addmv`).
+def addr(input, vec1, vec2, *, beta=1, alpha=1, out=None)
+    # beta * input + alpha * the outer product of vec1 and vec2 (op `addr`).
+def baddbmm(input, batch1, batch2, *, beta=1, alpha=1, out=None)
+    # beta * input + alpha * (batch1 @ batch2), batch by batch (op `baddbmm`).
+def bmm(input, mat2, *, out_dtype=None, out=None)
+    # The product of two batches of matrices, [b, n, m] @ [b, m, p] (op `bmm`).
+def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
+    # A 1-D convolution over [N, C, L] (op `conv1d`).
+def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
+    # A 2-D convolution over [N, C, H, W] (op `conv2d`).
+def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def dot(input, tensor, *, out=None)
+    # The dot product of two 1-D tensors (op `dot`).
+def matmul(input, other, *, out=None)
+    # The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`).
+def mm(input, mat2, *, out_dtype=None, out=None)
+    # The product of two matrices (op `mm`).
+def mv(input, vec, *, out=None)
+    # A matrix times a vector (op `mv`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.matmul(a, b)
+nt.mm(a, b)
+nt.bmm(a, b)
+nt.mv(a, b)
+nt.dot(a, b)
+nt.addmm(c, a, b, beta=0.5, alpha=2.0)
+nt.addmv(c, a, b, beta=0.5, alpha=2.0)
+nt.addr(c, a, b, beta=0.5, alpha=2.0)
+nt.baddbmm(c, a, b, beta=0.25, alpha=3.0)
+nt.conv1d(a, w, b, stride=2, padding=1)
+nt.conv2d(a, w, None, 1, 1, 1, 2)
+nt.conv_transpose1d(a, w, b, stride=2, padding=1, output_padding=1)
+```
+
+#### `nbxtensor` — shape (`nbxtensor/functional/shape.py`)
+
+```python
+def atleast_1d(*tensors)
+    # Each tensor with at least one axis (one tensor in: one out) (op `atleast_1d`).
+def atleast_2d(*tensors)
+    # Each tensor with at least two axes (one tensor in: one out) (op `atleast_2d`).
+def broadcast_tensors(*tensors)
+    # The tensors expanded to their common broadcast shape, views (op `broadcast_tensors`).
+def chunk(input, chunks, dim=0)
+    # `input` cut into `chunks` near-equal views along `dim` (the last may be smaller) (op `chunk`).
+def clone(input, *, memory_format=None)
+    # A copy of `input` in new memory (op `clone`); a `memory_format` is refused.
+def concat(tensors, dim=0, *, out=None)
+    # `cat`'s other name: the tensors joined along `dim` (op `concat`).
+def flatten(input, start_dim=0, end_dim=-1)
+    # `input` with axes `start_dim`..`end_dim` merged into one (op `flatten`).
+def flip(input, dims)
+    # `input` reversed along each axis of `dims` (op `flip`).
+def gather(input, dim, index, *, sparse_grad=False, out=None)
+    # out[i][j] = input[index[i][j]][j] for dim 0, and so on: entries read along `dim` at `index` (op `gather`).
+def index_add(input, dim, index, source, *, alpha=1, out=None)
+    # A copy of `input` with alpha * `source`'s slices added at `index` along `dim` (op `index_add`).
+def index_select(input, dim, index, *, out=None)
+    # The slices of `input` along `dim` at the 1-D `index` (op `index_select`).
+def movedim(input, source, destination)
+    # `input` with axis (or axes) `source` moved to `destination`, a view (op `movedim`).
+def narrow(input, dim, start, length)
+    # `length` entries of `input` along `dim` from `start`, a view (op `narrow`).
+def permute(input, dims)
+    # `input` with its axes in the order `dims`, a view (op `permute`).
+def pixel_shuffle(input, upscale_factor)
+    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`).
+def pixel_unshuffle(input, downscale_factor)
+    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`).
+def repeat_interleave(input, repeats=None, dim=None, *, output_size=None)
+    # Each entry of `input` repeated `repeats` times along `dim` (of the flattened input when None); with `input` alone (a 1-D count tensor) the indices 0, 1, ...
+def reshape(input, shape)
+    # `input`'s entries in `shape` (one axis may be -1), a view where the strides allow (op `reshape`).
+def roll(input, shifts, dims=None)
+    # `input` rolled by `shifts` along `dims` (of the flattened input when None), wrapping around (op `roll`).
+def scatter(input, dim, index, src=None, *, value=None, reduce=None)
+    # A copy of `input` with `src`'s entries (or the number `value`) written at `index` along `dim` (ops `scatter`, `full`); `reduce` is refused (`scatter_reduce` is the name that reduces).
+def scatter_add(input, dim, index, src)
+    # A copy of `input` with `src`'s entries added at `index` along `dim` (op `scatter_add`).
+def scatter_reduce(input, dim, index, src, reduce, *, include_self=True)
+    # A copy of `input` with `src`'s entries reduced into it at `index` along `dim`: "sum", "prod", "mean", "amax" or "amin", `input`'s own entries counted when `include_self` (op `scatter_reduce`).
+def select(input, dim, index)
+    # The slice of `input` at `index` along `dim`, that axis removed, a view (op `select`).
+def select_scatter(input, src, dim, index)
+    # A copy of `input` with `src` written as its slice at `index` along `dim` (op `select_scatter`).
+def slice_scatter(input, src, dim=0, start=None, end=None, step=1)
+    # A copy of `input` with `src` written over its slice start:end:step along `dim` (op `slice_scatter`).
+def split(tensor, split_size_or_sections, dim=0)
+    # `tensor` cut along `dim` into views of `split_size_or_sections` entries each (an int; the last may be smaller), or of the listed sizes (ops `split` / `split_with_sizes`).
+def squeeze(input, dim=None)
+    # `input` without its size-1 axes (only `dim` when given), a view (op `squeeze`).
+def t(input)
+    # A matrix transposed (a 0-D or 1-D tensor as it is), a view (op `t`).
+def tensor_split(input, indices_or_sections, dim=0)
+    # `input` cut along `dim` into `indices_or_sections` near-equal views (an int) or at the listed indices (op `tensor_split`).
+def transpose(input, dim0, dim1)
+    # `input` with axes `dim0` and `dim1` swapped, a view (op `transpose`).
+def tril(input, diagonal=0, *, out=None)
+    # The lower triangle of the last two axes, from `diagonal` down; the rest zero (op `tril`).
+def triu(input, diagonal=0, *, out=None)
+    # The upper triangle of the last two axes, from `diagonal` up; the rest zero (op `triu`).
+def unbind(input, dim=0)
+    # The slices of `input` along `dim`, that axis removed, as a tuple of views (op `unbind`).
+def unsqueeze(input, dim)
+    # `input` with a size-1 axis inserted at `dim`, a view (op `unsqueeze`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.reshape(a, (6, -1))
+nt.permute(a, (2, 0, 1))
+nt.transpose(a, 0, 2)
+nt.t(a)
+nt.movedim(a, 0, -1)
+nt.squeeze(a)
+nt.squeeze(a, 1)
+nt.unsqueeze(a, 1)
+nt.flatten(a, 1)
+nt.flip(a, (0, 2))
+nt.roll(a, 2, 1)
+nt.roll(a, -3)
+nt.narrow(a, 1, 1, 3)
+nt.select(a, 0, 2)
+tuple(nt.chunk(a, 3, 1))
+tuple(nt.split(a, 3, 1))
+tuple(nt.split(a, [2, 5], 1))
+tuple(nt.tensor_split(a, 3, 1))
+tuple(nt.unbind(a, 1))
+nt.concat([a, b], 1)
+nt.atleast_1d(nt.sum(a))
+nt.atleast_2d(a)
+tuple(nt.broadcast_tensors(a, b))
+nt.clone(a)
+nt.tril(a, -1)
+nt.triu(a, 1)
+nt.repeat_interleave(a, 2, 0)
+nt.repeat_interleave(a)
+nt.pixel_shuffle(a, 2)
+nt.pixel_unshuffle(a, 2)
+nt.gather(a, 1, i)
+nt.index_select(a, 1, i)
+nt.index_add(a, 0, i, s, alpha=2.0)
+nt.scatter(a, 1, i, s)
+nt.scatter(a, 1, i, value=-9.0)
+nt.scatter_add(a, 1, i, s)
+nt.scatter_reduce(a, 1, i, s, 'amax', include_self=False)
+nt.select_scatter(a, s, 0, 1)
+nt.slice_scatter(a, s, 1, 1, 5, 2)
+```
+
+#### `nbxtensor` — sampling (`nbxtensor/functional/sampling.py`)
+
+```python
+def bernoulli(input, *, generator=None, out=None)
+    # 0 or 1 per entry, 1 with the probability the entry holds (op `bernoulli`).
+def multinomial(input, num_samples, replacement=False, *, generator=None, out=None)
+    # `num_samples` indices drawn per row of `input`, each with the probability its weight holds (op `multinomial`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.bernoulli(a)
+nt.multinomial(a, 1)
+```
+
+#### `nbxtensor` — spectral (`nbxtensor/functional/spectral.py`)
+
+```python
+def istft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, normalized=False, onesided=None, length=None, return_complex=False)
+    # The signal whose spectrogram is `input`, by inverse transform of each frame and windowed overlap-add (op `istft`).
+def stft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, pad_mode="reflect", normalized=False, onesided=None, return_complex=None)
+    # The complex spectrogram [.., n_fft // 2 + 1, frames] of a real 1-D or 2-D `input` (op `stft`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.view_as_real(nt.stft(a, 16, 4, window=w, return_complex=True))
+nt.view_as_real(nt.stft(a, 16, 4, window=w, center=False, return_complex=True))
+nt.istft(nt.stft(a, 16, 4, window=w, return_complex=True), 16, 4, window=w, length=64)
+```
+
+#### `nbxtensor` — creation (`nbxtensor/functional/creation.py`)
+
+```python
+def empty_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None)
+    # A tensor of `input`'s shape (and dtype and device unless given), its entries not set (op `empty_like`).
+def full_like(input, fill_value, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None)
+    # `fill_value` in `input`'s shape (and dtype and device unless given) (op `full_like`).
+def ones_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None)
+    # Ones in `input`'s shape (and dtype and device unless given) (op `ones_like`).
+def zeros_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None)
+    # Zeros in `input`'s shape (and dtype and device unless given) (op `zeros_like`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+nt.zeros_like(a)
+nt.ones_like(a, dtype=D16)
+nt.full_like(a, 2.5)
+nt.empty_like(a).shape
+```
+
+#### `nbxtensor.nn.functional` (`nbxtensor/nn/functional.py`)
+
+```python
+def adaptive_avg_pool2d(input, output_size)
+    # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`).
+def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
+    # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`).
+def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05)
+    # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`).
+def celu(input, alpha=1.0, inplace=False)
+    # max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`).
+def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
+    # A 1-D convolution over [N, C, L] (op `conv1d`).
+def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
+    # A 2-D convolution over [N, C, H, W] (op `conv2d`).
+def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
+    # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
+def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def dropout(input, p=0.5, training=True, inplace=False)
+    # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
+def elu(input, alpha=1.0, inplace=False)
+    # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`).
+def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False)
+    # The rows of `weight` at the indices `input` (op `embedding`); `max_norm` is refused.
+def gelu(input, approximate="none")
+    # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`).
+def glu(input, dim=-1)
+    # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`).
+def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05)
+    # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`).
+def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None, antialias=False)
+    # `input` resampled to `size` or by `scale_factor` in `mode` (op `interpolate`); `recompute_scale_factor` and `antialias` are refused.
+def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
+    # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
+def leaky_relu(input, negative_slope=0.01, inplace=False)
+    # input where positive, negative_slope * input elsewhere (op `leaky_relu`).
+def linear(input, weight, bias=None)
+    # input @ weight.T + bias (op `linear`).
+def log_softmax(input, dim=None, _stacklevel=3, dtype=None)
+    # log(softmax(input)) along `dim`, computed stably, the input cast to `dtype` first when given (op `log_softmax`).
+def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
+    # The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices` (ops `max_pool2d` / `max_pool2d_with_indices`).
+def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
+    # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`).
+def mish(input, inplace=False)
+    # input * tanh(softplus(input)) (op `mish`).
+def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None)
+    # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused.
+def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean")
+    # The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`).
+def pad(input, pad: "Sequence[int]", mode: "str" = "constant", value: "float" = 0.0)
+    # `input` padded by `pad` (before, after pairs from the last dimension backwards), `mode` "constant", "reflect" or "replicate" (op `pad`).
+def pixel_shuffle(input, upscale_factor)
+    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`).
+def pixel_unshuffle(input, downscale_factor)
+    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`).
+def relu(input, inplace=False)
+    # max(input, 0), element-wise (op `relu`).
+def rms_norm(input, normalized_shape, weight=None, eps=None)
+    # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
+def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False)
+    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first).
+def selu(input, inplace=False)
+    # The scaled exponential linear unit, torch's constants (op `selu`).
+def sigmoid(input)
+    # 1 / (1 + exp(-input)) (op `sigmoid`).
+def silu(input, inplace=False)
+    # input * sigmoid(input) (op `silu`).
+def softmax(input, dim=None, _stacklevel=3, dtype=None)
+    # exp(input) / sum(exp(input)) along `dim`, the input cast to `dtype` first when given (op `softmax`); `dim` is required (torch's implicit choice is deprecated).
+def softplus(input, beta=1.0, threshold=20.0)
+    # log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`).
+def tanh(input)
+    # The hyperbolic tangent (op `tanh`).
+def threshold(input, threshold, value, inplace=False)
+    # input where input > threshold, `value` elsewhere (op `threshold`).
+def unfold(input, kernel_size, dilation=1, padding=0, stride=1)
+    # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`).
+```
+
+Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
+
+```python
+F.relu(a)
+F.conv1d(a, w, None, 1, 2, 2)
+F.conv3d(a, w, b, 1, 1)
+F.conv_transpose1d(a, w, None, 2)
+F.pixel_unshuffle(a, 2)
+F.leaky_relu(a, 0.2)
+F.elu(a, 0.7)
+F.celu(a, 1.5)
+F.selu(a)
+F.gelu(a)
+F.gelu(a, approximate='tanh')
+F.silu(a)
+F.mish(a)
+F.sigmoid(a)
+F.tanh(a)
+F.softplus(a, 2.0, 1.0)
+F.threshold(a, 0.1, -3.0)
+F.glu(a, 1)
+F.softmax(a, dim=0)
+F.log_softmax(a, dim=1)
+F.dropout(a, 0.5, training=False)
+F.linear(a, w, b)
+F.embedding(i, w)
+F.layer_norm(a, (6,), w, b, 1e-5)
+F.group_norm(a, 2, w, b)
+F.batch_norm(a, m, v, w, b)
+F.rms_norm(a, (6,), w, 1e-6)
+F.rms_norm(a, [6])
+F.avg_pool2d(a, 2, 2, 1, count_include_pad=False)
+F.adaptive_avg_pool2d(a, (2, 3))
+F.max_pool2d(a, 3, 2, 1)
+tuple(F.max_pool2d(a, 2, return_indices=True))
+F.max_pool3d(a, 2)
+F.interpolate(a, scale_factor=2)
+F.interpolate(a, size=(5, 7), mode='bilinear', align_corners=False)
+F.unfold(a, 2, padding=1, stride=2)
+F.pad(a, (1, 2), value=0.5)
+F.conv2d(a, w)
+F.pixel_shuffle(a, 2)
+F.scaled_dot_product_attention(q, k, v)
+F.scaled_dot_product_attention(q, k, v, is_causal=True, scale=0.3)
+F.mse_loss(a, b)
+F.mse_loss(a, b, reduction='none')
+F.nll_loss(F.log_softmax(a, dim=1), t)
+F.nll_loss(F.log_softmax(a, dim=1), t, reduction='sum')
+```
+
+### The namespaces: `nbxtensor.memory`, `dtype`, `random`, `io`, `quant`, `interop`
+
+Each package states its names in `__all__` and reads each from the module that defines it the first time it is used.
+Below, each namespace's names with the first sentence of their docstring, then an example that calls every one (an illustration: the
+calls that need no loaded model run in `tests/test_each_namespace_face_does_what_it_says.py`). A name
+only reachable by its module path is the library's machinery: it may change between versions.
+
+#### `nbxtensor.memory`
+
+```python
+def set_limit(nbytes, device=None) -> None
+    # Hold this process to a card of `nbytes` bytes on `device` (an ordinal; None: every device), or lift the
+    # limit (`nbytes` None): the allocator refuses what such a card refuses and its pool parks a fraction of the
+    # limit (`DeviceAllocator.set_limit`).
+def release_weights(weights: dict) -> bool
+    # A loaded weight set released after its devices drain (`memory_pool.release_weights`): True when it was the
+    # library's, False and untouched otherwise.
+def pin_host_buffer(buffer=None, *, address=None, nbytes=None)
+    # Page-lock a host buffer the application already holds (a numpy array, bytes, or `address=`/`nbytes=`) for
+    # the device in force: a named `HostPin` (`status`, `pinned`, `device_visible`, `reason`), never an
+    # exception on a driver's refusal — the caller keeps the bytes pageable (`host_pin.pin_host_buffer`).
+def unpin_host_buffer(pin)
+    # Give back what `pin_host_buffer` page-locked: a named `HostPin`, never raised (`host_pin.unpin_host_buffer`).
+def gather_and_pin(held)
+    # Gather a held piece ({key: (bytes, shape, dtype)}) into one page-aligned host block laid out as an arena,
+    # point each entry at its slice, and page-lock the block with one call: a named `HostPin`
+    # (`gathered_pin.gather_and_pin`).
+def host_tensor_bytes(table, skip=()) -> int
+    # The bytes of a weight table's host tensors, keys in `skip` left out (`host_tensors.host_tensor_bytes`).
+def pin_host_tensors(table, skip=()) -> int
+    # Page-lock a weight table's host tensors in place, keys in `skip` left out; how many were replaced by their
+    # pinned twin (`host_tensors.pin_host_tensors`).
+def join_weights(held: dict, loaded: dict) -> dict
+    # `loaded` with its arenas joined to `held`'s, to update `held` with (`memory_pool.join_weights`).
+def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None)
+    # `weights[param]` made the tensor `source_weights[source_key]`: an alias, no copy, the source's arenas kept
+    # alive while it is loaded, re-bound by table and key across the tables' `release_weights` and
+    # `join_weights`; a missing key, a shape or a dtype that differs refused by name (`tied.bind_tied`).
+def tied_params(weights: dict) -> frozenset
+    # The entries of a table that are another table's tensor, aliased now or due at the next bind or reload: the
+    # ones a loader need not read (`tied.tied_params`).
+def weight_bytes(*tables) -> int
+    # The bytes the tables hold, each allocation once: a tie 0 while its source is loaded, the arenas it keeps
+    # once the source is released (`tied.weight_bytes`).
+def pool_enabled() -> bool
+    # Whether the allocator parks freed blocks (`pool.parks_freed_blocks`).
+def pool_parked_cap_bytes(vendor: str, architecture: str, total_bytes: float) -> int
+    # The bytes the pool may keep parked on such a device, 0 unbounded (`pool.parked_cap_bytes`).
+def pool_fit_slack(vendor: str, architecture: str) -> float
+    # The most the pool hands out beyond a request, as a fraction of it (`pool.fit_slack`).
+def memory_allocated(device_idx=None) -> int
+    # Live bytes the allocator handed out on `device_idx` (None: every device).
+def peak_memory_allocated(device_idx=None) -> int
+    # The highest live bytes the allocator handed out on `device_idx` since its last `reset_peak_memory` (None:
+    # the sum over every device).
+def reset_peak_memory(device_idx=None) -> None
+    # Restart `peak_memory_allocated` from the live bytes on `device_idx` (None: every device).
+def pool_cached_bytes(device_idx=None) -> int
+    # Bytes the pool keeps parked in free blocks on `device_idx` (None: every device); counted in `memory_allocated`.
+def pool_stats() -> dict
+    # A copy of the pool's counters since the process began: hits (`exact`, `fit`), `miss`, `flushes`,
+    # `evictions` and the bytes they returned.
+def blocks_in_use(device_idx=None) -> dict
+    # {address: bytes} of every block a tensor holds on `device_idx` (None: every device), the pool's free
+    # blocks not in it.
+def device_free_bytes(device_idx=None) -> int
+    # The driver's free bytes on `device_idx` (None: the current device), the pool's parked bytes included; a
+    # refusal raises `DeviceQueryError`.
+def device_total_bytes(device_idx=None) -> int
+    # The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryError`.
+def free_memory_mb(index: int)
+    # The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryError`.
+def peak_device_bytes()
+    # The most one device held at once since the process started (live driver bytes, the pool's cache included);
+    # None where the backend keeps no such count.
+def host_pinned_allocated() -> int
+    # Live bytes of pinned host memory the allocator handed out.
+def empty_host_pinned_cache() -> int
+    # Release all cached unused pinned host buffers back to the backend; returns bytes freed.
+def host_pinned_pool_stats() -> dict
+    # Counters and byte totals of the default `CachingHostAllocator`.
+def get_pinned_host_allocator()
+    # Return the process-wide default `CachingHostAllocator`.
+def empty_cache_pool() -> int
+    # Every block the pool keeps parked given back to the driver; the bytes freed (0 with the pool off).
+def empty_cache(device=None) -> int
+    # The blocks the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device)
+    # given back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.empty_cache_pool`).
+class AllocatorStats(device: Optional[int], live: int, peak: int, pool_cached: int, host_pinned: int,
+        host_pinned_peak: int)
+    # One reading of the allocator's counters, plain ints (`memory.stats`): the `device` read (None: every
+    # device), its `live` bytes handed out, their `peak` since the last `reset_peak_memory`, the bytes the pool
+    # keeps parked there (`pool_cached`, counted in `live`), and the process's pinned host bytes now and at
+    # their highest (`host_pinned`, `host_pinned_peak`).
+def stats(device=None) -> AllocatorStats
+    # The allocator's counters for `device` (a `Device` or the runtime's ordinal; None: every device) in one
+    # record: the same numbers `memory_allocated`, `peak_memory_allocated`, `pool_cached_bytes`,
+    # `host_pinned_allocated` and the pinned peak answer one by one.
+def give_back_cached(dev: int) -> None
+    # After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks
+    # and the pool's free blocks).
+def open_window(device_idx: int) -> int
+    # Start watching what this process holds from the driver on `device_idx`; a token for `close_window`.
+def window_start(token: int)
+    # What this process held from the driver when the window `token` opened; None for a token never opened.
+def close_window(device_idx: int, token: int)
+    # The most this process held from the driver on `device_idx` since `open_window` gave `token`, the window
+    # closed; None for a token not open there.
+def register_idle_reclaimer(reclaim) -> None
+    # `reclaim(dev) -> bytes` called when a malloc on `dev` is refused after the pool's flush, to release memory
+    # the application holds idle; registered once.
+def weight_arenas()
+    # A weight set's memory, to count, allocate and pin (`memory_pool.WeightArenas`).
+class TiedWeightError
+    # A tie that cannot be made or restored; the message names the entry and why.
+class CachingHostAllocator(*, alloc_fn: "Optional[Callable[[int], int]]" = None, free_fn: "Optional[Callable[[int],
+        None]]" = None, max_pool_bytes: "Optional[int]" = None, min_bucket_bytes: "int" = 4096) -> "None"
+    # Thread-safe bucketed cache for page-locked host memory allocations.
+class NBXEvent(*, enable_timing: "bool" = False, handle: "Optional[int]" = None, _ops: "Any" = None) -> "None"
+    # Generic GPU ordering/timing event (equivalent to ``torch.cuda.Event``).
+class NBXStream(device_idx: "Optional[int]" = None, *, handle: "Optional[int]" = None, _ops: "Any" = None) -> "None"
+    # Generic GPU execution/copy stream (equivalent to ``torch.cuda.Stream``).
+def copy_async(src, dst, *, stream: "Optional[Union[NBXStream, int]]" = None, non_blocking: "bool" = True, _ops: "Any"
+        = None)
+    # Copy raw bytes between two ``NBXTensor`` instances (H2D, D2H, D2D, or H2H).
+class PeakSampler(read: "Callable[[], int]", period_s: "float", cache_read: "Optional[Callable[[], int]]" = None)
+    # The largest of a device-bytes reading between `start()` and `stop()`, sampled every `period_s` on a thread.
+class SlotStore(size: int, num_weights: int = 0, num_inputs: int = 0)
+    # O(1) tensor storage via integer-indexed list.
+def slot_store(size: int, num_weights: int = 0, num_inputs: int = 0) -> Arena
+    # A store of `size` slots laid out [weights | inputs | intermediates].
+def end_store_request(store: Arena) -> None
+    # A request ended: its inputs and intermediates dropped, the weights kept for the next one.
+def release_store(store: Arena) -> None
+    # An unload: every device holding one of the store's tensors synchronised (a kernel still queued may read
+    # them), then every slot dropped, the weights included.
+def store_held_bytes(store: Arena, device_idx: int) -> tuple
+    # (weights, the rest): the bytes the store holds on `device_idx`, each allocation counted once.
+def store_contents(store: Arena, large: int) -> dict
+    # What the store holds, by region, and its intermediates of at least `large` bytes (`Arena.census`).
+```
+
+```python
+import nbxtensor as nt
+from nbxtensor import memory
+memory.set_limit(8 << 30)                                   # this process holds at most 8 GiB of the device
+x = nt.zeros(1 << 20)
+memory.memory_allocated(), memory.peak_memory_allocated(), memory.reset_peak_memory()
+memory.pool_enabled(), memory.pool_cached_bytes(), memory.pool_stats(), memory.blocks_in_use()
+memory.device_free_bytes(), memory.device_total_bytes(), memory.free_memory_mb(0), memory.peak_device_bytes()
+s = memory.stats()                                          # an AllocatorStats: live, peak, pool_cached, host_pinned
+memory.empty_cache(), memory.empty_cache_pool(), memory.give_back_cached(0)
+token = memory.open_window(0); memory.window_start(token); top = memory.close_window(0, token)
+sampler = memory.PeakSampler(memory.memory_allocated, period_s=0.001)
+sampler.start(); y = x * 2; peak = sampler.stop()
+memory.register_idle_reclaimer(lambda dev: 0)               # called when a malloc is refused after the flush
+memory.pool_parked_cap_bytes("apple", "m4", 24e9), memory.pool_fit_slack("apple", "m4")
+# host memory: pinned buffers and their pool
+pin = memory.pin_host_buffer(bytearray(1 << 20)); memory.unpin_host_buffer(pin)
+memory.host_pinned_allocated(), memory.host_pinned_pool_stats(), memory.empty_host_pinned_cache()
+pool = memory.get_pinned_host_allocator()                   # the process's CachingHostAllocator
+own = memory.CachingHostAllocator(max_pool_bytes=1 << 30)
+# streams, events and ordered copies
+stream = memory.NBXStream(); done = memory.NBXEvent()
+memory.copy_async(nt.zeros(4), nt.ones(4), stream=stream)
+# a weight table: its bytes, tied parameters, host tensors pinned, held bytes gathered and placed
+table = {"embed.weight": nt.zeros(16, 8)}
+memory.weight_bytes(table), memory.host_tensor_bytes(table), memory.pin_host_tensors(table)
+memory.bind_tied(table, "head.weight", table, "embed.weight"); memory.tied_params(table)
+held = {"w": (bytes(64), (16,), "float32")}
+pinned = memory.gather_and_pin(held); placed = memory.join_weights(held, table)
+arenas = memory.weight_arenas(); memory.release_weights(table)
+# a request's slot store
+store = memory.slot_store(1 << 20); memory.store_held_bytes(store, 0); memory.store_contents(store, 1 << 16)
+memory.end_store_request(store); memory.release_store(store)   # SlotStore is its type; TiedWeightError its refusal
+```
+
+#### `nbxtensor.dtype`
+
+```python
+class NBXDtype(*values)
+    # Enum where members are also (and must be) ints
+def parse_dtype(d) -> "NBXDtype"
+    # Parse dtype from string or NBXDtype.
+def dtype_size(dtype: "NBXDtype") -> "int"
+    # The bytes one element of `dtype` takes (the dtype table's width).
+def finfo(dtype: "Any") -> "FInfo"
+    # The limits of floating `dtype`, every one computed from the table's `bits`, `max`, `digits` and `min_exp`;
+    # any other kind, or a float the table states no digits or exponent for, is refused by name.
+class FInfo(dtype: "str", bits: "int", eps: "float", max: "float", min: "float", tiny: "float", resolution: "float")
+    # A floating dtype's limits, as torch's `finfo` names them: `bits`, `eps` (2^(1-digits): the gap from 1 to
+    # the next value), `max`, `min` (-max), `tiny` (the smallest normal value, 2^min_exp; also
+    # `smallest_normal`), `resolution` (10^-floor((digits - 1) log10 2)) and the `dtype`'s name.
+def kind(dtype: "Any") -> "str"
+    # The class of `dtype`: float, int, uint, bool or complex (the table's `kind`).
+def canonical_name(dtype: "Any") -> "str"
+    # The table's name for `dtype` (not checked against the table: `itemsize` refuses).
+def known_dtypes() -> "Tuple[str, ...]"
+    # Every dense dtype the table carries, sorted.
+def promoted(dtypes: "Sequence[str]") -> "Optional[str]"
+    # The dtype every floating input of an op is brought to, or None when no promotion applies: the widest
+    # floating dtype among `dtypes` (the first of them in order on a tie), when it is wider than two bytes.
+def binary_result(a: "str", b: "str") -> "str"
+    # The dtype an element-wise op of two tensors of dtypes `a` and `b` computes and writes in — the Array API
+    # standard's type promotion (data-apis.org/array-api, "Type Promotion Rules"), the same whatever the
+    # operands' order: within a kind the wider; a signed with an unsigned integer, the signed integer wide
+    # enough for both (none holds uint64: refused by name); a real float with a complex, the complex carrying
+    # the wider float's precision.
+def scalar_result(dtype: "str", scalar) -> "str"
+    # The dtype an element-wise op of an array of `dtype` and a Python scalar computes in: the scalar is WEAK,
+    # it takes the array's dtype (the Array API standard's "mixing arrays with Python scalars", NumPy's NEP 50)
+    # — a bool with a bool array, an int with an integer array when the value fits it (refused by name
+    # otherwise: the standard leaves the overflow open, a silent wrap is never taken), an int or a float with a
+    # real float array, an int, float or complex with a complex array, a complex with a real float array as the
+    # complex of that precision (complex64 for a half float: the table holds no complex32).
+def float_math_input(dtype: "str") -> "str"
+    # The dtype a floating-math op reads an input of `dtype` at: float32 for an integer or bool input, the
+    # input's own dtype otherwise.
+class Policy(param: "str" = "float32", compute: "str" = "float32", output: "str" = "float32", float32_ops_half_io:
+        "bool" = False, classes: "Tuple[Tuple[str, FrozenSet[str]], ...]" = <factory>)
+    # Policy(param: 'str' = 'float32', compute: 'str' = 'float32', output: 'str' = 'float32',
+    # float32_ops_half_io: 'bool' = False, classes: 'Tuple[Tuple[str, FrozenSet[str]], ...]' = <factory>)
+def get_policy(spec: "str", classes: "Optional[Mapping[str, Sequence[str]]]" = None) -> "Policy"
+    # A policy from jmp's spelling: `"params=float32,compute=float16,output=float32"` (also `p=`, `c=`, `o=`,
+    # and `"float16"` alone for all three); `classes` replaces the shipped op classes.
+class Compute(dtype: "object" = None, activations_fp16_safe: "bool" = False, native_bf16: "bool" = True,
+        hardware_profile: "object" = None)
+    # The process's compute settings, read by the kernel wrappers at call time (the module docstring).
+def compute() -> "Compute"
+    # The process's compute settings now.
+def set_compute(**changes) -> "Compute"
+    # Replace the settings by a copy with `changes` (the `Compute` fields); returns the record replaced, for the
+    # caller to restore (`set_compute(**dataclasses.asdict(previous))`).
+def has_native_bf16() -> "bool"
+    # `Compute.native_bf16`: whether the device computes bfloat16 natively.
+```
+
+```python
+from nbxtensor import dtype
+dtype.parse_dtype("bfloat16") is dtype.NBXDtype.bfloat16, dtype.dtype_size(dtype.NBXDtype.float16)   # True, 2
+dtype.finfo("float16").eps, dtype.kind("int8"), dtype.canonical_name("float32"), dtype.known_dtypes()
+dtype.promoted(["float16", "bfloat16"]), dtype.binary_result("int32", "float16")   # 'float32', 'float16'
+dtype.scalar_result("float16", 2.5), dtype.float_math_input("int64")               # 'float16', 'float32'
+policy = dtype.get_policy("params=float32,compute=bfloat16,output=float32")        # a Policy
+dtype.set_compute(dtype="bfloat16"); dtype.compute().dtype; dtype.has_native_bf16()   # Compute is its record
+```
+
+#### `nbxtensor.random`
+
+```python
+class Generator(seed: "int") -> "None"
+    # A seeded MT19937 stream (`algorithm`), its draws in call order.
+def set_run_seed(seed)
+    # Arm (or disarm with None) the run stream; resets the draw counter and the init-draw generator.
+def active() -> bool
+    # Whether the run stream is armed (`set_run_seed` with a seed, not None).
+def next_seed() -> int
+    # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
+def next_normal(shape)
+    # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
+    # run's seed, continued): the draw of every seeded random op of either engine.
+def next_uniform(shape)
+    # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
+def init_draw(shape)
+    # The run's next initial-noise draw as a float32 numpy array of `shape` — the vendor's CPU draw for the
+    # run's seed (`nbxtensor/random/mt_randn.MT19937`), the same bytes in both engines.
+```
+
+```python
+from nbxtensor import random
+g = random.Generator(42)                                     # one seeded host generator
+random.set_run_seed(42); random.active()                     # True: the run's draws follow the seed
+noise = random.init_draw((1, 4, 64, 64))                     # the run's initial noise, the vendor's CPU draw
+random.next_normal((8,)), random.next_uniform((8,)), random.next_seed()
+random.set_run_seed(None)
+```
+
+#### `nbxtensor.io`
+
+```python
+class Reader(ceiling: "int", start: "Optional[int]" = None)
+    # Parallel reads of one process's weight loads, their width grown by their own measure (`Growth`) up to `ceiling`.
+class Growth(ceiling: "int", start: "Optional[int]" = None)
+    # The width rule, alone: one in flight first; after a width's measure, twice the width (never past
+    # `ceiling`) while that measure is the best so far; else settled on the best width measured.
+def constant_array(raw: "bytes", stored: "str", shape: "Sequence[int]", compute: "str", stores_fp64: "bool") ->
+        "Tuple[np.ndarray, Optional[NBXDtype]]"
+    # `raw` (elements of the `stored` dtype, row-major `shape`) as the contiguous host array of the dtype
+    # `constant_load_dtype(stored, compute, stores_fp64)` names, and the dtype its BITS are when numpy cannot
+    # name it (bfloat16 kept as bfloat16 travels as uint16: pass it to `NBXTensor.from_numpy(dtype=)`), else
+    # None.
+def archived_storage(blob: "bytes") -> "Optional[bytes]"
+    # The bytes of the first storage of a `torch.save` archive (its first `archive/data/` member); None when the
+    # archive holds no storage.
+```
+
+```python
+from nbxtensor import io
+reader = io.Reader(ceiling=8)                                # parallel reads, width grown up to 8 (Growth: the rule)
+array, dt = io.constant_array(raw_bytes, "bfloat16", (4, 4), "float32", stores_fp64=False)
+blob = io.archived_storage(open("constant.pt", "rb").read())
+```
+
+#### `nbxtensor.quant`
+
+```python
+class QuantizedTensor(qweight: NBXTensor, scales: NBXTensor, qmins: NBXTensor, logical_shape: Tuple[int, int],
+        transposed: bool = False)
+    # int4-g128-asym weight triplet under one graph-facing handle.
+def assemble_quantized(weights: dict) -> int
+    # Fold `.qweight`/`.scales`/`.qmins` triplets in a loaded weights dict into QuantizedTensor entries under
+    # the graph key `<base>.weight`.
+```
+
+```python
+from nbxtensor import quant
+quant.assemble_quantized(weights)     # every `.qweight` / `.scales` / `.qmins` triplet becomes one QuantizedTensor
+```
+
+#### `nbxtensor.interop`
+
+```python
+def from_dlpack(obj: "Any", device: "Optional[Any]" = None)
+    # An NBXTensor of the elements `obj` exports through DLPack (`obj.__dlpack__()`).
+def copy_to_address(tensor, address: int) -> None
+    # The tensor's values, in C order, copied into device memory at `address`, a buffer another library
+    # allocated on the same heap and device with room for them (a strided view is made contiguous first).
+def host_bytes(tensor) -> bytearray
+    # The tensor's values, in C order, as host bytes (read through the host when the tensor is on a device).
+```
+
+```python
+from nbxtensor import interop
+t = interop.from_dlpack(numpy_array)                         # another library's array, through DLPack
+interop.host_bytes(t); interop.copy_to_address(t, address)   # host bytes; a copy into a buffer it allocated
+```
+
+#### `nbxtensor.shape` and `nbxtensor.Device`
+
+Integers in, integers out (section 3 lists each function):
+
+```python
+from nbxtensor import shape, Device
+shape.contiguous_strides((2, 3, 4))                      # (12, 4, 1)
+shape.is_contiguous((2, 3), (3, 1))                      # True
+shape.view_strides((2, 3, 4), (12, 4, 1), (6, 4))        # [4, 1]; None when no view exists
+shape.broadcast_shapes((2, 1), (1, 3))                   # (2, 3)
+shape.broadcast_strides((3,), (1,), (2, 3))              # ((2, 3), (0, 1))
+shape.slice_bounds(2, None, 10)                          # (2, 10)
+shape.max_linear_offset((2, 3), (3, 1))                  # 5
+Device("metal", 0) == Device.parse("metal:0")            # True
+```
+
 ## 1. Plain data at the edges
 
 | concept | Python v1 | Rust v2 | today |
@@ -33,7 +1031,7 @@ is where it lives.
 The library never reads a NeuroBrix profile, a family file or a model name (rule 3). Device facts reach
 it as plain values: a `Capabilities` record, a matrix-unit description `dict`.
 
-### `nbxtensor` — the functional names (`nbxtensor/functional.py`), each one call of the op map
+### `nbxtensor` — the functional names of the separation's second lot (`nbxtensor/functional/creation.py`), each one call of the op map
 
 Re-exported at the top level and resolved at first use (`import nbxtensor` opens no runtime). Arguments are torch's
 where torch has the function; `device` is a `Device`, its text ("metal:0") or the runtime's ordinal (None: the

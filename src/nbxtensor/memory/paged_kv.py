@@ -520,6 +520,35 @@ class PagedTritonKVCache:
         return granted * per_page * self.num_layers
 
 
+def device_length(cache):
+    """The cache's length on the device (its first layer's `lens` entry, a device int tensor the launches read), or
+    None when it keeps none: no `lens`, an empty or unset first entry, or a batch above one (one length per sequence)."""
+    lens = getattr(cache, "lens", None)
+    if bool(lens) and lens[0] is not None and getattr(cache, "batch", 1) == 1:
+        return lens[0]
+    return None
+
+
+def device_positions(cache, start: int, end: int):
+    """The positions [len + start, len + end) as a device int64 tensor, `len` the cache's device length before this
+    step appends (`device_length`), or None without one: a launch reads the position instead of baking it, so a
+    replayed step is exact.
+
+    Example::
+
+        pos = paged_kv.device_positions(cache, 0, 1)    # a decode step's position, read on the device
+        if pos is None:
+            ...                                         # the caller's host-side position
+    """
+    length = device_length(cache)
+    if length is None:
+        return None
+    from nbxtensor.ops.dispatch import dispatch
+    from nbxtensor.ops import elementwise_wrappers as _ew
+    ar = dispatch("arange")(start, end, dtype=NBXDtype.int64)
+    return _ew.add(ar, length.to(NBXDtype.int64))
+
+
 def _step_rows(x):
     """A decode step's K or V `[B, H, 1, D]` as the `[B, H, D]` the append kernel reads through its batch and head
     strides: the one position selected (a view), copied only when D itself is strided."""

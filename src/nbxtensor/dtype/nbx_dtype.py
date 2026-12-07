@@ -57,6 +57,7 @@ _DTYPE_SIZES, _DTYPE_FROM_STR, _NUMPY_DTYPE_MAP, _DTYPE_TYPESTR, _FLOATING_DTYPE
 
 
 def dtype_size(dtype: NBXDtype) -> int:
+    """The bytes one element of `dtype` takes (the dtype table's width)."""
     return _DTYPE_SIZES[dtype]
 
 

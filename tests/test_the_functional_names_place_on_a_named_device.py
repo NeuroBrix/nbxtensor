@@ -3,7 +3,7 @@ the host and a backend other than the one in force are refused by name. Card-fre
 import pytest
 
 import nbxtensor as nt
-from nbxtensor import functional as F
+from nbxtensor.functional import creation as F   # the creation doors and the `_op` they call
 from nbxtensor.device import Device, DeviceNotNamed
 
 
