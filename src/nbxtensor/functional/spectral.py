@@ -1,7 +1,7 @@
 """Short-time Fourier transforms by torch's names (`nbxtensor.stft`, `istft`): each one call of the op map."""
 from __future__ import annotations
 
-from nbxtensor.functional._door import _op, _refuse
+from nbxtensor.functional._door import _op
 
 __all__ = ["istft", "stft"]
 
