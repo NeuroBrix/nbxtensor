@@ -93,6 +93,7 @@ from nbxtensor.ops.cumsum import scan_part_sum_kernel, add_base_sum_kernel
 from nbxtensor.ops.scatter_op import scatter_kernel, scatter_add_kernel, scatter_reduce_amax_kernel, scatter_reduce_amin_kernel
 from nbxtensor.ops.scatter_op import SCATTER_REDUCE_OOB
 from nbxtensor.ops.scatter_op import collapsed_strides
+from nbxtensor.ops.scatter_op import OWNER_DTYPES, OWNER_MODES, scatter_owner_kernel
 from nbxtensor.ops.gather_op import gather_kernel
 from nbxtensor.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor.ops.max_pool2d import max_pool2d_forward_kernel
@@ -811,11 +812,37 @@ def _scatter_reduce_identity(reduce: str, dtype):
     return int(info.min) if reduce == "amax" else int(info.max)
 
 
+def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
+    """Reduce `src` into `out` (in place) along `dim` at `index`, by `mode` (sum, amax, amin), one program per output
+    cell and no atomics (`scatter_op.scatter_owner_kernel`): the path of the dtypes in `scatter_op.OWNER_DTYPES`.
+    `out`, `index` and `src` contiguous; `oob` the message an out-of-range index is refused with. Returns `out`."""
+    from nbxtensor.ops.elementwise_launch import ew_grid_of, per_tile
+    outer_size = 1
+    for i in range(dim):
+        outer_size *= index.shape[i]
+    inner_size = 1
+    for i in range(dim + 1, index.ndim):
+        inner_size *= index.shape[i]
+    bound = out.shape[dim]
+    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, oob.split(":")[0])
+    meta = _ew_meta(inner_size)
+    set_device(out)
+    scatter_owner_kernel[ew_grid_of(per_tile(inner_size, times=outer_size * bound))](
+        src, index, out, outer_size, index.shape[dim], inner_size, bound,
+        *collapsed_strides(src, dim, index, oob.split(":")[0], bounded_on_dim=True),
+        *collapsed_strides(index, dim, index, oob.split(":")[0]),
+        out_outer, out_dim, out_inner,
+        *fault_channel(oob, out),
+        MODE=OWNER_MODES[mode], INNER_BLOCK=meta["BLOCK_SIZE"], num_warps=meta["num_warps"])
+    return out
+
+
 def scatter_reduce_wrapper(input, dim: int, index,
                            src, reduce: str,
                            include_self: bool = True) :
     """scatter_reduce: accumulate src into input along dim using reduce mode.
-    Supported modes: sum, amax, amin (Triton atomics); prod and mean are refused by name.
+    Supported modes: sum, amax, amin (Triton atomics; 64-bit integers by one owner per output cell,
+    `scatter_by_owner`); prod and mean are refused by name.
 
     include_self=False (aten): a position some index reaches is the reduction of the values scattered there alone;
     a position no index reaches keeps `input`'s value. The output starts as a copy of `input`; one scatter writes the
@@ -852,6 +879,8 @@ def scatter_reduce_wrapper(input, dim: int, index,
             identity, index, out, N, out_dim,
             *collapsed_strides(identity, dim, index, "scatter_reduce", bounded_on_dim=True),
             *index_strides, *tail, **_ew_meta(N))
+    if out.nbx_dtype.name in OWNER_DTYPES:          # no atomic for them on every device: one owner per cell
+        return scatter_by_owner(out, dim, index, src, reduce, SCATTER_REDUCE_OOB)
     _SCATTER_REDUCE_KERNELS[reduce][_ew._1d_grid(N)](
         src, index, out, N, out_dim,
         *collapsed_strides(src, dim, index, "scatter_reduce", bounded_on_dim=True),

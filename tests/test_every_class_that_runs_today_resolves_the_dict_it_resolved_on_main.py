@@ -69,6 +69,13 @@ _REMOVED_DEQUANT_GEMV_CAPABILITIES = frozenset({"7.0", "7.2", "8.0", "8.6", "8.7
 _REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")
 
 
+#: Named, justified difference since main 50597afcc7a3 (3a30ca1, 2026-12-05, "A sweep candidate that never completes is
+#: refused by name and the sweep goes on"): every device file states `autotune.completion_bound_s`, the bound on one
+#: autotune candidate's first launch (`backend/completion_bound.py`), 60 s with its source. Before it a launch that never
+#: completed held the run for ever. It is popped from now's side for every capability and must be 60; nothing else may
+#: move.
+_ADDED_COMPLETION_BOUND = (("autotune", "completion_bound_s"), 60)
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -85,6 +92,8 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     now, then = resolve(capability), MAIN[capability]
     assert now["budget"] == then["budget"], (capability, then["budget"], now["budget"])
     profile = copy.deepcopy(now["profile"])
+    path, bound = _ADDED_COMPLETION_BOUND
+    assert _pop(profile, path) == bound, (capability, path)
     if capability in _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES:
         buckets = (profile.get("autotune") or {}).pop("buckets", None)
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability

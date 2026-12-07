@@ -91,6 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Whether a device shares the host's memory is read from the device**: it used to be guessed from the device's name,
   so a device with an unexpected name could be wrongly treated as needing copies, or as needing none. It is now the
   device's own answer.
+- **Adding or reducing 64-bit integers into a tensor by index works on the Apple GPU**: `scatter_add` and
+  `scatter_reduce` (sum, maximum, minimum) of 64-bit integers stopped with a compiler error on a GPU without 64-bit
+  atomic operations. They now give every output element its own worker, which needs no atomic operation, and the answer
+  is exact on every device, the same as before wherever it already ran. An index outside the output is still refused
+  by name.
 - **Top-k of float32 values keeps the values exactly**: the top-k operation used to round float32 inputs through half
   precision, so the values it returned were slightly off, values above 65 504 came back infinite, and values half
   precision cannot tell apart could be ranked in the wrong order. It now works in float32 throughout. Mixture-of-experts
