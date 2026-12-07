@@ -110,6 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **`conv_transpose2d` gives the transposed convolution and `fold` works.** The operation named `conv_transpose2d`
+  ran a depthwise convolution instead, a wrong result for any caller; it now runs the transposed convolution with
+  groups, stride, padding, output padding and dilation. `fold` (`col2im`) stopped with an error and now sums sliding
+  blocks back into an image. Both sit under torch's names: `nbxtensor.conv_transpose2d`,
+  `nbxtensor.nn.functional.conv_transpose2d` and `nbxtensor.nn.functional.fold`. Models whose graphs carry
+  transposed convolutions were not affected: they take the transposed convolution directly.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and

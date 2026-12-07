@@ -1292,6 +1292,57 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
     return out.reshape(*out_shape)
 
 
+def col2im_wrapper(x, output_size, kernel_size, dilation=1, padding=0, stride=1):
+    """aten::col2im / nn.Fold — sliding local blocks summed back into an image, the inverse of `im2col_wrapper`.
+
+    x [N, C*KH*KW, L] (or unbatched [C*KH*KW, L]) -> [N, C, OH, OW], (OH, OW) = `output_size`; the blocks' count L must
+    be the one `im2col` gives for that size, kernel, dilation, padding and stride (refused by name otherwise). One
+    @triton.jit gather kernel (`ops/col2im.py`): no atomics, float32 sum in torch's (kh, kw) order."""
+    from nbxtensor.ops.col2im import col2im_kernel
+
+    def _pair(v):
+        return tuple(v) if isinstance(v, (list, tuple)) else (v, v)
+
+    x = _core._ensure_cuda(x).contiguous()
+    unbatched = x.ndim == 2
+    if unbatched:
+        x = x.unsqueeze(0)
+    if x.ndim != 3:
+        raise ValueError(f"col2im: input is [N, C*KH*KW, L] or [C*KH*KW, L], got {x.ndim} dimensions")
+    OH, OW = _pair(output_size)
+    KH, KW = _pair(kernel_size)
+    dil_h, dil_w = _pair(dilation)
+    pad_h, pad_w = _pair(padding)
+    stride_h, stride_w = _pair(stride)
+    N, CKK, L = x.shape
+    if CKK % (KH * KW):
+        raise ValueError(f"col2im: {CKK} rows are not a whole number of {KH}x{KW} kernels")
+    C = CKK // (KH * KW)
+    BH = (OH + 2 * pad_h - dil_h * (KH - 1) - 1) // stride_h + 1
+    BW = (OW + 2 * pad_w - dil_w * (KW - 1) - 1) // stride_w + 1
+    if BH * BW != L:
+        raise ValueError(f"col2im: {L} blocks given, the output size {OH}x{OW} with this kernel, dilation, padding and "
+                         f"stride holds {BH}x{BW}={BH * BW}")
+    out = NBXTensor.empty((N, C, OH, OW), dtype=x.dtype, device=x.device)
+    BLOCK = min(1024, triton.next_power_of_2(OH * OW))
+    grid = (N * C, triton.cdiv(OH * OW, BLOCK))
+    set_device(x)
+    col2im_kernel[grid](
+        x, out, C, OH, OW, BH, BW, L, KH, KW,
+        stride_h, stride_w, pad_h, pad_w, dil_h, dil_w,
+        BLOCK=BLOCK)
+    return out.squeeze(0) if unbatched else out
+
+
+def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1):
+    """aten::conv_transpose2d — a 2-D transposed convolution in aten's argument order (stride, padding,
+    output_padding, groups, dilation), run by `conv_transpose_wrapper` (groups, dilation and output padding served)."""
+    if x.ndim != 4 or weight.ndim != 4:
+        raise ValueError(f"conv_transpose2d: input and weight are four-dimensional, got {x.ndim} and {weight.ndim}")
+    return conv_transpose_wrapper(x, weight, bias, stride=stride, padding=padding, dilation=dilation,
+                                  output_padding=output_padding, groups=groups)
+
+
 def im2col_wrapper(x, kernel_size, dilation, padding, stride):
     """aten::im2col / nn.Unfold — sliding local blocks of an NCHW tensor.
 

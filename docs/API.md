@@ -332,6 +332,8 @@ def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 2-D transposed convolution over [N, C, H, W], weight [C, O/groups, kH, kW] (op `conv_transpose2d`).
 def dot(input, tensor, *, out=None)
     # The dot product of two 1-D tensors (op `dot`).
 def matmul(input, other, *, out=None)
@@ -357,6 +359,7 @@ nt.baddbmm(c, a, b, beta=0.25, alpha=3.0)
 nt.conv1d(a, w, b, stride=2, padding=1)
 nt.conv2d(a, w, None, 1, 1, 1, 2)
 nt.conv_transpose1d(a, w, b, stride=2, padding=1, output_padding=1)
+nt.conv_transpose2d(a, w, b, 2, 1, 1)
 ```
 
 #### `nbxtensor` — shape (`nbxtensor/functional/shape.py`)
@@ -550,12 +553,16 @@ def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
     # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 2-D transposed convolution over [N, C, H, W], weight [C, O/groups, kH, kW] (op `conv_transpose2d`).
 def dropout(input, p=0.5, training=True, inplace=False)
     # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
 def elu(input, alpha=1.0, inplace=False)
     # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`).
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False)
     # The rows of `weight` at the indices `input` (op `embedding`); `max_norm` is refused.
+def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
+    # Sliding blocks [N, C * kh * kw, L] summed back into [N, C, *output_size], where blocks overlap (op `col2im`): the inverse of `unfold`.
 def gelu(input, approximate="none")
     # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`).
 def glu(input, dim=-1)
@@ -618,6 +625,10 @@ Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `
 F.relu(a)
 F.conv1d(a, w, None, 1, 2, 2)
 F.conv3d(a, w, b, 1, 1)
+F.conv_transpose2d(a, w, None, (2, 1), (1, 0), (1, 0), 2, (1, 2))
+F.fold(a, (6, 7), 3, 1, 1, 1)
+F.fold(a, (7, 8), (2, 3), (2, 1), (1, 0), (2, 3))
+F.fold(F.unfold(a, 3, 1, 1, 2), (5, 6), 3, 1, 1, 2)
 F.conv_transpose1d(a, w, None, 2)
 F.pixel_unshuffle(a, 2)
 F.leaky_relu(a, 0.2)
@@ -1952,8 +1963,6 @@ def trace_wrapper(x)
     # Sum of diagonal elements.
 def bernoulli_wrapper(x, p: float=0.5, **kwargs)
     # bernoulli(tensor) → 0/1 values based on probabilities.
-def fold_wrapper(*args, **kwargs)
-    # fold — NOT YET IMPLEMENTED in Triton.
 def clear_bias_caches()
     # Evict the module-global attention bias caches.
 def angle_wrapper(x)
@@ -2094,6 +2103,10 @@ def conv_depthwise2d_wrapper(x, weight, bias=None, stride=1, padding=0, dilation
     # Depthwise conv2d.
 def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step)
     # unfold_backward (overlap-add)
+def col2im_wrapper(x, output_size, kernel_size, dilation=1, padding=0, stride=1)
+    # aten::col2im / nn.Fold — sliding local blocks summed back into an image, the inverse of `im2col_wrapper`.
+def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # aten::conv_transpose2d — a 2-D transposed convolution in aten's argument order, run by `conv_transpose_wrapper`.
 def im2col_wrapper(x, kernel_size, dilation, padding, stride)
     # aten::im2col / nn.Unfold — sliding local blocks of an NCHW tensor.
 def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, out_given=False, krsc=False, unit=None, depthwise_enabled=True)

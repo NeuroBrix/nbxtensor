@@ -2013,14 +2013,6 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
 # FOLD / UNFOLD_BACKWARD — compute ops
 # ===========================================================================
 
-def fold_wrapper(*args, **kwargs) :
-    """fold — NOT YET IMPLEMENTED in Triton."""
-    raise RuntimeError(
-        "[--triton mode] fold (col2im) has no Triton kernel. "
-        "Implement in src/neurobrix/kernels/ops/fold_op.py."
-    )
-
-
 # ===========================================================================
 # ANGLE — atan2(imag, real) for complex tensors
 # ===========================================================================

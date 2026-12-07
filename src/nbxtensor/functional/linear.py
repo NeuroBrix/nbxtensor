@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from nbxtensor.functional._door import _op, _refuse
 
-__all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv_transpose1d", "dot", "matmul", "mm",
-           "mv"]
+__all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv_transpose1d",
+           "conv_transpose2d", "dot", "matmul", "mm", "mv"]
 
 
 def matmul(input, other, *, out=None):
@@ -70,6 +70,11 @@ def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
     """A 2-D convolution over [N, C, H, W] (op `conv2d`)."""
     return _op("conv2d")(input, weight, bias, stride, padding, dilation, groups=groups)
+
+
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1):
+    """A 2-D transposed convolution over [N, C, H, W], weight [C, O/groups, kH, kW] (op `conv_transpose2d`)."""
+    return _op("conv_transpose2d")(input, weight, bias, stride, padding, output_padding, groups, dilation)
 
 
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1):

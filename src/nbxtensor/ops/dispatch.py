@@ -968,7 +968,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "conv_transpose1d": _nbx_conv_wrappers.conv_transpose1d_wrapper,
         "depthwise_conv2d": _nbx_conv_wrappers.conv_depthwise2d_wrapper,
         "conv_depthwise2d": _nbx_conv_wrappers.conv_depthwise2d_wrapper,
-        "conv_transpose2d": _nbx_conv_wrappers.conv_depthwise2d_wrapper,
+        "conv_transpose2d": _nbx_conv_wrappers.conv_transpose2d_wrapper,
 
         # --- Indexing ---
         "index_select": _nbx_index_wrappers.index_select_wrapper,
@@ -1100,7 +1100,8 @@ def _build_op_map() -> Dict[str, Callable]:
         "_scaled_dot_product_cudnn_attention": _meta_sdpa_efficient,
         "_scaled_dot_product_flash_attention_for_cpu": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
         "complex": _nbx_elementwise_wrappers.complex_wrapper,
-        "fold": _nbx_elementwise_wrappers.fold_wrapper,
+        "fold": _nbx_conv_wrappers.col2im_wrapper,
+        "col2im": _nbx_conv_wrappers.col2im_wrapper,
         "unfold_backward": _nbx_conv_wrappers.unfold_backward_wrapper,
 
         # =================================================================

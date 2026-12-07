@@ -6,14 +6,15 @@ from __future__ import annotations
 
 from nbxtensor.functional._door import _dtype, _op, _refuse
 from nbxtensor.functional.creation import conv3d, pad
-from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
+from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d, conv_transpose2d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
-__all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d", "conv_transpose1d",
-           "dropout", "elu", "embedding", "gelu", "glu", "group_norm", "interpolate", "layer_norm", "leaky_relu",
-           "linear", "log_softmax", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss", "pad", "pixel_shuffle",
-           "pixel_unshuffle", "relu", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax",
-           "softplus", "tanh", "threshold", "unfold"]
+__all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d",
+           "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding", "fold", "gelu", "glu",
+           "group_norm", "interpolate", "layer_norm", "leaky_relu", "linear", "log_softmax", "max_pool2d",
+           "max_pool3d", "mish", "mse_loss", "nll_loss", "pad", "pixel_shuffle", "pixel_unshuffle", "relu",
+           "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax", "softplus", "tanh",
+           "threshold", "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
 
@@ -218,6 +219,12 @@ def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corne
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
     """The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`)."""
     return _op("im2col")(input, kernel_size, dilation, padding, stride)
+
+
+def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
+    """Sliding blocks [N, C * kh * kw, L] summed back into [N, C, *output_size], where blocks overlap (op `col2im`):
+    the inverse of `unfold`."""
+    return _op("col2im")(input, output_size, kernel_size, dilation, padding, stride)
 
 
 # --- attention and losses ------------------------------------------------------------------------------------------
