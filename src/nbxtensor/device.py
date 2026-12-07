@@ -6,11 +6,76 @@ reaches into the allocator for a device question.
 Indexes are the runtime's ordinals (0, 1, ...). A refusal of the runtime is raised with its own message, never
 replaced by a default.
 """
-from typing import Optional, Tuple
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
            "target_name", "DeviceQueryError", "NoGpuRuntime", "install_shadow", "DevicesVisible", "declare_target",
-           "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError", "release_device_context"]
+           "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError", "release_device_context",
+           "Device", "DeviceNotNamed", "available", "properties", "DeviceProperties"]
+
+
+class DeviceNotNamed(ValueError):
+    """What was given names no device of the library: a kind it has no backend for (its message names the kinds it
+    has), an index that is not a non-negative integer, text that is not "kind" or "kind:index", or a placement over
+    several devices."""
+
+
+def _kinds() -> Tuple[str, ...]:
+    """The device kinds the library names: every backend it reads device facts for (`backend.backend_constants`,
+    data only: no runtime opened), and the host."""
+    from nbxtensor.backend.backend_constants import FACT_SOURCES
+    return tuple(FACT_SOURCES) + ("cpu",)
+
+
+@dataclass(frozen=True)
+class Device:
+    """A device, as plain data (docs/API.md section 1): its `kind` ("cuda", "hip", "metal", "xpu" — a backend the
+    library reads — or "cpu") and its `index`, the runtime's ordinal. Frozen and hashable; printed "kind:index" and
+    parsed back from that text (`Device.parse`). Naming a device opens no runtime and asks no driver whether it is
+    there (`available` does). A kind or index the library cannot name is refused with `DeviceNotNamed`."""
+
+    kind: str
+    index: int
+
+    def __post_init__(self):
+        if self.kind not in _kinds():
+            raise DeviceNotNamed(f"Device({self.kind!r}, {self.index!r}): {self.kind!r} is not a device kind of the "
+                                 f"library; it names {list(_kinds())}")
+        if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
+            raise DeviceNotNamed(f"Device({self.kind!r}, {self.index!r}): the index is the runtime's ordinal, an "
+                                 f"integer 0 or above")
+
+    def __str__(self) -> str:
+        return f"{self.kind}:{self.index}"
+
+    @classmethod
+    def parse(cls, text: str) -> "Device":
+        """The device "kind:index" names ("metal:0", "cuda:1"); a bare "kind" is its device 0. Text that names more
+        than one device (a placement such as "fgp:cuda:0,cuda:1"), an index that is not digits, or a kind the
+        library has no backend for is refused with `DeviceNotNamed`, naming the text."""
+        s = str(text)
+        parts = s.split(":")
+        if "," in s or len(parts) > 2:
+            raise DeviceNotNamed(f"Device.parse({s!r}): a device is one device, 'kind' or 'kind:index'; this names a "
+                                 f"placement over several")
+        if not parts[0] or (len(parts) == 2 and not parts[1].isdigit()):
+            raise DeviceNotNamed(f"Device.parse({s!r}): a device is written 'kind' or 'kind:index' (index digits)")
+        return cls(parts[0], int(parts[1]) if len(parts) == 2 else 0)
+
+
+def _ordinal(device: Union[int, Device], door: str, host_answer: str) -> int:
+    """The runtime ordinal `device` names for a device door: an int as given, a `Device` by its index. The host has no
+    device memory for such a door: refused naming the door that answers for host memory (`host_answer`)."""
+    if isinstance(device, Device):
+        if device.kind == "cpu":
+            raise DeviceNotNamed(f"{door}({device}): host memory is not a device's; {host_answer} answers for it")
+        return device.index
+    if isinstance(device, bool) or not isinstance(device, int) or device < 0:
+        raise DeviceNotNamed(f"{door}({device!r}): a device is a Device or the runtime's ordinal (an integer 0 or "
+                             f"above)")
+    return device
 
 
 def __getattr__(name):
@@ -106,6 +171,55 @@ def most_free() -> int:
     (`DeviceAllocator.most_free_device`). A device the runtime refuses to describe, or a failed restore, raises
     `DeviceQueryError` naming it."""
     return _allocator().most_free_device()
+
+
+def available(kind: Optional[str] = None) -> bool:
+    """Whether this process can run on a device of `kind` (None: of the backend in force) now: the backend the
+    runtime detected (`backend.runtime.gpu_backend`) is that kind and the driver counts a device (`count`). No GPU
+    runtime on the host (`NoGpuRuntime`) is False; "cpu" is always True. A kind the library has no backend for is
+    refused with `DeviceNotNamed`; any other refusal of the runtime is raised, never read as False."""
+    if kind is not None:
+        Device(kind, 0)                                     # a kind the library names, or refused by name
+        if kind == "cpu":
+            return True
+    from nbxtensor.backend import runtime as _runtime
+    try:
+        backend = _runtime.gpu_backend()
+    except _runtime.NoGpuRuntime:
+        return False
+    if kind is not None and kind != backend:
+        return False
+    return count() > 0
+
+
+@dataclass(frozen=True)
+class DeviceProperties:
+    """What a device states about itself, read from its driver once (`device.properties`): the `device`, the compile
+    `target` its measured settings are keyed by (`target_name`), `facts` the driver answered ({fact: int or bool},
+    `backend.device_facts.read`), `documented` the backend's stated constants for facts it has no call for, and
+    `refused` {fact: the driver's words} for the facts it would not answer. Read-only mappings."""
+
+    device: Device
+    target: str
+    facts: Mapping[str, Union[int, bool]]
+    documented: Mapping[str, Union[int, bool]]
+    refused: Mapping[str, str]
+
+
+def properties(index: Optional[int] = None) -> DeviceProperties:
+    """The properties of device `index` (None: the current one) of the backend in force, read from its driver now
+    (`backend.device_facts.read`; no cache: an application reads them once and keeps them). A device the library
+    cannot read is refused whole by `DeviceFactUnreadable`; one fact the driver will not answer is in `refused`."""
+    from nbxtensor.backend import device_facts as _facts
+    from nbxtensor.backend import runtime as _runtime
+    backend = _runtime.gpu_backend()
+    read = _facts.read(index)
+    return DeviceProperties(
+        device=Device(backend, current() if index is None else index),
+        target=target_name(),
+        facts=MappingProxyType({k: v["value"] for k, v in read["facts"].items()}),
+        documented=MappingProxyType({k: v["value"] for k, v in read["documented"].items()}),
+        refused=MappingProxyType({k: v["why"] for k, v in read["refused"].items()}))
 
 
 def target_name() -> str:

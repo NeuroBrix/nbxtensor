@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.17] - 2026-12-06
 ### Added
+- **A device has a name, and the common device and memory questions have one door each**: `nbxtensor.Device(kind,
+  index)` names a device as plain data (printed and parsed as `"metal:0"`, `"cuda:1"`; a kind the library has no backend
+  for is refused by name). `nbxtensor.device.available(kind)` says whether this process can run on such a device now,
+  `nbxtensor.device.properties(index)` gives what the device states about itself in one record,
+  `nbxtensor.memory.empty_cache(device)` gives one device's cached blocks back to the driver, and
+  `nbxtensor.memory.stats(device)` gives the allocator's figures for a device in one record. The answers are the same
+  numbers the existing readers give. `ops.autotune_cache.arch_fingerprint()` names the key measured settings are filed
+  under, and the reader, streams, events, asynchronous copies, host pinning and the run's random stream are documented
+  in `docs/API.md`.
 - **A process can give a device back whole before it exits**: `nbxtensor.device.release_device_context(index)` gives the
   library's cached blocks, expandable-range chunks, cached page-locked buffers and loaded kernel modules on that device
   back first, then resets the device's context, so the driver frees everything the process held there (the context

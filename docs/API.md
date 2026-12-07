@@ -163,6 +163,13 @@ def reset_peak_memory(device_idx=None) -> None                  # restart that p
 def peak_device_bytes() -> Optional[int]                       # the most one device held at once since the start
 def host_pinned_allocated() -> int                             # live pinned host bytes
 def empty_cache_pool() -> int                                  # the pool's parked blocks given back; bytes freed
+def empty_cache(device=None) -> int                            # the same for one device (a Device or an ordinal; None:
+    # every device); 0 with the pool off; a "cpu" Device refused (DeviceNotNamed) naming empty_host_pinned_cache
+def stats(device=None) -> AllocatorStats                       # the counters above for one device in one record
+@dataclass(frozen=True)
+class AllocatorStats:   # device: Optional[int]; live; peak (since reset_peak_memory); pool_cached (in live);
+    # host_pinned; host_pinned_peak — plain ints, the numbers memory_allocated, peak_memory_allocated,
+    # pool_cached_bytes, host_pinned_allocated and the allocator's pinned peak give one by one
 def give_back_cached(dev: int) -> None                         # a card's cached free memory back to the driver
 def open_window(device_idx: int) -> int                        # start watching what the process holds; a token
 def window_start(token: int) -> Optional[int]                  # what was held when the window opened
@@ -176,6 +183,44 @@ def end_store_request(store) -> None                           # a request ended
 def release_store(store) -> None                               # an unload: devices synchronised, then every slot dropped
 def store_held_bytes(store, device_idx) -> tuple               # (weights, the rest) bytes it holds on a device
 def store_contents(store, large: int) -> dict                  # what it holds by region, its large intermediates
+```
+
+### `nbxtensor.memory.streams` — device streams and events, and an ordered copy (re-exported by `nbxtensor.memory`)
+
+```python
+class NBXStream(device_idx: Optional[int] = None, *, handle: Optional[int] = None)
+    # an execution or copy stream of a device (None: the current one), or a stream the caller already holds (`handle`)
+    .handle -> int   .device_idx -> Optional[int]
+    def synchronize(self) -> None                  # the host waits until the stream's work is done
+    def record_event(self, event=None) -> NBXEvent # `event` (or a new ordering event) recorded on this stream
+    def wait_event(self, event) -> None            # this stream waits for `event`; the host does not
+    def wait_stream(self, other: NBXStream) -> None   # this stream's later work after `other`'s present work
+    def close(self) -> None                        # the handle destroyed when owned (idempotent)
+class NBXEvent(*, enable_timing: bool = False, handle: Optional[int] = None)
+    # an ordering (or timing) event on a device
+    .handle -> int   .enable_timing -> bool
+    def record(self, stream=None) -> None          # recorded on `stream` (an NBXStream or a handle; None: stream 0)
+    def synchronize(self) -> None                  # the host waits until the event completed
+    def elapsed_time(self, end_event: NBXEvent) -> float   # milliseconds from this event to `end_event` (timing events)
+    def close(self) -> None                        # the handle destroyed when owned (idempotent)
+def copy_async(src, dst, *, stream=None, non_blocking=True) -> NBXTensor
+    # the raw bytes of one NBXTensor into another of the same byte size (host to device, device to host, device to
+    # device, host to host); `dst` must span one dense window (else ValueError), a strided `src` is made contiguous
+    # first; queued on `stream` (an NBXStream or a handle) when non_blocking or a stream is given, else a synchronous
+    # copy; returns `dst`
+```
+
+### `nbxtensor.memory.host_pin` — a host buffer the application holds, page-locked for the device in force
+
+```python
+def pin_host_buffer(buffer=None, *, address=None, nbytes=None) -> HostPin
+    # page-lock a numpy array, bytes, or `address=`/`nbytes=`: a named HostPin, never raised on a driver's refusal
+    # (the caller keeps the bytes pageable); re-exported as `nbxtensor.memory.pin_host_buffer`
+def unpin_host_buffer(pin: HostPin) -> HostPin     # what pin_host_buffer locked, given back; a pin that locked nothing
+    # (unified memory, a refusal) or was given back already answers NOT_PINNED and calls no driver
+class HostPin   # what one pin or unpin did: .status (PINNED, UNIFIED, EMPTY, REFUSED, UNSUPPORTED, NO_BACKEND,
+    # UNPINNED, NOT_PINNED), .backend, .address, .nbytes, .code, .reason (the driver's words), .pinned -> bool,
+    # .device_visible -> bool; a live pin (PINNED) keeps its buffer and unpins when dropped
 ```
 
 `nbxtensor.memory.allocator`
@@ -3137,6 +3182,23 @@ The cache is evicted before each trial and bypassed during it (macOS `msync(MS_I
 `posix_fadvise(DONTNEED)`): the rate is the storage path's, never the page cache's. A measure whose first and last
 one-worker trials disagree is not steady and is not to be recorded.
 
+### `nbxtensor.io.reader` — a process's weight reads, in parallel, their width grown by their own measure
+
+```python
+class Reader(ceiling: int, start: Optional[int] = None)
+    # one reader serves every weight load of a process; `start`: the width an earlier load settled on, as the CALLER
+    # kept it (the library keeps nothing), from which it starts settled and goes on measuring
+    .ceiling -> int   .width -> int
+    def io(self)                                    # (width, executor) for safetensors.read_bytes / cast / to_bf16_bits / split_across_workers
+    def read_bytes(self, fd: int, offset: int, nbytes: int)   # nbytes of the file at offset, read across the width, timed
+    def map(self, fn, items, nbytes) -> Iterator   # fn(item) for every item, `width` in flight, results as they complete
+    def close(self) -> None                         # the read threads ended; the reader's maker owns its life
+    def measured(self) -> Dict[str, object]         # the width settled on, or, unsettled, what the loads measured
+    def said(self) -> str                           # the launch line's words for measured()
+class Growth(ceiling: int, start: Optional[int] = None)   # the width rule alone: one first, doubled while the measure
+    # is the best so far, else settled on the best width measured
+```
+
 ### `nbxtensor.io.mapped_shards` — weight files mapped once, the views' spans in them, their pages given back
 
 ```python
@@ -3330,6 +3392,20 @@ def install_shadow(devices: int) -> None # the process becomes a shadow of `devi
 DevicesVisible                           # (memory.shadow) install_shadow refused: a device is in sight
 def declare_target(maker: str, capability: str) -> None   # the compile target bound with no driver asked
 class TargetNotDeclarable(ValueError)    # declare_target refused: a maker other than nvidia / amd, or no capability number
+@dataclass(frozen=True)
+class Device(kind: str, index: int)      # a device as plain data (section 1): kind a backend the library reads (cuda, hip,
+    # metal, xpu) or "cpu", index the runtime's ordinal; str() "kind:index"; re-exported as `nbxtensor.Device`;
+    # naming one opens no runtime
+    @classmethod
+    def parse(cls, text: str) -> Device  # "kind:index" or a bare "kind" (index 0); a placement over several devices,
+    # an index that is not digits or a kind the library has no backend for refused by name
+class DeviceNotNamed(ValueError)         # what was given names no device of the library (Device, parse, the doors below)
+def available(kind: Optional[str] = None) -> bool   # the backend in force is `kind` (None: any) and the driver counts a
+    # device; no GPU runtime is False, "cpu" True; any other refusal of the runtime raised, never read as False
+def properties(index: Optional[int] = None) -> DeviceProperties   # read from the driver now (backend.device_facts.read)
+@dataclass(frozen=True)
+class DeviceProperties:   # device: Device; target: str (target_name); facts {fact: int | bool} the driver answered;
+    # documented {fact: value} the backend's stated constants; refused {fact: the driver's words}; read-only mappings
 ```
 
 **A device with no driver asked (2026-11-13).** Two doors serve an application that derives what a run would launch
@@ -3603,6 +3679,7 @@ def reset_announcements() -> None          # forget what has been said
 ### `nbxtensor.ops.autotune_cache` — the local record of what this machine measured
 
 ```python
+def arch_fingerprint() -> Optional[str]   # the architecture key a record is filed under: device.target_name(), None when the driver cannot say
 def key_of(at, args, kwargs) -> tuple     # the Autotuner's cache key for a call, as Autotuner.run forms it
 def capture() -> int                      # merge every selected config into the local artifact; the count merged
 def note_timings(at, key: tuple, timings) -> None
@@ -3924,7 +4001,7 @@ def pinned_uniform(shape)   # Uniform [0,1) float32 array of the given shape.
 ### `nbxtensor.random.rng_stream`
 
 ```python
-def active() -> bool   # 
+def active() -> bool   # the run stream is armed (set_run_seed with a seed): a seeded run's draws are its next values
 def init_draw(shape)   # The run's next initial-noise draw as a float32 numpy array of `shape` — the vendor's CPU draw for
 def next_normal(shape)   # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
 def next_seed() -> int   # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.

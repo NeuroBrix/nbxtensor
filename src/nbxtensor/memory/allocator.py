@@ -661,8 +661,8 @@ class DeviceAllocator:
         return DeviceAllocator._POOL.flush(devs, DeviceAllocator._segment_to_driver)
 
     @staticmethod
-    def empty_cache_pool() -> int:
-        """Public API: release all pool-cached blocks back to the driver.
+    def empty_cache_pool(dev: Optional[int] = None) -> int:
+        """Public API: release the pool-cached blocks of device `dev` (None: every device) back to the driver.
         Returns total bytes freed. Safe to call when pool is disabled
         (no-op). Useful between phases to defragment proactively."""
         DeviceAllocator._maybe_init_pool()
@@ -672,7 +672,7 @@ class DeviceAllocator:
         # allocation that needs them (a weight arena, a refused segment) reclaims what it needs at its refusal
         # (`malloc_direct`). Unmapped here, they were mapped back at once — SANA-Video 16g: 65 calls between its
         # phases, 47 737 unmaps and as many maps, +26 s (2026-11-02)
-        return DeviceAllocator._pool_flush()
+        return DeviceAllocator._pool_flush(dev)
 
     @classmethod
     def new_allocation_epoch(cls) -> int:
