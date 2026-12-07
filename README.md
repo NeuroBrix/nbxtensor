@@ -12,6 +12,7 @@ inference. Found a bug on your hardware? [Open an issue](https://github.com/Neur
 [![Python](https://img.shields.io/pypi/pyversions/nbxtensor)](https://pypi.org/project/nbxtensor/)
 ![torch-free](https://img.shields.io/badge/torch-free-success)
 ![Triton](https://img.shields.io/badge/kernels-Triton-orange)
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/NeuroBrix)
 
 ```
 pip install nbxtensor
@@ -517,6 +518,11 @@ Published versions are consecutive, with no alpha or beta label: a publication i
 landed between two publications are grouped under the next one ([`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md)
 says what each version changed). The rewrite of the core in Rust will be **2.0.0**. `nbxtensor.__version__` is the
 installed version.
+
+## Support NeuroBrix
+
+NeuroBrix is open source and built in the open. If it saves you time or runs your models on the GPU you already own, you can help it grow through [GitHub Sponsors](https://github.com/sponsors/NeuroBrix).
+Questions about supporting the project: contact@neurobrix.org
 
 ## License
 
