@@ -102,6 +102,9 @@ def init_draw(shape):
 
 
 def active() -> bool:
+    """Whether the run stream is armed (`set_run_seed` with a seed, not None). Armed, a seeded run's draws are the
+    stream's next values (`next_normal` / `next_uniform`, `next_seed` for a kernel's seed); unarmed, the random
+    wrappers draw an unseeded kernel seed instead (`ops.random_wrappers`)."""
     return _RUN_SEED is not None
 
 

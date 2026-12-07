@@ -2,6 +2,9 @@
 application's door to them: each answers from the module that holds the mechanism."""
 
 
+from dataclasses import dataclass
+from typing import Optional
+
 from nbxtensor.memory.tied import TiedWeightError  # (a tie refused by name: `bind_tied`, `join_weights`)
 
 
@@ -174,6 +177,45 @@ from nbxtensor.memory.streams import NBXEvent, NBXStream, copy_async  # noqa: E4
 def empty_cache_pool() -> int:
     """Every block the pool keeps parked given back to the driver; the bytes freed (0 with the pool off)."""
     return _allocator().empty_cache_pool()
+
+
+def empty_cache(device=None) -> int:
+    """The blocks the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given
+    back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.empty_cache_pool`). Host memory has no
+    device pool: a "cpu" device is refused naming `empty_host_pinned_cache`."""
+    if device is None:
+        return _allocator().empty_cache_pool()
+    from nbxtensor.device import _ordinal
+    return _allocator().empty_cache_pool(_ordinal(device, "memory.empty_cache", "memory.empty_host_pinned_cache()"))
+
+
+@dataclass(frozen=True)
+class AllocatorStats:
+    """One reading of the allocator's counters, plain ints (`memory.stats`): the `device` read (None: every device),
+    its `live` bytes handed out, their `peak` since the last `reset_peak_memory`, the bytes the pool keeps parked
+    there (`pool_cached`, counted in `live`), and the process's pinned host bytes now and at their highest
+    (`host_pinned`, `host_pinned_peak`)."""
+
+    device: Optional[int]
+    live: int
+    peak: int
+    pool_cached: int
+    host_pinned: int
+    host_pinned_peak: int
+
+
+def stats(device=None) -> AllocatorStats:
+    """The allocator's counters for `device` (a `Device` or the runtime's ordinal; None: every device) in one record:
+    the same numbers `memory_allocated`, `peak_memory_allocated`, `pool_cached_bytes`, `host_pinned_allocated` and the
+    pinned peak answer one by one. A "cpu" device is refused naming `host_pinned_allocated`."""
+    dev = None
+    if device is not None:
+        from nbxtensor.device import _ordinal
+        dev = _ordinal(device, "memory.stats", "memory.host_pinned_allocated()")
+    a = _allocator()
+    return AllocatorStats(device=dev, live=a.memory_allocated(dev), peak=a.peak_memory_allocated(dev),
+                          pool_cached=a.pool_cached_bytes(dev), host_pinned=a.host_pinned_allocated(),
+                          host_pinned_peak=a.host_pinned_peak())
 
 
 def give_back_cached(dev: int) -> None:

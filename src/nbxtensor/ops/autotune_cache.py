@@ -101,8 +101,9 @@ _KERNEL_SITES = (
 )
 
 
-def _arch_fingerprint() -> Optional[str]:
-    """None when the driver query fails — no fingerprint means NO
+def arch_fingerprint() -> Optional[str]:
+    """The architecture key a measured or calibrated record is filed under: `device.target_name()`
+    (`<backend>-<arch>`, "cuda-70", "metal-apple-m4-pro"). None when the driver query fails — no fingerprint means NO
     artifact (capture/seed no-op), never a shared cross-arch bucket
     (an sm_80 config seeded onto sm_70 fails at compile inside a user
     run)."""
@@ -147,7 +148,7 @@ def _artifact_path() -> Optional[str]:
     against the bits of the library that swept it, so after an upgrade that moves the bits the older
     artifact is never read and its keys autotune again — the replay artifact is no back door around
     the certificate's epoch refusal."""
-    arch = _arch_fingerprint()
+    arch = arch_fingerprint()
     if arch is None:
         return None
     gen = _generator_tag()

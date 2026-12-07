@@ -67,5 +67,6 @@ def test_the_door_exports_exactly_its_names():
                                              "drain", "mem_info", "most_free", "target_name", "DeviceQueryError",
                                              "NoGpuRuntime", "install_shadow", "DevicesVisible", "declare_target",
                                              "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError",
-                                             "release_device_context"])
+                                             "release_device_context", "Device", "DeviceNotNamed", "available",
+                                             "properties", "DeviceProperties"])
     assert all(callable(getattr(device, n)) for n in device.__all__)
