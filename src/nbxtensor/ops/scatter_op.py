@@ -282,3 +282,119 @@ def scatter_reduce_amin_kernel(
 
     out_offset = outer_idx * out_stride_outer + cur_index * out_dim_stride + inner_idx * out_stride_inner
     tl.atomic_min(out + out_offset, val, mask=mask)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# scatter_add / scatter_reduce for 64-bit integers — one owner per output cell, no atomics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+#: The modes of `scatter_owner_kernel`, its MODE constexpr.
+OWNER_MODES = {"sum": 0, "add": 0, "amax": 1, "amin": 2}
+
+#: The dtypes the scatter accumulations reduce by `scatter_owner_kernel`: 64-bit integers. A device without 64-bit
+#: atomics cannot compile the atomic kernels for them (Metal: no 64-bit atomic add, "PassManager::run failed"), and an
+#: integer sum, maximum or minimum is exact whatever the order, so the owner fold gives the atomic kernels' answer on
+#: every device that has them: one path, no device test.
+OWNER_DTYPES = ("int64",)
+
+
+def _scatter_owner_recipe(S):
+    """The synthetic launch of `scatter_owner_kernel` (`ops/ew_synthetic.py`): inner_size = the ladder's count, 2
+    outer slabs in the grid, dim_size source positions and index_bound destinations (small, honouring their
+    specialization). `index` and `src` are laid out over (outer, dim_size, inner_size), `out` over (outer, index_bound,
+    inner_size), each through its stride parameters (`gather_op.radix_strides`), every index drawn in
+    [0, index_bound). Each buffer's extent is 1 + the largest offset the kernel forms, in closed form (every stride
+    positive): `index` over `outer_size` slabs, because the first program's out-of-range scan reads all of them, `src`
+    and `out` over the grid's slabs. A wide value the kernel dereferences thus sizes a buffer past `SMALL` and the
+    variant is refused by name. The grid is the call site's: outer * index_bound x cdiv(inner_size, tile) on one
+    axis."""
+    from nbxtensor.ops.elementwise_launch import per_tile
+    from nbxtensor.ops.gather_op import radix_strides
+    inner, outer = S.n, 2
+    dim = S.int("dim_size", 3)
+    bound = S.int("index_bound", 2)
+    slabs = S.int("outer_size", outer)
+    io, idd, ii = radix_strides(S, ["idx_stride_outer", "idx_stride_dim", "idx_stride_inner"], [outer, dim, inner])
+    so, sd, si = radix_strides(S, ["src_stride_outer", "src_stride_dim", "src_stride_inner"], [outer, dim, inner])
+    oo, ok, oi = radix_strides(S, ["out_stride_outer", "out_dim_stride", "out_stride_inner"], [outer, bound, inner])
+
+    def reach(n_outer, n_dim, s_outer, s_dim, s_inner):
+        return (int(n_outer) - 1) * s_outer + (int(n_dim) - 1) * s_dim + (int(inner) - 1) * s_inner + 1
+
+    args = {"outer_size": slabs, "dim_size": dim, "inner_size": inner, "index_bound": bound,
+            "idx_stride_outer": io, "idx_stride_dim": idd, "idx_stride_inner": ii,
+            "src_stride_outer": so, "src_stride_dim": sd, "src_stride_inner": si,
+            "out_stride_outer": oo, "out_dim_stride": ok, "out_stride_inner": oi}
+    args["index"] = S.index("index", reach(max(outer, slabs), dim, io, idd, ii), bound)
+    args["src"] = S.buf("src", reach(outer, dim, so, sd, si))
+    args["out"] = S.buf("out", reach(outer, bound, oo, ok, oi))
+    return args, (per_tile(inner, times=outer * bound),)
+
+
+_scatter_owner_recipe.count = "inner_size"
+_scatter_owner_recipe.description = "scatter_owner(inner_size, outer 2 x index_bound destinations, dim_size sources)"
+
+
+@synthetic(_scatter_owner_recipe)
+@tile_independent
+@triton.jit
+def scatter_owner_kernel(
+    src, index, out,
+    outer_size, dim_size, inner_size, index_bound,
+    src_stride_outer, src_stride_dim, src_stride_inner,
+    idx_stride_outer, idx_stride_dim, idx_stride_inner,
+    out_stride_outer, out_dim_stride, out_stride_inner,
+    fault_ptr,
+    FAULT_CODE: tl.constexpr,
+    MODE: tl.constexpr,
+    INNER_BLOCK: tl.constexpr,
+):
+    """One program == one (outer, destination, inner-tile) cell of `out`, which already holds the starting values:
+
+    out[o, d, i] = reduce(out[o, d, i], src[o, m, i] for every m, ascending, with index[o, m, i] == d)
+
+    MODE 0 sums, 1 keeps the maximum, 2 the minimum. No atomics: the program owning a cell is the only one writing it.
+    A cell of `out` past the index's inner extent is never a destination and is not touched."""
+    n_tiles = (inner_size + INNER_BLOCK - 1) // INNER_BLOCK
+    pid = tl.program_id(0).to(tl.int64)
+    tile = pid % n_tiles
+    tmp = pid // n_tiles
+    d = tmp % index_bound
+    o = tmp // index_bound
+
+    inner = tile * INNER_BLOCK + tl.arange(0, INNER_BLOCK)
+    live = inner < inner_size
+
+    # aten's contract 0 <= index < index_bound: a source whose destination lies outside has no owner and would be
+    # dropped. It is refused by name through the fault word, armed on every backend: ONE program (the first cell)
+    # scans the whole index once, INNER_BLOCK positions at a time, each failing position storing the code.
+    if FAULT_CODE != 0:
+        if pid == 0:
+            n = outer_size * dim_size * inner_size
+            for f0 in range(0, n, INNER_BLOCK):
+                f = f0 + tl.arange(0, INNER_BLOCK).to(tl.int64)
+                ok = f < n
+                fi = f % inner_size
+                ft = f // inner_size
+                at = (ft // dim_size) * idx_stride_outer + (ft % dim_size) * idx_stride_dim + fi * idx_stride_inner
+                v = tl.load(index + at, mask=ok, other=0).to(tl.int64)
+                _bad = ok & ((v < 0) | (v >= index_bound))
+                _zero = tl.zeros_like(_bad).to(tl.int32)
+                tl.store(fault_ptr + _zero, _zero + FAULT_CODE, mask=_bad)
+
+    out_at = o * out_stride_outer + d * out_dim_stride + inner * out_stride_inner
+    acc = tl.load(out + out_at, mask=live, other=0)
+    idx_o = o * idx_stride_outer + inner * idx_stride_inner
+    src_o = o * src_stride_outer + inner * src_stride_inner
+    for m in range(0, dim_size):
+        dest = tl.load(index + idx_o + m * idx_stride_dim, mask=live, other=-1).to(tl.int64)
+        hit = live & (dest == d)
+        v = tl.load(src + src_o + m * src_stride_dim, mask=hit, other=0)
+        if MODE == 0:
+            r = acc + v
+        elif MODE == 1:
+            r = tl.maximum(acc, v)
+        else:
+            r = tl.minimum(acc, v)
+        acc = tl.where(hit, r, acc)
+    tl.store(out + out_at, acc, mask=live)

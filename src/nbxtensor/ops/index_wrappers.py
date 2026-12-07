@@ -508,6 +508,8 @@ def scatter_add_wrapper(input, dim: int, index,
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
 
+    if out.nbx_dtype.name in _red.OWNER_DTYPES:     # no atomic for them on every device: one owner per cell
+        return _red.scatter_by_owner(out, dim, index, src, "sum", SCATTER_ADD_OOB) if N else out
     out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_add")
     set_device(src)
     scatter_add_kernel[_ew._1d_grid(N)](

@@ -90,6 +90,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `replication_pad_nd_kernel` | out0, out1, out2, out3, out4, total, xs0 | xs3, xs4 | in0-in4, pb0-pb4, xs1, xs2 |
 | `rsub_forward_kernel` | n_elements, scalar | - | - |
 | `scale_kernel` | n_elements, scale | - | - |
+| `scatter_owner_kernel` | inner_size | dim_size, idx_stride_dim, idx_stride_inner, idx_stride_outer, index_bound, out_dim_stride, out_stride_inner, out_stride_outer, outer_size, src_stride_dim, src_stride_inner, src_stride_outer | - |
 | `scatter_kernel`, `scatter_add_kernel`, `scatter_reduce_amax_kernel`, `scatter_reduce_amin_kernel` | N, idx_stride_outer, out_stride_outer, outer_size, src_stride_outer | idx_stride_inner, inner_size, out_dim_stride, out_stride_inner, src_stride_inner | dim_size, idx_stride_dim, src_stride_dim |
 | `silu_mul_split_kernel` | N | M, stride_gm, stride_gn, stride_om, stride_on, stride_um, stride_un | - |
 | `softplus_forward_kernel` | beta, n_elements, threshold | - | - |
