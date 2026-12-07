@@ -67,6 +67,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with no description file of its own, or a version of a chip no file documents, now takes its shared memory per
   block from its own driver instead of being refused. Cards whose description files state the value read them
   exactly as before.
+- `nbxtensor.memory.gather_and_pin(held)` page-locks a set of host weights held as bytes with one call: they are
+  gathered into one page-aligned block laid out as an arena, each entry pointing at its slice, and the host holds the
+  set once plus one weight while it is gathered. `nbxtensor.memory.host_tensor_bytes(table)` and
+  `pin_host_tensors(table)` count and page-lock a weight table's host tensors in place; when to pin stays the
+  application's decision.
+- `nbxtensor.memory.paged_kv.device_length(cache)` and `device_positions(cache, start, end)` give a paged cache's
+  length on the device and the positions of the next tokens read from it, so a replayed decode step reads its
+  position at launch instead of a value fixed when it was recorded.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of

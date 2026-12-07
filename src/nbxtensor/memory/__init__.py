@@ -37,6 +37,26 @@ def unpin_host_buffer(pin):
     return unpin(pin)
 
 
+def gather_and_pin(held):
+    """Gather a held piece ({key: (bytes, shape, dtype)}) into one page-aligned host block laid out as an arena, point
+    each entry at its slice, and page-lock the block with one call: a named `HostPin` (`gathered_pin.gather_and_pin`)."""
+    from nbxtensor.memory.gathered_pin import gather_and_pin as gather
+    return gather(held)
+
+
+def host_tensor_bytes(table, skip=()) -> int:
+    """The bytes of a weight table's host tensors, keys in `skip` left out (`host_tensors.host_tensor_bytes`)."""
+    from nbxtensor.memory.host_tensors import host_tensor_bytes as count
+    return count(table, skip)
+
+
+def pin_host_tensors(table, skip=()) -> int:
+    """Page-lock a weight table's host tensors in place, keys in `skip` left out; how many were replaced by their
+    pinned twin (`host_tensors.pin_host_tensors`)."""
+    from nbxtensor.memory.host_tensors import pin_host_tensors as pin
+    return pin(table, skip)
+
+
 def join_weights(held: dict, loaded: dict) -> dict:
     """`loaded` with its arenas joined to `held`'s, to update `held` with (`memory_pool.join_weights`)."""
     from nbxtensor.memory.memory_pool import join_weights as join
