@@ -1,5 +1,5 @@
 """The cases of the torch-named doors (SEP-c lot 4): one expression per case, evaluated with `M` = torch (and `F` =
-torch.nn.functional) by the recorder of the goldens (campagnes/2026-12-07_sep_a/l4/goldens.py, torch 2.14.0 on the
+torch.nn.functional) by the recorder of the goldens (tools/record_the_door_goldens.py, torch 2.14.0 on the
 CPU), and with `M` = nbxtensor (`F` = nbxtensor.nn.functional) by the test. Inputs are drawn here, from a seed per case,
 as NumPy arrays; each side turns them into its own tensors. Names that draw at random are checked by property in the
 test, not here."""

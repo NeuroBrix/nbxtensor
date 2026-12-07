@@ -1,7 +1,7 @@
 """The torch-named doors (`nbxtensor.add`, `nbxtensor.matmul`, `nbxtensor.nn.functional.gelu`, ...) take torch's
 arguments and give torch's answers: each case of tests/_lot4_door_cases.py is evaluated here with nbxtensor on the
 device and compared with torch 2.14.0's answer on the CPU (tests/_lot4_door_goldens.json, recorded once by
-campagnes/2026-12-07_sep_a/l4/goldens.py: the suite stays torch-free). Exact for integers, booleans and moves of
+tools/record_the_door_goldens.py: the suite stays torch-free). Exact for integers, booleans and moves of
 entries; floats within 2e-5 relative, 2e-6 absolute (a device's transcendental functions round in the last place where
 the CPU's do; a wrong argument mapping is off by far more). Every door is also one call of the op map entry it names,
 so it computes what that op computes, bit for bit (`test_each_door_is_its_op`)."""
@@ -72,7 +72,9 @@ def _doors():
 @pytest.mark.parametrize("name, fn", _doors(), ids=[n for n, _ in _doors()])
 def test_each_door_is_its_op(name, fn):
     """Each door's docstring names the op map entry (or entries) it calls, each exists, and the door's source calls no
-    other op: the door adds no computation of its own beyond torch's argument rules."""
+    other op: the door adds no computation of its own beyond torch's argument rules. Only `_op("...")` calls are seen:
+    a door that calls another door is not followed into it. One does: `stft(center=True)` pads its input through the
+    `pad` door before its own op, as torch pads it; its answer is still checked against torch's by the cases."""
     from nbxtensor.ops.dispatch import dispatch
     doc = inspect.getdoc(fn) or ""
     if "(no op:" in doc:                           # a host copy, no op map entry: it must then call none
