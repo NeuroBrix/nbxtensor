@@ -192,6 +192,7 @@ def get_pinned_host_allocator():
 
 from nbxtensor.memory.pinned_pool import CachingHostAllocator  # noqa: E402
 from nbxtensor.memory.streams import NBXEvent, NBXStream, copy_async  # noqa: E402
+from nbxtensor.memory.peak_sampler import PeakSampler  # noqa: E402  (threading only: no device opened)
 
 
 def empty_cache_pool() -> int:

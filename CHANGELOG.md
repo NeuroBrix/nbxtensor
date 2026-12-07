@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.memory.paged_kv.device_length(cache)` and `device_positions(cache, start, end)` give a paged cache's
   length on the device and the positions of the next tokens read from it, so a replayed decode step reads its
   position at launch instead of a value fixed when it was recorded.
+- `nbxtensor.memory.PeakSampler(read, period_s)` measures the most a device's driver held over a run on a runtime
+  that keeps no peak counter of its own: it samples the reading you give it at the period you give it and returns the
+  largest value when stopped.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of

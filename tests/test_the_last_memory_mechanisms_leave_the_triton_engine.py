@@ -87,3 +87,31 @@ def test_the_positions_are_the_device_length_plus_the_window():
         pytest.skip(f"no device: {e}")
     pos = paged_kv.device_positions(_Cache([length]), 2, 6)
     assert pos.nbx_dtype.name == "int64" and pos.numpy().tolist() == [7, 8, 9, 10]
+
+
+def test_a_peak_sampler_keeps_the_largest_reading_from_start_to_stop():
+    """`memory.PeakSampler(read, period_s, cache_read)`: the device-peak sampler of a runtime that keeps no peak counter
+    (plan row A1, `core/device_utils.SampledDevicePeak`): start reads once, a thread reads every period, stop reads once
+    more and returns the largest reading; `cache_read`'s first reading is `cache_start`, its largest `cache_peak`."""
+    import threading
+    values = iter([10, 50, 20] + [5] * 10_000)
+    lock = threading.Lock()
+
+    def read():
+        with lock:
+            return next(values)
+    s = memory.PeakSampler(read, period_s=0.0005).start()
+    import time
+    time.sleep(0.05)
+    assert s.stop() == 50 and s.peak == 50 and s.cache_start is None and s.cache_peak is None
+    caches = iter([3, 9, 4] + [1] * 10_000)
+    s = memory.PeakSampler(lambda: 1, period_s=0.0005, cache_read=lambda: next(caches)).start()
+    time.sleep(0.05)
+    assert s.stop() == 1 and s.cache_start == 3 and s.cache_peak == 9
+
+
+def test_a_peak_sampler_has_no_period_of_its_own():
+    with pytest.raises(TypeError):
+        memory.PeakSampler(lambda: 0)
+    with pytest.raises(ValueError):
+        memory.PeakSampler(lambda: 0, period_s=0)
