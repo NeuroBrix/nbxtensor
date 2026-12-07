@@ -298,6 +298,28 @@ def _meta_select_scatter(x, src, dim, index):
     out.select(d, i if i >= 0 else out.shape[d] + i).copy_(src)
     return out
 
+def _tensor_split_narrow(x, sections, dim=0):
+    """aten::tensor_split as views: an int n cuts `dim` into n parts, the first (length % n) one entry longer; a list
+    of indices cuts at each index (clamped to the axis, as torch's)."""
+    length = x.shape[dim]
+    if isinstance(sections, int):
+        if sections <= 0:
+            raise ValueError(f"tensor_split: sections must be positive, got {sections}")
+        base, extra = divmod(length, sections)
+        sizes = [base + (1 if i < extra else 0) for i in range(sections)]
+        starts = [sum(sizes[:i]) for i in range(sections)]
+    else:
+        cuts = [0] + [min(max(int(i) if i >= 0 else int(i) + length, 0), length) for i in sections] + [length]
+        starts = cuts[:-1]
+        sizes = [max(b - a, 0) for a, b in zip(cuts[:-1], cuts[1:])]
+    return tuple(x.narrow(dim, a, n) for a, n in zip(starts, sizes))
+
+
+def _each(fn, tensors):
+    """fn of one tensor, or the tuple of fn of each (torch's atleast_* answer one tensor for one, a tuple for several)."""
+    return fn(tensors[0]) if len(tensors) == 1 else tuple(fn(t) for t in tensors)
+
+
 def _meta_clone(x, *args, **kwargs):
     return x.clone()
 
@@ -1191,11 +1213,12 @@ def _build_op_map() -> Dict[str, Callable]:
         "split_with_sizes": lambda x, sizes, dim=0: tuple(
             x.narrow(dim, sum(sizes[:i]), s) for i, s in enumerate(sizes)),
         "chunk": _chunk_narrow,
-        "tensor_split": lambda x, sections, dim=0: (x,),
+        "tensor_split": _tensor_split_narrow,
 
         # Atleast
-        "atleast_1d": lambda *t: t[0] if len(t) == 1 else t,
-        "atleast_2d": lambda *t: t[0] if len(t) == 1 else t,
+        "atleast_1d": lambda *t: _each(lambda x: x.view(1) if x.ndim == 0 else x, t),
+        "atleast_2d": lambda *t: _each(lambda x: x.view(1, 1) if x.ndim == 0 else x.unsqueeze(0) if x.ndim == 1
+                                       else x, t),
 
         # Set/pack (identity)
         "set": lambda x, *a, **k: x,

@@ -645,7 +645,7 @@ def repeat_interleave_self_int_wrapper(
     # Use expand + clone to implement the stride trick
     view_shape = inp_shape[:dim + 1] + [repeats] + inp_shape[dim + 1:]
     view_stride = inp_stride[:dim + 1] + [0] + inp_stride[dim + 1:]
-    expanded = lambda t, s, st: t.as_strided(s, st)(inp, view_shape, view_stride)
+    expanded = inp.as_strided(view_shape, view_stride)
     return expanded.reshape(output_shape).contiguous()
 
 
@@ -1014,12 +1014,15 @@ def interpolate_wrapper(x, size=None, scale_factor=None,
                         mode: str = "nearest", align_corners=None, **kwargs) :
     """F.interpolate via Triton upsample kernels."""
     if mode == "nearest":
+        # the kernels take one scale per spatial axis; a size given wins over the scales, as torch's
+        scales = (None,) * (x.ndim - 2) if size is not None or scale_factor is None else \
+            tuple(scale_factor) if isinstance(scale_factor, (tuple, list)) else (scale_factor,) * (x.ndim - 2)
         if x.ndim == 3:
-            return upsample_nearest1d_wrapper(x, size, scale_factor)
+            return upsample_nearest1d_wrapper(x, size, *scales)
         elif x.ndim == 4:
-            return upsample_nearest2d_wrapper(x, size, scale_factor)
+            return upsample_nearest2d_wrapper(x, size, *scales)
         elif x.ndim == 5:
-            return upsample_nearest3d_wrapper(x, size, scale_factor)
+            return upsample_nearest3d_wrapper(x, size, *scales)
     elif mode == "bilinear":
         return _la.upsample_bilinear2d_wrapper(x, size, align_corners, scale_factor)
     elif mode == "linear":

@@ -2160,9 +2160,10 @@ def angle_wrapper(x) :
         atan2_kernel[_1d_grid(n)](imag, real, out, n, **_ew_meta(n))
         return out
     else:
-        # Real input: angle is 0 where x >= 0, pi where x < 0. Not on the
-        # complex-FFT path (kept minimal: zeros for the x>=0 common case).
-        return NBXTensor.zeros_like(x)
+        # Real input: pi where x < 0, 0 where x >= 0, NaN where x is NaN (torch's answer), in x's float dtype.
+        x = x if x.is_floating_point() else x.float()
+        half_turn = mul(lt(x, 0).to(x.dtype), math.pi)
+        return _idx.where_wrapper(isnan_wrapper(x), x, half_turn)
 
 
 # ===========================================================================
