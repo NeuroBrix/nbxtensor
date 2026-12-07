@@ -1,7 +1,7 @@
 """Op map entries that answered something other than torch's answer, found by the torch-named doors (SEP-c lot 4) and
 fixed at their source: `tensor_split` returned its input unsplit, `atleast_1d` / `atleast_2d` returned their input
 unchanged, `angle` of a real tensor answered 0 for negative entries, `repeat_interleave` with an int count raised, and
-`interpolate` in nearest mode with a scale factor raised. The expected values are torch's (its documented rules,
+`interpolate` in nearest mode with a scale factor raised, and `bernoulli` of a probability tensor raised. The expected values are torch's (its documented rules,
 computed here with NumPy)."""
 import math
 
@@ -56,3 +56,8 @@ def test_interpolate_nearest_by_a_scale_factor(scale):
     got = host(dispatch("interpolate")(nt.tensor(a), None, scale, "nearest"))
     sh, sw = (scale, scale) if isinstance(scale, int) else scale
     assert np.array_equal(got, np.repeat(np.repeat(a, sh, axis=2), sw, axis=3))
+
+
+def test_bernoulli_of_certain_probabilities():
+    p = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 0.0]], np.float32)
+    assert np.array_equal(host(dispatch("bernoulli")(nt.tensor(p))), p)

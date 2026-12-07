@@ -2002,9 +2002,9 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
     # Compare with probability: if rand < p → 1.0, else → 0.0
     # If x is the probability tensor, compare temp < x
     if x.is_floating_point():
-        result = (temp < x.float()).to(output.dtype)
+        result = lt(temp, x.float()).to(output.dtype)
     else:
-        result = (temp < p).to(output.dtype)
+        result = lt(temp, p).to(output.dtype)
     output.copy_(result)
     return output
 
