@@ -1,57 +1,14 @@
-"""The library's functional names (`nbxtensor.zeros`, `nbxtensor.cat`, `nbxtensor.topk`, ...): each turns its arguments
-into one call of the op map (`ops.dispatch`), the table the graphs run through, so a name computes what the op of
-the same name computes, bit for bit. No kernel lives here.
-
-Arguments are torch's where torch has the function (same names, same order, same defaults); a `device` is a
-`nbxtensor.Device`, its text ("metal:0") or the runtime's ordinal, None for the current device. A tensor of this library
-lives on the device: a "cpu" device, or a device of a backend other than the one in force, is refused by name
-(`DeviceNotNamed`); host arrays are NumPy's. `nbxtensor` re-exports every name in `__all__`, resolved at first use, so
-importing the package opens no runtime.
-"""
+"""Creation and joining: `tensor`, `zeros`, `ones`, `full`, `empty`, `arange`, `cat`, `stack`, `where`, `topk`, `pad`,
+`frombuffer`, `quantile`, `conv3d` (lot 2 of the separation)."""
 from __future__ import annotations
 
 import math
 from typing import Optional, Sequence
 
+from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
+
 __all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "frombuffer",
-           "quantile", "conv3d"]
-
-
-def _op(name: str):
-    """The op map's entry `name` (refused by name when the table has none: never a second path)."""
-    from nbxtensor.ops.dispatch import dispatch
-    fn = dispatch(name)
-    if fn is None:
-        raise NotImplementedError(f"nbxtensor: the op map has no {name!r}")
-    return fn
-
-
-def _placement(device, door: str) -> Optional[str]:
-    """The library's placement token for `device` ("cuda:<index>": the token names device memory on every backend,
-    `backend.runtime.device_label`), None for the current device."""
-    if device is None:
-        return None
-    from nbxtensor.device import Device, DeviceNotNamed
-    if isinstance(device, bool):
-        raise DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
-    d = Device("cuda", device) if isinstance(device, int) else device if isinstance(device, Device) \
-        else Device.parse(device)
-    if d.kind == "cpu":
-        raise DeviceNotNamed(f"{door}(device={d}): an nbxtensor tensor lives on a device; a host array is NumPy's")
-    if not isinstance(device, int):
-        from nbxtensor.backend.runtime import gpu_backend
-        backend = gpu_backend()
-        if d.kind != backend:
-            raise DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
-    return f"cuda:{d.index}"
-
-
-def _dtype(dtype):
-    """An `NBXDtype` from an `NBXDtype` or its name; None stays None."""
-    if dtype is None:
-        return None
-    from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
-    return dtype if isinstance(dtype, NBXDtype) else parse_dtype(str(dtype))
+           "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
 
 
 def _scalar_dtype(value):
@@ -152,7 +109,8 @@ def pad(input, pad: Sequence[int], mode: str = "constant", value: float = 0.0):
 def frombuffer(buffer, dtype, count: int = -1, offset: int = 0, device=None):
     """A one-dimensional tensor of `dtype` holding a copy of the bytes of `buffer` (any object exposing the buffer
     protocol), `count` elements (-1: all) from byte `offset`, as torch's `frombuffer` reads them; bfloat16 and the
-    float8 formats are read as their bits. A byte count that is not a whole number of elements is refused."""
+    float8 formats are read as their bits. A byte count that is not a whole number of elements is refused (no op: a
+    host copy placed by `NBXTensor.from_numpy`)."""
     import numpy as np
     from nbxtensor.dtype.itemsize import itemsize
     from nbxtensor.tensor import NBXTensor
@@ -173,7 +131,7 @@ def quantile(input, q: float, dim: Optional[int] = None, keepdim: bool = False):
     interpolation between the two nearest ranks, torch's default and torch's algorithm: the values sorted (op `sort`),
     the rank `q * (n - 1)` computed in the input's dtype, the two neighbours interpolated by op `lerp` (the result's
     last rounding is that op's: torch's own backends differ there); a slice holding a NaN answers NaN. float32 and
-    float64 inputs, as torch's."""
+    float64 inputs, as torch's (ops `sort`, `narrow`, `movedim`, `lerp`, `isnan`, `where`)."""
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     if input.nbx_dtype not in (NBXDtype.float32, NBXDtype.float64):
         raise TypeError(f"nbxtensor.quantile: input dtype {input.nbx_dtype.name} is not float32 or float64")
@@ -221,3 +179,29 @@ def _size(size) -> tuple:
     if len(size) == 1 and isinstance(size[0], (tuple, list)):
         size = size[0]
     return tuple(int(s) for s in size)
+
+
+def _like(door: str, input, fill, dtype, layout, device, requires_grad, memory_format):
+    _refuse(door, layout=layout, requires_grad=requires_grad, memory_format=memory_format)
+    args = (input,) if fill is None else (input, fill)
+    return _op(door)(*args, dtype=_dtype(dtype), device=_placement(device, f"nbxtensor.{door}"))
+
+
+def empty_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None):
+    """A tensor of `input`'s shape (and dtype and device unless given), its entries not set (op `empty_like`)."""
+    return _like("empty_like", input, None, dtype, layout, device, requires_grad, memory_format)
+
+
+def zeros_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None):
+    """Zeros in `input`'s shape (and dtype and device unless given) (op `zeros_like`)."""
+    return _like("zeros_like", input, None, dtype, layout, device, requires_grad, memory_format)
+
+
+def ones_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None):
+    """Ones in `input`'s shape (and dtype and device unless given) (op `ones_like`)."""
+    return _like("ones_like", input, None, dtype, layout, device, requires_grad, memory_format)
+
+
+def full_like(input, fill_value, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None):
+    """`fill_value` in `input`'s shape (and dtype and device unless given) (op `full_like`)."""
+    return _like("full_like", input, fill_value, dtype, layout, device, requires_grad, memory_format)

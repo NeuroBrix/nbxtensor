@@ -9,5 +9,5 @@ def vector_norm(x, ord: float = 2.0, dim=None, keepdim: bool = False):
     """The `ord`-norm of `x`'s entries along `dim` (an int, a sequence of them, or None: every entry): ord 2 the
     Euclidean norm, 1 the sum of magnitudes, inf the largest magnitude, 0 the count of non-zeros, any other p
     (sum |x|^p)^(1/p) (op `linalg_vector_norm`)."""
-    from nbxtensor.functional import _op
+    from nbxtensor.functional._door import _op
     return _op("linalg_vector_norm")(x, ord, dim, keepdim)

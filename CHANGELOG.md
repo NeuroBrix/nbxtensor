@@ -78,6 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.memory.PeakSampler(read, period_s)` measures the most a device's driver held over a run on a runtime
   that keeps no peak counter of its own: it samples the reading you give it at the period you give it and returns the
   largest value when stopped.
+- **The whole library speaks torch's names.** 134 more functions sit at the top level with torch's arguments:
+  `nbxtensor.add`, `exp`, `matmul`, `sum`, `max`, `softmax`, `reshape`, `gather`, `scatter_add`, `zeros_like`, `stft`
+  and the rest of the operations the library runs. The new `nbxtensor.nn.functional` holds torch.nn.functional's
+  names: `gelu`, `silu`, `layer_norm`, `rms_norm`, `group_norm`, `embedding`, `linear`, `interpolate`,
+  `scaled_dot_product_attention`, the pooling functions and the losses. Each gives torch's answer on the same input,
+  and an argument torch has that the library does not take (`out=`, `inplace=True`, `generator=`) is refused by
+  name, never ignored.
 ### Changed
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of
