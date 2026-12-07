@@ -27,3 +27,15 @@ def test_the_name_is_in_the_api_with_its_docstring(module, name):
     assert lines, f"{module}.{name} is not in docs/API.md"
     assert any(module in line or re.match(rf"\s*(def|class)\s+{re.escape(name)}\b", line) for line in lines), \
         f"{module}.{name}: no API.md line names its module or defines it"
+
+
+LOT2 = [("nbxtensor.functional", n) for n in ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack",
+                                              "where", "topk", "pad", "frombuffer", "quantile", "conv3d"]] + \
+       [("nbxtensor.linalg", "vector_norm"), ("nbxtensor.dtype.itemsize", "finfo"), ("nbxtensor.dtype.itemsize", "FInfo"),
+        ("nbxtensor.random.generator", "Generator"), ("nbxtensor.dtype.policy", "Compute"),
+        ("nbxtensor.dtype.policy", "compute"), ("nbxtensor.dtype.policy", "set_compute")]
+
+
+@pytest.mark.parametrize("module, name", LOT2, ids=[f"{m}.{n}" for m, n in LOT2])
+def test_a_lot_two_name_is_in_the_api_with_its_docstring(module, name):
+    test_the_name_is_in_the_api_with_its_docstring(module, name)

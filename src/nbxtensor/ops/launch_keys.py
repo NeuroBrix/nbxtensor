@@ -840,7 +840,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     """`conv2d_wrapper` on a 4-D weight: narrowing; the depthwise stencil when groups == in_c ==
     out_c at dilation 1; band streaming (per-band recursion at the original padding) when the
     output, sized at the INPUT's dtype, exceeds `band_bytes`; otherwise one `conv2d_forward_kernel`
-    launch. The output dtype is the run's compute dtype when set (`_NBX_COMPUTE_DTYPE`), else the
+    launch. The output dtype is the run's compute dtype when set (`Compute.dtype`), else the
     input's. The `fp16` key flag names an fp16 input (fixed 2026-09-29, aaad1c48; the entries were
     re-keyed in place)."""
     from nbxtensor.dtype.nbx_dtype import dtype_size

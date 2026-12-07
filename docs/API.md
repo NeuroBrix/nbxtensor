@@ -24,7 +24,7 @@ is where it lives.
 | dtype | `nbxtensor.DType`, an `IntEnum` whose values never change | `#[repr(u8)] enum DType` | `NBXDtype` (kernels/nbx_tensor.py:174) |
 | shape | `tuple[int, ...]` | `&[i64]` | tuples everywhere |
 | strides | `tuple[int, ...]`, in **elements** | `&[i64]` | `_strides` slot (nbx_tensor.py:3227) |
-| device | `nbxtensor.Device(kind: str, index: int)`, frozen; kind is `"cuda"`, `"hip"`, `"metal"` or `"cpu"` | `struct Device { kind: DeviceKind, index: u32 }` | strings `"cuda:0"`, plus `.device` returning the tensor itself (nbx_tensor.py:3338) |
+| device | `nbxtensor.Device(kind: str, index: int)`, frozen; kind is `"cuda"`, `"hip"`, `"metal"`, `"xpu"` or `"cpu"` | `struct Device { kind: DeviceKind, index: u32 }` | strings `"cuda:0"`, plus `.device` returning the tensor itself (nbx_tensor.py:3338) |
 | bytes, offsets | `int` | `u64` / `i64` | ints |
 | pointer | `int` (device address) | `u64` | `data_ptr()` |
 | stream, event | `int` handles | `u64` | `DeviceAllocator.create_stream / create_event` |
@@ -32,6 +32,37 @@ is where it lives.
 
 The library never reads a NeuroBrix profile, a family file or a model name (rule 3). Device facts reach
 it as plain values: a `Capabilities` record, a matrix-unit description `dict`.
+
+### `nbxtensor` — the functional names (`nbxtensor/functional.py`), each one call of the op map
+
+Re-exported at the top level and resolved at first use (`import nbxtensor` opens no runtime). Arguments are torch's
+where torch has the function; `device` is a `Device`, its text ("metal:0") or the runtime's ordinal (None: the
+current device); "cpu" and a backend other than the one in force are refused (`DeviceNotNamed`).
+
+```python
+def tensor(data, dtype=None, device=None) -> NBXTensor       # (`nbxtensor.tensor` is also the submodule holding
+    # NBXTensor: the module is callable, its call is this function) a copy of a scalar, nested list or NumPy array; Python
+    # data takes torch's dtype (bool, int64, float32, complex64); bfloat16 / float8 reached from float32 by the cast
+def zeros(*size, dtype=None, device=None) -> NBXTensor       # op `zeros` (float32 unless dtype)
+def ones(*size, dtype=None, device=None) -> NBXTensor        # op `ones`
+def empty(*size, dtype=None, device=None) -> NBXTensor       # op `empty`: values are whatever the memory held
+def full(size, fill_value, dtype=None, device=None) -> NBXTensor   # op `full`; dtype of the value as torch's
+def arange(start, end=None, step=1, dtype=None, device=None) -> NBXTensor   # op `arange` (int64 for int bounds)
+def cat(tensors, dim=0) -> NBXTensor                         # op `cat`
+def stack(tensors, dim=0) -> NBXTensor                       # op `stack`
+def where(condition, input, other) -> NBXTensor              # op `where`, broadcast
+def topk(input, k, dim=-1, largest=True, sorted=True) -> (NBXTensor, NBXTensor)   # op `topk`: (values, indices)
+def pad(input, pad, mode="constant", value=0.0) -> NBXTensor # op `pad` (constant, reflect, replicate)
+def frombuffer(buffer, dtype, count=-1, offset=0, device=None) -> NBXTensor   # the bytes copied, read as `dtype`
+def quantile(input, q: float, dim=None, keepdim=False) -> NBXTensor
+    # torch's linear interpolation: op `sort`, the rank q*(n-1) in the input's dtype, op `lerp` between the two
+    # neighbours (the last rounding is lerp's, as torch's own backends differ there); NaN in a slice answers NaN;
+    # float32 / float64 only
+def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1) -> NBXTensor   # op `convolution`
+def finfo(dtype) -> FInfo                                    # `dtype.itemsize.finfo`
+# nbxtensor.linalg (`nbxtensor/linalg.py`)
+def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> NBXTensor   # op `linalg_vector_norm`
+```
 
 ## 2. `nbxtensor.dtype` — the one table
 
@@ -3276,6 +3307,17 @@ class Policy:                      # plain data: three dtype names, a flag, the 
 def get_policy(spec: str, classes=None) -> Policy           # "params=float32,compute=float16,output=float32"
 def default_classes() -> Dict[str, FrozenSet[str]]
 CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "creation_fill")
+# the process's compute settings the kernel wrappers read at call time: ONE frozen record, replaced whole
+@dataclass(frozen=True)
+class Compute:   # dtype (the component's compute dtype, None: the input's), activations_fp16_safe (the calibration's
+    # verdict), native_bf16 (the device computes bfloat16 natively), hardware_profile (as the application gave it)
+def compute() -> Compute                                    # the settings now
+def set_compute(**changes) -> Compute                       # replaced by a copy with `changes`; the record replaced
+def set_compute_dtype(dt) -> None; def get_compute_dtype()  # Compute.dtype (also `ops.wrappers`' names: the same functions)
+def set_activations_fp16_safe(safe: bool) -> None; def get_activations_fp16_safe() -> bool
+def has_native_bf16() -> bool
+# ops.wrappers.set_hardware_profile / get_hardware_profile (section 11: going back to the engine) write and read
+# Compute.hardware_profile and Compute.native_bf16
 ```
 
 ## 3. `nbxtensor.shape` — pure functions on integers
@@ -3495,9 +3537,19 @@ the engine and is passed in.
 
 ## 8. `nbxtensor.random`
 
-`nbxtensor.random.Generator(seed: int, device: Device)`, an explicit object with `normal(shape, dtype)` and
-`uniform(shape, dtype)`. It replaces the run-scoped stream armed through module state
-(kernels/rng_stream.py, rng_pin.py).
+```python
+class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded host generator, torch's CPU Generator's
+    # stream (MT19937, `algorithm`): the same seed, the same draws on every backend; NumPy arrays on the host, placed by
+    # the caller (`nbxtensor.tensor`)
+    .initial_seed -> int   .algorithm = "mt19937"
+    def normal(self, shape) -> np.ndarray                 # float32, torch's `randn`
+    def uniform(self, shape) -> np.ndarray                # float32 in [0, 1), torch's `rand`
+    def integers(self, low, high, shape) -> np.ndarray    # int64 in [low, high), torch's `randint`; a range of 2^32 or
+        # more refused
+```
+
+The run-scoped stream (`rng_stream`, `rng_pin`) stays for the graphs' seeded draws; an application that holds its
+own draws holds a `Generator`.
 
 ## 9. What v1 does not keep (rule 11), from today's code
 
@@ -3968,6 +4020,10 @@ def dtype_table() -> Dict[str, Any]   # The whole table as written (`dtypes`, `p
 def from_autotune_key(key: str) -> str   # The dtype name of a launch-key spelling ("fp16" -> "float16", "int1" -> "bool").
 def itemsize_table() -> Dict[str, int]   # {name: bytes per element} over every dense dtype (a copy: the caller may not edit the table).
 def known_dtypes() -> Tuple[str, ...]   # Every dense dtype the table carries, sorted.
+def finfo(dtype) -> FInfo   # a floating dtype's limits from the table's bits, max, digits, min_exp; other kinds refused
+@dataclass(frozen=True)
+class FInfo:   # torch's finfo fields: dtype (name), bits, eps (2^(1-digits)), max, min (-max), tiny (2^min_exp; also
+    # .smallest_normal), resolution (10^-floor((digits - 1) log10 2))
 ```
 
 ### `nbxtensor.dtype.nbx_dtype`

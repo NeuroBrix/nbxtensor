@@ -1,0 +1,46 @@
+"""Where a functional name places its result: `device` is a `nbxtensor.Device`, its text, or the runtime's ordinal;
+the host and a backend other than the one in force are refused by name. Card-free: the op map is stood in for."""
+import pytest
+
+import nbxtensor as nt
+from nbxtensor import functional as F
+from nbxtensor.device import Device, DeviceNotNamed
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    calls = []
+    monkeypatch.setattr(F, "_op", lambda name: (lambda *a, **k: calls.append((name, a, k)) or name))
+    from nbxtensor.backend import runtime as R
+    monkeypatch.setattr(R, "gpu_backend", lambda: "metal")
+    return calls
+
+
+@pytest.mark.parametrize("device, token", [(None, None), (1, "cuda:1"), (Device("metal", 2), "cuda:2"),
+                                           ("metal:3", "cuda:3"), ("metal", "cuda:0")])
+def test_a_device_becomes_the_library_s_placement(asked, device, token):
+    nt.zeros(2, 3, device=device)
+    assert asked == [("zeros", ((2, 3),), {"dtype": None, "device": token})]
+
+
+@pytest.mark.parametrize("device, said", [("cpu", "NumPy"), (Device("cpu", 0), "NumPy"), ("cuda:0", "'metal'"),
+                                          ("mps", "mps"), (True, "ordinal")])
+def test_a_device_the_tensor_cannot_live_on_is_refused(asked, device, said):
+    with pytest.raises(DeviceNotNamed, match=said):
+        nt.ones(4, device=device)
+    assert asked == []
+
+
+def test_full_takes_torch_s_dtype_of_its_value(asked):
+    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    for value, dt in [(3, NBXDtype.int64), (2.5, NBXDtype.float32), (False, NBXDtype.bool_)]:
+        nt.full((2,), value)
+        assert asked[-1][2]["dtype"] == dt
+    nt.full((2,), 3, dtype="float16")
+    assert asked[-1][2]["dtype"] == NBXDtype.float16
+
+
+def test_sizes_are_written_as_torch_writes_them(asked):
+    for size in [(2, 3), ((2, 3),), ([2, 3],)]:
+        nt.empty(*size)
+    assert [c[1][0] for c in asked] == [(2, 3)] * 3

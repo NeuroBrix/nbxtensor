@@ -723,7 +723,7 @@ def sdpa_block_ceiling(seqlen_q: int, head_dim: int):
     volta.yml declares 128 — and this only clamps what it proposes.
 
     Why it exists: the cascade decides between a 128-row and a 64-row Q tile
-    on `_NBX_HAS_NATIVE_BF16`, which distinguishes Volta from Ampere and
+    on `Compute.native_bf16`, which distinguishes Volta from Ampere and
     means nothing off CUDA. On an Apple GPU it therefore took the Ampere
     branch and asked for BLOCK_M=128 — four times what
     `apple_silicon.yml` declares (32) for this shape, and more than the
@@ -812,7 +812,7 @@ def largest_tile_within_smem(candidates, cost, budget: Optional[int]):
     single language model on the Triton branch: the flash kernel asked for
     164 352 bytes of shared memory per block against a limit of 101 376, the
     same number in both Triton modes and unmoved by sequence length. The tile
-    was chosen at `wrappers.py` on `_NBX_HAS_NATIVE_BF16`, a flag that
+    was chosen at `wrappers.py` on `Compute.native_bf16`, a flag that
     separates Volta from Ampere and nothing else, so sm_86 took the branch
     written for sm_80 — 163 KB of shared memory against its own 99. The engine
     had already written `compute_capability: '8.6'` into the profile it

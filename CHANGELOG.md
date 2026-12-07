@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.17] - 2026-12-06
 ### Added
+- **The common tensor functions by name, as in PyTorch**: `nbxtensor.tensor`, `zeros`, `ones`, `empty`, `full`,
+  `arange`, `cat`, `stack`, `where`, `topk`, `pad`, `frombuffer`, `quantile`, `conv3d`, `finfo` and
+  `nbxtensor.linalg.vector_norm`, with PyTorch's arguments and results: `finfo` gives PyTorch's values exactly and
+  `quantile` computes as PyTorch does, and a `device` is a `nbxtensor.Device`, its text (`"metal:0"`) or an index. `nbxtensor.random.Generator(seed)`
+  draws the same normals, uniforms and integers as PyTorch's CPU generator with the same seed, on every machine.
+  Importing the package still opens no GPU runtime.
+- **The compute precision settings are one record**: `nbxtensor.dtype.policy.compute()` gives the compute dtype, the
+  calibrated half-precision verdict, the device's native bfloat16 and the hardware profile in one read-only record,
+  and `set_compute(...)` replaces it whole, returning the one it replaced so a caller can restore it.
 - **A device has a name, and the common device and memory questions have one door each**: `nbxtensor.Device(kind,
   index)` names a device as plain data (printed and parsed as `"metal:0"`, `"cuda:1"`; a kind the library has no backend
   for is refused by name). `nbxtensor.device.available(kind)` says whether this process can run on such a device now,

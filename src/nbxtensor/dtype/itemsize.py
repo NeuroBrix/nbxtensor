@@ -13,7 +13,9 @@ name, never given a width.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import functools
+import math
 from pathlib import Path
 from enum import Enum
 from typing import Any, Dict, Tuple
@@ -116,6 +118,39 @@ def finite_max(dtype: Any) -> float:
     if "max" not in entry:
         raise KeyError(f"ZERO FALLBACK: {_SOURCE} states no max for {name!r}")
     return float(entry["max"])
+
+
+@dataclasses.dataclass(frozen=True)
+class FInfo:
+    """A floating dtype's limits, as torch's `finfo` names them: `bits`, `eps` (2^(1-digits): the gap from 1 to the
+    next value), `max`, `min` (-max), `tiny` (the smallest normal value, 2^min_exp; also `smallest_normal`),
+    `resolution` (10^-floor((digits - 1) log10 2)) and the `dtype`'s name."""
+
+    dtype: str
+    bits: int
+    eps: float
+    max: float
+    min: float
+    tiny: float
+    resolution: float
+
+    @property
+    def smallest_normal(self) -> float:
+        return self.tiny
+
+
+def finfo(dtype: Any) -> FInfo:
+    """The limits of floating `dtype`, every one computed from the table's `bits`, `max`, `digits` and `min_exp`;
+    any other kind, or a float the table states no digits or exponent for, is refused by name."""
+    name, entry = _dense_entry(dtype)
+    top = finite_max(name)
+    for key in ("digits", "min_exp"):
+        if key not in entry:
+            raise KeyError(f"ZERO FALLBACK: {_SOURCE} states no {key} for {name!r}")
+    digits = int(entry["digits"])
+    return FInfo(dtype=name, bits=int(entry["bits"]), eps=math.ldexp(1.0, 1 - digits), max=top, min=-top,
+                 tiny=math.ldexp(1.0, int(entry["min_exp"])),
+                 resolution=10.0 ** -math.floor((digits - 1) * math.log10(2)))
 
 
 FP16_MAX = finite_max("float16")      # 65504.0, read once from the dtype table: the range a narrow-loaded model must fit

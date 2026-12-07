@@ -294,7 +294,7 @@ def conv_transpose_wrapper(
 
     x_c = x.contiguous()
     w_c = weight.contiguous()
-    out_dtype = _core._NBX_COMPUTE_DTYPE if _core._NBX_COMPUTE_DTYPE is not None else x.dtype
+    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
 
     N, C_in, IH, IW = x_c.shape
     _, C_out_per_g, KH, KW = w_c.shape
@@ -340,7 +340,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding):
     N, C_in, L_in = x.shape
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + K
-    out_dtype = _core._NBX_COMPUTE_DTYPE if _core._NBX_COMPUTE_DTYPE is not None else x.dtype
+    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
     output = NBXTensor.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
     w_2d = weight.contiguous().reshape(C_in, C_out * K)             # [C_in, C_out * K]
     x_c = x.contiguous()
@@ -397,7 +397,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
         # 2026-10-21). The first tap writes the output; each later one writes a tap buffer added to it.
         Ho = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         Wo = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
-        out_dt = _core._NBX_COMPUTE_DTYPE if _core._NBX_COMPUTE_DTYPE is not None else x.dtype
+        out_dt = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
         out = None
         for kti in range(kt):
             start = kti * dt
@@ -466,7 +466,7 @@ def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1
     pt, ph, pw = _triple(padding)
     dt, dh, dw = _triple(dilation)
     ds_in = dtype_size(x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
-    ds_out = dtype_size(_core._NBX_COMPUTE_DTYPE) if _core._NBX_COMPUTE_DTYPE is not None else ds_in
+    ds_out = dtype_size(_core._compute().dtype) if _core._compute().dtype is not None else ds_in
     _need, frame = _ts.conv3d_need(x.shape, weight.shape, (st, sh, sw), (pt, ph, pw), (dt, dh, dw),
                                    ds_in, ds_out)
     return _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw, dt, dh, dw, groups, frame)
@@ -664,11 +664,11 @@ def conv2d_wrapper(
     #     - Step 2 narrows mismatched input/weight to the lowest-precision
     #       common dtype (opposite of mm widening — VRAM over precision)
     #     - Step 4 sets output dtype = compute_dtype from
-    #       _NBX_COMPUTE_DTYPE (the per-component Prism dtype set by
+    #       Compute.dtype (the per-component Prism dtype set by
     #       TritonSequence.run), mirroring what cuDNN does silently in
     #       compiled mode. Falls back to x.dtype if not set (run outside
     #       a TritonSequence context).
-    # Universal hardware: no _NBX_HAS_NATIVE_BF16 gate — same behavior on
+    # Universal hardware: no Compute.native_bf16 gate — same behavior on
     # Volta and Ampere+ since it operates on dtype tags, not hardware
     # capability. R33-pure: NBXTensor.to uses a @triton.jit copy kernel.
 
@@ -696,7 +696,7 @@ def conv2d_wrapper(
 
     # Step 4: output dtype = compute_dtype from per-component Prism context.
     # Falls back to x.dtype when no TritonSequence is active.
-    out_dtype = _core._NBX_COMPUTE_DTYPE if _core._NBX_COMPUTE_DTYPE is not None else x.dtype
+    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
 
     # P-SANA-4KPX-RUNTIME Step 1 — kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
@@ -1351,7 +1351,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     weight not stored KRSC made contiguous, then the route — depthwise (a contiguous input, its output), band (the whole
     output, each band's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
     on the matrix unit the input made contiguous and, for a caller's view, a dense result copied into it. The bias is
-    added in place. `out_dtype`: the component's compute dtype the wrapper writes (`_NBX_COMPUTE_DTYPE`), the input's
+    added in place. `out_dtype`: the component's compute dtype the wrapper writes (`Compute.dtype`), the input's
     when None. `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
     from nbxtensor.ops import _cost as C
     from nbxtensor.ops import tiling_sizes as _tsz
