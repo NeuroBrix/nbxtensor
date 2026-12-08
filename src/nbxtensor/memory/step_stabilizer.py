@@ -25,6 +25,8 @@ SAY_AT_RUN = 6
 
 
 class StepStabilizer:
+    """Tracks per-step KV cache allocations and emits stability diagnostics."""
+
     def __init__(self, state, label: str):
         self.state = state
         self.label = label                       # how the debug lines name the sequence

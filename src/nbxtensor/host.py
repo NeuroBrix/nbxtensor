@@ -53,3 +53,6 @@ def need(name: str) -> Callable:
 def provided() -> Dict[str, Callable]:
     """The services provided so far (a copy)."""
     return dict(_PROVIDED)
+
+
+__all__ = ["need", "provide", "provided"]

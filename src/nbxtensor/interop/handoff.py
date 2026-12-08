@@ -30,3 +30,6 @@ def host_bytes(tensor) -> bytearray:
         host_reads()                                # a kernel may still be writing it (a unified alias)
     nbytes = host.numel() * host.element_size()
     return bytearray((ctypes.c_uint8 * nbytes).from_address(host.data_ptr()))
+
+
+__all__ = ["copy_to_address", "host_bytes"]
