@@ -1,0 +1,69 @@
+"""Cardless tests for nbxtensor.tuning and nbxtensor.io.read_seconds public contracts."""
+from __future__ import annotations
+
+import importlib
+import inspect
+from types import SimpleNamespace
+
+import pytest
+
+import nbxtensor
+from nbxtensor import io, tuning
+
+
+def test_tuning_all_symbols_have_docstrings():
+    assert "tuning" in nbxtensor.__all__
+    for name in tuning.__all__:
+        obj = getattr(tuning, name)
+        assert inspect.getdoc(obj), f"nbxtensor.tuning.{name} missing docstring"
+
+
+def test_tuning_cost_models_and_oracles_delegate():
+    assert callable(tuning.math_attention_cost)
+    assert callable(tuning.chunked_math_attention_cost)
+    assert callable(tuning.conv3d_cost)
+    fp64 = tuning.oracles()
+    assert hasattr(fp64, "matmul_oracle")
+    assert callable(tuning.certifying)
+    assert isinstance(tuning.certifying(), bool)
+    assert isinstance(tuning.launch_key((128, 128, "fp16")), str)
+    assert isinstance(tuning.active_profile(), (tuple, type(None)))
+
+
+def test_tuning_registry_doors(monkeypatch):
+    fake_cfg = SimpleNamespace(kwargs={"BLOCK_M": 64}, num_warps=4, num_stages=2, num_ctas=1, maxnreg=None)
+    fake_tuner = SimpleNamespace(configs=[fake_cfg])
+    cache_mod = importlib.import_module("nbxtensor.ops.autotune_cache")
+    monkeypatch.setattr(cache_mod, "_autotuners", lambda: iter([("nbx.fake_gemm", fake_tuner)]))
+
+    assert tuning.registered_kernels() == ["nbx.fake_gemm"]
+    cfgs = tuning.configs_for("nbx.fake_gemm")
+    assert cfgs == [{"kwargs": {"BLOCK_M": 64}, "num_warps": 4, "num_stages": 2, "num_ctas": 1, "maxnreg": None}]
+    with pytest.raises(KeyError):
+        tuning.configs_for("nbx.missing_kernel")
+
+
+def test_tuning_bind_profile_restores_previous_state(monkeypatch):
+    from nbxtensor.backend import capabilities, device_facts
+    from nbxtensor.dtype import policy
+
+    prev_compute = policy.compute()
+    monkeypatch.setattr(device_facts, "kernels_carry_fp64", lambda profile=None: False)
+    capabilities.set_backend_has_fp64(True)
+
+    fake_profile = SimpleNamespace(has_native_bf16=False, devices=[])
+    with tuning.bind_profile(fake_profile) as bound:
+        assert bound is fake_profile
+        assert policy.compute().hardware_profile is fake_profile
+        assert policy.compute().native_bf16 is False
+        assert capabilities.backend_has_fp64() is False
+
+    assert policy.compute().hardware_profile is prev_compute.hardware_profile
+    assert policy.compute().native_bf16 == prev_compute.native_bf16
+    assert capabilities.backend_has_fp64() is True
+
+
+def test_io_and_tuning_expose_read_seconds():
+    assert io.read_seconds is not None
+    assert tuning.read_seconds is not None
+    assert "read_seconds" in io.__all__

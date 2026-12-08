@@ -959,6 +959,8 @@ def constant_array(raw: "bytes", stored: "str", shape: "Sequence[int]", compute:
 def archived_storage(blob: "bytes") -> "Optional[bytes]"
     # The bytes of the first storage of a `torch.save` archive (its first `archive/data/` member); None when the
     # archive holds no storage.
+def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
+    # Measure parallel read throughput and estimate seconds to read `nbytes`.
 ```
 
 ```python
@@ -1000,6 +1002,39 @@ def host_bytes(tensor) -> bytearray
 from nbxtensor import interop
 t = interop.from_dlpack(numpy_array)                         # another library's array, through DLPack
 interop.host_bytes(t); interop.copy_to_address(t, address)   # host bytes; a copy into a buffer it allocated
+```
+
+#### `nbxtensor.tuning`
+
+```python
+def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, head_dim_ok=True)
+    # Estimate memory and compute cost for unfused math attention.
+def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None)
+    # Estimate memory and compute cost for row-chunked math attention.
+def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)
+    # Estimate workspace and output cost for a 3D convolution.
+def registered_kernels() -> "List[str]"
+    # Return sorted names of all autotuned kernels loaded in the process.
+def configs_for(kernel_name: str) -> "List[Dict[str, Any]]"
+    # Return candidate configuration dictionaries for a registered kernel.
+def launch_key(key: tuple) -> "str"
+    # Format a tuning launch key tuple into its canonical certificate string.
+def active_profile() -> "Optional[Tuple[str, str]]"
+    # Return `(vendor, profile)` for the active vendor profile, or None.
+def bind_profile(profile: "Any")
+    # Bind `profile` as the active hardware profile for the current scope.
+def certifying(on: "Optional[bool]" = None) -> "bool"
+    # Query or toggle certification sweep mode.
+def oracles()
+    # Return the float64 reference oracle module used for kernel verification.
+def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> "float"
+    # Measure parallel read throughput and estimate seconds to read `nbytes`.
+```
+
+```python
+from nbxtensor import tuning
+with tuning.bind_profile(profile):
+    kernels = tuning.registered_kernels()
 ```
 
 #### `nbxtensor.shape` and `nbxtensor.Device`
