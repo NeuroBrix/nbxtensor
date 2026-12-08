@@ -25,7 +25,7 @@ SAY_AT_RUN = 6
 
 
 class StepStabilizer:
-    """Tracks per-step KV cache allocations and emits stability diagnostics."""
+    """Sizes and serves the step slab (runs 1-2 pass, run 3 measures, runs 4+ carve from the recycled StepSlab)."""
 
     def __init__(self, state, label: str):
         self.state = state
