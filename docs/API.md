@@ -2015,6 +2015,7 @@ def outside_nucleus(cumulative, top_p)             # bool mask over descending p
 ### `nbxtensor.inspection` — a tensor's values read on the host for a diagnostic
 
 ```python
+# nbxtensor.inspection
 def host_values(t) -> np.ndarray
     # every value as one flat float32 array (cast on the device); a complex tensor as its interleaved real/imag parts
 def non_finite(t) -> str | None
