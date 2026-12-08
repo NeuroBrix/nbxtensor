@@ -116,6 +116,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Long-sequence linear attention in float32 is now faster than the serial scan** on a card without a float32
+  matrix unit, where it was about five times slower. The step that carries the state from chunk to chunk now sums its
+  two products in slices, so no thread holds a whole axis of their operands; summed whole, every setting of that step
+  spilled its registers to memory. On a V100 that step takes 2.1 ms at 4 096 tokens and 8.3 ms at 16 384 (it took
+  29.3 and 119.4) and spills nothing; the whole operation takes 6.5 and 24.9 ms against the serial scan's 7.2 and
+  28.4 (it took 34.6 and 139.4). The slice width is a setting the tuner chooses; the result stays within the same
+  exact-reference bound.
 - **The three kernels of the long-sequence linear-attention path can now be certified on a card**, as the serial
   scan can: each is drawn at the calls the op is known to take and every candidate is judged against its own exact
   stage, read from the very buffers the kernels before it wrote, on every buffer it writes and on the call without a

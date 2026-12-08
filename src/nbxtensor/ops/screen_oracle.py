@@ -38,6 +38,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import logging
 from nbxtensor._impl.kernel_identity import name_of as _name_of
+from nbxtensor.ops.oracles import conv2d_fp64 as _conv
+from nbxtensor.ops.oracles import delta_rule_rows as _gdr_rows
 _log = logging.getLogger(__name__)
 
 #: Keys already announced as running without an oracle. Once per process: a
@@ -208,8 +210,6 @@ ORACLES = {
 # table was never joined to THIS one, so the live screen kept announcing "no
 # oracle for this kernel" on every conv key while the docstring next door said
 # the family was covered. Register entry 46.
-from nbxtensor.ops.oracles import conv2d_fp64 as _conv  # noqa: E402
-
 ORACLES.update({
     name: ((lambda named, _fn=fn: _fn(named, _to_f64)), out_name)
     for name, (fn, out_name) in _conv.ORACLES.items()
@@ -224,8 +224,6 @@ ORACLES.update({
 #: CONSENSUS or to no screen at all, while an under-budget one read its WHOLE input in float64
 #: (a 128-channel 2048x1024 input: 2.1 GB, the reference Apple Silicon host's 27.5 GB footprint). A kernel absent from
 #: this set falls back to windowed consensus, announced, rather than to nothing.
-from nbxtensor.ops.oracles import delta_rule_rows as _gdr_rows  # noqa: E402
-
 ROW_WINDOWABLE = {"matmul", "matmul.addmm"} | set(_conv.ROW_ORACLES) | set(_gdr_rows.ROWS)
 
 

@@ -1,7 +1,9 @@
 """The gated delta rule's state kernel screens only the candidates whose loop fits the registers of a thread.
 
 Truly cold on a V100, the two candidates holding 448 values a thread (BV 64 over 2 warps) compiled in 76 s and 78 s
-each, over half the case's 334 s; every candidate that fits compiled in 1 to 9 s, and the run's winner fits."""
+each, over half the case's 334 s; every candidate that fits compiled in 1 to 9 s, and the run's winner fits. Since the
+kernel sums its two products in BS-wide slices, a candidate holds one slice of each product's operands, not the whole
+axis: only BV 64 over 2 warps stays past the bound at dk 128."""
 import ast
 import inspect
 from pathlib import Path
@@ -14,7 +16,7 @@ from nbxtensor.ops import gated_delta_rule_chunked as G
 
 VOLTA = Path(G.__file__).resolve().parents[1] / "backend" / "devices" / "nvidia" / "volta.yml"
 PROBE = {"BT": G.GATED_DELTA_RULE_CHUNK, "BLOCK_K": 128}          # the cold probe's key: dk 128
-WINNER = ({"BV": 16}, 8)                                            # the cold probe's chosen candidate
+WINNER = (16, 8)                                                    # the cold probe's chosen tile: BV 16, 8 warps
 
 
 def _facts(monkeypatch, memory):
@@ -37,19 +39,20 @@ def _kept(**key):
 
 def test_on_volta_no_candidate_past_the_registers_of_a_thread_is_screened(volta):
     kept = _kept(**PROBE)
-    assert kept and all(w in (4, 8) for _, w, _ in kept)
-    assert len(kept) == len([c for c in G._STATE_CONFIGS if c.num_warps >= 4])
+    assert kept and all(w in (4, 8) or kw["BV"] < 64 for kw, w, _ in kept)
+    assert len(kept) == len(G._STATE_CONFIGS) - 2
     for kw, w, _ in kept:
-        assert G.state_loop_elements(PROBE["BT"], PROBE["BLOCK_K"], kw["BV"]) <= 255 * 32 * w
+        assert G.state_loop_elements(PROBE["BT"], PROBE["BLOCK_K"], kw["BV"], kw["BS"]) <= 255 * 32 * w
 
 
 def test_the_cold_runs_winner_is_still_a_candidate(volta):
-    assert any((kw, w) == WINNER for kw, w, _ in _kept(**PROBE))
+    assert {kw["BS"] for kw, w, _ in _kept(**PROBE) if (kw["BV"], w) == WINNER} == {16, 32}
 
 
 def test_the_spilling_candidates_are_the_ones_removed(volta):
-    removed = {(c.kwargs["BV"], c.num_warps) for c in G._STATE_CONFIGS} - {(kw["BV"], w) for kw, w, _ in _kept(**PROBE)}
-    assert removed == {(16, 2), (32, 2), (64, 2)}
+    removed = {(c.kwargs["BV"], c.kwargs["BS"], c.num_warps) for c in G._STATE_CONFIGS} - \
+        {(kw["BV"], kw["BS"], w) for kw, w, _ in _kept(**PROBE)}
+    assert removed == {(64, 16, 2), (64, 32, 2)}
 
 
 def test_a_profile_without_a_per_thread_bound_prunes_nothing(monkeypatch):
@@ -59,7 +62,7 @@ def test_a_profile_without_a_per_thread_bound_prunes_nothing(monkeypatch):
 
 def test_a_key_no_candidate_fits_runs_the_lightest_candidate(volta):
     kept = _kept(BT=PROBE["BT"], BLOCK_K=4096)
-    assert [(kw["BV"], w) for kw, w, _ in kept] == [(16, 8)]
+    assert [(kw["BV"], kw["BS"], w) for kw, w, _ in kept] == [(16, 16, 8)]
 
 
 def test_the_state_kernel_is_screened_through_the_rule():

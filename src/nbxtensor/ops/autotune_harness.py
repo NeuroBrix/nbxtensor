@@ -25,7 +25,7 @@ Moved from the NeuroBrix certifier (2026-11-12).
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -1035,7 +1035,7 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
 # ---------------------------------------------------------------------------------------------------------------------
 # the launch under test: every candidate configuration against the reference, then the clock
 # ---------------------------------------------------------------------------------------------------------------------
-def launch_oracle(qual: str, tuner, meta, out_tensor):
+def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[Union[F.WithOutputs, F.RowWindowedOracle]]:
     """The float64 reference of THE LAUNCH THE AUTOTUNER SEES, from the kernel's own named operands
     (`screen_oracle.windowed_reference`, row-windowed on the launch's own rows) — or None for a launch this does not
     cover (a kernel the screen does not row-window, or an output that is not a 2-D matrix), whose synthesised reference
