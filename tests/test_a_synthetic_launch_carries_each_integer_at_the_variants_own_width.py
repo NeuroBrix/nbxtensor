@@ -33,6 +33,7 @@ from nbxtensor.backend.launcher import _param_table, nbx_binder
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import ew_proof, ew_synthetic as E
 from nbxtensor.ops.ew_tile import EwTile
+from nbxtensor import errors as _errors
 
 CANDS = [(b, w, 3) for b in (256, 512, 1024, 2048, 4096) for w in (2, 4, 8)]
 TILE = EwTile(1024, 65536, "tile")
@@ -202,7 +203,7 @@ def _base(k, seed):
             args, axes = recipe(S)
             ln = E._complete(S, dict(args), axes)
             break
-        except E.NotSynthesisable as why:
+        except _errors.NotSynthesisable as why:
             m = (re.search(r"no value for integer (\w+)", str(why)) or re.search(r"makes a buffer for (\w+)", str(why))
                  or re.search(r"(\w+) specialised None", str(why)))
             if not m:
@@ -230,7 +231,7 @@ def _bases(name, k, node):
     for att in ("", "D", None):
         try:
             b = _base(k, [(t, att) if t == "i32" else (t, a) for t, a in seed])
-        except E.NotSynthesisable:
+        except _errors.NotSynthesisable:
             continue
         if b[1] not in [x[1] for x in out]:
             out.append(b)
@@ -273,7 +274,7 @@ def test_every_class_tiled_kernel_reproduces_every_width_of_its_integers_or_is_r
                 seen += 1
                 try:
                     E.synthesise(k, spec, CANDS)                 # checks every launch against `spec`
-                except E.WideNotProvable as why:
+                except _errors.WideNotProvable as why:
                     assert "cannot be proven on small buffers" in str(why)
                     refused.add(name)
                 except Exception as why:                         # noqa: BLE001  every other end is a failure

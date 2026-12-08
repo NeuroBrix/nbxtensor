@@ -36,6 +36,7 @@ import numpy as np
 import struct
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import logging
+from nbxtensor import errors as _errors
 _log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -2558,7 +2559,7 @@ def _compile_stamp():
     from nbxtensor.ops import ew_proof
     try:
         return ew_proof.stamp_key(ew_proof.stamp())
-    except ew_proof.TileUnproven:
+    except _errors.TileUnproven:
         return None
 
 

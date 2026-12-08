@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Any, Dict, List, Tuple
+from nbxtensor.errors import ProofCouldNotRun, DeviceFault
 
 # The job is pickled by the parent into its own private temporary directory (mkdtemp, mode 0700) and read back only
 # by the worker it starts: it carries dtype objects and constexpr values JSON cannot hold. Nothing outside this
@@ -65,16 +66,6 @@ UNRUN_EXIT = 77
 #: (~300 MiB) plus guarded synthetic buffers never OOMs a card already holding a loaded model.
 MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
 
-
-class ProofCouldNotRun(RuntimeError):
-    """The proof's worker did not reach a verdict on a candidate: an exception that is no device fault (a refusal of
-    the launcher, a recipe error, anything raised before the launch), a signal, a timeout, an unexplained exit. The
-    variant is refused by name; nothing is recorded of the candidate."""
-
-
-class DeviceFault(RuntimeError):
-    """In the worker: a device fault of the candidate running (a kernel fault status at its launch or at the
-    synchronize after it, or a shader-validation report on Metal) — the one outcome recorded as a tile's fault."""
 
 
 class _View:
@@ -162,6 +153,17 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
 #: `_Worker.ask`'s code for a job the worker did not answer within its time (the worker killed): a TIMEOUT, told apart
 #: from the exit code of a worker that died on the job (a signal's is -1 to -64)
 TIMED_OUT = -1000
+
+
+def exit_meaning(code: int) -> str:
+    """What a worker's exit code says, for a message: its own codes by name, a signal by number."""
+    named = {IDLE_EXIT: "it ended on its idle bound", DEVICE_EXIT: "a device fault in a proof job",
+             UNRUN_EXIT: "a proof job that could not run", TIMED_OUT: "it did not answer in time"}
+    if code in named:
+        return named[code]
+    if code < 0:
+        return f"killed by signal {-code}"
+    return "an uncaught exception (its traceback is on its stderr)" if code == 1 else "an unexplained exit"
 
 
 def _card_arch(ordinal: int):
@@ -335,7 +337,17 @@ class _Worker:
         sel = selectors.DefaultSelector()
         sel.register(self.proc.stdout, selectors.EVENT_READ)
         limit = _CHILD_SECONDS if timeout is None else timeout
-        reply = self.proc.stdout.readline() if sel.select(timeout=limit) else None
+        try:
+            reply = self.proc.stdout.readline() if sel.select(timeout=limit) else None
+        except BaseException:
+            # The parent was interrupted while the job ran (a test's timeout, a signal, a KeyboardInterrupt): the job
+            # is still in the worker, and its end (a reply, or a death on the job's removed files) would answer the
+            # NEXT job sent. The worker goes with the interrupted job (the 240 s timeout of one test read as
+            # "compile worker died (exit 77)" by the next, 2026-12-08).
+            self.kill()
+            raise
+        finally:
+            sel.close()
         if reply:
             return 0, ""
         if self.proc.poll() is None:
@@ -346,6 +358,12 @@ class _Worker:
         self.err.seek(0, 2)
         return (code if reply is not None else TIMED_OUT), (text if reply is not None
                                                      else f"timed out after {limit:g} s: {text[-400:]}")
+
+    def kill(self):
+        """End the live worker now, whatever it is doing, and reap it: a job in flight is abandoned with it."""
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+        self._reap()
 
     def _reap(self):
         """Close and reap the worker that ended (its idle bound, a fault, a timeout) before another starts: its stdin
