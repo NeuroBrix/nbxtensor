@@ -98,6 +98,12 @@ class TritonExtDriver(Driver):
 
     _instance: Optional["TritonExtDriver"] = None
 
+    def version(self) -> str:
+        """The operating system's release and build: Metal's driver ships with the system, so a system update is a
+        driver update."""
+        import platform
+        return f"{platform.system()} {platform.release()} {platform.version()}"
+
     @classmethod
     def instance(cls) -> "TritonExtDriver":
         if cls._instance is None:
