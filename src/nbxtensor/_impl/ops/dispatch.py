@@ -829,9 +829,11 @@ def _normalize_op(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
 def _build_recurrent_ops():
     """The ops that carry a state along a sequence (each self-manages its dtypes)."""
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+    from nbxtensor._impl.ops import embedding_pool as _nbx_embedding_pool
     from nbxtensor._impl.ops import fused_upsample_conv as _nbx_fused_upsample_conv
     from nbxtensor._impl.ops import gated_delta_rule as _nbx_gated_delta_rule
     from nbxtensor._impl.ops import moe_fused as _nbx_moe_fused
+    from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers
     from nbxtensor._impl.ops import token_bitmask as _nbx_token_bitmask
     from nbxtensor._impl.ops import token_filters as _nbx_token_filters
 
@@ -839,6 +841,9 @@ def _build_recurrent_ops():
         "lstm": _nbx_elementwise_wrappers.lstm_wrapper,                 # triton-pure assembly
         "gated_delta_rule": _nbx_gated_delta_rule.gated_delta_rule_op,   # the scan or the chunked form, by the census
         "normalize": _normalize_op,
+        "pool_hidden": _nbx_embedding_pool.pool_hidden,
+        "group_norm_statistics": _nbx_norm_wrappers.group_norm_statistics,
+        "group_norm_apply": _nbx_norm_wrappers.group_norm_apply,
         "fused_moe": _nbx_moe_fused.fused_moe,
         "tiled_conv2d": _nbx_fused_upsample_conv.tiled_conv2d,
         "tiled_upsample_conv2d": _nbx_fused_upsample_conv.tiled_upsample_conv2d,

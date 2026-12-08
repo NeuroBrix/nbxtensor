@@ -8,6 +8,10 @@ from nbxtensor._lazy import attach
 _NAMES = {"Generator": "nbxtensor.random.generator",
           "mt_randn": "nbxtensor.random.mt_randn",
           **{n: "nbxtensor.random.rng_stream" for n in ("set_run_seed", "active", "next_seed", "next_normal",
-                                                        "next_uniform", "init_draw")}}
+                                                        "next_uniform", "init_draw")},
+          **{n: "nbxtensor.random.seeded_draw" for n in ("SeededDrawStream", "seeded_gaussian",
+                                                         "draw_from_probabilities", "draw_from_masked_logits",
+                                                         "apply_repetition_penalty")},
+          **{n: "nbxtensor.random.rng_pin" for n in ("pinned_seed", "pinned_normal")}}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

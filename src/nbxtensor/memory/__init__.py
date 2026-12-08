@@ -282,7 +282,11 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "reset_for_test", "PagedKVCache", "AllocatorStats", "stats", "return_to_driver", "open_window", "window_start",
            "close_window", "register_idle_reclaimer", "weight_arenas", "HostPinnedPool",
            "Event", "Stream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
-           "release_store", "store_held_bytes", "store_contents", "StackedSlabPromotion"]
+           "release_store", "store_held_bytes", "store_contents", "StackedSlabPromotion",
+           "release_flow_memory", "break_aliases", "parse_device_idx", "parse_device_idxs", "needs_move",
+           "transfer_tensor", "StepStabilizer", "ExpertSlotStore", "HeldExperts", "HostSpill", "HostPages",
+           "DeferredFrees", "arena_layout", "tensor_nbytes", "keys_seq_major", "one_head_per_group",
+           "held_ids", "chunk_rows"]
 
 
 def __getattr__(name):
@@ -293,6 +297,29 @@ def __getattr__(name):
     if name == "PagedKVCache":
         from nbxtensor.memory.paged_kv import PagedKVCache
         return PagedKVCache
+    _EXTRA = {
+        "release_flow_memory": "nbxtensor.memory.memory_pool",
+        "break_aliases": "nbxtensor.memory.memory_pool",
+        "parse_device_idx": "nbxtensor.memory.device_transfer",
+        "parse_device_idxs": "nbxtensor.memory.device_transfer",
+        "needs_move": "nbxtensor.memory.device_transfer",
+        "transfer_tensor": "nbxtensor.memory.device_transfer",
+        "StepStabilizer": "nbxtensor.memory.step_stabilizer",
+        "ExpertSlotStore": "nbxtensor.memory.expert_slots",
+        "HeldExperts": "nbxtensor.memory.expert_slots",
+        "HostSpill": "nbxtensor.memory.host_spill",
+        "HostPages": "nbxtensor.memory.kv_host_pages",
+        "DeferredFrees": "nbxtensor.memory.deferred_frees",
+        "arena_layout": "nbxtensor.memory.layout",
+        "tensor_nbytes": "nbxtensor.memory.layout",
+        "keys_seq_major": "nbxtensor.memory.paged_kv",
+        "one_head_per_group": "nbxtensor.memory.paged_kv",
+        "held_ids": "nbxtensor.memory.kv_session",
+        "chunk_rows": "nbxtensor.memory.kv_session",
+    }
+    if name in _EXTRA:
+        import importlib as _imp
+        return getattr(_imp.import_module(_EXTRA[name]), name)
     import importlib
     stores = importlib.import_module("nbxtensor.memory.slot_stores")
     if name in stores.__all__:

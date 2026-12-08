@@ -1108,6 +1108,30 @@ def set_cpu_threads(threads: "int") -> "None"  # Set the worker thread count for
 def host_values(tensor, *args, **kwargs)       # Read a tensor's values onto the host as a NumPy array for diagnostics.
 ```
 
+#### `nbxtensor.tuning`, `nn.functional`, `random`, `dtype`, `memory` engine doors
+
+```python
+# nbxtensor.tuning
+def unit_flash_takes(q_dtype, k_dtype, head_dim: int, unit=None) -> "bool"
+def sdpa_route(*args, **kwargs)
+def seed_autotune() -> "int"
+def capture_autotune() -> "int"
+# nbxtensor.nn.functional
+def pool_hidden(hidden, mask, kind: str)
+def gated_delta_rule(*args, **kwargs)
+def group_norm_statistics(x, num_groups: int, eps: float)
+def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd)
+# nbxtensor.random
+SeededDrawStream, seeded_gaussian, draw_from_probabilities, draw_from_masked_logits, apply_repetition_penalty
+pinned_seed, pinned_normal
+# nbxtensor.dtype
+itemsize
+# nbxtensor.memory
+release_flow_memory, break_aliases, parse_device_idx, parse_device_idxs, needs_move, transfer_tensor
+StepStabilizer, ExpertSlotStore, HeldExperts, HostSpill, HostPages, DeferredFrees
+arena_layout, tensor_nbytes, keys_seq_major, one_head_per_group, held_ids, chunk_rows
+```
+
 #### `nbxtensor.errors`
 
 ```python

@@ -10,11 +10,12 @@ from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
 __all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d", "conv_transpose1d",
-           "dropout", "elu", "embedding", "fused_moe", "gelu", "glu", "group_norm", "interpolate", "layer_norm",
-           "leaky_relu", "linear", "log_softmax", "lstm", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
-           "normalize", "pad", "pixel_shuffle", "pixel_unshuffle", "relu", "rms_norm",
-           "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax", "softplus", "tanh", "threshold",
-           "tiled_conv2d", "tiled_upsample_conv2d", "unfold"]
+           "dropout", "elu", "embedding", "fused_moe", "gated_delta_rule", "gelu", "glu", "group_norm",
+           "group_norm_apply", "group_norm_statistics", "interpolate", "layer_norm", "leaky_relu", "linear",
+           "log_softmax", "lstm", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss", "normalize", "pad",
+           "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "relu", "rms_norm", "scaled_dot_product_attention",
+           "selu", "sigmoid", "silu", "softmax", "softplus", "tanh", "threshold", "tiled_conv2d",
+           "tiled_upsample_conv2d", "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
 
@@ -164,7 +165,7 @@ def batch_norm(input, running_mean, running_var, weight=None, bias=None, trainin
     return _op("batch_norm")(input, weight, bias, running_mean, running_var, training, momentum, eps)
 
 
-def rms_norm(input, normalized_shape, weight=None, eps=None):
+def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None):
     """`input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is
     the input dtype's machine epsilon, as torch's. Normalising over more than the last axis is refused by name."""
     shape = (normalized_shape,) if isinstance(normalized_shape, int) else tuple(normalized_shape)
@@ -176,6 +177,8 @@ def rms_norm(input, normalized_shape, weight=None, eps=None):
         eps = finfo(input.nbx_dtype).eps
     if weight is None:
         weight = _op("ones")(shape, dtype=input.nbx_dtype, device=input._device)
+    if weight_dtype is not None:
+        return _op("rms_norm")(input, weight, eps, weight_dtype=weight_dtype)
     return _op("rms_norm")(input, weight, eps)
 
 
@@ -224,10 +227,14 @@ def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
 # --- attention and losses ------------------------------------------------------------------------------------------
 
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
-                                 enable_gqa=False):
+                                 enable_gqa=False, k_pre_transposed: bool = False):
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
     `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    if k_pre_transposed:
+        return _op("scaled_dot_product_attention")(
+            query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed=True
+        )
     return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale)
 
 
@@ -294,3 +301,23 @@ def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilati
         proxy_or_tensor, weight, bias, stride, padding, dilation,
         transposed, output_padding, groups, tile_factor,
     )
+
+
+def pool_hidden(hidden, mask, kind: str):
+    """Pool hidden states according to `kind` and `mask` (op `pool_hidden`)."""
+    return _op("pool_hidden")(hidden, mask, kind)
+
+
+def gated_delta_rule(*args, **kwargs):
+    """Run gated delta rule recurrence (op `gated_delta_rule`)."""
+    return _op("gated_delta_rule")(*args, **kwargs)
+
+
+def group_norm_statistics(x, num_groups: int, eps: float):
+    """Compute group normalization mean and reciprocal std (op `group_norm_statistics`)."""
+    return _op("group_norm_statistics")(x, num_groups, eps)
+
+
+def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
+    """Apply group normalization using precomputed `mean` and `rstd` (op `group_norm_apply`)."""
+    return _op("group_norm_apply")(x, weight, bias, num_groups, mean, rstd)

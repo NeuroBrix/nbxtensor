@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 __all__ = [
     "active_hardware",
     "bind_hardware",
+    "capture_autotune",
     "certifying",
     "chunked_math_attention_cost",
     "configs_for",
@@ -19,6 +20,9 @@ __all__ = [
     "registered_kernels",
     "reset_run_caches",
     "resolve_op",
+    "sdpa_route",
+    "seed_autotune",
+    "unit_flash_takes",
 ]
 
 
@@ -31,6 +35,8 @@ def math_attention_cost(
     native_bf16=None,
     force_accum=None,
     head_dim_ok: bool = True,
+    contract_half=None,
+    unit=None,
 ):
     """Estimate memory and compute cost for unfused math attention."""
     from nbxtensor._impl.ops.attention_wrappers import math_attention_cost as _cost
@@ -42,7 +48,8 @@ def math_attention_cost(
         is_causal=is_causal,
         native_bf16=native_bf16,
         force_accum=force_accum,
-        head_dim_ok=head_dim_ok,
+        contract_half=contract_half,
+        unit=unit,
     )
 
 
@@ -55,6 +62,8 @@ def chunked_math_attention_cost(
     is_causal: bool = False,
     native_bf16=None,
     force_accum=None,
+    contract_half=None,
+    unit=None,
 ):
     """Estimate memory and compute cost for row-chunked math attention."""
     from nbxtensor._impl.ops.attention_wrappers import chunked_math_attention_cost as _cost
@@ -67,6 +76,8 @@ def chunked_math_attention_cost(
         is_causal=is_causal,
         native_bf16=native_bf16,
         force_accum=force_accum,
+        contract_half=contract_half,
+        unit=unit,
     )
 
 
@@ -182,3 +193,27 @@ def measure_ms(fn, warmup: int = 25, rep: int = 100) -> float:
     """Measure median execution time of `fn` in milliseconds."""
     from nbxtensor.ops.autotune_harness import time_launch
     return float(time_launch(fn, warmup=warmup, rep=rep))
+
+
+def unit_flash_takes(q_dtype, k_dtype, head_dim: int, unit=None) -> bool:
+    """Return whether the matrix unit accepts flash attention for these operand dtypes and head dim."""
+    from nbxtensor.ops.launch_keys import unit_flash_takes as _unit_flash_takes
+    return _unit_flash_takes(q_dtype, k_dtype, head_dim, unit=unit)
+
+
+def sdpa_route(*args, **kwargs):
+    """Select the scaled dot-product attention execution route."""
+    from nbxtensor.ops.launch_keys import sdpa_route as _sdpa_route
+    return _sdpa_route(*args, **kwargs)
+
+
+def seed_autotune() -> int:
+    """Seed registered autotuners from the process replay artifact."""
+    from nbxtensor.ops.autotune_cache import seed
+    return int(seed())
+
+
+def capture_autotune() -> int:
+    """Capture active autotuner selections into the process replay artifact."""
+    from nbxtensor.ops.autotune_cache import capture
+    return int(capture())

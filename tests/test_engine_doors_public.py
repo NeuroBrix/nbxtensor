@@ -4,7 +4,7 @@ from __future__ import annotations
 import inspect
 
 import nbxtensor
-from nbxtensor import device as D, dtype as DT, inspect as I
+from nbxtensor import device as D, dtype as DT, inspect as I, memory as M, nn, random as R, tuning as T
 
 
 def test_engine_needed_public_doors_present_and_documented():
@@ -24,9 +24,53 @@ def test_engine_needed_public_doors_present_and_documented():
         "amp_fp32_output_dtype",
         "built_output_dtype_name",
         "built_output_is_complex",
+        "itemsize",
     ):
         assert name in DT.__all__
         assert inspect.getdoc(getattr(DT, name))
+
+    for name in ("unit_flash_takes", "sdpa_route", "seed_autotune", "capture_autotune"):
+        assert name in T.__all__
+        assert inspect.getdoc(getattr(T, name))
+
+    for name in ("pool_hidden", "gated_delta_rule", "group_norm_statistics", "group_norm_apply"):
+        assert name in nn.functional.__all__
+        assert inspect.getdoc(getattr(nn.functional, name))
+
+    for name in (
+        "SeededDrawStream",
+        "seeded_gaussian",
+        "draw_from_probabilities",
+        "draw_from_masked_logits",
+        "apply_repetition_penalty",
+        "pinned_seed",
+        "pinned_normal",
+    ):
+        assert name in R.__all__
+        assert inspect.getdoc(getattr(R, name))
+
+    for name in (
+        "release_flow_memory",
+        "break_aliases",
+        "parse_device_idx",
+        "parse_device_idxs",
+        "needs_move",
+        "transfer_tensor",
+        "StepStabilizer",
+        "ExpertSlotStore",
+        "HeldExperts",
+        "HostSpill",
+        "HostPages",
+        "DeferredFrees",
+        "arena_layout",
+        "tensor_nbytes",
+        "keys_seq_major",
+        "one_head_per_group",
+        "held_ids",
+        "chunk_rows",
+    ):
+        assert name in M.__all__
+        assert inspect.getdoc(getattr(M, name))
 
     assert "host_values" in I.__all__
     assert inspect.getdoc(I.host_values)
