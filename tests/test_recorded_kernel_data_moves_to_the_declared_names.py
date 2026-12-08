@@ -86,6 +86,20 @@ def test_a_kernel_token_outside_a_chunk_position_refuses_the_line(tmp_path):
         kernel_names.rename_records(tmp_path, apply=True)
 
 
+def test_a_record_kept_under_its_old_and_its_new_name_is_refused_and_nothing_is_written(tmp_path):
+    rc = tmp_path / "replay_cache"
+    rc.mkdir()
+    old = json.dumps(["nbxtensor.ops.matmul.matmul_kernel", [], []])
+    new = json.dumps(["matmul", [], []])
+    body = json.dumps({"stamps": {"s": {"variants": {old: {"kernel": "matmul_kernel"}, new: {"kernel": "matmul"}}}}})
+    (rc / "ew_tile_proof.json").write_text(body)
+    (rc / "refused.16g.jsonl").write_text('{"kernel": "matmul_kernel"}\n')
+    with pytest.raises(kernel_names.RenameRefused, match="two entries of one object"):
+        kernel_names.rename_records(tmp_path, apply=True)
+    assert (rc / "ew_tile_proof.json").read_text() == body
+    assert (rc / "refused.16g.jsonl").read_text() == '{"kernel": "matmul_kernel"}\n'
+
+
 def test_a_rename_onto_an_existing_file_is_refused_before_anything_is_written(tmp_path):
     d = _tree(tmp_path)
     (d / "matmul.addmm.fp16.json").write_text("{}")
