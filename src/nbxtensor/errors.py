@@ -28,6 +28,10 @@ __all__ = [
     "WideNotProvable",
     "ProofCouldNotRun",
     "DeviceFault",
+    "ShapeRefused",
+    "DTypeRefused",
+    "DeviceRefused",
+    "NotOnThisBackend",
 ]
 
 
@@ -153,3 +157,19 @@ class ProofCouldNotRun(RuntimeError):
 class DeviceFault(RuntimeError):
     """In the worker: a device fault of the candidate running (a kernel fault status at its launch or at the
     synchronize after it, or a shader-validation report on Metal) — the one outcome recorded as a tile's fault."""
+
+
+class ShapeRefused(ValueError):
+    """Operand shapes or extents cannot satisfy the operation's shape contract."""
+
+
+class DTypeRefused(TypeError):
+    """Operand or target dtype is unsupported or incompatible for this operation."""
+
+
+class DeviceRefused(ValueError):
+    """Target or operand device placement violates the operation's device contract."""
+
+
+class NotOnThisBackend(NotImplementedError):
+    """The active backend does not implement the requested operation or dtype."""

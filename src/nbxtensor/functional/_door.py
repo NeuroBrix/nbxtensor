@@ -11,12 +11,12 @@ from typing import Optional
 
 
 def _op(name: str):
-    """The op map's entry `name` (refused by name when the table has none: never a second path)."""
-    from nbxtensor.ops.dispatch import dispatch
-    fn = dispatch(name)
-    if fn is None:
-        raise NotImplementedError(f"nbxtensor: the op map has no {name!r}")
-    return fn
+    """The active backend seam's entry `name` (refused by name when unsupported: never a second path)."""
+    from nbxtensor._impl.backend import get_op
+    try:
+        return get_op(name)
+    except NotImplementedError as exc:
+        raise NotImplementedError(f"nbxtensor: the op map has no {name!r}") from exc
 
 
 def _placement(device, door: str) -> Optional[str]:
@@ -24,19 +24,18 @@ def _placement(device, door: str) -> Optional[str]:
     `backend.runtime.device_label`), None for the current device."""
     if device is None:
         return None
+    from nbxtensor.backend.runtime import gpu_backend
     from nbxtensor.device import Device
     from nbxtensor.errors import DeviceNotNamed
     if isinstance(device, bool):
         raise DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
-    d = Device("cuda", device) if isinstance(device, int) else device if isinstance(device, Device) \
+    backend = gpu_backend()
+    d = Device(backend, device) if isinstance(device, int) else device if isinstance(device, Device) \
         else Device.parse(device)
     if d.kind == "cpu":
         raise DeviceNotNamed(f"{door}(device={d}): an nbxtensor tensor lives on a device; a host array is NumPy's")
-    if not isinstance(device, int):
-        from nbxtensor.backend.runtime import gpu_backend
-        backend = gpu_backend()
-        if d.kind != backend:
-            raise DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
+    if d.kind != backend:
+        raise DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
     return f"cuda:{d.index}"
 
 

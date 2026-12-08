@@ -29,6 +29,10 @@ def test_errors_exports_all_named_classes_without_error_suffix() -> None:
         "WideNotProvable",
         "ProofCouldNotRun",
         "DeviceFault",
+        "ShapeRefused",
+        "DTypeRefused",
+        "DeviceRefused",
+        "NotOnThisBackend",
     }
     assert set(errors.__all__) == expected
     for name in expected:
