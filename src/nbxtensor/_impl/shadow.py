@@ -114,7 +114,15 @@ def install_shadow(
     vmm_chunk_bytes: Optional[int] = None,
     vmm_range_bytes: int = 1024 << 20,
 ):
-    """Turn this process into a shadow of `devices` devices, or return an undo handle when `scoped=True`."""
+    """Turn this process into a shadow of `devices` devices: no device memory, no launch, no value. Idempotent.
+
+    Refused (`DevicesVisible`) while the driver sees a device. A runtime installed without its driver (it refuses to
+    count, and no driver library of the backend table loads) sees none: the shadow installs. A driver library that
+    loads while the runtime refuses is a broken driver: its `DeviceQueryFailed` stands. Install before the kernels are
+    defined: an autotuned kernel defined earlier keeps its benchmark (its launch observer reaches `shadow_launch` only
+    through the wrapper the library puts on a kernel at its definition).
+    When `scoped=True`, install onto the allocator for a bounded scope (with optional VMM and counter overrides) and
+    return `(saved, saved_rt_dm, saved_pool_cached, prev_current)` instead of installing process-wide."""
     if int(devices) < 1:
         raise ValueError(f"install_shadow({devices!r}): a shadow stands for at least one device; name how many the "
                          f"hardware it stands for has")
@@ -122,7 +130,7 @@ def install_shadow(
     if scoped:
         return _shadow_allocator(
             DA,
-            1,
+            int(devices),
             scoped=True,
             device=device,
             live_bytes=live_bytes,
@@ -181,7 +189,10 @@ def _shadow_allocator(
     vmm_chunk_bytes: Optional[int] = None,
     vmm_range_bytes: int = 1024 << 20,
 ):
-    """Wire `DA` to shadow operations and return `(saved_da, saved_rt_dm, saved_pool_cached, prev_current)`."""
+    """The direct device operations (an interceptor installed later, a replay recording, still stands in front of
+    them as it does in a real run), and the whole driver surface: syncs, streams, events, peer access, host-pinned
+    memory, device queries. A path not listed here fails LOUDLY (no device) — never silently.
+    Returns `(saved, saved_rt_dm, saved_pool_cached, prev_current)` read from `vars(DA)` for scoped undo."""
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.pool import SegmentPool
 
