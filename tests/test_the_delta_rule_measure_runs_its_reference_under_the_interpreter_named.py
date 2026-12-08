@@ -40,3 +40,15 @@ def test_an_interpreter_that_does_not_run_is_refused_by_name(tmp_path, capsys):
     assert rc == 2 and "--fla-python" in capsys.readouterr().err
     assert not (tmp_path / "r.json").exists()
 
+
+
+def test_the_reference_starts_on_a_card_the_parent_gave_back(monkeypatch):
+    """The measuring parent's pool keeps the memory of its freed tensors; the reference child ran out of memory beside
+    10.80 GiB the parent still held (V100 16 GB, 2026-12-08). Before each child: the pool's parked blocks go back to
+    the driver FIRST, then the card's free memory is read on the device measured, for the result and the log."""
+    from nbxtensor import memory
+    calls = []
+    monkeypatch.setattr(memory, "release_cached", lambda: calls.append("release") or 0)
+    monkeypatch.setattr(memory, "device_free_bytes", lambda idx=None: calls.append(("free", idx)) or 15 * 2 ** 30)
+    assert M.card_left_for_the_reference("cuda:1") == 15 * 2 ** 30
+    assert calls == ["release", ("free", 1)]

@@ -1640,13 +1640,26 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     ranges = _rows_to_bytes(wins, row_bytes)
     where = _describe_windows(wins, M)
 
+    # A kernel that writes over an input it reads (the tuner's `restore_value`: the chunked delta rule's state kernel
+    # writes V' over U) is given that input back before every candidate and before the oracle reads the operands, as
+    # Triton's own sweep does: a device copy of those arguments alone, never the whole call (the budget forbids it).
+    # Before, every candidate after the first read its predecessor's output as its input, and so did the oracle.
+    inputs_written = {n: named[n].clone() for n in (getattr(tuner, "restore_value", None) or [])
+                      if named.get(n) is not None}
+
+    def _given_back():
+        for n, copy in inputs_written.items():
+            named[n].copy_(copy)
+
     shots = []
     for config in configs:
         try:
+            _given_back()
             tuner.fn.run(*args, **{**dict(meta or {}), **config.all_kwargs()})
             shots.append((config, _snapshot_ranges(out_addr, ranges)))
         except Exception:                               # noqa: BLE001
             pass
+    _given_back()
     if len(shots) < 2:
         return _seat_unscreened(kernel_name, _rk, configs, len(shots),
                                 f"over the screening budget ({total} bytes) and fewer than "

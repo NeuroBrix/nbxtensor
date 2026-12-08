@@ -25,7 +25,8 @@ where torch is absent (the library's Triton branch never imports it). fla is the
 imported by the library. The child runs under `--fla-python`, the interpreter of an environment where fla and its torch
 import as shipped (the reference is never patched to import: an interpreter it does not support is another
 environment, not a shim); without it, the measuring interpreter. The result names both interpreters and their
-versions (`interpreters`).
+versions (`interpreters`). The reference child starts on a card the measuring parent has given back (its pool's
+parked blocks returned to the driver), and each point names the card's free memory at that start.
 
 Run (on the card's host, the library installed or `src` on PYTHONPATH, fla and torch in the same python for the child):
     python tools/measure_the_chunked_gated_delta_rule.py --card "<the card's name>" --device cuda:0 \
@@ -122,6 +123,17 @@ def interpreter(python: str) -> dict:
     return {"path": python, "version": run.stdout.strip()}
 
 
+def card_left_for_the_reference(device: str) -> int:
+    """The card handed to the reference child: every block the library's pool keeps parked given back to the driver
+    (`memory.release_cached`: the measuring parent's tensors are already freed, but a pool keeps their memory, and the
+    reference child then ran out of memory beside 10.80 GiB the parent still held, V100 16 GB, 2026-12-08), then the
+    card's free bytes as the driver reads them (`memory.device_free_bytes`), returned for the result and the log."""
+    from nbxtensor import memory
+    memory.release_cached()
+    index = int(device.rsplit(":", 1)[1]) if ":" in device else None
+    return int(memory.device_free_bytes(index))
+
+
 def run_fla(spec, python):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     child = subprocess.run([python, str(Path(__file__).resolve()), "--fla-child", json.dumps(spec)],
@@ -203,7 +215,10 @@ def point(cell, L, args):
     arrays = Path(args.out).with_suffix(f".fla_{B}_{L}_{dt}.npz")
     spec = dict(B=B, L=L, Hk=Hk, Hv=Hv, dk=dk, dv=dv, dtype=dt, seed=seed, device=args.device, warmup=args.warmup,
                 reps=args.reps, heads=heads, arrays=str(arrays))
+    free = card_left_for_the_reference(args.device)
+    print(f"cell {cell} L={L}: the reference child starts with {free // 2 ** 20} MiB free on {args.device}", flush=True)
     fla = run_fla(spec, args.fla_python)
+    fla["card_free_mib_at_start"] = free // 2 ** 20
     if "error" not in fla:
         with np.load(arrays) as z:
             fo, fs = {h: z[f"out{h}"] for h in heads}, {h: z[f"state{h}"] for h in heads}
