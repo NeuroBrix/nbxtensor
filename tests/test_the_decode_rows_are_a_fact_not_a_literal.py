@@ -53,11 +53,6 @@ def test_the_store_follows_the_declared_rows(record, rows, M, want):
     assert LK.matmul_out_dtype(F16, M, False, True) == want
 
 
-def test_an_explicit_value_is_the_one_used(record):
-    record(decode_rows_full_precision=4)
-    assert LK.matmul_out_dtype(F16, 6, False, True, decode_rows=8) == F32
-
-
 def test_a_bad_value_is_refused(record):
     for bad in (0, -1, 2.5, "4", True):
         with pytest.raises(ValueError, match="decode_rows_full_precision"):

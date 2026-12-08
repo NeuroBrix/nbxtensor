@@ -70,33 +70,30 @@ def _widest(a: NBXDtype, b: NBXDtype) -> NBXDtype:
     return next(d for d in _WIDEST_FIRST if d in (a, b))
 
 
-def declared_decode_rows(declared: Optional[int] = None) -> int:
-    """The row count up to which a matrix product keeps its float32 store from half inputs: `declared` when given,
-    else the compute record's `decode_rows_full_precision` when an application set it (`set_compute`), else the value
-    the library ships with its evidence (`policy.shipped_decode_rows_full_precision`, data in `policy.yml`)."""
-    if declared is not None:
-        return declared
+def declared_decode_rows() -> int:
+    """The row count up to which a matrix product keeps its float32 store from half inputs: the compute record's
+    `decode_rows_full_precision` when an application set it (`set_compute`), else the value the library ships with
+    its evidence (`policy.shipped_decode_rows_full_precision`, data in `policy.yml`)."""
     from nbxtensor.dtype import policy as _policy
     held = _policy.compute().decode_rows_full_precision
     return held if held is not None else _policy.shipped_decode_rows_full_precision()
 
 
 def matmul_out_dtype(dt: NBXDtype, M: int, force_fp32: bool, native_bf16: bool,
-                     force_accum: bool = False, contract_half: bool = False,
-                     decode_rows: Optional[int] = None) -> NBXDtype:
+                     force_accum: bool = False, contract_half: bool = False) -> NBXDtype:
     """The store dtype of mm/bmm/addmm/mv/addmv (see `wrappers._matmul_out_dtype` for the why):
     fp32 for any half input under NBX_FORCE_FP32_ACCUM; fp32 for fp16 on hardware without native
     bf16 UNLESS the component's precision contract holds (`contract_half`: the calibration measured
     its activations fp16-safe — the compiled branch stores fp16 there, `_FP16_GEMM_OPS` under the
     contract, and a half graph is served half on both engines, the owner 2026-10-25 20:36); fp32
-    for a half input on a decode row (M <= `decode_rows`: `declared_decode_rows`) or when forced, on hardware without native bf16 and no contract;
+    for a half input on a decode row (M <= `declared_decode_rows()`) or when forced, on hardware without native bf16 and no contract;
     otherwise the input dtype. An island's GEMM reaches here with fp32 operands and stores fp32."""
     half = dt in _HALF
     if force_accum and half:
         return F32
     if not half:
         return dt
-    rows = declared_decode_rows(decode_rows)
+    rows = declared_decode_rows()
     # the contract lifts the store for the product rows the calibration observed — a graph op's prefill or spatial
     # rows; a decode row (M <= the decode rows, `declared_decode_rows`) keeps the fp32 store that catches decode-loop drift (below): stored fp16 there,
     # MiniCPM-o-4_5 decoded "The!!!!!" and VibeVoice-1.5B said "Thank you." (gate tha3, 2026-10-26; both correct
