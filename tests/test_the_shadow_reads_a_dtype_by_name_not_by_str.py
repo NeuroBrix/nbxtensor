@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import enum
 
-from nbxtensor.memory.shadow import _dtype_name
+from nbxtensor._impl.shadow import _dtype_name
 
 
 class _Renders_As_A_Number(enum.IntEnum):

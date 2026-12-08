@@ -12,9 +12,8 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
-           "target_name", "install_shadow", "DevicesVisible", "declare_target",
-           "unified_memory_limit", "release_device_context",
-           "Device", "available", "properties", "DeviceProperties"]
+           "target_name", "declare_target", "unified_memory_limit",
+           "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
 def _kinds() -> Tuple[str, ...]:
@@ -85,15 +84,6 @@ def _ordinal(device: Union[int, Device], door: str, host_answer: str) -> int:
         raise DeviceNotNamed(f"{door}({device!r}): a device is a Device or the runtime's ordinal (an integer 0 or "
                              f"above)")
     return device
-
-
-def __getattr__(name):
-    """`DevicesVisible` (`install_shadow` asked with a device in sight), read lazily so importing the door loads
-    no device runtime."""
-    if name == "DevicesVisible":              # `install_shadow` asked with a device in sight
-        from nbxtensor.memory.shadow import DevicesVisible
-        return DevicesVisible
-    raise AttributeError(f"module 'nbxtensor.device' has no attribute {name!r}")
 
 
 def unified_memory_limit(key: str) -> int:
@@ -235,22 +225,6 @@ def target_name() -> str:
     from nbxtensor.backend.launcher import arch_name, target
     t = target()
     return f"{t.backend}-{arch_name(t)}"
-
-
-def install_shadow(devices: int) -> None:
-    """Turn this process into a shadow of `devices` devices, once (a second call changes nothing): no device memory,
-    no launch, no value, so an application can run its kernels' dispatch to learn every launch key it forms without a
-    card (`memory.shadow.install_shadow`). From then on `count()` answers `devices` and `current()` the device
-    `select` named last (0 before any); allocations hand out addresses that address nothing.
-
-    Refused with `DevicesVisible` while the runtime sees a device (with one in sight, a path the shadow does not cover
-    would succeed on real hardware in silence), and with `ValueError` for a count below one. Install before the
-    kernels are defined."""
-    if int(devices) < 1:
-        raise ValueError(f"install_shadow({devices!r}): a shadow stands for at least one device; name how many the "
-                         f"hardware it stands for has")
-    from nbxtensor.memory.shadow import install_shadow as install
-    install(int(devices))
 
 
 # maker -> (compile backend, threads per warp) of a target formed from a capability number

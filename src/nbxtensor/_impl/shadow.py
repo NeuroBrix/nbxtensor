@@ -109,8 +109,12 @@ def install_shadow(devices: int = 1) -> None:
     loads while the runtime refuses is a broken driver: its `DeviceQueryFailed` stands. Install before the kernels are
     defined: an autotuned kernel defined earlier keeps its benchmark (its launch observer reaches `shadow_launch` only
     through the wrapper the library puts on a kernel at its definition)."""
+    if int(devices) < 1:
+        raise ValueError(f"install_shadow({devices!r}): a shadow stands for at least one device; name how many the "
+                         f"hardware it stands for has")
     if _INSTALLED[0]:
         return
+    devices = int(devices)
     from nbxtensor.errors import DeviceQueryFailed
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     from nbxtensor.backend import launcher as _launcher
@@ -123,7 +127,7 @@ def install_shadow(devices: int = 1) -> None:
     if visible > 0:
         raise DevicesVisible(f"{visible} device(s) visible")
     _INSTALLED[0] = True
-    _shadow_allocator(DA, int(devices))
+    _shadow_allocator(DA, devices)
     _launcher.launch = lambda kernel, grid, *a, **k: None       # every launch is skipped
     _shadow_values()
 

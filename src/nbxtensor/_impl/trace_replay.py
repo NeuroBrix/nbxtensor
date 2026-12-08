@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-TRACES_DIR = Path(__file__).parent / "traces"
+TRACES_DIR = Path(__file__).resolve().parent.parent / "memory" / "traces"
 _MARK = "NBX-TRACE-REPLAY "      # the child's result line, whatever else it prints
 
 
@@ -89,7 +89,7 @@ def _child(trace: str, device: int, chunk: int, stop_after: Optional[float] = No
     backend's `visible_env`, `backend.install_help.one_device_env`): it replays on its device 0 and never initialises a
     runtime on another card — on a 4-card rack every child saw the four (the 2026-11-19 first launch)."""
     from nbxtensor.backend.install_help import one_device_env
-    code = ("import json, sys; from nbxtensor.memory import trace_replay as T; "
+    code = ("import json, sys; from nbxtensor._impl import trace_replay as T; "
             "m, ev = T.load_trace(sys.argv[1]); "
             "print('" + _MARK + "' + json.dumps(T.replay_trace(ev, int(sys.argv[2]), int(sys.argv[3]), "
             "int(m['card_mb']) << 20, float(sys.argv[4]) if sys.argv[4:] else None)))")

@@ -5,7 +5,7 @@ or is refused, as before."""
 import pytest
 from types import SimpleNamespace
 
-from nbxtensor.memory import trace_replay
+from nbxtensor._impl import trace_replay
 from nbxtensor.memory.allocator import DeviceAllocator
 
 MiB = 1 << 20

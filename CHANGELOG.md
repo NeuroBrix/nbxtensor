@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.1.17] - 2026-12-06
+### Renamed
+- **Public API nomenclature & internal separation**:
+  - Consolidated public exceptions in `nbxtensor.errors` without the `Error` suffix (`OutOfDeviceMemory`, `DeviceQueryFailed`, `DeviceUnreadable`, `BackendUnavailable`, `TiedWeightsRefused`, `ExtentImpossible`, `DeviceNotNamed`, `TargetNotDeclarable`, `NoGpuRuntime`, `ShardsRefused`, `UnusableDistribution`).
+  - Renamed device/memory/allocator contracts to device-neutral names: `DeviceAllocator.alloc_device` (was `malloc_cuda`), `free_device` (`free_cuda`), `fill_device_bytes` (`memset_cuda`), `ensure_launch_device` (`ensure_triton_device`), `release_cached` (`empty_cache_pool`), `return_to_driver` (`give_back_cached`), `bytes_in_use` (`memory_allocated`), `bytes_peak` (`peak_memory_allocated`), `driver_bytes_peak` (`peak_device_bytes`), `reset_bytes_peak` (`reset_peak_memory`), `_mem_get_info` (`mem_get_info`); `nbxtensor.memory.bytes_in_use`, `bytes_peak`, `driver_bytes_peak`, `reset_bytes_peak`, `release_cached`, `return_to_driver`; `PagedKVCache` (`PagedTritonKVCache`); `Stream` (`NBXStream`); `Event` (`NBXEvent`); `HostPinnedPool`, `host_pinned_pool`, `set_host_pinned_pool`, `release_host_pinned` (`CachingHostAllocator`, `get_pinned_host_allocator`, `set_pinned_host_allocator`, `empty_host_pinned_cache`); `unified_memory_limit` and `DeviceProperties.unified_memory_limit` (`apple_gpu_limit`).
+  - Moved internal shadow, census, and trace-replay modules (`shadow`, `to_device_census`, `trace_replay`) to `nbxtensor._impl`, moved `device.install_shadow` and `device.DevicesVisible` to `nbxtensor.inspect.enable_shadow_devices` and `nbxtensor.inspect.DevicesVisible`, made `SAY_AT_RUN`, `RULE_FILE`, and `MiB` internal, and removed `nbxtensor.host` `vendors_dir`.
+
 ### Added
 - **The common tensor functions by name, as in PyTorch**: `nbxtensor.tensor`, `zeros`, `ones`, `empty`, `full`,
   `arange`, `cat`, `stack`, `where`, `topk`, `pad`, `frombuffer`, `quantile`, `conv3d`, `finfo` and

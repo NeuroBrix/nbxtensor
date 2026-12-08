@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from nbxtensor.memory import chunk_rule
 from nbxtensor.memory.pool import simulate
-from nbxtensor.memory.trace_replay import load_trace, traces
+from nbxtensor._impl.trace_replay import load_trace, traces
 
 MiB = 1 << 20
 V100_16 = 16160 * MiB          # the cards the grid was measured on, as the driver states them
@@ -88,7 +88,7 @@ def test_the_rules_chunk_replays_the_carried_run_without_a_refusal():
 def test_the_engine_s_two_argument_call_reads_the_architecture_from_the_profile_in_force(monkeypatch):
     """The engine's first launch asks `vmm_chunk_bytes(device, card_bytes)` (prism/facts_probe.py): the architecture is
     read from the device file in force (with its runtime context: one reader), never a TypeError (the reference Apple Silicon host serve on library C, 23/11) nor a guess."""
-    from nbxtensor.memory import trace_replay
+    from nbxtensor._impl import trace_replay
     from nbxtensor.memory.allocator import DeviceAllocator
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
     monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda dev: (V100_16 - CONTEXT, V100_16)))

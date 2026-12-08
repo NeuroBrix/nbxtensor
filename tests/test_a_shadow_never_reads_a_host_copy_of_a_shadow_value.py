@@ -10,7 +10,7 @@ import sys
 import pytest
 
 SCRIPT = r"""
-from nbxtensor.memory import shadow
+from nbxtensor._impl import shadow
 shadow.install_shadow()
 from nbxtensor.dtype.nbx_dtype import DType; from nbxtensor.tensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator
 ptr = DeviceAllocator.malloc_host_pinned(4 * 6 * 4)
