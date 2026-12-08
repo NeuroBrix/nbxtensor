@@ -161,9 +161,13 @@ class _Table:
     def __init__(self):
         """The shipped and kept proofs at this process's stamp, read once."""
         self.key = stamp_key(stamp())
-        self.shipped = self._read(self._shipped_path()).get("variants", {})
+        shipped = self._read(self._shipped_path())
+        self.shipped = shipped.get("variants", {})
         kept = self._read(self._kept_path())
         self.kept = dict(kept.get("variants", {}))
+        # the guards this stamp's canary was SEEN by (`canary`): a fact of the device class, shipped or kept
+        self.canary_seen = {**shipped.get("canary", {}), **kept.get("canary", {})}
+        self.kept_canary: Dict[str, dict] = dict(kept.get("canary", {}))
         self.unkept: Dict[str, dict] = {}       # refusals that are no measurement (unguarded, no recipe): this run's
         self.seen_classes: Dict[str, set] = {}
 
@@ -200,6 +204,13 @@ class _Table:
             return None
         return "passed" if list(tile) in rec["passed"] else "failed"
 
+    def keep_canary(self, guard: str) -> None:
+        """Keep that the guard's canary was SEEN at this stamp, and write the kept table: no later run of this stamp
+        spawns a canary worker for it. Only a seen guard is kept: a guard not seen, or a canary that could not run, is
+        this run's (a later library may guard what this one does not)."""
+        self.canary_seen[guard] = self.kept_canary[guard] = {"seen": True}
+        self._write()
+
     def keep(self, vid: str, rec: dict) -> None:
         """Keep a variant's record and write the kept table."""
         self.kept[vid] = rec
@@ -216,6 +227,8 @@ class _Table:
             doc = {"header": HEADER, "stamps": {}}
         block = doc["stamps"].setdefault(self.key, {"stamp": stamp(), "variants": {}})
         block["variants"].update(self.kept)
+        if self.kept_canary:
+            block.setdefault("canary", {}).update(self.kept_canary)
         block.pop("copy_timing", None)                  # the timing the move once read (before C17): no longer a fact
         tmp = f"{path}.{os.getpid()}"
         with open(tmp, "w") as fh:
@@ -426,7 +439,10 @@ def canary(guard: str) -> str:
     Once per process and not per worker: a fault ends the worker that meets it (a CUDA fault is sticky), and what is
     proven is the device's and the library's guard, the same for every worker of the run. A canary that COULD NOT RUN
     (no room for its worker) proves nothing about the guard: it is said and asked again at the next proof, never kept
-    as the run's verdict."""
+    as the run's verdict. A guard SEEN is kept in the proof table at this stamp (`_Table.keep_canary`) and read
+    there by every later run of the stamp, which spawns no canary for it."""
+    if guard not in _CANARY and guard in table().canary_seen:
+        _CANARY[guard] = ""                             # seen at this stamp before: a recorded fact, no worker
     if guard not in _CANARY:
         from nbxtensor.ops import ew_proof_child, ew_synthetic
         from nbxtensor.ops.ew_canary import CANARY_SPEC, ew_canary_kernel
@@ -439,6 +455,8 @@ def canary(guard: str) -> str:
             _CANARY_UNRUN.discard(guard)
             _CANARY[guard] = "" if seen else ("the canary's overrun one element past its buffer was NOT seen by the "
                                               f"guard ({guard}): it does not guard on this device")
+            if seen:
+                table().keep_canary(guard)
         except ew_proof_child.ProofCouldNotRun as why:
             _CANARY_UNRUN.add(guard)
             unrun = f"the guard's canary could not run ({why})"
@@ -521,6 +539,9 @@ def export(kept_path: str, shipped_path: str) -> str:
     added = 0
     for key, block in kept.get("stamps", {}).items():
         dest = shipped["stamps"].setdefault(key, {"stamp": block["stamp"], "variants": {}})
+        for guard, verdict in block.get("canary", {}).items():
+            if guard not in dest.setdefault("canary", {}):
+                dest["canary"][guard] = verdict
         for vid, rec in block.get("variants", {}).items():
             have = dest["variants"].get(vid)
             if have is not None and sorted(have["passed"]) != sorted(rec["passed"]):

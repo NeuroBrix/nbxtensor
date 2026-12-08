@@ -531,7 +531,9 @@ def test_a_proof_that_could_not_run_is_refused_by_name_and_nothing_is_written(mo
     assert tab.written == {} and next(iter(tab.unkept.values()))["faults"] == []
 
 
-def test_a_canary_the_guard_does_not_see_makes_the_device_unguarded(monkeypatch):
+def test_a_canary_the_guard_does_not_see_makes_the_device_unguarded(monkeypatch, tmp_path):
+    from _proof_table import isolate
+    isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(ew_proof, "_CANARY", {})
     monkeypatch.setattr(ew_proof_child, "run_candidates",
                         lambda where, cands: ({tuple(c): ("ran", ("x",)) for c in cands}, None))
