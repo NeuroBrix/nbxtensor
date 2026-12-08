@@ -15,5 +15,6 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(backends::hip_available, m)?)?;
     m.add_function(wrap_pyfunction!(backends::ze_available, m)?)?;
     m.add_function(wrap_pyfunction!(backends::metal_available, m)?)?;
+    m.add_function(wrap_pyfunction!(backends::fast_arg_sig_u128, m)?)?;
     Ok(())
 }

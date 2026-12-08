@@ -1955,7 +1955,8 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
             dev_idx = device.index
 
     numel = math.prod(shape) if shape else 1
-    nbytes = numel * dtype_size(nbx_dt)
+    elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else dtype_size(nbx_dt)
+    nbytes = numel * elem_size
     if nbytes == 0:
         if dev_idx is None:
             dev_idx = DeviceAllocator.get_device()
@@ -1984,8 +1985,30 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
         if cur != dev_idx:
             DeviceAllocator.set_device(cur)
 
-    return Tensor(ptr, shape, contiguous_strides(shape), nbx_dt, dev_str,
-                     owns_data=True, device_idx=dev_idx)
+    return _make_contig_tensor(ptr, shape, contiguous_strides(shape), nbx_dt, dev_str,
+                               dev_idx, numel, elem_size, nbytes)
+
+
+def _make_contig_tensor(ptr: int, shape: tuple, strides: tuple, dtype: DType,
+                        dev_str: str, dev_idx: int, numel: int, elem_size: int, nbytes: int) -> 'Tensor':
+    """Construct a contiguous owning Tensor directly without re-running math.prod / is_contiguous."""
+    t = object.__new__(Tensor)
+    t._data_ptr = ptr
+    t._shape = shape
+    t._strides = strides
+    t._dtype = dtype
+    t._device = dev_str
+    t._offset = 0
+    t._owns_data = True
+    t._device_idx = dev_idx
+    t._generation = DeviceAllocator._device_generation.get(dev_idx, 0)
+    t._base = None
+    t._pinned = False
+    t._numel = numel
+    t._elem_size = elem_size
+    t._nbytes = nbytes
+    t._contig = True
+    return t
 
 
 def zeros(shape, dtype=None, device=None) -> 'Tensor':

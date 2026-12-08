@@ -1192,6 +1192,17 @@ def _param_table(kernel):
              not kp.do_not_specialize, not kp.do_not_specialize_on_alignment,
              getattr(kp, "annotation_type", None))
             for kp in kernel.params)
+        modes = []
+        for _n, is_constexpr, _hd, _df, specialize_p, align_p, ann in table:
+            if is_constexpr:
+                modes.append(0)
+            elif (ann and isinstance(ann, str) and (ann == "u1" or ann[:2] in ("fp", "bf"))) or not specialize_p:
+                modes.append(1)
+            elif align_p:
+                modes.append(2)
+            else:
+                modes.append(3)
+        held["_nbx_param_modes"] = bytes(modes)
     return table
 
 
@@ -1589,7 +1600,12 @@ def launch(kernel, grid, *args, **kwargs):
         try:
             kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
             ptable = _param_table(kernel)
-            sig = _fast_arg_sig(args, ptable)
+            if _NATIVE is not None:
+                sig = _NATIVE.fast_arg_sig_u128(args, kernel.__dict__["_nbx_param_modes"])
+                if sig is None:
+                    sig = _fast_arg_sig(args, ptable)
+            else:
+                sig = _fast_arg_sig(args, ptable)
         except TypeError:
             sig = None
             kw_key = None

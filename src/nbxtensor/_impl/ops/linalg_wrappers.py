@@ -421,18 +421,27 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
     return mm(a, dense, _epilogue)
 
 
+_MM_UNIT_TILE_CACHE: dict[tuple, object] = {}
+
+
 def _gemm_unit_tile(a, b, M: int, N: int):
     """The matrix unit's tile for this GEMM, with how it carries each operand (`split_a` / `split_b`: the
     DtypeEngine's representation, `launch_keys.matrix_unit_operands`), else None. Two native operands take a
     `matrix_unit.mm` row (their products are exact in the fp32 accumulator, as on the tl.dot path); a split one
     takes a `matrix_unit.fp32_split.mm` row (its three terms hold three accumulators)."""
+    key = (a.nbx_dtype, b.nbx_dtype, M, N)
+    cached = _MM_UNIT_TILE_CACHE.get(key)
+    if cached is not None:
+        return None if cached is False else cached
     reps = _lk.matrix_unit_operands(a.nbx_dtype, b.nbx_dtype, M)   # the census keys with the same function
     if reps is None:
+        _MM_UNIT_TILE_CACHE[key] = False
         return None
     mu = _matrix_unit()
     split = "split" in reps
     tile = _matrix_unit_mm_tile(M, N, mu["fp32_split"] if split else mu)
     tile["split_a"], tile["split_b"] = reps[0] == "split", reps[1] == "split"
+    _MM_UNIT_TILE_CACHE[key] = tile
     return tile
 
 

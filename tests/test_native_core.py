@@ -82,3 +82,27 @@ def test_build_native_spec_supports_scratch_params_for_cuda_and_hip():
         drv = SimpleNamespace(backend=backend, wants_scratch_params=True, wants_extents=False)
         spec = launcher._build_native_spec(prep, packed, args, drv)
         assert spec == (want_cuda, 0xDEAD, 128, 1, 1, 256, (0, 2, 1, 1), (0, 1, -1, -1), (None, None, 0, 0))
+
+
+def test_fast_arg_sig_u128_specializations():
+    from types import SimpleNamespace
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    t_f16_aligned = SimpleNamespace(_data_ptr=0x1000, _dtype=DType.float16)
+    t_f16_unaligned = SimpleNamespace(_data_ptr=0x1004, _dtype=DType.float16)
+    t_c64_aligned = SimpleNamespace(_data_ptr=0x2000, _dtype=DType.complex64)
+    modes = bytes([2, 2])
+
+    s1 = native.fast_arg_sig_u128((t_f16_aligned, 16), modes)
+    s2 = native.fast_arg_sig_u128((t_f16_aligned, 32), modes)
+    s3 = native.fast_arg_sig_u128((t_f16_aligned, 17), modes)
+    s4 = native.fast_arg_sig_u128((t_f16_aligned, 1), modes)
+    s5 = native.fast_arg_sig_u128((t_f16_unaligned, 16), modes)
+    s6 = native.fast_arg_sig_u128((t_c64_aligned, 16), modes)
+    assert isinstance(s1, int)
+    assert s1 == s2
+    assert len({s1, s3, s4, s5, s6}) == 5
+    assert native.fast_arg_sig_u128((t_f16_aligned, 16), bytes([2, 0])) is None

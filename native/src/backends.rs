@@ -4,7 +4,7 @@ use libloading::Library;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyBytes, PyTuple};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -357,6 +357,76 @@ pub fn cuda_available() -> bool {
 #[pyfunction]
 pub fn hip_available() -> bool {
     get_hip_launch().is_ok()
+}
+
+#[pyfunction]
+pub fn fast_arg_sig_u128(
+    py: Python<'_>,
+    args: &Bound<'_, PyTuple>,
+    modes: &Bound<'_, PyBytes>,
+) -> PyResult<Option<u128>> {
+    // Mode per positional arg:
+    // 0 = constexpr or unsupported -> fallback to Python
+    // 1 = fixed annotation / non-specialized -> constant code 1
+    // 2 = specialized + aligned
+    // 3 = specialized, unaligned
+    let mode_bytes = modes.as_bytes();
+    let n = args.len();
+    if n > 21 || n > mode_bytes.len() {
+        return Ok(None);
+    }
+    let ptr_attr = intern!(py, "_data_ptr");
+    let dtype_attr = intern!(py, "_dtype");
+    let val_attr = intern!(py, "value");
+    let mut sig: u128 = 0;
+    for i in 0..n {
+        let mode = mode_bytes[i];
+        if mode == 0 {
+            return Ok(None);
+        }
+        let code: u128 = if mode == 1 {
+            1
+        } else {
+            let align_p = mode == 2;
+            let obj = args.get_item(i)?;
+            if obj.is_none() {
+                2
+            } else if obj.is_instance_of::<pyo3::types::PyBool>() {
+                3
+            } else if obj.is_exact_instance_of::<pyo3::types::PyInt>() {
+                let v: i128 = obj.extract()?;
+                if v == 1 {
+                    4
+                } else {
+                    let aligned = align_p && ((v & 15) == 0);
+                    if (-2147483648..2147483647).contains(&v) {
+                        if aligned { 5 } else { 6 }
+                    } else if (i64::MIN as i128..i64::MAX as i128).contains(&v) {
+                        if aligned { 7 } else { 8 }
+                    } else if (0..=u64::MAX as i128).contains(&v) {
+                        if aligned { 9 } else { 10 }
+                    } else {
+                        return Ok(None);
+                    }
+                }
+            } else if obj.is_exact_instance_of::<pyo3::types::PyFloat>() {
+                11
+            } else if let (Ok(ptr_obj), Ok(dt_obj)) = (obj.getattr(ptr_attr), obj.getattr(dtype_attr)) {
+                let ptr: u64 = ptr_obj.extract()?;
+                let dt_id: u8 = dt_obj
+                    .extract::<u8>()
+                    .or_else(|_| dt_obj.getattr(val_attr).and_then(|v| v.extract::<u8>()))
+                    .unwrap_or(0);
+                let aligned = u128::from(align_p && ((ptr & 15) == 0));
+                12 + u128::from(dt_id & 0x1f) * 2 + aligned
+            } else {
+                return Ok(None);
+            }
+        };
+        // Pack 6 bits per arg (0..63); 21 * 6 = 126 bits fits in u128.
+        sig |= (code & 0x3f) << (i * 6);
+    }
+    Ok(Some(sig))
 }
 
 #[pyfunction]
