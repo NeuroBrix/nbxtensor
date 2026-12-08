@@ -103,7 +103,7 @@ WITNESS = [(L, nz) for L in (1, 23, 64, 65, 150) for nz in (False, True)]
 
 
 @pytest.mark.parametrize("L,nonzero", WITNESS, ids=[f"L{L}-{'state' if nz else 'zeros'}" for L, nz in WITNESS])
-def test_the_oracle_is_the_tokenrecurrence(L, nonzero):
+def test_the_oracle_is_the_token_recurrence(L, nonzero):
     q, k, v, g, beta, s = draw(2, L, 2, 6, 32, 16, 21, nonzero, decay_max=0.2)
     out, st = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
     want_o, want_s = recurrence(q, k, v, g, beta, s, **ATTRS)

@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
-from _delta_rule_witness import recurrence, ulps_of_magnitude
+from _delta_rule_witness import ULPS_BOUND, recurrence, ulps_of_magnitude
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import _cost as C
 from nbxtensor.ops import gated_delta_rule as G
@@ -159,7 +159,7 @@ def test_zero_padding_leaves_the_state_and_the_outputs_unchanged(L):
     ro, rs = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
     po, ps = O.delta_rule_oracle(*padded, s, **ATTRS)()
     for got, want in ((ro, wo), (rs, ws), (po[:, :L], wo), (ps, ws)):
-        assert ulps_of_magnitude(got, want) <= 4
+        assert ulps_of_magnitude(got, want) <= ULPS_BOUND
 
 
 def test_a_prompt_cut_anywhere_and_a_prefill_then_single_tokens_compose_into_one_pass():

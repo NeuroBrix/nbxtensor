@@ -26,7 +26,7 @@ import math
 import numpy as np
 import pytest
 
-from _delta_rule_witness import recurrence
+from _delta_rule_witness import ULPS_BOUND, recurrence, ulps_of_magnitude
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import launch_keys as LK
@@ -84,7 +84,7 @@ def test_the_oracle_is_the_recurrence_written_by_hand(dk, dv, with_state):
         wit_out, wit_s = recurrence(q, k, v, g, beta, state, qk_l2norm=True, eps=eps, scale=scale)
         assert np.array_equal(wit_out, want_out) and np.array_equal(wit_s, want_s)
     for got, want in ((out, want_out), (s, want_s)):
-        assert np.abs(got - want).max() <= 4 * np.finfo(np.float64).eps * np.abs(want).max()
+        assert ulps_of_magnitude(got, want) <= ULPS_BOUND
     # and a wrong reference is not met: the decay dropped moves the output far beyond the bound
     no_decay, _ = _by_hand(q, k, v, np.zeros_like(g), beta, state, eps, scale)
     assert np.abs(out - no_decay).max() > 1e-3 * np.abs(want_out).max()

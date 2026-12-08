@@ -25,6 +25,11 @@ def recurrence(q, k, v, g, beta, state, *, qk_l2norm, eps, scale):
     return out, s
 
 
+#: How far the chunked float64 reference may sit from the term-for-term witness, in float64 ulps of the magnitude: the
+#: chunked form sums over a chunk (and numpy's einsum may fuse a multiply into its add, one rounding fewer).
+ULPS_BOUND = 4
+
+
 def ulps_of_magnitude(got, want) -> float:
     """The largest deviation of `got` from `want`, in float64 ulps of `want`'s largest magnitude."""
     return float(np.abs(got - want).max() / (np.finfo(np.float64).eps * np.abs(want).max()))
