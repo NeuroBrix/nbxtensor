@@ -1,4 +1,4 @@
-"""A kernel's identity: a stable name it declares once, never the module its code lives in (card 1959).
+"""A kernel's identity: a stable name it declares once, never the module its code lives in.
 
 Every key, record and file the library writes about a kernel (its autotune key, its certificates, the census of the
 keys a model asks for) is built from this name. Moving a kernel's code, or porting it to another language, then
@@ -100,7 +100,7 @@ def names() -> Tuple[str, ...]:
 def legacy_paths() -> Dict[str, str]:
     """{the module path data recorded a kernel under before stable names: its name}: each declared function's own
     path, and the path of every module attribute wrapping one (a tuner bound under another name recorded that name).
-    A transition tool for the one data rewrite; it leaves with that rewrite (ORCH 08/12)."""
+    A transition tool for the one data rewrite; it leaves with that rewrite."""
     import sys
     paths = {_where(fn): name for name, fn in REGISTRY.items()}
     for module_name, module in list(sys.modules.items()):
