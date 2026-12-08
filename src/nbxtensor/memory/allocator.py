@@ -1013,6 +1013,21 @@ class DeviceAllocator:
         """Allocate GPU memory: through the interceptor in force, else directly (`malloc_direct`)."""
         i = DeviceAllocator._interceptor
         if i is None:
+            if (
+                pooled
+                and DeviceAllocator._pool_enabled_init
+                and DeviceAllocator._pool_enabled
+                and _MALLOC_TRACE_FILE is None
+                and not DeviceAllocator._POOL.ranges
+            ):
+                dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+                pool = DeviceAllocator._POOL
+                ptr = pool.take(dev, nbytes)
+                if ptr is not None:
+                    DeviceAllocator._cuda_ptr_size[ptr] = pool.alloc_size.get(ptr, nbytes)
+                    DeviceAllocator._cuda_ptr_device[ptr] = dev
+                    DeviceAllocator._cuda_ptr_epoch[ptr] = DeviceAllocator._alloc_epoch
+                    return ptr
             return DeviceAllocator.malloc_direct(nbytes, dev_idx, pooled)
         return i.malloc(DeviceAllocator.malloc_direct, nbytes, dev_idx, pooled)
 
@@ -1168,6 +1183,25 @@ class DeviceAllocator:
             return
         i = DeviceAllocator._interceptor
         if i is None:
+            if (
+                ptr
+                and DeviceAllocator._pool_enabled_init
+                and DeviceAllocator._pool_enabled
+                and _MALLOC_TRACE_FILE is None
+            ):
+                pool = DeviceAllocator._POOL
+                native_entry = pool._alloc_dev.get(ptr)
+                if (
+                    native_entry is not None
+                    and DeviceAllocator._cuda_ptr_epoch.get(ptr, DeviceAllocator._alloc_epoch) == DeviceAllocator._alloc_epoch
+                ):
+                    DeviceAllocator._cuda_ptr_epoch.pop(ptr, None)
+                    dev, _sz = native_entry
+                    cached = pool.park(dev, pool.release(ptr))
+                    cap = DeviceAllocator._pool_parked_cap(dev)
+                    if cap and cached > cap:
+                        pool.evict(dev, cached - cap, DeviceAllocator._segment_to_driver)
+                    return
             return DeviceAllocator.free_direct(ptr)
         return i.free(DeviceAllocator.free_direct, ptr)
 

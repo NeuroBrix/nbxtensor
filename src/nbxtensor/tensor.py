@@ -170,11 +170,18 @@ def _per_tile(n: int, times: int = 1):
     return per_tile(n, times)
 
 
+_EW_META_CACHE: dict[int, dict] = {}
+
+
 def _ew_meta(n: int) -> dict:
     """An element-wise launch's certified tile and warps (`ops/elementwise_launch.ew_meta`), imported at use: that
     module resolves through an autotuner that allocates its scratch here."""
+    hit = _EW_META_CACHE.get(n)
+    if hit is not None:
+        return hit
     from nbxtensor._impl.ops.elementwise_launch import ew_meta
-    return ew_meta(n)
+    res = _EW_META_CACHE[n] = ew_meta(n)
+    return res
 
 
 def _upload_int64_array(values, device_idx: int) -> 'Tensor':
