@@ -280,14 +280,14 @@ def addmm_launches(M: int, K: int, N: int, a: NBXDtype, b: NBXDtype, bias: NBXDt
 def bmm_launches(M: int, K: int, N: int, a: NBXDtype, b: NBXDtype, native_bf16: bool,
                  force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
-    passed as the bias pointer), every dim bucketed, the output fp32 for any half input; on the matrix unit
+    passed as the bias pointer), every dim bucketed, the output `bmm_out` (the caller's dtypes); on the matrix unit
     (M > 4, operands taken as they are in memory, before the widening) no key."""
     if empty_product(M, N):
         return []
     if matrix_unit_takes(a, b, M):
         return []
+    out = bmm_out(M, a, b, native_bf16, force_accum, contract_half)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
-    out = matmul_out_dtype(a, M, True, native_bf16, force_accum, contract_half)
     ieee = (not native_bf16) and out == F32
     return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
                        ieee, promote_b, False, tag(a), tag(b), tag(out), tag(out)))]
@@ -312,13 +312,13 @@ def mm_out(M: int, a: NBXDtype, b: NBXDtype, native_bf16: bool, force_accum: boo
 
 
 def bmm_out(M: int, a: NBXDtype, b: NBXDtype, native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> NBXDtype:
-    """The dtype `bmm` stores for these operands: on the matrix unit the operands are taken as they are in memory
-    (no widening, `wrappers.bmm`'s unit branch), elsewhere as `bmm_dtypes` widens them — under the fp16 contract the
-    two differ (fp16 on the unit, fp32 off it on hardware without native bf16)."""
-    if matrix_unit_takes(a, b, M):
-        return matmul_out_dtype(a, M, True, native_bf16, force_accum, contract_half)
-    a, b, _ = bmm_dtypes(a, b, native_bf16, force_accum)
-    return matmul_out_dtype(a, M, True, native_bf16, force_accum, contract_half)
+    """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave — never from the copies
+    `bmm_dtypes` widens for the launch (an fp16 activation widened in memory on hardware without native bf16 is how
+    the kernel computes, not what the caller's product is). The caller's product is its operands' dtype, the widest
+    of the two when they differ; on the matrix unit and off it alike (card 1963: under the fp16 contract the
+    off-unit store was fp32 on hardware without native bf16, where the compiled branch stores fp16)."""
+    product = a if a == b else _widest(a, b)
+    return matmul_out_dtype(product, M, True, native_bf16, force_accum, contract_half)
 
 
 def row_breakpoints(lo: int, hi: int) -> List[int]:

@@ -712,6 +712,10 @@ def bmm(a, b, allow_strided_b: bool = False) :
     # with (NBX_FORCE_FP32_ACCUM first; an fp16 activation widened in memory on hardware without
     # native bf16 — bmm has no PROMOTE_A; an fp16 weight under fp32 widened in the kernel there;
     # any other mismatch widened to the widest). The wrapper only casts.
+    # The store is the caller's product (`launch_keys.bmm_out`), decided before the widening below: a copy widened
+    # for the launch never decides what the caller gets back (card 1963).
+    out_dtype = _lk.bmm_out(a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
+                            bool(_core._compute().activations_fp16_safe))
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
                                            _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
     if a.nbx_dtype != a_to:
@@ -726,7 +730,6 @@ def bmm(a, b, allow_strided_b: bool = False) :
     a = a.contiguous()
     if not allow_strided_b:
         b = b.contiguous()
-    out_dtype = _matmul_out_dtype(a, M, force_fp32=True)
     c = NBXTensor.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
 
