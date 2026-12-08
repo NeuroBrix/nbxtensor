@@ -202,10 +202,11 @@ def main() -> int:
 
     bench_rows: List[Dict[str, Any]] = []
     from triton.runtime.autotuner import Autotuner as _Autotuner
-    from nbxtensor.memory.allocator import DeviceAllocator as _DA
+    from nbxtensor.backend import runtime as _rt
+    _dm = _rt.device_memory()
     _orig_at_run = _Autotuner.run
-    _orig_drv_malloc = _DA._driver_malloc
-    _orig_drv_free = _DA._driver_free
+    _orig_drv_malloc = _dm.malloc
+    _orig_drv_free = _dm.free
     _at_calls = [0]
     _drv_calls = [0, 0]
 
@@ -222,8 +223,8 @@ def main() -> int:
         return _orig_drv_free(*a, **kw)
 
     _Autotuner.run = _counted_at_run
-    _DA._driver_malloc = staticmethod(_counted_drv_malloc)
-    _DA._driver_free = staticmethod(_counted_drv_free)
+    _dm.malloc = _counted_drv_malloc
+    _dm.free = _counted_drv_free
     try:
         for name, nbx_fn, th_fn in ops:
             obs = _LaunchRecorder()
@@ -273,8 +274,8 @@ def main() -> int:
             })
     finally:
         _Autotuner.run = _orig_at_run
-        _DA._driver_malloc = staticmethod(_orig_drv_malloc)
-        _DA._driver_free = staticmethod(_orig_drv_free)
+        _dm.malloc = _orig_drv_malloc
+        _dm.free = _orig_drv_free
 
     profiles: Dict[str, List[Dict[str, Any]]] = {}
     for pname, pfn in [
