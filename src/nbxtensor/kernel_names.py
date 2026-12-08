@@ -68,8 +68,10 @@ def _load_every_kernel() -> None:
     for info in pkgutil.walk_packages(nbxtensor.__path__, "nbxtensor."):
         try:
             importlib.import_module(info.name)
-        except ImportError:                 # a module of another backend's optional dependency: it declares nothing here
-            continue
+        except ImportError as exc:
+            if (exc.name or "").startswith("nbxtensor"):
+                raise                       # a module of the library itself that does not import: an error, said
+            continue                        # another backend's optional dependency: that module declares nothing here
 
 
 def declared() -> Dict[str, str]:
@@ -84,10 +86,13 @@ def declared() -> Dict[str, str]:
 
 
 def renames() -> Dict[str, str]:
-    """{a name data recorded a kernel under: its stable name}: the function's name, its module path, and the name
-    and path of every module attribute that holds a tuner around it. A recorded name two kernels would claim is
-    refused by name."""
-    from nbxtensor._impl.kernel_identity import KernelNameMissing, REGISTRY, name_of
+    """{a name data recorded a kernel under: its stable name}. Only TUNED kernels have records (a tuner keys the
+    certificates, the refusals, the census and the replay cache): for each tuner of the library, the name of the
+    function it tunes and that function's module path, and the attribute that holds the tuner and its path. A helper
+    jit function no tuner holds keys no record and is not in the table, so a record's other strings that happen to
+    equal a helper's name are never touched. A recorded name two kernels would claim is refused by name."""
+    from triton.runtime.autotuner import Autotuner
+    from nbxtensor._impl.kernel_identity import KernelNameMissing, name_of
     _load_every_kernel()
     out: Dict[str, str] = {}
 
@@ -96,22 +101,23 @@ def renames() -> Dict[str, str]:
         if held != name:
             raise RenameRefused(f"the recorded name {recorded!r} belongs to {held!r} and to {name!r}")
 
-    for name, fn in REGISTRY.items():
-        inner = getattr(fn, "fn", fn)
-        add(inner.__name__, name)
-        add(f"{inner.__module__}.{inner.__name__}", name)
     for module_name, module in list(sys.modules.items()):
         if module is None or not module_name.startswith("nbxtensor."):
             continue
         for attr, obj in list(vars(module).items()):
-            if attr.startswith("__") or not hasattr(obj, "fn"):
+            if not isinstance(obj, Autotuner):
                 continue
             try:
                 name = name_of(obj)
             except KernelNameMissing:
                 continue
+            fn = obj
+            while hasattr(fn, "fn"):            # through heuristics wrappers to the python function the jit holds
+                fn = fn.fn
             add(attr, name)
             add(f"{module_name}.{attr}", name)
+            add(fn.__name__, name)
+            add(f"{fn.__module__}.{fn.__name__}", name)
     return {k: v for k, v in sorted(out.items()) if k != v}
 
 

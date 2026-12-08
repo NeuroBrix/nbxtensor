@@ -33,6 +33,18 @@ def test_a_record_tree_moves_to_the_declared_names_byte_for_byte(tmp_path):
     assert again["files"] == [] and again["rewritten"] == []        # once done, nothing left to move
 
 
+def test_only_tuned_kernels_are_renamed_and_a_helper_s_name_in_a_record_is_kept(tmp_path):
+    table = kernel_names.renames()
+    for helper in ("sigmoid", "argsort", "relu_fn", "row_max"):       # jit helpers no tuner holds: they key nothing
+        assert helper not in table
+    d = tmp_path / "nvidia" / "volta"
+    d.mkdir(parents=True)
+    rec = '{"kernel": "matmul_kernel", "op": "sigmoid", "note": "argsort"}\n'
+    (d / "refused.16g.jsonl").write_text(rec)
+    kernel_names.rename_records(tmp_path, apply=True)
+    assert (d / "refused.16g.jsonl").read_text() == '{"kernel": "matmul", "op": "sigmoid", "note": "argsort"}\n'
+
+
 def test_a_rename_onto_an_existing_file_is_refused_before_anything_is_written(tmp_path):
     d = _tree(tmp_path)
     (d / "matmul.addmm.fp16.json").write_text("{}")
