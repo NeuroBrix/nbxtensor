@@ -13,12 +13,14 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune, addmv_configs, prune_addmv
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM), the key the derived
 # census forms (`launch_keys.addmv_launches`)
 @nbx_autotune(configs=addmv_configs(), key=['N_BUCKET', 'M_BUCKET'],
               prune_configs_by={'early_config_prune': prune_addmv}, cache_results=True)
+@kernel_identity("addmv")
 @triton.jit
 def addmv_kernel(
     A_ptr,

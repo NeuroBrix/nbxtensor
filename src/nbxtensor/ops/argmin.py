@@ -12,8 +12,10 @@ Three-kernel approach:
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("argmin.pass1")
 @triton.jit
 def argmin_kernel_1(
     inp,
@@ -36,6 +38,7 @@ def argmin_kernel_1(
     tl.store(min_index_ptr, min_index)
 
 
+@kernel_identity("argmin.pass2")
 @triton.jit
 def argmin_kernel_2(
     mid_value,
@@ -54,6 +57,7 @@ def argmin_kernel_2(
     tl.store(out, out_val)
 
 
+@kernel_identity("argmin")
 @triton.jit
 def argmin_kernel(
     inp,

@@ -18,8 +18,10 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("mse_loss.partial")
 @triton.jit
 def mse_loss_partial_kernel(
     inp,
@@ -51,6 +53,7 @@ def mse_loss_partial_kernel(
 
     tl.store(mid + pid, sum_val)
 
+@kernel_identity("mse_loss.reduce")
 @triton.jit
 def mse_loss_reduce_kernel(
     mid,
@@ -66,6 +69,7 @@ def mse_loss_reduce_kernel(
     tl.store(out, sum_val)
 
 @tile_independent
+@kernel_identity("mse_loss.none")
 @triton.jit
 def mse_loss_none_kernel(
     inp_ptr,

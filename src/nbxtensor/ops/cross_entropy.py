@@ -12,10 +12,12 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from triton import next_power_of_2
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 @triton.heuristics({
     'BLOCK_SIZE_FEAT': lambda args: next_power_of_2(args['feat_dim']),
 })
+@kernel_identity("cross_entropy.loss_forward")
 @triton.jit
 def cross_entropy_loss_forward_kernel(
     input_pointer, target_pointer, weight_pointer,

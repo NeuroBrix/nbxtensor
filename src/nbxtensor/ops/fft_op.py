@@ -23,13 +23,14 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import fit, holds  # noqa: E402  helpers of the synthetic recipes
 from nbxtensor.ops.ew_synthetic import flat
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _as_int(S, name, v):
     """`v` as parameter `name` carries it: the variant's width (`ew_synthetic.Synth.carry`). A row length or a stage
     the variant has i64 (a value past 2^31) is a row the lanes address through: refused by name, its wide form
     cannot be proven on small buffers."""
-    from nbxtensor.ops.ew_synthetic import WideNotProvable
+    from nbxtensor.errors import WideNotProvable
     if S.ty(name) == "i64" and name not in S.counts:
         raise WideNotProvable(f"{S.kernel.__name__}: its wide form cannot be proven on small buffers: {name} is i64 "
                               f"in the variant (a row past 2^31 elements the lanes address)")
@@ -39,7 +40,7 @@ def _as_int(S, name, v):
 def _pow2_length(S, low: int, **attrs):
     """The smallest FFT length N = 2^k, k >= `low`, whose integers specialise as the variant's: `attrs` maps a
     parameter to a function of k giving its value (n -> N, log2n -> k)."""
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     for k in range(low, 21):
         if all(holds(S.attr(name), f(k)) for name, f in attrs.items()):
             return k
@@ -51,7 +52,7 @@ def _whole_rows(S, name, unit: int) -> int:
     """The whole number of rows x `unit` lanes (a row's lanes are `unit`) nearest the ladder's count (the lower on a
     tie, at least one row) that specialises as the variant's `name`: a rung just below or just past a tile stays on
     its side of it."""
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     n = int(S.n)
     fits = [r * unit for r in range(max(1, n // unit - 64), n // unit + 66) if holds(S.attr(name), r * unit)]
     if not fits:
@@ -82,6 +83,7 @@ _bit_reverse_recipe.description = "fft rows: total = rows x N (N a power of 2), 
 
 @synthetic(_bit_reverse_recipe)
 @tile_independent
+@kernel_identity("fft.bit_reverse_rows")
 @triton.jit
 def bit_reverse_rows_kernel(
     real_in, imag_in, real_out, imag_out,
@@ -140,6 +142,7 @@ _fft_stage_recipe.description = "fft stage: pairs = rows x N/2 (N a power of two
 
 @synthetic(_fft_stage_recipe)
 @tile_independent
+@kernel_identity("fft.stage_rows")
 @triton.jit
 def fft_stage_rows_kernel(
     real_ptr, imag_ptr,
@@ -199,6 +202,7 @@ def fft_stage_rows_kernel(
 # `scale` a drawn float, grid cdiv(n_elements, tile) as the call site's `_1d_grid(total)`.
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("fft.scale")
 @triton.jit
 def scale_kernel(
     real_ptr, imag_ptr,

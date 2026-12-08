@@ -31,6 +31,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _pool_dims(v):
@@ -49,7 +50,8 @@ def _adaptive_avg_pool2d_recipe(S):
     largest window a lane below the count averages (the PyTorch window: floor start, ceil end); grid
     `cdiv(n_elements, tile)`."""
     import numpy as np
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable, solve_dims
+    from nbxtensor.ops.ew_synthetic import solve_dims
+    from nbxtensor.errors import NotSynthesisable
     OH, OW = S.int("OH", 2), S.int("OW", 3)
     d = solve_dims(S, ["stride_w", "IW", "IH", "C"], _pool_dims)     # a wide stride_n (past 2^31) makes C wide: N is 0
     d.pop("C", None)
@@ -74,6 +76,7 @@ _adaptive_avg_pool2d_recipe.description = "adaptive avg pool: n_elements out, in
 
 @synthetic(_adaptive_avg_pool2d_recipe)
 @tile_independent
+@kernel_identity("adaptive_avg_pool2d")
 @triton.jit
 def adaptive_avg_pool2d_kernel(
     input_ptr,
@@ -147,6 +150,7 @@ def adaptive_avg_pool2d_kernel(
     out_offset = idx
     tl.store(output_ptr + out_offset, result, mask=mask)
 
+@kernel_identity("adaptive_avg_pool2d.tiled")
 @triton.jit
 def adaptive_avg_pool2d_tiled_kernel(
     input_ptr,

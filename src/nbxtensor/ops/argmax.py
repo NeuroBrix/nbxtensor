@@ -12,8 +12,10 @@ Three-kernel approach:
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("argmax.pass1")
 @triton.jit
 def argmax_kernel_1(
     inp,
@@ -35,6 +37,7 @@ def argmax_kernel_1(
     tl.store(max_index_ptr, max_index)
 
 
+@kernel_identity("argmax.pass2")
 @triton.jit
 def argmax_kernel_2(mid_value, mid_index, out, mid_size, BLOCK_MID: tl.constexpr):
     offset = tl.arange(0, BLOCK_MID)
@@ -47,6 +50,7 @@ def argmax_kernel_2(mid_value, mid_index, out, mid_size, BLOCK_MID: tl.constexpr
     tl.store(out, out_val)
 
 
+@kernel_identity("argmax.inner")
 @triton.jit
 def argmax_kernel_inner(
     inp,

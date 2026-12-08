@@ -27,6 +27,7 @@ import os
 from typing import Dict, Iterator, List, Optional, Tuple
 import logging
 import re
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 __all__ = ["set_replay_cache_dir", "arch_fingerprint", "register_kernel_module_prefix", "config_to_dict",
            "config_from_dict", "COMPILE_DID_NOT_END", "record_compile_timeout", "compile_timed_out",
@@ -179,6 +180,17 @@ def register_kernel_module_prefix(prefix: str) -> None:
         _KERNEL_MODULE_PREFIXES = _KERNEL_MODULE_PREFIXES + (p,)
 
 
+def _one_tuner_per_name(named: Dict[str, object], tuner) -> str:
+    """The tuner's declared name; a second tuner over one name would file its records under the other's, refused."""
+    name = _name_of(tuner)
+    held = named.setdefault(name, tuner)
+    if held is not tuner:
+        from nbxtensor._impl.kernel_identity import KernelNameTaken
+        raise KernelNameTaken(f"two tuners are filed under the kernel name {name!r}: each tuner's kernel declares "
+                              "its own name")
+    return name
+
+
 def _autotuners() -> Iterator[Tuple[str, object]]:
     """Every Autotuner the process has loaded from the kernel library — the
     five sanctioned sites first (imported on demand), then every other kernel
@@ -190,7 +202,7 @@ def _autotuners() -> Iterator[Tuple[str, object]]:
     import importlib
     import sys
     from triton.runtime.autotuner import Autotuner
-    seen = set()
+    seen, named = set(), {}
     for mod_name, attr in _KERNEL_SITES:
         try:
             obj = getattr(importlib.import_module(mod_name), attr, None)
@@ -198,7 +210,7 @@ def _autotuners() -> Iterator[Tuple[str, object]]:
             continue
         if isinstance(obj, Autotuner):
             seen.add(id(obj))
-            yield f"{mod_name}.{attr}", obj
+            yield _one_tuner_per_name(named, obj), obj
     for mod_name, mod in list(sys.modules.items()):
         # the kernel files: the library's own (`nbxtensor.ops.`) and the prefixes the application registered
         if not mod_name.startswith(_KERNEL_MODULE_PREFIXES) or mod is None:
@@ -206,7 +218,7 @@ def _autotuners() -> Iterator[Tuple[str, object]]:
         for attr, obj in list(vars(mod).items()):
             if isinstance(obj, Autotuner) and id(obj) not in seen:
                 seen.add(id(obj))
-                yield f"{mod_name}.{attr}", obj
+                yield _one_tuner_per_name(named, obj), obj
 
 
 def config_to_dict(cfg) -> Dict:
@@ -356,7 +368,6 @@ def capture() -> int:
     entries: Dict[str, Dict] = {}
     skipped_unmeasured = 0
     for qual, at in _autotuners():
-        short = qual.rsplit(".", 1)[-1]
         for key, cfg in getattr(at, "cache", {}).items():
             if is_unmeasured(at, key):
                 skipped_unmeasured += 1
@@ -364,11 +375,11 @@ def capture() -> int:
             rec = config_to_dict(cfg)
             if (id(at), key) in _TIMINGS:
                 rec["timing"] = _TIMINGS[(id(at), key)]
-            adjudicator = verified.get((short, repr(key)))
+            adjudicator = verified.get((qual, repr(key)))
             if adjudicator is not None:
                 rec["screened"] = True
                 rec["screened_by"] = adjudicator
-            reason = unverified.get((short, repr(key)))
+            reason = unverified.get((qual, repr(key)))
             if reason is not None:
                 rec["screened"] = False
                 rec["unscreened_reason"] = reason
@@ -540,12 +551,10 @@ def key_of(at, args, kwargs) -> tuple:
     return tuple(key)
 
 
-def qual_of(at) -> Optional[str]:
-    """The qualified name `module.attr` of a loaded tuner, or None."""
-    for qual, obj in _autotuners():
-        if obj is at:
-            return qual
-    return None
+def qual_of(at) -> str:
+    """The stable name a tuner's kernel declares (`_impl.kernel_identity`): every record of the tuner is filed under
+    it; a kernel declaring none is refused by name."""
+    return _name_of(at)
 
 
 _TIMINGS: Dict[Tuple[int, tuple], Dict] = {}     # (id(tuner), key) -> best/second/margin of a bench this process ran
@@ -573,4 +582,3 @@ def note_timings(at, key: tuple, timings) -> None:
         "margin": (second / best - 1.0) if (second is not None and best > 0) else None}
 
 
-_qual_of = qual_of      # the name the library's callers have used

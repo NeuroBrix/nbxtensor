@@ -20,6 +20,7 @@ Row-wise persistent kernels:
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tl.constexpr
@@ -35,6 +36,7 @@ def get_scan_accum_type(inp_dtype: tl.dtype) -> tl.dtype:
 # --- 1D scan-then-fan kernels ---
 
 
+@kernel_identity("cumsum.scan_part_sum")
 @triton.jit(do_not_specialize=["n_elements", "part_num"])
 def scan_part_sum_kernel(
     inp,
@@ -70,6 +72,7 @@ def scan_part_sum_kernel(
     tl.store(partial_sum_ptrs, part_sum_via_sum)
 
 
+@kernel_identity("cumsum.add_base_sum")
 @triton.jit(do_not_specialize=["n_elements", "part_num"])
 def add_base_sum_kernel(
     out,
@@ -96,6 +99,7 @@ def add_base_sum_kernel(
 # --- Multi-dim (A,B,C) kernels ---
 
 
+@kernel_identity("cumsum.scan_part_sum_abc")
 @triton.jit(do_not_specialize=["part_num"])
 def scan_part_sum_abc_kernel(
     inp,
@@ -141,6 +145,7 @@ def scan_part_sum_abc_kernel(
     tl.store(partial_sum_ptrs, part_sum_via_sum)
 
 
+@kernel_identity("cumsum.add_base_sum_abc")
 @triton.jit(do_not_specialize=["part_num"])
 def add_base_sum_abc_kernel(
     out,
@@ -178,6 +183,7 @@ def add_base_sum_abc_kernel(
 # --- Row-wise persistent scan kernels ---
 
 
+@kernel_identity("cumsum.reduce_then_scan_block_sum_row")
 @triton.jit
 def reduce_then_scan_block_sum_kernel_row(
     in_ptr,
@@ -205,6 +211,7 @@ def reduce_then_scan_block_sum_kernel_row(
     )
 
 
+@kernel_identity("cumsum.reduce_then_scan_root_scan_row")
 @triton.jit
 def reduce_then_scan_root_scan_kernel_row(in_ptr, out_ptr, N, TILE_SIZE: tl.constexpr):
     """Persistent scan of block sums (or small row)."""
@@ -217,6 +224,7 @@ def reduce_then_scan_root_scan_kernel_row(in_ptr, out_ptr, N, TILE_SIZE: tl.cons
     tl.store(out_ptr + pid * N + offsets, out, mask=mask)
 
 
+@kernel_identity("cumsum.reduce_then_scan_block_scan_row")
 @triton.jit
 def reduce_then_scan_block_scan_kernel_row(
     in_ptr,

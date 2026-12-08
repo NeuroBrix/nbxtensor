@@ -10,10 +10,12 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("threshold.forward")
 @triton.jit
 def threshold_forward_kernel(
     input_ptr, output_ptr,

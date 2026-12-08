@@ -41,6 +41,7 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 #: the outer extent of a synthetic launch of `index_add_gather_kernel` (not an argument of the kernel: the grid's)
@@ -79,6 +80,7 @@ _index_add_recipe.description = "index_add(inner_size, outer 2 x inp_shape_dim r
 
 @synthetic(_index_add_recipe)
 @tile_independent
+@kernel_identity("index_add.gather")
 @triton.jit
 def index_add_gather_kernel(
     x, src, index, out,

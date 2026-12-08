@@ -11,8 +11,10 @@ Uses float('-inf') as min value instead of FlagGems get_dtype_min().
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("max_pool2d.forward")
 @triton.jit
 def max_pool2d_forward_kernel(
     input_ptr,

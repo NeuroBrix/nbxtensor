@@ -16,6 +16,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _unshuffle_dims(v):
@@ -56,6 +57,7 @@ _pixel_unshuffle_recipe.description = "pixel unshuffle: n_elements of contiguous
 
 @synthetic(_pixel_unshuffle_recipe)
 @tile_independent
+@kernel_identity("pixel_unshuffle")
 @triton.jit
 def pixel_unshuffle_kernel(
     input_ptr,

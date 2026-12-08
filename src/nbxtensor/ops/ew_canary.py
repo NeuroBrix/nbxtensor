@@ -8,8 +8,10 @@ import triton
 import triton.language as tl
 
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("ew_canary")
 @triton.jit
 def ew_canary_kernel(x_ptr, y_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     """y[n_elements] = x[0]: one lane one element past y's extent, the access the guard must see."""

@@ -27,6 +27,9 @@ class _Kernel:
     compiles_nothing = True                      # writes host buffers: no Triton kernel to compile
     __name__ = "bound_probe_kernel"
 
+    def __init__(self):
+        self.__kernel_name__ = "bound_probe.screen"   # the identity a kernel declares (`kernel_identity`)
+
     def run(self, x, out, B=1, **kw):
         np.copyto(out, x)
 
@@ -58,7 +61,7 @@ def test_with_one_candidate_left_the_timer_gets_only_that_one(monkeypatch):
 
 def test_with_every_candidate_over_the_bound_the_kernel_is_refused_by_name(monkeypatch):
     _overruns({1, 2, 4}, monkeypatch)
-    with pytest.raises(CB.CompileUnbounded, match="bound_probe_kernel at key .*every one of the 3 was excluded"):
+    with pytest.raises(CB.CompileUnbounded, match="bound_probe.screen at key .*every one of the 3 was excluded"):
         L._screen_configs(_tuner(), CONFIGS, ("k", 2))
 
 

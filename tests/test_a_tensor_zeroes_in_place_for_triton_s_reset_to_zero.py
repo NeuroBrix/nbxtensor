@@ -16,8 +16,9 @@ from nbxtensor.backend.runtime import gpu_backend
 pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
 
 
-def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run():
+def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run(monkeypatch):
     triton = pytest.importorskip("triton")
+    from nbxtensor._impl import kernel_identity as KI
     import triton.language as tl
     from nbxtensor.ops._configs import nbx_autotune
     from nbxtensor.ops.oracles.fp64 import host_values
@@ -30,8 +31,10 @@ def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run():
         tl.store(acc + offs, tl.load(acc + offs, mask=m) + 1.0, mask=m)
 
     add_one.__module__ = "nbxtensor.tests"           # the launcher takes only the library's own kernels (`_is_ours`)
+    monkeypatch.setattr(KI, "REGISTRY", dict(KI.REGISTRY))   # the test's own name leaves with the test
+    monkeypatch.setattr(KI, "TRAITS", dict(KI.TRAITS))       # and its traits
     add_one = nbx_autotune(configs=[triton.Config({"BLOCK": 64}), triton.Config({"BLOCK": 128})], key=["N"],
-                           reset_to_zero=["acc"])(triton.jit(add_one))
+                           reset_to_zero=["acc"])(KI.kernel_identity("test.reset_to_zero_add_one")(triton.jit(add_one)))
 
     acc = Tensor.from_numpy(np.zeros(256, dtype=np.float32))
     add_one[lambda META: (triton.cdiv(256, META["BLOCK"]),)](acc, 256)

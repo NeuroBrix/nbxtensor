@@ -29,6 +29,7 @@ from nbxtensor.ops.decode_attn_vec import _round_q
 from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES  # noqa: F401
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.ops.fixed_order import row_sum_fixed_order, row_dot_fixed_order, col_dot_fixed_order
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The split shape: positions per split and the most splits one launch makes — the vector decode kernel's judged config
 # (its locked protocol of 2026-08-23, the defaults of `_decode_attn_vec`'s NBX_DV_SEG and its 64-split cap), so the
@@ -46,6 +47,7 @@ def paged_decode_splits(longest: int) -> int:
     return max(1, min(-(-max(int(longest), 1) // PAGED_DECODE_SPLIT_POSITIONS), PAGED_DECODE_MAX_SPLITS))
 
 
+@kernel_identity("paged_decode_attn.kv_append")
 @triton.jit
 def paged_kv_append_kernel(
     new_ptr,         # [N_tok, H_kv, D] the new positions' K (or V), any float dtype
@@ -89,6 +91,7 @@ def _tiles_in_the_page(configs, named_args, **kwargs):
 
 @nbx_autotune(configs=_PAGED_DECODE_CONFIGS, key=['SPLITS', 'page_tokens', 'D', 'D_V', 'GQA_GROUPS'],
               prune_configs_by={'early_config_prune': _tiles_in_the_page}, cache_results=True)
+@kernel_identity("paged_decode_attn.split")
 @triton.jit
 def paged_decode_attn_split_kernel(
     q_ptr,           # [B*H_q, D] one query row per program
@@ -189,6 +192,7 @@ def paged_decode_attn_split_kernel(
     tl.store(lpart_ptr + pid_q * stride_mh + pid_s, l_i)
 
 
+@kernel_identity("paged_decode_attn.kv_append_step")
 @triton.jit
 def paged_kv_append_step_kernel(
     k_new_ptr, v_new_ptr,   # [B, H_kv, D] / [B, H_kv, D_v] the step's one new position per sequence
@@ -240,6 +244,7 @@ def paged_kv_append_step_kernel(
                  v.to(v_pool_ptr.dtype.element_ty), mask=mv)
 
 
+@kernel_identity("paged_decode_attn.kv_gather")
 @triton.jit
 def paged_kv_gather_kernel(
     pool_ptr,        # [num_pages, H_kv, page_tokens, D] the layer's pool
@@ -268,6 +273,7 @@ def paged_kv_gather_kernel(
     tl.store(out_ptr + b * stride_ob + h * stride_oh + t * stride_ot + offs, x.to(out_ptr.dtype.element_ty), mask=m)
 
 
+@kernel_identity("paged_decode_attn.lens_advance")
 @triton.jit
 def paged_lens_advance_kernel(lens_ptr, n):
     """lens[b] += n for every sequence: one program per sequence, after the step's append (stream order)."""

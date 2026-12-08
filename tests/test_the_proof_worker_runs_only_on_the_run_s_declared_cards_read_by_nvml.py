@@ -20,6 +20,7 @@ from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend.launcher import CudaDriver
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import ew_proof_child
+from nbxtensor import errors as _errors
 
 MIB = 1024 * 1024
 TOTAL = 32510 * MIB
@@ -141,7 +142,7 @@ def test_the_candidates_are_only_the_cards_the_run_declared(host, monkeypatch):
     # it stays full), then the worker is refused there by name, never moved to the emptier board 3
     import nbxtensor.memory as _memory
     monkeypatch.setattr(_memory, "return_to_driver", lambda dev: None)
-    with pytest.raises(ew_proof_child.ProofCouldNotRun, match="proof card 0"):
+    with pytest.raises(_errors.ProofCouldNotRun, match="proof card 0"):
         _started_env(monkeypatch)
     ew_proof_child.declare_proof_cards([2])
     assert ew_proof_child.declared_proof_cards() == (2,)
@@ -152,7 +153,7 @@ def test_the_candidates_are_only_the_cards_the_run_declared(host, monkeypatch):
     with pytest.raises(ValueError, match="0 or more"):
         ew_proof_child.declare_proof_cards([-1])
     ew_proof_child.declare_proof_cards([7])
-    with pytest.raises(ew_proof_child.ProofCouldNotRun, match=r"declared card\(s\) \[7\].*sees 4 card"):
+    with pytest.raises(_errors.ProofCouldNotRun, match=r"declared card\(s\) \[7\].*sees 4 card"):
         ew_proof_child.proof_device()
     ew_proof_child.declare_proof_cards(None)
     assert ew_proof_child.proof_device() == (0, own_free)

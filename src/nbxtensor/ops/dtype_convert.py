@@ -10,9 +10,11 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tile_independent
+@kernel_identity("dtype_convert.bf16_to_fp16")
 @triton.jit
 def bf16_to_fp16_kernel(
     src_ptr,   # uint16 (bf16 raw bits) on GPU

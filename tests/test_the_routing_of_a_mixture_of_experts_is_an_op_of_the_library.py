@@ -51,7 +51,8 @@ def test_the_launch_is_one_key_of_the_routing_kernel():
     keys = LK.moe_route_launches(256, 7168, 8, BF16, BF16)
     assert keys == [(LK.MOE_ROUTE, (256, 7168, 8, "bf16", "bf16", "fp32", "int64", "fp32"))]
     assert R.moe_route_launches is LK.moe_route_launches
-    assert LK.MOE_ROUTE == f"{R.__name__}.{R.moe_route_kernel.fn.__name__}"
+    from nbxtensor._impl.kernel_identity import name_of
+    assert LK.MOE_ROUTE == name_of(R.moe_route_kernel)      # the key names the kernel's declared name
     assert R.moe_route.self_manages_dtype is True
 
 

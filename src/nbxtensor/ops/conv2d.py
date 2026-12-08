@@ -26,6 +26,7 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 
 
 from nbxtensor.ops._autotune_policy import maybe_pin_single, is_conv2d_pinned
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # Volta-viable conv2d autotune subspace.
@@ -99,6 +100,7 @@ def conv2d_candidates(configs, named_args=None, **kwargs):
          'groups', 'fp16'],
     cache_results=True,
 )
+@kernel_identity("conv2d.forward")
 @triton.jit
 def conv2d_forward_kernel(
     input_pointer, weight_pointer, output_pointer,
@@ -299,6 +301,7 @@ _bias_inplace_recipe.description = "conv bias in place: flat over n, bias of C e
 
 @synthetic(_bias_inplace_recipe)
 @tile_independent
+@kernel_identity("conv2d.bias_inplace")
 @triton.jit
 def conv2d_bias_inplace_kernel(out_ptr, bias_ptr, n, HW, C, BLOCK: tl.constexpr):
     """out[i] += bias[(i // HW) % C], in place, flat over a CONTIGUOUS NCHW

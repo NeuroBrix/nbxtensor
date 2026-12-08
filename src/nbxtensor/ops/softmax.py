@@ -10,6 +10,7 @@ from triton import next_power_of_2
 
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.ops.fixed_order import row_sum_fixed_order
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _softmax_configs():
@@ -45,6 +46,7 @@ def _prune_softmax(configs, named_args, **kwargs):
 @triton.heuristics({
     'BLOCK_SIZE_FEAT': lambda args: next_power_of_2(args['feat_dim']),
 })
+@kernel_identity("softmax.forward", padded_row=True)
 @triton.jit
 def softmax_forward_kernel(
     input_ptr, output_ptr,
@@ -110,6 +112,7 @@ def _prune_looped_softmax(configs, named_args, **kwargs):
 
 @nbx_autotune(configs=_looped_softmax_configs(), key=['BATCH_BUCKET', 'FEAT_BUCKET', 'log'],
               prune_configs_by={'early_config_prune': _prune_looped_softmax}, cache_results=True)
+@kernel_identity("softmax.forward_looped", padded_row=True)
 @triton.jit
 def softmax_forward_looped_kernel(
     input_ptr, output_ptr,

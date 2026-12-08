@@ -19,6 +19,9 @@ def bound_probe_kernel(x, n):
     """The Python function a `@triton.jit` wraps (Triton's tuner walks `.fn` down to it for its name)."""
 
 
+bound_probe_kernel.__kernel_name__ = "bound_probe.launch"      # the identity a kernel declares (`kernel_identity`)
+
+
 class _Kernel:
     """A stand-in for a `@triton.jit` function: its launches recorded, nothing compiled."""
     __name__ = "bound_probe_kernel"

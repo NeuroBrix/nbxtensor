@@ -14,6 +14,7 @@ done in the wrapper since it requires memory allocation.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # --------------------------------------------------------------------------- #
@@ -54,6 +55,7 @@ def _zero_ones(num_bits: tl.constexpr):
     return (1 << (num_bits - 1)) - 1
 
 
+@kernel_identity("sort.uint_to_uint")
 @triton.jit
 def uint_to_uint(x, descending: tl.constexpr = False):
     """Unsigned → unsigned: negate bits if descending."""
@@ -61,6 +63,7 @@ def uint_to_uint(x, descending: tl.constexpr = False):
     return out
 
 
+@kernel_identity("sort.int_to_uint")
 @triton.jit
 def int_to_uint(x, descending: tl.constexpr = False):
     """Signed int → unsigned, preserving sort order."""
@@ -78,6 +81,7 @@ def int_to_uint(x, descending: tl.constexpr = False):
     return out
 
 
+@kernel_identity("sort.floating_to_uint")
 @triton.jit
 def floating_to_uint(x, descending: tl.constexpr = False):
     """Float → unsigned, preserving sort order (handles sign bit correctly)."""
@@ -98,6 +102,7 @@ def floating_to_uint(x, descending: tl.constexpr = False):
     return out.to(udtype, bitcast=True)
 
 
+@kernel_identity("sort.convert_to_uint_preserve_order")
 @triton.jit
 def convert_to_uint_preserve_order(x, descending: tl.constexpr = False):
     """Convert any numeric type to unsigned, preserving sort order."""
@@ -114,6 +119,7 @@ def convert_to_uint_preserve_order(x, descending: tl.constexpr = False):
 # Global histogram kernel — counts per-bin occurrences for radix sort
 # --------------------------------------------------------------------------- #
 
+@kernel_identity("sort.radix_sort_histogram")
 @triton.jit
 def radix_sort_histogram_kernel(
     arr_ptr,
@@ -167,6 +173,7 @@ def radix_sort_histogram_kernel(
 # Sweep kernel — scatter elements to sorted positions using decoupled lookback
 # --------------------------------------------------------------------------- #
 
+@kernel_identity("sort.radix_sort_tile_counts")
 @triton.jit
 def radix_sort_tile_counts_kernel(
     arr_ptr,
@@ -223,6 +230,7 @@ def radix_sort_tile_counts_kernel(
                  local_sum)
 
 
+@kernel_identity("sort.radix_sort_tile_prefix")
 @triton.jit
 def radix_sort_tile_prefix_kernel(
     counts_ptr,
@@ -245,6 +253,7 @@ def radix_sort_tile_prefix_kernel(
     tl.store(prefix_ptr + row * OUT_N + offs, prefix, mask=mask)
 
 
+@kernel_identity("sort.radix_sort_scatter")
 @triton.jit
 def radix_sort_scatter_kernel(
     arr_ptr,

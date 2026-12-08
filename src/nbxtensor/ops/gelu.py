@@ -8,8 +8,10 @@ from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401
 
 
 from ._common import tanh_fn
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 @tile_independent
+@kernel_identity("gelu.forward")
 @triton.jit
 def gelu_forward_kernel(
     input_ptr, output_ptr,
