@@ -286,7 +286,8 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "release_flow_memory", "break_aliases", "parse_device_idx", "parse_device_idxs", "needs_move",
            "transfer_tensor", "StepStabilizer", "ExpertSlotStore", "HeldExperts", "HostSpill", "HostPages",
            "DeferredFrees", "arena_layout", "tensor_nbytes", "keys_seq_major", "one_head_per_group",
-           "held_ids", "chunk_rows", "host_memory_state", "oom_advice"]
+           "held_ids", "chunk_rows", "host_memory_state", "oom_advice",
+           "shadow_launch", "spill_bytes_per_position", "kv_host_tier", "KVSession", "block_upload", "pool_simulate"]
 
 
 def __getattr__(name):
@@ -326,6 +327,24 @@ def __getattr__(name):
     if name == "oom_advice":
         import importlib as _imp
         return _imp.import_module("nbxtensor.memory.oom_advice")
+    if name == "shadow_launch":
+        from nbxtensor._impl.shadow import shadow_launch as _shadow_launch
+        return _shadow_launch
+    if name == "spill_bytes_per_position":
+        from nbxtensor.memory.host_spill import spill_bytes_per_position as _fn
+        return _fn
+    if name == "kv_host_tier":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.memory.kv_host_tier")
+    if name == "KVSession":
+        from nbxtensor.memory.kv_session import KVSession as _cls
+        return _cls
+    if name == "block_upload":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.memory.block_upload")
+    if name == "pool_simulate":
+        from nbxtensor.memory.pool import simulate as _fn
+        return _fn
     import importlib
     stores = importlib.import_module("nbxtensor.memory.slot_stores")
     if name in stores.__all__:

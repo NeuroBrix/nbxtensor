@@ -8,6 +8,8 @@ _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "read_seconds": "nbxtensor.io.read_rate",
           "ShardMaps": "nbxtensor.io.mapped_shards", "can_drop_pages": "nbxtensor.io.mapped_shards",
           "SF_DTYPE_INFO": "nbxtensor.io.safetensors", "mapped_view": "nbxtensor.io.safetensors",
-          "fp16_range_scan": "nbxtensor.io.safetensors"}
+          "fp16_range_scan": "nbxtensor.io.safetensors", "load_to_pinned_host": "nbxtensor.io.safetensors",
+          "held_form": "nbxtensor.io.safetensors", "place_in_arena": "nbxtensor.io.safetensors",
+          "place_held": "nbxtensor.io.safetensors"}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

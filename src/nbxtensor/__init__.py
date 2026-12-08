@@ -28,7 +28,7 @@ _LAZY = {
     "Event": "nbxtensor.memory.streams",
 }
 
-_NAMESPACES = ("errors", "inspect", "interop", "io", "linalg", "memory", "nn", "random", "tuning")
+_NAMESPACES = ("errors", "inspect", "interop", "io", "linalg", "memory", "nn", "random", "shape", "tuning")
 
 __all__: list = ["Device", *_LAZY, *_NAMESPACES]
 

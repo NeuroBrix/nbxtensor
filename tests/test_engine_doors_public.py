@@ -100,6 +100,34 @@ def test_engine_needed_public_doors_present_and_documented():
         assert name in M.__all__
         assert inspect.getdoc(getattr(M, name))
 
-    for name in ("ShardMaps", "can_drop_pages", "SF_DTYPE_INFO", "mapped_view", "fp16_range_scan"):
+    for name in ("ShardMaps", "can_drop_pages", "SF_DTYPE_INFO", "mapped_view", "fp16_range_scan",
+                 "load_to_pinned_host", "held_form", "place_in_arena", "place_held"):
         assert name in IO.__all__
         assert inspect.getdoc(getattr(IO, name))
+
+    for name in ("autotune_bucket", "autotune_harness", "autotune_settings", "launch_observer",
+                 "declare_proof_cards", "kernel_qual", "TileBlend", "BroadcastClonePyroxy",
+                 "FusionUpsampleProxy", "ChainSentinel", "axis_slices"):
+        assert name in T.__all__
+        assert inspect.getdoc(getattr(T, name))
+
+    for name in ("tile_window", "add_inplace", "make_upsample_proxy_interceptor",
+                 "pair", "resolve_chain_weights", "band_streamed_chain", "l2_normalize"):
+        assert name in nn.functional.__all__
+        assert inspect.getdoc(getattr(nn.functional, name))
+
+    for name in ("install_help", "cpu_backend", "metal_backend", "backend_floor", "level_zero",
+                 "device_names", "process_memory", "device_measure", "install_metal", "runtime"):
+        assert name in D.__all__
+        assert inspect.getdoc(getattr(D, name))
+
+    for name in ("shadow_launch", "spill_bytes_per_position", "kv_host_tier", "KVSession",
+                 "block_upload", "pool_simulate"):
+        assert name in M.__all__
+        assert inspect.getdoc(getattr(M, name))
+
+    for name in ("constant_load_dtype", "contraction_accumulator_bytes"):
+        assert name in DT.__all__
+        assert inspect.getdoc(getattr(DT, name))
+
+    assert "shape" in nbxtensor.__all__

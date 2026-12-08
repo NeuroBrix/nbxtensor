@@ -5,9 +5,17 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 __all__ = [
+    "BroadcastClonePyroxy",
+    "ChainSentinel",
+    "FusionUpsampleProxy",
     "OperandSpec",
+    "TileBlend",
     "active_hardware",
     "arch_fingerprint",
+    "autotune_bucket",
+    "autotune_harness",
+    "autotune_settings",
+    "axis_slices",
     "bind_hardware",
     "capture_autotune",
     "certified",
@@ -15,8 +23,11 @@ __all__ = [
     "chunked_math_attention_cost",
     "configs_for",
     "conv3d_cost",
+    "declare_proof_cards",
+    "kernel_qual",
     "launch_key",
     "launch_keys",
+    "launch_observer",
     "math_attention_cost",
     "matrix_unit",
     "measure_ms",
@@ -259,3 +270,56 @@ def OperandSpec(*args, **kwargs):
     """Construct a plain operand descriptor for cost estimation."""
     from nbxtensor._impl.ops.operand import Spec
     return Spec(*args, **kwargs)
+
+
+def autotune_bucket():
+    """Return the autotune bucket-ladder module."""
+    from nbxtensor._impl.ops import autotune_bucket as _mod
+    return _mod
+
+
+def autotune_harness():
+    """Return the autotune verification harness module."""
+    from nbxtensor.ops import autotune_harness as _mod
+    return _mod
+
+
+def autotune_settings():
+    """Return the autotune store and miss-explainer settings module."""
+    from nbxtensor._impl.ops import autotune_settings as _mod
+    return _mod
+
+
+def launch_observer():
+    """Return the kernel launch-observer module."""
+    from nbxtensor._impl.ops import launch_observer as _mod
+    return _mod
+
+
+def declare_proof_cards(*args, **kwargs):
+    """Declare target cards for elementwise proof subprocesses."""
+    from nbxtensor._impl.ops.ew_proof_child import declare_proof_cards as _fn
+    return _fn(*args, **kwargs)
+
+
+def kernel_qual(tuner) -> str:
+    """Return the qualified name of an autotuned kernel."""
+    from nbxtensor.ops.autotune_cache import _qual_of
+    return _qual_of(tuner)
+
+
+def __getattr__(name: str):
+    """Lazily expose tile, proxy, chain, and axis-slice helper classes/modules."""
+    if name in ("TileBlend", "BroadcastClonePyroxy", "FusionUpsampleProxy", "ChainSentinel", "axis_slices"):
+        import importlib
+        mapping = {
+            "TileBlend": ("nbxtensor._impl.ops.tiles", "TileBlend"),
+            "BroadcastClonePyroxy": ("nbxtensor._impl.ops.fused_upsample_conv", "BroadcastClonePyroxy"),
+            "FusionUpsampleProxy": ("nbxtensor._impl.ops.fused_upsample_conv", "FusionUpsampleProxy"),
+            "ChainSentinel": ("nbxtensor._impl.ops.residual_chain", "ChainSentinel"),
+            "axis_slices": ("nbxtensor._impl.ops.axis_slices", None),
+        }
+        mod_name, attr = mapping[name]
+        mod = importlib.import_module(mod_name)
+        return mod if attr is None else getattr(mod, attr)
+    raise AttributeError(f"module 'nbxtensor.tuning' has no attribute {name!r}")

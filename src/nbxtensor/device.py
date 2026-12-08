@@ -15,6 +15,8 @@ __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "dr
            "target_name", "declare_target", "unified_memory_limit", "gpu_backend", "set_cpu_threads",
            "set_fp64_support", "backend_kernels_read_data_ptr", "device_label", "invalidate_device_cache",
            "is_apple_silicon", "cpu_backend_installed", "prewarm_compiler", "device_facts", "device_files",
+           "install_help", "cpu_backend", "metal_backend", "backend_floor", "level_zero", "device_names",
+           "process_memory", "device_measure", "install_metal", "runtime",
            "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
@@ -320,3 +322,63 @@ def device_files():
     """Return the device-files query module."""
     from nbxtensor.backend import device_files as _device_files
     return _device_files
+
+
+def install_help():
+    """Return the backend installation diagnostic module."""
+    from nbxtensor.backend import install_help as _mod
+    return _mod
+
+
+def cpu_backend():
+    """Return the CPU kernel backend module."""
+    from nbxtensor.backend import cpu_backend as _mod
+    return _mod
+
+
+def metal_backend():
+    """Return the Metal kernel backend module."""
+    from nbxtensor.backend import metal_backend as _mod
+    return _mod
+
+
+def backend_floor():
+    """Return the backend compiler floor module."""
+    from nbxtensor.backend import triton_floor as _mod
+    return _mod
+
+
+def level_zero():
+    """Return the Level Zero backend runtime module."""
+    from nbxtensor.backend import level_zero as _mod
+    return _mod
+
+
+def device_names():
+    """Return the device naming and synchronization helper module."""
+    from nbxtensor.backend import device_names as _mod
+    return _mod
+
+
+def process_memory():
+    """Return the process device-memory measurement module."""
+    from nbxtensor.backend import process_memory as _mod
+    return _mod
+
+
+def device_measure():
+    """Return the device bandwidth and FLOP measurement module."""
+    from nbxtensor.backend import device_measure as _mod
+    return _mod
+
+
+def install_metal():
+    """Return the Metal backend installer helper module."""
+    from nbxtensor.backend import install_metal as _mod
+    return _mod
+
+
+def runtime():
+    """Return the active backend runtime module."""
+    from nbxtensor.backend import runtime as _mod
+    return _mod

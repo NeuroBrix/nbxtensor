@@ -9,13 +9,15 @@ from nbxtensor.functional.creation import conv3d, pad
 from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
-__all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d", "conv_transpose1d",
-           "dropout", "elu", "embedding", "fused_moe", "gated_delta_rule", "gelu", "glu", "group_norm",
-           "group_norm_apply", "group_norm_statistics", "interpolate", "layer_norm", "leaky_relu", "linear",
-           "log_softmax", "lstm", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss", "normalize", "pad",
-           "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "relu", "rms_norm", "scaled_dot_product_attention",
-           "selu", "sigmoid", "silu", "softmax", "softplus", "tanh", "threshold", "tiled_conv2d",
-           "tiled_upsample_conv2d", "unfold"]
+__all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
+           "conv1d", "conv2d", "conv3d", "conv_transpose1d", "dropout", "elu", "embedding", "fused_moe",
+           "gated_delta_rule", "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
+           "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
+           "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
+           "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "relu",
+           "resolve_chain_weights", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu",
+           "softmax", "softplus", "tanh", "threshold", "tile_window", "tiled_conv2d", "tiled_upsample_conv2d",
+           "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
 
@@ -326,3 +328,45 @@ def group_norm_statistics(x, num_groups: int, eps: float):
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
     """Apply group normalization using precomputed `mean` and `rstd` (op `group_norm_apply`)."""
     return _op("group_norm_apply")(x, weight, bias, num_groups, mean, rstd)
+
+
+def add_inplace(dst, src):
+    """Add `src` into `dst` in place (no op: direct elementwise kernel wrapper)."""
+    from nbxtensor._impl.ops.elementwise_wrappers import add_inplace_nbx
+    return add_inplace_nbx(dst, src)
+
+
+def l2_normalize(x):
+    """L2-normalize a host NumPy array along its last axis (no op: host array helper)."""
+    from nbxtensor._impl.ops.embedding_pool import l2_normalize as _fn
+    return _fn(x)
+
+
+def band_streamed_chain(*args, **kwargs):
+    """Execute a band-streamed residual chain (no op: tiled chain executor)."""
+    from nbxtensor._impl.ops.residual_chain import band_streamed_chain_nbx
+    return band_streamed_chain_nbx(*args, **kwargs)
+
+
+def resolve_chain_weights(*args, **kwargs):
+    """Resolve weights for a band-streamed residual chain (no op: chain helper)."""
+    from nbxtensor._impl.ops.residual_chain import resolve_chain_weights as _fn
+    return _fn(*args, **kwargs)
+
+
+def make_upsample_proxy_interceptor(*args, **kwargs):
+    """Create a proxy interceptor for fused upsample-convolution (no op: proxy factory)."""
+    from nbxtensor._impl.ops.fused_upsample_conv import make_upsample_proxy_interceptor as _fn
+    return _fn(*args, **kwargs)
+
+
+def pair(value):
+    """Normalize a scalar or 2-tuple into a `(h, w)` pair (no op: tuple helper)."""
+    from nbxtensor._impl.ops.fused_upsample_conv import pair as _fn
+    return _fn(value)
+
+
+def tile_window(*args, **kwargs):
+    """Return a tile window slice (no op: tile helper)."""
+    from nbxtensor._impl.ops.tiles import tile_window as _fn
+    return _fn(*args, **kwargs)

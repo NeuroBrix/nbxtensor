@@ -1138,6 +1138,19 @@ set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
+load_to_pinned_host, held_form, place_in_arena, place_held
+# nbxtensor.tuning (batch 4)
+autotune_bucket, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, kernel_qual
+# nbxtensor.nn.functional (batch 4)
+TileBlend, tile_window, add_inplace, make_upsample_proxy_interceptor, BroadcastClonePyroxy, FusionUpsampleProxy
+pair, ChainSentinel, resolve_chain_weights, band_streamed_chain, l2_normalize, axis_slices
+# nbxtensor.device (batch 4)
+install_help, cpu_backend, metal_backend, backend_floor, level_zero, device_names
+process_memory, device_measure, install_metal, runtime
+# nbxtensor.memory (batch 4)
+shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, pool_simulate
+# nbxtensor.dtype & nbxtensor (batch 4)
+constant_load_dtype, contraction_accumulator_bytes, shape
 ```
 
 #### `nbxtensor.errors`
