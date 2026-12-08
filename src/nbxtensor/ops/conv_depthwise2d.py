@@ -15,8 +15,10 @@ OW = (IW + 2*pad_w - dilation_w*(KW-1) - 1) // stride_w + 1
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("conv_depthwise2d")
 @triton.jit
 def conv_depthwise2d_kernel(
     input_ptr,
@@ -92,6 +94,7 @@ def conv_depthwise2d_kernel(
     tl.store(output_ptr + out_offset, acc, mask=mask_2d)
 
 
+@kernel_identity("conv_depthwise2d.bias")
 @triton.jit
 def conv_depthwise2d_bias_kernel(
     input_ptr,

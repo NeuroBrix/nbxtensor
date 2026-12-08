@@ -15,19 +15,19 @@ from nbxtensor.ops import autotune_cache as A
 
 def _tuner():
     cfg = SimpleNamespace(kwargs={"BLOCK": 64}, num_warps=4, num_stages=2)
-    return SimpleNamespace(configs=[cfg], cache={})
+    return SimpleNamespace(configs=[cfg], cache={}, __kernel_name__="test.late")      # a tuner declares its name
 
 
 STORED = {
-    "nbxtensor.ops.late.kernel::(128, 'fp16')": {"kwargs": {"BLOCK": 64}, "num_warps": 4, "num_stages": 2},
-    "nbxtensor.ops.late.kernel::(256, 'fp16')": {"kwargs": {"BLOCK": 32}, "num_warps": 4, "num_stages": 2},  # not a member
-    "nbxtensor.ops.other.kernel::(128, 'fp16')": {"kwargs": {"BLOCK": 64}, "num_warps": 4, "num_stages": 2},
+    "test.late::(128, 'fp16')": {"kwargs": {"BLOCK": 64}, "num_warps": 4, "num_stages": 2},
+    "test.late::(256, 'fp16')": {"kwargs": {"BLOCK": 32}, "num_warps": 4, "num_stages": 2},  # not a member
+    "test.other::(128, 'fp16')": {"kwargs": {"BLOCK": 64}, "num_warps": 4, "num_stages": 2},
 }
 
 
 def test_a_late_tuner_is_seeded_once_with_its_members_only(monkeypatch):
     t = _tuner()
-    monkeypatch.setattr(A, "_autotuners", lambda: iter([("nbxtensor.ops.late.kernel", t)]))
+    monkeypatch.setattr(A, "_autotuners", lambda: iter([("test.late", t)]))
     monkeypatch.setattr(A, "_stored", lambda: STORED)
     monkeypatch.setattr(A, "config_from_dict", lambda d: ("cfg", d["kwargs"]["BLOCK"]))
     monkeypatch.setattr(A, "_SEEDED_TUNERS", set())
@@ -42,10 +42,10 @@ def test_the_launch_door_offers_every_tuner_its_settings(monkeypatch):
     offered = []
     monkeypatch.setattr(C, "_SEEDED", [True])        # the process-wide seed already ran
     monkeypatch.setattr(A, "seed_late", lambda at: offered.append(at) or 2)
-    monkeypatch.setattr(A, "qual_of", lambda at: "nbxtensor.ops.late.kernel")
+    monkeypatch.setattr(A, "qual_of", lambda at: "test.late")
     overridden = []
     monkeypatch.setattr(Cert, "override_seeded", lambda tuners=None: overridden.append(tuners) or 0)
     monkeypatch.setattr(Cert, "note_local", lambda n: None)
     t = _tuner()
     C._seed(t)
-    assert offered == [t] and overridden == [[("nbxtensor.ops.late.kernel", t)]]
+    assert offered == [t] and overridden == [[("test.late", t)]]

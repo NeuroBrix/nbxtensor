@@ -10,6 +10,7 @@ from triton import next_power_of_2
 
 from nbxtensor.ops._configs import nbx_autotune, row_program_configs, prune_row_programs
 from nbxtensor.ops.fixed_order import row_sum_fixed_order, row_dot_fixed_order
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # rows per program and warps: the certified configuration of the key (workstream 1), the key the derived census forms
@@ -19,6 +20,7 @@ from nbxtensor.ops.fixed_order import row_sum_fixed_order, row_dot_fixed_order
 @triton.heuristics({
     'BLOCK_SIZE_FEAT': lambda args: next_power_of_2(args['feat_dim']),
 })
+@kernel_identity("layernorm.forward")
 @triton.jit
 def layer_norm_forward_kernel(
     input_ptr, weight_ptr, bias_ptr,

@@ -37,6 +37,7 @@ import struct
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import logging
 from nbxtensor import errors as _errors
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -1612,7 +1613,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     seat line rather than left to be discovered."""
     from nbxtensor.ops import screen_oracle as _so
     out_name = None
-    entry = _so.ORACLES.get(getattr(getattr(tuner, "base_fn", None), "__name__", "") or "")
+    entry = _so.ORACLES.get(_name_of(tuner))
     if entry is not None:
         out_name = entry[1]
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
@@ -2335,7 +2336,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         return configs
     seen.add(_rk)
 
-    kernel_name = getattr(tuner.base_fn, "__name__", str(tuner))
+    kernel_name = _name_of(tuner)
     named = dict(tuner.nargs or {})
     if not named:
         return _seat_unscreened(kernel_name, _rk, configs, len(configs),

@@ -31,6 +31,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import fits_shared_memory, nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: The flat pairs one counting program owns: the partition of the routing the count, the scan and the scatter share
 #: (a result-free choice: any power of two at least the widest tile gives the same integers). 1 024 keeps the scatter's
@@ -87,6 +88,7 @@ def _prune_scatter(configs, named_args, **kwargs):
 
 @nbx_autotune(configs=_COUNT_CONFIGS, key=['BE', 'E', 'N_BUCKET'],
               prune_configs_by={'early_config_prune': _prune_count}, cache_results=True)
+@kernel_identity("moe_align.count")
 @triton.jit
 def moe_align_count_kernel(
     topk_ids_ptr,        # [n] int64 — flat expert index per (token, k)
@@ -122,6 +124,7 @@ def moe_align_count_kernel(
 
 @nbx_autotune(configs=_SCAN_CONFIGS, key=['BS', 'BE', 'E', 'N_BUCKET'],
               prune_configs_by={'early_config_prune': _prune_scan}, cache_results=True)
+@kernel_identity("moe_align.scan")
 @triton.jit
 def moe_align_scan_kernel(
     counts_ptr,          # [P, BE] int64 — the chunks' counts
@@ -165,6 +168,7 @@ def moe_align_scan_kernel(
 
 @nbx_autotune(configs=_STAGE2_CONFIGS, key=['BS', 'BE', 'E', 'N_BUCKET'],
               prune_configs_by={'early_config_prune': _prune_stage2}, cache_results=True)
+@kernel_identity("moe_align.stage2")
 @triton.jit
 def moe_align_stage2_kernel(
     offsets_ptr,         # [E] int64
@@ -211,6 +215,7 @@ def moe_align_stage2_kernel(
 
 @nbx_autotune(configs=_SCATTER_CONFIGS, key=['E', 'N_BUCKET'],
               prune_configs_by={'early_config_prune': _prune_scatter}, cache_results=True)
+@kernel_identity("moe_align.scatter")
 @triton.jit
 def moe_align_scatter_kernel(
     topk_ids_ptr,        # [n] int64

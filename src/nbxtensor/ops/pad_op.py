@@ -16,6 +16,7 @@ import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import reach  # noqa: E402  helpers of the synthetic recipes
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +125,7 @@ _pad_2d_recipe.description = "pad 2d: total planes of out_h x out_w, input = 1 +
 
 
 @synthetic(_pad_2d_recipe)
+@kernel_identity("pad.constant_pad_2d")
 @triton.jit
 def constant_pad_2d_kernel(
     x_ptr, output_ptr,
@@ -190,6 +192,7 @@ _pad_1d_recipe.description = "pad 1d: total rows of out_size, input = 1 + larges
 
 @synthetic(_pad_1d_recipe)
 @tile_independent
+@kernel_identity("pad.constant_pad_1d")
 @triton.jit
 def constant_pad_1d_kernel(
     x_ptr, output_ptr,
@@ -243,6 +246,7 @@ _pad_nd_recipe.description = "constant pad nd: 5 dims, rows from total, strided 
 
 @synthetic(_pad_nd_recipe)
 @tile_independent
+@kernel_identity("pad.constant_pad_nd")
 @triton.jit
 def constant_pad_nd_kernel(
     x_ptr, output_ptr,
@@ -302,6 +306,7 @@ _replication_nd_recipe.description = "replication pad nd: 5 dims, rows from tota
 
 @synthetic(_replication_nd_recipe)
 @tile_independent
+@kernel_identity("pad.replication_pad_nd")
 @triton.jit
 def replication_pad_nd_kernel(
     x_ptr, output_ptr,

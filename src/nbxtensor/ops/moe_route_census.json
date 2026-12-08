@@ -1,7 +1,7 @@
 {
  "format": "nbx-moe-route-census/1",
  "what": "The op census of the routing brick (`ops.moe_route.moe_route`, one kernel `moe_route_kernel`): the Triton primitives its kernel uses, the lowering each backend gives them, the callers and the keys a card certifies. A key is (E, H, top_k, the hidden and router weight dtypes, then float32 bias, int64 indices, float32 weights: `launch_keys.moe_route_launches`); B, T, n_group and the gate and selection attributes are not in it (one program per token row: the token step and the prefill, every variant of one geometry, share one configuration). `primitives` and `dtypes` are checked against the kernel's source by a test. A cell is certified only by the certification commands below on a named card: its `proof` then names the card, the commit, the date and the result file.",
- "kernel": "nbxtensor.ops.moe_route.moe_route_kernel",
+ "kernel": "moe_route",
  "primitives": [
   "arange",
   "exp",

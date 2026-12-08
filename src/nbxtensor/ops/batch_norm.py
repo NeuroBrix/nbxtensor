@@ -11,6 +11,7 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from triton import next_power_of_2
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _batch_norm_block_heuristic(args):
@@ -28,6 +29,7 @@ def _batch_norm_block_n_heuristic(args):
     'BLOCK_M': _batch_norm_block_heuristic,
     'BLOCK_N': _batch_norm_block_n_heuristic,
 })
+@kernel_identity("batch_norm.forward")
 @triton.jit
 def batch_norm_forward_kernel(
     input_pointer,

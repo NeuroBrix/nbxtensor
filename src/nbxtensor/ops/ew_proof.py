@@ -73,6 +73,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from nbxtensor.errors import TileUnproven
 from nbxtensor import errors as _errors
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no fault, and for a tile-independent "
           "kernel the same bits as the agreeing candidates on the same inputs. A defect every candidate shares passes "
@@ -130,7 +131,7 @@ def variant_of(kernel, specialization, options, tiles) -> Tuple[str, Tuple[int, 
     and the tile is (block, warps, stages)."""
     spec = [("tile", v.role) if _is_tile(v) else (str(t), repr(v)) for t, v in specialization]
     rest = sorted((k, repr(v)) for k, v in options.items() if k not in ("num_warps", "num_stages"))
-    qual = f"{getattr(kernel.fn, '__module__', '?')}.{kernel.__name__}"
+    qual = _name_of(kernel)
     vid = json.dumps([qual, spec, rest])
     from nbxtensor.ops.ew_tile import stated_stages
     warps, stages = options.get("num_warps"), stated_stages(options)
@@ -407,7 +408,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
         import shutil
         shutil.rmtree(where, ignore_errors=True)        # the job's files: removed on success and on failure (C6-1)
     counts = sorted({ln.count for ln in launches})
-    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=kernel.__name__,
+    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=_name_of(kernel),
                method=ew_synthetic.METHOD, guard=guard, ladder=counts,
                recipe=getattr(ew_synthetic.recipe_of(kernel), "description", "declared"))
     _count(rec["seconds"], nbytes)
@@ -513,7 +514,7 @@ def canary(guard: str) -> str:
 def _unkept(kernel, guard: str, why: str) -> dict:
     """A refusal that measured nothing (`prove`): the record `settle` raises, never written to a table."""
     print(f"[ew-proof] {kernel.__name__}: NOT proven — {why}", file=sys.stderr)
-    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": kernel.__name__,
+    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": _name_of(kernel),
             "guard": guard, "unkept": True}
 
 

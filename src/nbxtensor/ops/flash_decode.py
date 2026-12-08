@@ -18,6 +18,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The warps of the reduce, candidates the certification measures per key (the launch fixed 4 before 2026-11-04); one
 # stage — the loop reads each split's partials once.
@@ -25,6 +26,7 @@ _REDUCE_CONFIGS = [triton.Config({}, num_warps=w, num_stages=1) for w in (1, 2, 
 
 
 @nbx_autotune(configs=_REDUCE_CONFIGS, key=['SPLIT', 'GROUPS', 'D'], cache_results=True)
+@kernel_identity("flash_decode.reduce")
 @triton.jit
 def flash_decode_reduce_kernel(
     opart_ptr, mpart_ptr, lpart_ptr,

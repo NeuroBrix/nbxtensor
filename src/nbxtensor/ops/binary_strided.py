@@ -20,11 +20,13 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  (ops/ew_synthetic.py: the recipe of the tile proof)
 from nbxtensor.ops.ew_synthetic import strided_nd  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.add_strided_nd")
 @triton.jit
 def add_strided_nd_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -59,6 +61,7 @@ def add_strided_nd_kernel(
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.mul_strided_nd")
 @triton.jit
 def mul_strided_nd_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -92,6 +95,7 @@ def mul_strided_nd_kernel(
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.sub_strided_nd")
 @triton.jit
 def sub_strided_nd_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -126,6 +130,7 @@ def sub_strided_nd_kernel(
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.div_strided_nd")
 @triton.jit
 def div_strided_nd_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -159,6 +164,7 @@ def div_strided_nd_kernel(
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.add_scalar_strided_nd")
 @triton.jit
 def add_scalar_strided_nd_kernel(
     x_ptr, output_ptr,
@@ -188,6 +194,7 @@ def add_scalar_strided_nd_kernel(
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"}))
 @tile_independent
+@kernel_identity("binary_strided.mul_scalar_strided_nd")
 @triton.jit
 def mul_scalar_strided_nd_kernel(
     x_ptr, output_ptr,

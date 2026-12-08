@@ -22,6 +22,7 @@ the reshape/permute to the broadcast shape is a relabelling, which `convert_layo
 from triton.experimental import gluon
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from triton.experimental.gluon import language as gl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: What the instruction below takes, as a hardware profile's `matrix_unit` names it (checked by
 #: `matrix_units.matrix_unit`: a profile cannot declare dtypes this instruction does not compute in). `k` is the
@@ -79,6 +80,7 @@ def frag_b_layout(MB: int, NB: int, WM: int, WN: int):
         block_bases=[], shape=[16 * NB, 4])
 
 
+@kernel_identity("mma_m8n8k4.acc_rows_cols")
 @gluon.jit
 def acc_rows_cols(L: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr):
     """Row and column index of every accumulator element, broadcastable over L ([.., 1, 1, 1, 1] / [1, 1, 1, ..])."""
@@ -96,6 +98,7 @@ def acc_rows_cols(L: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr):
     return rows, cols
 
 
+@kernel_identity("mma_m8n8k4.row_layout_rows")
 @gluon.jit
 def row_layout_rows(L: gl.constexpr, MB: gl.constexpr):
     """Row index [MB, 2, 8] in the layout of a row statistic of L (L with its four column dims reduced)."""
@@ -106,16 +109,19 @@ def row_layout_rows(L: gl.constexpr, MB: gl.constexpr):
     return r0[:, None, None] * 16 + r1[None, :, None] * 8 + r2[None, None, :]
 
 
+@kernel_identity("mma_m8n8k4.row_max")
 @gluon.jit
 def row_max(x):
     return gl.max(gl.max(gl.max(gl.max(x, axis=6), axis=5), axis=4), axis=3)
 
 
+@kernel_identity("mma_m8n8k4.row_sum")
 @gluon.jit
 def row_sum(x):
     return gl.sum(gl.sum(gl.sum(gl.sum(x, axis=6), axis=5), axis=4), axis=3)
 
 
+@kernel_identity("mma_m8n8k4.bcast_rows")
 @gluon.jit
 def bcast_rows(r, L: gl.constexpr):
     """A [MB, 2, 8] row statistic -> broadcastable over accumulator L (any NB; the row bits are shared)."""
@@ -124,12 +130,14 @@ def bcast_rows(r, L: gl.constexpr):
     return gl.expand_dims(gl.expand_dims(gl.expand_dims(gl.expand_dims(r, 3), 4), 5), 6)
 
 
+@kernel_identity("mma_m8n8k4.stage_k_inner")
 @gluon.jit
 def stage_k_inner(smem, tile, R: gl.constexpr, KK: gl.constexpr):
     """tile [R, KK] whose k runs along its columns -> smem [(KK/4) R, 4] laid out [k-step, R, 4]."""
     smem.store(gl.reshape(gl.permute(gl.reshape(tile, [R, KK // 4, 4]), [1, 0, 2]), [(KK // 4) * R, 4]))
 
 
+@kernel_identity("mma_m8n8k4.stage_k_outer")
 @gluon.jit
 def stage_k_outer(smem, tile, KK: gl.constexpr, C: gl.constexpr):
     """tile [KK, C] whose k runs along its rows -> smem [(KK/4) C, 4] laid out [k-step, C, 4]. Conflict-free
@@ -137,6 +145,7 @@ def stage_k_outer(smem, tile, KK: gl.constexpr, C: gl.constexpr):
     smem.store(gl.reshape(gl.permute(gl.reshape(tile, [KK // 4, 4, C]), [0, 2, 1]), [(KK // 4) * C, 4]))
 
 
+@kernel_identity("mma_m8n8k4.k4")
 @gluon.jit
 def mma_k4(sa, a_row0, sb, b_row0, acc, MB: gl.constexpr, NB: gl.constexpr,
            LA: gl.constexpr, LB: gl.constexpr, L: gl.constexpr):

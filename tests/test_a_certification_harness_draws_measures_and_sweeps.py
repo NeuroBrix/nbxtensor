@@ -76,11 +76,11 @@ def test_the_operands_priced_are_the_operands_drawn(monkeypatch):
     # the representative row count, not the bucket's top (the matrix unit may take the top on some cards)
     monkeypatch.setattr(LK, "gemm_row_representative", lambda bucket, a, b, unit_keyed: bucket - 1)
     key = (64, 48, 40, False, False, "fp32", "fp32", "fp32")
-    ops = H.key_operands("nbxtensor.ops.matmul.matmul_kernel", _Tuner(), key)
+    ops = H.key_operands("matmul", _Tuner(), key)
     M = H.gemm_rows(key, ["fp32"] * 3, unit_keyed=True)
     assert M == 63 and ops["family"] == "mm" and ops["inputs"] == [("a", (M, 40), "fp32"), ("b", (40, 48), "fp32")]
     assert ops["out"] == ((M, 48), "fp32")
-    assert H.key_operands("nbxtensor.ops.nothing.unknown_kernel", _Tuner(), key) is None
+    assert H.key_operands("nothing.unknown", _Tuner(), key) is None
 
 
 class _Cfg:
