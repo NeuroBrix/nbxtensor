@@ -40,10 +40,10 @@ class Generator:
     def initial_seed(self) -> int:
         return self._seed
 
-    def normal(self, shape) -> np.ndarray:
-        """The stream's next standard normals as a float32 array of `shape` (torch's CPU `randn`)."""
+    def normal(self, shape, dtype="float32") -> np.ndarray:
+        """The stream's next standard normals as a host array of `shape` and `dtype` (torch's CPU `randn`)."""
         shape = _shape(shape)
-        return self._mt.randn(_count(shape)).reshape(shape)
+        return self._mt.randn(_count(shape), dtype=dtype).reshape(shape)
 
     def uniform(self, shape) -> np.ndarray:
         """The stream's next [0, 1) uniforms as a float32 array of `shape` (torch's CPU `rand`)."""
