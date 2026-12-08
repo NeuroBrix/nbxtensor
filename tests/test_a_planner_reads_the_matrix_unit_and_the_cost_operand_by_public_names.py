@@ -28,17 +28,17 @@ def test_the_public_names_are_the_objects_the_library_uses():
 
 def test_the_tile_choices_and_the_launch_keys_read_the_one_decision_point(monkeypatch):
     from nbxtensor.ops import _configs, launch_keys
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     unit = {"shape": "m8n8k4", "operand_dtype": "float16", "accumulator_dtype": "float32",
             "mm": [{"block_m": 64, "block_n": 64, "block_k": 16, "warps_m": 2, "warps_n": 2, "group_m": 8}],
             "flash": [{"block_m": 64, "block_n": 32, "warps_m": 4, "head_dim_le": 128}]}
     monkeypatch.setattr(matrix_units, "matrix_unit", lambda vendor_profile=None: unit)
     assert _configs.matrix_unit_mm_tile(128, 128)["block_m"] == 64
     assert _configs.matrix_unit_flash_tile(64)["block_n"] == 32
-    assert launch_keys.matrix_unit_operands(NBXDtype.float16, NBXDtype.float16, 128) is not None
+    assert launch_keys.matrix_unit_operands(DType.float16, DType.float16, 128) is not None
     monkeypatch.setattr(matrix_units, "matrix_unit", lambda vendor_profile=None: {})
     assert _configs.matrix_unit_mm_tile(128, 128) is None and _configs.matrix_unit_flash_tile(64) is None
-    assert launch_keys.matrix_unit_operands(NBXDtype.float16, NBXDtype.float16, 128) is None
+    assert launch_keys.matrix_unit_operands(DType.float16, DType.float16, 128) is None
 
 
 def test_a_profile_handed_in_is_read_and_checked_by_the_public_name():

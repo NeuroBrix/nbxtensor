@@ -3,7 +3,7 @@
 Ported from Triton official tutorial (BSD license)
 https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html
 adapted for NeuroBrix:
-  - NBXTensor inputs (handled by wrappers, kernel sees raw ptrs/strides)
+  - Tensor inputs (handled by wrappers, kernel sees raw ptrs/strides)
   - Volta-aware static dtype path (PROMOTE_B + IEEE_PRECISION constexpr)
   - @triton.autotune across 18 configs (Phase 1.5, 2026-05): the only
     proven path to ≥70% cuBLAS HMMA on Sana DiT shapes — see the design guide

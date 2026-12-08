@@ -180,7 +180,7 @@ def get_policy(spec: str, classes: Optional[Mapping[str, Sequence[str]]] = None)
 class Compute:
     """The process's compute settings, read by the kernel wrappers at call time (the module docstring).
 
-    - `dtype`: the running component's compute dtype (an `NBXDtype`; None: an op writes its input's dtype). A
+    - `dtype`: the running component's compute dtype (an `DType`; None: an op writes its input's dtype). A
       self-managed wrapper (the convolutions) writes its output in it.
     - `activations_fp16_safe`: the calibration's verdict for the running component; under a float16 compute dtype an
       op that computes in float32 casts its output back to it when True.

@@ -149,17 +149,17 @@ def _block_lines(bucket: int) -> List[str]:
 def _autotuner_lines() -> List[str]:
     """The Triton autotuners still holding tensors among their arguments (kept when a benchmark fails)."""
     import gc
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     try:
         from triton.runtime.autotuner import Autotuner
     except ImportError:
         return []
     tuners = [o for o in gc.get_objects() if isinstance(o, Autotuner)]
     leaks = [(getattr(getattr(a, "base_fn", None), "__name__", "?"), len(a.nargs),
-              sum(isinstance(v, NBXTensor) for v in a.nargs.values()))
+              sum(isinstance(v, Tensor) for v in a.nargs.values()))
              for a in tuners if isinstance(getattr(a, "nargs", None), dict)]
     leaks = [x for x in leaks if x[2]]
-    return [f"[AUTOTUNE_LEAK_SCAN] {len(tuners)} Autotuner instances; {len(leaks)} with nargs holding NBXTensors"
+    return [f"[AUTOTUNE_LEAK_SCAN] {len(tuners)} Autotuner instances; {len(leaks)} with nargs holding Tensors"
             + "".join(f"; kernel={k} nargs={n} tensors={c}" for k, n, c in leaks)]
 
 
@@ -172,16 +172,16 @@ def held_memory_report(named: Iterable = (), big: int = 1 << 30, bucket: int = 1
     import gc
     import sys
     from nbxtensor.memory.allocator import DeviceAllocator as DA
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     out = _block_lines(bucket)
     before = sum(1 for n in DA.blocks_in_use().values() if n >= big)
     collected = gc.collect()
     big_blocks = {p for p, n in DA.blocks_in_use().items() if n >= big}
     out.append(f"[GC_COLLECT_TEST] gc.collect() collected {collected} cycle objects, big_blocks(>={big / _MB:.0f}MB) "
                f"before={before} after={len(big_blocks)}")
-    names = {t.storage_address(): name for name, t in named if isinstance(t, NBXTensor)}
-    tensors = [o for o in gc.get_objects() if isinstance(o, NBXTensor) and o.storage_address() in big_blocks]
-    out.append(f"[BIG_TENSORS] {len(tensors)} NBXTensors on big blocks (>={big / _MB:.0f}MB)")
+    names = {t.storage_address(): name for name, t in named if isinstance(t, Tensor)}
+    tensors = [o for o in gc.get_objects() if isinstance(o, Tensor) and o.storage_address() in big_blocks]
+    out.append(f"[BIG_TENSORS] {len(tensors)} Tensors on big blocks (>={big / _MB:.0f}MB)")
     for i in range(len(tensors)):                       # no (i, t) tuple of its own among the referrers
         t = tensors[i]
         name = names.get(t.storage_address(), "ORPHAN(not in arena)")

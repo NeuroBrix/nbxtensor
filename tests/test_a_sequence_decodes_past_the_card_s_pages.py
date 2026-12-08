@@ -6,22 +6,22 @@ keeping stale positions, a prompt past the card's reach spilled before it was wr
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.host_spill import HostSpill
 from nbxtensor.memory.paged_kv import PagedTritonKVCache
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 LAYERS, HK, H, D, PT = 2, 2, 8, 64, 64
 
 
 def _dev(a):
-    return NBXTensor.from_numpy(a).to(device="cuda:0")
+    return Tensor.from_numpy(a).to(device="cuda:0")
 
 
 def _cache(card_pages, budget=1 << 30):
     spill = HostSpill(LAYERS, HK, D, D, budget) if card_pages else None
-    return PagedTritonKVCache(LAYERS, HK, D, D, max_cache_len=PT, dtype=NBXDtype.float16, page_tokens=PT,
+    return PagedTritonKVCache(LAYERS, HK, D, D, max_cache_len=PT, dtype=DType.float16, page_tokens=PT,
                               async_release=False, card_pages=card_pages, host_spill=spill)
 
 
@@ -159,7 +159,7 @@ def test_a_chunk_reads_the_spilled_positions_through_the_card_in_blocks_no_large
 
 
 def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkeypatch):
-    """`NBXTensor.from_numpy` lands on the CURRENT device and `.to("cuda:N")` moves nothing: a spilled chunk's uploads
+    """`Tensor.from_numpy` lands on the CURRENT device and `.to("cuda:N")` moves nothing: a spilled chunk's uploads
     (its blocks, their masks, its merged result) select the query's device themselves instead of trusting whatever a
     call before them left current (found by the reference GPU host reading the contract, 2026-11-10). What this would do if the code
     were wrong: on a cache whose layers live on two cards, a block uploaded to the other card and read as the query's."""
@@ -171,7 +171,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
     k = rng.standard_normal((1, HK, prompt, D)).astype(np.float16)
     v = rng.standard_normal((1, HK, prompt, D)).astype(np.float16)
     cache = _cache(card_pages)
-    log, real_set, real_from = [], DeviceAllocator.set_device, NBXTensor.from_numpy
+    log, real_set, real_from = [], DeviceAllocator.set_device, Tensor.from_numpy
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda d: (log.append(("set", int(d))), real_set(d))[1]))
     spilled_uploads = []
 
@@ -190,7 +190,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
             uploading[0] = False
     recording, uploading = [False], [False]
     monkeypatch.setattr(DeviceAllocator, "malloc_cuda", staticmethod(malloc))
-    monkeypatch.setattr(NBXTensor, "from_numpy", staticmethod(from_numpy))
+    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(from_numpy))
     real_spilled = paged_kv._chunk_attention_spilled
 
     def spilled(cache_, layer, qq, *a, **kw):

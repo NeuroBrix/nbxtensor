@@ -18,7 +18,7 @@ from nbxtensor.dtype import policy as P
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.launch_keys import F16, F32
 
-BF16 = LK.NBXDtype.bfloat16
+BF16 = LK.DType.bfloat16
 
 
 @pytest.mark.parametrize("M, native, contract, a, b, want", [
@@ -54,14 +54,14 @@ def no_native_bf16_under_the_contract():
 
 def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
     from nbxtensor.ops import linalg_wrappers as W
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     B, M, K, N = 2, 5, 32, 48
     if LK.matrix_unit_takes(F16, F16, M):
         pytest.skip("the matrix unit takes this product here")
     rng = np.random.default_rng(1963)
     a_np = rng.standard_normal((B, M, K)).astype(np.float16)
     b_np = rng.standard_normal((B, K, N)).astype(np.float16)
-    a, b = (NBXTensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
+    a, b = (Tensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
     c = W.bmm(a, b)
     assert c.nbx_dtype == F16, c.nbx_dtype
     ref = np.matmul(a_np.astype(np.float64), b_np.astype(np.float64))
@@ -73,11 +73,11 @@ def test_the_matrix_unit_stores_the_caller_product_as_the_batched_kernel_does(no
     """On the matrix unit the store is the same `bmm_out` as off it: an fp16 activation over an fp32 operand stores
     the widest, fp32, never the first operand's half (the unit took the product; the batched kernel would store fp32)."""
     from nbxtensor.ops import linalg_wrappers as W
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     stored = []
     monkeypatch.setattr(W, "_gemm_unit_tile", lambda a, b, m, n: (64, 64, 32))
     monkeypatch.setattr(W, "_gemm_m8n8k4", lambda a, b, bias, c, *rest: stored.append(c.nbx_dtype))
-    a = NBXTensor.from_numpy(np.zeros((2, 64, 32), np.float16))
-    b = NBXTensor.from_numpy(np.zeros((2, 32, 48), np.float32))
+    a = Tensor.from_numpy(np.zeros((2, 64, 32), np.float16))
+    b = Tensor.from_numpy(np.zeros((2, 32, 48), np.float32))
     W.bmm(a, b)
     assert stored == [LK.bmm_out(64, F16, F32, False, contract_half=True)] == [F32]

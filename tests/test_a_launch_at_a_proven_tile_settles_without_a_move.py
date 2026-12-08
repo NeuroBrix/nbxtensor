@@ -88,9 +88,9 @@ def test_a_real_move_is_said_once_per_class_however_many_launches(monkeypatch, c
 
 _FIFTY = r"""
 import sys
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-x = NBXTensor.empty((40000,), dtype=NBXDtype.float32, device='cuda')
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType
+x = Tensor.empty((40000,), dtype=DType.float32, device='cuda')
 for _ in range(50):
     x.fill_(1.0)
 print("fifty done", file=sys.stderr)

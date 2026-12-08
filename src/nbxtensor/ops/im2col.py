@@ -9,7 +9,7 @@ Extracts sliding local blocks from a batched NCHW tensor into columns:
                        ow*stride_w - pad_w + kw*dil_w]   (0 outside the image)
 
 This is the operation behind HAT's OCAB overlapping-window cross-attention
-(P-TRITON-IM2COL-KERNEL). Pure Triton (R33): NBXTensor in/out, tl.load with
+(P-TRITON-IM2COL-KERNEL). Pure Triton (R33): Tensor in/out, tl.load with
 boundary masking for the padding halo (no F.pad).
 """
 

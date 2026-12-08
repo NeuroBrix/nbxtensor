@@ -18,7 +18,7 @@ import pytest
 
 from _moe_route_compare import compare
 from _moe_route_draw import draw
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.oracles import fp64 as O
 
 WEIGHTS, CHOICE = 4e-6, 1e-6                     # the device bounds of the one-token device test, unchanged
@@ -29,7 +29,7 @@ CASES = {
                                            n_group=1, topk_group=1, fill=-math.inf, scale=1.0)),
 }
 SHAPES = {"T2": (None, 2), "T23": (None, 23), "T64": (None, 64), "B2T23": (2, 23)}
-DTYPES = [NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16]
+DTYPES = [DType.float32, DType.float16, DType.bfloat16]
 
 
 @pytest.fixture(autouse=True)
@@ -40,8 +40,8 @@ def _accelerator():
 
 
 def _to_device(a, dt):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
 
 
 @pytest.mark.parametrize("dt", DTYPES, ids=["fp32", "fp16", "bf16"])
@@ -50,14 +50,14 @@ def _to_device(a, dt):
 def test_one_launch_over_the_prefill_is_each_token_alone_and_the_oracle(dt, shape, name):
     from nbxtensor.ops.moe_route import moe_route
     from nbxtensor.ops.wrappers import has_native_bf16
-    if dt == NBXDtype.bfloat16 and not has_native_bf16():
+    if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     E, H, bias_mean, a = CASES[name]
     B, T = SHAPES[shape]
     rows = (B or 1) * T
     x, w, b = draw(rows, E, H, 53, bias_mean)
     dx, dw = _to_device(x, dt), _to_device(w, dt)
-    db = None if b is None else _to_device(b, NBXDtype.float32)
+    db = None if b is None else _to_device(b, DType.float32)
     hidden = dx if B is None else dx.reshape((B, T, H))
     i, v = moe_route(hidden, dw, choice_bias=db, **a)
     assert tuple(i.shape) == tuple(v.shape) == tuple(hidden.shape)[:-1] + (a["top_k"],)
@@ -67,8 +67,8 @@ def test_one_launch_over_the_prefill_is_each_token_alone_and_the_oracle(dt, shap
         i1, v1 = moe_route(dx[r:r + 1], dw, choice_bias=db, **a)
         assert np.array_equal(O.host_values(i1)[0], idx[r]), f"{name} {shape} row {r}: indices differ from alone"
         assert O.host_values(v1)[0].tobytes() == wt[r].tobytes(), f"{name} {shape} row {r}: weights differ from alone"
-    xr = O.host_values(dx.to(NBXDtype.float32)).astype(np.float64)
-    wr = O.host_values(dw.to(NBXDtype.float32)).astype(np.float64)
+    xr = O.host_values(dx.to(DType.float32)).astype(np.float64)
+    wr = O.host_values(dw.to(DType.float32)).astype(np.float64)
     ref = O.moe_route_oracle(xr, wr, b, **a)()
     worst, ties = compare(idx, wt.astype(np.float64), ref, a, name, xr, wr, WEIGHTS, CHOICE)
     print(f"{name} {shape} {dt.name}: weights {worst:.2e} (bound {WEIGHTS:.0e}); near-ties {len(ties)} of {rows}")

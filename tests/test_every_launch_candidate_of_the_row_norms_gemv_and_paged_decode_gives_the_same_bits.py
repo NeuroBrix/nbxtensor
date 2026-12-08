@@ -32,8 +32,8 @@ def _accelerator():
 
 
 def _dev(a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
 
 
 def _same_within_groups(outs, group_of, what):
@@ -57,12 +57,12 @@ def test_rms_norm_every_candidate_gives_the_same_bits(rows, feat):
     from nbxtensor.ops import rmsnorm as R
     from nbxtensor.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 31 + feat)
     a = (rng.standard_normal((rows, feat)) * 4.0).astype(np.float32)
     w = rng.standard_normal(feat).astype(np.float32)
     x, wt = _dev(a), _dev(w)
-    y = NBXTensor.empty_like(x)
+    y = Tensor.empty_like(x)
     kernel = R.rms_norm_forward_kernel.fn
     outs = {}
     for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):
@@ -85,12 +85,12 @@ def test_rms_norm_declared_half_weight_every_candidate_gives_the_same_bits(rows,
     from nbxtensor.ops import rmsnorm as R
     from nbxtensor.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 37 + feat)
     a = (rng.standard_normal((rows, feat)) * 4.0).astype(np.float32)
     w = rng.standard_normal(feat).astype(np.float32)
     x, wt = _dev(a), _dev(w)
-    y = NBXTensor.empty_like(x)
+    y = Tensor.empty_like(x)
     kernel = R.rms_norm_forward_kernel.fn
     outs = {}
     for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):
@@ -112,12 +112,12 @@ def test_gemv_vec_every_candidate_gives_the_same_bits(n, k):
     from nbxtensor.ops import gemv_vec as G
     from nbxtensor.ops._configs import gemv_vec_configs, prune_gemv_vec
     from nbxtensor.ops.launch_keys import bucket_of
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(n * 7 + k)
     A = rng.standard_normal((n, k)).astype(np.float16)
     B = rng.standard_normal(k).astype(np.float32)
     a, b = _dev(A), _dev(B)
-    c = NBXTensor.from_numpy(np.zeros(n, np.float32)).to(device="cuda:0")
+    c = Tensor.from_numpy(np.zeros(n, np.float32)).to(device="cuda:0")
     kernel = G.gemv_vec_kernel.fn
     outs = {}
     for cfg in prune_gemv_vec(gemv_vec_configs(), {"N": n, "K": k}):
@@ -139,11 +139,11 @@ def test_gemv_vec_refuses_a_chunk_that_is_not_whole_sub_chunks(bk, says):
     from triton.compiler.errors import CompilationError
     from nbxtensor.ops import gemv_vec as G
     from nbxtensor.ops.launch_keys import bucket_of
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     n, k = 64, 512
     a = _dev(np.ones((n, k), np.float16))
     b = _dev(np.ones(k, np.float32))
-    c = NBXTensor.from_numpy(np.full(n, -1.0, np.float32)).to(device="cuda:0")
+    c = Tensor.from_numpy(np.full(n, -1.0, np.float32)).to(device="cuda:0")
     with pytest.raises(CompilationError, match=says):
         G.gemv_vec_kernel.fn[(triton.cdiv(n, 8),)](a, b, c, n, k, bucket_of("N", n), bucket_of("K", k),
                                                    a.stride(0), a.stride(1), b.stride(0), c.stride(0),
@@ -156,7 +156,7 @@ PAGED = [(4, 1, 128, 64, 300), (8, 2, 64, 64, 1000)]   # heads, kv heads, head d
 @pytest.mark.parametrize("hq,hkv,d,pt,t", PAGED, ids=[f"h{p[0]}k{p[1]}d{p[2]}p{p[3]}t{p[4]}" for p in PAGED])
 def test_paged_decode_every_candidate_gives_the_same_bits(hq, hkv, d, pt, t):
     from nbxtensor.ops import paged_decode_attn as P
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(hq * 101 + t)
     pages = -(-t // pt)
     q = rng.standard_normal((hq, d)).astype(np.float32)
@@ -167,9 +167,9 @@ def test_paged_decode_every_candidate_gives_the_same_bits(hq, hkv, d, pt, t):
     sl = np.array([t], np.int32)
     split = 2
     q2, k2, v2, bt2, sl2 = _dev(q), _dev(kp), _dev(vp), _dev(bt), _dev(sl)
-    op = NBXTensor.from_numpy(np.zeros((hq, split, d), np.float32)).to(device="cuda:0")
-    mp = NBXTensor.from_numpy(np.zeros((hq, split), np.float32)).to(device="cuda:0")
-    lp = NBXTensor.from_numpy(np.zeros((hq, split), np.float32)).to(device="cuda:0")
+    op = Tensor.from_numpy(np.zeros((hq, split, d), np.float32)).to(device="cuda:0")
+    mp = Tensor.from_numpy(np.zeros((hq, split), np.float32)).to(device="cuda:0")
+    lp = Tensor.from_numpy(np.zeros((hq, split), np.float32)).to(device="cuda:0")
     kernel = P.paged_decode_attn_split_kernel.fn
     outs = {}
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
@@ -193,17 +193,17 @@ def test_layer_norm_every_candidate_gives_the_same_bits(rows, feat):
     from nbxtensor.ops import layernorm as L
     from nbxtensor.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 37 + feat)
     a = (rng.standard_normal((rows, feat)) * 4.0 + 1.5).astype(np.float32)
     w = rng.standard_normal(feat).astype(np.float32)
     bb = rng.standard_normal(feat).astype(np.float32)
     x, wt, bt = _dev(a), _dev(w), _dev(bb)
-    y = NBXTensor.empty_like(x)
+    y = Tensor.empty_like(x)
     # as the one launch in the library (`norm_wrappers`) makes it: the stats saved. Measured 2026-11-18: with
     # save_stats=False a [3, 33] row on 1 warp gave other bits in the OUTPUT (the stats equal), a path nothing launches.
-    st = NBXTensor.from_numpy(np.zeros(rows, np.float32)).to(device="cuda:0")
-    st2 = NBXTensor.from_numpy(np.zeros(rows, np.float32)).to(device="cuda:0")
+    st = Tensor.from_numpy(np.zeros(rows, np.float32)).to(device="cuda:0")
+    st2 = Tensor.from_numpy(np.zeros(rows, np.float32)).to(device="cuda:0")
     kernel = L.layer_norm_forward_kernel.fn
     outs = {}
     for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):

@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io.safetensors import (ShardConcat, ShardRef, ShardsRefused, ShardStack, concat_shards, stack_shards)
 
-CODES = {"F16": (np.float16, NBXDtype.float16), "F32": (np.float32, NBXDtype.float32),
-         "BF16": (np.uint16, NBXDtype.bfloat16)}
+CODES = {"F16": (np.float16, DType.float16), "F32": (np.float32, DType.float32),
+         "BF16": (np.uint16, DType.bfloat16)}
 
 
 def _write(path, tensors):
@@ -110,6 +110,6 @@ def test_a_missing_tensor_a_bad_axis_and_a_conversion_are_refused_by_name(tmp_pa
     with pytest.raises(ShardsRefused, match="axis 5"):
         concat_shards([ShardRef(p, "a")], 5)
     with pytest.raises(ShardsRefused, match="never converts"):
-        stack_shards([ShardRef(p, "a")], 0, out_dtype=NBXDtype.float32)
+        stack_shards([ShardRef(p, "a")], 0, out_dtype=DType.float32)
     with pytest.raises(ShardsRefused, match="non-empty"):
         stack_shards([], 0)

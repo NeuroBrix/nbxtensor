@@ -1,4 +1,4 @@
-"""`NBXTensor.is_same_memory`: two view objects of one layout are the same elements — a copy between them would write
+"""`Tensor.is_same_memory`: two view objects of one layout are the same elements — a copy between them would write
 nothing, and the engine's replay asks before it launches one.
 
 A served model's weights are bound as views (a transposed weight); after a request's fresh bind the view OBJECT is
@@ -11,12 +11,12 @@ another dtype — a copy skipped that had to be made — RED; false for a rebuil
 kept."""
 import numpy as np
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor.tensor import Tensor
 
 
 def _host(shape):
-    t = NBXTensor.empty_cpu(shape, NBXDtype.float32)
+    t = Tensor.empty_cpu(shape, DType.float32)
     t.numpy()[...] = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
     return t
 

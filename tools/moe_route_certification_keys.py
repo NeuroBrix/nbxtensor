@@ -21,7 +21,7 @@ FORMAT = "nbx-moe-route-census/1"
 
 def key_lines(census: dict, dtypes=None) -> list:
     """The '<qualname>::<key repr>' lines of the census cells (of `dtypes` only, when given)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.launch_keys import moe_route_launches
     if census.get("format") != FORMAT:
         raise ValueError(f"the census has format {census.get('format')!r}; this tool reads {FORMAT!r}")
@@ -32,8 +32,8 @@ def key_lines(census: dict, dtypes=None) -> list:
     for c in census["cells"]:
         if dtypes is not None and c["hidden"] not in dtypes:
             continue
-        for qual, key in moe_route_launches(c["E"], c["H"], c["top_k"], NBXDtype[c["hidden"]],
-                                            NBXDtype[c["router_weight"]]):
+        for qual, key in moe_route_launches(c["E"], c["H"], c["top_k"], DType[c["hidden"]],
+                                            DType[c["router_weight"]]):
             lines.append(f"{qual}::{key!r}")
     return lines
 

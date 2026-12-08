@@ -11,7 +11,7 @@ _GRAPHS = ("float16", "bfloat16", "float32", "float64")
 
 @pytest.mark.parametrize("record, expected", [
     ({"output_dtypes": ["complex64"]}, True), ({"output_dtypes": ["complex32"]}, True),
-    ({"output_dtypes": ["torch.complex128"]}, True), ({"output_dtypes": ["NBXDtype.complex64"]}, True),
+    ({"output_dtypes": ["torch.complex128"]}, True), ({"output_dtypes": ["DType.complex64"]}, True),
     ({"output_dtypes": ["float32", "complex64"]}, True), ({"output_dtypes": ["float32"]}, False),
     ({"output_dtypes": []}, False), ({"input_dtypes": ["complex64"]}, False),
     ({"attributes": {"output_dtypes": ["complex64"]}}, False), (None, False), ("x", False)])

@@ -33,7 +33,7 @@ import pytest
 
 from _moe_route_compare import compare
 from _moe_route_draw import draw
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.oracles import fp64 as O
 
 WEIGHTS, CHOICE = 4e-6, 1e-6
@@ -55,7 +55,7 @@ CASES = {
     "E64-g8-tg2-k8-inf-H1000": (64, 1000, -0.6, dict(SIGMOID, top_k=8, n_group=8, topk_group=2, fill=-math.inf,
                                                      scale=1.0)),
 }
-DTYPES = [NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16]
+DTYPES = [DType.float32, DType.float16, DType.bfloat16]
 
 
 @pytest.fixture(autouse=True)
@@ -66,29 +66,29 @@ def _accelerator():
 
 
 def _to_device(a, dt):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
 
 
 def _host(t):
-    return O.host_values(t.to(NBXDtype.float32)).astype(np.float64)
+    return O.host_values(t.to(DType.float32)).astype(np.float64)
 
 
 def _skip_bf16(dt):
     from nbxtensor.ops.wrappers import has_native_bf16
-    if dt == NBXDtype.bfloat16 and not has_native_bf16():
+    if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
 
 
 def _route_on_device(x, w, b, dt, a):
     """Each token row routed by its own launch: (indices [T, k] int64, weights [T, k] float64)."""
     from nbxtensor.ops.moe_route import moe_route
-    dw, db = _to_device(w, dt), None if b is None else _to_device(b, NBXDtype.float32)
+    dw, db = _to_device(w, dt), None if b is None else _to_device(b, DType.float32)
     dx = _to_device(x, dt)
     idx, wt = [], []
     for t in range(x.shape[0]):
         i, v = moe_route(dx[t:t + 1], dw, choice_bias=db, **a)
-        assert i.nbx_dtype == NBXDtype.int64 and v.nbx_dtype == NBXDtype.float32
+        assert i.nbx_dtype == DType.int64 and v.nbx_dtype == DType.float32
         assert tuple(i.shape) == tuple(v.shape) == (1, a["top_k"])
         idx.append(O.host_values(i)[0].astype(np.int64))
         wt.append(_host(v)[0])
@@ -115,8 +115,8 @@ def test_one_token_is_the_oracle(dt, name):
 def test_the_two_fills_route_the_negative_draw_differently():
     E, H, bias_mean, a = CASES["E64-g8-tg2-k8-zero-H1000"]
     x, w, b = draw(TOKENS, E, H, 41, bias_mean)
-    zero, _ = _route_on_device(x, w, b, NBXDtype.float32, a)
-    inf, _ = _route_on_device(x, w, b, NBXDtype.float32, dict(a, fill=-math.inf))
+    zero, _ = _route_on_device(x, w, b, DType.float32, a)
+    inf, _ = _route_on_device(x, w, b, DType.float32, dict(a, fill=-math.inf))
     differ = sum(set(zero[t].tolist()) != set(inf[t].tolist()) for t in range(TOKENS))
     print(f"fill 0 against -inf: {differ} of {TOKENS} tokens routed differently")
     assert differ > 0

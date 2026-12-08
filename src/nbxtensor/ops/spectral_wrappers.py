@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -196,8 +196,8 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     rows = x_real.numel() // N
     xr = x_real.reshape(rows, N).contiguous()
     xi = x_imag.reshape(rows, N).contiguous()
-    out_real = NBXTensor.empty_like(xr)
-    out_imag = NBXTensor.empty_like(xi)
+    out_real = Tensor.empty_like(xr)
+    out_imag = Tensor.empty_like(xi)
     log2n = N.bit_length() - 1
     total = rows * N
     set_device(xr)
@@ -208,7 +208,7 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
         fft_stage_rows_kernel[_ew._1d_grid(pairs)](out_real, out_imag, N, pairs, stage,
                                                INVERSE=inverse, **_ew_meta(pairs))
     if inverse:
-        # 1/N through the house scale kernel (an NBXTensor has no torch-style in-place
+        # 1/N through the house scale kernel (a Tensor has no torch-style in-place
         # multiply — found by the 2026-09-05 bit gate).
         scale_kernel[_ew._1d_grid(total)](out_real, out_imag, total, 1.0 / N, **_ew_meta(total))
     return out_real.reshape(orig_shape), out_imag.reshape(orig_shape)
@@ -230,8 +230,8 @@ def _dft_rfft_matrices(N, N_bins, ref):
     import math
     from nbxtensor.ops.dft import dft_rfft_matrix_kernel
     set_device(ref)
-    cos_mat = NBXTensor.empty((N_bins, N), dtype=NBXDtype.float32, device=ref.device)
-    nsin_mat = NBXTensor.empty((N_bins, N), dtype=NBXDtype.float32, device=ref.device)
+    cos_mat = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    nsin_mat = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
     total = N_bins * N
     dft_rfft_matrix_kernel[_ew._1d_grid(total)](
         cos_mat, nsin_mat, N_bins, N, 2.0 * math.pi / N, **_ew_meta(total))
@@ -243,8 +243,8 @@ def _idft_c2r_matrices(N, N_bins, ref):
     import math
     from nbxtensor.ops.dft import idft_c2r_matrix_kernel
     set_device(ref)
-    C = NBXTensor.empty((N_bins, N), dtype=NBXDtype.float32, device=ref.device)
-    S = NBXTensor.empty((N_bins, N), dtype=NBXDtype.float32, device=ref.device)
+    C = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    S = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
     total = N_bins * N
     idft_c2r_matrix_kernel[_ew._1d_grid(total)](
         C, S, N_bins, N, 2.0 * math.pi / N, 1.0 / N,
@@ -262,8 +262,8 @@ def _dft_r2c(x, onesided):
     for d in lead:
         M *= d
     x2 = x.reshape(M, N)
-    if x2.nbx_dtype != NBXDtype.float32:
-        x2 = x2.to(NBXDtype.float32)
+    if x2.nbx_dtype != DType.float32:
+        x2 = x2.to(DType.float32)
     Xr = _la.matmul_wrapper(x2, cos_mat.transpose(0, 1).contiguous())   # [M, N_bins]
     Xi = _la.matmul_wrapper(x2, nsin_mat.transpose(0, 1).contiguous())  # [M, N_bins]
     return Xr.reshape(*lead, N_bins), Xi.reshape(*lead, N_bins)
@@ -287,7 +287,7 @@ def _dft_c2r(x_complex, N):
 
 def fft_r2c_wrapper(x, dim=-1, norm: str = None,
                      onesided: bool = True) :
-    """_fft_r2c: real-to-complex rfft → complex64 NBXTensor.
+    """_fft_r2c: real-to-complex rfft → complex64 Tensor.
 
     pow2 N: radix-2 butterfly (_triton_fft_forward), returning the FULL complex
     pair (the old code dropped the imaginary part). non-pow2 N (e.g. iSTFT
@@ -302,8 +302,8 @@ def fft_r2c_wrapper(x, dim=-1, norm: str = None,
     N = x.shape[-1]
     if N > 1 and (N & (N - 1)) == 0:
         # power of 2 → radix-2 butterfly
-        x_real = x.to(NBXDtype.float32) if x.nbx_dtype != NBXDtype.float32 else x
-        x_imag = NBXTensor.zeros_like(x_real)
+        x_real = x.to(DType.float32) if x.nbx_dtype != DType.float32 else x
+        x_imag = Tensor.zeros_like(x_real)
         out_real, out_imag = _triton_fft_forward(x_real, x_imag)
         if onesided:
             half = N // 2 + 1
@@ -325,7 +325,7 @@ def fft_c2r_wrapper(x, dim: int = -1, norm: str = None,
     Hermitian-symmetric inverse rfft, correct for any N; the small-N / non-pow2
     case (Kokoro iSTFT n_fft=20) is the primary use. Unified on the DFT-matmul
     path: the prior pow2 radix-2 _triton_ifft path was broken (it splatted the
-    NBXTensor.zeros shape and called a non-existent NBXTensor.flip) and was never
+    Tensor.zeros shape and called a non-existent Tensor.flip) and was never
     reachable for the audio decoders, so no working path is lost. Model-agnostic,
     R33-pure. fft_r2c keeps its working pow2 butterfly (+ non-pow2 DFT)."""
     # aten::_fft_c2r passes dim as int[] and last_dim_size as a (Sym)int; take ints.
@@ -393,7 +393,7 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
                  center=False, pad_mode="reflect") :
     """aten::stft — framing + window + rfft → complex spectrogram
     [.., n_fft//2+1, num_frames]. Built on the existing rfft (fft_r2c_wrapper,
-    which already covers pow2 and non-pow2 N); framing via NBXTensor.unfold.
+    which already covers pow2 and non-pow2 N); framing via Tensor.unfold.
     `center` is applied upstream by the built graph (an explicit pad op), so the
     op-level stft frames without re-padding. Model-agnostic, R33-pure.
 
@@ -460,9 +460,9 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     if window is not None:
         win_sq = _ew.mul(window, window)
     else:
-        win_sq = NBXTensor.ones((win_length,), dtype=frames.nbx_dtype, device=frames.device)
+        win_sq = Tensor.ones((win_length,), dtype=frames.nbx_dtype, device=frames.device)
     win_sq_b = win_sq.reshape([1, 1, win_length])
-    win_sq_frames = _ew.mul(NBXTensor.ones((batch, n_frames, win_length),
+    win_sq_frames = _ew.mul(Tensor.ones((batch, n_frames, win_length),
                                        dtype=frames.nbx_dtype, device=frames.device),
                         win_sq_b)
     win_env = _cnv.unfold_backward_wrapper(win_sq_frames, [batch, sig_len], 1, win_length, hop_length)

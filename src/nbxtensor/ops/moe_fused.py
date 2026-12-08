@@ -24,18 +24,18 @@ import logging
 import numpy as np
 
 from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import pointer_tables as _pt
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import elementwise_wrappers as _elementwise
 from nbxtensor.ops import moe_wrappers as _moe
 from nbxtensor.ops import reduction_wrappers as _reduction
 from nbxtensor.ops.moe_multi_device import fused_moe_across_devices, on_device
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 _log = logging.getLogger(__name__)
 
-_HALF = (NBXDtype.float16, NBXDtype.bfloat16)
+_HALF = (DType.float16, DType.bfloat16)
 
 
 class StackedSlabPromotion:
@@ -200,16 +200,16 @@ def _blended_routing(c: _Call, topk_indices, topk_weights):
     blended by per-token modality masks): taken verbatim — a top-k here would discard the modality selection, a
     normalisation would normalise twice. The indices as int64, which the alignment and the split op read."""
     indices = topk_indices
-    if indices.nbx_dtype != NBXDtype.int64:
-        indices = indices.to(NBXDtype.int64)
-    scores = topk_weights.to(NBXDtype.float32)
+    if indices.nbx_dtype != DType.int64:
+        indices = indices.to(DType.int64)
+    scores = topk_weights.to(DType.float32)
     _dump(c, "blend_indices", indices)
     _dump(c, "blend_scores", scores)
     return scores, indices
 
 
 def _topk_routing(c: _Call, gate_scores, norm: bool):
-    gate_fp32 = gate_scores.to(NBXDtype.float32)
+    gate_fp32 = gate_scores.to(DType.float32)
     scores, indices = _elementwise.topk_wrapper(gate_fp32, c.top_k, dim=-1)
     _dump(c, "topk_scores", scores)
     _dump(c, "topk_indices", indices)
@@ -301,7 +301,7 @@ def _band(c: _Call, band: str, split_down: bool):
                                                split_down)
     else:
         output = _moe.moe_decode_vec_half_pass(hidden, c.tables, dev, indices, scores, c.top_k, c.K, c.n_gate,
-                                               c.experts[0][0].nbx_dtype == NBXDtype.bfloat16)
+                                               c.experts[0][0].nbx_dtype == DType.bfloat16)
     if dev != c.act_dev:
         output = on_device(output, c.act_dev)
         if band == "int4":          # as the int4 band always did; the half band's device comes back below
@@ -341,7 +341,7 @@ def _finish(c: _Call, output, routed):
     enqueued."""
     output = _shaped_back(c, output)
     if c.per_call:
-        # NBXTensor frees its device buffer at refcount zero: no gc.collect() (once per layer per token, it cost a
+        # Tensor frees its device buffer at refcount zero: no gc.collect() (once per layer per token, it cost a
         # deepseek-moe request its 900 s budget). A per-call table's pins (Metal) end with the call, or with its store.
         _pt.end_call_pins(c.tables, _pins_of(c.store))
         c.experts = c.tables = None
@@ -383,16 +383,16 @@ def _three_passes(c: _Call, dev: int, hidden, route):
     padded = route[1][0].shape[0]
     if c.dump is not None:
         _log_strides(c, dev, route[1])
-    gate_out = NBXTensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    gate_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "gate", hidden, gate_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "gate_out", gate_out)
-    up_out = NBXTensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    up_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "up", hidden, up_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "up_out", up_out)
     gate_silu = _elementwise.silu(gate_out)
     activated = _elementwise.mul(gate_silu, up_out)
     _dump(c, "activated", activated)
-    down_out = NBXTensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
+    down_out = Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "down", activated, down_out, (c.K, c.n_gate, True, False), route)
     _dump(c, "down_out", down_out)
     result = down_out.narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
@@ -462,9 +462,9 @@ def _store_grouped(c: _Call):
     dt = c.hidden.nbx_dtype
     padded = sorted_ids.shape[0]
     DeviceAllocator.set_device(dev)
-    outs = (NBXTensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            NBXTensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            NBXTensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
+    outs = (Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
     for lo, hi, experts in groups:
         _store_run(c, (sorted_ids, expert_ids), (lo, hi), experts, outs)
     result = outs[2].narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
@@ -482,7 +482,7 @@ def _store_run(c: _Call, aligned, blocks, experts, outs) -> None:
     _use(dev)
     s_g = sorted_ids.narrow(0, lo * bm, (hi - lo) * bm)
     e_g = expert_ids.narrow(0, lo, hi - lo)
-    n_g = NBXTensor.from_numpy(np.array([(hi - lo) * bm], dtype=np.int64))
+    n_g = Tensor.from_numpy(np.array([(hi - lo) * bm], dtype=np.int64))
     for name, out in (("gate", gate_out), ("up", up_out)):
         _moe.invoke_fused_moe(
             c.hidden, getattr(tables, f"{name}_ptrs")[dev], out, c.flat_scores, s_g, e_g, n_g,

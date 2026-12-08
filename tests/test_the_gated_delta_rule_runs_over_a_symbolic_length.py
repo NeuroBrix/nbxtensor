@@ -17,21 +17,21 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import _cost as C
 from nbxtensor.ops import gated_delta_rule as G
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.oracles import fp64 as O
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
-F16, BF16, F32 = NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 SCALE = 128 ** -0.5
 ATTRS = dict(qk_l2norm=True, eps=1e-6, scale=SCALE)
 LENGTHS = (1, 23, 63, 64, 65, 200)
 
 
 def _t(shape, dt=F16):
-    return NBXTensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_cpu(tuple(shape), dtype=dt)
 
 
 def _specs(B=2, L=23, Hk=2, Hv=6, dk=128, dv=96, dt="float16", state=True):

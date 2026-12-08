@@ -9,7 +9,7 @@ parted (28 / 52 / 52 tokens against the referee's 24 / 24 / 24, the reference Ap
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+from nbxtensor.dtype.nbx_dtype import DType as D
 
 
 def _accelerator():
@@ -20,9 +20,9 @@ def _accelerator():
 
 def _chain(x, cos, sin):
     from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     h = x.shape[-1] // 2
-    rot = NBXTensor.cat([EW.neg(x.narrow(3, h, h)), x.narrow(3, 0, h)], 3)
+    rot = Tensor.cat([EW.neg(x.narrow(3, h, h)), x.narrow(3, 0, h)], 3)
     return EW.add(EW.mul(x, cos), EW.mul(rot, sin))
 
 
@@ -30,14 +30,14 @@ def _chain(x, cos, sin):
 def test_the_fused_rope_is_its_chain_bit_for_bit(rows, qdt):
     _accelerator()
     from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows)
-    q = NBXTensor.from_numpy(rng.standard_normal((1, 16, rows, 64)).astype(np.float32)).to(qdt)
-    k = NBXTensor.from_numpy(rng.standard_normal((1, 8, rows, 64)).astype(np.float32)).to(qdt)
+    q = Tensor.from_numpy(rng.standard_normal((1, 16, rows, 64)).astype(np.float32)).to(qdt)
+    k = Tensor.from_numpy(rng.standard_normal((1, 8, rows, 64)).astype(np.float32)).to(qdt)
     ang = np.arange(81 - rows, 81)[:, None] / (10000 ** (np.arange(0, 64, 2) / 64))[None, :]
     ang = np.concatenate([ang, ang], -1)[None, None]
-    cos = NBXTensor.from_numpy(np.cos(ang).astype(np.float32)).to(D.bfloat16)
-    sin = NBXTensor.from_numpy(np.sin(ang).astype(np.float32)).to(D.bfloat16)
+    cos = Tensor.from_numpy(np.cos(ang).astype(np.float32)).to(D.bfloat16)
+    sin = Tensor.from_numpy(np.sin(ang).astype(np.float32)).to(D.bfloat16)
     want_q, want_k = _chain(q, cos, sin), _chain(k, cos, sin)
     got_q, got_k = EW.rope_fused_wrapper(q, k, cos, sin)
     for got, want in ((got_q, want_q), (got_k, want_k)):

@@ -77,13 +77,13 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.launch_keys import moe_route_launches  # noqa: F401  the op's launches, beside it
 from nbxtensor.ops._configs import nbx_autotune
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 #: The dtypes the hidden row and the router weight may arrive in; the choice bias is float32 by the op's contract.
-MOE_ROUTE_INPUT_DTYPES = (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32)
+MOE_ROUTE_INPUT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
 #: The score functions and the group scores the op computes.
 MOE_ROUTE_SCORE_FNS = ("sigmoid", "softmax")
 MOE_ROUTE_GROUP_SCORES = ("top2_sum", "max")
@@ -217,7 +217,7 @@ def moe_route_dtypes(hidden, router_weight, choice_bias) -> None:
         if t.nbx_dtype not in MOE_ROUTE_INPUT_DTYPES:
             raise ValueError(f"moe_route: {name} is {t.nbx_dtype.name}; it must be one of "
                              f"{[d.name for d in MOE_ROUTE_INPUT_DTYPES]}")
-    if choice_bias is not None and choice_bias.nbx_dtype != NBXDtype.float32:
+    if choice_bias is not None and choice_bias.nbx_dtype != DType.float32:
         raise ValueError(f"moe_route: choice_bias is {choice_bias.nbx_dtype.name}; it must be float32 (the op's "
                          f"contract: the bias is kept float32 as stored, never narrowed)")
 
@@ -294,8 +294,8 @@ def moe_route(hidden, router_weight, *, choice_bias, score_fn, top_k, n_group, t
                          group_score=group_score, fill=float(fill), renorm_eps=renorm_eps, scale=float(scale))
     top_k, n_group = int(top_k), int(n_group)
     lead = tuple(hidden.shape)[:-1]
-    indices = NBXTensor.empty(lead + (top_k,), dtype=NBXDtype.int64, device=hidden.device)
-    weights = NBXTensor.empty(lead + (top_k,), dtype=NBXDtype.float32, device=hidden.device)
+    indices = Tensor.empty(lead + (top_k,), dtype=DType.int64, device=hidden.device)
+    weights = Tensor.empty(lead + (top_k,), dtype=DType.float32, device=hidden.device)
     set_device(hidden)
     _launch(hidden, router_weight, choice_bias, indices, weights, B, T, H, E, score_fn=score_fn, top_k=top_k,
             n_group=n_group, topk_group=topk_group, group_score=group_score, fill=fill, renorm_eps=renorm_eps,

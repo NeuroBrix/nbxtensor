@@ -22,7 +22,7 @@ def release_flow_memory(device=None) -> None:
 
     Consolidates the bare `gc.collect()` calls the triton flow handlers
     ran at stage boundaries. Those calls skipped the sync-before-free
-    protection: `gc.collect()` triggers NBXTensor / ComponentArena
+    protection: `gc.collect()` triggers Tensor / ComponentArena
     finalizers (`cudaFree`) on cyclic or lingering references, and freeing
     memory an in-flight kernel is still reading is the err-700 class
     documented in `core/memory/manager.py`. Ordering here:
@@ -48,7 +48,7 @@ def release_flow_memory(device=None) -> None:
 
 def release_weights(weights: dict) -> bool:
     """Release a loaded weight set safely: the library's caches that hold weights (the attention-bias tables, the
-    pointer tables that pin experts) dropped; then, when the set is the library's (an NBXTensor in it, or its arenas
+    pointer tables that pin experts) dropped; then, when the set is the library's (a Tensor in it, or its arenas
     under "_arenas", {device: ComponentArena}), every device holding one synchronised, the dict cleared (the
     finalizers free) and the pool's cached blocks given back — True. False, the dict untouched: another library's
     weights. A table's ties (`tied.bind_tied`) are kept apart for its reload (`join_weights`): its aliases dropped
@@ -56,17 +56,17 @@ def release_weights(weights: dict) -> bool:
     the source of (a loaded consumer keeps its alias and the arenas under it)."""
     import sys
     from nbxtensor.memory import tied
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     for module, release in (("nbxtensor.ops.elementwise_wrappers", "clear_bias_caches"),
                             ("nbxtensor.memory.pointer_tables", "release_pinned_tables")):
         if module in sys.modules:                   # a run that never built one holds none
             getattr(sys.modules[module], release)()
     arenas = weights.get("_arenas")
-    if arenas is None and not any(isinstance(t, NBXTensor) for t in weights.values()):
+    if arenas is None and not any(isinstance(t, Tensor) for t in weights.values()):
         return False
     ties = tied.before_release(weights)
     devs = {getattr(a, "device_idx", None) for a in (arenas or {}).values()} - {None}
-    devs |= {t.device_idx for t in weights.values() if isinstance(t, NBXTensor)}
+    devs |= {t.device_idx for t in weights.values() if isinstance(t, Tensor)}
     for d in sorted(devs):
         DeviceAllocator.device_synchronize(d)
     arenas = None                                   # the dict's references are the last: its clear frees them
@@ -103,19 +103,19 @@ def _join_arenas(held: dict, loaded: dict) -> dict:
 
 def break_aliases(tensors, freed) -> int:
     """Before the tensors of `tensors` (a list or a dict) at the keys `freed` are freed, replace every other entry that
-    is a view of one of their allocations (its view chain's root is one of theirs: `NBXTensor.storage_root`) by its
+    is a view of one of their allocations (its view chain's root is one of theirs: `Tensor.storage_root`) by its
     `contiguous()`; returns how many entries were replaced. None entries, non-tensors and tensors that view nothing are
     left alone. Known limit, kept from the engine's two copies it replaces: a view that is already contiguous is its own
     `contiguous()`, so it still reads the freed memory."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     freed = set(freed)
     get = tensors.get if isinstance(tensors, dict) else tensors.__getitem__
-    roots = {id(t.storage_root()) for t in map(get, freed) if isinstance(t, NBXTensor)}
+    roots = {id(t.storage_root()) for t in map(get, freed) if isinstance(t, Tensor)}
     if not roots:
         return 0
     copied = 0
     for key, t in list(tensors.items() if isinstance(tensors, dict) else enumerate(tensors)):
-        if key in freed or not isinstance(t, NBXTensor):
+        if key in freed or not isinstance(t, Tensor):
             continue
         root = t.storage_root()
         if root is not t and id(root) in roots:

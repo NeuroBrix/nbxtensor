@@ -19,9 +19,9 @@ from collections import OrderedDict
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 E, H, F, SLOTS = 6, 48, 24, 3
 
@@ -68,7 +68,7 @@ class _Residency:
 
 
 def _host(a):
-    t = NBXTensor.empty_cpu(a.shape, NBXDtype.float16, pinned=True)
+    t = Tensor.empty_cpu(a.shape, DType.float16, pinned=True)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
 
@@ -77,7 +77,7 @@ def _host(a):
 def experts():
     try:
         DA.set_device(0)
-        NBXTensor.zeros((1,), dtype=NBXDtype.float16, device="cuda:0")
+        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                  # no accelerator: a card-less machine
         pytest.skip(f"no accelerator: {e}")
     rng = np.random.default_rng(3)
@@ -200,6 +200,6 @@ def test_whole_layers_held_on_a_device_are_there_bit_for_bit(experts):
 def test_a_held_expert_that_is_not_a_host_tensor_is_refused_by_name(experts):
     from nbxtensor.memory.expert_slots import HeldExperts
     _values, host = experts
-    on_device = NBXTensor.zeros((F, H), dtype=NBXDtype.float16, device="cuda:0")
+    on_device = Tensor.zeros((F, H), dtype=DType.float16, device="cuda:0")
     with pytest.raises(RuntimeError, match=r"an expert of 'A' held on card 0 .* contiguous"):
         HeldExperts(0, {"A": [(host[0][0], on_device, host[0][2])]})

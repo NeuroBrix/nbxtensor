@@ -1,5 +1,5 @@
 """In a shadow (`nbxtensor.memory.shadow`) a value parked on the host is a shadow address, never memory: a piece sliced along a token axis
-takes its slice of such a value with a host `contiguous()` (`NBXTensor._contiguous_cpu`, numpy over the pointer), and
+takes its slice of such a value with a host `contiguous()` (`Tensor._contiguous_cpu`, numpy over the pointer), and
 mochi-1-preview's census at the 8 GB rung died there with a segmentation fault (2026-10-28). The shadow answers the copy
 unread, as every value read.
 
@@ -12,9 +12,9 @@ import pytest
 SCRIPT = r"""
 from nbxtensor.memory import shadow
 shadow.install_shadow()
-from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.dtype.nbx_dtype import DType; from nbxtensor.tensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator
 ptr = DeviceAllocator.malloc_host_pinned(4 * 6 * 4)
-host = NBXTensor(ptr, (4, 6), (6, 1), NBXDtype.float32, "cpu", 0, pinned=True)
+host = Tensor(ptr, (4, 6), (6, 1), DType.float32, "cpu", 0, pinned=True)
 view = host[:, 1:4]
 assert not view.is_contiguous()
 out = view.contiguous()

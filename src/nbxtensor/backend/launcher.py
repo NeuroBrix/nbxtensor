@@ -2708,8 +2708,8 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     if size_repetitions_by not in ("repetition", "kernel"):
         raise ValueError(f"size_repetitions_by={size_repetitions_by!r}: 'repetition' or 'kernel'")
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.backend import completion_bound as _completion
     fn()
     # the candidate's first completion waited on within the device file's bound: one that never completes is
@@ -2721,7 +2721,7 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     # `bench_would_swap` counts this allocation when it decides whether a sweep
     # would measure the swap, and a gate counting a different number from the
     # one actually allocated is a gate about nothing.
-    flush = NBXTensor.empty((_BENCH_FLUSH_BYTES // 4,), dtype=NBXDtype.float32, device="cuda")
+    flush = Tensor.empty((_BENCH_FLUSH_BYTES // 4,), dtype=DType.float32, device="cuda")
     t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()

@@ -26,8 +26,8 @@ import pytest
 
 import nbxtensor.dtype.nbx_dtype as _nbx_dtype
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor.tensor import Tensor
 
 HIDDEN, INTER, N_SLOTS = 2048, 768, 7
 
@@ -73,9 +73,9 @@ class _Residency:
 
 def _like():
     """The experts' geometry: (gate, up, down) bf16 host tensors as the loader hands them."""
-    return [NBXTensor.from_raw(0, (INTER, HIDDEN), NBXDtype.bfloat16, device="cpu"),
-            NBXTensor.from_raw(0, (INTER, HIDDEN), NBXDtype.bfloat16, device="cpu"),
-            NBXTensor.from_raw(0, (HIDDEN, INTER), NBXDtype.bfloat16, device="cpu")]
+    return [Tensor.from_raw(0, (INTER, HIDDEN), DType.bfloat16, device="cpu"),
+            Tensor.from_raw(0, (INTER, HIDDEN), DType.bfloat16, device="cpu"),
+            Tensor.from_raw(0, (HIDDEN, INTER), DType.bfloat16, device="cpu")]
 
 
 def _store(driver):
@@ -85,7 +85,7 @@ def _store(driver):
 
 def test_the_slots_live_in_one_allocation(driver):
     store = _store(driver)
-    proj = INTER * HIDDEN * _nbx_dtype.dtype_size(NBXDtype.bfloat16)
+    proj = INTER * HIDDEN * _nbx_dtype.dtype_size(DType.bfloat16)
     assert store.slot_bytes == 3 * proj
     assert len(driver.mallocs) == 1, f"{len(driver.mallocs)} device allocations for {N_SLOTS} slots; one arena expected"
     (ptr, nbytes), = driver.mallocs
@@ -111,9 +111,9 @@ def test_the_slots_are_carved_disjoint_and_aligned_inside_the_arena(driver):
 def test_the_slots_carry_the_experts_own_geometry(driver):
     store = _store(driver)
     for slot in store.slots:
-        assert [(tuple(t.shape), t.nbx_dtype) for t in slot] == [((INTER, HIDDEN), NBXDtype.bfloat16),
-                                                              ((INTER, HIDDEN), NBXDtype.bfloat16),
-                                                              ((HIDDEN, INTER), NBXDtype.bfloat16)]
+        assert [(tuple(t.shape), t.nbx_dtype) for t in slot] == [((INTER, HIDDEN), DType.bfloat16),
+                                                              ((INTER, HIDDEN), DType.bfloat16),
+                                                              ((HIDDEN, INTER), DType.bfloat16)]
         assert all(t.raw_device == "cuda" and t.is_contiguous() for t in slot)
 
 

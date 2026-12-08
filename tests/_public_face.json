@@ -399,7 +399,7 @@
  "nbxtensor.dtype": [
   "Compute",
   "FInfo",
-  "NBXDtype",
+  "DType",
   "Policy",
   "binary_result",
   "canonical_name",

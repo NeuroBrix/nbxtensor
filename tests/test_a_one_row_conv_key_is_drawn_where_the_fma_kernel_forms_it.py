@@ -6,7 +6,7 @@ as `gemm_row_representative` does for M). review 1244: the bucket 65..80 keys in
 Injection, seen red: `conv_widths` returning the key's own width (the top)."""
 from __future__ import annotations
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import launch_keys as LK
 
@@ -21,7 +21,7 @@ def _volta(monkeypatch):
     monkeypatch.setattr(_configs, "active_vendor_profile", lambda: profile)
 
 
-def _key(in_w, F16=NBXDtype.float16):
+def _key(in_w, F16=DType.float16):
     (launch,) = LK.conv2d_launches(1, 768, 1, in_w, 768, 1, 7, 1, 1, 0, 0, 1, 1, 1, F16, F16, None, 1 << 40)
     return launch
 
@@ -30,7 +30,7 @@ def test_a_one_row_conv_key_is_drawn_at_a_width_whose_launch_forms_it(monkeypatc
     _volta(monkeypatch)
     top = int(LK.bucket_of("W", 69))
     assert LK.conv2d_launches(1, 768, 1, top, 768, 1, 7, 1, 1, 0, 0, 1, 1, 1,
-                              NBXDtype.float16, NBXDtype.float16, None, 1 << 40) == []     # the unit takes the top
+                              DType.float16, DType.float16, None, 1 << 40) == []     # the unit takes the top
     name, key = _key(69)                                                                    # the FMA kernel's key
     iw, ow = H.conv_widths(key, "fp16", "fp16")
     assert iw < top and int(LK.bucket_of("W", iw)) == top

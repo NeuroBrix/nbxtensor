@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -183,7 +183,7 @@ def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
     if not train or p == 0.0:
         # Inference mode: passthrough
         x = x.contiguous()
-        output = NBXTensor.empty_like(x)
+        output = Tensor.empty_like(x)
         set_device(x)
         dropout_inference_kernel[_ew._1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
         return output
@@ -215,18 +215,18 @@ def rand_wrapper(*args, **kwargs) :
     from nbxtensor.random.rng_pin import pinned_seed, pinned_uniform
     # ATen signature: rand(SymInt[] size, ...)
     size = args[0] if args else kwargs.get('size', [])
-    if isinstance(size, NBXTensor):
+    if isinstance(size, Tensor):
         size = size.tolist()
-    dtype = kwargs.get('dtype', NBXDtype.float32)
+    dtype = kwargs.get('dtype', DType.float32)
     device = kwargs.get('device', None)
     if device is None:
         device = str('cuda')
     if pinned_seed() is not None:
-        return NBXTensor.from_numpy(pinned_uniform(size)).to(dtype)
+        return Tensor.from_numpy(pinned_uniform(size)).to(dtype)
     drawn = _ew._stream_draw("uniform", size, dtype, device)
     if drawn is not None:
         return drawn
-    output = NBXTensor.empty(size, dtype=dtype, device=device)
+    output = Tensor.empty(size, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -240,16 +240,16 @@ def randn_wrapper(*args, **kwargs) :
     """randn(size, ...) → standard normal N(0,1) via Triton kernel."""
     from nbxtensor.ops.rand_op import randn_kernel
     size = args[0] if args else kwargs.get('size', [])
-    if isinstance(size, NBXTensor):
+    if isinstance(size, Tensor):
         size = size.tolist()
-    dtype = kwargs.get('dtype', NBXDtype.float32)
+    dtype = kwargs.get('dtype', DType.float32)
     device = kwargs.get('device', None)
     if device is None:
         device = str('cuda')
     drawn = _ew._stream_draw("normal", size, dtype, device)
     if drawn is not None:
         return drawn
-    output = NBXTensor.empty(size, dtype=dtype, device=device)
+    output = Tensor.empty(size, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -267,7 +267,7 @@ def rand_like_wrapper(x, **kwargs) :
     drawn = _ew._stream_draw("uniform", x.shape, kwargs.get('dtype', x._dtype), device)
     if drawn is not None:
         return drawn
-    output = NBXTensor.empty(x.shape, dtype=dtype, device=device)
+    output = Tensor.empty(x.shape, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -284,11 +284,11 @@ def randn_like_wrapper(x, **kwargs) :
     dtype = kwargs.get('dtype', x.dtype)
     device = kwargs.get('device', x.device)
     if pinned_seed() is not None:
-        return NBXTensor.from_numpy(pinned_normal(x.shape)).to(dtype)
+        return Tensor.from_numpy(pinned_normal(x.shape)).to(dtype)
     drawn = _ew._stream_draw("normal", x.shape, kwargs.get('dtype', x._dtype), device)
     if drawn is not None:
         return drawn
-    output = NBXTensor.empty(x.shape, dtype=dtype, device=device)
+    output = Tensor.empty(x.shape, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -338,7 +338,7 @@ def multinomial_wrapper(x, num_samples: int,
     if num_samples == 1:
         # Single sample: Gumbel-max trick
         # gumbel = -log(-log(uniform(0,1)))
-        gumbel = NBXTensor.empty_like(probs)
+        gumbel = Tensor.empty_like(probs)
         n = gumbel.numel()
         seed = _draw_seed()
         rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
@@ -351,7 +351,7 @@ def multinomial_wrapper(x, num_samples: int,
         # Multiple samples: repeated Gumbel-max
         all_indices = []
         for _ in range(num_samples):
-            gumbel = NBXTensor.empty_like(probs)
+            gumbel = Tensor.empty_like(probs)
             n = gumbel.numel()
             seed = _draw_seed()
             rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
@@ -360,8 +360,8 @@ def multinomial_wrapper(x, num_samples: int,
             log_probs = _ew.clamp(_ew.log_wrapper(probs), min_val=-1e30)
             scores = _ew.add(log_probs, gumbel)
             all_indices.append(_red.argmax_wrapper(scores, dim=-1, keepdim=True))
-        indices = NBXTensor.cat(all_indices, dim=-1)
+        indices = Tensor.cat(all_indices, dim=-1)
 
     if squeeze_out:
         indices = indices.squeeze(0)
-    return indices.to(NBXDtype.int64)
+    return indices.to(DType.int64)

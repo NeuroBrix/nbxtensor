@@ -24,7 +24,7 @@ from nbxtensor.ops import autotune_certified as CERT  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
 from nbxtensor.ops import matmul as MM  # noqa: E402
 from nbxtensor.ops.matrix_units import matrix_unit  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 DTYPES = {"fp16": np.float16, "fp32": np.float32}
 N, K = 192, 320
@@ -32,7 +32,7 @@ N, K = 192, 320
 
 def _operands(m, dtype, seed=0):
     rng = np.random.default_rng(seed)
-    mk = lambda *s: NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal(s) * 0.3).astype(dtype)))  # noqa: E731
+    mk = lambda *s: Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal(s) * 0.3).astype(dtype)))  # noqa: E731
     return mk(m, K), mk(K, N), mk(N)
 
 

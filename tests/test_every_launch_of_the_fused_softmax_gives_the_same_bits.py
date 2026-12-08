@@ -35,10 +35,10 @@ def _candidates(rows, feat):
 def test_every_candidate_gives_the_bits_of_every_other(rows, feat, log):
     from nbxtensor.ops import softmax as S
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     a = (np.random.default_rng(rows * 7919 + feat).standard_normal((rows, feat)) * 8.0).astype(np.float32)
-    x = NBXTensor.from_numpy(a).to(device="cuda:0")
-    y = NBXTensor.empty_like(x)
+    x = Tensor.from_numpy(a).to(device="cuda:0")
+    y = Tensor.empty_like(x)
     kernel = S.softmax_forward_kernel.fn                # behind the tuner: each candidate launched as itself
     outs = {}
     for c in _candidates(rows, feat):

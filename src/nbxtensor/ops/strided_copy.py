@@ -4,13 +4,13 @@ Two operations:
 
 * `strided_copy_kernel`    — read from a non-contiguous (strided) source,
                              write to a contiguous destination. Used by
-                             `NBXTensor.clone` / `NBXTensor.contiguous`
+                             `Tensor.clone` / `Tensor.contiguous`
                              whenever the source is a view (permute,
                              transpose, narrow, expand, ...).
 
 * `strided_scatter_kernel` — read from a contiguous source, write to a
                              non-contiguous destination. Used by
-                             `NBXTensor.__setitem__` (KV cache indexed
+                             `Tensor.__setitem__` (KV cache indexed
                              writes into a narrow view).
 
 * `strided_copy_nd_kernel`  — read from a strided source, write to a

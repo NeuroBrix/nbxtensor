@@ -23,7 +23,7 @@ def test_dtype_names_its_dtypes():
     from nbxtensor import dtype
     assert dtype.canonical_name("float32") == "float32"
     assert "bfloat16" in dtype.known_dtypes()
-    assert dtype.kind("int8") == "int" and dtype.dtype_size(dtype.NBXDtype.float16) == 2
+    assert dtype.kind("int8") == "int" and dtype.dtype_size(dtype.DType.float16) == 2
 
 
 def test_the_run_stream_repeats_for_one_seed():

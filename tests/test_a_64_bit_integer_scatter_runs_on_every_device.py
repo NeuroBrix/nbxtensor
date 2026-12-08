@@ -9,7 +9,7 @@ case of this file (the compile failure)."""
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 BIG = (1 << 62) - 12345           # past 2^53: a float64 path would round it
 
@@ -38,7 +38,7 @@ def test_scatter_add_of_int64_is_exact(dim):
     x, index, src = _case(dim, dim)
     ref = x.copy()
     np.add.at(ref, _coords(index, dim), src)
-    got = scatter_add_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index), NBXTensor.from_numpy(src))
+    got = scatter_add_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index), Tensor.from_numpy(src))
     assert got.numpy().dtype == np.int64 and np.array_equal(got.numpy(), ref)
 
 
@@ -49,8 +49,8 @@ def test_scatter_reduce_of_int64_is_exact_with_self(mode, ufunc, dim):
     x, index, src = _case(10 + dim, dim)
     ref = x.copy()
     ufunc.at(ref, _coords(index, dim), src)
-    got = scatter_reduce_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index),
-                                 NBXTensor.from_numpy(src), mode, include_self=True)
+    got = scatter_reduce_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index),
+                                 Tensor.from_numpy(src), mode, include_self=True)
     assert np.array_equal(got.numpy(), ref)
 
 
@@ -60,7 +60,7 @@ def test_an_int64_index_out_of_range_is_refused_by_name(which):
     from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
     x, index, src = _case(99, 1)
     index[1, 2, 3] = 7                                  # the output's extent on dim 1 is 7: one past the last
-    args = (NBXTensor.from_numpy(x), 1, NBXTensor.from_numpy(index), NBXTensor.from_numpy(src))
+    args = (Tensor.from_numpy(x), 1, Tensor.from_numpy(index), Tensor.from_numpy(src))
     with pytest.raises(Exception, match=f"{which}: index out of range"):
         out = scatter_add_wrapper(*args) if which == "scatter_add" else scatter_reduce_wrapper(*args, "sum")
         out.numpy()

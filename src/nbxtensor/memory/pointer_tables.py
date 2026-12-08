@@ -13,7 +13,7 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import gpu_backend
 
@@ -147,7 +147,7 @@ class PtrTables:
                  'device_experts', 'quantized', 'q_tables', 'pins')
 
     def __init__(self):
-        self.gate_ptrs = {}       # {device → NBXTensor[E] int64}
+        self.gate_ptrs = {}       # {device → Tensor[E] int64}
         self.gate_stride_bk = {}
         self.gate_stride_bn = {}
         self.up_ptrs = {}
@@ -281,7 +281,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
             def _capture_proj(weights):
                 ptrs = _at_layer_numbers(num_experts, expert_ids,
                                          [pinned_gpu_address(weights[eid].data_ptr()) for eid in expert_ids])
-                tab = NBXTensor.from_numpy(ptrs)
+                tab = Tensor.from_numpy(ptrs)
                 base = weights[expert_ids[0]]
                 return tab, base.stride(1), base.stride(0)
 
@@ -306,13 +306,13 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
                 sc = _at_layer_numbers(num_experts, expert_ids, [weights[eid].scales.data_ptr() for eid in expert_ids])
                 mn = _at_layer_numbers(num_experts, expert_ids, [weights[eid].qmins.data_ptr() for eid in expert_ids])
                 base = weights[expert_ids[0]]
-                return ((NBXTensor.from_numpy(qw),
-                         NBXTensor.from_numpy(sc),
-                         NBXTensor.from_numpy(mn)),
+                return ((Tensor.from_numpy(qw),
+                         Tensor.from_numpy(sc),
+                         Tensor.from_numpy(mn)),
                         base.qweight.stride(0), base.qweight.stride(1),
                         base.scales.stride(0), base.scales.stride(1))
             ptrs = _at_layer_numbers(num_experts, expert_ids, [weights[eid].data_ptr() for eid in expert_ids])
-            ptr_table = NBXTensor.from_numpy(ptrs)
+            ptr_table = Tensor.from_numpy(ptrs)
             base = weights[expert_ids[0]]
             return ptr_table, base.stride(1), base.stride(0)
 

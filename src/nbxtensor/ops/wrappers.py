@@ -1,12 +1,12 @@
 """Triton Kernel Wrappers — triton mode execution layer.
 
 Each wrapper:
-  1. Receives NBXTensor
-  2. Allocates output via NBXTensor.empty (cudaMalloc)
+  1. Receives Tensor
+  2. Allocates output via Tensor.empty (cudaMalloc)
   3. Launches @triton.jit kernel
-  4. Returns NBXTensor
+  4. Returns Tensor
 
-Dependencies: triton, NBXTensor. Used exclusively by dispatch.py.
+Dependencies: triton, Tensor. Used exclusively by dispatch.py.
 """
 
 import os
@@ -17,8 +17,8 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -401,11 +401,11 @@ def _ensure_cuda(t):
 
 
 def _transfer_to_device(tensor, target_device_idx: int):
-    """Transfer NBXTensor to a different GPU via cudaMemcpy D2D."""
+    """Transfer Tensor to a different GPU via cudaMemcpy D2D."""
     if not hasattr(tensor, '_device_idx') or tensor._device_idx == target_device_idx:
         return tensor
     src = tensor.contiguous()
-    dst = NBXTensor.empty(src._shape, src._dtype, f"cuda:{target_device_idx}")
+    dst = Tensor.empty(src._shape, src._dtype, f"cuda:{target_device_idx}")
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
     return dst
 
@@ -444,15 +444,15 @@ def _prepare_binary(a, b):
     # into launch scalars). The *_scalar_dev kernels load the scalar
     # in-register with bit-exact host-path arithmetic (2026-08-15).
     def _dev_scalar(x):
-        # NBXTensor.device returns self (its own device context) — the
+        # Tensor.device returns self (its own device context) — the
         # canonical device string lives in _device ('cuda' / 'cpu').
-        return (isinstance(x, NBXTensor) and getattr(x, 'ndim', None) == 0
+        return (isinstance(x, Tensor) and getattr(x, 'ndim', None) == 0
                 and str(getattr(x, '_device', 'cpu')).startswith('cuda'))
 
     if _is_scalar(b):
         a = a.contiguous()
         set_device(a)
-        output = NBXTensor.empty_like(a)
+        output = Tensor.empty_like(a)
         if _dev_scalar(b):
             return a, b, output, a.numel(), None, "dev"
         return a, _to_scalar(b), output, a.numel(), None, True
@@ -461,7 +461,7 @@ def _prepare_binary(a, b):
         # Swap: tensor goes to `a`, scalar goes to `b`
         b = b.contiguous()
         set_device(b)
-        output = NBXTensor.empty_like(b)
+        output = Tensor.empty_like(b)
         if _dev_scalar(a):
             return b, a, output, b.numel(), None, "dev"
         return b, _to_scalar(a), output, b.numel(), None, True
@@ -489,7 +489,7 @@ def _prepare_binary(a, b):
         b = b.contiguous()
 
     set_device(a)
-    output = NBXTensor.empty_like(a)
+    output = Tensor.empty_like(a)
     return a, b, output, a.numel(), None, False
 
 
@@ -525,7 +525,7 @@ def _prepare_binary_strided(a, b):
     a_st = tuple(a._strides) or (0,)
     b_st = tuple(b._strides) or (0,)
     set_device(a)
-    output = NBXTensor.empty(tuple(out_shape), a._dtype, f"cuda:{a._device_idx}")
+    output = Tensor.empty(tuple(out_shape), a._dtype, f"cuda:{a._device_idx}")
     n = output.numel()
     return (a, b, output, n,
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(a_st, a._device_idx),
@@ -542,7 +542,7 @@ def _prepare_scalar_strided(a, b):
         a, b = b, a
     if not (_is_scalar(b) and hasattr(a, "_strides")) or a.is_contiguous():
         return None
-    if isinstance(b, NBXTensor):          # a device-resident 0-d scalar: the *_scalar_dev kernels' path
+    if isinstance(b, Tensor):          # a device-resident 0-d scalar: the *_scalar_dev kernels' path
         return None
     ndim = max(a.ndim, 1)
     if ndim > _NBX_MAX_NDIM:
@@ -550,7 +550,7 @@ def _prepare_scalar_strided(a, b):
     shape = tuple(a.shape) or (1,)
     st = tuple(a._strides) or (0,)
     set_device(a)
-    output = NBXTensor.empty(tuple(a.shape), a._dtype, f"cuda:{a._device_idx}")
+    output = Tensor.empty(tuple(a.shape), a._dtype, f"cuda:{a._device_idx}")
     return (a, _to_scalar(b), output, output.numel(),
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(st, a._device_idx), ndim)
 
@@ -566,14 +566,14 @@ def _prepare_comparison(a, b):
     if _is_scalar(b):
         a = a.contiguous()
         set_device(a)
-        output = NBXTensor.empty(a.shape, NBXDtype.bool_, device=a.device)
+        output = Tensor.empty(a.shape, DType.bool_, device=a.device)
         return a, _to_scalar(b), output, a.numel(), None, True
 
     if _is_scalar(a):
         # Swap: tensor goes to `a`, scalar goes to `b`
         b = b.contiguous()
         set_device(b)
-        output = NBXTensor.empty(b.shape, NBXDtype.bool_, device=b.device)
+        output = Tensor.empty(b.shape, DType.bool_, device=b.device)
         return b, _to_scalar(a), output, b.numel(), None, True
 
     # Align dtypes for comparison (both must be same type for the kernel)
@@ -597,7 +597,7 @@ def _prepare_comparison(a, b):
         b = b.contiguous()
 
     set_device(a)
-    output = NBXTensor.empty(a.shape, NBXDtype.bool_, device=a.device)
+    output = Tensor.empty(a.shape, DType.bool_, device=a.device)
     return a, b, output, a.numel(), None, False
 
 
@@ -607,7 +607,7 @@ def _is_integer_operand(x):
     if isinstance(x, int):
         return True
     dt = getattr(x, "dtype", None)
-    return hasattr(dt, "is_floating") and not dt.is_floating() and dt != NBXDtype.bool_
+    return hasattr(dt, "is_floating") and not dt.is_floating() and dt != DType.bool_
 
 
 def _int_division_widening_dtype(a, b):
@@ -617,37 +617,37 @@ def _int_division_widening_dtype(a, b):
     2026-09-28). The magnitude check is one reduction per integer division, a rare op."""
     from nbxtensor.backend.capabilities import backend_has_fp64
     if backend_has_fp64():
-        return NBXDtype.float64
+        return DType.float64
     limit = 1 << 24
     for t in (a, b):
         if hasattr(t, "to") and hasattr(t, "numel") and t.numel() > 0:
             # measured through float32 (exact below 2^24, and anything at or above it reads as such)
-            m = int(_red.amax_wrapper(_ew.abs_wrapper(t.to(NBXDtype.float32))).item())
+            m = int(_red.amax_wrapper(_ew.abs_wrapper(t.to(DType.float32))).item())
             if m >= limit:
                 raise RuntimeError(
                     f"ZERO FALLBACK: an integer division with |values| up to {m} on a backend with no "
                     f"float64 ('{__import__('nbxtensor.backend.runtime', fromlist=['gpu_backend']).gpu_backend()}'): "
                     f"the float32 widening is exact only below 2^24, and float64 is misread there. "
                     f"An integer division kernel is the extension that lifts this.")
-    return NBXDtype.float32
+    return DType.float32
 
 
 def _nbx_to_numpy(t):
-    """Generic NBXTensor → numpy (D2H). Zero torch."""
+    """Generic Tensor → numpy (D2H). Zero torch."""
     import numpy as np
     nb_dtype_to_np = {
-        NBXDtype.float32: np.float32,
-        NBXDtype.float16: np.float16,
-        NBXDtype.int32:   np.int32,
-        NBXDtype.int64:   np.int64,
+        DType.float32: np.float32,
+        DType.float16: np.float16,
+        DType.int32:   np.int32,
+        DType.int64:   np.int64,
     }
     dt = t.dtype
-    if dt == NBXDtype.bfloat16:
-        t = t.to(NBXDtype.float32)
-        dt = NBXDtype.float32
+    if dt == DType.bfloat16:
+        t = t.to(DType.float32)
+        dt = DType.float32
     np_dtype = nb_dtype_to_np.get(dt)
     if np_dtype is None:
-        t = t.to(NBXDtype.float32)
+        t = t.to(DType.float32)
         np_dtype = np.float32
     arr = np.empty(t.shape, dtype=np_dtype)
     import ctypes as _ct  # noqa: F401 — force DeviceAllocator path
@@ -656,17 +656,17 @@ def _nbx_to_numpy(t):
 
 
 def _reduction_dtype(op, dtype):
-    """The `dtype` keyword of aten::sum / aten::mean as an NBXDtype (None when absent). ATen casts the INPUT to it
+    """The `dtype` keyword of aten::sum / aten::mean as a DType (None when absent). ATen casts the INPUT to it
     before reducing, and the result carries it (`sum(x, -1, keepdim=True, dtype=torch.float32)` over a bf16 router's
     top-k weights, Ming-Lite-Omni-1.5's language model, 2026-10-14). A string the NBX dtypes do not know is refused."""
-    if dtype is None or isinstance(dtype, NBXDtype):
+    if dtype is None or isinstance(dtype, DType):
         return dtype
     if isinstance(dtype, dict) and dtype.get("type") == "dtype":
         dtype = dtype.get("value")
     name = str(dtype).replace("torch.", "")
-    nbx = getattr(NBXDtype, name, None)
+    nbx = getattr(DType, name, None)
     if nbx is None:
-        raise RuntimeError(f"ZERO FALLBACK: {op} dtype {dtype!r} is not a known NBXDtype.")
+        raise RuntimeError(f"ZERO FALLBACK: {op} dtype {dtype!r} is not a known DType.")
     return nbx
 
 

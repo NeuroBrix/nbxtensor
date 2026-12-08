@@ -2,7 +2,7 @@
 
 Interpreter teardown clears modules in reverse import order: `nbxtensor.memory.slab` is cleared while a tensor it
 would free is still referenced, and its globals (`ACTIVE_SLABS`) are None. A free reaching the interceptor then raises
-"TypeError: 'NoneType' object is not iterable" inside `NBXTensor.__del__`, which Python prints as "Exception ignored"
+"TypeError: 'NoneType' object is not iterable" inside `Tensor.__del__`, which Python prints as "Exception ignored"
 (Mac M4 Pro, 2026-11-19: the library suite printed it twice after "1428 passed"). The process is exiting and the
 driver takes every device buffer back with it, so a tensor freed while the interpreter finalizes frees nothing.
 
@@ -15,8 +15,8 @@ import textwrap
 CHILD = textwrap.dedent("""
     from nbxtensor.memory import slab as S
     from nbxtensor.memory.allocator import DeviceAllocator as DA
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
 
     DA.free_direct = staticmethod(lambda ptr: None)
     DA.get_device = staticmethod(lambda: 0)
@@ -31,7 +31,7 @@ CHILD = textwrap.dedent("""
             self.t = None
     import builtins
     builtins._teardown_at_exit = Teardown(
-        NBXTensor(1 << 20, (4,), (1,), NBXDtype.float32, device="cuda", owns_data=True), vars(S))
+        Tensor(1 << 20, (4,), (1,), DType.float32, device="cuda", owns_data=True), vars(S))
     print("child done")
 """)
 

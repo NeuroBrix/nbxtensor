@@ -26,7 +26,7 @@ import pytest
 pytest.importorskip("triton")
 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 E, K_, H, F, T = 4, 2, 64, 32, 6
 
@@ -73,16 +73,16 @@ def test_the_layer_is_the_sum_of_each_devices_share(held):
     here, other = 0, 1
 
     def on_devices(w):
-        return [NBXTensor.from_numpy(w[e], device=here) if e % 2 == 0 or held == "one_device"
-                else transfer_tensor(NBXTensor.from_numpy(w[e], device=here), other) for e in range(E)]
+        return [Tensor.from_numpy(w[e], device=here) if e % 2 == 0 or held == "one_device"
+                else transfer_tensor(Tensor.from_numpy(w[e], device=here), other) for e in range(E)]
     lists = [on_devices(w) for w in (gate, up, down)]
     tables = build_ptr_tables(*lists)
     assert len(tables.device_experts) == (1 if held == "one_device" else 2)
     DeviceAllocator.set_device(here)
     DeviceAllocator.ensure_triton_device(here)
     out = fused_moe_across_devices(
-        NBXTensor.from_numpy(h, device=here), NBXTensor.from_numpy(idx.reshape(-1).astype(np.int64), device=here),
-        NBXTensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, MOE_BLOCK_M, here)
+        Tensor.from_numpy(h, device=here), Tensor.from_numpy(idx.reshape(-1).astype(np.int64), device=here),
+        Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, MOE_BLOCK_M, here)
     got = np.asarray(out.numpy(), dtype=np.float64).reshape(T, H)
     ref = _oracle(h, idx, sc, gate, up, down)
     rel = np.abs(got - ref).max() / np.abs(ref).max()

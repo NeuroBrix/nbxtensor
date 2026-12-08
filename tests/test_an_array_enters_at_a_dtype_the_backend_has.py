@@ -1,4 +1,4 @@
-"""`NBXTensor.from_numpy_as(arr, dtype, device)`: a float64 array (a positional embedding from its formula) enters as
+"""`Tensor.from_numpy_as(arr, dtype, device)`: a float64 array (a positional embedding from its formula) enters as
 a tensor of `dtype` with the values the formula gave, on every backend; `new_tensor` places values at a tensor's own
 dtype and card.
 
@@ -16,9 +16,9 @@ import pytest
 
 from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.dtype.convert import f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
 
@@ -32,9 +32,9 @@ def _grid():
 @pytest.mark.parametrize("target", ["bfloat16", "float16", "float32"])
 def test_the_values_are_the_formulas_whatever_the_backend(target):
     g = _grid()
-    out = NBXTensor.from_numpy_as(g, target, device=0)
+    out = Tensor.from_numpy_as(g, target, device=0)
     assert out.nbx_dtype.name == target
-    got = out.to(NBXDtype.float32).numpy().astype(np.float32); DeviceAllocator.device_synchronize()
+    got = out.to(DType.float32).numpy().astype(np.float32); DeviceAllocator.device_synchronize()
     assert np.isfinite(got).all(), f"{int((~np.isfinite(got)).sum())} non-finite values in the placed embedding"
     if target == "bfloat16":
         want_bits = f32_to_bf16_bits(g.astype(np.float32))
@@ -44,9 +44,9 @@ def test_the_values_are_the_formulas_whatever_the_backend(target):
 
 
 def test_new_tensor_takes_the_tensor_s_dtype_and_card_and_leaves_the_current_device():
-    like = NBXTensor.zeros((2, 3), dtype=NBXDtype.float16, device="cuda:0")
+    like = Tensor.zeros((2, 3), dtype=DType.float16, device="cuda:0")
     before = DeviceAllocator.get_device()
     t = like.new_tensor(np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
-    assert t.nbx_dtype == NBXDtype.float16 and t.device_idx == like.device_idx
+    assert t.nbx_dtype == DType.float16 and t.device_idx == like.device_idx
     assert DeviceAllocator.get_device() == before
-    assert np.array_equal(t.to(NBXDtype.float32).numpy(), np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
+    assert np.array_equal(t.to(DType.float32).numpy(), np.arange(6, dtype=np.float32).reshape(2, 3) / 4)

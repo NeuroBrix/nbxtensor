@@ -5,7 +5,7 @@ on many rows (the fused kernel) and one row (the decode path), in bf16 and fp32.
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+from nbxtensor.dtype.nbx_dtype import DType as D
 
 
 def _accelerator():
@@ -20,10 +20,10 @@ def test_the_matmul_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
     _accelerator()
     from nbxtensor.ops import elementwise_wrappers as EW
     from nbxtensor.ops import linalg_wrappers as LW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 10 + code)
-    a = NBXTensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)
-    b = NBXTensor.from_numpy((rng.standard_normal((256, 384)) * 0.1).astype(np.float32)).to(dt)
+    a = Tensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)
+    b = Tensor.from_numpy((rng.standard_normal((256, 384)) * 0.1).astype(np.float32)).to(dt)
     c = LW.mm(a, b)
     want = EW.silu(c) if code == 1 else EW.gelu(c, approximate="tanh" if code == 3 else "none")
     got = LW.mm(a, b, code)
@@ -38,11 +38,11 @@ def test_the_addmm_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
     _accelerator()
     from nbxtensor.ops import elementwise_wrappers as EW
     from nbxtensor.ops import linalg_wrappers as LW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 7 + code)
-    a = NBXTensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)
-    b = NBXTensor.from_numpy((rng.standard_normal((256, 384)) * 0.1).astype(np.float32)).to(dt)
-    bias = NBXTensor.from_numpy(rng.standard_normal((384,)).astype(np.float32)).to(dt)
+    a = Tensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)
+    b = Tensor.from_numpy((rng.standard_normal((256, 384)) * 0.1).astype(np.float32)).to(dt)
+    bias = Tensor.from_numpy(rng.standard_normal((384,)).astype(np.float32)).to(dt)
     c = LW.addmm(bias, a, b)
     want = EW.silu(c) if code == 1 else EW.gelu(c, approximate="tanh" if code == 3 else "none")
     got = LW.addmm(bias, a, b, _epilogue=code)

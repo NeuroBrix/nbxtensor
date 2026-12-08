@@ -198,12 +198,12 @@ def test_the_pixart_multiply_runs_where_the_class_tile_faults(monkeypatch, tmp_p
     synthetic launches in the worker process (nothing of this launch enters the proof), the class moves, and the
     product is zeros."""
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops import elementwise_wrappers as EW
     from nbxtensor.ops.elementwise_launch import class_meta
     monkeypatch.setattr(ew_proof, "_TABLE", [None])
     monkeypatch.setattr(EW, "_ew_meta", lambda n: class_meta(65536, 4096, 2))
-    base = NBXTensor.from_numpy(np.arange(1, 64 * 576 + 1, dtype=np.float32).reshape(64, 576), device="cuda:0")
+    base = Tensor.from_numpy(np.arange(1, 64 * 576 + 1, dtype=np.float32).reshape(64, 576), device="cuda:0")
     x = base.narrow(1, 0, 1).unsqueeze(2)
     out = EW.mul(x, 0.0)
     assert out.numpy().shape == (64, 1, 1) and (out.numpy() == 0.0).all()
@@ -235,7 +235,7 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
     _fresh_proofs(monkeypatch, tmp_path)
     from nbxtensor.ops import token_bitmask as TB
     from nbxtensor.ops.elementwise_launch import class_meta, ew_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     cls = ew_bucket(vocab)
     from nbxtensor.ops import elementwise_launch as EL
     monkeypatch.setattr(EL, "ew_meta", lambda n: class_meta(cls, 2048, 8))      # token_bitmask imports it at use
@@ -245,7 +245,7 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
     mask = np.concatenate([TB.token_bitmask(a, vocab) for a in allowed])
 
     def check():
-        t = NBXTensor.from_numpy(x.copy())
+        t = Tensor.from_numpy(x.copy())
         TB.apply_token_bitmask(t, mask)
         got = t.numpy()
         for r, a in enumerate(allowed):
@@ -270,11 +270,11 @@ def test_a_one_d_kernel_far_above_the_largest_tile_agrees_on_every_candidate(mon
     _fresh_proofs(monkeypatch, tmp_path)
     from nbxtensor.ops import elementwise_wrappers as EW
     from nbxtensor.ops.elementwise_launch import class_meta, ew_bucket
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     n = 100003
     monkeypatch.setattr(EW, "_ew_meta", lambda k: class_meta(ew_bucket(n), 1024, 4))
     x = np.arange(n, dtype=np.float32)
-    out = EW.mul(NBXTensor.from_numpy(x), 3.0).numpy()
+    out = EW.mul(Tensor.from_numpy(x), 3.0).numpy()
     assert np.array_equal(out, x * 3.0)
     recs = [r for r in ew_proof.table().kept.values() if r["kernel"] == "mul_scalar_kernel"]
     assert recs and recs[0]["dissent"] == [] and recs[0]["refused"] is None

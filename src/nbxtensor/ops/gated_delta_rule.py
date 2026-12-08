@@ -39,15 +39,15 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
+from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.ops.launch_keys import gated_delta_rule_launches  # noqa: F401  the op's launches, beside it
 from nbxtensor.ops._configs import nbx_autotune
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 #: The dtypes q, k, v and beta may arrive in (the model's); g and the state are float32 by the op's contract.
-GATED_DELTA_RULE_INPUT_DTYPES = (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32)
+GATED_DELTA_RULE_INPUT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
 #: The compute dtypes this release runs the recurrence in.
-GATED_DELTA_RULE_COMPUTE_DTYPES = (NBXDtype.float32,)
+GATED_DELTA_RULE_COMPUTE_DTYPES = (DType.float32,)
 #: The shortest sequence the op runs: one token (a call with no token has nothing to read or write).
 GATED_DELTA_RULE_MIN_LENGTH = 1
 
@@ -144,8 +144,8 @@ def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> tuple:
     return B, L, Hk, Hv, dk, dv
 
 
-def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype) -> NBXDtype:
-    """The compute dtype, after each operand's DTYPE (an `NBXDtype`; `state` None when the op starts from zeros) is
+def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype) -> DType:
+    """The compute dtype, after each operand's DTYPE (an `DType`; `state` None when the op starts from zeros) is
     checked against the contract (q, k, v, beta at a model dtype; g and the state float32); a dtype the op does not
     take is refused by name. One check for the wrapper and its cost (`_cost.gated_delta_rule`): the declaration and the
     execution refuse the same operands."""
@@ -161,7 +161,7 @@ def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype) -> NBXDtype:
             raise ValueError(f"gated_delta_rule: {name} is {dt.name}; it must be one of "
                              f"{[d.name for d in GATED_DELTA_RULE_INPUT_DTYPES]}")
     for name, dt in (("g", g), ("state", state)):
-        if dt is not None and dt != NBXDtype.float32:
+        if dt is not None and dt != DType.float32:
             raise ValueError(f"gated_delta_rule: {name} is {dt.name}; it must be float32 (the op's contract: "
                              f"the decay and the state are float32, the state never narrowed)")
     return cd
@@ -179,8 +179,8 @@ def gated_delta_rule_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm: bool, e
     """
     B, L, Hk, Hv, dk, dv = gated_delta_rule_shapes(q, k, v, g, beta, state)
     gated_delta_rule_dtypes(*(None if t is None else t.nbx_dtype for t in (q, k, v, g, beta, state)), compute_dtype)
-    out = NBXTensor.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
-    state_out = NBXTensor.empty((B, Hv, dk, dv), dtype=NBXDtype.float32, device=v.device)
+    out = Tensor.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
+    state_out = Tensor.empty((B, Hv, dk, dv), dtype=DType.float32, device=v.device)
     state_in = state_out if state is None else state
     set_device(v)
     gated_delta_rule_scan_kernel[lambda META: (B, Hv, triton.cdiv(dv, META['BV']))](
@@ -229,7 +229,7 @@ def _gated_delta_rule_census() -> dict:
     return doc
 
 
-def gated_delta_rule_path(B: int, L: int, Hk: int, Hv: int, dk: int, dv: int, dtype: NBXDtype) -> str:
+def gated_delta_rule_path(B: int, L: int, Hk: int, Hv: int, dk: int, dv: int, dtype: DType) -> str:
     """The form a call runs, from its dimensions and its inputs' dtype (v's): "serial" for one token (the token step);
     otherwise the census cell of (B, Hk, Hv, dk, dv, dtype) answers: "chunked" when the cell certifies the chunked form
     from a length the call reaches, "serial" when it does not. Dimensions in no cell are refused by name: the census

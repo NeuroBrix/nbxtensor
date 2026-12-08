@@ -67,10 +67,10 @@ def test_on_a_card_an_autotuned_candidate_compiles_through_the_bound():
     pytest.importorskip("triton")
     import numpy as np
     import triton
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.moe_route import moe_route_kernel
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     try:
         DeviceAllocator.set_device(0)
     except Exception as e:                                         # pragma: no cover
@@ -78,10 +78,10 @@ def test_on_a_card_an_autotuned_candidate_compiles_through_the_bound():
     if CB.bound_s() is None:                                       # pragma: no cover
         pytest.skip("this profile declares no autotune.compile_bound_s")
     T, H, E, K = 2, 64, 8, 2
-    x = NBXTensor.from_numpy(np.ones((T, H), np.float32), device="cuda:0")
-    w = NBXTensor.from_numpy(np.ones((E, H), np.float32), device="cuda:0")
-    idx = NBXTensor.from_numpy(np.zeros((T, K), np.int64), device="cuda:0")
-    wt = NBXTensor.from_numpy(np.zeros((T, K), np.float32), device="cuda:0")
+    x = Tensor.from_numpy(np.ones((T, H), np.float32), device="cuda:0")
+    w = Tensor.from_numpy(np.ones((E, H), np.float32), device="cuda:0")
+    idx = Tensor.from_numpy(np.zeros((T, K), np.int64), device="cuda:0")
+    wt = Tensor.from_numpy(np.zeros((T, K), np.float32), device="cuda:0")
     args = (x, w, wt, idx, wt, T, E, H, K, 1, 1, 0, *x.stride(), *w.stride(), 0, 0.0, 0.0, 1.0)
     kwargs = dict(SIGMOID=False, HAS_BIAS=False, GROUPED=False, GROUP_TOP2=False, RENORM=False,
                   BLOCK_E=triton.next_power_of_2(E), BLOCK_G=1, BLOCK_K=triton.next_power_of_2(K),

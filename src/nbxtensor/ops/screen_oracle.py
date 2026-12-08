@@ -51,7 +51,7 @@ _NP = {"fp16": np.float16, "float16": np.float16,
 def _to_f64(t) -> Optional[np.ndarray]:
     """A live operand as float64, or None when it cannot be read here."""
     try:
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
+        from nbxtensor.dtype.nbx_dtype import DType
         # ONE path to host memory, for every dtype. The bf16 case used to read
         # the device pointer directly with `ctypes.string_at`, which crosses NO
         # BARRIER -- so a buffer a kernel had just written was read before the
@@ -72,7 +72,7 @@ def _to_f64(t) -> Optional[np.ndarray]:
         # size to `PyBytes_FromStringAndSize` as a C int, so any buffer of
         # 2 GiB or more returns "Negative size", confirmed live on this machine.
         host = t.to_cpu() if getattr(t, "_device", "cpu") != "cpu" else t
-        if getattr(t, "_dtype", None) == NBXDtype.bfloat16:
+        if getattr(t, "_dtype", None) == DType.bfloat16:
             # numpy has no bf16; the bits are the top half of an fp32 and
             # travel in a uint16 container.
             bits = np.asarray(host.numpy()).view(np.uint16).astype(np.uint32)
@@ -208,20 +208,20 @@ def fp64_footprint(buffers) -> int:
     """The host bytes a FULL reference would hold for these device buffers: every element in
     float64, whatever it is on the device. The screening budget is a rule about cost, and the
     oracle's cost is this number, not the buffers' device bytes — a 537 MB bf16 input is 2.1 GB
-    of float64 before the first tap is computed. The element size comes from `NBXDtype`, the
+    of float64 before the first tap is computed. The element size comes from `DType`, the
     one authority (`_writable_buffers` records `dtype.name`, the enum's own name); a name the
     enum does not know is a refusal, never a guess."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size, parse_dtype
+    from nbxtensor.dtype.nbx_dtype import DType, dtype_size, parse_dtype
     total = 0
     for _addr, nbytes, dtype in buffers:
-        # `_writable_buffers` records `value.dtype.name`, and `NBXTensor.dtype` is the TRITON
+        # `_writable_buffers` records `value.dtype.name`, and `Tensor.dtype` is the TRITON
         # dtype (`fp16`, `bf16`, `fp32`, ...) — the engine's own parser knows those spellings
         # beside the enum's; anything neither knows is refused, never guessed.
         name = str(dtype)
         try:
-            nbx = NBXDtype[name] if name in NBXDtype.__members__ else parse_dtype(name)
+            nbx = DType[name] if name in DType.__members__ else parse_dtype(name)
         except (KeyError, ValueError):
-            raise ValueError(f"the screen cannot size a buffer of dtype {dtype!r}: not an NBXDtype") from None
+            raise ValueError(f"the screen cannot size a buffer of dtype {dtype!r}: not a DType") from None
         total += int(nbytes) * 8 // dtype_size(nbx)
     return total
 

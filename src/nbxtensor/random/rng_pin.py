@@ -13,7 +13,7 @@ noise when they execute the same DAG (same op order + shapes). Two uses:
    VibeVoice diffusion seeded noise.
 
 Zero torch: this module returns numpy arrays. The Triton side wraps them as
-`NBXTensor.from_numpy`; the PyTorch side wraps them as `torch.from_numpy`. The
+`Tensor.from_numpy`; the PyTorch side wraps them as `torch.from_numpy`. The
 draw order/shape must match across engines for the arrays to be bit-identical;
 both run the same component DAG, so they do.
 """

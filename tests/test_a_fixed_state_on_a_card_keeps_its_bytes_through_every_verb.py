@@ -11,14 +11,14 @@ import numpy as np
 import pytest
 
 from nbxtensor import device
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import fixed_state as F
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.ops.index_wrappers import index_select_wrapper
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
-KINDS = {"recurrent": (["batch", 4, 128, 128], NBXDtype.float32, np.float32),
-         "conv": (["batch", 640, 3], NBXDtype.bfloat16, np.uint16)}
+KINDS = {"recurrent": (["batch", 4, 128, 128], DType.float32, np.float32),
+         "conv": (["batch", 640, 3], DType.bfloat16, np.uint16)}
 OPS = ("l0", "l1", "l2")
 BATCH = 4
 
@@ -56,11 +56,11 @@ def test_every_verb_keeps_the_declared_bytes_on_the_card(card, kind):
     rng = np.random.default_rng(11)
     src = {op: _random(rng, d.shape(BATCH), npd) for op in OPS}
     for op in OPS:
-        s.write(op, NBXTensor.from_numpy(src[op], dtype=dtype, device=card))
+        s.write(op, Tensor.from_numpy(src[op], dtype=dtype, device=card))
     assert all(np.array_equal(_host(s.tensor(op), npd), src[op]) for op in OPS)
 
     index = [3, 3, 0, 1]
-    witness = {op: _host(index_select_wrapper(s.tensor(op), 0, NBXTensor.from_numpy(
+    witness = {op: _host(index_select_wrapper(s.tensor(op), 0, Tensor.from_numpy(
         np.array(index, dtype=np.int64), device=card)), npd) for op in OPS}
     s.copy()
     s.reorder(index)

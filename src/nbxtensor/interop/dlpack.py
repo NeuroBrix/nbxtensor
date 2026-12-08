@@ -12,7 +12,7 @@ it is read here with ctypes, so nothing of the producer is imported. What the ca
   by name: the caller hands over host memory instead.
 
 Before (the audit of 2026-11-12, TENSOR_IN_ENGINE_A rows 93 and 95): the engine carried four copies of a torch to
-NBXTensor conversion: a CPU bfloat16 tensor failed in all four (`.numpy()`: numpy has no bfloat16), an MPS tensor in
+Tensor conversion: a CPU bfloat16 tensor failed in all four (`.numpy()`: numpy has no bfloat16), an MPS tensor in
 two, and on a CUDA card one wrapped a non-contiguous tensor's pointer with contiguous strides.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ _capsule_pointer.restype, _capsule_pointer.argtypes = ctypes.c_void_p, [ctypes.p
 _capsule_rename = ctypes.pythonapi.PyCapsule_SetName
 _capsule_rename.restype, _capsule_rename.argtypes = ctypes.c_int, [ctypes.py_object, ctypes.c_char_p]
 
-#: (DLPack type code, bits) -> (NBXDtype name, numpy container of the same width)
+#: (DLPack type code, bits) -> (DType name, numpy container of the same width)
 _DTYPES = {(2, 16): ("float16", "float16"), (4, 16): ("bfloat16", "uint16"), (2, 32): ("float32", "float32"),
            (2, 64): ("float64", "float64"), (0, 8): ("int8", "int8"), (0, 16): ("int16", "int16"),
            (0, 32): ("int32", "int32"), (0, 64): ("int64", "int64"), (1, 8): ("uint8", "uint8"),
@@ -85,7 +85,7 @@ def _taken(obj: Any) -> Tuple[_Owner, _DLTensor]:
 
 
 def _layout(t: _DLTensor, what: str):
-    """(NBXDtype name, numpy container, shape, element strides or None for C order)."""
+    """(DType name, numpy container, shape, element strides or None for C order)."""
     if t.dtype.lanes != 1:
         raise TypeError(f"from_dlpack: {what} has {t.dtype.lanes} lanes per element; only scalar elements are read")
     kind = _DTYPES.get((t.dtype.code, t.dtype.bits))
@@ -110,14 +110,14 @@ def _is_c_order(shape, strides) -> bool:
 
 def _from_host(t: _DLTensor, owner: _Owner, dtype: str, container: str, shape, strides, device):
     import numpy as np
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.tensor import Tensor
     item = np.dtype(container).itemsize
     count = 1
     for n in shape:
         count *= n
     if count == 0:
-        out = NBXTensor.from_numpy(np.zeros(shape, dtype=container), dtype=getattr(NBXDtype, dtype), device=device)
+        out = Tensor.from_numpy(np.zeros(shape, dtype=container), dtype=getattr(DType, dtype), device=device)
         owner.release()
         return out
     strides = strides or tuple(int(np.prod(shape[i + 1:], dtype=np.int64)) for i in range(len(shape)))
@@ -128,17 +128,17 @@ def _from_host(t: _DLTensor, owner: _Owner, dtype: str, container: str, shape, s
     view = np.lib.stride_tricks.as_strided(flat[first:], shape=shape, strides=tuple(s * item for s in strides))
     host = np.ascontiguousarray(view)                   # the values the producer shows, in C order: a copy
     owner.release()
-    return NBXTensor.from_numpy(host, dtype=getattr(NBXDtype, dtype), device=device)
+    return Tensor.from_numpy(host, dtype=getattr(DType, dtype), device=device)
 
 
 def from_dlpack(obj: Any, device: Optional[Any] = None):
-    """An NBXTensor of the elements `obj` exports through DLPack (`obj.__dlpack__()`). Host memory is copied onto
-    `device` (an index or "cuda:N"; the current device when None, as `NBXTensor.from_numpy` places); this backend's
+    """A Tensor of the elements `obj` exports through DLPack (`obj.__dlpack__()`). Host memory is copied onto
+    `device` (an index or "cuda:N"; the current device when None, as `Tensor.from_numpy` places); this backend's
     own device memory is wrapped in place, the producer's memory kept alive with it. Another vendor's device memory
     is refused by name."""
     from nbxtensor.backend.runtime import gpu_backend
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.tensor import Tensor
     owner, t = _taken(obj)
     what = f"a {type(obj).__name__} on DLPack device {t.device.device_type}:{t.device.device_id}"
     dtype, container, shape, strides = _layout(t, what)
@@ -150,9 +150,9 @@ def from_dlpack(obj: Any, device: Optional[Any] = None):
                            f"memory (a host copy of it) instead")
     address, card = int(t.data) + int(t.byte_offset), int(t.device.device_id)
     if strides is None or _is_c_order(shape, strides):
-        return NBXTensor.from_raw(address, shape, getattr(NBXDtype, dtype), "cuda", owns_data=False, device_idx=card,
+        return Tensor.from_raw(address, shape, getattr(DType, dtype), "cuda", owns_data=False, device_idx=card,
                                   base=owner)
-    view = NBXTensor(address, shape, strides, getattr(NBXDtype, dtype), "cuda", owns_data=False, device_idx=card,
+    view = Tensor(address, shape, strides, getattr(DType, dtype), "cuda", owns_data=False, device_idx=card,
                      base=owner)
     return view.contiguous()                            # the library's own strided copy, on the card
 

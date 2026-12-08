@@ -1,8 +1,8 @@
-"""Dtypes: the one table of widths (`dtypes.yml`) and its reader (the submodule `itemsize`), the enum (`NBXDtype`), promotion
+"""Dtypes: the one table of widths (`dtypes.yml`) and its reader (the submodule `itemsize`), the enum (`DType`), promotion
 (`promotion`) and precision by policy (`policy`). Resolved at first use: importing opens no runtime."""
 from nbxtensor._lazy import attach
 
-_NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("NBXDtype", "parse_dtype", "dtype_size")},
+_NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("DType", "parse_dtype", "dtype_size")},
           **{n: "nbxtensor.dtype.itemsize" for n in ("finfo", "FInfo", "kind", "canonical_name",
                                                      "known_dtypes")},
           **{n: "nbxtensor.dtype.promotion" for n in ("promoted", "binary_result", "scalar_result",

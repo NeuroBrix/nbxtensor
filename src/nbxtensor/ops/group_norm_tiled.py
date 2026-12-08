@@ -1,4 +1,4 @@
-"""The two passes of an exact tiled group norm on the Triton engine (`core/strategies/tiled_norm.py`'s NBXTensor twin):
+"""The two passes of an exact tiled group norm on the Triton engine (`core/strategies/tiled_norm.py`'s Tensor twin):
 the statistics of each (sample, group) over the WHOLE input, then a slice normalised with them.
 
 `group_norm_stats_kernel` is the first pass of `groupnorm.group_norm_forward_kernel` alone — the same fp32 sum and

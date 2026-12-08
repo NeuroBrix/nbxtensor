@@ -14,7 +14,7 @@ import pytest
 
 from nbxtensor.memory import deferred_frees as D
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _accelerator():
@@ -23,7 +23,7 @@ def _accelerator():
 
 
 def _t(n):
-    return NBXTensor.from_numpy(np.zeros(n, np.float32))
+    return Tensor.from_numpy(np.zeros(n, np.float32))
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def test_every_owning_device_is_synchronised_and_the_current_one_restored(monkey
 
 
 def test_the_queue_takes_every_slot_value_the_hot_loop_drops_lazy_proxies_included():
-    """The hot loop drops whatever a slot held: an NBXTensor, a QuantizedTensor or a fused op's lazy proxy (a broadcast
+    """The hot loop drops whatever a slot held: a Tensor, a QuantizedTensor or a fused op's lazy proxy (a broadcast
     clone, a residual chain). The queue sizes each by `nbytes()`; a broadcast-clone proxy had only `_nbytes` and the run
     failed on CUDA (Sana 512 --triton, 2026-11-12). Every one now answers `nbytes()`."""
     from nbxtensor.ops import fused_upsample_conv as F, residual_chain as R

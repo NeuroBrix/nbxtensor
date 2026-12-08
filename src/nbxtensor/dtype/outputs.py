@@ -1,6 +1,6 @@
 """The output dtype of an op (DESIGN rule 12: the mechanism in the library): read from the op's built record, or
 decided by the cast-back rule of an op computed in float32 inside a half forward. Pure functions of dtype names and of
-a plain dict; the one definition every engine imports (an engine holding torch dtypes, NBXDtype or strings reads the
+a plain dict; the one definition every engine imports (an engine holding torch dtypes, DType or strings reads the
 same answer: only the last dotted segment of a dtype's name is read).
 """
 from __future__ import annotations

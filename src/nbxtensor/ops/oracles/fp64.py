@@ -529,7 +529,7 @@ def moe_route_oracle(hidden, router_weight, choice_bias, *, score_fn: str, top_k
 
 
 def host_values(t) -> np.ndarray:
-    """A kernel's output as NUMBERS, whatever dtype it carries: `NBXTensor.numpy()` hands bf16 back as 2-byte void
+    """A kernel's output as NUMBERS, whatever dtype it carries: `Tensor.numpy()` hands bf16 back as 2-byte void
     items (numpy has no bfloat16), decoded here exactly through `bf16_bits_to_f32`."""
     host = t.numpy()
     dt = getattr(host, "dtype", None)

@@ -31,7 +31,7 @@ def gather_and_pin(held: MutableMapping) -> HostPin:
 
     Example::
 
-        held = {"w": (raw_bytes, (4096, 4096), NBXDtype.float16)}
+        held = {"w": (raw_bytes, (4096, 4096), DType.float16)}
         pin = nbxtensor.memory.gather_and_pin(held)      # held["w"][0] is now a slice of one page-locked block
         if not pin.device_visible:
             ...                                          # pin.reason says why; the bytes serve pageable

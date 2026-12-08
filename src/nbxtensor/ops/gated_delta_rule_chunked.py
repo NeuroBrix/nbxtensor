@@ -47,10 +47,10 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.ops.gated_delta_rule import gated_delta_rule_dtypes, gated_delta_rule_shapes
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 #: The tokens solved together, and the sub-block of the fused triangular solve: the solve is written for exactly four
 #: sub-blocks (fla's fused path), so the chunk is four times the sub-block.
@@ -446,9 +446,9 @@ def gated_delta_rule_chunked_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm:
     the float32 workspace `gated_delta_rule_chunked_workspace` names."""
     B, L, Hk, Hv, dk, dv = gated_delta_rule_shapes(q, k, v, g, beta, state)
     gated_delta_rule_dtypes(*(None if t is None else t.nbx_dtype for t in (q, k, v, g, beta, state)), compute_dtype)
-    out = NBXTensor.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
-    state_out = NBXTensor.empty((B, Hv, dk, dv), dtype=NBXDtype.float32, device=v.device)
-    ws = {name: NBXTensor.empty(shape, dtype=NBXDtype.float32, device=v.device)
+    out = Tensor.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
+    state_out = Tensor.empty((B, Hv, dk, dv), dtype=DType.float32, device=v.device)
+    ws = {name: Tensor.empty(shape, dtype=DType.float32, device=v.device)
           for name, shape in gated_delta_rule_chunked_workspace(B, L, Hv, dk, dv).items()}
     set_device(v)
     gated_delta_rule_chunked_launch(q, k, v, g, beta, state, out, state_out, ws, qk_l2norm=qk_l2norm, eps=eps,

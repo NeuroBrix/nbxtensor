@@ -29,13 +29,13 @@ pytest.importorskip("triton")
 from nbxtensor.backend import launcher as L  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 
 def _matmul(m, n, k):
     rng = np.random.default_rng(0)
-    a = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((m, k)) * 0.1).astype(np.float16)))
-    b = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((k, n)) * 0.1).astype(np.float16)))
+    a = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((m, k)) * 0.1).astype(np.float16)))
+    b = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((k, n)) * 0.1).astype(np.float16)))
     fn = lambda: LW.mm(a, b)  # noqa: E731
     fn()
     DA.stream_synchronize(0)

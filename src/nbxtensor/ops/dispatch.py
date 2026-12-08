@@ -3,8 +3,8 @@
 Every op goes through this table: compute (GPU kernel) + metadata (CPU stride math).
 If an op is not here → CRASH. No fallback, no second path.
 
-Compute wrappers: wrappers.py. Metadata: NBXTensor methods.
-Dependencies: wrappers.py, NBXTensor. Used exclusively in --triton mode.
+Compute wrappers: wrappers.py. Metadata: Tensor methods.
+Dependencies: wrappers.py, Tensor. Used exclusively in --triton mode.
 """
 # The launch seam (R33, universal since 2026-09-05): every `kernel[grid](...)`
 # of the house library goes through the NeuroBrix launcher (Triton compiles,
@@ -62,7 +62,7 @@ def _tensor_to_int_or_none(val):
 
 
 # ============================================================================
-# METADATA OPS — pure Python, NBXTensor methods, CPU stride math
+# METADATA OPS — pure Python, Tensor methods, CPU stride math
 # ============================================================================
 
 def _report_invented_shape(x, shape):
@@ -74,7 +74,7 @@ def _report_invented_shape(x, shape):
     fire (a Kokoro-82M census with it set never created the file). `NBX_RESHAPE_REPORT=<file>`
     appends one record per call whose target has no -1 and whose element count does not match
     the input: an INVENTED shape. A -1 target is an inference and is not recorded. A 1-D
-    target is not exempt, because `NBXTensor.view` does not validate numel. The call has no
+    target is not exempt, because `Tensor.view` does not validate numel. The call has no
     op uid here, so a record carries shapes, not a uid. Default off, one env lookup per call,
     no behaviour change."""
     rep = os.environ.get("NBX_RESHAPE_REPORT")
@@ -109,7 +109,7 @@ def _report_invented_shape(x, shape):
 def _resolve_view_shape(x, shape):
     """Reconcile a build-baked view/reshape shape with the runtime numel.
 
-    NBXTensor.view does NOT validate numel — it re-strides blindly over the same
+    Tensor.view does NOT validate numel — it re-strides blindly over the same
     data_ptr, so a baked build dim that differs at runtime becomes a silent
     out-of-bounds view (not an error, unlike torch). The graph bakes build-time
     shapes; a variable-length model's runtime numel can differ (Kokoro predictor
@@ -157,7 +157,7 @@ def _resolve_view_shape(x, shape):
 
 def _meta_view(x, shape):
     """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included — the
-    graph was built under ATen, where this op copies nothing. `NBXTensor.view` copies a non-contiguous input, and
+    graph was built under ATen, where this op copies nothing. `Tensor.view` copies a non-contiguous input, and
     mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28)."""
     if isinstance(shape, (list, tuple)):
         shape = tuple(_resolve_view_shape(x, shape))
@@ -252,7 +252,7 @@ def _meta_slice(x, dim, start=None, end=None, step=1):
     # empty_like buffer that permute reads. Materialising the slice here made
     # copy_ write into a throwaway contiguous tensor, leaving the buffer unwritten
     # → zero self-attn Q/K → washed-out VACE/Wan2.2 (2026-06-28). The
-    # as_strided VIEW makes copy_ route through NBXTensor.copy_'s strided-dst
+    # as_strided VIEW makes copy_ route through Tensor.copy_'s strided-dst
     # branch (_strided_scatter) and scatter into the parent at the right stride.
     # Read consumers of a step>1 slice are flat-indexed kernels that already
     # self-guard with .contiguous() (the binary/elementwise _prepare_binary
@@ -268,7 +268,7 @@ def _meta_slice(x, dim, start=None, end=None, step=1):
 
 
 def _force_int(val):
-    """Force ANY value to Python int. Handles NBXTensor, scalars, etc."""
+    """Force ANY value to Python int. Handles Tensor, scalars, etc."""
     if isinstance(val, int):
         return val
     if isinstance(val, float):
@@ -335,8 +335,8 @@ def _meta_fill(x, value):
     # may be a non-contiguous view, e.g. a slice). Never mutate x in place: that
     # would corrupt other consumers of the input and (on a strided view) write the
     # wrong addresses under flat-indexed fill.
-    from nbxtensor.tensor import NBXTensor
-    if isinstance(value, NBXTensor):
+    from nbxtensor.tensor import Tensor
+    if isinstance(value, Tensor):
         value = value.item()
     if value is None:
         # Orphan scalar constant: an in-forward `mask[slice] = cnt` count baked
@@ -348,7 +348,7 @@ def _meta_fill(x, value):
         # Default to 0 here so both triton paths match the native 0-default (HAT
         # OCAB counter; the value is a build-time artefact, not runtime data).
         value = 0
-    out = NBXTensor.empty(x._shape, x._dtype, f"cuda:{x._device_idx}")
+    out = Tensor.empty(x._shape, x._dtype, f"cuda:{x._device_idx}")
     return out.fill_(value)
 
 def _meta_as_strided(x, size, stride, storage_offset=None):
@@ -458,8 +458,8 @@ def _meta_index(x, indices):
                 # All-False mask (the text-mode empty-visual stub path):
                 # a [0, tail...] gather — allocated directly, the select
                 # kernel has no zero-length grid.
-                from nbxtensor.tensor import NBXTensor
-                return NBXTensor.empty(
+                from nbxtensor.tensor import Tensor
+                return Tensor.empty(
                     [0] + list(x.shape[idx.ndim:]),
                     dtype=x.dtype, device=x.device)
             return _nbx_index_wrappers.index_select_wrapper(x_flat, 0, rows)
@@ -485,7 +485,7 @@ def _meta_index(x, indices):
         # size-1 dims stretch). First real consumer: the T5 attention-mask
         # application built with a pad-realistic stimulus (Allegro) —
         # extended_mask indexing uses [(1,1,1,1), (1,1,1,512)]. Compute the
-        # common broadcast shape, expand every index (NBXTensor.expand is a
+        # common broadcast shape, expand every index (Tensor.expand is a
         # zero-copy stride view), and fall through to the joint flat-select.
         ndim = max(t.ndim for t in idx_tensors)
         shapes = []
@@ -591,7 +591,7 @@ def _meta_weight_norm(v, g, dim=0, **kwargs):
 
 
 # ============================================================================
-# CREATION OPS — ATen signatures, Triton fill kernel, NBXTensor allocation
+# CREATION OPS — ATen signatures, Triton fill kernel, Tensor allocation
 #
 # Reference: FlagGems ops/{ones,zeros,full,arange}.py
 # Signatures match aten::ones, aten::zeros, etc.
@@ -613,10 +613,10 @@ def _extract_creation_args(args, kwargs):
 
 def _create_ones(*args, **kwargs):
     """aten::ones — fill with 1.0 via Triton fill kernel."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.fill_op import fill_kernel
     size, dtype, device = _extract_creation_args(args, kwargs)
-    out = NBXTensor.empty(size, dtype=dtype, device=device or 'cuda')
+    out = Tensor.empty(size, dtype=dtype, device=device or 'cuda')
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -626,27 +626,27 @@ def _create_ones(*args, **kwargs):
 
 def _create_zeros(*args, **kwargs):
     """aten::zeros — cudaMemset zero."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return NBXTensor.zeros(size, dtype=dtype, device=device or 'cuda')
+    return Tensor.zeros(size, dtype=dtype, device=device or 'cuda')
 
 
 def _create_empty(*args, **kwargs):
     """aten::empty — uninitialized allocation."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return NBXTensor.empty(size, dtype=dtype, device=device or 'cuda')
+    return Tensor.empty(size, dtype=dtype, device=device or 'cuda')
 
 
 def _create_full(*args, **kwargs):
     """aten::full — fill with arbitrary value via Triton fill kernel."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.fill_op import fill_kernel
     size = args[0] if args else kwargs.get('size', ())
     fill_value = args[1] if len(args) > 1 else kwargs.get('fill_value', 0)
     dtype = kwargs.get('dtype')
     device = kwargs.get('device', 'cuda')
-    out = NBXTensor.empty(size, dtype=dtype, device=device or 'cuda')
+    out = Tensor.empty(size, dtype=dtype, device=device or 'cuda')
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -656,11 +656,11 @@ def _create_full(*args, **kwargs):
 
 def _create_scalar_tensor(value=0, **kwargs):
     """aten::scalar_tensor — single-element tensor."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.fill_op import fill_kernel
     dtype = kwargs.get('dtype')
     device = kwargs.get('device', 'cuda')
-    out = NBXTensor.empty((1,), dtype=dtype, device=device or 'cuda')
+    out = Tensor.empty((1,), dtype=dtype, device=device or 'cuda')
     set_device(out)
     fill_kernel[_1d_grid_fixed(1)](out, float(value) if value is not None else 0.0, 1, **_ew(1))
     return out
@@ -672,7 +672,7 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
 
     Reference: FlagGems ops/arange.py — uses triton arange_func kernel.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.arange_op import arange_kernel
     import math
     if end is None:
@@ -688,9 +688,9 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
         raise ValueError("step must be non-zero")
     size = max(0, math.ceil((end - start) / step))
     if dtype is None:
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        dtype = NBXDtype.int64 if whole else NBXDtype.float32
-    out = NBXTensor.empty((size,), dtype=dtype, device=device or 'cuda')
+        from nbxtensor.dtype.nbx_dtype import DType
+        dtype = DType.int64 if whole else DType.float32
+    out = Tensor.empty((size,), dtype=dtype, device=device or 'cuda')
     if size > 0:
         BLOCK_SIZE = 128
         grid = (triton.cdiv(size, BLOCK_SIZE),)
@@ -701,15 +701,15 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
 
 def _create_zeros_like(x, *, dtype=None, layout=None, device=None,
                        pin_memory=None, **kwargs):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.zeros_like(x, dtype=dtype, device=device)
+    from nbxtensor.tensor import Tensor
+    return Tensor.zeros_like(x, dtype=dtype, device=device)
 
 
 def _create_ones_like(x, *, dtype=None, layout=None, device=None,
                       pin_memory=None, **kwargs):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.fill_op import fill_kernel
-    out = NBXTensor.empty_like(x, dtype=dtype, device=device)
+    out = Tensor.empty_like(x, dtype=dtype, device=device)
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -719,15 +719,15 @@ def _create_ones_like(x, *, dtype=None, layout=None, device=None,
 
 def _create_empty_like(x, *, dtype=None, layout=None, device=None,
                        pin_memory=None, **kwargs):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.empty_like(x, dtype=dtype, device=device)
+    from nbxtensor.tensor import Tensor
+    return Tensor.empty_like(x, dtype=dtype, device=device)
 
 
 def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
                       pin_memory=None, **kwargs):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.fill_op import fill_kernel
-    out = NBXTensor.empty_like(x, dtype=dtype, device=device)
+    out = Tensor.empty_like(x, dtype=dtype, device=device)
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -748,14 +748,14 @@ def _create_linspace(start, end, steps, *, dtype=None, layout=None,
     [start], not [end]); the bidirectional formula would yield `end`
     for that lone element, so it is special-cased through fill_kernel.
     """
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.linspace_op import linspace_kernel
     from nbxtensor.ops.fill_op import fill_kernel
     steps = int(steps)
     start = float(start)
     end = float(end)
-    out = NBXTensor.empty((steps,), dtype=dtype if dtype is not None else NBXDtype.float32,
+    out = Tensor.empty((steps,), dtype=dtype if dtype is not None else DType.float32,
                           device=device or 'cuda')
     if steps <= 0:
         return out
@@ -774,7 +774,7 @@ def _create_linspace(start, end, steps, *, dtype=None, layout=None,
 
 def _build_creation_ops():
     """Creation ops with proper ATen signatures."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
 
     return {
         "zeros": _create_zeros,
@@ -792,9 +792,9 @@ def _build_creation_ops():
         "arange": _create_arange,
         "linspace": _create_linspace,
         # Cat/Stack
-        "cat": lambda tensors, dim=0: NBXTensor.cat(tensors, dim),
-        "stack": lambda tensors, dim=0: NBXTensor.stack(tensors, dim),
-        "concat": lambda tensors, dim=0: NBXTensor.cat(tensors, dim),
+        "cat": lambda tensors, dim=0: Tensor.cat(tensors, dim),
+        "stack": lambda tensors, dim=0: Tensor.stack(tensors, dim),
+        "concat": lambda tensors, dim=0: Tensor.cat(tensors, dim),
     }
 
 
@@ -1104,7 +1104,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "unfold_backward": _nbx_conv_wrappers.unfold_backward_wrapper,
 
         # =================================================================
-        # METADATA OPS — CPU stride math, NBXTensor methods
+        # METADATA OPS — CPU stride math, Tensor methods
         # =================================================================
 
         # View/reshape
@@ -1180,7 +1180,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "equal": _meta_equal,
 
         # Complex views — real reinterprets (complex64 ↔ float[..,2]), see
-        # NBXTensor.view_as_real/view_as_complex/.real/.imag.
+        # Tensor.view_as_real/view_as_complex/.real/.imag.
         "view_as_real": lambda x: x.view_as_real(),
         "view_as_complex": lambda x: x.view_as_complex(),
         "real": lambda x: x.real,

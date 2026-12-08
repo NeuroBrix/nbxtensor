@@ -13,25 +13,25 @@ __all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack",
 
 def _scalar_dtype(value):
     """torch's dtype for a Python scalar: bool -> bool, int -> int64, float -> float32 (the default float dtype)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     if isinstance(value, bool):
-        return NBXDtype.bool_
+        return DType.bool_
     if isinstance(value, int):
-        return NBXDtype.int64
-    return NBXDtype.float32
+        return DType.int64
+    return DType.float32
 
 
 def tensor(data, dtype=None, device=None):
     """A new tensor holding a copy of `data` (a Python scalar, a nested list, or a NumPy array) on `device`. Without
     `dtype`, a NumPy array keeps its dtype and Python data takes torch's (bool -> bool, int -> int64, float ->
     float32, complex -> complex64). A dtype NumPy cannot hold (bfloat16, the float8 formats) is reached from the
-    float32 values by the library's cast, as torch converts a Python float through float32 to them. An NBXTensor is
+    float32 values by the library's cast, as torch converts a Python float through float32 to them. A Tensor is
     refused (`.clone()` copies one)."""
     import numpy as np
     from nbxtensor.dtype.itemsize import _dense_entry
-    from nbxtensor.tensor import NBXTensor
-    if isinstance(data, NBXTensor):
-        raise TypeError("nbxtensor.tensor: data is already an NBXTensor; .clone() copies it, .to(dtype) casts it")
+    from nbxtensor.tensor import Tensor
+    if isinstance(data, Tensor):
+        raise TypeError("nbxtensor.tensor: data is already a Tensor; .clone() copies it, .to(dtype) casts it")
     where = _placement(device, "nbxtensor.tensor")
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
@@ -46,10 +46,10 @@ def tensor(data, dtype=None, device=None):
     if want is not None:
         numpy_name = _dense_entry(want.name)[1].get("numpy")
         if numpy_name is None:                                   # bfloat16, float8: through float32, then the cast
-            out = NBXTensor.from_numpy(np.ascontiguousarray(arr, dtype=np.float32), device=where)
+            out = Tensor.from_numpy(np.ascontiguousarray(arr, dtype=np.float32), device=where)
             return out.to(dtype=want)
         arr = arr.astype(numpy_name)
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr), device=where)
+    return Tensor.from_numpy(np.ascontiguousarray(arr), device=where)
 
 
 def zeros(*size, dtype=None, device=None):
@@ -70,7 +70,7 @@ def empty(*size, dtype=None, device=None):
 def full(size, fill_value, dtype=None, device=None):
     """A tensor of `size` filled with `fill_value` (op `full`); without `dtype`, torch's dtype of the value (bool ->
     bool, int -> int64, float -> float32)."""
-    want = _scalar_dtype(fill_value) if dtype is None else _dtype(dtype)   # float16 is NBXDtype 0: never `or`
+    want = _scalar_dtype(fill_value) if dtype is None else _dtype(dtype)   # float16 is DType 0: never `or`
     return _op("full")(_size((size,)), fill_value, dtype=want, device=_placement(device, "nbxtensor.full"))
 
 
@@ -110,10 +110,10 @@ def frombuffer(buffer, dtype, count: int = -1, offset: int = 0, device=None):
     """A one-dimensional tensor of `dtype` holding a copy of the bytes of `buffer` (any object exposing the buffer
     protocol), `count` elements (-1: all) from byte `offset`, as torch's `frombuffer` reads them; bfloat16 and the
     float8 formats are read as their bits. A byte count that is not a whole number of elements is refused (no op: a
-    host copy placed by `NBXTensor.from_numpy`)."""
+    host copy placed by `Tensor.from_numpy`)."""
     import numpy as np
     from nbxtensor.dtype.itemsize import itemsize
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     want = _dtype(dtype)
     width = itemsize(want.name)
     container = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}[width]
@@ -123,7 +123,7 @@ def frombuffer(buffer, dtype, count: int = -1, offset: int = 0, device=None):
         raise ValueError(f"nbxtensor.frombuffer: {raw.size} bytes from offset {offset} are not {n} {want.name} "
                          f"elements of {width} bytes")
     bits = raw[: n * width].view(container)
-    return NBXTensor.from_numpy(np.array(bits), dtype=want, device=_placement(device, "nbxtensor.frombuffer"))
+    return Tensor.from_numpy(np.array(bits), dtype=want, device=_placement(device, "nbxtensor.frombuffer"))
 
 
 def quantile(input, q: float, dim: Optional[int] = None, keepdim: bool = False):
@@ -132,8 +132,8 @@ def quantile(input, q: float, dim: Optional[int] = None, keepdim: bool = False):
     the rank `q * (n - 1)` computed in the input's dtype, the two neighbours interpolated by op `lerp` (the result's
     last rounding is that op's: torch's own backends differ there); a slice holding a NaN answers NaN. float32 and
     float64 inputs, as torch's (ops `sort`, `narrow`, `movedim`, `lerp`, `isnan`, `where`)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    if input.nbx_dtype not in (NBXDtype.float32, NBXDtype.float64):
+    from nbxtensor.dtype.nbx_dtype import DType
+    if input.nbx_dtype not in (DType.float32, DType.float64):
         raise TypeError(f"nbxtensor.quantile: input dtype {input.nbx_dtype.name} is not float32 or float64")
     if not 0.0 <= float(q) <= 1.0:
         raise ValueError(f"nbxtensor.quantile: q={q} is not in [0, 1]")
@@ -160,8 +160,8 @@ def quantile(input, q: float, dim: Optional[int] = None, keepdim: bool = False):
 def _rank(q: float, n: int, dtype) -> float:
     """`q * (n - 1)` as torch computes it: in the input's dtype (q is made a tensor of it)."""
     import numpy as np
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    np_dt = np.float64 if dtype == NBXDtype.float64 else np.float32
+    from nbxtensor.dtype.nbx_dtype import DType
+    np_dt = np.float64 if dtype == DType.float64 else np.float32
     return float(np_dt(q) * np_dt(n - 1))
 
 

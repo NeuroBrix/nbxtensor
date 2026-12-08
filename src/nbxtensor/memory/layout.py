@@ -22,7 +22,7 @@ def aligned(nbytes: int, alignment: int = ARENA_ALIGNMENT) -> int:
 
 
 def tensor_nbytes(shape: Sequence[int], dtype) -> int:
-    """The bytes a dense tensor of `shape` holds at `dtype` (a name, a torch spelling or an NBXDtype, as `itemsize`)."""
+    """The bytes a dense tensor of `shape` holds at `dtype` (a name, a torch spelling or a DType, as `itemsize`)."""
     return numel(tuple(int(d) for d in shape)) * itemsize(dtype)
 
 

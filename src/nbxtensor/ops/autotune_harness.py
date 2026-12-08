@@ -50,7 +50,7 @@ NP_DTYPES = {"fp16": np.float16, "bf16": np.uint16, "fp32": np.float32, "fp64": 
 #: The integral dtypes: a mask or an index, drawn as zeros and ones.
 INTEGRAL = {"uint8", "uint16", "uint32", "uint64", "int1", "int8", "int16", "int32", "int64", "bool"}
 
-#: A key's dtype spelling where NBXTensor's differs (Triton's `int1` is a boolean tensor).
+#: A key's dtype spelling where Tensor's differs (Triton's `int1` is a boolean tensor).
 _SPEC_NBX = {"int1": "bool"}
 
 #: The batch a batched GEMM key is drawn at.
@@ -60,8 +60,8 @@ _HALF = ("fp16", "bf16", "fp32")
 
 
 def _nbx(name: str):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    return {"fp16": NBXDtype.float16, "bf16": NBXDtype.bfloat16, "fp32": NBXDtype.float32}[name]
+    from nbxtensor.dtype.nbx_dtype import DType
+    return {"fp16": DType.float16, "bf16": DType.bfloat16, "fp32": DType.float32}[name]
 
 
 class Synth(np.ndarray):
@@ -128,32 +128,32 @@ def spec(rng, shape, dtype_name, scale=0.1) -> ArgSpec:
 
 
 def upload(a):
-    """The NBXTensor the kernel receives, at the dtype the key names: a bf16 operand IS its bits (`from_numpy`'s
+    """The Tensor the kernel receives, at the dtype the key names: a bf16 operand IS its bits (`from_numpy`'s
     dtype names the dtype the bits already are), an `ArgSpec` an empty tensor of its shape."""
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     if isinstance(a, ArgSpec):
-        return NBXTensor.empty(a.shape, dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name))
+        return Tensor.empty(a.shape, dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name))
     if getattr(a, "key_dtype", None) == "bf16":
-        return NBXTensor.from_numpy(np.ascontiguousarray(np.asarray(a)), dtype=NBXDtype.bfloat16)
-    return NBXTensor.from_numpy(np.ascontiguousarray(np.asarray(a)))
+        return Tensor.from_numpy(np.ascontiguousarray(np.asarray(a)), dtype=DType.bfloat16)
+    return Tensor.from_numpy(np.ascontiguousarray(np.asarray(a)))
 
 
 def _upload_conv_weight(a, groups):
     """A convolution weight in the order the loader stores it on this arch (`launch_keys.conv_weight_layout`): a KRSC
     weight is timed and checked as the run reads it, the logical (K, C, R, S) tensor over channels-innermost memory."""
     from nbxtensor.ops import launch_keys as _lk
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     if not _lk.conv_weight_krsc(tuple(a.shape), groups, False, _lk.conv_weight_layout()):
         return upload(a)
     K, Cg, R, S = a.shape
     if isinstance(a, ArgSpec):
-        return NBXTensor.empty((K, R, S, Cg), dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name)).permute(0, 3, 1, 2)
+        return Tensor.empty((K, R, S, Cg), dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name)).permute(0, 3, 1, 2)
     bits = np.ascontiguousarray(np.asarray(a).transpose(0, 2, 3, 1))
     if getattr(a, "key_dtype", None) == "bf16":
-        return NBXTensor.from_numpy(bits, dtype=NBXDtype.bfloat16).permute(0, 3, 1, 2)
-    return NBXTensor.from_numpy(bits).permute(0, 3, 1, 2)
+        return Tensor.from_numpy(bits, dtype=DType.bfloat16).permute(0, 3, 1, 2)
+    return Tensor.from_numpy(bits).permute(0, 3, 1, 2)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -229,8 +229,8 @@ def gemm_rows(key: tuple, dts, unit_keyed: bool = False) -> int:
     (`launch_keys.gemm_row_representative`), not the bucket's top — there the matrix unit may take the GEMM and the
     wrapper never reaches the autotuner. A key no row count forms is refused."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    a = _nbx(dts[0]) if dts and dts[0] in _HALF else NBXDtype.float16
+    from nbxtensor.dtype.nbx_dtype import DType
+    a = _nbx(dts[0]) if dts and dts[0] in _HALF else DType.float16
     b = _nbx(dts[1]) if len(dts) > 1 and dts[1] in _HALF else a
     m = LK.gemm_row_representative(int(key[0]), a, b, unit_keyed)
     if m is None:
@@ -244,11 +244,11 @@ def conv_widths(key: tuple, x_dt: str, w_dt: str) -> Tuple[int, int]:
     key holds its W bucket's top, where the matrix unit may take it; drawn there the FMA kernel the key names never
     ran. A key no width forms is refused."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     (n, _ci, h, w, co, oh, ow, kh, kw, _sh, sw, _ph, pw, _dh, dw, groups) = [int(v) for v in key[:16]]
     if not (h == 1 and oh == 1):
         return w, ow                                # a 2-D conv's key holds its exact extents (`conv_width_key`)
-    x = _nbx(x_dt) if x_dt in _HALF else NBXDtype.float16
+    x = _nbx(x_dt) if x_dt in _HALF else DType.float16
     wd = _nbx(w_dt) if w_dt in _HALF else x
     x, wd = LK.conv_dtypes(x, wd)
     rep = LK.conv_width_representative(n, h, w, co, oh, kw, sw, pw, dw, groups, x, wd, kh)
@@ -399,14 +399,14 @@ def _ew(k):
     class's top whatever is drawn; its reference is the draw itself (each element's result is its own)."""
     import triton
     from nbxtensor.ops.elementwise_launch import ew_launch_kernel
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     top = int(k.filed[0])
     n = k.room.ew_count(int(k.key[0]), k.d(0, "fp32"), k.short)
     x = k.arr((n,), k.d(0, "fp32"))
 
     def run():
         xd = upload(x)
-        y = NBXTensor.empty_like(xd)
+        y = Tensor.empty_like(xd)
         ew_launch_kernel[lambda META: (triton.cdiv(n, META['BLOCK_SIZE']),)](xd, y, n, top)
         return y
     return run, ((lambda: np.asarray(x, dtype=np.float64)) if k.values else None), "y_ptr"
@@ -514,7 +514,7 @@ def _align(k):
     own `moe_align_block_size` (a key that names no block at the FMA kernel's block)."""
     from nbxtensor.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
     from nbxtensor.ops.autotune_bucket import class_floor
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     kernel = k.short[len("moe_align_"):-len("_kernel")]
     (at_bs, at_e, at_nb), out = _ALIGN_KEYS[kernel]
@@ -523,7 +523,7 @@ def _align(k):
     route = k.rng.integers(0, n_exp, size=nb).astype(np.int64)
 
     def run():
-        sids, eids, _npad = moe_align_block_size(NBXTensor.from_numpy(route), bs, n_exp, DeviceAllocator.get_device())
+        sids, eids, _npad = moe_align_block_size(Tensor.from_numpy(route), bs, n_exp, DeviceAllocator.get_device())
         return eids if kernel == "stage2" else sids
     oracle = (lambda: _align_reference(route, n_exp, nb, bs, kernel)) if k.values else None
     return run, oracle, out
@@ -549,13 +549,13 @@ def _expert_table(experts: List[Any]) -> Any:
 
 def _fused_moe_run(x, ws, score, route, w_dt, N, K, mul, divide):
     from nbxtensor.ops import moe_wrappers as MW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     nv, n_exp = int(x.shape[0]), len(ws)
     ptrs = _expert_table([upload(w) for w in ws])
-    sids, eids, npad = MW.moe_align_block_size(NBXTensor.from_numpy(route), MW.MOE_BLOCK_M, n_exp,
+    sids, eids, npad = MW.moe_align_block_size(Tensor.from_numpy(route), MW.MOE_BLOCK_M, n_exp,
                                                DeviceAllocator.get_device())
-    out = NBXTensor.zeros((nv, N), dtype=_nbx(w_dt))
+    out = Tensor.zeros((nv, N), dtype=_nbx(w_dt))
     MW.invoke_fused_moe(upload(x), ptrs, out, upload(score), sids, eids, npad, N, K, 1, K, 1,
                         mul_routed_weight=mul, topk_divide=divide)
     return out
@@ -579,12 +579,12 @@ def _fused_moe(k):
 def _moe_part_reduce(k):
     import triton
     from nbxtensor.ops import moe_decode_vec as MV
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     n_out, top_k = int(k.key[0]), int(k.key[1])
     part = k.arr((top_k, n_out), "fp32")
 
     def run():
-        out = NBXTensor.empty((n_out,), dtype=_nbx("fp32"))
+        out = Tensor.empty((n_out,), dtype=_nbx("fp32"))
         MV.moe_part_reduce_kernel[lambda META: (triton.cdiv(n_out, META["BLOCK_N"]),)](upload(part), out, n_out,
                                                                                        TOP_K=top_k)
         return out
@@ -594,9 +594,9 @@ def _moe_part_reduce(k):
 def _moe_vec_run(gate, x, ids, rw, ws, k_in, n_out, top_k, bf):
     import triton
     from nbxtensor.ops import moe_decode_vec as MV
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     tabs = [_expert_table(proj) for proj in [[upload(w) for w in proj] for proj in ws]]
-    out = NBXTensor.empty((top_k, n_out), dtype=_nbx("fp32"))
+    out = Tensor.empty((top_k, n_out), dtype=_nbx("fp32"))
     grid = lambda META: (top_k, triton.cdiv(n_out, META["BLOCK_N"]))     # noqa: E731
     if gate:
         MV.moe_gateup_vec_half_kernel[grid](upload(x), upload(ids), tabs[0], tabs[1], out, k_in, n_out, 1, k_in,
@@ -700,7 +700,7 @@ def _decode_reduce(k):
     """The combine after both split decodes, through `decode_reduce`: a batch of query rows, each split's partial
     output, running max and sum of exponentials drawn, some splits dead."""
     from nbxtensor.ops import attention_wrappers as AW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     split, groups, dv = int(k.key[0]), int(k.key[1]), int(k.key[2])
     if groups != 1:
         raise ValueError(f"no launch forms the reduce key {k.key}: every decode views its partials at GROUPS 1")
@@ -712,7 +712,7 @@ def _decode_reduce(k):
         mpart[dead], lpart[dead] = -np.inf, 0.0
 
     def run():
-        out = NBXTensor.empty((rows, 1, dv), dtype=_nbx(out_dt))
+        out = Tensor.empty((rows, 1, dv), dtype=_nbx(out_dt))
         AW.decode_reduce(upload(opart), upload(mpart), upload(lpart), out)
         return out
     return run, ((lambda: _reduce_reference(opart, mpart, lpart, rows, dv)) if k.values else None), "out_ptr"
@@ -737,7 +737,7 @@ def _paged(k):
     import math
     from nbxtensor.ops import attention_wrappers as AW
     from nbxtensor.ops import paged_decode_attn as PD
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     splits, pt, D, Dv, G = (int(x) for x in k.key[:5])
     T = splits * PD.PAGED_DECODE_SPLIT_POSITIONS
     if PD.paged_decode_splits(T) != splits:
@@ -750,8 +750,8 @@ def _paged(k):
     order = k.rng.permutation(pages).astype(np.int32)
     scale = 1.0 / math.sqrt(D)
     run = lambda: AW.paged_decode_attention(  # noqa: E731
-        upload(q), upload(kp), upload(vp), NBXTensor.from_numpy(order.reshape(1, pages)),
-        NBXTensor.from_numpy(np.array([T], dtype=np.int32)), scale, T, q_round=_nbx(kv_dt))
+        upload(q), upload(kp), upload(vp), Tensor.from_numpy(order.reshape(1, pages)),
+        Tensor.from_numpy(np.array([T], dtype=np.int32)), scale, T, q_round=_nbx(kv_dt))
     oracle = (lambda: _paged_reference(q, kp, vp, order, q_dt, kv_dt, T, G, D, scale)) if k.values else None
     return run, oracle, "opart_ptr"
 
@@ -1238,14 +1238,14 @@ def fused_moe_unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]
     if getattr(getattr(tuner, "base_fn", None), "__name__", None) != "fused_moe_kernel":
         return []
     from nbxtensor.ops import moe_wrappers as MW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     named = dict(zip(tuner.arg_names, args))
     a = named["a_ptr"]
     tiles = MW.fused_moe_unit_tiles(a)
     if not tiles:
         return []
-    route_t = NBXTensor.from_numpy(_routing_of(named))
+    route_t = Tensor.from_numpy(_routing_of(named))
     out = []
     for tile in tiles:
         s_, e_, n_ = MW.moe_align_block_size(route_t, tile["block_m"], int(named["NUM_EXPERTS"]),
@@ -1289,11 +1289,11 @@ def witness_ms(M: int, N: int, K: int, dtype: str, warmup: int, rep: int) -> flo
     seed), same timer every time, so a change in it is a change in the machine's regime."""
     from nbxtensor.backend import launcher as L
     from nbxtensor.ops import linalg_wrappers as LW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     npd = NP_DTYPES.get(dtype, np.float16)
     rng = np.random.default_rng(0)
-    a = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((M, K)) * 0.1).astype(npd)))
-    b = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((K, N)) * 0.1).astype(npd)))
+    a = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((M, K)) * 0.1).astype(npd)))
+    b = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((K, N)) * 0.1).astype(npd)))
     return float(L.do_bench(lambda: LW.mm(a, b), warmup=warmup, rep=rep, size_repetitions_by="kernel"))
 
 

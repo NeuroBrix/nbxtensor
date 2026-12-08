@@ -29,12 +29,12 @@ from nbxtensor.backend import faults  # noqa: E402
 from nbxtensor.backend import metal_device  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
 from nbxtensor.ops import index_wrappers as IW  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 
 def _embedding(ids):
     weight = np.arange(4 * 8, dtype=np.float32).reshape(4, 8)
-    out = IW.embedding(NBXTensor.from_numpy(weight), NBXTensor.from_numpy(np.asarray(ids, dtype=np.int64)))
+    out = IW.embedding(Tensor.from_numpy(weight), Tensor.from_numpy(np.asarray(ids, dtype=np.int64)))
     DA.stream_synchronize(0)
     return weight, out
 

@@ -8,7 +8,7 @@ import zlib
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 MODES = ["sum", "amax", "amin"]
 DTYPES = [np.float32, np.float16, np.int32, np.int64]
@@ -62,8 +62,8 @@ def test_scatter_reduce_without_self_keeps_what_no_index_reaches(mode, dtype, in
     _accelerator()
     from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
     x, index, src, dim, ref, reached = _case(mode, dtype, include_self)
-    got = scatter_reduce_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index),
-                                 NBXTensor.from_numpy(src), mode, include_self=include_self).numpy()
+    got = scatter_reduce_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index),
+                                 Tensor.from_numpy(src), mode, include_self=include_self).numpy()
     assert np.array_equal(got[~reached], x[~reached]), "a position no index reaches lost the input's value"
     if mode == "sum" and not np.issubdtype(dtype, np.integer):
         tol = 2e-3 if dtype == np.float16 else 1e-5

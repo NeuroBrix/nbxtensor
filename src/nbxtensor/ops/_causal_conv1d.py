@@ -5,14 +5,14 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 
 #: The input dtypes the causal convolution computes in: the depthwise kernel's float family.
-CAUSAL_CONV1D_DTYPES = (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32)
+CAUSAL_CONV1D_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
 
 
-def causal_conv1d_contract(x_shape, x: NBXDtype, w_shape, bias_shape=None, state_shape=None,
-                           state: Optional[NBXDtype] = None) -> Tuple[int, int, int, int]:
+def causal_conv1d_contract(x_shape, x: DType, w_shape, bias_shape=None, state_shape=None,
+                           state: Optional[DType] = None) -> Tuple[int, int, int, int]:
     """(B, C, L, K) of a causal convolution, or a refusal that names what is wrong: an input
     [B, C, L] (L >= 1) of a float dtype, a depthwise weight [C, K] or [C, 1, K] of K >= 2 taps, a
     bias [C], and a state of exactly the last taps-1 input columns [B, C, K-1] at the input's dtype."""

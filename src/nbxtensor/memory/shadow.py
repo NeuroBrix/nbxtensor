@@ -79,8 +79,8 @@ def _noop(*_a, **_k):
 
 
 def _dtype_name(d) -> str:
-    """A dtype read by its NAME, never by `str()` of it: `NBXDtype` is an `IntEnum`, and `str()` of one renders
-    `NBXDtype.bool_` on Python 3.10 and `9` on 3.11 — a match on `"bool" in str(dtype)` holds on one interpreter only."""
+    """A dtype read by its NAME, never by `str()` of it: `DType` is an `IntEnum`, and `str()` of one renders
+    `DType.bool_` on Python 3.10 and `9` on 3.11 — a match on `"bool" in str(dtype)` holds on one interpreter only."""
     return str(getattr(d, "name", d)).lower()
 
 
@@ -186,7 +186,7 @@ def _shadow_values() -> None:
     """A value born on the HOST is known to the shadow: `from_numpy` keeps a small array beside the tensor (in a table
     keyed by the shadow address: the tensor class carries no spare attribute), and every host read answers from it;
     any other value read answers its benign value (`_item_value`)."""
-    from nbxtensor.tensor import NBXTensor as T
+    from nbxtensor.tensor import Tensor as T
     _FROM_NUMPY[0] = T.from_numpy
     T.from_numpy = staticmethod(_from_numpy_shadow)
     T.item = _item_shadow

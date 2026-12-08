@@ -13,14 +13,14 @@ import gc
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import fixed_state as F
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 KINDS = {   # kind -> (shape, dtype, the numpy container of its bits)
-    "recurrent": (["batch", 2, 4, 3], NBXDtype.float32, np.float32),
-    "conv": (["batch", 5, 3], NBXDtype.bfloat16, np.uint16),
+    "recurrent": (["batch", 2, 4, 3], DType.float32, np.float32),
+    "conv": (["batch", 5, 3], DType.bfloat16, np.uint16),
 }
 OPS = ("layers.0.linear_attn", "layers.1.linear_attn", "layers.3.linear_attn")
 BATCH = 3
@@ -69,7 +69,7 @@ def _fill(state, kind, rng):
     src = {}
     for op in OPS:
         src[op] = _random(rng, state.declaration.shape(BATCH), npd)
-        state.write(op, NBXTensor.from_numpy(src[op], dtype=dtype))
+        state.write(op, Tensor.from_numpy(src[op], dtype=dtype))
     return src
 
 
@@ -170,7 +170,7 @@ def test_one_copy_is_kept_at_a_time_and_a_missing_copy_is_refused_by_name(host):
 def test_a_forgotten_state_frees_its_buffers_and_refuses_every_verb_by_name(host, kind):
     s = _state(kind)
     s.copy()
-    src = NBXTensor.from_numpy(_random(np.random.default_rng(5), s.declaration.shape(BATCH), KINDS[kind][2]),
+    src = Tensor.from_numpy(_random(np.random.default_rng(5), s.declaration.shape(BATCH), KINDS[kind][2]),
                                dtype=KINDS[kind][1])
     s.forget()
     gc.collect()
@@ -187,13 +187,13 @@ def test_a_write_that_is_not_the_declarations_is_refused_by_name(host, kind):
     shape, dtype, npd = KINDS[kind]
     s = _state(kind)
     rng = np.random.default_rng(6)
-    other = NBXDtype.float16 if dtype != NBXDtype.float16 else NBXDtype.float32
+    other = DType.float16 if dtype != DType.float16 else DType.float32
     with pytest.raises(ValueError, match="declared"):
-        s.write(OPS[0], NBXTensor.from_numpy(_random(rng, (BATCH + 1, *shape[1:]), npd), dtype=dtype))
+        s.write(OPS[0], Tensor.from_numpy(_random(rng, (BATCH + 1, *shape[1:]), npd), dtype=dtype))
     with pytest.raises(ValueError, match="declared"):
-        s.write(OPS[0], NBXTensor.zeros((BATCH, *shape[1:]), dtype=other, device="cuda:0"))
+        s.write(OPS[0], Tensor.zeros((BATCH, *shape[1:]), dtype=other, device="cuda:0"))
     with pytest.raises(ValueError, match="on its own card"):
-        s.write(OPS[0], NBXTensor.zeros((BATCH, *shape[1:]), dtype=dtype, device="cuda:1"))
+        s.write(OPS[0], Tensor.zeros((BATCH, *shape[1:]), dtype=dtype, device="cuda:1"))
     with pytest.raises(KeyError, match="not one it serves"):
         s.tensor("layers.2.self_attn")
 

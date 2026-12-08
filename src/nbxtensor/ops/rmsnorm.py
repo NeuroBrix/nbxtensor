@@ -92,7 +92,7 @@ _WEIGHT_ROUND_CODES = {"float32": 0, "float64": 0, "bfloat16": 1, "float16": 2}
 
 
 def weight_round_code(weight_dtype) -> int:
-    """The `WEIGHT_ROUND` constexpr for a weight declared in `weight_dtype` (an NBXDtype or its name)."""
+    """The `WEIGHT_ROUND` constexpr for a weight declared in `weight_dtype` (a DType or its name)."""
     name = getattr(weight_dtype, "name", weight_dtype)
     try:
         return _WEIGHT_ROUND_CODES[name]

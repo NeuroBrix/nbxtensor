@@ -9,7 +9,7 @@ import zlib
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 #: (input shape, index shape, dim): the shipped layouts, then indices smaller than the input on non-dim dims (and
 #: shorter or longer along dim) along every dim of 2-D to 4-D inputs
@@ -39,7 +39,7 @@ def test_gather_reads_every_index_coordinate_of_the_input(shape, ishape, dim):
     index = rng.integers(0, shape[dim], size=ishape, dtype=np.int64)
     coords = list(np.indices(ishape))
     coords[dim] = index
-    got = gather_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index)).numpy()
+    got = gather_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index)).numpy()
     assert got.shape == ishape and np.array_equal(got, x[tuple(coords)])
 
 
@@ -51,4 +51,4 @@ def test_gather_refuses_by_name_a_layout_the_merged_walk_cannot_address(shape, i
     x = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
     index = np.zeros(ishape, dtype=np.int64)
     with pytest.raises(RuntimeError, match="gather along dim .* cannot walk"):
-        gather_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index))
+        gather_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index))

@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -186,7 +186,7 @@ def mse_loss_wrapper(input, target,
     import math
     input, target = input.contiguous(), target.contiguous()
     if reduction == 0:
-        output = NBXTensor.empty_like(input)
+        output = Tensor.empty_like(input)
         set_device(input)
         mse_loss_none_kernel[_ew._1d_grid(input.numel())](
             input, target, output, input.numel(),
@@ -197,8 +197,8 @@ def mse_loss_wrapper(input, target,
     BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
     mid_size = triton.cdiv(M, BLOCK_SIZE)
     BLOCK_MID = triton.next_power_of_2(mid_size)
-    mid = NBXTensor.empty(mid_size, dtype=NBXDtype.float32, device=input.device)
-    out = NBXTensor.empty([], dtype=NBXDtype.float32, device=input.device)
+    mid = Tensor.empty(mid_size, dtype=DType.float32, device=input.device)
+    out = Tensor.empty([], dtype=DType.float32, device=input.device)
     set_device(input)
     mse_loss_partial_kernel[(mid_size,)](
         input, target, mid, M, BLOCK_SIZE=BLOCK_SIZE, reduction=reduction)
@@ -223,12 +223,12 @@ def nll_loss_wrapper(input, target,
     num_blocks = triton.cdiv(N, BLOCK_N)
 
     if reduction == 0:
-        out = NBXTensor.zeros(N, dtype=NBXDtype.float32, device=input.device)
+        out = Tensor.zeros(N, dtype=DType.float32, device=input.device)
     elif reduction == 1:
         # [sum_loss, sum_weight, counter, final_result]
-        out = NBXTensor.zeros(4, dtype=NBXDtype.float32, device=input.device)
+        out = Tensor.zeros(4, dtype=DType.float32, device=input.device)
     else:
-        out = NBXTensor.zeros(1, dtype=NBXDtype.float32, device=input.device)
+        out = Tensor.zeros(1, dtype=DType.float32, device=input.device)
 
     wgt_ptr = weight.contiguous() if weight is not None else None
 
@@ -263,8 +263,8 @@ def cross_entropy_wrapper(input, target,
     BLOCK_SIZE_BATCH = min(triton.next_power_of_2(batch_dim), 64)
     num_blocks = triton.cdiv(batch_dim, BLOCK_SIZE_BATCH)
 
-    output = NBXTensor.empty(num_blocks, dtype=NBXDtype.float32, device=input.device)
-    sum_weights = NBXTensor.empty(num_blocks, dtype=NBXDtype.float32, device=input.device) if weighted else output
+    output = Tensor.empty(num_blocks, dtype=DType.float32, device=input.device)
+    sum_weights = Tensor.empty(num_blocks, dtype=DType.float32, device=input.device) if weighted else output
 
     set_device(input)
     cross_entropy_loss_forward_kernel[(num_blocks,)](

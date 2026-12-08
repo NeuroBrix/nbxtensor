@@ -43,8 +43,8 @@ def _round_to(a32, name):
 
 
 def _dev(a, name):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy_as(np.ascontiguousarray(a, dtype=np.float32), name)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy_as(np.ascontiguousarray(a, dtype=np.float32), name)
 
 
 def _run(x, w, out_name, scale_by_weight=True):
@@ -53,10 +53,10 @@ def _run(x, w, out_name, scale_by_weight=True):
     from nbxtensor.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.ops.oracles.fp64 import host_values
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     rows, feat = x.shape
-    y = NBXTensor.empty(x.shape, dtype=NBXDtype[out_name], device=x.device)
+    y = Tensor.empty(x.shape, dtype=DType[out_name], device=x.device)
     c = prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows})[0]
     b = c.kwargs["BLOCK_SIZE_BATCH"]
     R.rms_norm_forward_kernel.fn[(triton.cdiv(rows, b),)](
@@ -132,9 +132,9 @@ DECLARED_CASES = [("bfloat16", "bfloat16"), ("bfloat16", "float32"), ("float16",
 def _wrapper(x, w, out_name, weight_dtype):
     from nbxtensor.ops.norm_wrappers import rms_norm
     from nbxtensor.ops.oracles.fp64 import host_values
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    wd = None if weight_dtype is None else NBXDtype[weight_dtype]
-    y = rms_norm(x, w, eps=1e-5, out_dtype=NBXDtype[out_name], weight_dtype=wd)
+    from nbxtensor.dtype.nbx_dtype import DType
+    wd = None if weight_dtype is None else DType[weight_dtype]
+    y = rms_norm(x, w, eps=1e-5, out_dtype=DType[out_name], weight_dtype=wd)
     return np.asarray(host_values(y), dtype=np.float32)
 
 

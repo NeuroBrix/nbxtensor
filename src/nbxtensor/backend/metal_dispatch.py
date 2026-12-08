@@ -138,11 +138,11 @@ def assert_block(pipe: Pipeline, layout) -> Any:
     only moves on a failure, and the check that reports it zeroes it again): triton-ext's `planKernelAbi` contract.
     It is checked later, never by a wait after the launch: at the next launch if the host already sees the failure,
     and after every flush (`metal_device.MetalRuntime.flush`)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.tensor import Tensor
     held = _ASSERT_BLOCKS.get(id(pipe))
     if held is None:
-        block = NBXTensor.zeros((max(int(layout.nbytes) // 4, 1),), dtype=NBXDtype.int32, device="cuda:0")
+        block = Tensor.zeros((max(int(layout.nbytes) // 4, 1),), dtype=DType.int32, device="cuda:0")
         held = _ASSERT_BLOCKS[id(pipe)] = (layout, block)
     _PENDING[id(pipe)] = held
     return held[1]

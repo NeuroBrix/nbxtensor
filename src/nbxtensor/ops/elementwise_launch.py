@@ -57,13 +57,13 @@ def ew_meta(n_elements: int) -> dict:
     if hit is not None:
         return hit
     from nbxtensor.ops.autotune_bucket import class_floor
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.launch_observer import launch_observer
     _census = launch_observer()                 # the application's launch observer (dry run), if any
     from nbxtensor.ops.autotune_cache import key_of
     rep = class_floor("elements", nb)
-    buf = NBXTensor.empty((rep,), dtype=NBXDtype.float32, device='cuda')
+    buf = Tensor.empty((rep,), dtype=DType.float32, device='cuda')
     args = (buf, buf, rep, nb)
     ew_launch_kernel[lambda META: (triton.cdiv(rep, META['BLOCK_SIZE']),)](*args)
     cfg = ew_launch_kernel.cache.get(key_of(ew_launch_kernel, args, {}))

@@ -67,7 +67,7 @@ def test_the_store_rule_holds_no_row_number():
 
 def test_the_wrapper_obeys_the_fact(record):
     from nbxtensor.ops import linalg_wrappers as W
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     record(decode_rows_full_precision=8, native_bf16=True, activations_fp16_safe=False)
     B, M, K, N = 2, 6, 32, 48
     if LK.matrix_unit_takes(F16, F16, M):
@@ -75,5 +75,5 @@ def test_the_wrapper_obeys_the_fact(record):
     rng = np.random.default_rng(1963)
     a_np = rng.standard_normal((B, M, K)).astype(np.float16)
     b_np = rng.standard_normal((B, K, N)).astype(np.float16)
-    a, b = (NBXTensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
+    a, b = (Tensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
     assert W.bmm(a, b).nbx_dtype == F32

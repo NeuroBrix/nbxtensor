@@ -23,12 +23,12 @@ def penalize_repeats(logits, seen_ids, penalty: float):
     sequence) penalised, in place; returned."""
     if seen_ids is None or penalty == 1.0:
         return logits
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
-    ids = seen_ids.numpy().reshape(-1) if isinstance(seen_ids, NBXTensor) else np.asarray(list(seen_ids))
-    row = logits.to(NBXDtype.float32).numpy().reshape(-1)
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.tensor import Tensor
+    ids = seen_ids.numpy().reshape(-1) if isinstance(seen_ids, Tensor) else np.asarray(list(seen_ids))
+    row = logits.to(DType.float32).numpy().reshape(-1)
     apply_repetition_penalty(row, ids.tolist(), penalty)
-    logits.copy_(NBXTensor.from_numpy(row.reshape(logits.shape), device=logits.device_idx))
+    logits.copy_(Tensor.from_numpy(row.reshape(logits.shape), device=logits.device_idx))
     return logits
 
 
@@ -36,8 +36,8 @@ def outside_nucleus(cumulative, top_p: float):
     """A bool tensor shaped like `cumulative` (running sums of probabilities sorted descending along the last axis):
     True where the sum BEFORE the token exceeds `top_p` — the first token never."""
     from nbxtensor.ops import elementwise_wrappers as E
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     past = E.gt(cumulative, top_p).numpy()
     shifted = np.zeros_like(past)
     shifted[..., 1:] = past[..., :-1]
-    return NBXTensor.from_numpy(shifted, device=cumulative.device_idx)
+    return Tensor.from_numpy(shifted, device=cumulative.device_idx)

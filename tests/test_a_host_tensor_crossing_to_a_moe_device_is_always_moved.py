@@ -15,9 +15,9 @@ Run: python -m pytest tests/test_a_host_tensor_crossing_to_a_moe_device_is_alway
 import ast
 import inspect
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import moe_fused, moe_multi_device
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _fused_transfer():
@@ -30,7 +30,7 @@ def test_a_host_tensor_whose_index_is_the_target_is_moved(monkeypatch):
     record = lambda t, dev: (moved.append((t, dev)), "moved")[1]  # noqa: E731
     monkeypatch.setattr(moe_multi_device, "transfer_tensor", record)
     monkeypatch.setattr(moe_fused, "transfer_tensor", record, raising=False)
-    host = NBXTensor.empty_cpu((4,), NBXDtype.float32)
+    host = Tensor.empty_cpu((4,), DType.float32)
     host._device_idx = 0
     assert host.is_cpu
     assert _fused_transfer()(host, 0) == "moved", "a host tensor with index 0 was handed to device 0 unmoved"

@@ -2,7 +2,7 @@
 when they were written by hand (tensor.py before M2) — the derivation changes no width, name or type string."""
 from nbxtensor.dtype import nbx_dtype as N
 
-D = N.NBXDtype
+D = N.DType
 HAND_SIZES = {D.float16: 2, D.bfloat16: 2, D.float32: 4, D.float64: 8, D.int8: 1, D.int16: 2, D.int32: 4,
               D.int64: 8, D.uint8: 1, D.bool_: 1, D.complex64: 8, D.complex128: 16}
 HAND_NAMES = {'float16': D.float16, 'fp16': D.float16, 'half': D.float16, 'bfloat16': D.bfloat16, 'bf16': D.bfloat16,

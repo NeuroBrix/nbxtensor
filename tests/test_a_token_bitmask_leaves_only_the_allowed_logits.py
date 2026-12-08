@@ -3,9 +3,9 @@ machine's accelerator; the layout is llguidance's / XGrammar's (bit v % 32 of in
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.token_bitmask import apply_token_bitmask, bitmask_words, token_bitmask
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _accelerator():
@@ -28,7 +28,7 @@ def test_only_the_allowed_logits_survive(vocab):
     x = rng.standard_normal((2, vocab)).astype(np.float32)
     allowed = [sorted(rng.choice(vocab, 17, replace=False)), [0, vocab - 1]]
     mask = np.concatenate([token_bitmask(a, vocab) for a in allowed])
-    t = NBXTensor.from_numpy(x)
+    t = Tensor.from_numpy(x)
     apply_token_bitmask(t, mask)
     got = t.numpy()
     for r, a in enumerate(allowed):
@@ -40,7 +40,7 @@ def test_only_the_allowed_logits_survive(vocab):
 
 def test_a_mask_of_the_wrong_shape_or_allowing_nothing_is_refused():
     _accelerator()
-    t = NBXTensor.from_numpy(np.zeros((1, 64), np.float32))
+    t = Tensor.from_numpy(np.zeros((1, 64), np.float32))
     with pytest.raises(ValueError, match="bitmask of"):
         apply_token_bitmask(t, np.zeros((1, 3), np.int32))
     with pytest.raises(RuntimeError, match="allows no token"):
@@ -54,8 +54,8 @@ def test_the_mask_kernel_launches_first_in_a_fresh_process():
     code = textwrap.dedent('''
         import sys, numpy as np
         from nbxtensor.ops.token_bitmask import apply_token_bitmask, token_bitmask
-        from nbxtensor.tensor import NBXTensor
-        t = NBXTensor.from_numpy(np.ones((1, 70), np.float32))
+        from nbxtensor.tensor import Tensor
+        t = Tensor.from_numpy(np.ones((1, 70), np.float32))
         apply_token_bitmask(t, token_bitmask([3, 69], 70))
         got = t.numpy()[0]
         assert got[3] == 1 and got[69] == 1 and np.isneginf(got[0]) and np.isneginf(got[68]), got
@@ -75,7 +75,7 @@ def test_logits_on_another_card_than_the_current_one_are_masked_on_their_card():
     vocab = 151936
     x = np.random.default_rng(1).standard_normal((1, vocab)).astype(np.float32)
     DeviceAllocator.set_device(1)
-    t = NBXTensor.from_numpy(x)
+    t = Tensor.from_numpy(x)
     assert t._device_idx == 1
     DeviceAllocator.set_device(0)
     apply_token_bitmask(t, token_bitmask([5, vocab - 1], vocab))

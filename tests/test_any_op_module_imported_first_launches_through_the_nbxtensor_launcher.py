@@ -2,7 +2,7 @@
 
 The seam (`nbxtensor.backend.launcher.install`) used to be installed only by `ops.wrappers`, the twelve
 `ops.*_wrappers` modules, `ops.token_bitmask` and `memory.kv_host_pages`. A process whose first launch came from any
-other module ran upstream Triton's launch path, which on Apple refuses an NBXTensor argument: the chunked gated delta
+other module ran upstream Triton's launch path, which on Apple refuses a Tensor argument: the chunked gated delta
 rule imported alone failed its first tuning with "TypeError: Arg 0: expected an MPS tensor, a SharedBuffer or the
 packed scalar bytes" (Mac M4 Pro, 2026-11-19), and passed when an earlier import had pulled `ops.wrappers`. Each
 kernel module now imports `ops._launch_seam` (or calls the install itself).

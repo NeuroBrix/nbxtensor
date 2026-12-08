@@ -146,12 +146,12 @@ def rounder(dt):
 
 def measure_ours(form, ops, warmup, reps):
     from nbxtensor import device
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceOOMError
     from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
     from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
     fn = {"chunked": gated_delta_rule_chunked_wrapper, "serial": gated_delta_rule_wrapper}[form]
-    attrs = dict(qk_l2norm=True, eps=EPS, scale=ops[0].shape[-1] ** -0.5, compute_dtype=NBXDtype.float32)
+    attrs = dict(qk_l2norm=True, eps=EPS, scale=ops[0].shape[-1] ** -0.5, compute_dtype=DType.float32)
     try:
         (o, so), times = timed(lambda: fn(*ops, **attrs), device.synchronize, warmup, reps)
     except DeviceOOMError as e:                     # recorded by name in the result: the serial scan's known limit
@@ -160,18 +160,18 @@ def measure_ours(form, ops, warmup, reps):
 
 
 def point(cell, L, args):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.oracles.fp64 import host_values
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     B, Hk, Hv, dk, dv, dt = (cell[n] for n in ("B", "Hk", "Hv", "dk", "dv", "dtype"))
     seed = 547 + L + 7 * B
     q, k, v, g, beta, s = draw(B, L, Hk, Hv, dk, dv, seed)
-    ndt = NBXDtype[dt]
-    dev = lambda a, d: NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device=args.device).to(d)
-    ops = (dev(q, ndt), dev(k, ndt), dev(v, ndt), dev(g, NBXDtype.float32), dev(beta, ndt), dev(s, NBXDtype.float32))
+    ndt = DType[dt]
+    dev = lambda a, d: Tensor.from_numpy(np.ascontiguousarray(a)).to(device=args.device).to(d)
+    ops = (dev(q, ndt), dev(k, ndt), dev(v, ndt), dev(g, DType.float32), dev(beta, ndt), dev(s, DType.float32))
     heads = sorted({0, Hv - 1})
     res = {"L": L}
-    host = lambda t: host_values(t.to(NBXDtype.float32)).astype(np.float64)
+    host = lambda t: host_values(t.to(DType.float32)).astype(np.float64)
     for form in ("chunked", "serial"):
         o, so, times = measure_ours(form, ops, args.warmup, args.reps)
         res[form] = {"time": times}

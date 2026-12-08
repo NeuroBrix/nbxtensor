@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from _moe_route_compare import plain_route
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as AH
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.oracles import fp64 as F
@@ -37,7 +37,7 @@ def test_one_line_a_cell_each_the_kernels_own_key(tmp_path):
     for line, c in zip(lines, CENSUS["cells"]):
         qual, sep, key = line.partition("::")
         assert sep and qual == LK.MOE_ROUTE
-        want = LK.moe_route_launches(c["E"], c["H"], c["top_k"], NBXDtype[c["hidden"]], NBXDtype[c["router_weight"]])
+        want = LK.moe_route_launches(c["E"], c["H"], c["top_k"], DType[c["hidden"]], DType[c["router_weight"]])
         assert [(qual, ast.literal_eval(key))] == want
 
 

@@ -77,16 +77,16 @@ _checked = triton.jit(_checked, debug=True)
 def _device():
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend import metal_device as M
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     import nbxtensor.ops.elementwise_wrappers  # noqa: F401  the launcher's seam, as every op module installs it
     try:
         DeviceAllocator.set_device(0)
-        NBXTensor.zeros((1,), dtype=NBXDtype.float32, device="cuda:0")
+        Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")
-    return M, NBXTensor, NBXDtype, DeviceAllocator
+    return M, Tensor, DType, DeviceAllocator
 
 
 def _filled(T, D):

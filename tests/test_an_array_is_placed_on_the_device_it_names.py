@@ -1,4 +1,4 @@
-"""`NBXTensor.from_numpy(arr, device=...)`: an array placed on a NAMED device selects that device first. Without the
+"""`Tensor.from_numpy(arr, device=...)`: an array placed on a NAMED device selects that device first. Without the
 argument it lands on the current device — whatever a call before left current — and `.to("cuda:N")` moves nothing
 afterwards (it answers "already on device" whatever N), so `from_numpy(x).to(device=...)`, written in five places,
 was right only by the luck of the call before it (the reference GPU host reading the contract, 2026-11-10).
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 @pytest.fixture
@@ -27,20 +27,20 @@ def order(monkeypatch):
 
 @pytest.mark.parametrize("device, index", [(3, 3), ("cuda:2", 2), (0, 0)])
 def test_the_named_device_is_selected_before_the_array_s_memory_is_taken(order, device, index):
-    t = NBXTensor.from_numpy(np.arange(6, dtype=np.float32), device=device)
+    t = Tensor.from_numpy(np.arange(6, dtype=np.float32), device=device)
     assert order == [("select", index), ("alloc",)]
     assert np.array_equal(t.numpy(), np.arange(6, dtype=np.float32))
 
 
 def test_without_a_device_nothing_is_selected(order):
-    NBXTensor.from_numpy(np.zeros(4, np.float32))
+    Tensor.from_numpy(np.zeros(4, np.float32))
     assert order == [("alloc",)]
 
 
 @pytest.mark.parametrize("device", ["cuda", "cpu", "cuda:x", -1, True, 2.0])
 def test_a_device_that_names_no_index_is_refused_never_read_as_device_0(order, device):
     with pytest.raises(ValueError, match="names no device index"):
-        NBXTensor.from_numpy(np.zeros(4, np.float32), device=device)
+        Tensor.from_numpy(np.zeros(4, np.float32), device=device)
     assert order == []
 
 
@@ -67,7 +67,7 @@ def test_the_reader_sees_a_device_held_in_a_variable_and_lets_a_dtype_cast_pass(
         "a = T.from_numpy(x).to(dev)\n"
         "b = T.from_numpy(x).to(device=d)\n"
         "c = T.from_numpy(np.array([1],\n    dtype=np.int64)).to(f'cuda:{i}')\n"
-        "d = T.from_numpy(x).to(NBXDtype.FLOAT16)\n"
+        "d = T.from_numpy(x).to(DType.FLOAT16)\n"
         "e = T.from_numpy(x).to(dtype=dt)\n"
         "f = T.from_numpy(x, device=3)\n")))
     assert seen == [1, 2, 3]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where does tensor semantics live outside the nbxtensor library?
 
-NBXTensor is meant to be ONE library: the dtype table, shapes, strides and
+Tensor is meant to be ONE library: the dtype table, shapes, strides and
 views, broadcasting, type promotion, allocators and memory plans, device
 backends, kernels and their cost. The engine (Prism, the DtypeEngine's policy,
 the flows, the execution modes) should only IMPORT it. This tool finds the

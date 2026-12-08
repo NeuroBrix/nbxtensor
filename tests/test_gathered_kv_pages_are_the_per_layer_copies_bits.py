@@ -9,10 +9,10 @@ differing from the per-layer path's (red: the cross restore differs), a pool mov
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.kv_host_pages import HostPages, offload, offload_gathered, restore, restore_scattered
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 LAYERS, PAGES, HEADS, TOKENS, DK, DV = 4, 7, 2, 16, 64, 32
 
@@ -22,7 +22,7 @@ def _cards(n):
         if DeviceAllocator.device_count() < n:
             pytest.skip(f"{n} accelerator(s) needed, {DeviceAllocator.device_count()} visible")
         DeviceAllocator.set_device(0)
-        NBXTensor.zeros((1,), dtype=NBXDtype.float16, device="cuda:0")
+        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                   # a card-less machine
         pytest.skip(f"no accelerator: {e}")
 
@@ -31,14 +31,14 @@ def _pools(rng, d, devices):
     out = []
     for i in range(LAYERS):
         DeviceAllocator.set_device(devices[i])
-        out.append(NBXTensor.from_numpy(rng.standard_normal((PAGES, HEADS, TOKENS, d)).astype(np.float16)))
+        out.append(Tensor.from_numpy(rng.standard_normal((PAGES, HEADS, TOKENS, d)).astype(np.float16)))
     return out
 
 
 def _zero(pools):
     for p in pools:
         DeviceAllocator.set_device(p._device_idx)
-        z = NBXTensor.from_numpy(np.zeros(p.shape, dtype=np.float16))
+        z = Tensor.from_numpy(np.zeros(p.shape, dtype=np.float16))
         DeviceAllocator.memcpy(p.data_ptr(), z.data_ptr(), z.nbytes() if callable(z.nbytes) else z._nbytes, 3)
 
 
@@ -107,7 +107,7 @@ def test_every_launch_goes_through_the_launch_contract(monkeypatch, cards):
 
 def test_importing_the_module_installs_the_launcher_seam():
     """A fresh process that imports kv_host_pages and launches its kernel first: the launch must go through the
-    library's launcher, never Triton's default driver (Metal refused the NBXTensor argument there; CUDA's imports torch).
+    library's launcher, never Triton's default driver (Metal refused the Tensor argument there; CUDA's imports torch).
     Red if the import leaves the seam uninstalled."""
     import subprocess
     import sys

@@ -29,7 +29,7 @@ pytest.importorskip("triton")
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
 from nbxtensor.ops import matmul as MM  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 
 @pytest.fixture
@@ -46,8 +46,8 @@ def runtime_sweep(monkeypatch, tmp_path):
 
 def _operands(m, n, k):
     rng = np.random.default_rng(0)
-    a = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((m, k)) * 0.1).astype(np.float16)))
-    b = NBXTensor.from_numpy(np.ascontiguousarray((rng.standard_normal((k, n)) * 0.1).astype(np.float16)))
+    a = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((m, k)) * 0.1).astype(np.float16)))
+    b = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((k, n)) * 0.1).astype(np.float16)))
     return a, b
 
 
