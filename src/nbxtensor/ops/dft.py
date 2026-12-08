@@ -16,6 +16,7 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _basis_launch(S):
@@ -41,7 +42,7 @@ _basis_launch.description = "dft basis: N = count, N_bins 1/2/16, two [N_bins, N
 def _idft_basis_launch(S):
     """The synthetic launch of `idft_c2r_matrix_kernel`: the DFT basis launch (`_basis_launch`) and the Nyquist flag
     `n_even` as the call site passes it, 1 (the variant's constant 1) or 0 (the variant's 'D')."""
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     args, axes = _basis_launch(S)
     a = S.attr("n_even")
     if a == "D":
@@ -59,6 +60,7 @@ _idft_basis_launch.description = "idft basis: as dft basis, n_even 0 / 1 as the 
 
 @synthetic(_basis_launch)
 @tile_independent
+@kernel_identity("dft.rfft_matrix")
 @triton.jit
 def dft_rfft_matrix_kernel(
     cos_ptr,      # (N_bins, N) — cos(2π k n / N)
@@ -85,6 +87,7 @@ def dft_rfft_matrix_kernel(
 
 @synthetic(_idft_basis_launch)
 @tile_independent
+@kernel_identity("dft.idft_c2r_matrix")
 @triton.jit
 def idft_c2r_matrix_kernel(
     cos_ptr,      # (N_bins, N) — weight_k cos(2π k n / N) / N

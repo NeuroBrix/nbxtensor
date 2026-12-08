@@ -13,12 +13,14 @@ Pure @triton.jit (R33).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: the chunk a program walks its group by — fixed, so the statistics' summation order is
 TILED_NORM_BLOCK = 4096
 TILED_NORM_WARPS = 8
 
 
+@kernel_identity("group_norm_tiled.stats")
 @triton.jit
 def group_norm_stats_kernel(X, Mean, Rstd, group_size, C, HW, num_groups, eps, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
@@ -42,6 +44,7 @@ def group_norm_stats_kernel(X, Mean, Rstd, group_size, C, HW, num_groups, eps, B
     tl.store(Rstd + pid, 1.0 / tl.sqrt(var + eps))
 
 
+@kernel_identity("group_norm_tiled.apply")
 @triton.jit
 def group_norm_apply_kernel(X, Y, W, B, Mean, Rstd, group_size, C, HW, num_groups,
                             scale_by_weight: tl.constexpr, add_bias: tl.constexpr, BLOCK_SIZE: tl.constexpr):

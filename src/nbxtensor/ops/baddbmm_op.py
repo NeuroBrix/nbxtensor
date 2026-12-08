@@ -34,12 +34,14 @@ from nbxtensor.ops._configs import nbx_autotune
 import triton.language as tl
 
 from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_CONFIGS
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
                  key=['M_BUCKET', 'N_BUCKET', 'K_BUCKET', 'IEEE_PRECISION', 'PROMOTE_B',
                       'HAS_BIAS'],
                  cache_results=True)
+@kernel_identity("baddbmm")
 @triton.jit
 def baddbmm_kernel(
     A_ptr,

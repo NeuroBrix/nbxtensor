@@ -15,6 +15,7 @@ import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import reach, solve_dims  # noqa: E402  helpers of the synthetic recipes
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +58,7 @@ _pixel_shuffle_recipe.description = "pixel shuffle: n_elements of contiguous NCH
 
 @synthetic(_pixel_shuffle_recipe)
 @tile_independent
+@kernel_identity("pixel_shuffle")
 @triton.jit
 def pixel_shuffle_kernel(
     input_ptr,
@@ -155,6 +157,7 @@ _pixel_shuffle_bcast_recipe.description = "pixel shuffle through a stride-0 view
 
 @synthetic(_pixel_shuffle_bcast_recipe)
 @tile_independent
+@kernel_identity("pixel_shuffle.broadcast_aware")
 @triton.jit
 def pixel_shuffle_broadcast_aware_kernel(
     bcast_view_ptr,  # 5D NBX expand-output view (N, C_pre, B, H, W) with stride_b == 0

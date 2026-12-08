@@ -21,6 +21,7 @@ import pytest
 
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
+from nbxtensor import errors as _errors
 
 
 def test_a_padded_row_key_is_drawn_at_its_shortest_row_where_its_top_does_not_fit():
@@ -28,7 +29,7 @@ def test_a_padded_row_key_is_drawn_at_its_shortest_row_where_its_top_does_not_fi
     assert room.row_shape(1024, 256, "fp32", "fp32", "softmax") == (1024, 256)          # fits whole
     rows, feat = room.row_shape(100000, 1024, "fp32", "fp32", "softmax")                # 819 MB at the top
     assert feat == H.shortest_row(1024) == 513 and rows == 100000
-    with pytest.raises(H.KeyTooLargeForClass) as err:
+    with pytest.raises(_errors.KeyTooLargeForClass) as err:
         room.row_shape(1 << 20, 1024, "fp32", "fp32", "softmax")                        # not even the shortest
     assert err.value.card == 1 << 30
     assert H.Room().row_shape(1 << 30, 1024, "fp32", "fp32", "softmax") == (1 << 30, 1024)   # unbounded
@@ -55,11 +56,11 @@ def test_an_elementwise_class_is_drawn_at_its_floor_and_an_operand_set_over_the_
     top = rows[-1]["step"]                  # the open row of volta.yml's elements ladder (68719476736): the class's label
     assert rows[-1]["up_to"] is None
     assert room.ew_count(top, "fp32", "ew") == class_floor("elements", top) < 1 << 26
-    with pytest.raises(H.KeyTooLargeForClass):
+    with pytest.raises(_errors.KeyTooLargeForClass):
         H.Room(card=1 << 20, usable=1 << 19).ew_count(top, "fp32", "ew")   # not even its floor
     room = H.Room(card=1 << 20, usable=1 << 19)
     room.refuse([((256, 256), "fp32")], "mm")                                            # 256 KiB of a 512 KiB share
-    with pytest.raises(H.KeyTooLargeForClass) as err:
+    with pytest.raises(_errors.KeyTooLargeForClass) as err:
         room.refuse([((256, 256), "fp32"), ((256, 256), "fp32"), ((1,), "fp32")], "mm")
     assert err.value.usable == 1 << 19 and err.value.asked == 2 * 256 * 256 * 4 + 4
 
@@ -75,11 +76,11 @@ def test_the_operands_priced_are_the_operands_drawn(monkeypatch):
     # the representative row count, not the bucket's top (the matrix unit may take the top on some cards)
     monkeypatch.setattr(LK, "gemm_row_representative", lambda bucket, a, b, unit_keyed: bucket - 1)
     key = (64, 48, 40, False, False, "fp32", "fp32", "fp32")
-    ops = H.key_operands("nbxtensor.ops.matmul.matmul_kernel", _Tuner(), key)
+    ops = H.key_operands("matmul", _Tuner(), key)
     M = H.gemm_rows(key, ["fp32"] * 3, unit_keyed=True)
     assert M == 63 and ops["family"] == "mm" and ops["inputs"] == [("a", (M, 40), "fp32"), ("b", (40, 48), "fp32")]
     assert ops["out"] == ((M, 48), "fp32")
-    assert H.key_operands("nbxtensor.ops.nothing.unknown_kernel", _Tuner(), key) is None
+    assert H.key_operands("nothing.unknown", _Tuner(), key) is None
 
 
 class _Cfg:

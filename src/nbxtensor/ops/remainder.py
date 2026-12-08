@@ -19,9 +19,11 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tile_independent
+@kernel_identity("remainder.forward")
 @triton.jit
 def remainder_forward_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -39,6 +41,7 @@ def remainder_forward_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("remainder.scalar")
 @triton.jit
 def remainder_scalar_kernel(
     x_ptr, output_ptr,

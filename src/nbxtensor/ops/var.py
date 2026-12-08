@@ -11,12 +11,14 @@ Extracted from FlagGems var_mean (Apache-2.0).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
 # Welford combine function (used by tl.reduce)
 # ---------------------------------------------------------------------------
 
+@kernel_identity("var.welford_func")
 @triton.jit
 def welford_func(mean_x, count_x, M_x, mean_y, count_y, M_y):
     """Combine two Welford partial aggregates."""
@@ -33,6 +35,7 @@ def welford_func(mean_x, count_x, M_x, mean_y, count_y, M_y):
 # Global reduction: two-pass (partial stats → combine)
 # ---------------------------------------------------------------------------
 
+@kernel_identity("var.pass1")
 @triton.jit
 def var_kernel_1(
     X,
@@ -63,6 +66,7 @@ def var_kernel_1(
     tl.store(Count, count)
 
 
+@kernel_identity("var.pass2")
 @triton.jit(do_not_specialize=["correction"])
 def var_kernel_2(
     Acc,
@@ -96,6 +100,7 @@ def var_kernel_2(
 # Dim-specific: Welford online variance along one axis
 # ---------------------------------------------------------------------------
 
+@kernel_identity("var.welford")
 @triton.jit(do_not_specialize=["correction"])
 def var_welford_kernel(
     X,

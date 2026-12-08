@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from nbxtensor import errors as _errors
 from nbxtensor.ops import ew_proof, ew_proof_child as C, ew_synthetic
 
 from _proof_table import IDENTITY, STAMP as ST, isolate
@@ -62,7 +63,7 @@ def test_a_guard_not_seen_is_said_and_never_written(run):
 
 def test_a_canary_that_could_not_run_is_never_written(run):
     fresh, workers, kept, _ = run
-    fresh(C.ProofCouldNotRun("no room for the worker"))
+    fresh(_errors.ProofCouldNotRun("no room for the worker"))
     assert "could not run" in ew_proof.canary("vmm")
     assert not kept.exists()
 

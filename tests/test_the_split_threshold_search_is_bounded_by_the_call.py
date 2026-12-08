@@ -133,3 +133,26 @@ def test_the_host_decode_partial_probe_stays_within_the_call_s_memory():
     assert out.returncode == 0, out.stderr[-2000:]
     peak = int(out.stdout.strip().splitlines()[-1])
     assert peak < 256 << 20, f"the call allocated up to {peak} bytes"
+
+
+@pytest.mark.parametrize("spilled", [64, 128, 160, 260])
+def test_a_decode_over_its_spilled_positions_builds_no_probe_and_runs_inline(monkeypatch, spilled):
+    """The call of the spilled decode step at its own size (a kv cache past two card pages of 64: 64 to 260 positions
+    on the host, two KV heads of 64): the threshold search is bounded by the call, every size it could probe is above
+    the call, so no probe's arrays are built at all and the partial runs inline, equal to one piece over the whole."""
+    import numpy as np
+    from nbxtensor.ops import host_decode_partial as HDP
+    built = []
+    monkeypatch.setattr(HDP, "_probe", lambda n, *a: built.append(n))
+    P.set_threads(4)
+    P.set_split_threshold("host_decode_partial", None)
+    rng = np.random.default_rng(spilled)
+    kv, g, d = 2, 2, 64
+    q = rng.standard_normal((kv * g, d)).astype(np.float32)
+    k = rng.standard_normal((kv, spilled, d)).astype(np.float32)
+    v = rng.standard_normal((kv, spilled, d)).astype(np.float32)
+    got = HDP.host_decode_partial(q, k, v, spilled, g, 0.125)
+    assert built == []
+    want = HDP._piece(q.reshape(kv, g, d), k, v, np.float32(0.125))(0, spilled)
+    for a, b in zip(got, (want[0].reshape(kv * g, d), want[1].reshape(kv * g), want[2].reshape(kv * g))):
+        assert np.array_equal(a, b)

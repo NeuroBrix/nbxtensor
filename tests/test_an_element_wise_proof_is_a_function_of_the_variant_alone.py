@@ -31,6 +31,7 @@ import pytest
 
 from nbxtensor.ops import ew_proof, ew_proof_child, ew_synthetic
 from nbxtensor.ops.ew_tile import EwTile, synthetic
+from nbxtensor import errors as _errors
 
 CANDS = [(b, w, 3) for b in (256, 512, 1024, 2048, 4096) for w in (2, 4, 8)]
 TILE = EwTile(4096, 65536, "tile")
@@ -131,7 +132,7 @@ def test_no_guard_on_a_device_without_one_means_not_proven(monkeypatch):
     assert rec["passed"] == [] and rec["refused"].startswith("unguarded") and rec["unkept"]
     tab = _MemTable()
     monkeypatch.setattr(ew_proof, "table", lambda: tab)
-    with pytest.raises(ew_proof.TileUnproven, match="unguarded"):
+    with pytest.raises(_errors.TileUnproven, match="unguarded"):
         ew_proof.settle(k, lambda m: (1,), {}, RED, {"num_warps": EwTile(2, 65536, "warps"), "num_stages": 3},
                         {"tile": TILE, "warps": EwTile(2, 65536, "warps")})
     assert tab.written == {} and vid in tab.unkept                     # said this run, never written
@@ -229,14 +230,18 @@ def test_two_launches_of_different_counts_give_one_proof_and_the_same_record(mon
 def test_a_kernel_its_signature_does_not_determine_is_refused_by_name_until_it_declares_a_recipe(monkeypatch):
     import triton
     import triton.language as tl
+    from nbxtensor._impl import kernel_identity as KI
+    monkeypatch.setattr(KI, "REGISTRY", dict(KI.REGISTRY))   # the test's own name leaves with the test
+    monkeypatch.setattr(KI, "TRAITS", dict(KI.TRAITS))       # and its traits
 
+    @KI.kernel_identity("test.two_counts")
     @triton.jit
     def two_counts_kernel(x_ptr, y_ptr, n, width, BLOCK: tl.constexpr):
         o = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         tl.store(y_ptr + o, tl.load(x_ptr + o % width, mask=o < n), mask=o < n)
 
     spec = [("*fp32", "D"), ("*fp32", "D"), ("i32", ""), ("i32", "D"), ("constexpr", TILE)]
-    with pytest.raises(ew_synthetic.NotSynthesisable, match="not provable on synthetic inputs.*declare its recipe"):
+    with pytest.raises(_errors.NotSynthesisable, match="not provable on synthetic inputs.*declare its recipe"):
         ew_synthetic.synthesise(two_counts_kernel, spec, CANDS)
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     rec = ew_proof.prove(two_counts_kernel, spec, {"num_warps": 2, "num_stages": 3}, {"tile": TILE}, "v")
@@ -261,7 +266,7 @@ def test_a_recipe_that_makes_another_binary_is_refused_by_name():
     def wrong(S):
         return {"n_elements": S.n + 1}, None                                 # leaves the count's 'D'
     wrong.count = "n_elements"
-    with pytest.raises(ew_synthetic.NotSynthesisable, match="specialises otherwise than the variant"):
+    with pytest.raises(_errors.NotSynthesisable, match="specialises otherwise than the variant"):
         ew_synthetic.synthesise(k, spec, CANDS, recipe=wrong)
 
 
@@ -324,7 +329,7 @@ def test_the_export_refuses_a_disagreement_and_adds_an_agreement(tmp_path):
     shipped, kept = tmp_path / "shipped.json", tmp_path / "kept.json"
     shipped.write_text(json.dumps(table([c for c in all15 if c != [4096, 2, 3]])))
     kept.write_text(json.dumps(table(all15)))
-    with pytest.raises(ew_proof.TileUnproven, match="the shipped table passes"):
+    with pytest.raises(_errors.TileUnproven, match="the shipped table passes"):
         ew_proof.export(str(kept), str(shipped))
     kept.write_text(json.dumps(table([c for c in all15 if c != [4096, 2, 3]])))
     assert ew_proof.export(str(kept), str(shipped)).startswith("0 variant(s) added")
@@ -470,7 +475,7 @@ def test_a_child_that_raises_before_the_launch_is_no_fault_but_a_proof_that_coul
     err = ("Traceback ...\nValueError: NeuroBrix launcher: device address 0x7fabe7bfffc0 (parameter 'x_ptr') was not "
            "handed out by the allocator — refused, not launched")
     where = _fake_child(tmp_path, monkeypatch, [{"start": 0}], 1, err)
-    with pytest.raises(ew_proof_child.ProofCouldNotRun, match="refused, not launched"):
+    with pytest.raises(_errors.ProofCouldNotRun, match="refused, not launched"):
         ew_proof_child.run_candidates(where, [(4096, 2, 3)])
 
 
@@ -484,7 +489,7 @@ def test_a_child_that_raises_before_the_launch_is_no_fault_but_a_proof_that_coul
 ])
 def test_no_end_but_a_device_fault_is_a_fault(tmp_path, monkeypatch, lines, rc, err, why):
     where = _fake_child(tmp_path, monkeypatch, lines, rc, err)
-    with pytest.raises(ew_proof_child.ProofCouldNotRun, match=why):
+    with pytest.raises(_errors.ProofCouldNotRun, match=why):
         ew_proof_child.run_candidates(where, [(4096, 2, 3), (256, 2, 3)])
 
 
@@ -519,13 +524,13 @@ def test_a_proof_that_could_not_run_is_refused_by_name_and_nothing_is_written(mo
                                              "method": "m"}])
 
     def cannot(where, cands):
-        raise ew_proof_child.ProofCouldNotRun("candidate (256, 2, 3): ValueError: refused, not launched")
+        raise _errors.ProofCouldNotRun("candidate (256, 2, 3): ValueError: refused, not launched")
     monkeypatch.setattr(ew_proof_child, "run_candidates", cannot)
     tab = _MemTable()
     monkeypatch.setattr(ew_proof, "table", lambda: tab)
     warps = EwTile(2, 65536, "warps")
     spec = [("*fp32", "D"), ("*fp32", "D"), ("i32", "D"), ("fp32", None), ("constexpr", TILE)]
-    with pytest.raises(ew_proof.TileUnproven, match="ZERO FALLBACK: the proof of mul_scalar_kernel .* could not run"):
+    with pytest.raises(_errors.TileUnproven, match="ZERO FALLBACK: the proof of mul_scalar_kernel .* could not run"):
         ew_proof.settle(k, lambda m: (1,), {}, spec, {"num_warps": warps, "num_stages": 3},
                         {"tile": TILE, "warps": warps})
     assert tab.written == {} and next(iter(tab.unkept.values()))["faults"] == []

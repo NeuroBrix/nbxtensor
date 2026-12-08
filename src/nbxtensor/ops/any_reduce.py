@@ -11,8 +11,10 @@ Extracted from FlagGems (Apache-2.0).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("any_reduce.reduce_any")
 @triton.jit
 def reduce_any(a, b):
     return a | b
@@ -22,6 +24,7 @@ def reduce_any(a, b):
 # Global reduction: two-pass
 # ---------------------------------------------------------------------------
 
+@kernel_identity("any_reduce.mid")
 @triton.jit
 def any_kernel_mid(
     inp,
@@ -41,6 +44,7 @@ def any_kernel_mid(
     tl.store(mid_ptr, any_val)
 
 
+@kernel_identity("any_reduce.result")
 @triton.jit
 def any_kernel_result(mid, out, MID_SIZE, BLOCK_MID: tl.constexpr):
     """Pass 2: combine partial results into scalar bool."""
@@ -56,6 +60,7 @@ def any_kernel_result(mid, out, MID_SIZE, BLOCK_MID: tl.constexpr):
 # Dim-specific: any along one axis
 # ---------------------------------------------------------------------------
 
+@kernel_identity("any_reduce.dim")
 @triton.jit
 def any_kernel_dim(
     inp,

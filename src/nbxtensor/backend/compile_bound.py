@@ -212,9 +212,10 @@ def _compile_in(where, kernel, args: tuple, kwargs: Dict[str, Any], bound: float
         raise CompileUnbounded(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the candidate's compile did not end "
                                f"within {bound:g} s (autotune.compile_bound_s) — excluded")
     if code != 0:
+        said = text.strip()[-1500:] or "the worker wrote nothing on its stderr for this job"
         raise CompileWorkerDied(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the compile worker died (exit "
-                                f"{code}) — not a timeout, not an "
-                                f"exclusion: {text.strip()[-1500:]}")
+                                f"{code}: {ew_proof_child.exit_meaning(code)}) — not a timeout, not an "
+                                f"exclusion: {said}")
     refused = os.path.join(where, _REFUSED)
     if os.path.exists(refused):
         raise CompileRefused(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: Triton's compiler refused the "

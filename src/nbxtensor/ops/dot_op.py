@@ -11,8 +11,10 @@ Single-phase for small N.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("dot.small")
 @triton.jit
 def dot_kernel_small(
     x_ptr, y_ptr, out_ptr,
@@ -35,6 +37,7 @@ def dot_kernel_small(
     tl.store(out_ptr, result)
 
 
+@kernel_identity("dot.partial")
 @triton.jit
 def dot_kernel_partial(
     x_ptr, y_ptr, mid_ptr,
@@ -57,6 +60,7 @@ def dot_kernel_partial(
     tl.store(mid_ptr + pid, partial_sum)
 
 
+@kernel_identity("dot.reduce")
 @triton.jit
 def dot_kernel_reduce(
     mid_ptr, out_ptr,

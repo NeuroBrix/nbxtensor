@@ -29,20 +29,24 @@ as BLOCK_C-wide strided loads (mirrors the CUDA kernel's channel loop).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("grid_sampler.cc1")
 @triton.jit
 def _cc1(x, A: tl.constexpr):
     # |x| <= 1 branch of the cubic convolution kernel
     return ((A + 2.0) * x - (A + 3.0)) * x * x + 1.0
 
 
+@kernel_identity("grid_sampler.cc2")
 @triton.jit
 def _cc2(x, A: tl.constexpr):
     # 1 < |x| < 2 branch of the cubic convolution kernel
     return ((A * x - 5.0 * A) * x + 8.0 * A) * x - 4.0 * A
 
 
+@kernel_identity("grid_sampler.rank2")
 @triton.jit
 def grid_sampler_2d_kernel(
     inp_ptr, grid_ptr, out_ptr,

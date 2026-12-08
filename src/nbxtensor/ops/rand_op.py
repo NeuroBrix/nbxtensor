@@ -12,6 +12,7 @@ import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import flat
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The synthetic launches of both kernels (`ops/ew_synthetic.py`): flat over `n_elements`, the output buffer of the
 # count, the grid cdiv(n_elements, tile) as every call site's `_1d_grid(n)`; `seed` a drawn small scalar of the
@@ -21,6 +22,7 @@ _RAND_RECIPE = flat("n_elements")
 
 @synthetic(_RAND_RECIPE)
 @tile_independent
+@kernel_identity("rand")
 @triton.jit
 def rand_kernel(
     output_ptr,
@@ -44,6 +46,7 @@ def rand_kernel(
 
 @synthetic(_RAND_RECIPE)
 @tile_independent
+@kernel_identity("rand.randn")
 @triton.jit
 def randn_kernel(
     output_ptr,

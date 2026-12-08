@@ -33,6 +33,7 @@ from nbxtensor.ops._configs import nbx_autotune
 import triton.language as tl
 
 from nbxtensor.ops._autotune_policy import maybe_pin_single, is_depthwise_conv2d_pinned
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 _DEPTHWISE_CONV2D_CONFIGS = [
@@ -61,6 +62,7 @@ _DEPTHWISE_CONV2D_CONFIGS = [
          'stride_h', 'stride_w', 'pad_h', 'pad_w', 'fp16'],
     cache_results=True,
 )
+@kernel_identity("depthwise_conv2d")
 @triton.jit
 def depthwise_conv2d_kernel(
     x_ptr, w_ptr, out_ptr,

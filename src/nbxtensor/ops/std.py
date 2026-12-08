@@ -10,12 +10,14 @@ Global reduction via map-reduce (sum + sum_sq) and dim-specific two-pass
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
 # Global reduction: map-reduce
 # ---------------------------------------------------------------------------
 
+@kernel_identity("std.map")
 @triton.jit
 def std_map_kernel(X, Tmp_sum, Tmp_sum_sq, N, BLOCK_N: tl.constexpr):
     """Pass 1: compute partial sum and sum-of-squares per block."""
@@ -29,6 +31,7 @@ def std_map_kernel(X, Tmp_sum, Tmp_sum_sq, N, BLOCK_N: tl.constexpr):
     tl.store(Tmp_sum_sq + pid, sum_sq_val)
 
 
+@kernel_identity("std.reduce")
 @triton.jit
 def std_reduce_kernel(
     Tmp_sum, Tmp_sum_sq, Out, N, correction, BLOCK_NUM, BLOCK_SIZE: tl.constexpr
@@ -59,6 +62,7 @@ def std_reduce_kernel(
 # Dim-specific: two-pass (mean, then variance)
 # ---------------------------------------------------------------------------
 
+@kernel_identity("std.dim")
 @triton.jit
 def std_dim_kernel(
     X,

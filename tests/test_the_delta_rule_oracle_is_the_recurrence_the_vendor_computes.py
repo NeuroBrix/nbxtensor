@@ -7,7 +7,10 @@ tests read torch and transformers and skip BY NAME where either is absent; the l
 bounds are the measured deviations of the vendor's float32 arithmetic on these draws (worst 4.4e-07 recurrent, 9.8e-07
 chunked, out or state, 2026-11-16) with a margin of about three: the oracle is the exact side.
 
-Without torch: a prompt cut in two (the oracle's state handed from one call to the next) equals one call, the head
+Without torch, against this file's own witness, the token recurrence (decay, correction, rank-one write, read after the
+write): the oracle, which is the chunked form's three stages chained, equals it at lengths shorter than, equal to and
+longer than one chunk, from zeros and from a state, at any chunk; and it is exactly its three public stages chained.
+Also without torch: a prompt cut in two (the oracle's state handed from one call to the next) equals one call, the head
 windows above the cap are the whole reference's cut, and value heads that are not a whole multiple of the key heads are
 refused by name.
 
@@ -18,6 +21,7 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
+from _delta_rule_witness import recurrence
 from nbxtensor.ops.oracles import fp64 as O
 
 SCALE = 128 ** -0.5
@@ -93,3 +97,44 @@ def test_value_heads_not_a_multiple_of_the_key_heads_are_refused_by_name():
     q, k, v, g, beta, _ = draw(1, 1, 2, 5, 8, 4, 1, False)
     with pytest.raises(ValueError, match="5 value heads are not a whole multiple of 2 key heads"):
         O.delta_rule_oracle(q, k, v, g, beta, **ATTRS)
+
+
+WITNESS = [(L, nz) for L in (1, 23, 64, 65, 150) for nz in (False, True)]
+
+
+@pytest.mark.parametrize("L,nonzero", WITNESS, ids=[f"L{L}-{'state' if nz else 'zeros'}" for L, nz in WITNESS])
+def test_the_oracle_is_the_token_recurrence(L, nonzero):
+    q, k, v, g, beta, s = draw(2, L, 2, 6, 32, 16, 21, nonzero, decay_max=0.2)
+    out, st = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
+    want_o, want_s = recurrence(q, k, v, g, beta, s, **ATTRS)
+    np.testing.assert_allclose(out, want_o, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(st, want_s, rtol=1e-9, atol=1e-10)
+
+
+def _chained(q, k, v, g, beta, s, chunk):
+    a = dict(qk_l2norm=ATTRS["qk_l2norm"], eps=ATTRS["eps"], chunk=chunk)
+    w, u, gc = O.delta_rule_prepare_oracle(k, v, g, beta, **a)
+    starts, vp, st = O.delta_rule_state_oracle(k, w, u, gc, s, **a)
+    return O.delta_rule_output_oracle(q, k, vp, gc, starts, scale=ATTRS["scale"], **a), st, (w, u, gc, starts, vp)
+
+
+@pytest.mark.parametrize("chunk", [16, 64, 100])
+def test_the_chained_stages_are_the_recurrence_at_any_chunk(chunk):
+    q, k, v, g, beta, s = draw(1, 150, 2, 4, 16, 8, 23, True, decay_max=0.2)
+    out, st, _ = _chained(q, k, v, g, beta, s, chunk)
+    want_o, want_s = recurrence(q, k, v, g, beta, s, **ATTRS)
+    np.testing.assert_allclose(out, want_o, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(st, want_s, rtol=1e-9, atol=1e-10)
+
+
+def test_the_oracle_is_its_three_stages_chained_at_the_kernels_chunk():
+    from nbxtensor.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK
+    q, k, v, g, beta, s = draw(2, 150, 2, 6, 32, 16, 25, True)
+    out, st, (w, u, gc, starts, vp) = _chained(q, k, v, g, beta, s, GATED_DELTA_RULE_CHUNK)
+    ref_o, ref_s = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
+    np.testing.assert_array_equal(out, ref_o)
+    np.testing.assert_array_equal(st, ref_s)
+    n = -(-150 // GATED_DELTA_RULE_CHUNK)
+    assert w.shape == (2, 150, 6, 32) and u.shape == vp.shape == (2, 150, 6, 16) and gc.shape == (2, 150, 6)
+    assert starts.shape == (2, n, 6, 32, 16)
+
