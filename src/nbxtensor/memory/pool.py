@@ -144,24 +144,31 @@ class SegmentPool:
         such block, or the only ones would be left with more free than the request pins). The block's size is left in
         `alloc_size[ptr]` for the caller (it may exceed the request by less than the split threshold)."""
         st = self.stats
-        cls = self.cls(nbytes)
-        sizes = self._cls_sizes.get((dev, cls))
-        if not sizes:
+        cls = SMALL if nbytes <= self.small else LARGE
+        by_sz = self._cls_free.get((dev, cls))
+        if not by_sz:
             st["miss"] += 1
             return None
-        want = -(-int(nbytes) // self.align) * self.align
-        k = bisect.bisect_left(sizes, want)
-        if k >= len(sizes):
-            st["miss"] += 1
-            return None
-        sz = sizes[k]
-        ptr = self._cls_free[(dev, cls)][sz][-1]
-        if (cls == LARGE and sz - want >= self.split_min and sz - want > want
-                and not (self.ranges and _range_of(self, dev, ptr) is not None)):
-            # the half rule: a larger block would leave even more pinned — in a driver segment; in an expandable range
-            # a remainder pins no page, its whole chunks are unmapped at a reclaim (R16)
-            st["miss"] += 1
-            return None
+        a = self.align
+        want = -(-int(nbytes) // a) * a
+        ptrs = by_sz.get(want)
+        if ptrs:
+            sz = want
+            ptr = ptrs[-1]
+        else:
+            sizes = self._cls_sizes[(dev, cls)]
+            k = bisect.bisect_left(sizes, want)
+            if k >= len(sizes):
+                st["miss"] += 1
+                return None
+            sz = sizes[k]
+            ptr = by_sz[sz][-1]
+            if (cls == LARGE and sz - want >= self.split_min and sz - want > want
+                    and not (self.ranges and _range_of(self, dev, ptr) is not None)):
+                # the half rule: a larger block would leave even more pinned — in a driver segment; in an expandable range
+                # a remainder pins no page, its whole chunks are unmapped at a reclaim (R16)
+                st["miss"] += 1
+                return None
         self._index_remove(dev, ptr, sz)
         blk = self.blocks[ptr]
         blk[3] = False

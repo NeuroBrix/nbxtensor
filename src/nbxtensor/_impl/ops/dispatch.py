@@ -644,6 +644,8 @@ def _create_zeros(*args, **kwargs):
 
 def _create_empty(*args, **kwargs):
     """aten::empty — uninitialized allocation."""
+    if len(args) == 1 and not kwargs:
+        return _nt_mod().empty(args[0])
     size, dtype, device = _extract_creation_args(args, kwargs)
     return _nt_mod().empty(size, dtype=dtype, device=device)
 

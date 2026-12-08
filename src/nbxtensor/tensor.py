@@ -1909,26 +1909,25 @@ class Tensor:
 
 
 def empty(shape, dtype=None, device=None) -> 'Tensor':
-    if isinstance(shape, int):
-        shape = (shape,)
-    if isinstance(shape, list):
-        shape = tuple(shape)
-    nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(str(dtype)) if dtype else DType.float32
+    if type(shape) is not tuple:
+        if isinstance(shape, int):
+            shape = (shape,)
+        elif isinstance(shape, list):
+            shape = tuple(shape)
+    nbx_dt = DType.float32 if dtype is None else (dtype if type(dtype) is DType else parse_dtype(str(dtype)))
     dev_str = 'cuda'
-    # C3: resolve an explicit device index WITHOUT touching the
-    # driver; cudaGetDevice fires at most once per allocation, and
-    # not at all on the hot path (explicit device matching the
-    # cached current device).
     dev_idx = None
-    if isinstance(device, str):
-        if ':' in device:
-            dev_idx = int(device.split(':')[1])
-    elif isinstance(device, int) and not isinstance(device, bool):
-        dev_idx = device
-    elif hasattr(device, '_device_idx'):
-        dev_idx = device._device_idx
-    elif hasattr(device, 'index') and device.index is not None:
-        dev_idx = device.index
+    if device is not None:
+        t_dev = type(device)
+        if t_dev is str:
+            if ':' in device:
+                dev_idx = int(device.split(':')[1])
+        elif t_dev is int:
+            dev_idx = device
+        elif hasattr(device, '_device_idx'):
+            dev_idx = device._device_idx
+        elif hasattr(device, 'index') and device.index is not None:
+            dev_idx = device.index
 
     numel = math.prod(shape) if shape else 1
     nbytes = numel * dtype_size(nbx_dt)

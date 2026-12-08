@@ -631,7 +631,8 @@ class DeviceAllocator:
         """Public API: release the pool-cached blocks of device `dev` (None: every device) back to the driver.
         Returns total bytes freed. Safe to call when pool is disabled
         (no-op). Useful between phases to defragment proactively."""
-        DeviceAllocator._maybe_init_pool()
+        if DeviceAllocator._POOL is None:
+            DeviceAllocator._maybe_init_pool()
         if not DeviceAllocator._pool_enabled:
             return 0
         # an expandable range's free chunks stay mapped: the next component's tensors are their pages, and a driver
@@ -1048,7 +1049,8 @@ class DeviceAllocator:
         """
         if nbytes == 0:
             return 0
-        DeviceAllocator._maybe_init_pool()
+        if DeviceAllocator._POOL is None:
+            DeviceAllocator._maybe_init_pool()
         dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
 
         # The large class in the device's expandable range (R16, `memory.vmm`): blocks of one reserved address range,
@@ -1203,7 +1205,8 @@ class DeviceAllocator:
             return
         if not ptr:
             return
-        DeviceAllocator._maybe_init_pool()
+        if DeviceAllocator._POOL is None:
+            DeviceAllocator._maybe_init_pool()
 
         # A pointer issued by a runtime that no longer exists.
         #
