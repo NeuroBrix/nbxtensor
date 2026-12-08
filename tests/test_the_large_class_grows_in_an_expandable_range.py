@@ -135,14 +135,14 @@ def test_the_same_remainder_in_a_driver_segment_refuses_the_request(card, monkey
     monkeypatch.setattr(_wrappers, "get_hardware_profile", lambda: prof)
     DA._rung_limit_bytes[0] = 20 * MB
     _pinned_remainder()
-    with pytest.raises(_alloc.DeviceOOMError):
+    with pytest.raises(_alloc.OutOfDeviceMemory):
         DA.malloc_cuda(10 * MB)
 
 
 def test_a_request_the_card_cannot_hold_even_after_the_reclaim_is_refused_by_name(card):
     DA._rung_limit_bytes[0] = 12 * MB
     DA.malloc_cuda(8 * MB)
-    with pytest.raises(_alloc.DeviceOOMError, match="GPU malloc failed"):
+    with pytest.raises(_alloc.OutOfDeviceMemory, match="GPU malloc failed"):
         DA.malloc_cuda(8 * MB)
 
 

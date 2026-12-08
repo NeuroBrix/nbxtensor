@@ -24,7 +24,8 @@ def _placement(device, door: str) -> Optional[str]:
     `backend.runtime.device_label`), None for the current device."""
     if device is None:
         return None
-    from nbxtensor.device import Device, DeviceNotNamed
+    from nbxtensor.device import Device
+    from nbxtensor.errors import DeviceNotNamed
     if isinstance(device, bool):
         raise DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
     d = Device("cuda", device) if isinstance(device, int) else device if isinstance(device, Device) \

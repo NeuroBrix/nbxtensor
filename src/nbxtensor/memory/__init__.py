@@ -5,7 +5,7 @@ application's door to them: each answers from the module that holds the mechanis
 from dataclasses import dataclass
 from typing import Optional
 
-from nbxtensor.memory.tied import TiedWeightError  # (a tie refused by name: `bind_tied`, `join_weights`)
+# (a tie refused by name: `nbxtensor.errors.TiedWeightsRefused`)
 
 
 def set_limit(nbytes, device=None) -> None:
@@ -147,17 +147,17 @@ def blocks_in_use(device_idx=None) -> dict:
 
 def device_free_bytes(device_idx=None) -> int:
     """The driver's free bytes on `device_idx` (None: the current device), the pool's parked bytes included; a refusal
-    raises `DeviceQueryError`."""
+    raises `DeviceQueryFailed`."""
     return _allocator().device_free_bytes(device_idx)
 
 
 def device_total_bytes(device_idx=None) -> int:
-    """The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryError`."""
+    """The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryFailed`."""
     return _allocator().device_total_bytes(device_idx)
 
 
 def free_memory_mb(index: int):
-    """The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryError`."""
+    """The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryFailed`."""
     return _allocator().free_memory_mb(index)
 
 
@@ -281,7 +281,7 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "device_total_bytes", "free_memory_mb", "peak_device_bytes", "host_pinned_allocated",
            "empty_host_pinned_cache", "host_pinned_pool_stats", "get_pinned_host_allocator", "empty_cache_pool",
            "empty_cache", "AllocatorStats", "stats", "give_back_cached", "open_window", "window_start",
-           "close_window", "register_idle_reclaimer", "weight_arenas", "TiedWeightError", "CachingHostAllocator",
+           "close_window", "register_idle_reclaimer", "weight_arenas", "CachingHostAllocator",
            "NBXEvent", "NBXStream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
            "release_store", "store_held_bytes", "store_contents"]
 

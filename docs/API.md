@@ -729,11 +729,11 @@ def blocks_in_use(device_idx=None) -> dict
     # blocks not in it.
 def device_free_bytes(device_idx=None) -> int
     # The driver's free bytes on `device_idx` (None: the current device), the pool's parked bytes included; a
-    # refusal raises `DeviceQueryError`.
+    # refusal raises `DeviceQueryFailed`.
 def device_total_bytes(device_idx=None) -> int
-    # The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryError`.
+    # The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryFailed`.
 def free_memory_mb(index: int)
-    # The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryError`.
+    # The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryFailed`.
 def peak_device_bytes()
     # The most one device held at once since the process started (live driver bytes, the pool's cache included);
     # None where the backend keeps no such count.
@@ -775,7 +775,7 @@ def register_idle_reclaimer(reclaim) -> None
     # the application holds idle; registered once.
 def weight_arenas()
     # A weight set's memory, to count, allocate and pin (`memory_pool.WeightArenas`).
-class TiedWeightError
+class TiedWeightsRefused
     # A tie that cannot be made or restored; the message names the entry and why.
 class CachingHostAllocator(*, alloc_fn: "Optional[Callable[[int], int]]" = None, free_fn: "Optional[Callable[[int],
         None]]" = None, max_pool_bytes: "Optional[int]" = None, min_bucket_bytes: "int" = 4096) -> "None"
@@ -836,7 +836,7 @@ pinned = memory.gather_and_pin(held); placed = memory.join_weights(held, table)
 arenas = memory.weight_arenas(); memory.release_weights(table)
 # a request's slot store
 store = memory.slot_store(1 << 20); memory.store_held_bytes(store, 0); memory.store_contents(store, 1 << 16)
-memory.end_store_request(store); memory.release_store(store)   # SlotStore is its type; TiedWeightError its refusal
+memory.end_store_request(store); memory.release_store(store)   # SlotStore is its type; TiedWeightsRefused its refusal
 ```
 
 #### `nbxtensor.dtype`
@@ -1164,7 +1164,7 @@ def join_weights(held: dict, loaded: dict) -> dict             # memory_pool.joi
 def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None) -> Tensor
     # tied.bind_tied: weights[param] made the tensor source_weights[source_key] (another table's, or this table's own):
     # an alias, no copy, no allocation; a missing key, a source that is not a Tensor, or a shape / dtype differing
-    # from the entry at `param` (or from `shape` / `dtype` when given) refused by name: TiedWeightError. One record
+    # from the entry at `param` (or from `shape` / `dtype` when given) refused by name: TiedWeightsRefused. One record
     # per table in its "_arenas" (it moves with "_arenas" when the dict is rebuilt; no loaded dict is held). Lifetime:
     # a LOADED alias keeps the source's arenas (the blocks holding its address) alive, so releasing the source
     # releases its name, not its memory, and the arenas go with the last alias; a released consumer keeps nothing;
@@ -1175,7 +1175,7 @@ def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, 
 def tied_params(weights: dict) -> frozenset                    # the tied entries (a loader need not read them)
 def weight_bytes(*tables) -> int                               # the tables' bytes, each allocation once: a tie 0
     # while its source is loaded, the arenas its alias keeps counted once (capacity) after the source's release
-TiedWeightError                                                # a tie refused by name (ValueError)
+TiedWeightsRefused                                                # a tie refused by name (ValueError)
 def pool_enabled() -> bool                                      # pool.parks_freed_blocks
 def pool_parked_cap_bytes(vendor, architecture, total_bytes) -> int   # pool.parked_cap_bytes
 def pool_fit_slack(vendor, architecture) -> float              # pool.fit_slack
@@ -1185,8 +1185,8 @@ def pool_cached_bytes(device_idx=None) -> int                  # bytes parked in
 def pool_stats() -> dict                                       # a copy of the pool's counters (hits, miss, flushes, evictions)
 def blocks_in_use(device_idx=None) -> dict                     # {address: bytes} of the blocks tensors hold
 def device_free_bytes(device_idx=None) -> int                  # the driver's free bytes (None: current device)
-def device_total_bytes(device_idx=None) -> int                 # the device's total memory (refused: DeviceQueryError)
-def free_memory_mb(index: int) -> float                        # the driver's free memory in MB (refused: DeviceQueryError)
+def device_total_bytes(device_idx=None) -> int                 # the device's total memory (refused: DeviceQueryFailed)
+def free_memory_mb(index: int) -> float                        # the driver's free memory in MB (refused: DeviceQueryFailed)
 def peak_memory_allocated(device_idx=None) -> int               # highest live bytes on a device since its last reset (None: summed)
 def reset_peak_memory(device_idx=None) -> None                  # restart that peak from the live bytes (None: every device)
 def peak_device_bytes() -> Optional[int]                       # the most one device held at once since the start
@@ -1314,7 +1314,7 @@ class BlockRatchet(prefetcher: LayerPrefetcher, host_blocks: Mapping[int, Mappin
 `nbxtensor.memory.allocator`
 
 ```python
-class ImpossibleExtentError(RuntimeError)
+class ExtentImpossible(RuntimeError)
     # An op would produce a tensor with an extent that cannot exist (<= 0 where the op defines a length, or a rank the op does not produce).
 class AllocatorInterceptor
     # What stands in front of the allocator's five device operations (allocate, free, copy, set, synchronise) while installed.
@@ -4496,12 +4496,12 @@ def select(index: int) -> None           # make `index` current (allocations, co
 def select_for_launch(index: int) -> None    # current for the next kernel launch too (the launcher's context)
 def synchronize() -> None                # the current device finished, through the interceptor in force
 def drain(index: Optional[int] = None) -> None   # every stream of a device drained; the current device restored
-def apple_gpu_limit(key: str) -> int      # one Apple GPU limit in bytes ("working_set_bytes" | "max_buffer_bytes"), each judged on its own; MetalUnavailableError
+def apple_gpu_limit(key: str) -> int      # one Apple GPU limit in bytes ("working_set_bytes" | "max_buffer_bytes"), each judged on its own; BackendUnavailable
 def mem_info(index: Optional[int] = None) -> Tuple[int, int]   # (free, total) bytes, as the runtime reports them
 def most_free() -> int                   # the device with the most free memory; the current device restored
 def release_device_context(index: int) -> ContextRelease   # everything the process holds on a device given back (memory.device_context): "released" | "nothing_held" | "refused", never raised
 def target_name() -> str                 # what the process compiles for, `<backend>-<arch>` (cuda-70); a driver's refusal raised
-class DeviceQueryError(RuntimeError)     # a device question the runtime refused: the call, the device, its code
+class DeviceQueryFailed(RuntimeError)     # a device question the runtime refused: the call, the device, its code
 NoGpuRuntime                             # (backend.runtime) no GPU runtime on this host: the one refusal meaning no device
 def install_shadow(devices: int) -> None # the process becomes a shadow of `devices` devices, once (memory.shadow)
 DevicesVisible                           # (memory.shadow) install_shadow refused: a device is in sight
@@ -4536,7 +4536,7 @@ maker, since a device whose architecture is a name keeps its driver's answer, an
 
 No device is a fact, a refusal is an error: `count()` is 0 only on a host with no GPU runtime
 (`nbxtensor.backend.runtime.NoGpuRuntime`) or when the runtime answers its own "no device" code (the backend table's
-`no_device_rc`); any other refusal of a device question raises `DeviceQueryError` — the one-device memory reads
+`no_device_rc`); any other refusal of a device question raises `DeviceQueryFailed` — the one-device memory reads
 included (`mem_info`, and `nbxtensor.memory`'s `free_memory_mb`, `device_free_bytes`, `device_total_bytes`: a device
 the process does not see, a refused selection or read, a failed restore of the current device).
 
@@ -4580,7 +4580,7 @@ dicts (`DeviceAllocator._cuda_live_bytes`, `_cuda_peak_bytes`, `_pool_free`, nbx
 ```python
 nbxtensor.memory.allocator(device: Device) -> Allocator
 class Allocator:
-    def allocate(self, nbytes: int, *, pooled: bool = True) -> int     # malloc_cuda; DeviceOOMError on refusal
+    def allocate(self, nbytes: int, *, pooled: bool = True) -> int     # malloc_cuda; OutOfDeviceMemory on refusal
     def free(self, ptr: int) -> None
     def stats(self) -> AllocatorStats    # live, peak, pool_cached, pool_peak, host_pinned, host_pinned_peak: plain ints
     def reset_peak(self) -> None
@@ -4588,7 +4588,7 @@ class Allocator:
     def holds(self, ptr: int) -> bool
 nbxtensor.memory.plan(buffers: Sequence[tuple[int, int, int]]) -> Plan   # (nbytes, first_use, last_use) -> offsets + peak (static planner, M3)
 nbxtensor.memory.copy(dst: int, src: int, nbytes: int, kind: str, stream: int | None)  # memcpy / memcpy_async
-class DeviceOOMError(RuntimeError): requested: int; device: Device; live: int; pool_cached: int; driver_free: int | None; driver_total: int | None
+class OutOfDeviceMemory(RuntimeError): requested: int; device: Device; live: int; pool_cached: int; driver_free: int | None; driver_total: int | None
 ```
 
 The replay `SlabAllocator`, the arena and the pool sit behind this interface. That is the reference GPU host's M2 work;
@@ -4655,7 +4655,7 @@ own draws holds a `Generator`.
    reading the Triton dtype off the argument (`backend/launcher.py` reads `arg.dtype` to bind and to key).
 4. **Two device questions answered through a fallback — done (2026-11-13).** `DeviceAllocator.device_count`
    answered 0 for any failure of the runtime, and `most_free_device` / `visible_device_memory` skipped a device whose
-   query failed and did not raise a failed restore. They now raise `DeviceQueryError`
+   query failed and did not raise a failed restore. They now raise `DeviceQueryFailed`
    (nbxtensor/tests/test_a_device_question_the_runtime_refuses_is_raised_by_name.py).
 
 ## 11. The boundary: every host service is generic in the library or goes back to the engine (Hocine Benkelaya 29/10 16:28)
@@ -5042,13 +5042,13 @@ def triton_metal_available() -> bool   # Probe for a Metal Triton backend withou
 
 ```python
 class MetalRuntime   # One Metal device, presented as the runtime object the seam expects.
-class MetalUnavailableError   # Metal, or its Python bindings, are not usable on this machine.
+class BackendUnavailable   # Metal, or its Python bindings, are not usable on this machine.
 def declare_new_family_ownership() -> None   # Tell pyobjc that the `new*` Metal selectors return an already-retained object.
 def metal_device_available() -> bool   # True when a Metal device can actually be opened.
 def device_limits() -> dict[str, int]   # The Apple GPU's two memory limits in bytes, asked of the device; refused by name when it cannot be asked.
     # {"working_set_bytes": recommendedMaxWorkingSetSize(), "max_buffer_bytes": maxBufferLength()}, from
     # Metal.MTLCreateSystemDefaultDevice() alone: the library's Metal runtime is not opened (hardware detection, before
-    # any device is selected). No bindings, no device, a device that raises or a limit not positive: MetalUnavailableError,
+    # any device is selected). No bindings, no device, a device that raises or a limit not positive: BackendUnavailable,
     # its text the reason alone ("MTLCreateSystemDefaultDevice() returned no device", "maxBufferLength() = 0", or the
     # exception's "Type: text"). Never a guess.
 def reset_runtime_for_tests() -> None   # Drop the cached runtime — and everything compiled against it.

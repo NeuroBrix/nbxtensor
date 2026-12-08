@@ -147,15 +147,15 @@ def rounder(dt):
 def measure_ours(form, ops, warmup, reps):
     from nbxtensor import device
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor.memory.allocator import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
     from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
     from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
     fn = {"chunked": gated_delta_rule_chunked_wrapper, "serial": gated_delta_rule_wrapper}[form]
     attrs = dict(qk_l2norm=True, eps=EPS, scale=ops[0].shape[-1] ** -0.5, compute_dtype=DType.float32)
     try:
         (o, so), times = timed(lambda: fn(*ops, **attrs), device.synchronize, warmup, reps)
-    except DeviceOOMError as e:                     # recorded by name in the result: the serial scan's known limit
-        return None, None, {"error": f"DeviceOOMError: {e}"}
+    except OutOfDeviceMemory as e:                     # recorded by name in the result: the serial scan's known limit
+        return None, None, {"error": f"OutOfDeviceMemory: {e}"}
     return o, so, times
 
 

@@ -1,7 +1,8 @@
 """The device runtime in force: which backend this process detected (CUDA, HIP, Metal), its runtime library, the
 current device, and the Triton backend pinned to it. Cut out of tensor.py (M2, 2026-10-29), unchanged."""
-
 from __future__ import annotations
+
+from nbxtensor.errors import NoGpuRuntime
 from nbxtensor.memory import allocator as _alloc
 
 import ctypes
@@ -295,11 +296,6 @@ def _pin_triton_backend(name: str) -> str:
         pass
     os.environ.setdefault("TRITON_DEFAULT_BACKEND", triton_name)
     return name
-
-
-class NoGpuRuntime(RuntimeError):
-    """No GPU runtime on this host: no vendor runtime library loads and no device probe answers. A fact (the host has no
-    GPU to work on), told apart from a runtime that is there and refuses a question."""
 
 
 def _nvml_gpu_count() -> int:

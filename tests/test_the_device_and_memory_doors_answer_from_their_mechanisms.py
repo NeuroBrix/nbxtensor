@@ -5,7 +5,8 @@ import pytest
 
 from nbxtensor import device as D
 from nbxtensor import memory as M
-from nbxtensor.device import Device, DeviceNotNamed
+from nbxtensor.device import Device
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator as A
 
 

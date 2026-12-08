@@ -4,8 +4,8 @@ V100 safety: _safe_num_stages() clamps num_stages to 2 on pre-Ampere GPUs.
 V100 (sm_70) lacks cp.async — Triton's software pipelining with num_stages > 2
 emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 """
-
 from __future__ import annotations
+
 
 import contextlib
 import inspect

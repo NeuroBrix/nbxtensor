@@ -35,8 +35,8 @@ saying a helper is *never* `@triton.jit`.
 R33 preserved — nothing here imports torch, even at the boundary.
 R34 preserved — nothing here is keyed on a model name.
 """
-
 from __future__ import annotations
+
 
 import importlib.util
 import os

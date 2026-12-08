@@ -1,13 +1,13 @@
 """`nbxtensor.device.install_shadow` installs on a host whose GPU runtime is there without its driver: the runtime
-refuses to count its devices (CUDA error 35, `DeviceQueryError`) and no driver library the backend table names loads,
+refuses to count its devices (CUDA error 35, `DeviceQueryFailed`) and no driver library the backend table names loads,
 so no device is in sight, which is the shadow's own case. Where a driver library loads and the runtime still refuses,
-the driver is broken: the `DeviceQueryError` stands, by name. A backend table that names no driver library cannot tell
+the driver is broken: the `DeviceQueryFailed` stands, by name. A backend table that names no driver library cannot tell
 the two apart: the refusal stands.
 
-Before (2026-11-14): `install_shadow` let the count's `DeviceQueryError` through on every such host, so the census
+Before (2026-11-14): `install_shadow` let the count's `DeviceQueryFailed` through on every such host, so the census
 shadow, built to run with no card, refused on a CPU host that has the runtime wheel and no driver.
 
-What these tests do if the code is wrong: the driverless shadow raises `DeviceQueryError` instead of answering its count,
+What these tests do if the code is wrong: the driverless shadow raises `DeviceQueryFailed` instead of answering its count,
 or a refusing driver that loads (or a table with no driver library) is read as "no device" and the shadow installs —
 red.
 
@@ -31,10 +31,11 @@ _LOADS = ctypes.util.find_library("c") or "libc.so.6"     # a library every host
 
 def _refusing_runtime(driver_libs, body: str) -> subprocess.CompletedProcess:
     code = textwrap.dedent(f"""
-        from nbxtensor.memory.allocator import DeviceAllocator as DA, DeviceQueryError
+        from nbxtensor.errors import DeviceQueryFailed
+        from nbxtensor.memory.allocator import DeviceAllocator as DA
         from nbxtensor.backend import runtime as rt
         def _refuses():
-            raise DeviceQueryError("cudaGetDeviceCount failed with error 35 on cuda: the runtime is there and refuses")
+            raise DeviceQueryFailed("cudaGetDeviceCount failed with error 35 on cuda: the runtime is there and refuses")
         DA.device_count = staticmethod(_refuses)              # a stand-in for the runtime's refusal
         _table = rt.backend_table
         rt.backend_table = lambda: dict(_table(), driver_libs={driver_libs!r})
@@ -58,7 +59,7 @@ def test_a_refusal_with_a_driver_or_no_driver_library_named_stands(driver_libs):
     r = _refusing_runtime(driver_libs, """
         try:
             device.install_shadow(1)
-        except DeviceQueryError as e:
+        except DeviceQueryFailed as e:
             assert "error 35" in str(e), e
             print("REFUSED")
     """)

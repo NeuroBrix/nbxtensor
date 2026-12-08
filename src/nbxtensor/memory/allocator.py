@@ -1,8 +1,8 @@
 """The device allocator: allocation, the pool and its parked blocks, the free queues, peer copies and the allocator's
 own accounting (live bytes, peaks), with the malloc call-site trace (NBX_MALLOC_TRACE). Cut out of tensor.py (M2, 2026-10-29),
 unchanged."""
-
 from __future__ import annotations
+
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import faults as _faults
 
@@ -164,61 +164,7 @@ if _MALLOC_TRACE_FILE:
 
 
 
-class ImpossibleExtentError(RuntimeError):
-    """An op would produce a tensor with an extent that cannot exist (<= 0 where the op defines
-    a length, or a rank the op does not produce). Raised at the op, with its input shapes and its
-    arithmetic, instead of letting an impossible tensor travel on and fail far away. The graph
-    executors add the op uid and the bound symbol values."""
-
-
-class DeviceOOMError(RuntimeError):
-    """The device allocator could not honor a request: the driver refused
-    the allocation after the deferred-free drain and the single retry.
-    Typed so a caller that names its own key in the refusal (the chunked
-    SDPA prefill re-raises it with op, shape, rows and bytes asked) catches
-    exactly this and nothing else — every other RuntimeError keeps propagating.
-
-    It also CARRIES the figures it prints, as attributes. The refusal already
-    computes requested / live / pool-cached / driver-free in order to write the
-    message; a caller that wants to reshape the work rather than give up then had
-    to parse them back out of English. They are the input a controller needs to
-    re-enter the placement cascade at the op-level tiling rung with the real free
-    figure at the moment of failure instead of the estimate made before the run
-    (`docs/reference/adaptive-memory-a-runtime-controller.md`, addition 3).
-
-    Every field is bytes, and `None` where the runtime could not answer — never 0,
-    which is a legitimate reading and would be acted on as one.
-    """
-
-    def __init__(self, message: str, *, requested: Optional[int] = None,
-                 device_idx: Optional[int] = None, live: Optional[int] = None,
-                 pool_cached: Optional[int] = None, pool_blocks: Optional[int] = None,
-                 driver_free: Optional[int] = None, driver_total: Optional[int] = None):
-        super().__init__(message)
-        self.requested = requested
-        self.device_idx = device_idx
-        self.live = live
-        self.pool_cached = pool_cached
-        self.pool_blocks = pool_blocks
-        self.driver_free = driver_free
-        self.driver_total = driver_total
-
-    @property
-    def shortfall(self) -> Optional[int]:
-        """How many bytes the request was short by, or None if the driver did
-        not report its free figure. This is the number a reshape has to close."""
-        if self.requested is None or self.driver_free is None:
-            return None
-        return max(0, self.requested - self.driver_free)
-
-
-class DeviceQueryError(RuntimeError):
-    """A device question the runtime refused: the call, the device it was about and the runtime's own code. Raised
-    instead of a default, so a broken driver never reads as "no device" or as a smaller machine."""
-
-
-class DeviceUnreadable(DeviceQueryError):
-    """A failed allocation whose driver memory read returned 0/0 (device unreadable / no context), never an OOM."""
+from nbxtensor.errors import DeviceQueryFailed, DeviceUnreadable, OutOfDeviceMemory
 
 
 class AllocatorInterceptor:
@@ -400,7 +346,7 @@ class DeviceAllocator:
             DeviceAllocator.clear_last_error()
             try:                            # the count, said beside the refusal; its own refusal said instead
                 seen = f"the process sees {DeviceAllocator.device_count()} device(s)"
-            except DeviceQueryError as exc:
+            except DeviceQueryFailed as exc:
                 seen = f"and counting the devices was refused too: {exc}"
             raise RuntimeError(f"set_device({device_id}) refused by the runtime (error {ret}) — {seen}")
         # C2 cache maintenance: a runtime-only switch to a device other
@@ -427,7 +373,7 @@ class DeviceAllocator:
     def device_count() -> int:
         """How many GPUs this process can see: 0 when the host has no GPU runtime (`backend.runtime.NoGpuRuntime`) or
         the runtime answers its own "no device" code (`no_device_rc` in the backend table). Any other refusal of the
-        runtime raises `DeviceQueryError` with its code: a driver that fails is never read as "no device" (it was,
+        runtime raises `DeviceQueryFailed` with its code: a driver that fails is never read as "no device" (it was,
         until 2026-11-13: any exception answered 0).
 
         The backend table has declared `device_count` since the seam was
@@ -446,13 +392,13 @@ class DeviceAllocator:
         if rc == _rt.backend_table().get("no_device_rc"):
             return 0
         fn = _rt.backend_table().get("device_count", "device_count")
-        raise DeviceQueryError(f"{fn} failed with error {rc} on {_rt.gpu_backend()}: the runtime is there and refuses "
+        raise DeviceQueryFailed(f"{fn} failed with error {rc} on {_rt.gpu_backend()}: the runtime is there and refuses "
                                f"to count its devices (a driver older than the runtime, or a broken install)")
 
     @classmethod
     def free_memory_mb(cls, index: int) -> float:
         """The driver's FREE memory on device `index`, in MB. A device the process
-        does not see, or a runtime that refuses, raises `DeviceQueryError`.
+        does not see, or a runtime that refuses, raises `DeviceQueryFailed`.
 
         The planner's door to the machine as it IS. `DeviceState.free_mb` was
         `capacity - used_mb` with `used_mb` the plan's own accounting — on a
@@ -475,7 +421,7 @@ class DeviceAllocator:
         cudaMemGetInfo via ctypes; no torch (R33). The previously-current
         device is restored before returning. 0 on a host with one device or
         none; a device the runtime refuses to describe raises
-        `DeviceQueryError` naming it (until 2026-11-13 it was skipped, and a
+        `DeviceQueryFailed` naming it (until 2026-11-13 it was skipped, and a
         failed restore was not raised).
         """
         ndev = DeviceAllocator.device_count()
@@ -512,7 +458,7 @@ class DeviceAllocator:
         restored and the fast-path cache invalidated, as in
         `most_free_device`, whose inline copy of this loop this replaces.
         Returns `[]` when the host has no GPU runtime or no device; a device
-        the runtime refuses to describe raises `DeviceQueryError` naming it
+        the runtime refuses to describe raises `DeviceQueryFailed` naming it
         (until 2026-11-13 it was left out of the list, silently).
         """
         ndev = DeviceAllocator.device_count()
@@ -709,7 +655,7 @@ class DeviceAllocator:
         """Hold this process to a card of `nbytes` on device `dev` (None: every device), or lift the limit (`nbytes`
         None). The allocator then behaves as such a card does: a malloc that would carry what it holds from the driver
         (live and pooled) past the limit less the runtime's own context is refused as that card refuses it — the pool
-        flushed, the malloc retried, then a named DeviceOOMError — and the pool parks its fraction of the limit, not of
+        flushed, the malloc retried, then a named OutOfDeviceMemory — and the pool parks its fraction of the limit, not of
         the physical card."""
         if nbytes is not None and int(nbytes) < 0:
             raise ValueError(f"set_limit: a memory limit is a byte count >= 0 or None, not {nbytes!r}")
@@ -972,7 +918,7 @@ class DeviceAllocator:
         return out + DeviceAllocator._pool_flush(dev)
 
     @staticmethod
-    def _oom(dev: int, nbytes: int, ret: int, dm) -> "DeviceOOMError | DeviceUnreadable":
+    def _oom(dev: int, nbytes: int, ret: int, dm) -> "OutOfDeviceMemory | DeviceUnreadable":
         """The named refusal of `nbytes` on `dev` (the driver's code `ret`): what was live, what the pool held, what the
         driver had free — or `DeviceUnreadable` when the driver read is 0/0 (device unreadable / no context)."""
         DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
@@ -997,7 +943,7 @@ class DeviceAllocator:
             )
         # The message is unchanged to the byte: the queue runner's error
         # extractor and every log-reading tool key on this text.
-        return DeviceOOMError(
+        return OutOfDeviceMemory(
             f"GPU malloc failed (error {ret}) for {nbytes} bytes "
             f"[device cuda:{dev} live_tracked={live_now/1024/1024:.0f}MB "
             f"pool_cached={pool_total/1024/1024:.0f}MB ({pool_count} blocks) "
@@ -1526,7 +1472,7 @@ class DeviceAllocator:
         """Driver-free bytes on `device_idx` (None = current device), the bytes the pool keeps parked included: they
         are reclaimable on demand (the malloc OOM path flushes them), so every feasibility probe (the SDPA chunk
         decision, the drain pressure gate, the conv3d chunk-stream gate) reads the headroom it read with the pool
-        off (2026-09-02). A refused read raises `DeviceQueryError` (until 2026-11-13: -1, and 0 for a refused rc).
+        off (2026-09-02). A refused read raises `DeviceQueryFailed` (until 2026-11-13: -1, and 0 for a refused rc).
         Read-only feasibility probe: device-wide (other processes included), never an accounting API."""
         free = cls.mem_get_info(device_idx)[0]
         if cls._pool_enabled:
@@ -1536,7 +1482,7 @@ class DeviceAllocator:
 
     @classmethod
     def device_total_bytes(cls, device_idx: Optional[int] = None) -> int:
-        """Total device memory on `device_idx` (None = current device); a refused read raises `DeviceQueryError`
+        """Total device memory on `device_idx` (None = current device); a refused read raises `DeviceQueryFailed`
         (until 2026-11-13: -1, and 0 for a refused rc)."""
         return cls.mem_get_info(device_idx)[1]
 
@@ -1818,13 +1764,13 @@ class DeviceAllocator:
 
     @classmethod
     def mem_get_info(cls, device_idx: Optional[int] = None) -> Tuple[int, int]:
-        """(free_bytes, total_bytes) of a device, from the runtime; a refusal raises `DeviceQueryError`."""
+        """(free_bytes, total_bytes) of a device, from the runtime; a refusal raises `DeviceQueryFailed`."""
         return cls._one_device_memory(device_idx)
 
     @classmethod
     def _one_device_memory(cls, device_idx: Optional[int]) -> Tuple[int, int]:
         """(free, total) bytes of device `device_idx` (None: the current one) from the runtime. A device the process
-        does not see, a refused selection or a refused read raises `DeviceQueryError` with the call, the device and
+        does not see, a refused selection or a refused read raises `DeviceQueryFailed` with the call, the device and
         the code; the previously-current device is restored in `finally` (an interrupt included), and a failed
         restore raises too. `mem_get_info` is its one caller and every one-device memory question answers through
         `mem_get_info` (qa, 2026-11-13: two of them read a refused runtime as 0 bytes, and Prism built a card of 0 MB
@@ -1834,7 +1780,7 @@ class DeviceAllocator:
         if device_idx is not None:
             seen = cls.device_count()
             if not 0 <= int(device_idx) < seen:
-                raise DeviceQueryError(f"device {device_idx}: the process sees {seen} device(s)")
+                raise DeviceQueryFailed(f"device {device_idx}: the process sees {seen} device(s)")
         switch = device_idx is not None and int(device_idx) != prev
         walk_error = None
         try:
@@ -1842,15 +1788,15 @@ class DeviceAllocator:
                 rc = dm.set_device(int(device_idx))
                 if rc != 0:
                     cls.clear_last_error()
-                    raise DeviceQueryError(f"{table.get('set_device', 'set_device')}({device_idx}) failed with error "
+                    raise DeviceQueryFailed(f"{table.get('set_device', 'set_device')}({device_idx}) failed with error "
                                            f"{rc}")
             rc, free_b, total_b = dm.mem_get_info()
             if rc != 0:
                 cls.clear_last_error()
-                raise DeviceQueryError(f"{table.get('mem_get_info', 'mem_get_info')} failed with error {rc} on device "
+                raise DeviceQueryFailed(f"{table.get('mem_get_info', 'mem_get_info')} failed with error {rc} on device "
                                        f"{prev if device_idx is None else device_idx}")
             return int(free_b), int(total_b)
-        except DeviceQueryError as exc:
+        except DeviceQueryFailed as exc:
             walk_error = exc
             raise
         finally:
@@ -1860,15 +1806,15 @@ class DeviceAllocator:
     @classmethod
     def _restore_after_read(cls, prev: int, device_idx: int, walk_error) -> None:
         """Back to device `prev` after reading `device_idx`, the fast-path cache dropped (the read switched devices
-        raw, C2); a failed restore raises `DeviceQueryError`, naming the read's own refusal too when there was one
+        raw, C2); a failed restore raises `DeviceQueryFailed`, naming the read's own refusal too when there was one
         (one error: Python 3.10 has no add_note)."""
         try:
             cls.restore_device(prev)
         except Exception as exc:
             if walk_error is not None:
-                raise DeviceQueryError(f"{walk_error}; and the current device {prev} could not be restored after it: "
+                raise DeviceQueryFailed(f"{walk_error}; and the current device {prev} could not be restored after it: "
                                        f"{exc}") from walk_error
-            raise DeviceQueryError(f"the current device {prev} could not be restored after reading device "
+            raise DeviceQueryFailed(f"the current device {prev} could not be restored after reading device "
                                    f"{device_idx}: {exc}") from exc
         finally:
             _rt.invalidate_current_device_cache()
@@ -2184,10 +2130,6 @@ class DeviceAllocator:
 DeviceAllocator._POOL = SegmentPool(on_block=DeviceAllocator._block_reported)
 
 __all__ = [
-    "ImpossibleExtentError",
-    "DeviceOOMError",
-    "DeviceQueryError",
-    "DeviceUnreadable",
     "AllocatorInterceptor",
     "DeviceAllocator",
 ]

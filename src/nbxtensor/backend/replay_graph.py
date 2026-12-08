@@ -43,8 +43,8 @@ graph immediately after capture to actually perform its work.
 
 R33: ctypes on libcuda only.
 """
-
 from __future__ import annotations
+
 
 import ctypes
 from typing import List, Tuple

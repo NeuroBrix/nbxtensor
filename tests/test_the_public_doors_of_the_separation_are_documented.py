@@ -8,7 +8,7 @@ import pytest
 
 API = (Path(__file__).resolve().parents[1] / "docs" / "API.md").read_text(encoding="utf-8")
 
-NAMES = [("nbxtensor.device", "Device"), ("nbxtensor.device", "DeviceNotNamed"), ("nbxtensor.device", "available"),
+NAMES = [("nbxtensor.device", "Device"), ("nbxtensor.errors", "DeviceNotNamed"), ("nbxtensor.device", "available"),
          ("nbxtensor.device", "properties"), ("nbxtensor.device", "DeviceProperties"),
          ("nbxtensor.memory", "empty_cache"), ("nbxtensor.memory", "stats"), ("nbxtensor.memory", "AllocatorStats"),
          ("nbxtensor.io.reader", "Reader"), ("nbxtensor.memory.streams", "NBXStream"),

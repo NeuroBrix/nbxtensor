@@ -1,6 +1,6 @@
 """Attention wrappers: softmax, scaled dot-product attention (math, chunked, flash, the matrix-unit flash), paged and split-KV decode. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
-
 from __future__ import annotations
+
 
 import os
 import triton
@@ -15,7 +15,7 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
+from nbxtensor.errors import OutOfDeviceMemory
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
@@ -635,9 +635,9 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
         try:
             o = _math_attention(q_c, k, v, attn_mask=mask_c,
                                 is_causal=False, scale=scale, return_lse=return_lse)
-        except DeviceOOMError as _oom:
+        except OutOfDeviceMemory as _oom:
             _asked = _ts.sdpa_scores_bytes(B, H, c, T_k)
-            raise DeviceOOMError(
+            raise OutOfDeviceMemory(
                 f"chunked SDPA: q [{B}, {H}, {T_q}, {_D}] k/v [{B}, {k.shape[1]}, {T_k}, {D_v}], "
                 f"{chunk_rows} rows a chunk (tiling_sizes.sdpa_chunk_rows), chunk at row {q0}: "
                 f"{_asked} bytes of fp32 scores asked on cuda:{device_idx}, refused by the "
