@@ -72,12 +72,13 @@ def test_the_autotune_identity_is_the_declared_name(clean_registry):
         autotune_cache.qual_of(_Wrapper(_Jit("matmul_kernel")))
 
 
-def test_a_tuner_bound_under_another_name_maps_its_old_path():
-    import nbxtensor.ops.flash_attention  # noqa: F401  (binds the certified tuner)
-    import nbxtensor.ops.matmul  # noqa: F401
-    paths = K.legacy_paths()
-    assert paths["nbxtensor.ops.flash_attention.flash_attention_certified_kernel"] == "attention.flash.forward"
-    assert paths["nbxtensor.ops.matmul.matmul_kernel"] == "matmul"
+def test_every_name_data_recorded_a_kernel_under_maps_to_its_declared_name():
+    from nbxtensor import kernel_names
+    table = kernel_names.renames()
+    assert table["nbxtensor.ops.flash_attention.flash_attention_certified_kernel"] == "attention.flash.forward"
+    assert table["nbxtensor.ops.matmul.matmul_kernel"] == "matmul"
+    assert table["addmm_kernel"] == "matmul.addmm"                  # a certificate file is named by the function
+    assert set(table.values()) <= set(kernel_names.declared())
 
 
 def test_a_certificate_file_is_named_by_the_kernel_name():
