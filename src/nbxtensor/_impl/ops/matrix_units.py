@@ -11,6 +11,9 @@ from typing import Optional
 
 __all__ = ["matrix_unit"]
 
+_CACHED_KEY = None
+_CACHED_MU: Optional[dict] = None
+
 
 def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
     """The matrix unit the hardware profile declares for kernels Triton cannot lower onto it (`matrix_unit`:
@@ -21,8 +24,19 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
     profile in force when None (the wrappers)."""
     from nbxtensor._impl.ops import _configs           # the profile in force (its module imports Triton: read at the call)
     profile = _configs.active_vendor_profile() if vendor_profile is None else vendor_profile
-    mu = dict(profile.get("matrix_unit") or {})
+    mu_raw = profile.get("matrix_unit")
+    smem = (profile.get("memory") or {}).get("max_shared_memory_per_block")     # the read profile's own budget
+    layout = (profile.get("conv") or {}).get("weight_layout")
+    if vendor_profile is None:
+        global _CACHED_KEY, _CACHED_MU
+        ckey = (id(mu_raw), len(mu_raw) if isinstance(mu_raw, dict) else 0, smem, layout)
+        if ckey == _CACHED_KEY and _CACHED_MU is not None:
+            return dict(_CACHED_MU)
+    mu = dict(mu_raw or {})
     if not mu:
+        if vendor_profile is None:
+            _CACHED_KEY = ckey
+            _CACHED_MU = mu
         return mu
     from nbxtensor._impl.ops.mma_m8n8k4 import UNIT
     if mu.get("shape") != UNIT["shape"]:
@@ -38,7 +52,6 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
             if t < 16 or t % 16 or (t // 16) & (t // 16 - 1):
                 raise ValueError(f"hardware profile: matrix_unit.mm {f} {t} is not 16 x a power of two")
     split = mu.get("fp32_split") or {}
-    smem = (profile.get("memory") or {}).get("max_shared_memory_per_block")     # the read profile's own budget
     from nbxtensor._impl.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
     for sec, rows in (("flash", mu.get("flash") or []), ("fp32_split.flash", split.get("flash") or [])):
         for row in rows:
@@ -72,7 +85,6 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
         if bk < UNIT["k"] or bk & (bk - 1):
             raise ValueError(f"hardware profile: matrix_unit.fp32_split.flash block_k {bk} is not a power of two "
                              f">= {UNIT['k']} (the unit's k)")
-    layout = (profile.get("conv") or {}).get("weight_layout")
     if layout not in (None, "KCRS"):
         # ops/conv2d_m8n8k4.py reads a filter as one contiguous (C, R, S) run (w.stride(0) alone): a weight the
         # loader relaid channels-innermost would be read in the wrong order. Refused here, where the two
@@ -94,4 +106,7 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
             raise ValueError(f"hardware profile: matrix_unit.mm warps {wm}x{wn} do not divide the "
                              f"{row['block_m']}x{row['block_n']} tile's 16-blocks")
         int(row["group_m"])
-    return mu
+    if vendor_profile is None:
+        _CACHED_KEY = ckey
+        _CACHED_MU = mu
+    return dict(mu)

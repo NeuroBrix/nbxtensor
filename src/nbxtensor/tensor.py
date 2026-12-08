@@ -1054,11 +1054,6 @@ class Tensor:
         import numpy as np
         import ctypes
         f = self.contiguous()
-        if f._device != 'cpu':
-            f = f.to_host()
-        else:
-            from nbxtensor.backend.metal_device import host_reads
-            host_reads()                                # a kernel may still be writing it (a unified alias)
         typestr = _DTYPE_TYPESTR[f._dtype]          # every member has its type string in the dtype table
         nbytes = f.numel() * dtype_size(f._dtype)
         # A view over the host buffer, then one copy. `ctypes.string_at(ptr, n)` hands `n` to
@@ -1068,6 +1063,13 @@ class Tensor:
         # 1,221,120-row matmul, a 16384² baddbmm — "no config could run").
         if nbytes == 0:
             return np.empty(tuple(self._shape), dtype=np.dtype(typestr))
+        if f._device != 'cpu':
+            out = np.empty(tuple(self._shape), dtype=np.dtype(typestr))
+            DeviceAllocator.memcpy(out.ctypes.data, f.data_ptr(), nbytes, kind=2)
+            _faults.check_device_faults()
+            return out
+        from nbxtensor.backend.metal_device import host_reads
+        host_reads()                                # a kernel may still be writing it (a unified alias)
         buf = (ctypes.c_uint8 * nbytes).from_address(f.data_ptr())
         view = np.ctypeslib.as_array(buf).view(np.dtype(typestr)).reshape(tuple(self._shape))
         out = view.copy()

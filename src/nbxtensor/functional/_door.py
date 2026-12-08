@@ -7,12 +7,17 @@ bit. Arguments are torch's (same names, order and defaults). An argument torch h
 caller gives it, never ignored (`_refuse`)."""
 from __future__ import annotations
 
+from nbxtensor._impl import backend as _backend
+from nbxtensor.backend import runtime as _rt
+from nbxtensor.device import Device as _Device
+from nbxtensor.dtype.nbx_dtype import DType as _DType, parse_dtype as _parse_dtype
+from nbxtensor.errors import DeviceNotNamed as _DeviceNotNamed
+
 
 def _op(name: str):
     """The active backend seam's entry `name` (refused by name when unsupported: never a second path)."""
-    from nbxtensor._impl.backend import get_op
     try:
-        return get_op(name)
+        return _backend.get_op(name)
     except NotImplementedError as exc:
         raise NotImplementedError(f"nbxtensor: the op map has no {name!r}") from exc
 
@@ -21,18 +26,15 @@ def _placement(device, door: str):
     """The library's placement for `device` (`nbxtensor.Device` on the backend in force), None for the current device."""
     if device is None:
         return None
-    from nbxtensor.backend.runtime import gpu_backend
-    from nbxtensor.device import Device
-    from nbxtensor.errors import DeviceNotNamed
     if isinstance(device, bool):
-        raise DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
-    backend = gpu_backend()
-    d = Device(backend, device) if isinstance(device, int) else device if isinstance(device, Device) \
-        else Device.parse(device)
+        raise _DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
+    backend = _rt.gpu_backend()
+    d = _Device(backend, device) if isinstance(device, int) else device if isinstance(device, _Device) \
+        else _Device.parse(device)
     if d.kind == "cpu":
-        raise DeviceNotNamed(f"{door}(device={d}): an nbxtensor tensor lives on a device; a host array is NumPy's")
+        raise _DeviceNotNamed(f"{door}(device={d}): an nbxtensor tensor lives on a device; a host array is NumPy's")
     if d.kind != backend:
-        raise DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
+        raise _DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
     return d
 
 
@@ -40,8 +42,7 @@ def _dtype(dtype):
     """An `DType` from an `DType` or its name; None stays None."""
     if dtype is None:
         return None
-    from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
-    return dtype if isinstance(dtype, DType) else parse_dtype(str(dtype))
+    return dtype if isinstance(dtype, _DType) else _parse_dtype(str(dtype))
 
 
 def _refuse(door: str, **given) -> None:

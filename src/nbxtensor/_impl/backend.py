@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib
-from typing import Any, Callable, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Callable, Dict, Optional, Protocol, Tuple, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -55,10 +55,17 @@ class TritonBackend:
 
     name = "triton"
 
+    def __init__(self) -> None:
+        self._dispatch: Optional[Callable[[str], Optional[Callable[..., Any]]]] = None
+        self._resolved: Dict[str, Optional[Callable[..., Any]]] = {}
+
     def _dispatch_fn(self) -> Callable[[str], Optional[Callable[..., Any]]]:
+        if self._dispatch is not None:
+            return self._dispatch
         try:
             mod = importlib.import_module("nbxtensor._impl.ops.dispatch")
-            return mod.dispatch
+            self._dispatch = mod.dispatch
+            return self._dispatch
         except ModuleNotFoundError as exc:
             raise NotImplementedError("nbxtensor._impl.backend: no _impl.ops.dispatch module available") from exc
 
@@ -85,10 +92,13 @@ class TritonBackend:
 
     def resolve(self, op_name: str) -> Optional[Callable[..., Any]]:
         """Resolve `op_name` from the active op dispatch table."""
+        if op_name in self._resolved:
+            return self._resolved[op_name]
         fn = self._dispatch_fn()(op_name)
-        if fn is not None:
-            return fn
-        return self._special_op(op_name)
+        if fn is None:
+            fn = self._special_op(op_name)
+        self._resolved[op_name] = fn
+        return fn
 
     def execute(self, op_name: str, *args: Any, **kwargs: Any) -> Any:
         """Execute `op_name` through the Triton op dispatch table."""
