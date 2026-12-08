@@ -24,16 +24,16 @@ def _device():
     """The Metal runtime, the allocator and the tensor class, or a skip where no Metal device answers."""
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend import metal_device as M
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.tensor import Tensor
+    from nbxtensor.dtype.nbx_dtype import DType
     import nbxtensor.ops.elementwise_wrappers  # noqa: F401  the launcher's seam
     try:
         DeviceAllocator.set_device(0)
-        NBXTensor.zeros((1,), dtype=NBXDtype.float32, device="cuda:0")
+        Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")
-    return M, DeviceAllocator, NBXTensor
+    return M, DeviceAllocator, Tensor
 
 
 def test_a_pinned_host_buffer_is_released_only_after_the_queue_retired(monkeypatch):

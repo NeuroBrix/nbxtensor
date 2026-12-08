@@ -30,7 +30,7 @@ import re
 import pytest
 
 from nbxtensor.backend.launcher import _param_table, nbx_binder
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import ew_proof, ew_synthetic as E
 from nbxtensor.ops.ew_tile import EwTile
 
@@ -41,7 +41,7 @@ ROOT = pathlib.Path(E.__file__).resolve().parents[1]
 
 def _ptr(i):
     """A pointer argument as the binder reads it: a 16-byte aligned fp32 stand-in, the i-th of a launch."""
-    return E._Fake((i + 1) << 20, NBXDtype.float32, 4, 4)
+    return E._Fake((i + 1) << 20, DType.float32, 4, 4)
 
 
 def _shuffle_bcast(h, w, c_pre, b, c):
@@ -80,7 +80,7 @@ def _pad_nd(t, h, w, which="constant"):
 
 
 def _cat(t, h, w):
-    """A cat of a [2, 256, 1, h, w] and a [2, 256, t, h, w] on dim 2, as `NBXTensor.cat` launches it."""
+    """A cat of a [2, 256, 1, h, w] and a [2, 256, t, h, w] on dim 2, as `Tensor.cat` launches it."""
     from nbxtensor.ops.cat_op import cat_copy_kernel_4 as k
     post = h * w
     return k, (_ptr(0), _ptr(1), _ptr(2), _ptr(0), _ptr(0), 1, t, 0, 0, t + 1, post, 0, 1, t + 1, t + 1,

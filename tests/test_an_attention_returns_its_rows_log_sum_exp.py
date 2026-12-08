@@ -10,10 +10,10 @@ import math
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import attention_wrappers as A
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +23,7 @@ def _accelerator():
 
 
 def _dev(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
 
 
 def _oracle(q, k, v, mask, scale):
@@ -72,7 +72,7 @@ def test_each_route_returns_the_rows_log_sum_exp(route, shape, monkeypatch):
     out, lse = ROUTES[route](_dev(q), _dev(k), _dev(v), _dev(mask), scale)
     want_out, want_lse = _oracle(q, k, v, mask, scale)
     got = lse.numpy()
-    assert got.shape == want_lse.shape and lse.nbx_dtype == NBXDtype.float32
+    assert got.shape == want_lse.shape and lse.nbx_dtype == DType.float32
     assert np.array_equal(np.isneginf(got), np.isneginf(want_lse)) and not np.isnan(got).any()
     fin = np.isfinite(want_lse)
     assert np.allclose(got[fin], want_lse[fin], atol=2e-3, rtol=0), np.abs(got[fin] - want_lse[fin]).max()

@@ -1,4 +1,4 @@
-"""`memory_pool.release_weights`, `memory_pool.join_weights` and `Arena.release`: a loaded weight set (NBXTensors, its
+"""`memory_pool.release_weights`, `memory_pool.join_weights` and `Arena.release`: a loaded weight set (Tensors, its
 arenas under "_arenas") released after every device holding it synchronised, the library's caches that hold weights
 dropped and the pool emptied; a second load's arenas joined to the first's so no weight points into a freed block;
 an arena's slots dropped after their devices drain. The NeuroBrix engine did each of these itself until 2026-11-12.
@@ -14,7 +14,7 @@ import pytest
 from nbxtensor.memory import deferred_frees, memory_pool
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.arena import Arena
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 class _Arena:
@@ -47,7 +47,7 @@ def test_the_library_s_weights_are_released_after_every_device_holding_them_drai
         def __del__(self):
             driver.append(("freed", self.device_idx))
 
-    w = NBXTensor.from_numpy(np.zeros(4, np.float32))
+    w = Tensor.from_numpy(np.zeros(4, np.float32))
     weights = {"w": w, "_arenas": {"3": Freed(3), "3#1": _Arena()}}
     assert memory_pool.release_weights(weights) is True and weights == {}
     assert driver == [("sync", d) for d in sorted({3, w.device_idx})] + [("freed", 3), ("empty",)], driver

@@ -10,7 +10,7 @@ Contract
                                              twin (`pin_host`); the number replaced. Device tensors, pinned ones and
                                              entries that are not tensors are left as they are.
 A key in `skip` is neither counted nor pinned. A tensor here is anything carrying the library's host fields (`_device`,
-`_nbytes`, `_pinned`, `pin_host`): an NBXTensor or a quantized weight. Torch-free.
+`_nbytes`, `_pinned`, `pin_host`): a Tensor or a quantized weight. Torch-free.
 """
 from __future__ import annotations
 

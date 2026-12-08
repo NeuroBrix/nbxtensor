@@ -105,6 +105,6 @@ def test_every_functional_name_is_in_the_package():
 
 def test_the_tensor_name_is_the_callable_submodule_before_and_after_it_loads():
     code = ("import sys, nbxtensor; a = nbxtensor.tensor; import nbxtensor.tensor as T; from nbxtensor.tensor import "
-            "NBXTensor; print(a is T is nbxtensor.tensor is sys.modules['nbxtensor.tensor'], callable(T))")
+            "Tensor; print(a is T is nbxtensor.tensor is sys.modules['nbxtensor.tensor'], callable(T))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "True True", out

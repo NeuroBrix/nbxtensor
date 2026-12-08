@@ -17,15 +17,15 @@ lifecycle stay untouched — compute wrappers detect the type and route:
                compute-bound; the transient dense buffer frees at op
                end).
 
-Lives in kernels/ beside NBXTensor (wrappers route on this type; triton/ consumes it). R33: NBXTensor members only, zero torch. The logical metadata
+Lives in kernels/ beside Tensor (wrappers route on this type; triton/ consumes it). R33: Tensor members only, zero torch. The logical metadata
 (shape/dtype) mirrors what the dense weight would expose so generic
 binding/accounting code needs no special cases.
 """
 
 from typing import Tuple
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType
 
 ENCODING = "int4-g128-asym"
 GROUP = 128
@@ -46,8 +46,8 @@ class QuantizedTensor:
     __slots__ = ("qweight", "scales", "qmins", "logical_shape",
                  "transposed")
 
-    def __init__(self, qweight: NBXTensor, scales: NBXTensor,
-                 qmins: NBXTensor, logical_shape: Tuple[int, int],
+    def __init__(self, qweight: Tensor, scales: Tensor,
+                 qmins: Tensor, logical_shape: Tuple[int, int],
                  transposed: bool = False):
         self.qweight = qweight
         self.scales = scales
@@ -67,11 +67,11 @@ class QuantizedTensor:
 
     @property
     def dtype(self):
-        return NBXDtype.float16  # the dense weight's built dtype class
+        return DType.float16  # the dense weight's built dtype class
 
     @property
     def _dtype(self):
-        return NBXDtype.float16
+        return DType.float16
 
     @property
     def _shape(self) -> Tuple[int, int]:
@@ -79,7 +79,7 @@ class QuantizedTensor:
 
     @property
     def nbx_dtype(self):
-        return NBXDtype.float16
+        return DType.float16
 
     @property
     def device(self):
@@ -99,7 +99,7 @@ class QuantizedTensor:
                 + self.qmins._nbytes)
 
     def nbytes(self) -> int:
-        """The bytes held, as `NBXTensor.nbytes()`: a slot's value answers one call, whatever it is."""
+        """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
 
     def numel(self) -> int:

@@ -16,36 +16,36 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import dispatch as _dispatch
 from nbxtensor.ops import index_select as _isel
 from nbxtensor.ops import index_wrappers as _iw
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 REPO = Path(__file__).resolve().parents[1]
 
 _DTYPE_MAP = {
-    np.dtype("float32"): NBXDtype.float32,
-    np.dtype("int32"): NBXDtype.int32,
-    np.dtype("int64"): NBXDtype.int64,
-    np.dtype("complex64"): NBXDtype.complex64,
+    np.dtype("float32"): DType.float32,
+    np.dtype("int32"): DType.int32,
+    np.dtype("int64"): DType.int64,
+    np.dtype("complex64"): DType.complex64,
 }
 
 
-def _cpu_tensor(arr: np.ndarray) -> NBXTensor:
+def _cpu_tensor(arr: np.ndarray) -> Tensor:
     arr_c = np.ascontiguousarray(arr)
-    t = NBXTensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
+    t = Tensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
     if arr_c.nbytes:
         ctypes.memmove(t.data_ptr(), arr_c.ctypes.data, arr_c.nbytes)
     return t
 
 
-def _raw_flat_view(t: NBXTensor) -> np.ndarray:
+def _raw_flat_view(t: Tensor) -> np.ndarray:
     """Read `t.numel()` elements linearly from `t.data_ptr()` — exactly what the
     Triton kernels (`tl.load(index + i)`) do on GPU! If `t` is non-contiguous,
     this intentionally exposes the wrong strided elements."""
-    np_dt = np.int32 if t._dtype == NBXDtype.int32 else (
-        np.int64 if t._dtype == NBXDtype.int64 else np.float32
+    np_dt = np.int32 if t._dtype == DType.int32 else (
+        np.int64 if t._dtype == DType.int64 else np.float32
     )
     buf = (ctypes.c_char * (t.numel() * np.dtype(np_dt).itemsize)).from_address(t.data_ptr())
     return np.frombuffer(buf, dtype=np_dt).copy()
@@ -103,12 +103,12 @@ def _make_fake_last_kernel(captured):
 @pytest.fixture
 def cpu_index_select(monkeypatch):
     captured = []
-    _orig_empty = NBXTensor.empty
+    _orig_empty = Tensor.empty
     def _cpu_empty(shape, dtype, device="cuda"):
         if "cpu" in str(device).lower():
-            return NBXTensor.empty_cpu(shape, dtype)
+            return Tensor.empty_cpu(shape, dtype)
         return _orig_empty(shape, dtype, device=device)
-    monkeypatch.setattr(NBXTensor, "empty", staticmethod(_cpu_empty))
+    monkeypatch.setattr(Tensor, "empty", staticmethod(_cpu_empty))
     monkeypatch.setattr(_isel, "index_select_mid_kernel", _make_fake_mid_kernel(captured))
     monkeypatch.setattr(_iw, "index_select_kernel", _make_fake_last_kernel(captured))
     monkeypatch.setattr(_iw, "set_device", lambda *a, **kw: None)

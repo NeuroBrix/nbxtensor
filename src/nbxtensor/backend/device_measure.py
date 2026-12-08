@@ -23,8 +23,8 @@ _DRAWN = {"float16": np.float16, "float32": np.float32, "bfloat16": np.float32}
 
 
 def _on_device(a: np.ndarray, dtype: str):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a.astype(_DRAWN[dtype]))).to_cuda(0).to(dtype)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a.astype(_DRAWN[dtype]))).to_cuda(0).to(dtype)
 
 
 def matmul_tflops(dtype: str, sizes: Sequence[int] = (2048, 4096, 8192), warmup: int = 50, rep: int = 200) -> dict:

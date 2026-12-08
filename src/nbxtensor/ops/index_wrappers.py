@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -192,7 +192,7 @@ def where_wrapper(cond, x, y) :
         y = y.expand(out_shape).contiguous()
     else:
         cond, x, y = cond.contiguous(), x.contiguous(), y.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(cond)
     where_forward_kernel[_ew._1d_grid(x.numel())](cond, x, y, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -206,8 +206,8 @@ def masked_fill(x, mask, value: float) :
         mask = mask.expand(out_shape).contiguous()
     else:
         x, mask = x.contiguous(), mask.contiguous()
-    value = _core._to_scalar(value) if isinstance(value, NBXTensor) else value
-    output = NBXTensor.empty_like(x)
+    value = _core._to_scalar(value) if isinstance(value, Tensor) else value
+    output = Tensor.empty_like(x)
     set_device(x)
     masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
     x, mask, output, x.numel(), float(value),
@@ -219,12 +219,12 @@ def is_nonzero_wrapper(x):
     """aten::is_nonzero — returns the scalar truthiness of a 1-element tensor.
 
     PyTorch's native impl returns a Python bool, but built graphs feed
-    the output back through tensor ops, so we return a 0-d NBXTensor
+    the output back through tensor ops, so we return a 0-d Tensor
     (uint8) to match the graph's expected dtype surface.
     """
     import numpy as np
     val = x.item()
-    return NBXTensor.from_numpy(np.array(bool(val), dtype=np.uint8))
+    return Tensor.from_numpy(np.array(bool(val), dtype=np.uint8))
 
 
 # ===========================================================================
@@ -239,9 +239,9 @@ def embedding(weight, indices, padding_idx=-1, **kwargs) :
     the Triton kernel's pointer arithmetic (`weight_ptr += row_idx * N`)
     sees an integer operand.
     """
-    if indices.dtype not in (NBXDtype.int64, NBXDtype.int32, NBXDtype.int16,
-                             NBXDtype.int8, NBXDtype.uint8, NBXDtype.bool_):
-        indices = indices.to(NBXDtype.int64)
+    if indices.dtype not in (DType.int64, DType.int32, DType.int16,
+                             DType.int8, DType.uint8, DType.bool_):
+        indices = indices.to(DType.int64)
     indices = indices.contiguous()
     weight = weight.contiguous()
     M = indices.numel()
@@ -253,10 +253,10 @@ def embedding(weight, indices, padding_idx=-1, **kwargs) :
     # Move indices to weight's device if needed
     if hasattr(indices, '_device_idx') and hasattr(weight, '_device_idx') and indices._device_idx != weight._device_idx:
         # Cross-device: copy indices to weight's device
-        new_indices = NBXTensor.empty(indices._shape, indices._dtype, dev)
+        new_indices = Tensor.empty(indices._shape, indices._dtype, dev)
         DeviceAllocator.memcpy(new_indices.data_ptr(), indices.data_ptr(), indices._nbytes)
         indices = new_indices
-    output = NBXTensor.empty((*indices.shape, N), dtype=weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype, device=dev)
+    output = Tensor.empty((*indices.shape, N), dtype=weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype, device=dev)
     set_device(weight)
     # weight.shape[0] = the id bound the kernel traps on (OOB parity with torch).
     embedding_kernel[M,](
@@ -277,7 +277,7 @@ def index_select_wrapper(x, dim: int, index) :
     # choke point both modes funnel through — symmetric across triton /
     # triton_sequential (R30), and matches torch (index_select needs a Long).
     if hasattr(index, "is_floating_point") and index.is_floating_point():
-        index = index.to(NBXDtype.int64)
+        index = index.to(DType.int64)
     # Complex tensors: the kernel copies one real value per element, so it
     # mishandles the interleaved real/imag storage of complex64/128 (reads half
     # the bytes / wrong stride -> garbage, e.g. the Wan rotary-embedding freqs
@@ -311,7 +311,7 @@ def index_select_wrapper(x, dim: int, index) :
         for d_ in inp_shape[dim + 1:]:
             inner *= d_
         out_shape = list(inp_shape); out_shape[dim] = index_len
-        out = NBXTensor.empty(out_shape, dtype=x.dtype, device=x.device)
+        out = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
         total = outer * index_len * inner
         if total > 0:
             from nbxtensor.ops.index_select import index_select_mid_kernel
@@ -327,14 +327,14 @@ def index_select_wrapper(x, dim: int, index) :
     M = x.numel() // N
     out_shape = list(x.shape)
     out_shape[-1] = index_len
-    out = NBXTensor.empty(out_shape, dtype=x.dtype, device=x.device)
+    out = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
     # Diagnostic (NBX_INDEX_SELECT_SENTINEL=1, §8): pre-fill the output with a
     # sentinel and count what the kernel leaves unwritten — the kernel stores
     # under `index_valid_mask`, so an out-of-range index leaves its output
     # element as whatever the allocation held (pool gate 2026-09-02).
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
     if _sentinel:
-        out.fill_(float("nan") if x.dtype in (NBXDtype.float16, NBXDtype.float32, NBXDtype.bfloat16) else -7777)
+        out.fill_(float("nan") if x.dtype in (DType.float16, DType.float32, DType.bfloat16) else -7777)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
     BLOCK_N = min(64, triton.next_power_of_2(index_len))
@@ -373,7 +373,7 @@ def gather_wrapper(input, dim: int, index) :
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
 
-    out = NBXTensor.empty_like(index, dtype=input.dtype)
+    out = Tensor.empty_like(index, dtype=input.dtype)
     N = index.numel()
     if N == 0:
         return out
@@ -442,10 +442,10 @@ def masked_scatter_wrapper(x, mask, source) :
     src_flat = source.contiguous().reshape(n_src)
     if src_flat.dtype != x_flat.dtype:
         src_flat = src_flat.to(x_flat.dtype)
-    idx = _red.cumsum_wrapper(mask_flat, dim=0, dtype=NBXDtype.float32)
+    idx = _red.cumsum_wrapper(mask_flat, dim=0, dtype=DType.float32)
     idx = _ew.sub(idx, 1.0)
     idx = _ew.clamp(idx, min_val=0.0, max_val=float(n_src - 1))
-    gathered = gather_wrapper(src_flat, 0, idx.to(NBXDtype.int64))
+    gathered = gather_wrapper(src_flat, 0, idx.to(DType.int64))
     out = where_wrapper(mask_flat, gathered, x_flat)
     return out.reshape(*x.shape)
 
@@ -550,7 +550,7 @@ def index_add_wrapper(x, dim: int, index,
     if x.numel() == 0 or dim_size == 0:     # nothing to add -> out = x
         return x.clone()
 
-    out = NBXTensor.empty_like(x)
+    out = Tensor.empty_like(x)
 
     src_stride_outer = source.stride(dim - 1) if dim > 0 else 0     # the innermost outer dim's: stride(0) is right only at dim 1
     src_stride_dim = source.stride(dim)
@@ -578,7 +578,7 @@ def index_add_wrapper(x, dim: int, index,
 # Index Put
 # ---------------------------------------------------------------------------
 
-def nonzero_1d_wrapper(mask, expected=None) -> "NBXTensor":
+def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
     """Ascending int64 indices of the True elements of a 1-D mask.
 
     Deterministic single-program compaction (kernels/ops/nonzero.py) —
@@ -600,9 +600,9 @@ def nonzero_1d_wrapper(mask, expected=None) -> "NBXTensor":
     if expected is not None:
         from nbxtensor.ops.launch_observer import launch_observer
         if launch_observer().active():
-            return NBXTensor.empty([int(expected)], dtype=NBXDtype.int64, device=m.device)
-    out = NBXTensor.empty([max(n, 1)], dtype=NBXDtype.int64, device=m.device)
-    count = NBXTensor.zeros([1], dtype=NBXDtype.int32, device=m.device)
+            return Tensor.empty([int(expected)], dtype=DType.int64, device=m.device)
+    out = Tensor.empty([max(n, 1)], dtype=DType.int64, device=m.device)
+    count = Tensor.zeros([1], dtype=DType.int32, device=m.device)
     if n > 0:
         BLOCK = min(1024, triton.next_power_of_2(n))
         set_device(m)
@@ -617,7 +617,7 @@ def nonzero_1d_wrapper(mask, expected=None) -> "NBXTensor":
 
 
 def bucketize_wrapper(x, boundaries, out_int32: bool = False,
-                      right: bool = False) -> "NBXTensor":
+                      right: bool = False) -> "Tensor":
     """aten::bucketize.Tensor — per-element boundary index (linear scan
     kernel, kernels/ops/bucketize.py). Boundary vectors on this path
     are decode-control scale (one per temporal frame / packed segment),
@@ -634,10 +634,10 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
         # No boundary is below any element: every index is 0, and the empty
         # boundary vector has no buffer to bind (a one-image Qwen3-VL request
         # buckets over cu_seqlens[1:-1], which is empty).
-        out = NBXTensor.zeros(list(xc.shape) or [1], dtype=NBXDtype.int64,
+        out = Tensor.zeros(list(xc.shape) or [1], dtype=DType.int64,
                               device=xc.device)
-        return out.to(NBXDtype.int32) if out_int32 else out
-    out = NBXTensor.empty(list(xc.shape) or [1], dtype=NBXDtype.int64,
+        return out.to(DType.int32) if out_int32 else out
+    out = Tensor.empty(list(xc.shape) or [1], dtype=DType.int64,
                           device=xc.device)
     if n > 0:
         BLOCK = min(1024, triton.next_power_of_2(n))
@@ -646,7 +646,7 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
         bucketize_kernel[grid](xc, bc, out, n, nb,
                                RIGHT=bool(right), BLOCK_SIZE=BLOCK)
     if out_int32:
-        out = out.to(NBXDtype.int32)
+        out = out.to(DType.int32)
     return out
 
 
@@ -679,7 +679,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     NotImplementedError with a named follow-up; genuinely incompatible
     `values` shapes raise RuntimeError.
     """
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
 
     if not isinstance(indices, (list, tuple)):
         indices = [indices]
@@ -699,7 +699,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     # Route it to the masked_fill kernel instead of the 1-D integer-index path
     # (which read the mask as garbage indices and wrote far out of bounds → the
     # OpenAudio DualAR-decode triton CUDA-700). Match the mask dtype by NAME,
-    # robust to whether the index was typed NBXDtype.{bool_,uint8} or left as a
+    # robust to whether the index was typed DType.{bool_,uint8} or left as a
     # raw triton dtype (tl.uint8) by an upstream bitwise_not/isin. The shape-prefix
     # + scalar-value test keeps genuine 1-D integer indices on the integer path.
     _idx_dtn = str(idx.dtype).lower()
@@ -709,7 +709,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             and values.numel() == 1):
         mask_b = idx.reshape([*list(idx.shape),
                               *([1] * (x.ndim - idx.ndim))])
-        fill_val = _core._to_scalar(values) if isinstance(values, NBXTensor) else float(values)
+        fill_val = _core._to_scalar(values) if isinstance(values, Tensor) else float(values)
         return masked_fill(x, mask_b, fill_val)
     if (("bool" in _idx_dtn or "uint8" in _idx_dtn)
             and list(idx.shape) == list(x.shape[:idx.ndim])):
@@ -730,7 +730,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
         tail = list(x.shape[idx.ndim:])
         x_flat = xc.reshape([flat_rows] + tail)
         # x[mask] = vals: vals holds one row per True element (its leading dim) unless it broadcasts a single row
-        expected = (int(values.shape[0]) if isinstance(values, NBXTensor) and values.ndim == 1 + len(tail)
+        expected = (int(values.shape[0]) if isinstance(values, Tensor) and values.ndim == 1 + len(tail)
                     and int(values.shape[0]) != 1 else None)
         rows = nonzero_1d_wrapper(idx.reshape([flat_rows]), expected=expected)
         if int(rows.shape[0]) == 0:
@@ -740,8 +740,8 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             return x.clone()
         out_flat = index_put_wrapper(x_flat, [rows], values, accumulate)
         return out_flat.reshape(list(x.shape))
-    if idx.dtype in (NBXDtype.float16, NBXDtype.bfloat16,
-                     NBXDtype.float32, NBXDtype.float64):
+    if idx.dtype in (DType.float16, DType.bfloat16,
+                     DType.float32, DType.float64):
         raise NotImplementedError(
             f"aten::index_put index tensor must be integer, got "
             f"{idx.dtype} — follow-up P-INDEX-PUT-ADVANCED-GENERAL.")

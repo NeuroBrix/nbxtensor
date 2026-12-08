@@ -2,7 +2,7 @@
 digest of the bytes, a few values at row-major positions.
 
 What an engine prints or writes when it inspects an op's output (which op, which tensor, which file) is its own
-choice; reading the values is the library's. Every function copies to the host through `NBXTensor.numpy()` (floats
+choice; reading the values is the library's. Every function copies to the host through `Tensor.numpy()` (floats
 cast to float32 on the device first, a complex tensor read as its real view: real and imaginary parts interleaved)
 and writes nothing to the device. Torch-free.
 """
@@ -14,7 +14,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 
 __all__ = ["host_values", "non_finite", "value_stats", "last_position_row", "digest", "values_at"]
 
@@ -26,7 +26,7 @@ def _real(t):
 def host_values(t) -> np.ndarray:
     """Every value of `t` as one flat float32 host array, a complex tensor as its interleaved real and imaginary
     parts."""
-    return _real(t).to(NBXDtype.float32).numpy().reshape(-1)
+    return _real(t).to(DType.float32).numpy().reshape(-1)
 
 
 def non_finite(t) -> Optional[str]:

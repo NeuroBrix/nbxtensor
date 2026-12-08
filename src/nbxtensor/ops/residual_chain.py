@@ -61,7 +61,7 @@ class ChainSentinel:
         return 0
 
     def nbytes(self) -> int:
-        """The bytes held, as `NBXTensor.nbytes()`: a slot's value answers one call, whatever it is."""
+        """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
 
     def __repr__(self):
@@ -225,14 +225,14 @@ def band_streamed_chain_nbx(
     tile_factor: int,
     halo: int,
 ) -> "Any":
-    """NBXTensor band-streamed residual chain (R33-pure mirror of
+    """Tensor band-streamed residual chain (R33-pure mirror of
     `band_streamed_chain_torch`).
 
     Args:
-      t_base: NBXTensor, the fork tensor (residual base). Mutated in
+      t_base: Tensor, the fork tensor (residual base). Mutated in
         place to hold the merge output. Returned for caller convenience.
       chain_weights: dict from `resolve_chain_weights` — same shape as
-        for the torch variant, but weight values are NBXTensor when
+        for the torch variant, but weight values are Tensor when
         the executor is in triton mode.
       tile_factor: number of bands along H.
       halo: rows of halo on each side per band.
@@ -240,14 +240,14 @@ def band_streamed_chain_nbx(
     Returns: t_base (mutated).
 
     R33: no `torch.*`, no `F.*`. All ops via
-    `nbxtensor.ops.wrappers` and NBXTensor methods.
+    `nbxtensor.ops.wrappers` and Tensor methods.
 
     Correctness invariant: halo_carry is a clone of the rows the NEXT
     band needs as its top halo, captured BEFORE the current band's
     `add_` overwrites them. The first band uses t_base directly because
     no top halo has been overwritten yet.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.backend.runtime import set_device
     from nbxtensor.ops.conv_wrappers import conv2d_wrapper
     from nbxtensor.ops.elementwise_wrappers import silu as silu_w, add as add_w
@@ -279,7 +279,7 @@ def band_streamed_chain_nbx(
         _log.debug(f"  [CHAIN_GEOM H={H} band_h={band_h} halo={halo} "
                    f"tile_factor={tile_factor}]")
 
-    halo_carry = None  # type: Optional[NBXTensor]
+    halo_carry = None  # type: Optional[Tensor]
 
     for i, (h_start, h_end, h_in_start, h_in_end) in enumerate(bands):
 
@@ -291,7 +291,7 @@ def band_streamed_chain_nbx(
             top_size = h_start - h_in_start
             top_band = halo_carry[:, :, -top_size:, :]
             rest_band = t_base[:, :, h_start:h_in_end, :]
-            band = NBXTensor.cat([top_band, rest_band], dim=2).contiguous()
+            band = Tensor.cat([top_band, rest_band], dim=2).contiguous()
         else:
             band = t_base[:, :, h_in_start:h_in_end, :].contiguous()
 
@@ -303,7 +303,7 @@ def band_streamed_chain_nbx(
                                 h_end - halo_save_size:h_end, :].clone()
 
         # conv1 — anchor device per op (the band size at 4096² is
-        # 1 GiB; the allocator path inside NBXTensor.empty cudaSetDevice
+        # 1 GiB; the allocator path inside Tensor.empty cudaSetDevice
         # can drift Triton's active device).
         set_device(band)
         w1 = chain_weights["conv1_weight"]
@@ -342,7 +342,7 @@ def band_streamed_chain_nbx(
             groups=chain_weights["conv2_groups"],
         )
 
-        # permute NCHW → NHWC (R33-pure NBXTensor.permute)
+        # permute NCHW → NHWC (R33-pure Tensor.permute)
         band = band.permute(*chain_weights["permute_forward"]).contiguous()
 
         # rms_norm over last (feature) dim

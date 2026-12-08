@@ -175,8 +175,8 @@ def dtype_of(ty: str):
     """The library dtype whose pointer type Triton's binder spells `ty` ('*fp32' -> float32), and its bytes."""
     if not _DTYPES:
         from nbxtensor.backend.launcher import specialize_arg
-        from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
-        for d in NBXDtype:
+        from nbxtensor.dtype.nbx_dtype import DType, dtype_size
+        for d in DType:
             spelt = specialize_arg(_Fake(0, d, 1, 1), True, True)[0]
             _DTYPES.setdefault(spelt, (d, int(dtype_size(d))))
     hit = _DTYPES.get(ty)

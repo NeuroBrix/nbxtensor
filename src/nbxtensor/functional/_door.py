@@ -40,11 +40,11 @@ def _placement(device, door: str) -> Optional[str]:
 
 
 def _dtype(dtype):
-    """An `NBXDtype` from an `NBXDtype` or its name; None stays None."""
+    """An `DType` from an `DType` or its name; None stays None."""
     if dtype is None:
         return None
-    from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
-    return dtype if isinstance(dtype, NBXDtype) else parse_dtype(str(dtype))
+    from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
+    return dtype if isinstance(dtype, DType) else parse_dtype(str(dtype))
 
 
 def _refuse(door: str, **given) -> None:

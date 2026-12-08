@@ -99,9 +99,9 @@ def test_a_block_uploaded_on_this_hosts_device_reads_back_its_bytes():
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() < 1:
         pytest.skip("no device on this host")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     a = np.arange(4096, dtype=np.float32).reshape(64, 64)
-    host = {"w": NBXTensor.from_numpy(a).to_cpu(pinned=True), "b": NBXTensor.from_numpy(a[0] * -1).to_cpu()}
+    host = {"w": Tensor.from_numpy(a).to_cpu(pinned=True), "b": Tensor.from_numpy(a[0] * -1).to_cpu()}
     stream = BU.open_copy_stream(0)
     try:
         moved, ev = BU.upload_block(host, 0, stream)

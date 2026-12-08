@@ -14,7 +14,7 @@ from typing import Dict, List, Tuple
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import (
     CachingHostAllocator,
     NBXEvent,
@@ -26,7 +26,7 @@ from nbxtensor.memory import (
 )
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.pinned_pool import set_pinned_host_allocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +321,7 @@ def _pool_path(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2. NBXTensor pinned lifecycle integration (empty_cpu + finalization)
+# 2. Tensor pinned lifecycle integration (empty_cpu + finalization)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
@@ -333,7 +333,7 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
     try:
         assert get_pinned_host_allocator() is pool
 
-        t1 = NBXTensor.empty_cpu((1024,), NBXDtype.float32, pinned=True)
+        t1 = Tensor.empty_cpu((1024,), DType.float32, pinned=True)
         assert t1.is_pinned
         ptr1 = t1.data_ptr()
         assert host_pinned_pool_stats()["cache_misses"] == 1
@@ -347,7 +347,7 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
         assert backend.free_calls == []
 
         # Re-allocating via pin_memory=True keyword reuses the exact pooled buffer.
-        t2 = NBXTensor.empty_cpu((1024,), NBXDtype.float32, pin_memory=True)
+        t2 = Tensor.empty_cpu((1024,), DType.float32, pin_memory=True)
         assert t2.is_pinned
         assert t2.data_ptr() == ptr1
         assert host_pinned_pool_stats()["cache_hits"] == 1
@@ -362,7 +362,7 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 3. NBXStream, NBXEvent, copy_async, and NBXTensor.to(non_blocking=True)
+# 3. NBXStream, NBXEvent, copy_async, and Tensor.to(non_blocking=True)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
@@ -415,9 +415,9 @@ def test_copy_async_h2d_d2h_d2d_and_validation():
     ops = FakeStreamOps()
     s = NBXStream(handle=777, _ops=ops)
 
-    cpu_t = NBXTensor(0x2000, (16,), (1,), NBXDtype.float32, "cpu", owns_data=False, pinned=True)
-    gpu_a = NBXTensor(0x3000, (16,), (1,), NBXDtype.float32, "cuda", owns_data=False, device_idx=0)
-    gpu_b = NBXTensor(0x4000, (16,), (1,), NBXDtype.float32, "cuda", owns_data=False, device_idx=1)
+    cpu_t = Tensor(0x2000, (16,), (1,), DType.float32, "cpu", owns_data=False, pinned=True)
+    gpu_a = Tensor(0x3000, (16,), (1,), DType.float32, "cuda", owns_data=False, device_idx=0)
+    gpu_b = Tensor(0x4000, (16,), (1,), DType.float32, "cuda", owns_data=False, device_idx=1)
 
     # H2D async on stream
     assert copy_async(cpu_t, gpu_a, stream=s, _ops=ops) is gpu_a
@@ -436,12 +436,12 @@ def test_copy_async_h2d_d2h_d2d_and_validation():
     assert ("memcpy", 0x3000, 0x2000, 64, 1) in ops.log
 
     # Size mismatch refused
-    small = NBXTensor(0x5000, (4,), (1,), NBXDtype.float32, "cuda", owns_data=False, device_idx=0)
+    small = Tensor(0x5000, (4,), (1,), DType.float32, "cuda", owns_data=False, device_idx=0)
     with pytest.raises(ValueError, match="byte-size mismatch"):
         copy_async(cpu_t, small, stream=s, _ops=ops)
 
     # Non-dense destination refused
-    non_dense_dst = NBXTensor(0x6000, (8, 2), (4, 1), NBXDtype.float32, "cuda", owns_data=False, device_idx=0)
+    non_dense_dst = Tensor(0x6000, (8, 2), (4, 1), DType.float32, "cuda", owns_data=False, device_idx=0)
     with pytest.raises(ValueError, match="dense memory window"):
         copy_async(cpu_t, non_dense_dst, stream=s, _ops=ops)
 
@@ -457,7 +457,7 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda p, *owner: None))
     monkeypatch.setattr(DeviceAllocator, "memcpy_async", staticmethod(ops.memcpy_async))
 
-    cpu_t = NBXTensor(0x2000, (8,), (1,), NBXDtype.float32, "cpu", owns_data=False, pinned=True)
+    cpu_t = Tensor(0x2000, (8,), (1,), DType.float32, "cpu", owns_data=False, pinned=True)
 
     # Legacy `.to("cuda:0")` without non_blocking/stream preserves existing no-op contract.
     assert cpu_t.to("cuda:0") is cpu_t

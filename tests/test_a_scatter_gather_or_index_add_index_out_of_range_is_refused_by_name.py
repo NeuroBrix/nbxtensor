@@ -38,17 +38,17 @@ def _accelerator():
 _CHILD = textwrap.dedent('''
     import sys
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.index_wrappers import (scatter_wrapper, scatter_add_wrapper, gather_wrapper, index_add_wrapper,
                                               embedding, index_select_wrapper, index_put_wrapper)
     from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
     op, bad = sys.argv[1], int(sys.argv[2])
     size = 6
-    x = NBXTensor.from_numpy(np.arange(4 * size, dtype=np.float32).reshape(4, size))
+    x = Tensor.from_numpy(np.arange(4 * size, dtype=np.float32).reshape(4, size))
     idx = np.zeros((4, 3), dtype=np.int64)
     idx[2, 1] = bad                               # one lane out of range
-    src = NBXTensor.from_numpy(np.ones((4, 3), dtype=np.float32))
-    index = NBXTensor.from_numpy(idx)
+    src = Tensor.from_numpy(np.ones((4, 3), dtype=np.float32))
+    index = Tensor.from_numpy(idx)
     if op == "scatter":
         out = scatter_wrapper(x, 1, index, src)
     elif op == "scatter_add":
@@ -60,15 +60,15 @@ _CHILD = textwrap.dedent('''
         out = gather_wrapper(x, 1, index)
     elif op == "embedding":
         row = {6: 4, -1: -1, -7: -5}[bad]              # the weight x holds 4 rows: 4, -1 and -5 are outside it
-        out = embedding(x, NBXTensor.from_numpy(np.array([0, row, 1], dtype=np.int64)))
+        out = embedding(x, Tensor.from_numpy(np.array([0, row, 1], dtype=np.int64)))
     elif op == "index_select":
-        out = index_select_wrapper(x, 1, NBXTensor.from_numpy(np.array([0, bad, 1], dtype=np.int64)))
+        out = index_select_wrapper(x, 1, Tensor.from_numpy(np.array([0, bad, 1], dtype=np.int64)))
     elif op == "index_put":
-        rows = NBXTensor.from_numpy(np.array([0, 4 if bad >= 0 else -5, 1], dtype=np.int64))   # 4 rows: -5 + 4 < 0
-        out = index_put_wrapper(x, [rows], NBXTensor.from_numpy(np.ones((3, size), np.float32)))
+        rows = Tensor.from_numpy(np.array([0, 4 if bad >= 0 else -5, 1], dtype=np.int64))   # 4 rows: -5 + 4 < 0
+        out = index_put_wrapper(x, [rows], Tensor.from_numpy(np.ones((3, size), np.float32)))
     else:
         ia = np.array([0, bad, 1], dtype=np.int64)
-        out = index_add_wrapper(x, 1, NBXTensor.from_numpy(ia), NBXTensor.from_numpy(np.ones((4, 3), np.float32)))
+        out = index_add_wrapper(x, 1, Tensor.from_numpy(ia), Tensor.from_numpy(np.ones((4, 3), np.float32)))
     out.numpy()
     from nbxtensor.memory.allocator import DeviceAllocator
     DeviceAllocator.sync_device()

@@ -7,8 +7,8 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -262,12 +262,12 @@ def _flat_unary(x, kernel, out=None):
         span = _dense_span(x)
         if span is not None:
             n = span.numel()
-            res = NBXTensor.empty_like(span)
+            res = Tensor.empty_like(span)
             set_device(span)
             kernel[_1d_grid(n)](span, res, n, **_ew_meta(n))
             return res.as_strided(tuple(x.shape), tuple(x.stride()))
     x = x.contiguous()
-    output = out if out is not None else NBXTensor.empty_like(x)
+    output = out if out is not None else Tensor.empty_like(x)
     set_device(x)
     kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -304,7 +304,7 @@ def gelu(x, approximate: str = 'none', out=None) :
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else NBXTensor.empty_like(x)
+    output = out if out is not None else Tensor.empty_like(x)
     set_device(x)
     gelu_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), approximate=(approximate == 'tanh'),
@@ -344,7 +344,7 @@ def leaky_relu(x, negative_slope: float = 0.01, out=None) :
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else NBXTensor.empty_like(x)
+    output = out if out is not None else Tensor.empty_like(x)
     set_device(x)
     leaky_relu_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), negative_slope,
@@ -361,7 +361,7 @@ def elu(x, alpha: float = 1.0, out=None) :
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else NBXTensor.empty_like(x)
+    output = out if out is not None else Tensor.empty_like(x)
     set_device(x)
     elu_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), alpha, **_ew_meta(x.numel()))
     return output
@@ -391,14 +391,14 @@ def neg(x) :
 
 
 def exp(x) :
-    if isinstance(x, NBXTensor) and x.is_complex():
+    if isinstance(x, Tensor) and x.is_complex():
         # exp(a + bi) = e^a (cos b + i sin b)
         a = x.real.contiguous()
         b = x.imag.contiguous()
         ea = exp(a)
         return complex_wrapper(mul(ea, cos(b)), mul(ea, sin(b)))
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     exp_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -415,7 +415,7 @@ def cos(x) :
 def _promote_int_unary(x):
     """Float-math unary ops (rsqrt/sqrt/log/exp/reciprocal/...) promote integer
     or bool input to float32, matching PyTorch type promotion. Without it the
-    kernel computes in the integer dtype AND NBXTensor.empty_like keeps the int
+    kernel computes in the integer dtype AND Tensor.empty_like keeps the int
     output — e.g. rsqrt(int64 2) truncates 0.7071 to 0, which silently collapsed
     the Kokoro AdainResBlk1d residual `(h + sc) * rsqrt(2)` to all-zeros (the
     rsqrt(2) constant was built as an int64 scalar; torch auto-promotes it).
@@ -428,7 +428,7 @@ def _promote_int_unary(x):
 
 def rsqrt(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     rsqrt_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -436,7 +436,7 @@ def rsqrt(x) :
 
 def sqrt_wrapper(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     sqrt_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -455,7 +455,7 @@ def abs_wrapper(x) :
         im = x.imag
         return sqrt_wrapper(add(mul(re, re), mul(im, im)))
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     abs_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -463,7 +463,7 @@ def abs_wrapper(x) :
 
 def log_wrapper(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     log_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -471,7 +471,7 @@ def log_wrapper(x) :
 
 def reciprocal(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     reciprocal_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -486,11 +486,11 @@ def pow_wrapper(x, exponent) :
     #   scalar ** scalar  → constant
     # All non-fast cases route through exp/mul/log (R33-pure, no torch).
     import math
-    x_is_t = isinstance(x, NBXTensor)
-    e_is_t = isinstance(exponent, NBXTensor)
+    x_is_t = isinstance(x, Tensor)
+    e_is_t = isinstance(exponent, Tensor)
     if x_is_t and not e_is_t:
         x = x.contiguous()
-        output = NBXTensor.empty_like(x)
+        output = Tensor.empty_like(x)
         set_device(x)
         # A small integer exponent takes the exact multiplication route at
         # compile time (kernels/ops/pow.py, INT_EXP); everything else the
@@ -512,21 +512,21 @@ def pow_wrapper(x, exponent) :
 
 
 def clamp(x, min_val=None, max_val=None) :
-    # aten::clamp.Tensor: a min/max BOUND may itself be an NBXTensor (e.g. Flex
+    # aten::clamp.Tensor: a min/max BOUND may itself be a Tensor (e.g. Flex
     # DiT). The fused scalar kernel can't take a tensor bound, so route tensor
     # bounds through elementwise maximum/minimum (R33-pure); scalar bounds keep
     # the fused kernel. Mixed (one tensor, one scalar) handled per side.
-    if isinstance(min_val, NBXTensor) or isinstance(max_val, NBXTensor):
+    if isinstance(min_val, Tensor) or isinstance(max_val, Tensor):
         out = x
         if min_val is not None:
-            out = (maximum_wrapper(out, min_val) if isinstance(min_val, NBXTensor)
+            out = (maximum_wrapper(out, min_val) if isinstance(min_val, Tensor)
                    else clamp(out, min_val=float(min_val), max_val=None))
         if max_val is not None:
-            out = (minimum_wrapper(out, max_val) if isinstance(max_val, NBXTensor)
+            out = (minimum_wrapper(out, max_val) if isinstance(max_val, Tensor)
                    else clamp(out, min_val=None, max_val=float(max_val)))
         return out
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     _min = float(min_val) if min_val is not None else 0.0
     _max = float(max_val) if max_val is not None else 0.0
     set_device(x)
@@ -539,7 +539,7 @@ def clamp(x, min_val=None, max_val=None) :
 
 def erf(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     erf_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -547,7 +547,7 @@ def erf(x) :
 
 def floor_wrapper(x):
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     floor_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -555,7 +555,7 @@ def floor_wrapper(x):
 
 def ceil_wrapper(x):
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     ceil_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -584,16 +584,16 @@ def floor_divide_wrapper(a, b):
 
 
 def _both_integer(a, b):
-    return _core._is_integer_operand(a) and _core._is_integer_operand(b) and (isinstance(a, NBXTensor) or isinstance(b, NBXTensor))
+    return _core._is_integer_operand(a) and _core._is_integer_operand(b) and (isinstance(a, Tensor) or isinstance(b, Tensor))
 
 
 def _int_divide(a, b, floor):
     """Integer // integer in the integers (`int_div_kernel`): truncated, or floored when `floor`.
     A Python int operand takes the tensor's dtype; two tensors take the wider; both broadcast."""
     import numpy as np
-    ref = a if isinstance(a, NBXTensor) else b
-    dtype = _core._wider_dtype(a.dtype, b.dtype) if isinstance(a, NBXTensor) and isinstance(b, NBXTensor) else ref.dtype
-    a, b = (x if isinstance(x, NBXTensor) else NBXTensor.from_numpy(np.array(x, dtype=np.dtype(dtype.name)))
+    ref = a if isinstance(a, Tensor) else b
+    dtype = _core._wider_dtype(a.dtype, b.dtype) if isinstance(a, Tensor) and isinstance(b, Tensor) else ref.dtype
+    a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(np.array(x, dtype=np.dtype(dtype.name)))
             for x in (a, b))
     if hasattr(a, "_device_idx") and hasattr(b, "_device_idx") and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
@@ -601,7 +601,7 @@ def _int_divide(a, b, floor):
     shape = broadcast_shapes(a.shape, b.shape)
     a, b = (x.expand(shape).contiguous() if tuple(x.shape) != tuple(shape) else x.contiguous() for x in (a, b))
     set_device(a)
-    output = NBXTensor.empty_like(a)
+    output = Tensor.empty_like(a)
     n = output.numel()
     if n:
         int_div_kernel[_1d_grid(n)](a, b, output, n, FLOOR=floor, **_ew_meta(n))
@@ -610,7 +610,7 @@ def _int_divide(a, b, floor):
 
 def round_wrapper(x):
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     round_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -618,7 +618,7 @@ def round_wrapper(x):
 
 def trunc_wrapper(x):
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     trunc_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -638,8 +638,8 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
     Routing through view_as_real appends the [.,2] real/imag axis (broadcasts as
     2==2), keeping re aligned with re and im with im. R33-pure.
     """
-    ac = isinstance(a, NBXTensor) and a.is_complex()
-    bc = isinstance(b, NBXTensor) and b.is_complex()
+    ac = isinstance(a, Tensor) and a.is_complex()
+    bc = isinstance(b, Tensor) and b.is_complex()
     if ac and bc:
         ar, br = a.view_as_real(), b.view_as_real()
         out = sub(ar, br, alpha) if is_sub else add(ar, br, alpha)
@@ -660,7 +660,7 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
 
 
 def add(a, b, alpha: float = 1.0) :
-    if (isinstance(a, NBXTensor) and a.is_complex()) or (isinstance(b, NBXTensor) and b.is_complex()):
+    if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
         return _complex_addsub(a, b, alpha, is_sub=False)
     # Bias-broadcast fast path: when `b` is a 1D tensor matching `a`'s
     # last dim and `a` is already contiguous, route to the broadcast-aware
@@ -686,7 +686,7 @@ def add(a, b, alpha: float = 1.0) :
             b = _core._transfer_to_device(b, a._device_idx)
         n = a.numel()
         feat_dim = b.shape[0]
-        output = NBXTensor.empty_like(a)
+        output = Tensor.empty_like(a)
         set_device(a)
         add_bias_broadcast_kernel[_1d_grid(n)](
             a, b, output, n, feat_dim, alpha,
@@ -793,14 +793,14 @@ def _as_complex_scalar(v):
 
 
 def _cmul_scalar(x, c):
-    """x (real or complex NBXTensor) * complex scalar c → complex64."""
+    """x (real or complex Tensor) * complex scalar c → complex64."""
     cr, ci = c.real, c.imag
-    if isinstance(x, NBXTensor) and x.is_complex():
+    if isinstance(x, Tensor) and x.is_complex():
         xr, xi = x.real, x.imag
         return complex_wrapper(sub(mul(xr, cr), mul(xi, ci)),
                                add(mul(xr, ci), mul(xi, cr)))
-    real = mul(x, cr) if cr != 0.0 else NBXTensor.zeros_like(x)
-    imag = mul(x, ci) if ci != 0.0 else NBXTensor.zeros_like(x)
+    real = mul(x, cr) if cr != 0.0 else Tensor.zeros_like(x)
+    imag = mul(x, ci) if ci != 0.0 else Tensor.zeros_like(x)
     return complex_wrapper(real, imag)
 
 
@@ -809,13 +809,13 @@ def _complex_mul(a, b):
     or None to fall through to the real elementwise mul (the common case)."""
     ca = _as_complex_scalar(a)
     cb = _as_complex_scalar(b)
-    a_t = isinstance(a, NBXTensor) and a.is_complex()
-    b_t = isinstance(b, NBXTensor) and b.is_complex()
+    a_t = isinstance(a, Tensor) and a.is_complex()
+    b_t = isinstance(b, Tensor) and b.is_complex()
     if ca is None and cb is None and not a_t and not b_t:
         return None  # purely real → real mul
-    if cb is not None and isinstance(a, NBXTensor):
+    if cb is not None and isinstance(a, Tensor):
         return _cmul_scalar(a, cb)
-    if ca is not None and isinstance(b, NBXTensor):
+    if ca is not None and isinstance(b, Tensor):
         return _cmul_scalar(b, ca)
     # complex tensor * (real or complex) tensor
     if a_t or b_t:
@@ -900,7 +900,7 @@ def div(a, b, rounding_mode=None) :
 
 
 def sub(a, b, alpha: float = 1.0) :
-    if (isinstance(a, NBXTensor) and a.is_complex()) or (isinstance(b, NBXTensor) and b.is_complex()):
+    if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
         return _complex_addsub(a, b, alpha, is_sub=True)
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
@@ -922,7 +922,7 @@ def sub(a, b, alpha: float = 1.0) :
 def rsub(a, b) :
     """Reverse subtraction: b - a."""
     a, _, _, n, dev_ctx, _ = _core._prepare_binary(a, a)  # just prepare a
-    output = NBXTensor.empty_like(a)
+    output = Tensor.empty_like(a)
     rsub_forward_kernel[_1d_grid(n)](a, output, n, float(_core._to_scalar(b)), **_ew_meta(n))
     return output
 
@@ -1033,9 +1033,9 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
                  assume_unique: bool = False):
     """aten::isin — elementwise membership test.
 
-    elements      : NBXTensor (any int dtype), shape (...)
-    test_elements : NBXTensor (same dtype), shape (K,) typically small
-    returns       : NBXTensor bool, same shape as `elements`
+    elements      : Tensor (any int dtype), shape (...)
+    test_elements : Tensor (same dtype), shape (K,) typically small
+    returns       : Tensor bool, same shape as `elements`
 
     Small-op fast path: D2H both, numpy.isin on host, H2D the bool mask.
     Typical sizes in audio models are elements=(1, S<=2048), test_elements<=4K
@@ -1047,28 +1047,28 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
     out_np = np.isin(elements_np, test_np,
                      assume_unique=bool(assume_unique),
                      invert=bool(invert))
-    # isin is a boolean membership predicate — return a true bool_ NBXTensor so
+    # isin is a boolean membership predicate — return a true bool_ Tensor so
     # downstream bool-aware ops recognise it. Staging through uint8 (the earlier
     # workaround) lost the bool-ness: bitwise_not's `nbx_dtype == bool_` guard
     # then missed and did a raw byte complement (~0 -> 255) instead of the LOGICAL
     # NOT, which corrupted the openaudio DualAR attention mask (op #46 of the slow
     # backbone, first triton-vs-sequential divergence). from_numpy handles |b1
     # cleanly now (verified empirically), so the uint8 staging is no longer needed.
-    return NBXTensor.from_numpy(out_np.astype(np.bool_))
+    return Tensor.from_numpy(out_np.astype(np.bool_))
 
 
 def invoke_silu_and_mul(input_tensor, M, N):
     """Launch fused SwiGLU kernel: silu(input[:, :N]) * input[:, N:2*N].
 
     Args:
-        input_tensor: NBXTensor [M, 2*N]
+        input_tensor: Tensor [M, 2*N]
         M: number of rows
         N: output columns (half of input columns)
 
     Returns:
-        NBXTensor [M, N]
+        Tensor [M, N]
     """
-    output = NBXTensor.empty((M, N), dtype=input_tensor._dtype,
+    output = Tensor.empty((M, N), dtype=input_tensor._dtype,
                              device=f"cuda:{input_tensor._device_idx}")
     BLOCK_M = 16
     BLOCK_N = min(triton.next_power_of_2(N), 1024)
@@ -1116,16 +1116,16 @@ def swiglu_fused_wrapper(gate, up):
     for the 2-D kernel.
 
     Args:
-        gate: NBXTensor [..., N]
-        up:   NBXTensor [..., N] (same shape as gate)
+        gate: Tensor [..., N]
+        up:   Tensor [..., N] (same shape as gate)
 
     Returns:
-        NBXTensor same shape as gate.
+        Tensor same shape as gate.
     """
     # Align dtypes (matches the semantics of the pre-fusion aten::mul,
     # which relied on PyTorch dtype promotion).
     if gate.dtype != up.dtype:
-        _order = (NBXDtype.float32, NBXDtype.bfloat16, NBXDtype.float16)
+        _order = (DType.float32, DType.bfloat16, DType.float16)
         widest = next(d for d in _order if d in (gate.dtype, up.dtype))
         if gate.dtype != widest:
             gate = gate.to(widest)
@@ -1136,7 +1136,7 @@ def swiglu_fused_wrapper(gate, up):
     gate2d = _row_matrix(gate)
     up2d = _row_matrix(up)
     M, N = gate2d.shape
-    output = NBXTensor.empty((M, N), dtype=gate2d._dtype,
+    output = Tensor.empty((M, N), dtype=gate2d._dtype,
                              device=f"cuda:{gate2d._device_idx}")
 
     # One element-wise launch over the M x N elements, at the certified tile of their class (`_ew_meta`): the former
@@ -1250,16 +1250,16 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
 # DTYPE CONVERSION WRAPPER
 # ===========================================================================
 
-def bf16_to_fp16_gpu(src: NBXTensor, out: "NBXTensor | None" = None) -> NBXTensor:
+def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None) -> Tensor:
     """bfloat16 patterns (a 2-byte integer tensor holding the raw bits) to float16 on the device: the one device
     conversion of the pair, through float32 (`ops/dtype_convert.bf16_to_fp16_kernel`).
 
     `out`: a float16 tensor of the same number of elements to write into — the SAME buffer as `src` converts in
     place (both are two bytes an element, and each element is read before it is written); none: a new tensor."""
     N = src.numel()
-    dst = out if out is not None else NBXTensor.empty(src._shape, NBXDtype.float16,
+    dst = out if out is not None else Tensor.empty(src._shape, DType.float16,
                                                      device=f"cuda:{src._device_idx}")
-    if dst.nbx_dtype != NBXDtype.float16 or dst.numel() != N:
+    if dst.nbx_dtype != DType.float16 or dst.numel() != N:
         raise ValueError(f"bf16_to_fp16_gpu: out must be float16 with {N} elements, got {dst.nbx_dtype.name} "
                          f"with {dst.numel()}")
     set_device(src)
@@ -1278,7 +1278,7 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
     half_size = x.shape[dim] // 2
     x1, x2 = x.narrow(dim, 0, half_size), x.narrow(dim, half_size, half_size)
     x1, x2 = x1.contiguous(), x2.contiguous()
-    output = NBXTensor.empty_like(x1)
+    output = Tensor.empty_like(x1)
     set_device(x1)
     glu_forward_kernel[_1d_grid(x1.numel())](
         x1, x2, output, x1.numel(), act_func,
@@ -1301,7 +1301,7 @@ def le(a, b) :
 
 def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     softplus_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), beta, threshold,
@@ -1328,7 +1328,7 @@ def remainder_wrapper(a, b) :
 
 def exp2_wrapper(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     exp2_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1336,7 +1336,7 @@ def exp2_wrapper(x) :
 
 def tan_wrapper(x) :
     x = _promote_int_unary(x).contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     tan_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1344,7 +1344,7 @@ def tan_wrapper(x) :
 
 def celu_wrapper(x, alpha: float = 1.0) :
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     celu_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), alpha, **_ew_meta(x.numel()))
     return output
@@ -1356,7 +1356,7 @@ def log_sigmoid_wrapper(x) :
 
 def isfinite_wrapper(x) :
     x = x.contiguous()
-    output = NBXTensor.empty(x.shape, dtype=NBXDtype.bool_, device=x.device)
+    output = Tensor.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
     isfinite_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1364,7 +1364,7 @@ def isfinite_wrapper(x) :
 
 def isinf_wrapper(x) :
     x = x.contiguous()
-    output = NBXTensor.empty(x.shape, dtype=NBXDtype.bool_, device=x.device)
+    output = Tensor.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
     isinf_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1372,7 +1372,7 @@ def isinf_wrapper(x) :
 
 def isnan_wrapper(x) :
     x = x.contiguous()
-    output = NBXTensor.empty(x.shape, dtype=NBXDtype.bool_, device=x.device)
+    output = Tensor.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
     isnan_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1384,7 +1384,7 @@ def nan_to_num_wrapper(x, nan: float = 0.0,
     """`inplace`: write over a contiguous `x` (an element-wise map: each element read once, then written) — the math
     attention's probabilities, whose copy was one more [B*H, Tq, Tk] buffer at its peak."""
     x = x.contiguous()
-    output = x if inplace else NBXTensor.empty_like(x)
+    output = x if inplace else Tensor.empty_like(x)
     set_device(x)
     nan_to_num_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), nan, posinf, neginf,
@@ -1394,7 +1394,7 @@ def nan_to_num_wrapper(x, nan: float = 0.0,
 
 def threshold_wrapper(x, threshold: float, value: float) :
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     threshold_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), threshold, value,
@@ -1414,7 +1414,7 @@ def addcdiv_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * (tensor1 / tensor2)"""
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
-    output = NBXTensor.empty_like(input)
+    output = Tensor.empty_like(input)
     set_device(input)
     addcdiv_forward_kernel[_1d_grid(input.numel())](
         input, tensor1, tensor2, output, input.numel(), value,
@@ -1426,7 +1426,7 @@ def addcmul_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * tensor1 * tensor2"""
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
-    output = NBXTensor.empty_like(input)
+    output = Tensor.empty_like(input)
     set_device(input)
     addcmul_forward_kernel[_1d_grid(input.numel())](
         input, tensor1, tensor2, output, input.numel(), value,
@@ -1459,7 +1459,7 @@ def bitwise_and_wrapper(a, b) :
         # dtype. The former code fed the 0-dim tensor straight to the flat
         # kernel, reading a.numel() elements past its 1-element allocation
         # (out-of-bounds, undefined values).
-        b = NBXTensor.empty_like(a).fill_(b)
+        b = Tensor.empty_like(a).fill_(b)
     bitwise_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1471,7 +1471,7 @@ def bitwise_or_wrapper(a, b) :
         b, scalar = _core._to_scalar(b), True
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = NBXTensor.empty_like(a).fill_(b)
+        b = Tensor.empty_like(a).fill_(b)
     bitwise_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1483,10 +1483,10 @@ def bitwise_not_wrapper(x) :
     # logical_not. Surfaced by the parakeet conformer attention padding mask
     # (`~(arange<len)`): an all-True mask made masked_fill overwrite every score
     # with -1e4 -> uniform softmax -> dead self-attention -> garbage transcription.
-    if getattr(x, "nbx_dtype", None) == NBXDtype.bool_:
+    if getattr(x, "nbx_dtype", None) == DType.bool_:
         return logical_not_wrapper(x)
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     set_device(x)
     bitwise_not_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1503,7 +1503,7 @@ def logical_and_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = NBXTensor.empty_like(a).fill_(b)
+        b = Tensor.empty_like(a).fill_(b)
     logical_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1513,14 +1513,14 @@ def logical_or_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = NBXTensor.empty_like(a).fill_(b)
+        b = Tensor.empty_like(a).fill_(b)
     logical_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
 
 def logical_not_wrapper(x) :
     x = x.contiguous()
-    output = NBXTensor.empty(x.shape, dtype=NBXDtype.bool_, device=x.device)
+    output = Tensor.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
     logical_not_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -1533,8 +1533,8 @@ def logical_not_wrapper(x) :
 def lerp_wrapper(input, end, weight) :
     """Linear interpolation: numerically stable two-branch formula."""
     input, end = input.contiguous(), end.contiguous()
-    output = NBXTensor.empty_like(input)
-    if isinstance(weight, NBXTensor):
+    output = Tensor.empty_like(input)
+    if isinstance(weight, Tensor):
         weight = weight.contiguous()
         set_device(input)
         lerp_tensor_forward_kernel[_1d_grid(input.numel())](
@@ -1566,8 +1566,8 @@ def min_wrapper(x, dim=None, keepdim=False):
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = NBXTensor.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = NBXTensor.empty([], dtype=x.dtype, device=x.device)
+        mid = Tensor.empty(mid_size, dtype=x.dtype, device=x.device)
+        out = Tensor.empty([], dtype=x.dtype, device=x.device)
         set_device(x.view(-1))
         min_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -1579,8 +1579,8 @@ def min_wrapper(x, dim=None, keepdim=False):
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = NBXTensor.empty(M, dtype=x.dtype, device=x.device)
-        out_index = NBXTensor.empty(M, dtype=NBXDtype.int64, device=x.device)
+        out = Tensor.empty(M, dtype=x.dtype, device=x.device)
+        out_index = Tensor.empty(M, dtype=DType.int64, device=x.device)
         _red_bm, _red_bn, _red_warps = _reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
         set_device(x_perm)
@@ -1609,8 +1609,8 @@ def max_wrapper(x, dim=None, keepdim=False):
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = NBXTensor.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = NBXTensor.empty([], dtype=x.dtype, device=x.device)
+        mid = Tensor.empty(mid_size, dtype=x.dtype, device=x.device)
+        out = Tensor.empty([], dtype=x.dtype, device=x.device)
         set_device(x.view(-1))
         max_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -1622,8 +1622,8 @@ def max_wrapper(x, dim=None, keepdim=False):
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = NBXTensor.empty(M, dtype=x.dtype, device=x.device)
-        out_index = NBXTensor.empty(M, dtype=NBXDtype.int64, device=x.device)
+        out = Tensor.empty(M, dtype=x.dtype, device=x.device)
+        out_index = Tensor.empty(M, dtype=DType.int64, device=x.device)
         _red_bm, _red_bn, _red_warps = _reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
         set_device(x_perm)
@@ -1658,7 +1658,7 @@ def bincount_wrapper(x, minlength: int = 0):
     arr = np.frombuffer(buf, dtype=np.int64)
     counts = np.bincount(arr, minlength=minlength).astype(np.int64)
     DeviceAllocator.set_device(x._device_idx)
-    return NBXTensor.from_numpy(counts)
+    return Tensor.from_numpy(counts)
 
 
 # ---------------------------------------------------------------------------
@@ -1668,7 +1668,7 @@ def bincount_wrapper(x, minlength: int = 0):
 def sort_wrapper(x, dim: int = -1,
                  descending: bool = False, stable: bool = False):
     """Sort via Triton radix sort. Uses histogram + cumsum + sweep pipeline.
-    All compute via Triton kernels, allocation via NBXTensor.
+    All compute via Triton kernels, allocation via Tensor.
 
     For the exclusive prefix sum step, we use our Triton cumsum kernel
     uses Triton radix sort kernels.
@@ -1699,7 +1699,7 @@ def sort_wrapper(x, dim: int = -1,
     grid_n = triton.cdiv(n, CTA_TILE)
 
     # Allocate all buffers
-    global_hist = NBXTensor.zeros((m, n_passes, num_bins), device=x.device, dtype=NBXDtype.int32)
+    global_hist = Tensor.zeros((m, n_passes, num_bins), device=x.device, dtype=DType.int32)
 
     TILE_R = 8
 
@@ -1712,13 +1712,13 @@ def sort_wrapper(x, dim: int = -1,
 
     # Exclusive prefix sum on histogram (use our cumsum kernel)
     # cumsum along last dim, then subtract self → exclusive prefix sum
-    hist_cumsum = NBXTensor.empty_like(global_hist)
+    hist_cumsum = Tensor.empty_like(global_hist)
     for b in range(m):
         for p in range(n_passes):
             row = global_hist[b, p]
             cs = _red.cumsum_wrapper(row, dim=0)
             hist_cumsum[b, p] = cs - row
-    ex_cumsum = hist_cumsum.to(NBXDtype.int32)
+    ex_cumsum = hist_cumsum.to(DType.int32)
 
     # Double buffers. The sweep kernel CARRIES the associate array (the
     # argsort indices) through the radix passes — it never synthesizes
@@ -1727,14 +1727,14 @@ def sort_wrapper(x, dim: int = -1,
     # Ming windowed-ViT argsort) exposed the old init: an empty (0, n)
     # zeros buffer from an invalid zeros(0, n, dtype=...) call.
     arr_in = x.contiguous().clone()
-    indices_in = NBXTensor.empty((m, n), dtype=NBXDtype.int64,
+    indices_in = Tensor.empty((m, n), dtype=DType.int64,
                                  device=x.device)
     set_device(indices_in)
     for b in range(m):
         arange_kernel[_1d_grid(n)](
             indices_in[b], 0, 1, n, **_ew_meta(n))
-    arr_out = NBXTensor.empty_like(arr_in)
-    indices_out = NBXTensor.empty_like(indices_in)
+    arr_out = Tensor.empty_like(arr_in)
+    indices_out = Tensor.empty_like(indices_in)
 
     grid_r = triton.cdiv(num_bins, TILE_R)
     SWEEP_TILE = 2048
@@ -1742,8 +1742,8 @@ def sort_wrapper(x, dim: int = -1,
     # `status` holds each tile's per-bin COUNT; `tile_prefix` the exclusive scan
     # of those counts along the tile axis. Two buffers of the same shape, and
     # the second is what the scatter reads instead of spinning on the first.
-    status = NBXTensor.empty((m, num_bins, sweep_grid_n), device=x.device, dtype=NBXDtype.int32)
-    tile_prefix = NBXTensor.empty((m, num_bins, sweep_grid_n), device=x.device, dtype=NBXDtype.int32)
+    status = Tensor.empty((m, num_bins, sweep_grid_n), device=x.device, dtype=DType.int32)
+    tile_prefix = Tensor.empty((m, num_bins, sweep_grid_n), device=x.device, dtype=DType.int32)
 
     # Stage 2: sweep per radix pass. OUT_N is the STATUS row stride the
     # kernel indexes with pid_n ∈ [0, sweep_grid_n) — it must be the CTA
@@ -1784,15 +1784,15 @@ def logical_xor_wrapper(a, b) :
     # case was wrong (found by the reference bank, 2026-09-05).
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        b = NBXTensor.empty_like(a).fill_(b)
+        b = Tensor.empty_like(a).fill_(b)
     logical_xor_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
 
 def bitwise_left_shift_wrapper(a, b) :
     a = a.contiguous()
-    output = NBXTensor.empty_like(a)
-    if isinstance(b, NBXTensor):
+    output = Tensor.empty_like(a)
+    if isinstance(b, Tensor):
         b = b.contiguous()
         set_device(a)
         bitwise_left_shift_kernel[_1d_grid(a.numel())](a, b, output, a.numel(), **_ew_meta(a.numel()))
@@ -1805,8 +1805,8 @@ def bitwise_left_shift_wrapper(a, b) :
 
 def bitwise_right_shift_wrapper(a, b) :
     a = a.contiguous()
-    output = NBXTensor.empty_like(a)
-    if isinstance(b, NBXTensor):
+    output = Tensor.empty_like(a)
+    if isinstance(b, Tensor):
         b = b.contiguous()
         set_device(a)
         bitwise_right_shift_kernel[_1d_grid(a.numel())](a, b, output, a.numel(), **_ew_meta(a.numel()))
@@ -1825,7 +1825,7 @@ def addr_wrapper(input, vec1, vec2,
     inp_c = input.contiguous()
     v1_c = vec1.contiguous()
     v2_c = vec2.contiguous()
-    output = NBXTensor.empty((M, N), device=input.device, dtype=input.dtype)
+    output = Tensor.empty((M, N), device=input.device, dtype=input.dtype)
     BLOCK_M = min(32, triton.next_power_of_2(M))
     BLOCK_N = min(32, triton.next_power_of_2(N))
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
@@ -1844,8 +1844,8 @@ def addr_wrapper(input, vec1, vec2,
 def clamp_min_wrapper(x, min_val) :
     """Clamp minimum: out = max(x, min_val)."""
     x = x.contiguous()
-    output = NBXTensor.empty_like(x)
-    if isinstance(min_val, NBXTensor):
+    output = Tensor.empty_like(x)
+    if isinstance(min_val, Tensor):
         min_val = min_val.item()
     set_device(x)
     clamp_min_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), float(min_val), **_ew_meta(x.numel()))
@@ -1862,7 +1862,7 @@ _TOPK_CHUNK_MAX = 8192           # stage-1 window still flat at this width
 def topk_wrapper(x, k: int, dim: int = -1,
                  largest: bool = True, sorted: bool = True):
     """Top-k via 2-stage Triton pipeline. Stage 1: per-chunk top-k. Stage 2: merge via bitonic sort.
-    Triton kernels + NBXTensor allocation."""
+    Triton kernels + Tensor allocation."""
     from nbxtensor.ops.topk import topk_stage1_kernel, topk_stage2_kernel
     import math as _math
 
@@ -1919,8 +1919,8 @@ def topk_wrapper(x, k: int, dim: int = -1,
             f"reduction stage.")
 
     # Stage 1 buffers
-    s1_vals = NBXTensor.empty(batch_size * chunk_num * k, device=x.device, dtype=x.dtype)
-    s1_idxs = NBXTensor.empty(batch_size * chunk_num * k, device=x.device, dtype=NBXDtype.int64)
+    s1_vals = Tensor.empty(batch_size * chunk_num * k, device=x.device, dtype=x.dtype)
+    s1_idxs = Tensor.empty(batch_size * chunk_num * k, device=x.device, dtype=DType.int64)
 
     # Stage 1: per-chunk top-k (iterative argmax → already sorted descending
     # for largest=True).
@@ -1945,8 +1945,8 @@ def topk_wrapper(x, k: int, dim: int = -1,
         return s1_vals, s1_idxs
 
     # Stage 2 buffers
-    s2_vals = NBXTensor.empty(out_shape, device=x.device, dtype=x.dtype)
-    s2_idxs = NBXTensor.empty(out_shape, device=x.device, dtype=NBXDtype.int64)
+    s2_vals = Tensor.empty(out_shape, device=x.device, dtype=x.dtype)
+    s2_idxs = Tensor.empty(out_shape, device=x.device, dtype=DType.int64)
 
     # Stage 2: merge chunks via bitonic sort
     stage2_n = chunk_num * k
@@ -1963,7 +1963,7 @@ def trace_wrapper(x) :
     """Sum of diagonal elements."""
     assert x.ndim >= 2
     n = min(x.shape[-2], x.shape[-1])
-    out = NBXTensor.empty(1, dtype=NBXDtype.float32, device=x.device)
+    out = Tensor.empty(1, dtype=DType.float32, device=x.device)
     set_device(x.contiguous())
     trace_kernel[(1,)](
         x.contiguous(), out, n,
@@ -1974,16 +1974,16 @@ def trace_wrapper(x) :
 
 def _stream_draw(kind, shape, dtype, device):
     """A seeded run's draw (nbxtensor/random/rng_stream: the vendor's CPU stream, continued in consumption order — the same
-    values the compiled branch draws), as an NBXTensor of `dtype` on `device`; None when the run has no seed."""
+    values the compiled branch draws), as a Tensor of `dtype` on `device`; None when the run has no seed."""
     from nbxtensor.random import rng_stream
     if not rng_stream.active():
         return None
     arr = rng_stream.next_normal(shape) if kind == "normal" else rng_stream.next_uniform(shape)
-    if isinstance(device, NBXTensor):            # a tensor is its own device context (NBXTensor.device)
+    if isinstance(device, Tensor):            # a tensor is its own device context (Tensor.device)
         DeviceAllocator.set_device(int(device._device_idx))
     elif device is not None and ":" in str(device):
         DeviceAllocator.set_device(int(str(device).split(":")[1]))
-    out = NBXTensor.from_numpy(arr)
+    out = Tensor.from_numpy(arr)
     return out if out._dtype == dtype else out.to(dtype)
 
 
@@ -1991,9 +1991,9 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
     """bernoulli(tensor) → 0/1 values based on probabilities."""
     from nbxtensor.ops.rand_op import rand_kernel
     x = _core._ensure_cuda(x)
-    output = NBXTensor.empty_like(x)
+    output = Tensor.empty_like(x)
     # Generate uniform random values
-    temp = NBXTensor.empty_like(x, dtype=NBXDtype.float32)
+    temp = Tensor.empty_like(x, dtype=DType.float32)
     n = temp.numel()
     if n == 0:
         return output
@@ -2062,7 +2062,7 @@ def _get_zero_bias(device_idx, seqlen_q, seqlen_k, dtype):
     if cached is not None:
         return cached
     DeviceAllocator.set_device(device_idx)
-    row = NBXTensor.zeros((1, seqlen_k), dtype=dtype,
+    row = Tensor.zeros((1, seqlen_k), dtype=dtype,
                           device=f"cuda:{device_idx}")
     bias = row.expand(seqlen_q, seqlen_k)
     _zero_bias_cache[key] = bias
@@ -2090,7 +2090,7 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     # gives 1 in valid positions, 0 in masked positions. masked_fill
     # those zero positions with -inf, the rest stays as 0 baseline.
     offset = seqlen_k - seqlen_q
-    base = NBXTensor.zeros((seqlen_q, seqlen_k), dtype=dtype,
+    base = Tensor.zeros((seqlen_q, seqlen_k), dtype=dtype,
                             device=f"cuda:{device_idx}")
     ones = add(base, 1.0)
     tril_mask = _shp.tril_wrapper(ones, diagonal=offset)
@@ -2116,8 +2116,8 @@ def clear_bias_caches() -> None:
     within a diffusion loop `unload_weights` is not called per step, so the
     hot reuse of a single bias table is untouched.
 
-    R33-pure: clears two Python dicts of NBXTensors — no torch, no compute.
-    The dropped NBXTensor refs trigger their finalizers (cudaFree) once the
+    R33-pure: clears two Python dicts of Tensors — no torch, no compute.
+    The dropped Tensor refs trigger their finalizers (cudaFree) once the
     caller's per-device sync in `unload_weights` has completed.
     """
     _zero_bias_cache.clear()
@@ -2153,7 +2153,7 @@ def angle_wrapper(x) :
         from nbxtensor.ops.atan2 import atan2_kernel
         real = x.real.contiguous()
         imag = x.imag.contiguous()
-        out = NBXTensor.empty(tuple(real.shape), dtype=NBXDtype.float32,
+        out = Tensor.empty(tuple(real.shape), dtype=DType.float32,
                               device=real.device)
         set_device(real)
         n = real.numel()
@@ -2185,21 +2185,21 @@ def complex_wrapper(real, imag) :
     """complex(real, imag) → complex64 tensor (interleaved [real, imag] pairs).
 
     Builds the NBX complex64 representation: stack real/imag on a new last dim
-    → [..,N,2] → reinterpret as complex64 [..,N] (NBXTensor.view_as_complex).
+    → [..,N,2] → reinterpret as complex64 [..,N] (Tensor.view_as_complex).
     R33-pure (cat + view; no torch)."""
     real = _core._ensure_cuda(real)
     imag = _core._ensure_cuda(imag)
-    if real.nbx_dtype != NBXDtype.float32:
-        real = real.to(NBXDtype.float32)
-    if imag.nbx_dtype != NBXDtype.float32:
-        imag = imag.to(NBXDtype.float32)
-    stacked = NBXTensor.cat([real.unsqueeze(-1), imag.unsqueeze(-1)], dim=-1).contiguous()
+    if real.nbx_dtype != DType.float32:
+        real = real.to(DType.float32)
+    if imag.nbx_dtype != DType.float32:
+        imag = imag.to(DType.float32)
+    stacked = Tensor.cat([real.unsqueeze(-1), imag.unsqueeze(-1)], dim=-1).contiguous()
     return stacked.view_as_complex()
 
 
 # ============================================================================
 # LSTM — triton-pure aten::lstm (mirror of F.lstm / cuDNN, the compiled ref).
-# Level-1 R33-pure: NBXTensor + Triton wrappers only (zero torch, zero NumPy
+# Level-1 R33-pure: Tensor + Triton wrappers only (zero torch, zero NumPy
 # compute). Per-step recurrence assembled from mm/sigmoid/tanh/add/mul; a fused
 # @triton.jit LSTM is the deferred level-2 optimisation. Replaces the parakeet
 # NumPy LSTM (triton/flow/rnnt.py) once that flow is wired to it.
@@ -2250,7 +2250,7 @@ def _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, rever
         c = add(mul(f_gate, c), mul(i_gate, g_gate))      # f*c + i*g_
         h = mul(o_gate, tanh_wrapper(c))                  # o*tanh(c)
         outs[t] = h.unsqueeze(1)                          # [B, 1, H]
-    return NBXTensor.cat(outs, dim=1), h, c               # [B, T, H]
+    return Tensor.cat(outs, dim=1), h, c               # [B, T, H]
 
 
 def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
@@ -2298,10 +2298,10 @@ def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
             dir_outs.append(out_d)
             h_parts.append(h_last.unsqueeze(0))
             c_parts.append(c_last.unsqueeze(0))
-        layer_in = (NBXTensor.cat(dir_outs, dim=-1).contiguous()
+        layer_in = (Tensor.cat(dir_outs, dim=-1).contiguous()
                     if num_dir == 2 else dir_outs[0])
-    h_n = NBXTensor.cat(h_parts, dim=0)                    # [layers*dir, B, H]
-    c_n = NBXTensor.cat(c_parts, dim=0)
+    h_n = Tensor.cat(h_parts, dim=0)                    # [layers*dir, B, H]
+    c_n = Tensor.cat(c_parts, dim=0)
     return layer_in, h_n, c_n
 
 

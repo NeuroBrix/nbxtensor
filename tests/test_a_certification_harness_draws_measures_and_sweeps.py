@@ -105,10 +105,10 @@ class _Fn:
 
 
 def test_every_candidate_runs_on_a_poisoned_output():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     want = np.arange(1, 65, dtype=np.float32).reshape(8, 8)
-    good = NBXTensor.from_numpy(want)
-    out = NBXTensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
+    good = Tensor.from_numpy(want)
+    out = Tensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
     tuner = type("T", (), {"arg_names": ["a", "out"], "fn": _Fn(good)})()
     launch = H.LaunchUnderTest(tuner, (good, out), {}, "out", "test")
     cfgs = [_Cfg("good"), _Cfg("lazy"), _Cfg("wrong"), _Cfg("raise")]
@@ -135,8 +135,8 @@ class _OverwritesItsInput:
 class _Accumulates:
     """A kernel that adds one into `acc` and writes the sum to `out` (an atomic accumulator, `reset_to_zero`)."""
     def run(self, acc, out, MODE):
-        from nbxtensor.tensor import NBXTensor
-        acc.copy_(NBXTensor.from_numpy(F.host_values(acc).astype(np.float32) + 1.0))
+        from nbxtensor.tensor import Tensor
+        acc.copy_(Tensor.from_numpy(F.host_values(acc).astype(np.float32) + 1.0))
         out.copy_(acc)
 
 
@@ -144,20 +144,20 @@ def test_every_candidate_starts_from_the_state_the_caller_gave():
     """`restore_value` copied back and `reset_to_zero` zeroed before every run, as Triton's sweep does (qa on the gated
     delta rule's cold call, 2026-11-19: the harness launched bare, so the second candidate read the first one's
     output). Injection: `LaunchUnderTest.launch` without its `_prepare` - the second candidate is excluded, red."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     want = np.arange(1, 65, dtype=np.float32).reshape(8, 8)
-    a = NBXTensor.from_numpy(want)
-    out = NBXTensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
+    a = Tensor.from_numpy(want)
+    out = Tensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
     tuner = type("T", (), {"arg_names": ["a", "out"], "restore_value": ["a"],
-                           "fn": _OverwritesItsInput(NBXTensor.from_numpy(want * -3.0))})()
+                           "fn": _OverwritesItsInput(Tensor.from_numpy(want * -3.0))})()
     launch = H.LaunchUnderTest(tuner, (a, out), {}, "out", "test")
     accepted, excluded, unrun = launch.sweep([_Cfg("first"), _Cfg("second")], want.astype(np.float64), 1e-6)
     assert [c.kwargs["MODE"] for c, _d, _s in accepted] == ["first", "second"], excluded
     launch.final(_Cfg("first"))
     assert np.array_equal(F.host_values(out), want)
 
-    acc = NBXTensor.from_numpy(np.full((8, 8), 5.0, dtype=np.float32))
-    out2 = NBXTensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
+    acc = Tensor.from_numpy(np.full((8, 8), 5.0, dtype=np.float32))
+    out2 = Tensor.from_numpy(np.zeros((8, 8), dtype=np.float32))
     tuner2 = type("T", (), {"arg_names": ["acc", "out"], "reset_to_zero": ["acc"], "fn": _Accumulates()})()
     launch2 = H.LaunchUnderTest(tuner2, (acc, out2), {}, "out", "test")
     accepted, excluded, unrun = launch2.sweep([_Cfg("first"), _Cfg("second")], np.ones((8, 8)), 1e-6)
@@ -165,8 +165,8 @@ def test_every_candidate_starts_from_the_state_the_caller_gave():
 
 
 def test_a_restore_naming_no_argument_of_the_launch_is_refused_by_name():
-    from nbxtensor.tensor import NBXTensor
-    t = NBXTensor.from_numpy(np.zeros((2, 2), dtype=np.float32))
+    from nbxtensor.tensor import Tensor
+    t = Tensor.from_numpy(np.zeros((2, 2), dtype=np.float32))
     tuner = type("T", (), {"arg_names": ["a", "out"], "restore_value": ["u_ptr"], "fn": None})()
     with pytest.raises(RuntimeError, match="restore_value names \\['u_ptr'\\]"):
         H.LaunchUnderTest(tuner, (t, t), {}, "out", "test")

@@ -2,7 +2,7 @@
 unloads and reloads of both tables.
 
 A weight table is the application's dict {name: tensor} with the library's bookkeeping under "_arenas" (the blocks
-its weights point into: a weight placed by the loader is an NBXTensor over a sub-allocation that holds NO reference
+its weights point into: a weight placed by the loader is a Tensor over a sub-allocation that holds NO reference
 to its arena, so "_arenas" is the arena's only owner). `bind_tied(weights, param, source_weights, source_key)` puts
 `source_weights[source_key]` itself at `weights[param]` (no copy, no allocation) and records the tie in each table's
 bookkeeping, `"_arenas"["_tied"]`: one record per table, which moves with "_arenas" when the application replaces
@@ -23,7 +23,7 @@ Lifetime (the lead's ruling, 1371):
   * a table tied to itself: released and reloaded, the param is the new load's tensor at the key.
 Counting (`weight_bytes`): a tie is 0 while its source is loaded (its bytes are the source's); once the source is
 released, the arenas the alias keeps are counted once, in the tables that keep them, whatever tables are summed.
-No torch; the tensors are the library's (NBXTensor)."""
+No torch; the tensors are the library's (Tensor)."""
 import weakref
 
 KEY = "_tied"                           # the record's place in a table's "_arenas"
@@ -154,7 +154,7 @@ def _spec_differs(name, what, mine, theirs):
 
 
 def _dtype_of(d):
-    """A dtype given by name ("bfloat16") read as the library's NBXDtype, any other value as given: so a caller may
+    """A dtype given by name ("bfloat16") read as the library's DType, any other value as given: so a caller may
     state the param's dtype as its graph writes it and still be compared with the source's."""
     if isinstance(d, str):
         from nbxtensor.dtype.nbx_dtype import parse_dtype
@@ -176,11 +176,11 @@ def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, 
     name (TiedWeightError) when the source holds no such key, when it is not a library tensor, or when its shape or
     dtype differs from the entry already at `param` (the stored copy) or from `shape` / `dtype` when given. Binding
     again (each request, after a reload) re-binds to what the source holds now. Returns the source tensor."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     if source_key not in source_weights:
         raise TiedWeightError(f"bind_tied: the source of '{param}' holds no weight '{source_key}'")
     source = source_weights[source_key]
-    if not isinstance(source, NBXTensor):
+    if not isinstance(source, Tensor):
         raise TiedWeightError(f"bind_tied: the source of '{param}' is not a library tensor ({type(source).__name__})")
     held = weights.get(param)
     if held is not None and held is not source:
@@ -216,8 +216,8 @@ def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, 
 
 def _bytes_of(t, seen) -> int:
     """A tensor's bytes, its allocation counted once across the call (`seen` holds the ids already counted)."""
-    from nbxtensor.tensor import NBXTensor
-    if isinstance(t, NBXTensor):
+    from nbxtensor.tensor import Tensor
+    if isinstance(t, Tensor):
         root = t.storage_root()
         if id(root) in seen:
             return 0

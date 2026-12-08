@@ -17,7 +17,7 @@ class AlreadyUploaded(RuntimeError):
 
 
 class ParkedTensor:
-    """An NBXTensor parked in host memory: pinned when it came from a device, so its upload is a direct copy.
+    """A Tensor parked in host memory: pinned when it came from a device, so its upload is a direct copy.
 
     It carries the `shape` and `dtype` a symbol binding reads while the tensor is away, and reports no device bytes
     (`nbytes()` is 0: a batch of deferred frees that retires its slot frees nothing on the device for it). `upload()`

@@ -9,7 +9,7 @@ read that runs off an end and continues from the other), write each slice's outp
 `store`).
 
 Written over the methods a tensor shares with torch's (`unflatten`, `narrow`, `contiguous`, `reshape`, `view`,
-`new_empty`, `copy_`, `to`, `+`): an NBXTensor, or the tensor of an engine whose library is torch. No kernel is
+`new_empty`, `copy_`, `to`, `+`): a Tensor, or the tensor of an engine whose library is torch. No kernel is
 autotuned here, and nothing is imported to tell the two apart.
 """
 from __future__ import annotations

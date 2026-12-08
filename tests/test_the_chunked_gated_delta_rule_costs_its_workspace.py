@@ -7,12 +7,12 @@ input dtype, the tuning sweep's copy of U left unnamed, the chunk count floored,
 refuses - red."""
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import _cost as C
 from nbxtensor.ops.gated_delta_rule_chunked import (GATED_DELTA_RULE_CHUNK, gated_delta_rule_chunked_tuning_copies,
                                                     gated_delta_rule_chunked_workspace)
 
-F32 = NBXDtype.float32
+F32 = DType.float32
 
 
 def _specs(B=2, L=65, Hk=2, Hv=6, dk=128, dv=96, dt="float16", state=True):
@@ -64,7 +64,7 @@ def test_the_cost_grows_by_the_chunk_not_by_the_token_in_its_workspace():
 
 
 @pytest.mark.parametrize("at,dt,kw,match", [
-    (None, None, dict(compute_dtype=NBXDtype.float16), "compute_dtype float16 is refused"),
+    (None, None, dict(compute_dtype=DType.float16), "compute_dtype float16 is refused"),
     (5, "float16", {}, "state is float16; it must be float32"),
     (3, "bfloat16", {}, "g is bfloat16; it must be float32"),
     (0, "float64", {}, "q is float64; it must be one of"),

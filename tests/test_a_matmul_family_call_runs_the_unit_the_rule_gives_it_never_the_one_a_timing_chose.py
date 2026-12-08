@@ -16,7 +16,7 @@ import yaml
 
 pytest.importorskip("triton")
 
-from nbxtensor.ops.linalg_wrappers import NBXDtype  # noqa: E402
+from nbxtensor.ops.linalg_wrappers import DType  # noqa: E402
 from nbxtensor.ops import _configs as CF  # noqa: E402
 from nbxtensor.ops import autotune_certified as CERT  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
@@ -53,14 +53,14 @@ def _quiet(monkeypatch):
     forget()
 
 
-def _route(monkeypatch, reading, a=NBXDtype.float16, b=NBXDtype.float16, M=256, N=512, tuner=MM.matmul_kernel):
+def _route(monkeypatch, reading, a=DType.float16, b=DType.float16, M=256, N=512, tuner=MM.matmul_kernel):
     """`_gemm_route`'s tile for an M x N GEMM of these operands when the certificate reads as `reading`."""
     monkeypatch.setattr(CERT, "unit_choice", lambda *_a, **_k: reading)
     unit_tile = LW._gemm_unit_tile(_operand(a), _operand(b), M, N)
     return unit_tile, LW._gemm_route(tuner, (), {}, unit_tile)
 
 
-@pytest.mark.parametrize("dtype,rows_of", [(NBXDtype.float16, "mm"), (NBXDtype.float32, "fp32_split")])
+@pytest.mark.parametrize("dtype,rows_of", [(DType.float16, "mm"), (DType.float32, "fp32_split")])
 def test_the_unit_runs_with_no_certificate_with_one_naming_the_fma_kernel_and_with_one_naming_a_tile(monkeypatch, dtype, rows_of):
     cfg = _profile(monkeypatch, "nvidia/volta.yml")
     rows = cfg["matrix_unit"]["mm"] if rows_of == "mm" else cfg["matrix_unit"]["fp32_split"]["mm"]
@@ -107,7 +107,7 @@ def test_the_real_reading_of_an_entry_that_carries_no_unit_is_refused_by_name(mo
     monkeypatch.setattr(CERT, "lookup", lambda *a, **k: {"config": {"kwargs": {}}})       # an FMA-chosen entry
     monkeypatch.setattr(CERT, "executing_memory_gb", lambda *a, **k: 16)
     CERT._UNIT_CHOICES.clear()
-    unit_tile = LW._gemm_unit_tile(_operand(NBXDtype.float16), _operand(NBXDtype.float16), 256, 512)
+    unit_tile = LW._gemm_unit_tile(_operand(DType.float16), _operand(DType.float16), 256, 512)
     tile = LW._gemm_route(MM.matmul_kernel, (), {}, unit_tile)
     assert tile is not None and CERT.refused_unit_entries()
     CERT._UNIT_CHOICES.clear()
@@ -125,13 +125,13 @@ def test_a_gemm_whose_rows_do_not_fill_the_unit_runs_the_fma_kernel_whatever_the
 @pytest.mark.parametrize("profile", sorted(str(p.relative_to(DEVICES)) for p in (DEVICES / "apple").glob("*.yml")))
 def test_a_card_with_no_matrix_unit_runs_one_path_the_fma_kernel_whatever_the_certificate_says(monkeypatch, profile):
     _profile(monkeypatch, profile)
-    for dtype in (NBXDtype.float16, NBXDtype.float32):
+    for dtype in (DType.float16, DType.float32):
         for reading in (None, ("fma", None), ("unit", {f: 64 for f in FIELDS})):
             unit_tile, tile = _route(monkeypatch, reading, dtype, dtype)
             assert unit_tile is None and tile is None
 
 
-def _moe(monkeypatch, reading, dtype=NBXDtype.float16):
+def _moe(monkeypatch, reading, dtype=DType.float16):
     monkeypatch.setattr(MW, "_fused_moe_launch", lambda *a, **k: (None, (), {}))
     monkeypatch.setattr(CERT, "unit_choice", lambda *_a, **_k: reading)
     return MW.fused_moe_unit_tile(_operand(dtype), *([None] * 11))
@@ -149,7 +149,7 @@ def test_a_fused_moe_runs_the_unit_with_no_certificate_as_a_gemm_does_and_refuse
 
 def test_a_fused_moe_on_experts_the_unit_does_not_carry_or_on_a_card_without_one_runs_the_fma_kernel(monkeypatch):
     _profile(monkeypatch, "nvidia/volta.yml")
-    assert _moe(monkeypatch, ("unit", {f: 64 for f in FIELDS}), NBXDtype.float32) is None
+    assert _moe(monkeypatch, ("unit", {f: 64 for f in FIELDS}), DType.float32) is None
     _profile(monkeypatch, "apple/apple_m4_pro.yml")
     assert _moe(monkeypatch, None) is None
 
@@ -158,8 +158,8 @@ def test_the_candidates_a_certification_measures_are_only_the_ruled_units_tiles(
     cfg = _profile(monkeypatch, "nvidia/volta.yml")
     declared = {tuple(_tile(r)[f] for f in FIELDS) for r in cfg["matrix_unit"]["mm"]}
     monkeypatch.setattr(MW, "_fused_moe_launch", lambda *a, **k: (None, (), {}))
-    got = {tuple(t[f] for f in FIELDS) for t in MW.fused_moe_unit_tiles(_operand(NBXDtype.float16))}
+    got = {tuple(t[f] for f in FIELDS) for t in MW.fused_moe_unit_tiles(_operand(DType.float16))}
     assert got == declared
-    assert MW.fused_moe_unit_tiles(_operand(NBXDtype.float32)) == []
+    assert MW.fused_moe_unit_tiles(_operand(DType.float32)) == []
     _profile(monkeypatch, "apple/apple_m4_pro.yml")
-    assert MW.fused_moe_unit_tiles(_operand(NBXDtype.float16)) == []
+    assert MW.fused_moe_unit_tiles(_operand(DType.float16)) == []

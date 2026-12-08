@@ -3,10 +3,10 @@ addresses; the other pages are untouched. On the machine's accelerator (Metal or
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.kv_host_pages import HostPages, offload, restore
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 LAYERS, PAGES, HEADS, TOKENS, DK, DV = 3, 6, 2, 16, 64, 32
 
@@ -14,13 +14,13 @@ LAYERS, PAGES, HEADS, TOKENS, DK, DV = 3, 6, 2, 16, 64, 32
 def _accelerator():
     try:
         DeviceAllocator.set_device(0)
-        NBXTensor.zeros((1,), dtype=NBXDtype.float16, device="cuda:0")
+        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                  # no accelerator: a card-less machine
         pytest.skip(f"no accelerator: {e}")
 
 
 def _pools(rng, d):
-    return [NBXTensor.from_numpy(rng.standard_normal((PAGES, HEADS, TOKENS, d)).astype(np.float16)) for _ in range(LAYERS)]
+    return [Tensor.from_numpy(rng.standard_normal((PAGES, HEADS, TOKENS, d)).astype(np.float16)) for _ in range(LAYERS)]
 
 
 @pytest.mark.parametrize("pinned", [False, True])
@@ -36,7 +36,7 @@ def test_a_page_round_trips_bit_exact_into_the_same_addresses(pinned):
         offload(k, v, [4, 1], host, [1, 0])
         for p in (*k, *v):                                   # the device pages overwritten (another conversation)
             p_np = np.zeros(p.shape, dtype=np.float16)
-            DeviceAllocator.memcpy(p.data_ptr(), NBXTensor.from_numpy(p_np).data_ptr(), p_np.nbytes, 3)
+            DeviceAllocator.memcpy(p.data_ptr(), Tensor.from_numpy(p_np).data_ptr(), p_np.nbytes, 3)
         restore(k, v, host, [1, 0], [2, 5])                  # back into OTHER device pages
         DeviceAllocator.device_synchronize(0)
         for i in range(LAYERS):

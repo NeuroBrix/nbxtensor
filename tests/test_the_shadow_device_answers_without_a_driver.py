@@ -52,17 +52,17 @@ def test_a_host_born_value_answers_its_value_and_an_unknown_one_its_benign_read(
     r = _shadow("""
         shadow.install_shadow()
         import numpy as np
-        from nbxtensor.tensor import NBXTensor
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        frames = NBXTensor.from_numpy(np.array([7], dtype=np.int64), None, 0)     # every argument from_numpy takes
+        from nbxtensor.tensor import Tensor
+        from nbxtensor.dtype.nbx_dtype import DType
+        frames = Tensor.from_numpy(np.array([7], dtype=np.int64), None, 0)     # every argument from_numpy takes
         assert frames.item() == 7 and isinstance(frames.item(), int)
-        grid = NBXTensor.from_numpy(np.array([[1, 4, 6]], dtype=np.int64))
+        grid = Tensor.from_numpy(np.array([[1, 4, 6]], dtype=np.int64))
         assert grid.numpy().tolist() == [[1, 4, 6]]
-        unknown = NBXTensor.empty((2, 3), dtype=NBXDtype.int32)
+        unknown = Tensor.empty((2, 3), dtype=DType.int32)
         assert unknown.numpy().tolist() == [[1, 1, 1], [1, 1, 1]]
-        assert NBXTensor.empty((2,), dtype=NBXDtype.float16).numpy().tolist() == [0.0, 0.0]
-        assert NBXTensor.empty((1,), dtype=NBXDtype.bool_).item() is True
-        assert NBXTensor.empty((1,), dtype=NBXDtype.float32).item() == 0.0
+        assert Tensor.empty((2,), dtype=DType.float16).numpy().tolist() == [0.0, 0.0]
+        assert Tensor.empty((1,), dtype=DType.bool_).item() is True
+        assert Tensor.empty((1,), dtype=DType.float32).item() == 0.0
         print("VALUES")
     """)
     assert r.returncode == 0 and "VALUES" in r.stdout, r.stderr[-1500:]

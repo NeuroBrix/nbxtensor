@@ -13,13 +13,13 @@ import json
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import gated_delta_rule as G
 from nbxtensor.ops import gated_delta_rule_chunked as CH
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
-F16, BF16, F32 = NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 ATTRS = dict(qk_l2norm=True, eps=1e-6, scale=128 ** -0.5, compute_dtype=F32)
 CELL = dict(B=1, Hk=16, Hv=48, dk=128, dv=128)          # the dimensions of a shipped cell
 
@@ -112,7 +112,7 @@ def test_an_unreadable_census_is_refused_by_name(tmp_path, monkeypatch):
 
 
 def _ops(B, L, dt=F32, Hk=16, Hv=48, dk=128, dv=128):
-    t = lambda shape, d=dt: NBXTensor.empty_cpu(tuple(shape), dtype=d)
+    t = lambda shape, d=dt: Tensor.empty_cpu(tuple(shape), dtype=d)
     return (t((B, L, Hk, dk)), t((B, L, Hk, dk)), t((B, L, Hv, dv)), t((B, L, Hv), F32), t((B, L, Hv)),
             t((B, Hv, dk, dv), F32))
 

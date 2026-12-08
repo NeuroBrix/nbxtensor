@@ -24,14 +24,14 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.oracles import fp64 as O
 
-F32 = NBXDtype.float32
+F32 = DType.float32
 SCALE = 128 ** -0.5
 ATTRS = dict(qk_l2norm=True, eps=1e-6, scale=SCALE)
 OUT_F32, STATE = 4e-6, 4e-6
-ROUNDING = {NBXDtype.float32: 0.0, NBXDtype.float16: 2.0 ** -11, NBXDtype.bfloat16: 2.0 ** -8}
+ROUNDING = {DType.float32: 0.0, DType.float16: 2.0 ** -11, DType.bfloat16: 2.0 ** -8}
 CASES = ([(L, hk, hv, 1) for L in (1, 23, 63, 64, 65, 200) for hk, hv in ((4, 4), (2, 6))] +
          [(L, hk, hv, 0) for L in (1, 23) for hk, hv in ((4, 4), (2, 6))])
 IDS = [f"L{L}-Hv{hv}-Hk{hk}-{'state' if nz else 'zeros'}" for L, hk, hv, nz in CASES]
@@ -45,8 +45,8 @@ def _accelerator():
 
 
 def _to_device(a, dt):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
 
 
 def _host(t):
@@ -75,11 +75,11 @@ def _run(ops):
     return gated_delta_rule_wrapper(*ops, compute_dtype=F32, **ATTRS)
 
 
-@pytest.mark.parametrize("dt", [NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16], ids=["fp32", "fp16", "bf16"])
+@pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16], ids=["fp32", "fp16", "bf16"])
 @pytest.mark.parametrize("L,hk,hv,nonzero", CASES, ids=IDS)
 def test_the_scan_over_a_length_is_the_oracle(dt, L, hk, hv, nonzero):
     from nbxtensor.ops.wrappers import has_native_bf16
-    if dt == NBXDtype.bfloat16 and not has_native_bf16():
+    if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     q, k, v, g, beta, s = draw(2, L, hk, hv, 128, 128, 200 + L, bool(nonzero), decay_max=0.1)
     out, state = _run(_operands(q, k, v, g, beta, s, dt))

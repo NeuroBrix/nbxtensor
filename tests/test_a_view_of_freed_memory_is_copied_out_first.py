@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.memory_pool import break_aliases
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _accelerator():
@@ -20,8 +20,8 @@ def _accelerator():
 
 
 def _weights():
-    return (NBXTensor.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4)),
-            NBXTensor.from_numpy(np.ones((2, 2), np.float32)))
+    return (Tensor.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4)),
+            Tensor.from_numpy(np.ones((2, 2), np.float32)))
 
 
 def test_a_list_entry_viewing_a_freed_weight_is_copied_and_the_rest_is_left():

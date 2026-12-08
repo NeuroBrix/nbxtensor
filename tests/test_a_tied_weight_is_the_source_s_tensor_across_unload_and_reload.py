@@ -4,7 +4,7 @@ really makes (`release_weights`, `join_weights`, and the engine's own bind again
 
 The sources here are the real thing: a safetensors shard written by the test, read through the library's own
 placement (`io.safetensors.place_in_arena`) into a `ComponentArena` sized by `WeightArenas`, the table's "_arenas"
-the arena's only reference — exactly the engine's loader. A weight there is an NBXTensor over a sub-allocation that
+the arena's only reference — exactly the engine's loader. A weight there is a Tensor over a sub-allocation that
 holds NO reference to its arena, so a tie that kept only the tensor would read freed memory once the source's table
 lets go of "_arenas". Each cell checks that fact, not luck: the alias's address lies inside a block the allocator
 still holds (`blocks_in_use`), and its values are the shard's after a same-size allocation filled with a sentinel.
@@ -28,7 +28,7 @@ import pytest
 from nbxtensor import memory
 from nbxtensor.io import safetensors as sf
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 EMBED = np.arange(32, dtype=np.float32).reshape(8, 4)
 
@@ -104,7 +104,7 @@ def _reads_the_shard(alias):
     """The alias's live memory still holds the shard's values once a same-size allocation is filled with a sentinel
     (freed memory would be handed out again and overwritten)."""
     assert _live(alias.data_ptr()), "the alias points into memory the allocator freed"
-    sentinel = NBXTensor.from_numpy(np.full(EMBED.shape, -7.0, np.float32))
+    sentinel = Tensor.from_numpy(np.full(EMBED.shape, -7.0, np.float32))
     np.testing.assert_array_equal(alias.numpy(), EMBED)
     del sentinel
 
@@ -260,8 +260,8 @@ def test_a_partial_load_into_a_held_table_keeps_the_alias_and_the_table_s_arenas
     lm, head = _lm(tmp_path), _head(tmp_path)
     memory.bind_tied(head, "lm_head.weight", lm, "embed_tokens.weight")
     base = _arena_base(head)
-    head.update(memory.join_weights(head, {"extra.weight": NBXTensor.from_numpy(np.ones(2, np.float32)),
-                                           "lm_head.weight": NBXTensor.from_numpy(np.zeros((8, 4), np.float32))}))
+    head.update(memory.join_weights(head, {"extra.weight": Tensor.from_numpy(np.ones(2, np.float32)),
+                                           "lm_head.weight": Tensor.from_numpy(np.zeros((8, 4), np.float32))}))
     gc.collect()
     assert head["lm_head.weight"] is lm["embed_tokens.weight"] and "extra.weight" in head
     assert _arena_base(head) == base and _live(base), "the partial load dropped the table's own arena"
@@ -272,8 +272,8 @@ def test_a_shape_dtype_or_key_that_differs_is_refused_by_name(tmp_path):
     name, the table unchanged."""
     lm, head = _lm(tmp_path), _head(tmp_path)
     stored = head["lm_head.weight"]
-    other = {"wide": NBXTensor.from_numpy(np.zeros((4, 8), np.float32)),
-             "half": NBXTensor.from_numpy(np.zeros((8, 4), np.float16)),
+    other = {"wide": Tensor.from_numpy(np.zeros((4, 8), np.float32)),
+             "half": Tensor.from_numpy(np.zeros((8, 4), np.float16)),
              "host": np.zeros((8, 4), np.float32)}
     with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*shape"):
         memory.bind_tied(head, "lm_head.weight", other, "wide")
@@ -298,7 +298,7 @@ def test_a_source_whose_memory_no_arena_of_its_table_holds_is_refused_by_name_un
     with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*no arena"):
         memory.bind_tied(head, "lm_head.weight", stripped, "embed_tokens.weight")
     assert memory.tied_params(head) == frozenset()
-    owning = NBXTensor.from_numpy(EMBED)
+    owning = Tensor.from_numpy(EMBED)
     assert memory.bind_tied(head, "lm_head.weight", {"w": owning}, "w") is owning
     view = owning.reshape(8, 4)
     assert memory.bind_tied(_head(tmp_path, tag="h2"), "lm_head.weight", {"w": view}, "w") is view

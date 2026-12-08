@@ -25,8 +25,8 @@ def _accelerator():
 
 
 def _dev(a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
 
 
 def _data(seed, dtype, *shape):
@@ -54,8 +54,8 @@ def _every_candidate(configs, launch, out):
 
 
 def _empty_like_dtype(shape, a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
+    from nbxtensor.tensor import Tensor
+    return Tensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
 
 
 CONV_SHAPES = [(1, 64, 32, 32, 64, np.float16), (2, 32, 16, 16, 48, np.float16), (1, 32, 16, 16, 32, np.float32)]

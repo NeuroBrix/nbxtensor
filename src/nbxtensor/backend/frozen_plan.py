@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 _log = logging.getLogger(__name__)
 
@@ -296,7 +296,7 @@ def _recording_run(kernel, raw):
 
 def install_seams() -> None:
     """Install the recording seams once: Triton's launch property, the allocator's interceptor (`STATE`), and the
-    host read that breaks a recording (`NBXTensor.item`)."""
+    host read that breaks a recording (`Tensor.item`)."""
     global _INSTALLED
     if _INSTALLED:
         return
@@ -308,14 +308,14 @@ def install_seams() -> None:
 
     DeviceAllocator.install_interceptor(STATE)
 
-    orig_item = NBXTensor.item
+    orig_item = Tensor.item
 
     def item(self):
         if STATE.recording:
-            STATE.break_plan("NBXTensor.item() during recording")
+            STATE.break_plan("Tensor.item() during recording")
         return orig_item(self)
 
-    NBXTensor.item = item
+    Tensor.item = item
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +333,7 @@ class FrozenPlan:
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  slab: SlabAllocator,
-                 arena_list: List[Optional[NBXTensor]],
+                 arena_list: List[Optional[Tensor]],
                  input_slots: Tuple[int, ...],
                  scan_limit: Optional[int] = None,
                  extra_scan: Tuple[int, ...] = (),
@@ -349,7 +349,7 @@ class FrozenPlan:
         self.scan_slots = scan_slots
         self.slab = slab  # strong ref pins the slab for the plan's life
         self.arena_snapshot = list(arena_list)
-        self.frozen_inputs: Dict[int, NBXTensor] = {}
+        self.frozen_inputs: Dict[int, Tensor] = {}
         for s in input_slots:
             t = arena_list[s]
             if t is not None:
@@ -654,19 +654,19 @@ def _run_action(tag, rec) -> None:
 
 
 
-def heap_copy(t: NBXTensor) -> NBXTensor:
+def heap_copy(t: Tensor) -> Tensor:
     """A fresh heap tensor holding `t`'s LOGICAL values, contiguous. A graph output can be a view (a permute, a
     transpose): copying its storage bytes into a contiguous tensor of its shape scrambled it — Allegro-TI2V's encoder
     ends on a permute to frames-first, and every replayed tile of the I2V conditioning came back in the wrong order,
     the video a mosaic of tiles (2026-11-04)."""
     if t.is_contiguous():
-        fresh = NBXTensor.empty_like(t)
+        fresh = Tensor.empty_like(t)
         DeviceAllocator.memcpy(fresh.data_ptr(), t.data_ptr(), t.nbytes(), 3)
         return fresh
     return t.contiguous()                          # a strided copy kernel: the values in their logical order
 
 
-def copy_into(frozen: NBXTensor, new: NBXTensor) -> None:
+def copy_into(frozen: Tensor, new: Tensor) -> None:
     """`new`'s values into the recorded `frozen` buffer, whatever either's layout (a view on either side is copied
     element by element, the recorded layout kept)."""
     if new.is_same_memory(frozen):
@@ -677,7 +677,7 @@ def copy_into(frozen: NBXTensor, new: NBXTensor) -> None:
         frozen.copy_(new)
 
 
-def _copy_slot(slot, frozen: NBXTensor, new: NBXTensor) -> None:
+def _copy_slot(slot, frozen: Tensor, new: Tensor) -> None:
     """`copy_into`, a failure named with both buffers."""
     try:
         copy_into(frozen, new)
@@ -768,7 +768,7 @@ def retire(plan: "FrozenPlan") -> None:
             plan.graph = None
 
 
-def head_values(t: NBXTensor, nbytes: int = 64):
+def head_values(t: Tensor, nbytes: int = 64):
     """The first `nbytes` of `t`'s memory read to the host as float16 values (a diagnostic's look)."""
     import ctypes as _c
     import numpy as _np
@@ -778,7 +778,7 @@ def head_values(t: NBXTensor, nbytes: int = 64):
     return _np.frombuffer(bytes(rb), dtype=_np.float16)
 
 
-def values_sha256(t: NBXTensor) -> str:
+def values_sha256(t: Tensor) -> str:
     """sha256 of a tensor's LOGICAL values: its shape, then its elements in order (one device-to-host copy). Hashed
     from the storage, a view's bytes matched a scrambled copy of them (Allegro-TI2V's encoder, 2026-11-04)."""
     import ctypes
@@ -790,7 +790,7 @@ def values_sha256(t: NBXTensor) -> str:
     return hashlib.sha256(repr(tuple(t.shape)).encode() + bytes(buf)).hexdigest()
 
 
-def carved_from(t: NBXTensor, slab: SlabAllocator) -> bool:
+def carved_from(t: Tensor, slab: SlabAllocator) -> bool:
     """Whether `t`'s memory starts inside `slab`."""
     return slab.base <= t.data_ptr() < slab.base + slab.size
 

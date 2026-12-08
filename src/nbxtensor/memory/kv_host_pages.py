@@ -158,7 +158,7 @@ from nbxtensor.backend.launcher import install as _install_launcher
 
 # every kernel[grid] of this module goes through the library's launcher (ops/wrappers.py does the same at import): left
 # to Triton's default driver, the first launch of a fresh process met Triton's own Metal driver, which refuses an
-# NBXTensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one.
+# Tensor argument ('Arg 0: expected an MPS tensor', the reference Apple Silicon host 2026-11-09 21:20), and on CUDA upstream's torch-importing one.
 # Kept at module top level; returns False cleanly when Triton is absent or broken.
 _install_launcher()
 
@@ -236,7 +236,7 @@ def _address_table(pools):
     """The device addresses a shader reads for `pools` (Metal: the pinned wraps' GPU addresses, under a pin the caller
     releases; elsewhere their data pointers), as an int64 table on the current device."""
     from nbxtensor.backend.runtime import gpu_backend
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     pin = None
     if gpu_backend() == "metal":
         from nbxtensor.backend.triton_ext_driver import pinned_addresses, pinned_gpu_address
@@ -245,15 +245,15 @@ def _address_table(pools):
         addrs = [pinned_gpu_address(p.data_ptr()) for p in pools]
     else:
         addrs = [p.data_ptr() for p in pools]
-    return NBXTensor.from_numpy(np.array(addrs, dtype=np.int64)), pin
+    return Tensor.from_numpy(np.array(addrs, dtype=np.int64)), pin
 
 
 def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: bool, fence=None, owner=None) -> None:
     if triton is None or _kv_page_rows_kernel is None:
         raise ModuleNotFoundError("No module named 'triton'", name="triton")
     from nbxtensor.backend.runtime import set_device as launch_on     # Triton's driver on the tensor's device
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor as _T
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.tensor import Tensor as _T
     if len(pages) != len(host_pages):
         raise ValueError(f"kv_host_pages: {len(pages)} device pages, {len(host_pages)} host pages")
     elem = k_pools[0].element_size()
@@ -273,7 +273,7 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
         layers = [i for a, b in runs for i in range(a, b)]
         if to_host:
             DeviceAllocator.device_synchronize(dev)          # queued kernels may still write the pages
-        stage = _T.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(NBXDtype, _NBX_BITS[elem]),
+        stage = _T.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
                          device=f"cuda:{dev}")
         page_ids = _T.from_numpy(np.asarray(list(pages), dtype=np.int64))
         tables, pins = [], []

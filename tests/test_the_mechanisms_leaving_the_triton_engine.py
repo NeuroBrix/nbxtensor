@@ -13,8 +13,8 @@ import struct
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor.tensor import Tensor
 
 
 # --- tile_starts: the engine's `TilingEngine._compute_axis_positions` answers (ff9adef40) --------------------------
@@ -100,8 +100,8 @@ def test_unary_writes_into_its_input_only_when_big_and_contiguous(name, big, str
     rng = np.random.default_rng(20261207)
     a = rng.uniform(-4, 4, (16, 3 * 1024 + 7)).astype(np.float32)
     a[0, :3] = (0.0, -0.0, -3.5)
-    want = wrappers.function(name)(NBXTensor.from_numpy(a, device=0)).numpy()
-    x = NBXTensor.from_numpy(a, device=0)
+    want = wrappers.function(name)(Tensor.from_numpy(a, device=0)).numpy()
+    x = Tensor.from_numpy(a, device=0)
     x = x.t() if strided else x
     y = unary_(name, x, min_bytes=1 if big else 1 << 40)
     assert (y.data_ptr() == x.data_ptr()) is (big and not strided)
@@ -114,7 +114,7 @@ def test_unary_writes_into_its_input_only_when_big_and_contiguous(name, big, str
 def test_a_parked_tensor_comes_back_once_with_its_bytes(dt):
     from nbxtensor.memory.parked import AlreadyUploaded, ParkedTensor
     a = (np.arange(3 * 5 * 7) - 50).reshape(3, 5, 7).astype(dt)
-    t = NBXTensor.from_numpy(a, device=0)
+    t = Tensor.from_numpy(a, device=0)
     p = ParkedTensor(t)
     assert p.shape == (3, 5, 7) and p.dtype == t.dtype and p.nbytes() == 0
     del t
@@ -128,7 +128,7 @@ def test_a_parked_tensor_comes_back_once_with_its_bytes(dt):
 def _host_weights(seed, pinned=("w0",)):
     rng = np.random.default_rng(seed)
     arrs = {f"w{i}": rng.standard_normal((17, 33)).astype(np.float16) for i in range(3)}
-    hosts = {k: NBXTensor.from_numpy(v, device=0).to_cpu(pinned=k in pinned) for k, v in arrs.items()}
+    hosts = {k: Tensor.from_numpy(v, device=0).to_cpu(pinned=k in pinned) for k, v in arrs.items()}
     return arrs, hosts
 
 
@@ -201,7 +201,7 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
     hj = json.dumps(hdr).encode()
     path = tmp_path / "shard.safetensors"
     path.write_bytes(struct.pack("<Q", len(hj)) + hj + blob)
-    held = {NBXDtype.float32: NBXDtype.float16}          # the caller's rule: fp32 held at fp16, the rest as stored
+    held = {DType.float32: DType.float16}          # the caller's rule: fp32 held at fp16, the rest as stored
     m = M.weight_arenas()
     m.reserve(0, 1 << 16)
     m.reserve_host(1 << 12)
@@ -210,7 +210,7 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
                          held_dtype=lambda s: held.get(s, s), devices={}, default_device=0,
                          host_keys={"d.host"}, only={"a.f32", "b.f16", "c.i64", "d.host"})
     assert sorted(w) == ["a.f32", "b.f16", "c.i64", "d.host"]
-    assert w["a.f32"].nbx_dtype == NBXDtype.float16 and w["a.f32"]._device == "cuda"
+    assert w["a.f32"].nbx_dtype == DType.float16 and w["a.f32"]._device == "cuda"
     assert w["a.f32"].numpy().tobytes() == f32.astype(np.float16).tobytes()
     assert w["b.f16"].numpy().tobytes() == tensors["b.f16"][1].tobytes()
     assert w["c.i64"].numpy().tobytes() == tensors["c.i64"][1].tobytes()

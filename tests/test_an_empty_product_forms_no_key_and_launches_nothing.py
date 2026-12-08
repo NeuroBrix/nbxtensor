@@ -8,10 +8,10 @@ Red on the base: the formers return a key for M = 0; the wrappers call the kerne
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
 
-F32, F16 = NBXDtype.float32, NBXDtype.float16
+F32, F16 = DType.float32, DType.float16
 
 
 @pytest.mark.parametrize("M,N", [(0, 1), (0, 512), (7, 0), (0, 0)])
@@ -39,14 +39,14 @@ def _no_launch(monkeypatch):
 
 
 def test_an_empty_bmm_and_baddbmm_return_their_empty_output_without_a_launch(monkeypatch):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     W = _no_launch(monkeypatch)
-    a = NBXTensor.from_numpy(np.zeros((2, 0, 512), dtype=np.float32))
-    b = NBXTensor.from_numpy(np.ones((2, 512, 1), dtype=np.float32))
+    a = Tensor.from_numpy(np.zeros((2, 0, 512), dtype=np.float32))
+    b = Tensor.from_numpy(np.ones((2, 512, 1), dtype=np.float32))
     c = W.bmm(a, b)
     assert tuple(c.shape) == (2, 0, 1)
-    bias = NBXTensor.from_numpy(np.ones((2, 0, 1), dtype=np.float32))
+    bias = Tensor.from_numpy(np.ones((2, 0, 1), dtype=np.float32))
     assert tuple(W.baddbmm_wrapper(bias, a, b).shape) == (2, 0, 1)
-    b0 = NBXTensor.from_numpy(np.ones((2, 512, 0), dtype=np.float32))
-    a1 = NBXTensor.from_numpy(np.ones((2, 6, 512), dtype=np.float32))
+    b0 = Tensor.from_numpy(np.ones((2, 512, 0), dtype=np.float32))
+    a1 = Tensor.from_numpy(np.ones((2, 6, 512), dtype=np.float32))
     assert tuple(W.bmm(a1, b0).shape) == (2, 6, 0)

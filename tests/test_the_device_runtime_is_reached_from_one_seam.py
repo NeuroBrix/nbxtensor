@@ -130,7 +130,7 @@ def _docstring_lines(text: str) -> set:
 def test_no_other_module_reaches_the_device_runtime_directly():
     """The same property, one level up: only the seam's modules talk to the driver.
 
-    The kernels and the wrappers use NBXTensor; if another module starts
+    The kernels and the wrappers use Tensor; if another module starts
     loading `libcudart` itself, the port has two coupling points instead of
     one."""
     # the library's own package: the engine that uses it is held to the same seam by its own suite

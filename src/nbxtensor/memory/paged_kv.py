@@ -1,7 +1,7 @@
 """The paged KV cache on the device (the engine's state engine step 2, docs/design/state-engine.md §4.3.1).
 
 The decoder's K / V live in fixed-size pages of one pool per layer, granted as each sequence grows, never at max_len:
-per layer a K pool and a V pool `[num_pages, kv_heads, page_tokens, D]` (NBXTensor), one PagePool for the cache and one
+per layer a K pool and a V pool `[num_pages, kv_heads, page_tokens, D]` (Tensor), one PagePool for the cache and one
 PageTable per sequence (memory/pages.py, read by the engine's compiled cache too). The kernels are
 kernels/ops/paged_decode_attn.py.
 
@@ -16,7 +16,7 @@ spreads the decoder over several cards, pipeline_parallel, runs its layers there
 of the block table, all rewritten together. One device for the whole cache made a layer on another card read pages on
 the first one: Ming-Lite-Omni-1.5 triton on four V100-16GB, an illegal memory access at its first decode (2026-10-27).
 
-Zero torch (R33): NBXTensor and Triton only.
+Zero torch (R33): Tensor and Triton only.
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_table
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 
 
@@ -38,7 +38,7 @@ class PagedTritonKVCache:
     paged = True
 
     def __init__(self, num_layers: int, num_kv_heads: int, k_head_dim: int, v_head_dim: int, max_cache_len: int,
-                 dtype: NBXDtype, page_tokens: int, async_release: bool, window_ceiling: int = 0,
+                 dtype: DType, page_tokens: int, async_release: bool, window_ceiling: int = 0,
                  decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None):
         if page_tokens <= 0 or max_cache_len <= 0:
             raise ValueError(f"PagedTritonKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
@@ -62,13 +62,13 @@ class PagedTritonKVCache:
         self.async_release = bool(async_release)   # the vendor file's memory.async_release, never assumed
         self.batch = 0
         self.layer_device: List[Optional[int]] = [None] * self.num_layers   # the card each layer runs on
-        self.block_tables: Dict[int, NBXTensor] = {}                         # device -> int32 [B, pages_per_seq]
+        self.block_tables: Dict[int, Tensor] = {}                         # device -> int32 [B, pages_per_seq]
         self._table_host: Optional[np.ndarray] = None                       # the table every copy holds
         self.pool: Optional[PagePool] = None
         self.tables: List[PageTable] = []
-        self.k_pools: List[Optional[NBXTensor]] = [None] * self.num_layers
-        self.v_pools: List[Optional[NBXTensor]] = [None] * self.num_layers
-        self.lens: List[Optional[NBXTensor]] = [None] * self.num_layers   # device int32 [B] per layer
+        self.k_pools: List[Optional[Tensor]] = [None] * self.num_layers
+        self.v_pools: List[Optional[Tensor]] = [None] * self.num_layers
+        self.lens: List[Optional[Tensor]] = [None] * self.num_layers   # device int32 [B] per layer
         self.length = 0                                                     # host authority: positions held
         self._published_pages = -1
         self.capacity = 0                                                   # positions per sequence the pools hold
@@ -126,9 +126,9 @@ class PagedTritonKVCache:
         DeviceAllocator.set_device(dev)
         self.layer_device[layer_idx] = dev
         self.k_pools[layer_idx], self.v_pools[layer_idx] = self._new_pools(self.pool.num_pages, dev)
-        self.lens[layer_idx] = NBXTensor.from_numpy(np.full((self.batch,), self.length, dtype=np.int32))
+        self.lens[layer_idx] = Tensor.from_numpy(np.full((self.batch,), self.length, dtype=np.int32))
         if dev not in self.block_tables:
-            self.block_tables[dev] = NBXTensor.from_numpy(self._table_host)
+            self.block_tables[dev] = Tensor.from_numpy(self._table_host)
 
     def _repage(self) -> None:
         """Drop the pools of the previous batch (the cache is empty) so `_ensure` allocates them for the new one."""
@@ -150,9 +150,9 @@ class PagedTritonKVCache:
 
     def _new_pools(self, num_pages: int, device: int):
         dev = f"cuda:{device}"
-        return (NBXTensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype,
+        return (Tensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype,
                                 device=dev),
-                NBXTensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype,
+                Tensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype,
                                 device=dev))
 
     def _grow(self, positions: int) -> None:
@@ -177,7 +177,7 @@ class PagedTritonKVCache:
         self._table_host = np.full((self.batch, self.pages_per_sequence), -1, dtype=np.int32)
         for dev in list(self.block_tables):
             DeviceAllocator.set_device(dev)
-            self.block_tables[dev] = NBXTensor.from_numpy(self._table_host)
+            self.block_tables[dev] = Tensor.from_numpy(self._table_host)
         self._published_pages = -1
         old_gen, uid = self.generation, self._uid
         self.generation += 1
@@ -185,12 +185,12 @@ class PagedTritonKVCache:
         if self.on_reallocate is not None:
             self.on_reallocate(uid, old_gen)
 
-    def _write_in_place(self, dst: NBXTensor, host: np.ndarray) -> None:
+    def _write_in_place(self, dst: Tensor, host: np.ndarray) -> None:
         """Rewrite a fixed device buffer's contents (its address never changes: replay tuples point at it)."""
         if self.fence is not None:
             self.fence.drain(self)
         DeviceAllocator.set_device(dst._device_idx)
-        src = NBXTensor.from_numpy(np.ascontiguousarray(host))
+        src = Tensor.from_numpy(np.ascontiguousarray(host))
         DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), host.nbytes, 3)
         if self.fence is not None:
             self.fence.record()
@@ -292,7 +292,7 @@ class PagedTritonKVCache:
         DeviceAllocator.set_device(self.layer_device[layer_idx])     # the slots go to the layer's card
         for b in range(self.batch):
             slots = np.asarray(self.tables[b].slots(range(start - self.spilled, start + t - self.spilled)), dtype=np.int32)
-            dev_slots = NBXTensor.from_numpy(slots)
+            dev_slots = Tensor.from_numpy(slots)
             _nbx_attention_wrappers.paged_kv_append(k[b].permute(1, 0, 2), self.k_pools[layer_idx], dev_slots)
             _nbx_attention_wrappers.paged_kv_append(v[b].permute(1, 0, 2), self.v_pools[layer_idx], dev_slots)
         self._write_in_place(self.lens[layer_idx], np.full((self.batch,), start + t - self.spilled, dtype=np.int32))
@@ -338,7 +338,7 @@ class PagedTritonKVCache:
     def _host_partial(self, layer_idx: int, q, scale: float, q_round, q_scale=None):
         """The spilled positions' partial for this step's query rows, q read as the card reads it (rounded to q_round)."""
         heads = int(q.shape[1])
-        qh = (q.to(q_round) if q_round is not None and q.nbx_dtype != q_round else q).to(NBXDtype.float32).numpy()
+        qh = (q.to(q_round) if q_round is not None and q.nbx_dtype != q_round else q).to(DType.float32).numpy()
         if q_scale is not None:
             qh = qh * np.float32(q_scale)
         return self.host_spill.partial(layer_idx, qh.reshape(heads, -1), heads // self.num_kv_heads, scale)
@@ -361,7 +361,7 @@ class PagedTritonKVCache:
         if self.pool is not None:
             self._write_lens(length)
 
-    def gather_pages(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> NBXTensor:
+    def gather_pages(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
         """Layer `layer_idx`'s K (`which` "k") or V ("v") of every sequence over its first `positions` positions, a
         whole number of pages, contiguous `[B, heads, positions, D]` in `dtype` (`paged_kv_gather`). The pages must be
         granted (a prefill reserved them)."""
@@ -370,7 +370,7 @@ class PagedTritonKVCache:
                                f"{self.spilled} positions spilled to the host (chunk_attention reads both parts)")
         return self._gather(layer_idx, which, positions, heads, dtype)
 
-    def _gather(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> NBXTensor:
+    def _gather(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
         """The card's first `positions` positions of layer `layer_idx` as whole pages (after a spill: the card's own,
         counted from the spill point)."""
         from nbxtensor.ops import attention_wrappers as _aw
@@ -545,8 +545,8 @@ def device_positions(cache, start: int, end: int):
         return None
     from nbxtensor.ops.dispatch import dispatch
     from nbxtensor.ops import elementwise_wrappers as _ew
-    ar = dispatch("arange")(start, end, dtype=NBXDtype.int64)
-    return _ew.add(ar, length.to(NBXDtype.int64))
+    ar = dispatch("arange")(start, end, dtype=DType.int64)
+    return _ew.add(ar, length.to(DType.int64))
 
 
 def _step_rows(x):
@@ -582,7 +582,7 @@ def one_head_per_group(t, kv_heads: int, group: int):
     return t.view(b, kv_heads, group, s, d).select(2, 0)
 
 
-def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict) -> NBXTensor:
+def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict) -> Tensor:
     """A prefill chunk's additive attention mask [rows, keys] (fp32): 0 where key j <= start + i (causal, bottom-right
     at the cached length), -inf elsewhere — the values the causal bias adds — which also masks the whole pages' keys
     past the true end. One per device in `memo` (the caller's, per chunk): every layer reads it."""
@@ -590,7 +590,7 @@ def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict) ->
     if m is None:
         host = np.where(np.arange(keys)[None, :] <= (start + np.arange(rows))[:, None], 0.0, -np.inf)
         DeviceAllocator.set_device(device_idx)
-        m = NBXTensor.from_numpy(host.astype(np.float32))
+        m = Tensor.from_numpy(host.astype(np.float32))
         memo[device_idx] = m
     return m
 
@@ -606,13 +606,13 @@ def require_causal_mask(attn_mask, rows: int, memo: Dict, where: str) -> None:
         return
     import ctypes
     m = attn_mask.contiguous()
-    if m._dtype != NBXDtype.bool_:
-        m = m.to(NBXDtype.float32)
+    if m._dtype != DType.bool_:
+        m = m.to(DType.float32)
     buf = (ctypes.c_char * m._nbytes)()
     DeviceAllocator.set_device(m._device_idx)
     DeviceAllocator.sync_device()
     DeviceAllocator.memcpy(ctypes.addressof(buf), m.data_ptr(), m._nbytes, 2)
-    host = np.frombuffer(bytes(buf), dtype=(np.bool_ if m._dtype == NBXDtype.bool_ else np.float32))
+    host = np.frombuffer(bytes(buf), dtype=(np.bool_ if m._dtype == DType.bool_ else np.float32))
     host = host.reshape(tuple(int(x) for x in m.shape))
     tri = np.tril(np.ones((rows, rows), dtype=bool))
     ok = host.shape[-2:] == (rows, rows)
@@ -668,22 +668,22 @@ def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, sta
 
     def host(pair):                                                        # (out, lse) of one part, on the host
         out, lse = pair
-        return (out.to(NBXDtype.float32).numpy().reshape(nheads * rows, -1).astype(np.float64),
+        return (out.to(DType.float32).numpy().reshape(nheads * rows, -1).astype(np.float64),
                 lse.numpy().reshape(nheads * rows).astype(np.float64))
     parts = [host(scaled_dot_product_attention_wrapper(q, kg, vg, attn_mask=mask, dropout_p=dropout_p, is_causal=False,
                                                        scale=scale, k_pre_transposed=False, return_lse=True))]
     del kg, vg
-    host_dtype = {NBXDtype.float16: np.float16, NBXDtype.float32: np.float32}.get(q._dtype)
+    host_dtype = {DType.float16: np.float16, DType.float32: np.float32}.get(q._dtype)
 
     def up(x):                             # a block [H_kv, n, D] on the card in q's dtype: the KV heads, unexpanded
         if host_dtype is not None:         # (the attention reads its groups itself), cast on the host — the bytes
-            return NBXTensor.from_numpy(np.ascontiguousarray(x[None], dtype=host_dtype), device=dev)
-        return NBXTensor.from_numpy(np.ascontiguousarray(x[None]), device=dev).to(q._dtype)   # numpy has no such dtype
+            return Tensor.from_numpy(np.ascontiguousarray(x[None], dtype=host_dtype), device=dev)
+        return Tensor.from_numpy(np.ascontiguousarray(x[None]), device=dev).to(q._dtype)   # numpy has no such dtype
     for kb, vb in cache.host_spill.blocks(layer_idx, keys):
         n = int(kb.shape[1])
         open_ = memo.get(("spill_block", dev, n))                # every key of a block is read: zeros,
         if open_ is None:                                                  # the mask's own form (the same kernel)
-            open_ = memo[("spill_block", dev, n)] = NBXTensor.from_numpy(np.zeros((rows, n), np.float32), device=dev)
+            open_ = memo[("spill_block", dev, n)] = Tensor.from_numpy(np.zeros((rows, n), np.float32), device=dev)
         kd = up(kb)                        # one after the other: never K and V both in the wider dtype
         vd = up(vb)
         parts.append(host(scaled_dot_product_attention_wrapper(q, kd, vd, attn_mask=open_, dropout_p=dropout_p,
@@ -699,8 +699,8 @@ def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, sta
             den = w1 + w2
             out = np.where(den[:, None] > 0, (out * w1[:, None] + o2 * w2[:, None]) / np.where(den > 0, den, 1.0)[:, None], 0.0)
             lse = np.where(den > 0, safe + np.log(np.where(den > 0, den, 1.0)), -np.inf)
-    res = NBXTensor.from_numpy(out.astype(np.float32).reshape(1, nheads, rows, -1), device=dev)
-    return res.to(q._dtype) if q._dtype != NBXDtype.float32 else res
+    res = Tensor.from_numpy(out.astype(np.float32).reshape(1, nheads, rows, -1), device=dev)
+    return res.to(q._dtype) if q._dtype != DType.float32 else res
 
 __all__ = [
     "PagedTritonKVCache",

@@ -65,7 +65,7 @@ class FusionUpsampleProxy:
             out["head10"] = head
             if hasattr(x, "detach"):               # a torch tensor (the compiled engine): its own fp32 norm, torch never imported
                 l2 = float(x.detach().reshape(-1).float().norm().item())
-            else:                                  # NBXTensor -> numpy
+            else:                                  # Tensor -> numpy
                 import numpy as _np
                 l2 = float(_np.linalg.norm(
                     _np.asarray(x.numpy(), dtype=_np.float64).ravel()))
@@ -102,7 +102,7 @@ class FusionUpsampleProxy:
         return 0
 
     def nbytes(self) -> int:
-        """The bytes held, as `NBXTensor.nbytes()`: a slot's value answers one call, whatever it is."""
+        """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
 
     def __repr__(self):
@@ -118,7 +118,7 @@ class BroadcastClonePyroxy:
     a broadcast-view (stride=0 on some dim from a preceding aten.expand)
     and whose consumer chain is `aten.view -> aten.pixel_shuffle`. Carries
     the broadcast-view tensor itself (NBX expand returns a stride-0 view,
-    not a materialized tensor — see NBXTensor.expand line 1581) plus the
+    not a materialized tensor — see Tensor.expand line 1581) plus the
     static broadcast metadata so pixel_shuffle can read through the view
     directly (Triton tl.load with stride 0 aliases broadcast indices),
     eliminating the clone materialization entirely.
@@ -127,7 +127,7 @@ class BroadcastClonePyroxy:
     zero allocation in the interceptor; the downstream pixel_shuffle
     consumes the proxy and performs the fused work.
 
-    `bcast_view`: the expand output (5D NBXTensor with stride 0 on
+    `bcast_view`: the expand output (5D Tensor with stride 0 on
     `bcast_dim`). Same data_ptr as the pre-expand tensor (NBX expand
     is metadata-only).
     `bcast_dim` / `bcast_factor`: extracted statically at register
@@ -162,7 +162,7 @@ class BroadcastClonePyroxy:
         return 0
 
     def nbytes(self) -> int:
-        """The bytes held, as `NBXTensor.nbytes()`: a slot's value answers one call, whatever it is."""
+        """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
 
     def __repr__(self):
@@ -228,7 +228,7 @@ def tiled_conv2d(
     the first band and the bottom of the last band. Bit-identical to the
     non-tiled `conv2d_wrapper` + `_torch` backend.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
     from nbxtensor.ops.shape_wrappers import constant_pad_nd_wrapper
 
@@ -237,7 +237,7 @@ def tiled_conv2d(
     out_h = (IH + 2 * pad_h - dh * (kh - 1) - 1) // sh_st + 1
     out_w = (IW + 2 * pad_w - dw * (kw - 1) - 1) // sw_st + 1
 
-    output = NBXTensor.empty(
+    output = Tensor.empty(
         (N, out_c, out_h, out_w),
         device=input_tensor.device, dtype=input_tensor.dtype,
     )
@@ -258,7 +258,7 @@ def tiled_conv2d(
             # contiguous copy then constant_pad_nd held two input bands where the band's price holds one (HAT-L at
             # 2048 px on 16 GB, 2026-10-22).
             hb, wb = int(view.shape[2]), int(view.shape[3])
-            in_band = NBXTensor.zeros((int(view.shape[0]), int(view.shape[1]), hb + pad_top_real + pad_bot_real,
+            in_band = Tensor.zeros((int(view.shape[0]), int(view.shape[1]), hb + pad_top_real + pad_bot_real,
                                        wb + 2 * pad_w), dtype=view.dtype, device=view.device)
             in_band.narrow(2, pad_top_real, hb).narrow(3, pad_w, wb).copy_(view)
         else:
@@ -302,11 +302,11 @@ def tiled_upsample_conv2d(
     proxy_or_tensor, weight, bias, stride, padding, dilation,
     transposed, output_padding, groups, tile_factor,
 ):
-    """NBXTensor flavor — uses the existing Triton upsample + conv2d
+    """Tensor flavor — uses the existing Triton upsample + conv2d
     wrappers per band. Identical algorithm to the torch path; the only
-    differences are the backend ops and explicit NBXTensor allocations.
+    differences are the backend ops and explicit Tensor allocations.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.ops.shape_wrappers import upsample_nearest2d_wrapper
     from nbxtensor.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
 
@@ -330,7 +330,7 @@ def tiled_upsample_conv2d(
     conv_out_h = (OH + 2 * pad_h - dh * (kh - 1) - 1) // sh_st + 1
     conv_out_w = (OW + 2 * pad_w - dw * (kw - 1) - 1) // sw_st + 1
 
-    output = NBXTensor.empty(
+    output = Tensor.empty(
         (N, out_c, conv_out_h, conv_out_w),
         device=pre_input.device, dtype=pre_input.dtype,
     )
@@ -360,7 +360,7 @@ def tiled_upsample_conv2d(
         # (`_fused_upsample_conv2d_torch`) calls `.contiguous()` at the
         # same two points; mirror that here. Bands where the slice covers
         # the full H (first band when `tile_factor==1`) hit the early-
-        # return path in `NBXTensor.contiguous()` at zero cost.
+        # return path in `Tensor.contiguous()` at zero cost.
         pre_band = pre_input[:, :, pre_start:pre_end, :].contiguous()
         up_band = upsample_nearest2d_wrapper(
             pre_band,

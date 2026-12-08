@@ -20,13 +20,13 @@ pip install nbxtensor
 <!-- needs-gpu -->
 ```python
 import numpy as np
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 from nbxtensor.ops.linalg_wrappers import mm
 
 rng = np.random.default_rng(0)
 a = rng.standard_normal((256, 512)).astype(np.float16)
 b = rng.standard_normal((512, 128)).astype(np.float16)
-c = mm(NBXTensor.from_numpy(a), NBXTensor.from_numpy(b))      # a Triton kernel on the GPU, no torch
+c = mm(Tensor.from_numpy(a), Tensor.from_numpy(b))      # a Triton kernel on the GPU, no torch
 ref = a.astype(np.float32) @ b.astype(np.float32)
 assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, rtol=2e-2, atol=2e-1)
 ```
@@ -361,12 +361,12 @@ assert S.slice_bounds(50, 80, 60) == (50, 60)                                   
 ### The dtype enum and its tables
 
 ```python
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size, parse_dtype
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size, parse_dtype
 
-assert NBXDtype.bfloat16.value == 1                        # values are frozen: new members are appended
-assert dtype_size(NBXDtype.complex64) == 8                 # read from the one table, never written twice
-assert parse_dtype("torch.float16") is NBXDtype.float16    # a torch spelling, read as text
-assert parse_dtype("half") is NBXDtype.float16             # an alias the table carries
+assert DType.bfloat16.value == 1                        # values are frozen: new members are appended
+assert dtype_size(DType.complex64) == 8                 # read from the one table, never written twice
+assert parse_dtype("torch.float16") is DType.float16    # a torch spelling, read as text
+assert parse_dtype("half") is DType.float16             # an alias the table carries
 ```
 
 ## What the library reads by itself, and what you may set

@@ -22,7 +22,7 @@ triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
 from nbxtensor import profile  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor.tensor import Tensor  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +68,7 @@ def _launch(kernel, x, iters):
 
 
 def test_a_heavier_kernel_ranks_heavier_and_each_launch_is_counted_by_its_name():
-    x = NBXTensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
+    x = Tensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
     for _ in range(2):                                    # compiled and the GPU's clock up before the session
         _launch(_spin_light, x, 16)
         _launch(_spin_heavy, x, 4096)
@@ -94,8 +94,8 @@ def _chain(a, b):
 
 def test_a_chain_of_library_ops_gives_the_same_bytes_inside_and_outside_a_session():
     rng = np.random.default_rng(0)
-    a = NBXTensor.from_numpy(rng.standard_normal((64, 64), dtype=np.float32)).to("cuda:0")
-    b = NBXTensor.from_numpy(rng.standard_normal((64, 64), dtype=np.float32)).to("cuda:0")
+    a = Tensor.from_numpy(rng.standard_normal((64, 64), dtype=np.float32)).to("cuda:0")
+    b = Tensor.from_numpy(rng.standard_normal((64, 64), dtype=np.float32)).to("cuda:0")
     outside = _chain(a, b)
     with profile.kernel_times() as table:
         inside = _chain(a, b)
@@ -107,7 +107,7 @@ def test_with_no_session_ten_launches_share_one_encoder():
     from nbxtensor.backend.metal_device import runtime
     from nbxtensor.backend import metal_profile
     rt = runtime()
-    x = NBXTensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
+    x = Tensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
     _launch(_spin_light, x, 1)
     rt.flush()
     opened = []
@@ -155,7 +155,7 @@ def test_a_session_longer_than_the_device_s_sample_buffers_reuses_them():
     from nbxtensor.backend import metal_profile
     from nbxtensor.backend.metal_device import runtime
     rt = runtime()
-    x = NBXTensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
+    x = Tensor.from_numpy(np.ones(N, dtype=np.float32)).to("cuda:0")
     _launch(_spin_light, x, 1)
     rt.flush()
     with profile.kernel_times() as table:

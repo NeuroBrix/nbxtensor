@@ -25,7 +25,7 @@ import math
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.oracles import fp64 as F
@@ -92,7 +92,7 @@ VOLTA_KEY = (128, 128, "fp16", "fp16", "fp16", "fp32", "fp32", "fp32", "fp16", "
 
 
 def test_a_census_key_is_the_launch_the_op_forms_and_is_drawn_at_its_cell():
-    assert LK.gated_delta_rule_launches(128, 128, *(NBXDtype.float16,) * 3, NBXDtype.float32, NBXDtype.float32) \
+    assert LK.gated_delta_rule_launches(128, 128, *(DType.float16,) * 3, DType.float32, DType.float32) \
         == [(LK.GATED_DELTA_RULE, VOLTA_KEY)]
     at = H.gdr_drawn_at(128, 128, "fp16")
     assert at == {"B": 1, "Hk": 16, "Hv": 48, "L": 512}          # the census cell's heads, smallest batch, shortest prompt
@@ -138,7 +138,7 @@ class _HostScan:
         self.arg_names = arg_names
 
     def run(self, *args, MODE, **kwargs):
-        from nbxtensor.tensor import NBXTensor
+        from nbxtensor.tensor import Tensor
         a = {**dict(zip(self.arg_names, args)), **kwargs}
         q, k, v, g, beta = (F.host_values(a[n]).astype(np.float32) for n in ("q_ptr", "k_ptr", "v_ptr", "g_ptr",
                                                                                "beta_ptr"))
@@ -163,10 +163,10 @@ class _HostScan:
         res = F.host_values(o).copy()
         cols = v.shape[3] // 2 if MODE == "half" else v.shape[3]
         res[..., :cols] = out[..., :cols].astype(res.dtype)
-        o.copy_(NBXTensor.from_numpy(res))
+        o.copy_(Tensor.from_numpy(res))
         if MODE == "state_one":
             s[0, 0, 0, 0] += np.float32(1e-3) * np.abs(s).max()
-        a["s_out_ptr"].copy_(NBXTensor.from_numpy(np.ascontiguousarray(s)))
+        a["s_out_ptr"].copy_(Tensor.from_numpy(np.ascontiguousarray(s)))
 
 
 def _profile_in_force(monkeypatch) -> dict:

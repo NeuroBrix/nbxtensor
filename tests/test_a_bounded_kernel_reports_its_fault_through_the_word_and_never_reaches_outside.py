@@ -129,24 +129,24 @@ def _accelerator():
 _CHILD = textwrap.dedent('''
     import sys
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.index_wrappers import embedding, index_put_wrapper, index_select_wrapper
     kind = sys.argv[1]
     rows = np.arange(24, dtype=np.float32).reshape(6, 4)
     if kind == "index_select":
         idx = np.array([1, 3, 5], dtype=np.int64)
-        out = index_select_wrapper(NBXTensor.from_numpy(rows), 0, NBXTensor.from_numpy(idx))
+        out = index_select_wrapper(Tensor.from_numpy(rows), 0, Tensor.from_numpy(idx))
         exp = rows[idx]
     elif kind == "index_put":
         idx = np.array([0, 2], dtype=np.int64)
         vals = np.full((2, 4), -1.0, dtype=np.float32)
-        out = index_put_wrapper(NBXTensor.from_numpy(rows), [NBXTensor.from_numpy(idx)], NBXTensor.from_numpy(vals))
+        out = index_put_wrapper(Tensor.from_numpy(rows), [Tensor.from_numpy(idx)], Tensor.from_numpy(vals))
         exp = rows.copy()
         exp[idx] = vals
     else:
         ids = np.array([[4, 1]], dtype=np.int64)
-        out = embedding(NBXTensor.from_numpy(rows), NBXTensor.from_numpy(ids))
+        out = embedding(Tensor.from_numpy(rows), Tensor.from_numpy(ids))
         exp = rows[ids]
     DeviceAllocator.sync_device()
     got = out.numpy()

@@ -17,7 +17,7 @@ def copy_to_address(tensor, address: int) -> None:
 def host_bytes(tensor) -> bytearray:
     """The tensor's values, in C order, as host bytes (read through the host when the tensor is on a device).
 
-    Read through a `(c_uint8 * n).from_address` view, as `NBXTensor.numpy` reads: `ctypes.string_at` takes its size as
+    Read through a `(c_uint8 * n).from_address` view, as `Tensor.numpy` reads: `ctypes.string_at` takes its size as
     a C int, so a tensor of 2 GiB or more failed ("Negative size passed to PyBytes_FromStringAndSize"; library C,
     23/11/2026)."""
     if tensor.nbytes() == 0:

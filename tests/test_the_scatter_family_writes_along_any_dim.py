@@ -8,7 +8,7 @@ import zlib
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 #: (shape, dim): the shipped layouts first, then every dim of small 2-D, 3-D and 4-D tensors
 LAYOUTS = [((23, 8, 128), 2), ((230, 8, 128), 2), ((230, 6, 128), 2), ((230, 128), 1),
@@ -42,8 +42,8 @@ def _unique_index(rng, shape, dim):
 def _nbx(a, transposed):
     """The array on the device: contiguous, or (transposed) a non-contiguous view of a transposed buffer."""
     if not transposed or a.ndim < 2:
-        return NBXTensor.from_numpy(np.ascontiguousarray(a))
-    t = NBXTensor.from_numpy(np.ascontiguousarray(np.swapaxes(a, 0, -1)))
+        return Tensor.from_numpy(np.ascontiguousarray(a))
+    t = Tensor.from_numpy(np.ascontiguousarray(np.swapaxes(a, 0, -1)))
     v = t.transpose(0, a.ndim - 1)
     assert tuple(v.shape) == a.shape and not v.is_contiguous()
     return v
@@ -60,7 +60,7 @@ def test_scatter_writes_every_element_where_its_index_says(shape, dim, transpose
     index = _unique_index(rng, shape, dim)
     ref = x.copy()
     ref[_coords(index, dim)] = src
-    got = scatter_wrapper(NBXTensor.from_numpy(x), dim, _nbx(index, transposed), _nbx(src, transposed)).numpy()
+    got = scatter_wrapper(Tensor.from_numpy(x), dim, _nbx(index, transposed), _nbx(src, transposed)).numpy()
     assert np.array_equal(got, ref)
 
 
@@ -77,7 +77,7 @@ def test_scatter_add_and_scatter_reduce_accumulate_where_the_index_says(shape, d
     index = rng.integers(0, out_shape[dim], size=shape, dtype=np.int64)   # duplicates: several adds into one place
     ref = x.copy()
     {"scatter_add": np.add, "sum": np.add, "amax": np.maximum, "amin": np.minimum}[op].at(ref, _coords(index, dim), src)
-    args = (NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index), NBXTensor.from_numpy(src))
+    args = (Tensor.from_numpy(x), dim, Tensor.from_numpy(index), Tensor.from_numpy(src))
     got = (scatter_add_wrapper(*args) if op == "scatter_add" else scatter_reduce_wrapper(*args, op)).numpy()
     if op in ("amax", "amin"):
         assert np.array_equal(got, ref)
@@ -100,6 +100,6 @@ def test_index_add_adds_every_source_slice_into_its_destination(shape, dim):
         sl_src = [slice(None)] * len(shape)
         sl_out[dim], sl_src[dim] = int(dest), j
         ref[tuple(sl_out)] += source[tuple(sl_src)]
-    got = index_add_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index),
-                            NBXTensor.from_numpy(source)).numpy()
+    got = index_add_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index),
+                            Tensor.from_numpy(source)).numpy()
     np.testing.assert_allclose(got, ref, rtol=1e-5, atol=1e-5)

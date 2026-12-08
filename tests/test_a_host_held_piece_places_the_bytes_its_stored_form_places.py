@@ -16,11 +16,11 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io import safetensors as sf
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 
-BF16, F16, F32 = NBXDtype.bfloat16, NBXDtype.float16, NBXDtype.float32
+BF16, F16, F32 = DType.bfloat16, DType.float16, DType.float32
 _NP = {F16: np.float16, F32: np.float32, BF16: None}
 
 # (stored, compute) -> the dtype the weight takes in memory: the application's rule, pair by pair

@@ -248,7 +248,7 @@ class DeviceAllocator:
     Tracks running byte counters per device and for pinned host memory
     so diagnostics (especially for zero3 CPU offload) don't need to
     round-trip through cudaMemGetInfo or torch.cuda.memory_allocated —
-    both of which are unavailable or incorrect for NBXTensor.
+    both of which are unavailable or incorrect for Tensor.
     """
 
     # Running counters — populated by every malloc_cuda/free_cuda and

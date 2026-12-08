@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.paged_kv import keys_seq_major, one_head_per_group
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _accelerator():
@@ -19,7 +19,7 @@ def _accelerator():
 
 
 def _t(shape):
-    return NBXTensor.from_numpy(np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape))
+    return Tensor.from_numpy(np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape))
 
 
 def test_the_recorded_layout_decides_and_the_shape_only_without_one():
@@ -46,7 +46,7 @@ def test_a_square_key_with_no_record_is_refused():
 def test_repeated_heads_are_read_back_one_per_group():
     _accelerator()
     kv = np.arange(1 * 2 * 3 * 4, dtype=np.float32).reshape(1, 2, 3, 4)          # 2 KV heads
-    expanded = NBXTensor.from_numpy(np.repeat(kv, 3, axis=1))                    # 6 query heads, group 3
+    expanded = Tensor.from_numpy(np.repeat(kv, 3, axis=1))                    # 6 query heads, group 3
     heads = one_head_per_group(expanded, 2, 3)
     assert heads.shape == (1, 2, 3, 4) and np.array_equal(heads.numpy(), kv)
     assert heads.storage_root() is expanded                                      # a view, no copy

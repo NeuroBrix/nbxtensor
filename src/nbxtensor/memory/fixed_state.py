@@ -11,26 +11,26 @@ A declaration names the kind, the shape (its first axis the symbol "batch", ever
 ordered op ids it serves; its bytes are exact, a function of the batch alone (no sequence axis). The verbs are the
 library's: allocate at zero, the buffer a kernel writes in place, write, zero, reorder along the batch, the one copy a
 serving turn keeps and its restore, forget. The POLICY (what it costs, when a copy is taken, what a failed turn does) is
-the caller's. Whatever is not supported is refused by name. Zero torch (R33): NBXTensor and the allocator only.
+the caller's. Whatever is not supported is refused by name. Zero torch (R33): Tensor and the allocator only.
 """
 from __future__ import annotations
 
 import math
 from typing import Dict, Optional, Sequence, Tuple, Union
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size, parse_dtype
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size, parse_dtype
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 STATE_KINDS = ("recurrent", "conv")
 BATCH = "batch"
 _AXES = {"recurrent": ("heads", "k_dim", "v_dim"), "conv": ("channels", "taps-1")}
-_FLOATS = (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64)
+_FLOATS = (DType.float16, DType.bfloat16, DType.float32, DType.float64)
 _D2D = 3
 
 
 class StateDeclaration:
-    """What a fixed state holds: `kind` (one of STATE_KINDS), `shape` (["batch", sizes...]), `dtype` (an NBXDtype or a
+    """What a fixed state holds: `kind` (one of STATE_KINDS), `shape` (["batch", sizes...]), `dtype` (a DType or a
     name) and `ops` (the ordered ids of the ops it serves, one buffer each). Refused by name when any is not the kind's."""
 
     def __init__(self, kind: str, shape: Sequence, dtype, ops: Sequence[str]):
@@ -74,9 +74,9 @@ def _sizes(kind: str, shape) -> Tuple[int, ...]:
     return tuple(shape[1:])
 
 
-def _dtype(kind: str, dtype) -> NBXDtype:
-    dt = dtype if isinstance(dtype, NBXDtype) else parse_dtype(dtype)
-    if kind == "recurrent" and dt != NBXDtype.float32:
+def _dtype(kind: str, dtype) -> DType:
+    dt = dtype if isinstance(dtype, DType) else parse_dtype(dtype)
+    if kind == "recurrent" and dt != DType.float32:
         raise ValueError(f"fixed state 'recurrent': dtype {dt.name}; the recurrent state is float32 always, never "
                          f"narrowed")
     if dt not in _FLOATS:
@@ -104,16 +104,16 @@ class FixedState:
         self.batch = int(batch)
         shape = declaration.shape(batch)
         self.fence = fence
-        self._held: Optional[Dict[str, NBXTensor]] = {
+        self._held: Optional[Dict[str, Tensor]] = {
             op: _zeros(shape, declaration.dtype, dev) for op, dev in zip(declaration.ops, _devices(declaration, devices))}
-        self._copy: Optional[Dict[str, NBXTensor]] = None
+        self._copy: Optional[Dict[str, Tensor]] = None
 
     # -- what it holds ------------------------------------------------------------------------------------------------
     @property
     def forgotten(self) -> bool:
         return self._held is None
 
-    def tensor(self, op_id: str) -> NBXTensor:
+    def tensor(self, op_id: str) -> Tensor:
         """Op `op_id`'s buffer: the one its kernel reads and writes in place."""
         return self._live()[self._op(op_id)]
 
@@ -130,7 +130,7 @@ class FixedState:
         return self._copy is not None
 
     # -- the verbs ----------------------------------------------------------------------------------------------------
-    def write(self, op_id: str, src: NBXTensor) -> None:
+    def write(self, op_id: str, src: Tensor) -> None:
         """`src` written into op `op_id`'s buffer in place: its shape, dtype and device are the buffer's."""
         dst = self.tensor(op_id)
         if tuple(src.shape) != tuple(dst.shape) or src.nbx_dtype != dst.nbx_dtype:
@@ -192,13 +192,13 @@ class FixedState:
         self._held, self._copy = None, None
 
     # -- checks -------------------------------------------------------------------------------------------------------
-    def _live(self) -> Dict[str, NBXTensor]:
+    def _live(self) -> Dict[str, Tensor]:
         if self._held is None:
             raise RuntimeError(f"fixed state '{self.declaration.kind}' of ops {list(self.declaration.ops)} is "
                                f"forgotten: its buffers are freed")
         return self._held
 
-    def _kept(self) -> Dict[str, NBXTensor]:
+    def _kept(self) -> Dict[str, Tensor]:
         if self._copy is None:
             raise RuntimeError(f"fixed state '{self.declaration.kind}': no copy is kept")
         return self._copy
@@ -244,23 +244,23 @@ def _devices(declaration: StateDeclaration, devices) -> Tuple[int, ...]:
     return out
 
 
-def _zeros(shape, dtype: NBXDtype, device_idx: int) -> NBXTensor:
+def _zeros(shape, dtype: DType, device_idx: int) -> Tensor:
     DeviceAllocator.set_device(device_idx)
-    return NBXTensor.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
+    return Tensor.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
 
 
-def _twin(t: NBXTensor) -> NBXTensor:
+def _twin(t: Tensor) -> Tensor:
     """An uninitialised buffer of `t`'s shape and dtype on `t`'s card (every byte of it is written next)."""
     DeviceAllocator.set_device(t.device_idx)
-    return NBXTensor.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t.device_idx}")
+    return Tensor.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t.device_idx}")
 
 
-def _bytes(dst: NBXTensor, src: NBXTensor) -> None:
+def _bytes(dst: Tensor, src: Tensor) -> None:
     DeviceAllocator.set_device(dst.device_idx)
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst.nbytes(), _D2D)
 
 
-def _gather_rows(t: NBXTensor, rows) -> None:
+def _gather_rows(t: Tensor, rows) -> None:
     """`t`'s rows gathered by `rows` in place, through a twin of `t` the moved rows are read from (freed after)."""
     src = _twin(t)
     _bytes(src, t)

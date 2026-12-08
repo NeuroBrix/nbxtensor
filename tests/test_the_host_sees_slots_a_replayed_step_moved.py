@@ -24,11 +24,11 @@ import pytest
 
 def _store():
     from nbxtensor.memory.expert_slots import ExpertSlotStore
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     try:
         DA.set_device(0)
-        clock = NBXTensor.from_numpy(np.array([7], dtype=np.int64), device=0)
+        clock = Tensor.from_numpy(np.array([7], dtype=np.int64), device=0)
     except Exception as e:                              # no card here
         pytest.skip(f"no card: {e}")
     s = object.__new__(ExpertSlotStore)

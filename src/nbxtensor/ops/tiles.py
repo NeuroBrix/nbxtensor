@@ -2,7 +2,7 @@
 whole over the overlap it shares with its neighbours, the whole divided by the summed weights once at the end.
 
 Where the tiles sit, their size and stride, and which axes are tiled are the caller's decisions; this module is the
-mechanism. `tile_window` reads one tile of an NBXTensor; `TileBlend` places results of either engine's tensors (it
+mechanism. `tile_window` reads one tile of a Tensor; `TileBlend` places results of either engine's tensors (it
 calls only the methods a tensor shares with torch's: `new_zeros`, `new_tensor`, indexing, `+`, `*`, `/`).
 
 Feathered, not boxed: a tile weighs 1 in its interior and ramps down linearly across each overlap it shares with a
@@ -46,7 +46,7 @@ def tile_starts(extent: int, tile: int, stride: int) -> List[int]:
 
 
 def tile_window(x, starts: Sequence[int], sizes: Sequence[int]):
-    """The tile of NBXTensor `x` starting at `starts` on its trailing `len(starts)` axes, `sizes` long, CONTIGUOUS.
+    """The tile of Tensor `x` starting at `starts` on its trailing `len(starts)` axes, `sizes` long, CONTIGUOUS.
     Cut short by the end of the tensor, its two trailing axes are padded up to `sizes` by replicating their edge; a
     leading tiled axis (time, before height and width) is never padded, only cut.
 

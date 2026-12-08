@@ -97,7 +97,7 @@ def device_fault_code_cached(message: str) -> int:
     return device_fault_code(message)
 
 
-def fault_channel(message: str, spare: 'NBXTensor') -> tuple:
+def fault_channel(message: str, spare: 'Tensor') -> tuple:
     """`(fault word, FAULT_CODE)` for a kernel that bounds its indices: ARMED on every backend.
 
     The bounded kernels (embedding, index_select, index_put, gather, the scatter family, index_add) compile WITHOUT
@@ -119,7 +119,7 @@ def device_fault_code_cached_armed(message: str) -> int:
     return register_device_fault(message)
 
 
-def device_fault_buffer(device_idx: int) -> 'NBXTensor':
+def device_fault_buffer(device_idx: int) -> 'Tensor':
     """This device's zeroed one-word status buffer.
 
     Handed to the kernel as a TENSOR, not as a raw address: the launcher
@@ -135,9 +135,9 @@ def device_fault_buffer(device_idx: int) -> 'NBXTensor':
         with _FAULT_LOCK:
             buf = _FAULT_BUFFERS.get(device_idx)
             if buf is None:
-                from nbxtensor.dtype.nbx_dtype import NBXDtype  # the tensor module imports this one
-                from nbxtensor.tensor import NBXTensor
-                buf = NBXTensor.zeros((1,), NBXDtype.int32, f"cuda:{device_idx}")
+                from nbxtensor.dtype.nbx_dtype import DType  # the tensor module imports this one
+                from nbxtensor.tensor import Tensor
+                buf = Tensor.zeros((1,), DType.int32, f"cuda:{device_idx}")
                 _FAULT_BUFFERS[device_idx] = buf
     return buf
 
@@ -183,7 +183,7 @@ def check_device_faults() -> None:
                 f"word; the fault is at or before this point.")
 
 
-def _read_and_clear(buf: 'NBXTensor', readable: bool) -> int:
+def _read_and_clear(buf: 'Tensor', readable: bool) -> int:
     """The word's code, then the word zeroed: in place where the host reads device memory, else one 4-byte copy back
     and a 4-byte device memset."""
     if readable:

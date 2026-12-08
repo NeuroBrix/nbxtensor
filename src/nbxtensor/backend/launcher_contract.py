@@ -30,7 +30,7 @@ Nothing in that paragraph is Metal-shaped, and that is the point.
 ## What the contract deliberately does NOT include
 
 * **Tensors.** The launcher passes pointer integers, not container objects. A
-  driver never learns what an NBXTensor is, and NBXTensor never learns what a
+  driver never learns what a Tensor is, and Tensor never learns what a
   backend is; the allocator already owns that seam
   (`kernels/nbx_tensor.py::DeviceAllocator`).
 * **Autotuning, caching, heuristics.** Choosing `BLOCK_SIZE` is the engine's

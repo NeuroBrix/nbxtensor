@@ -197,7 +197,7 @@ def copy_async(
     non_blocking: bool = True,
     _ops: Any = None,
 ):
-    """Copy raw bytes between two ``NBXTensor`` instances (H2D, D2H, D2D, or H2H).
+    """Copy raw bytes between two ``Tensor`` instances (H2D, D2H, D2D, or H2H).
 
     Enqueues an asynchronous DMA transfer on ``stream`` when ``non_blocking=True``
     or ``stream`` is provided; otherwise runs a synchronous ``memcpy``.

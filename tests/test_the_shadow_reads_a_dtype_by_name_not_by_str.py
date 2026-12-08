@@ -1,5 +1,5 @@
-"""`NBXDtype` is an `IntEnum`, and what `str()` renders for one CHANGED between interpreters:
-Python 3.10 gives `NBXDtype.bool_`, Python 3.11 gives `9`. The census shadow decided what a
+"""`DType` is an `IntEnum`, and what `str()` renders for one CHANGED between interpreters:
+Python 3.10 gives `DType.bool_`, Python 3.11 gives `9`. The census shadow decided what a
 value-read answers by matching `"bool" in str(dtype)`, so on 3.11 a guard's
 `all(isfinite(x))` read 0.0, every diffusion shadow's step-boundary NaN gate ended the run at
 step 1, and no post-loop key was harvested — the reference Apple Silicon host measured PixArt-XL going 16 -> 33 keys
@@ -8,7 +8,7 @@ which is precisely why nothing here ever reported it: a census that silently har
 keys looks exactly like a census. (Moved from the engine's census with the shadow.)
 
 What this test would do if the code were wrong: it hands the reader a dtype whose `str()` is
-a bare number — the 3.11 rendering — and a real `NBXDtype`; matching on `str()` returns the
+a bare number — the 3.11 rendering — and a real `DType`; matching on `str()` returns the
 float answer for the numeric one and the case fails. It therefore fails on 3.10 too, where
 the defect itself cannot be reproduced, which is the point of pinning the NAME.
 """
@@ -38,11 +38,11 @@ def test_a_dtype_whose_str_is_a_bare_number_is_still_read_by_name():
 
 
 def test_the_racks_own_dtypes_read_the_same_by_name():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    assert "bool" in _dtype_name(NBXDtype.bool_)
-    assert "int" in _dtype_name(NBXDtype.int64)
+    from nbxtensor.dtype.nbx_dtype import DType
+    assert "bool" in _dtype_name(DType.bool_)
+    assert "int" in _dtype_name(DType.int64)
     for f in ("float16", "float32", "bfloat16"):
-        assert "int" not in _dtype_name(getattr(NBXDtype, f)), f
+        assert "int" not in _dtype_name(getattr(DType, f)), f
 
 
 def test_a_plain_object_without_a_name_still_answers_a_string():

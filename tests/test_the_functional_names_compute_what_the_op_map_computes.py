@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import nbxtensor as nt
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.dispatch import dispatch
 
 GOLD = json.loads((Path(__file__).parent / "_lot2_quantile_goldens.json").read_text())
@@ -26,16 +26,16 @@ def test_creation_names_fill_as_their_ops():
     assert np.array_equal(host(nt.ones((4,), dtype="float16")), np.ones(4, np.float16))
     assert nt.empty([3, 1]).shape == (3, 1)
     assert np.array_equal(host(nt.full((2, 2), 7)), np.full((2, 2), 7, np.int64))
-    assert nt.full((2,), 1.5).nbx_dtype == NBXDtype.float32 and nt.full((1,), True).nbx_dtype == NBXDtype.bool_
+    assert nt.full((2,), 1.5).nbx_dtype == DType.float32 and nt.full((1,), True).nbx_dtype == DType.bool_
     assert np.array_equal(host(nt.arange(5)), np.arange(5, dtype=np.int64))
     assert np.array_equal(host(nt.arange(1.0, 2.0, 0.25)), np.arange(1.0, 2.0, 0.25, dtype=np.float32))
 
 
 def test_tensor_takes_torch_s_dtype_of_python_data():
-    assert nt.tensor([1, 2]).nbx_dtype == NBXDtype.int64 and nt.tensor(2.5).nbx_dtype == NBXDtype.float32
-    assert nt.tensor([True]).nbx_dtype == NBXDtype.bool_
+    assert nt.tensor([1, 2]).nbx_dtype == DType.int64 and nt.tensor(2.5).nbx_dtype == DType.float32
+    assert nt.tensor([True]).nbx_dtype == DType.bool_
     a = np.arange(6, dtype=np.int32).reshape(2, 3)
-    assert np.array_equal(host(nt.tensor(a)), a) and nt.tensor(a).nbx_dtype == NBXDtype.int32
+    assert np.array_equal(host(nt.tensor(a)), a) and nt.tensor(a).nbx_dtype == DType.int32
     assert np.array_equal(host(nt.tensor([1.7, -2.2], dtype="int64")), np.array([1, -2], np.int64))
 
 
@@ -43,7 +43,7 @@ def test_tensor_in_bfloat16_holds_the_rounded_float32_values():
     t = nt.tensor([1.0, 0.1, -3.14159], dtype="bfloat16")
     f32 = np.array([1.0, 0.1, -3.14159], np.float32).view(np.uint32).astype(np.uint64)
     rne = ((f32 + 0x7FFF + ((f32 >> 16) & 1)) >> 16).astype(np.uint16)          # round to nearest even
-    assert t.nbx_dtype == NBXDtype.bfloat16 and np.array_equal(host(t).view(np.uint16), rne)
+    assert t.nbx_dtype == DType.bfloat16 and np.array_equal(host(t).view(np.uint16), rne)
 
 
 def test_joins_selection_and_padding_are_their_ops():
@@ -65,7 +65,7 @@ def test_frombuffer_reads_the_bytes_as_their_dtype():
     assert host(nt.frombuffer(raw, "float32", count=1, offset=4)).tolist() == [-2.0]
     bits = np.array([0x3F80, 0xC000], np.uint16)
     t = nt.frombuffer(bits.tobytes(), "bfloat16")
-    assert t.nbx_dtype == NBXDtype.bfloat16 and np.array_equal(host(t).view(np.uint16), bits)
+    assert t.nbx_dtype == DType.bfloat16 and np.array_equal(host(t).view(np.uint16), bits)
     with pytest.raises(ValueError, match="not"):
         nt.frombuffer(b"\x00" * 6, "float32")
 

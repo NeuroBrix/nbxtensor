@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -190,13 +190,13 @@ _MOE_GROUP = 8
 
 
 def invoke_fused_moe(
-    hidden_states,            # NBXTensor [M, K] — activations
-    expert_ptrs,              # NBXTensor [E] int64 — absolute expert weight pointers
-    output,                   # NBXTensor [M * top_k, N] — pre-allocated output
-    topk_weights,             # NBXTensor [M * top_k] — flat routing scores
-    sorted_token_ids,         # NBXTensor [num_tokens_post_padded] — sorted indices
-    expert_ids,               # NBXTensor [num_blocks] — expert per BLOCK_M group
-    num_tokens_post_padded,   # NBXTensor [1] — total sorted entries
+    hidden_states,            # Tensor [M, K] — activations
+    expert_ptrs,              # Tensor [E] int64 — absolute expert weight pointers
+    output,                   # Tensor [M * top_k, N] — pre-allocated output
+    topk_weights,             # Tensor [M * top_k] — flat routing scores
+    sorted_token_ids,         # Tensor [num_tokens_post_padded] — sorted indices
+    expert_ids,               # Tensor [num_blocks] — expert per BLOCK_M group
+    num_tokens_post_padded,   # Tensor [1] — total sorted entries
     N, K,                     # output dim, reduction dim
     stride_bk, stride_bn,    # weight strides (shared by all experts)
     top_k,                    # int
@@ -274,7 +274,7 @@ def fused_moe_unit_tiles(hidden_states):
     force, the unit's operand dtype only): the candidates its certification measures beside the FMA kernel."""
     from nbxtensor.ops.matrix_units import matrix_unit
     from nbxtensor.ops.autotune_certified import _UNIT_TILE_FIELDS
-    if hidden_states.nbx_dtype != NBXDtype.float16:
+    if hidden_states.nbx_dtype != DType.float16:
         return []
     return [{f: int(row[f]) for f in _UNIT_TILE_FIELDS} for row in ((matrix_unit() or {}).get("mm") or [])]
 
@@ -301,8 +301,8 @@ def invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, so
 
 
 def invoke_fused_moe_wna16(
-    hidden_states,            # NBXTensor [M, K] — activations
-    qw_ptrs, sc_ptrs, mn_ptrs,  # NBXTensor [E] int64 — triplet tables
+    hidden_states,            # Tensor [M, K] — activations
+    qw_ptrs, sc_ptrs, mn_ptrs,  # Tensor [E] int64 — triplet tables
     output,
     topk_weights,
     sorted_token_ids,
@@ -367,7 +367,7 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
     never on routing data).
 
     Args:
-        topk_ids_flat: NBXTensor [M * top_k] — flat expert indices
+        topk_ids_flat: Tensor [M * top_k] — flat expert indices
         block_size: BLOCK_SIZE_M for the fused kernel
         num_experts: total number of experts
         device_idx: GPU device for output tensors
@@ -375,10 +375,10 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
             count unless this is one card's share of a layer split across cards
 
     Returns:
-        sorted_token_ids: NBXTensor [max_total] — token indices sorted by expert (sentinel n beyond each expert's
+        sorted_token_ids: Tensor [max_total] — token indices sorted by expert (sentinel n beyond each expert's
             true count)
-        expert_ids: NBXTensor [max_blocks] — expert id per block (-1 pad)
-        num_tokens_post_padded: NBXTensor [1] — total entries after padding
+        expert_ids: Tensor [max_blocks] — expert id per block (-1 pad)
+        num_tokens_post_padded: Tensor [1] — total entries after padding
     """
     from nbxtensor.ops import moe_align as _align
     from nbxtensor.ops.launch_keys import moe_align_classes
@@ -395,13 +395,13 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
 
     DeviceAllocator.set_device(device_idx)
     dev = f"cuda:{device_idx}"
-    sorted_ids = NBXTensor.empty((max_total,), dtype=NBXDtype.int64, device=dev)
-    expert_ids = NBXTensor.empty((max_blocks,), dtype=NBXDtype.int64, device=dev)
-    num_post_pad = NBXTensor.empty((1,), dtype=NBXDtype.int64, device=dev)
-    counts_ws = NBXTensor.empty((chunks * BE,), dtype=NBXDtype.int64, device=dev)
-    base_ws = NBXTensor.empty((chunks * BE,), dtype=NBXDtype.int64, device=dev)
-    offsets_ws = NBXTensor.empty((num_experts,), dtype=NBXDtype.int64, device=dev)
-    padded_ws = NBXTensor.empty((num_experts,), dtype=NBXDtype.int64, device=dev)
+    sorted_ids = Tensor.empty((max_total,), dtype=DType.int64, device=dev)
+    expert_ids = Tensor.empty((max_blocks,), dtype=DType.int64, device=dev)
+    num_post_pad = Tensor.empty((1,), dtype=DType.int64, device=dev)
+    counts_ws = Tensor.empty((chunks * BE,), dtype=DType.int64, device=dev)
+    base_ws = Tensor.empty((chunks * BE,), dtype=DType.int64, device=dev)
+    offsets_ws = Tensor.empty((num_experts,), dtype=DType.int64, device=dev)
+    padded_ws = Tensor.empty((num_experts,), dtype=DType.int64, device=dev)
 
     ids = topk_ids_flat.contiguous()
     set_device(sorted_ids)
@@ -422,9 +422,9 @@ def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = NBXTensor.empty((top_k, N_gate), dtype=NBXDtype.float32, device=f"cuda:{dev}")
-    part = NBXTensor.empty((top_k, K), dtype=NBXDtype.float32, device=f"cuda:{dev}")
-    out32 = NBXTensor.empty((K,), dtype=NBXDtype.float32, device=f"cuda:{dev}")
+    h = Tensor.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
+    part = Tensor.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
+    out32 = Tensor.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
     set_device(h)
     # the tiles are each key's certified configuration (`moe_decode_vec._HALF_VEC_CONFIGS`, `_PART_REDUCE_CONFIGS`)
     moe_gateup_vec_half_kernel[lambda META: (top_k, triton.cdiv(N_gate, META["BLOCK_N"]))](
@@ -465,12 +465,12 @@ def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = NBXTensor.empty((top_k, N_gate), dtype=NBXDtype.float32, device=f"cuda:{dev}")
-    out32 = NBXTensor.empty((K,), dtype=NBXDtype.float32, device=f"cuda:{dev}")
+    h = Tensor.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
+    out32 = Tensor.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
     set_device(h)
     _int4_gateup(moe_gateup_vec_kernel, x, flat_indices, tables, dev, h, (top_k, K, N_gate))
     if split_down:
-        part = NBXTensor.empty((top_k, K), dtype=NBXDtype.float32, device=f"cuda:{dev}")
+        part = Tensor.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
         _int4_down(moe_down_split_vec_kernel, (top_k, triton.cdiv(K, _INT4_BAND_DOWN_BLOCK_N)), {},
                    (h, flat_indices, flat_scores), tables, dev, part, (N_gate, K))
         moe_part_reduce_kernel[lambda META: (triton.cdiv(K, META['BLOCK_N']),)](part, out32, K, TOP_K=top_k)

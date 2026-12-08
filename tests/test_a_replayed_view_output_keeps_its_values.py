@@ -11,19 +11,19 @@ import numpy as np
 import pytest
 
 from nbxtensor.backend import frozen_plan as replay
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 @pytest.fixture(autouse=True)
 def _card():
     try:
-        NBXTensor.from_numpy(np.zeros(1, dtype=np.float32)).to("cuda:0")
+        Tensor.from_numpy(np.zeros(1, dtype=np.float32)).to("cuda:0")
     except Exception as e:                      # no card here
         pytest.skip(f"no accelerator: {e}")
 
 
 def _view():
-    base = NBXTensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
+    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
     v = base.permute(1, 0, 2)                       # [3, 2, 4], not contiguous
     assert not v.is_contiguous()
     return base, v
@@ -39,6 +39,6 @@ def test_a_view_is_handed_over_with_its_values_in_order():
 
 def test_a_view_is_copied_into_a_recorded_buffer_by_its_values():
     _base, v = _view()
-    frozen = NBXTensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
+    frozen = Tensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
     replay.copy_into(frozen, v)
     assert np.array_equal(frozen.to_cpu().numpy(), np.arange(24, dtype=np.float32).reshape(2, 3, 4).transpose(1, 0, 2))

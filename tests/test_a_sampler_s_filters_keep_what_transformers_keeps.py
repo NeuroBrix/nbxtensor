@@ -10,9 +10,9 @@ dtype — RED."""
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.random.seeded_draw import draw_from_masked_logits, draw_from_probabilities
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _accelerator():
@@ -21,22 +21,22 @@ def _accelerator():
         pytest.skip("no accelerator on this machine")
 
 
-@pytest.mark.parametrize("dt", [NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16])
+@pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16])
 def test_a_seen_id_is_divided_when_positive_multiplied_otherwise_once_and_in_its_dtype(dt):
     _accelerator()
     from nbxtensor.ops.token_filters import penalize_repeats
-    logits = NBXTensor.from_numpy(np.array([[2.0, -2.0, 4.0, 1.0]], np.float32)).to_cuda(0).to(dt)
-    ids = NBXTensor.from_numpy(np.array([[0, 1, 0, 9, -1]], np.int64)).to_cuda(0)     # a repeat, two out of range
+    logits = Tensor.from_numpy(np.array([[2.0, -2.0, 4.0, 1.0]], np.float32)).to_cuda(0).to(dt)
+    ids = Tensor.from_numpy(np.array([[0, 1, 0, 9, -1]], np.int64)).to_cuda(0)     # a repeat, two out of range
     out = penalize_repeats(logits, ids, 2.0)
     assert out is logits and out.nbx_dtype == dt
-    assert out.to(NBXDtype.float32).numpy().tolist() == [[1.0, -4.0, 4.0, 1.0]]
-    assert penalize_repeats(logits, [2], 1.0).to(NBXDtype.float32).numpy().tolist() == [[1.0, -4.0, 4.0, 1.0]]
+    assert out.to(DType.float32).numpy().tolist() == [[1.0, -4.0, 4.0, 1.0]]
+    assert penalize_repeats(logits, [2], 1.0).to(DType.float32).numpy().tolist() == [[1.0, -4.0, 4.0, 1.0]]
 
 
 def test_the_most_probable_token_is_never_outside_the_nucleus():
     _accelerator()
     from nbxtensor.ops.token_filters import outside_nucleus
-    cum = NBXTensor.from_numpy(np.array([[0.95, 0.97, 1.0], [0.3, 0.6, 1.0]], np.float32)).to_cuda(0)
+    cum = Tensor.from_numpy(np.array([[0.95, 0.97, 1.0], [0.3, 0.6, 1.0]], np.float32)).to_cuda(0)
     assert outside_nucleus(cum, 0.9).numpy().tolist() == [[False, True, True], [False, False, False]]
     assert outside_nucleus(cum, 0.5).numpy().tolist() == [[False, True, True], [False, False, True]]
 

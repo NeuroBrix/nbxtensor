@@ -8,7 +8,7 @@ import pytest
 
 from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.ops.tiles import TileBlend, crossfade_ramp, tile_window
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 needs_device = pytest.mark.skipif(gpu_backend() is None, reason="no device")
 
@@ -23,7 +23,7 @@ def test_two_ramps_sum_to_one_across_their_overlap():
 @pytest.mark.parametrize("y, x", [(0, 0), (16, 16), (48, 40)])
 def test_a_window_is_the_slice_padded_by_its_edge_and_contiguous(y, x):
     a = np.random.default_rng(0).standard_normal((1, 2, 64, 56)).astype(np.float32)
-    got = tile_window(NBXTensor.from_numpy(a, device=0), (y, x), (32, 32))
+    got = tile_window(Tensor.from_numpy(a, device=0), (y, x), (32, 32))
     want = np.pad(a[:, :, y:y + 32, x:x + 32], ((0, 0), (0, 0), (0, max(0, y + 32 - 64)), (0, max(0, x + 32 - 56))),
                   mode="edge")
     assert got.is_contiguous() and np.array_equal(got.numpy(), want)
@@ -34,12 +34,12 @@ def test_tiles_of_a_constant_each_blend_to_a_continuous_whole():
     """Each tile answers its own constant on a 1x16 output, tiles of 8 at stride 4: the whole has no step larger than
     one ramp step, keeps the first tile's value where only it reaches, and equals the numpy crossfade."""
     starts, length = [0, 4, 8], 8
-    like = NBXTensor.from_numpy(np.zeros((1, 1, 1, length), np.float32), device=0)
+    like = Tensor.from_numpy(np.zeros((1, 1, 1, length), np.float32), device=0)
     blend = TileBlend(like, [1, 1, 1, 16], [1, 1, 1, 16], [(-1, starts, length)])
     want_num, want_den = np.zeros(16, np.float32), np.zeros(16, np.float32)
     for i, o in enumerate(starts):
         value = 10.0 * (i + 1)
-        blend.add(NBXTensor.from_numpy(np.full((1, 1, 1, length), value, np.float32), device=0), (i,))
+        blend.add(Tensor.from_numpy(np.full((1, 1, 1, length), value, np.float32), device=0), (i,))
         before = starts[i - 1] + length - o if i else 0
         after = o + length - starts[i + 1] if i + 1 < len(starts) else 0
         w = crossfade_ramp(length, before, after)

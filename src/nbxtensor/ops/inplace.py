@@ -18,7 +18,7 @@ INPLACE_SAFE = frozenset({"leaky_relu", "relu", "silu", "gelu", "hardswish", "el
 
 
 def unary_(name: str, x, *args, min_bytes: int, **kwargs):
-    """The activation `name` of NBXTensor `x`, written INTO `x` when `x` holds at least `min_bytes` and is contiguous;
+    """The activation `name` of Tensor `x`, written INTO `x` when `x` holds at least `min_bytes` and is contiguous;
     a new tensor otherwise (a small tensor gains nothing, and a strided view's wrapper works on a contiguous copy, so
     an in-place write would land in that copy's memory, not the view's). `args` and `kwargs` are the activation's own
     (a leaky_relu slope, a gelu approximation). An activation outside `INPLACE_SAFE` is refused by name."""

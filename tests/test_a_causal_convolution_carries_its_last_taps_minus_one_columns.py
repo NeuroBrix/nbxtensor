@@ -14,14 +14,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.ops.oracles import fp64 as O
 
 from _no_device import absence
 
-F16, BF16, F32 = NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 
 
 def _case(seed, B=2, C=6, L=23, K=4, state=False, bias=False):
@@ -97,7 +97,7 @@ def test_a_state_of_another_dtype_is_refused_by_name():
 
 
 @pytest.mark.parametrize("args, says", [
-    (((2, 6, 23), NBXDtype.int32, (6, 4)), "refuses an input of dtype int32"),
+    (((2, 6, 23), DType.int32, (6, 4)), "refuses an input of dtype int32"),
     (((2, 6), F16, (6, 4)), r"refuses an input of shape \(2, 6\)"),
     (((2, 6, 0), F16, (6, 4)), "refuses an input of length 0"),
     (((2, 6, 23), F16, (6, 2, 4)), r"refuses a weight of shape \(6, 2, 4\): it is depthwise"),
@@ -112,7 +112,7 @@ def test_what_the_op_does_not_take_is_refused_by_name(args, says):
 
 def test_the_launches_refuse_what_the_wrapper_refuses():
     with pytest.raises(ValueError, match="refuses an input of dtype int32"):
-        LK.causal_conv1d_launches((1, 8, 5), (8, 4), NBXDtype.int32, NBXDtype.int32, None, 1 << 30)
+        LK.causal_conv1d_launches((1, 8, 5), (8, 4), DType.int32, DType.int32, None, 1 << 30)
 
 
 @pytest.mark.parametrize("dt", [F16, BF16, F32])
@@ -150,8 +150,8 @@ def device():
 
 
 def _dev(a, dt):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy_as(np.ascontiguousarray(a, dtype=np.float32), dt)
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy_as(np.ascontiguousarray(a, dtype=np.float32), dt)
 
 
 def _host(t):

@@ -78,10 +78,10 @@ def test_an_empty_host_part_is_neutral_and_refusals_are_named():
 def test_the_card_s_paged_decode_takes_the_host_partial_as_its_last_split(total, spilled, page_tokens, heads, kv_heads):
     """On the accelerator: the card's pages (the newest positions) through the paged split kernel, the spilled ones'
     partial from the host as the reduce's last split — equal to one piece."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.attention_wrappers import paged_decode_attention
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor.tensor import Tensor
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
     rng = np.random.default_rng(total)
@@ -94,7 +94,7 @@ def test_the_card_s_paged_decode_takes_the_host_partial_as_its_last_split(total,
     order = rng.permutation(len(card_k))                           # the card's pages anywhere in its pool
     pool_k, pool_v = np.zeros_like(card_k), np.zeros_like(card_v)
     pool_k[order], pool_v[order] = card_k, card_v
-    dev = lambda a, dt=None: NBXTensor.from_numpy(a).to(device="cuda:0")          # noqa: E731
+    dev = lambda a, dt=None: Tensor.from_numpy(a).to(device="cuda:0")          # noqa: E731
     out = paged_decode_attention(dev(q.reshape(1, heads, 1, d)), dev(pool_k), dev(pool_v),
                                  dev(order.astype(np.int32).reshape(1, -1)), dev(np.array([total - spilled], np.int32)),
                                  scale, total - spilled, host_partial=host)

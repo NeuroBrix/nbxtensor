@@ -1,13 +1,13 @@
 """Triton-side device utilities — device-string parsing and cross-device
-NBXTensor transfer, shared by the compiled (TritonSequence) and op-by-op
+Tensor transfer, shared by the compiled (TritonSequence) and op-by-op
 (triton_sequential) execution paths.
 
 Pipeline-parallel placement shards a component's weights across GPUs (block N
 on cuda:i, block N+k on cuda:j). At a stage boundary the activation produced on
 the previous stage's device must be moved to the next stage's device before the
-op runs — `NBXTensor.to('cuda:N')` is intentionally a no-op (it only casts
+op runs — `Tensor.to('cuda:N')` is intentionally a no-op (it only casts
 dtype), so the move is a real D2D `memcpy` here. R33-pure (DeviceAllocator +
-NBXTensor only; no torch). Extracted from `sequence.py:_transfer_tensor` /
+Tensor only; no torch). Extracted from `sequence.py:_transfer_tensor` /
 `_needs_move` so both modes share ONE implementation (R30 parity by
 construction). Model-agnostic.
 
@@ -36,7 +36,7 @@ degenerate forms.
 import re
 from typing import List
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 
 _CUDA_ORDINAL_RE = re.compile(r"cuda:(\d+)")
@@ -69,7 +69,7 @@ def parse_device_idx(device) -> int:
         return 0
 
 
-def needs_move(t: NBXTensor, target_dev: int) -> bool:
+def needs_move(t: Tensor, target_dev: int) -> bool:
     """True iff `t` must be transferred to land on cuda:target_dev.
 
     1. CPU source (zero3 offload) → must H2D (even if `_device_idx` is 0).
@@ -81,15 +81,15 @@ def needs_move(t: NBXTensor, target_dev: int) -> bool:
     return t._device_idx != target_dev
 
 
-def transfer_tensor(tensor: NBXTensor, target_dev: int) -> NBXTensor:
-    """Copy an NBXTensor to cuda:target_dev, preserving shape/strides/dtype.
+def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
+    """Copy a Tensor to cuda:target_dev, preserving shape/strides/dtype.
 
     kind=1 (H2D) for a CPU source (zero3), kind=3 (D2D) for a cross-GPU move.
 
     Stride handling — dense-window rule (P-TRITON-MLA root fix): the flat
     ``memcpy(tensor._nbytes)`` from ``data_ptr()`` is only meaningful when
     the view's elements tile exactly one dense span from data_ptr()
-    (`NBXTensor.spans_densely`, the one definition — it also refuses an
+    (`Tensor.spans_densely`, the one definition — it also refuses an
     overlapping view whose span happens to equal its numel). For such views (contiguous tensors, the zero3
     pre-transposed weight ``.t()``, dim-0 narrows) the strides are carried
     over unchanged — the historical contract, preserved byte-for-byte.
@@ -149,7 +149,7 @@ def transfer_tensor(tensor: NBXTensor, target_dev: int) -> NBXTensor:
                                tensor._nbytes, kind=kind)
     else:
         dst_raw_ptr = 0
-    return NBXTensor(
+    return Tensor(
         dst_raw_ptr, tensor._shape, tensor._strides, tensor._dtype,
         "cuda", owns_data=True, device_idx=target_dev, offset=0)
 

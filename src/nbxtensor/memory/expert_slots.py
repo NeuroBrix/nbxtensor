@@ -37,11 +37,11 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Callable, Dict, Tuple
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.layout import aligned
 from nbxtensor.shape import numel
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 class ExpertSlotStore:
@@ -61,9 +61,9 @@ class ExpertSlotStore:
         self._bound = OrderedDict()
         self.table_pins = TablePins()     # its calls' table pins, ended before an unbind and at release
         for t in like:
-            if not isinstance(t, NBXTensor):
+            if not isinstance(t, Tensor):
                 raise RuntimeError(
-                    f"ZERO FALLBACK: the expert store copies dense NBXTensor experts; got {type(t).__name__} "
+                    f"ZERO FALLBACK: the expert store copies dense Tensor experts; got {type(t).__name__} "
                     "(a quantized expert carries packed weights + scales — not this store's geometry)")
         self._shape = tuple((tuple(t.shape), t.nbx_dtype) for t in like)
         DA.set_device(self.device_idx)
@@ -81,14 +81,14 @@ class ExpertSlotStore:
         """The arena: one allocation for every slot, each projection a 256-byte-aligned view into it."""
         proj_bytes = [aligned(numel(s) * dtype_size(d)) for s, d in self._shape]
         stride = sum(proj_bytes)
-        self._arena = NBXTensor.empty((stride * self.residency.n_slots,), dtype=NBXDtype.uint8,
+        self._arena = Tensor.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
                                       device=f"cuda:{self.device_idx}")
         base = self._arena.data_ptr()
         for k in range(self.residency.n_slots):
             off = base + k * stride
             views = []
             for (s, d), nb in zip(self._shape, proj_bytes):
-                views.append(NBXTensor.from_raw(off, s, d, "cuda", owns_data=False,
+                views.append(Tensor.from_raw(off, s, d, "cuda", owns_data=False,
                                                 device_idx=self.device_idx, base=self._arena))
                 off += nb
             self.slots.append(tuple(views))
@@ -105,11 +105,11 @@ class ExpertSlotStore:
         DA.set_device(self.device_idx)
         dev = self.device_idx
         self.layer_index, self.n_experts = dict(layer_index), E
-        self._slot_of = NBXTensor.from_numpy(np.full(L * E, -1, dtype=np.int32), device=dev)
-        self._owner = NBXTensor.from_numpy(np.full(S, -1, dtype=np.int32), device=dev)
-        self._stamp = NBXTensor.from_numpy(np.full(S, -1, dtype=np.int64), device=dev)
-        self._clock = NBXTensor.from_numpy(np.zeros(1, dtype=np.int64), device=dev)
-        self._slot_tabs = tuple(NBXTensor.from_numpy(np.array([self.slots[k][i].data_ptr() for k in range(S)],
+        self._slot_of = Tensor.from_numpy(np.full(L * E, -1, dtype=np.int32), device=dev)
+        self._owner = Tensor.from_numpy(np.full(S, -1, dtype=np.int32), device=dev)
+        self._stamp = Tensor.from_numpy(np.full(S, -1, dtype=np.int64), device=dev)
+        self._clock = Tensor.from_numpy(np.zeros(1, dtype=np.int64), device=dev)
+        self._slot_tabs = tuple(Tensor.from_numpy(np.array([self.slots[k][i].data_ptr() for k in range(S)],
                                                               dtype=np.int64), device=dev) for i in range(3))
         self._host_np = np.zeros((3, L * E), dtype=np.int64)
         self._host_tabs = None
@@ -126,13 +126,13 @@ class ExpertSlotStore:
         li = self.layer_index[layer]
         for e in range(self.n_experts):
             for i, t in enumerate(host(e)):
-                if (not isinstance(t, NBXTensor) or t.raw_device != "cpu" or not t.is_contiguous()
+                if (not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous()
                         or (tuple(t.shape), t.nbx_dtype) != self._shape[i] or not t.is_pinned):
                     raise RuntimeError(
                         f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is not a contiguous page-locked host "
                         f"expert of {self._shape[i]} — the card reads its misses from page-locked host memory")
                 self._host_np[i, li * self.n_experts + e] = t.data_ptr()
-        self._host_tabs = tuple(NBXTensor.from_numpy(self._host_np[i], device=self.device_idx) for i in range(3))
+        self._host_tabs = tuple(Tensor.from_numpy(self._host_np[i], device=self.device_idx) for i in range(3))
         self._host_layers.add(layer)
 
     def _sync_device_from_host(self) -> None:
@@ -214,13 +214,13 @@ class ExpertSlotStore:
         DA.ensure_triton_device(dev)
         S = self.residency.n_slots
         base = self.layer_index[layer] * self.n_experts
-        slot_ids = NBXTensor.empty((top_k,), dtype=NBXDtype.int64, device=f"cuda:{dev}")
-        miss = NBXTensor.empty((top_k,), dtype=NBXDtype.int64, device=f"cuda:{dev}")
-        ids = flat_indices if flat_indices.nbx_dtype == NBXDtype.int64 else flat_indices.to(NBXDtype.int64)
+        slot_ids = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        miss = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        ids = flat_indices if flat_indices.nbx_dtype == DType.int64 else flat_indices.to(DType.int64)
         expert_slot_assign_kernel[(1,)](ids, self._slot_of, self._owner, self._stamp, self._clock, slot_ids, miss,
                                         base, S, TOP_K=top_k, BLOCK_S=_tr.next_power_of_2(S), num_warps=4)
         n = [numel(sh) for sh, _d in self._shape]
-        bf16 = self._shape[0][1] == NBXDtype.bfloat16
+        bf16 = self._shape[0][1] == DType.bfloat16
         block, warps = self._copy_launch()
         expert_miss_copy_kernel[(top_k, 3, _tr.cdiv(max(n), block))](
             miss, slot_ids, *self._host_tabs, *self._slot_tabs, base, n[0], n[1], n[2], BLOCK=block, W_BF16=bf16,
@@ -314,7 +314,7 @@ class ExpertSlotStore:
     def _refuse_unless_host_expert(self, layer, e: int, i: int, s, does: str) -> None:
         """One geometry per component: projection `i` of expert `e` is a contiguous host tensor of the store's shape
         and dtype, or the call is refused by name (`does`: what this store does with a host expert)."""
-        if (not isinstance(s, NBXTensor) or (tuple(s.shape), s.nbx_dtype) != self._shape[i]
+        if (not isinstance(s, Tensor) or (tuple(s.shape), s.nbx_dtype) != self._shape[i]
                 or not s.is_contiguous() or s.raw_device != "cpu"):
             raise RuntimeError(
                 f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
@@ -353,7 +353,7 @@ class ExpertSlotStore:
         dev = []
         for s in src:
             DA.bind_mapped(s.data_ptr(), s.nbytes())
-            dev.append(NBXTensor.from_raw(s.data_ptr(), tuple(s.shape), s.nbx_dtype, "cuda", owns_data=False,
+            dev.append(Tensor.from_raw(s.data_ptr(), tuple(s.shape), s.nbx_dtype, "cuda", owns_data=False,
                                           device_idx=self.device_idx, base=s))
         return tuple(dev)
 
@@ -421,7 +421,7 @@ class HeldExperts:
         DA.set_device(self.device_idx)
         # one allocation per card, outside the pool (a long-lived block a pool would let activations split once
         # freed): it lives as long as the component's store
-        self._arena = NBXTensor.from_raw(DA.malloc_cuda(total, pooled=False), (total,), NBXDtype.uint8, "cuda",
+        self._arena = Tensor.from_raw(DA.malloc_cuda(total, pooled=False), (total,), DType.uint8, "cuda",
                                          owns_data=True, device_idx=self.device_idx)
         off = self._arena.data_ptr()
         for key, triples in layers.items():
@@ -439,7 +439,7 @@ class HeldExperts:
         total = 0
         for key, triples in layers.items():
             for t in (t for trip in triples for t in trip):
-                if not isinstance(t, NBXTensor) or t.raw_device != "cpu" or not t.is_contiguous():
+                if not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous():
                     raise RuntimeError(
                         f"ZERO FALLBACK: an expert of {key!r} held on card {self.device_idx} is "
                         f"{type(t).__name__} on {getattr(t, '_device', '?')}; the card is filled from contiguous "
@@ -451,7 +451,7 @@ class HeldExperts:
         """One expert's projections copied to the arena from address `off`: (its device views, the next address)."""
         views = []
         for t in trip:
-            v = NBXTensor.from_raw(off, tuple(t.shape), t.nbx_dtype, "cuda", owns_data=False,
+            v = Tensor.from_raw(off, tuple(t.shape), t.nbx_dtype, "cuda", owns_data=False,
                                    device_idx=self.device_idx, base=self._arena)
             DA.memcpy(v.data_ptr(), t.data_ptr(), t.nbytes(), 1)
             views.append(v)

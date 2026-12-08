@@ -12,18 +12,18 @@ import math
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops import moe_route as R
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
-F16, BF16, F32 = NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 ATTRS = dict(score_fn="sigmoid", top_k=8, n_group=8, topk_group=4, group_score="top2_sum", fill=-math.inf,
              renorm_eps=1e-20, scale=2.5)
 
 
 def _t(shape, dt=BF16):
-    return NBXTensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_cpu(tuple(shape), dtype=dt)
 
 
 def _ops(T=1, E=256, H=64, dt=BF16, wdt=None, bias=F32):
@@ -58,8 +58,8 @@ def test_the_launch_is_one_key_of_the_routing_kernel():
 @pytest.mark.parametrize("kw,match", [
     (dict(bias=F16), "choice_bias is float16; it must be float32"),
     (dict(bias=BF16), "choice_bias is bfloat16; it must be float32"),
-    (dict(dt=NBXDtype.float64), "hidden is float64; it must be one of"),
-    (dict(wdt=NBXDtype.int8), "router_weight is int8; it must be one of"),
+    (dict(dt=DType.float64), "hidden is float64; it must be one of"),
+    (dict(wdt=DType.int8), "router_weight is int8; it must be one of"),
 ])
 def test_an_operand_at_a_dtype_the_op_does_not_take_is_refused_by_name(kw, match):
     with pytest.raises(ValueError, match=match):

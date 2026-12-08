@@ -53,8 +53,8 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU venv
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.quant.quantized_tensor import QuantizedTensor
 from nbxtensor.ops import moe_fused as MOE
@@ -140,9 +140,9 @@ def _mk_expert(rng, K, N, group=128):
         packed |= q[i::8, :] << (4 * i)
     packed = packed.astype(np.uint32).view(np.int32)
     qt = QuantizedTensor(
-        NBXTensor.from_numpy(np.ascontiguousarray(packed)),
-        NBXTensor.from_numpy(np.ascontiguousarray(scales)),
-        NBXTensor.from_numpy(np.ascontiguousarray(qmins)),
+        Tensor.from_numpy(np.ascontiguousarray(packed)),
+        Tensor.from_numpy(np.ascontiguousarray(scales)),
+        Tensor.from_numpy(np.ascontiguousarray(qmins)),
         logical_shape=(N, K), transposed=False)
     return qt, (q, scales, qmins)
 
@@ -187,8 +187,8 @@ def _build_band(seed=0, E=16, K=2048, N_gate=768, top_k=8):
 
 def _run_band(weights, xn, logits, top_k=8, int4_band=True, split_down=True):
     gates, ups, downs = weights
-    h = NBXTensor.from_numpy(xn.reshape(1, -1))
-    gs = NBXTensor.from_numpy(logits)
+    h = Tensor.from_numpy(xn.reshape(1, -1))
+    gs = Tensor.from_numpy(logits)
     out = MOE.fused_moe(
         gs, h, gates, ups, downs, top_k, len(gates),
         norm_topk_prob=True, int4_band=int4_band, split_down=split_down)
@@ -274,9 +274,9 @@ def test_moe_vec_route_activation_and_guards() -> None:
         _run_band(weights, xn, logits, int4_band=False)
         assert calls["n"] == 2, "int4_band=False did not restore the grouped path"
         # M > 1: grouped path regardless of the switch
-        h2 = NBXTensor.from_numpy(
+        h2 = Tensor.from_numpy(
             np.repeat(xn.reshape(1, -1), 2, axis=0))
-        gs2 = NBXTensor.from_numpy(np.repeat(logits, 2, axis=0))
+        gs2 = Tensor.from_numpy(np.repeat(logits, 2, axis=0))
         MOE.fused_moe(gs2, h2, *weights, 8, len(weights[0]),
                       norm_topk_prob=True, int4_band=True)
         assert calls["n"] == 2, "M=2 routed to the M=1 vec pass"

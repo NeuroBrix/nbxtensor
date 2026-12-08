@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io.constants import archived_storage, constant_array
 
 
@@ -32,7 +32,7 @@ VALUES = np.array([[1.0, -2.5], [0.15625, 3.0e4]], dtype=np.float32)
 
 
 @pytest.mark.parametrize("compute, want_dtype, declared", [("float32", np.float32, None), ("float16", np.float16, None),
-                                                            ("bfloat16", np.uint16, NBXDtype.bfloat16)])
+                                                            ("bfloat16", np.uint16, DType.bfloat16)])
 def test_bfloat16_is_decoded_to_what_the_compute_dtype_binds(compute, want_dtype, declared):
     bits = f32_to_bf16_bits(VALUES)
     arr, bits_are = constant_array(bits.tobytes(), "bfloat16", (2, 2), compute, stores_fp64=False)

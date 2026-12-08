@@ -26,8 +26,8 @@ def _accelerator():
 
 
 def _dev(a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    from nbxtensor.tensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
 
 
 def _data(seed, dtype, *shape):
@@ -55,8 +55,8 @@ def _every_candidate(configs, launch, out):
 
 
 def _empty_like_dtype(shape, a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
+    from nbxtensor.tensor import Tensor
+    return Tensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
 
 
 MM_SHAPES = [(16, 2048, 2048, np.float16), (512, 1024, 1024, np.float16), (64, 512, 512, np.float32)]

@@ -247,14 +247,14 @@ def test_a_legacy_free_of_a_dead_pointer_never_reaches_the_driver(two_devices, f
 
 def test_an_owned_tensor_records_its_generation_and_frees_with_it(monkeypatch):
     import gc
-    from nbxtensor.tensor import NBXTensor, NBXDtype
+    from nbxtensor.tensor import Tensor, DType
     gc.collect()                                         # tensors earlier tests left are freed before the patch
     freed = []
     monkeypatch.setattr(DA, "_device_generation", {1: 3})
     monkeypatch.setattr(DA, "free_cuda", staticmethod(lambda *a: freed.append(a)))
     mine = lambda: [f for f in freed if f[0] == 0x7000]  # noqa: E731  only this test's address is judged
-    t = NBXTensor(0x7000, (4,), (1,), NBXDtype.float32, "cuda", owns_data=True, device_idx=1)
-    v = NBXTensor(0x7000, (4,), (1,), NBXDtype.float32, "cuda", owns_data=False, device_idx=1, base=t)
+    t = Tensor(0x7000, (4,), (1,), DType.float32, "cuda", owns_data=True, device_idx=1)
+    v = Tensor(0x7000, (4,), (1,), DType.float32, "cuda", owns_data=False, device_idx=1, base=t)
     assert t._generation == 3
     del v
     gc.collect()
@@ -266,10 +266,10 @@ def test_an_owned_tensor_records_its_generation_and_frees_with_it(monkeypatch):
 
 def test_a_tensor_alive_at_the_release_leaves_the_new_block_at_its_address_alone(two_devices):
     import gc
-    from nbxtensor.tensor import NBXTensor, NBXDtype
+    from nbxtensor.tensor import Tensor, DType
     pool, held = two_devices
     x = held[1]
-    t = NBXTensor(x, (1 << 19,), (1,), NBXDtype.float32, "cuda", owns_data=True, device_idx=1)
+    t = Tensor(x, (1 << 19,), (1,), DType.float32, "cuda", owns_data=True, device_idx=1)
     DA.retire_device(1)
     assert _issue(pool, 1, x) == x
     del t

@@ -16,10 +16,10 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 
 
 from nbxtensor.backend.launcher import install as _install_launcher
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 
 # every kernel[grid] of this module goes through the library's launcher, as ops/wrappers.py: on Metal a first launch
-# without it reaches the backend's own driver and refuses the NBXTensor arguments (the gathered KV copies, 2026-11-09)
+# without it reaches the backend's own driver and refuses the Tensor arguments (the gathered KV copies, 2026-11-09)
 _install_launcher()
 
 def _bitmask_recipe(S):
@@ -52,13 +52,13 @@ def bitmask_words(vocab: int) -> int:
 
 
 def apply_token_bitmask(logits, bitmask: np.ndarray) -> None:
-    """`logits` (NBXTensor fp32 [rows, vocab], contiguous): every token whose bit is clear in `bitmask` (int32
+    """`logits` (Tensor fp32 [rows, vocab], contiguous): every token whose bit is clear in `bitmask` (int32
     [rows, ceil(vocab / 32)]) set to -inf, in place."""
     from nbxtensor.backend.runtime import set_device as launch_on
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.elementwise_launch import ew_meta
-    from nbxtensor.tensor import NBXTensor
-    if logits._dtype != NBXDtype.float32 or logits.ndim != 2:
+    from nbxtensor.tensor import Tensor
+    if logits._dtype != DType.float32 or logits.ndim != 2:
         raise ValueError(f"apply_token_bitmask: fp32 [rows, vocab] logits, got {logits._dtype} {tuple(logits.shape)}")
     rows, vocab = int(logits.shape[0]), int(logits.shape[1])
     bitmask = np.ascontiguousarray(bitmask, dtype=np.int32)
@@ -68,7 +68,7 @@ def apply_token_bitmask(logits, bitmask: np.ndarray) -> None:
     if not bitmask.any():
         raise RuntimeError("ZERO FALLBACK: the constraint allows no token at this step (an empty bitmask)")
     DeviceAllocator.set_device(logits._device_idx)      # the mask on the logits' own card (a head on another card)
-    mask = NBXTensor.from_numpy(bitmask)
+    mask = Tensor.from_numpy(bitmask)
     launch_on(logits)
     m = ew_meta(vocab)                                    # the element-wise launch's certified tile and warps
     from nbxtensor.ops.elementwise_launch import ew_grid_of, per_tile

@@ -6,8 +6,8 @@ import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
@@ -356,7 +356,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
 
     if a.ndim == 2 and M == 1 or a.ndim == 1:
         x = a.contiguous().view(-1)
-        out32 = NBXTensor.empty((N,), dtype=NBXDtype.float32,
+        out32 = Tensor.empty((N,), dtype=DType.float32,
                                 device=a.device)
         bn = _dequant_gemv_block_n(N)
         dequant_gemv_int4_kernel[(_tr.cdiv(N, bn),)](
@@ -365,12 +365,12 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
             BLOCK_K_C=BLOCK_K, BLOCK_N_C=bn,
             GROUP_C=GROUP_SIZE, PACK_C=PACK,
             num_warps=NUM_WARPS, num_stages=2)
-        out = out32.to(a.nbx_dtype) if a.nbx_dtype != NBXDtype.float32 \
+        out = out32.to(a.nbx_dtype) if a.nbx_dtype != DType.float32 \
             else out32
         return out.view(1, N) if a.ndim == 2 else out
 
     # Prefill: transient dense via the family's standalone dequant.
-    dense32 = NBXTensor.empty((K, N), dtype=NBXDtype.float32,
+    dense32 = Tensor.empty((K, N), dtype=DType.float32,
                               device=a.device)
     dequant_int4_kernel[(_tr.cdiv(K, BLOCK_K), _tr.cdiv(N, BLOCK_N))](
         wq, sc, mn, dense32, K, N,
@@ -379,7 +379,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
         BLOCK_K_C=BLOCK_K, BLOCK_N_C=BLOCK_N,
         GROUP_C=GROUP_SIZE, PACK_C=PACK,
         num_warps=NUM_WARPS, num_stages=2)
-    dense = dense32.to(a.nbx_dtype) if a.nbx_dtype != NBXDtype.float32 \
+    dense = dense32.to(a.nbx_dtype) if a.nbx_dtype != DType.float32 \
         else dense32
     return mm(a, dense, _epilogue)
 
@@ -515,8 +515,8 @@ def mm(a, b, _epilogue: int = 0) :
     # them back to fp16 — the next mm then propagates Inf through HMMA →
     # NaN cascade. Mirror the native DtypeEngine AMP path: upcast the
     # ACTIVATION to fp32. On bf16-capable hardware this branch is a no-op.
-    # NBXTensor.dtype returns triton.language.dtype (for kernel dispatch);
-    # NBXTensor.nbx_dtype returns the NBXDtype enum used by these guards.
+    # Tensor.dtype returns triton.language.dtype (for kernel dispatch);
+    # Tensor.nbx_dtype returns the DType enum used by these guards.
     #
     # NOTE (Phase 1.5 attempt, reverted): an activations_fp16_safe opt-in
     # bypass was prototyped but empirically slower on Sana 1024 (6.5 vs
@@ -602,7 +602,7 @@ def mm(a, b, _epilogue: int = 0) :
         dtype_out = _matmul_out_dtype(a, M)
         dev_str = (f"cuda:{a._device_idx}" if hasattr(a, '_device_idx')
                    else 'cuda')
-        c = NBXTensor.empty((M, N), device=dev_str, dtype=dtype_out)
+        c = Tensor.empty((M, N), device=dev_str, dtype=dtype_out)
         _gemv_rows(bt, a, c, M)
         return _apply_matmul_epilogue(c, _epilogue)
 
@@ -616,12 +616,12 @@ def mm(a, b, _epilogue: int = 0) :
     if any(st == 0 for st in b.stride()):
         b = b.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
-    c = NBXTensor.empty((M, N), device=f"cuda:{a._device_idx}" if hasattr(a, '_device_idx') else 'cuda',
+    c = Tensor.empty((M, N), device=f"cuda:{a._device_idx}" if hasattr(a, '_device_idx') else 'cuda',
                         dtype=out_dtype)
     # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
     # inputs to fp32 for overflow protection. Otherwise tl.dot silently
     # casts fp32 → fp16 HMMA → saturates at ±65504 → NaN/Inf cascade.
-    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
     # Phase 1.5 autotune: BLOCK_*/GROUP_M/num_warps/num_stages chosen
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses
     # META lambda so autotune-selected blocks drive the launch shape.
@@ -688,7 +688,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
     if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
-        return NBXTensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
+        return Tensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
             a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
             bool(_core._compute().activations_fp16_safe)))
 
@@ -705,7 +705,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
         a = a.contiguous()
         if not allow_strided_b:
             b = b.contiguous()
-        c = NBXTensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
+        c = Tensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
         _gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, 0, _mu_tile)
         return c
 
@@ -729,11 +729,11 @@ def bmm(a, b, allow_strided_b: bool = False) :
     a = a.contiguous()
     if not allow_strided_b:
         b = b.contiguous()
-    c = NBXTensor.empty((B, M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
+    c = Tensor.empty((B, M, N), device=a.device, dtype=out_dtype)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
 
     # Match mm() — sync Triton driver to a's device immediately before launch.
-    # NBXTensor.empty(...) above can cudaSetDevice without updating Triton's
+    # Tensor.empty(...) above can cudaSetDevice without updating Triton's
     # driver active device, and dtype alignment paths may also have touched
     # it. Without this, batched kernels on non-zero devices hit
     # "Pointer argument (at 0) cannot be accessed from Triton".
@@ -895,7 +895,7 @@ def addmm(bias, a, b,
         a = a.contiguous()
         bias = bias.contiguous()
         bt = b.t()
-        c = NBXTensor.empty((M, N), device=a.device,
+        c = Tensor.empty((M, N), device=a.device,
                             dtype=_matmul_out_dtype(a, M))
         bias_per_row = (bias.ndim == 2 and bias.shape[0] == M)
         if bias.ndim == 2 and bias.shape[0] == 1:
@@ -922,8 +922,8 @@ def addmm(bias, a, b,
         b = b.contiguous()
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
-    c = NBXTensor.empty((M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == NBXDtype.float32)
+    c = Tensor.empty((M, N), device=a.device, dtype=out_dtype)
+    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
     # Row banding above 2^31 output elements, exactly as `mm` — see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
     bands = [(0, M)]
@@ -993,17 +993,17 @@ def dot_wrapper(x, y) :
     BLOCK_SIZE = min(triton.next_power_of_2(N), 4096)
 
     if N <= BLOCK_SIZE:
-        out = NBXTensor.empty([], dtype=NBXDtype.float32, device=x.device)
+        out = Tensor.empty([], dtype=DType.float32, device=x.device)
         set_device(x)
         dot_kernel_small[(1,)](x, y, out, N, BLOCK_SIZE=BLOCK_SIZE)
         return out.to(x.dtype)
     else:
         mid_size = triton.cdiv(N, BLOCK_SIZE)
-        mid = NBXTensor.empty(mid_size, dtype=NBXDtype.float32, device=x.device)
+        mid = Tensor.empty(mid_size, dtype=DType.float32, device=x.device)
         set_device(x)
         dot_kernel_partial[(mid_size,)](x, y, mid, N, BLOCK_SIZE=BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        out = NBXTensor.empty([], dtype=NBXDtype.float32, device=x.device)
+        out = Tensor.empty([], dtype=DType.float32, device=x.device)
         set_device(mid)
         dot_kernel_reduce[(1,)](mid, out, mid_size, BLOCK_MID=BLOCK_MID)
         return out.to(x.dtype)
@@ -1045,7 +1045,7 @@ def mv_wrapper(mat, vec, out=None) :
         vec = vec.contiguous()          # justified: a broadcast vector has no stride to walk
     N, K = mat.shape
     if out is None:
-        out = NBXTensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
+        out = Tensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
     elif tuple(out.shape) != (N,) or out.nbx_dtype != _matmul_out_dtype(mat):
         raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) "
                          f"{_matmul_out_dtype(mat)}")
@@ -1079,7 +1079,7 @@ def baddbmm_wrapper(
             f"baddbmm shape mismatch: ({B}, {M}, {K}) @ (..., {K2}, {N}) — the "
             f"contracted dimension differs, {K} against {K2}")
 
-    output = NBXTensor.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)
+    output = Tensor.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)
     if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
         return output
 
@@ -1147,7 +1147,7 @@ def addmv_wrapper(
     mat, vec = mat.contiguous(), vec.contiguous()
     input = input.contiguous()
     N, M = mat.shape
-    out = NBXTensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
+    out = Tensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
     set_device(mat)
     # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) — the N and M
     # buckets and the dtypes of its tensors, the key the derived census forms (`launch_keys.addmv_launches`)
@@ -1171,7 +1171,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
         OH, OW = output_size
     else:
         OH, OW = output_size, output_size
-    output = NBXTensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = Tensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
     if align_corners and OH > 1:
         scale_h = (IH - 1) / (OH - 1)
         scale_w = (IW - 1) / (OW - 1)
@@ -1268,17 +1268,17 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
             st.free(old)
         return spec
 
-    a_to, b_to, promote_a, _promote_b = _lk.mm_dtypes(NBXDtype[a.dtype], NBXDtype[b.dtype], native_bf16, force_accum)
-    if NBXDtype[a.dtype] != a_to:
+    a_to, b_to, promote_a, _promote_b = _lk.mm_dtypes(DType[a.dtype], DType[b.dtype], native_bf16, force_accum)
+    if DType[a.dtype] != a_to:
         a = rebind("a", C.Spec.contiguous(a.shape, a_to.name), "a cast")
-    if NBXDtype[b.dtype] != b_to:
+    if DType[b.dtype] != b_to:
         b = rebind("b", C.Spec.contiguous(b.shape, b_to.name), "b cast")
     if not is_contiguous(a.shape, a.strides):
         a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
     if M <= 4:
-        out = _lk.matmul_out_dtype(NBXDtype[a.dtype], M, False, native_bf16, force_accum, contract_half)
+        out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         c = st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
-        row_out = _lk.matmul_out_dtype(NBXDtype[b.dtype], 1, False, native_bf16, force_accum, contract_half)
+        row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
         k_contiguous_rows = int(b.strides[0]) == 1          # b.t() has stride 1 along K
         for _ in range(M):
             copy = None if k_contiguous_rows else st.alloc("the weight made K-contiguous (mv)", b.nbytes)
@@ -1290,7 +1290,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     else:
         if any(int(x) == 0 for x in b.strides):
             b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
-        out = _lk.matmul_out_dtype(NBXDtype[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
+        out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
         st.alloc("output", M * N * dtype_size(out), returned=True)
         return st.done(flops)                                # an epilogue runs inside the kernel here (EPILOGUE)
     if epilogue:                                             # the GEMV rows: the epilogue after, its own output
@@ -1326,12 +1326,12 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
         return spec
 
     a_to, b_to, bias_to, promote_a, _pb, _pbias = _lk.addmm_dtypes(
-        NBXDtype[a.dtype], NBXDtype[b.dtype], NBXDtype[bias.dtype], native_bf16, force_accum)
-    if NBXDtype[a.dtype] != a_to:
+        DType[a.dtype], DType[b.dtype], DType[bias.dtype], native_bf16, force_accum)
+    if DType[a.dtype] != a_to:
         a = rebind("a", C.Spec.contiguous(a.shape, a_to.name), "a cast")
-    if NBXDtype[b.dtype] != b_to:
+    if DType[b.dtype] != b_to:
         b = rebind("b", C.Spec.contiguous(b.shape, b_to.name), "b cast")
-    if NBXDtype[bias.dtype] != bias_to:
+    if DType[bias.dtype] != bias_to:
         bias = rebind("bias", C.Spec.contiguous(bias.shape, bias_to.name), "bias cast")
     if len(a.shape) > 2:
         if not is_contiguous(a.shape, a.strides):
@@ -1350,9 +1350,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     if not is_contiguous(bias.shape, bias.strides):
         bias = rebind("bias", C.Spec.contiguous(bias.shape, bias.dtype), "bias made contiguous")
     if M <= 4:
-        out = _lk.matmul_out_dtype(NBXDtype[a.dtype], M, False, native_bf16, force_accum, contract_half)
+        out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
-        row_out = _lk.matmul_out_dtype(NBXDtype[b.dtype], 1, False, native_bf16, force_accum, contract_half)
+        row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
         bt_contiguous = tuple(int(x) for x in b.strides) == (1, K)       # b.t() is (N, K) row-major
         for _ in range(M):
             copy = None if bt_contiguous else st.alloc("the weight made contiguous (addmv)", b.nbytes)
@@ -1369,7 +1369,7 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
                          f"as the wrapper refuses it")
     if any(int(x) == 0 for x in b.strides):
         b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
-    out = _lk.matmul_out_dtype(NBXDtype[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
+    out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
     st.alloc("output", M * N * dtype_size(out), returned=True)
     return st.done(flops)
 
@@ -1392,7 +1392,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     Bz, M, K = (int(d) for d in a.shape)
     N = int(b.shape[2])
     flops = 2 * Bz * M * N * K
-    ad, bd = NBXDtype[a.dtype], NBXDtype[b.dtype]
+    ad, bd = DType[a.dtype], DType[b.dtype]
     held = {}
 
     def rebind(name, spec, label):
@@ -1420,6 +1420,6 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
         a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
     if not allow_strided_b and not is_contiguous(b.shape, b.strides):
         b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b made contiguous")
-    out = _lk.matmul_out_dtype(NBXDtype[a.dtype], M, True, native_bf16, force_accum, contract_half)
+    out = _lk.matmul_out_dtype(DType[a.dtype], M, True, native_bf16, force_accum, contract_half)
     st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
     return st.done(flops)

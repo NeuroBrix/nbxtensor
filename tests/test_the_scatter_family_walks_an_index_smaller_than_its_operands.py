@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.ops.scatter_op import collapsed_strides
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 class _Layout:
@@ -24,7 +24,7 @@ class _Layout:
         self._strides = tuple(s // 8 for s in np.empty(shape, dtype=np.int64).strides)
 
     def stride(self, d):
-        """The element stride of dim `d`, as NBXTensor.stride gives it."""
+        """The element stride of dim `d`, as Tensor.stride gives it."""
         return self._strides[d]
 
 
@@ -122,7 +122,7 @@ def test_scatter_writes_through_an_index_smaller_than_src_and_out(out_shape, ish
     x, src, index, coords, read = _operands(rng, out_shape, ishape, dim, unique=True)
     ref = x.copy()
     ref[coords] = read
-    got = scatter_wrapper(NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index), NBXTensor.from_numpy(src))
+    got = scatter_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index), Tensor.from_numpy(src))
     assert np.array_equal(got.numpy(), ref)
 
 
@@ -136,7 +136,7 @@ def test_scatter_add_and_reduce_accumulate_through_an_index_smaller_than_src_and
     x, src, index, coords, read = _operands(rng, out_shape, ishape, dim, unique=False)
     ref = x.copy()
     {"scatter_add": np.add, "sum": np.add, "amax": np.maximum, "amin": np.minimum}[op].at(ref, coords, read)
-    args = (NBXTensor.from_numpy(x), dim, NBXTensor.from_numpy(index), NBXTensor.from_numpy(src))
+    args = (Tensor.from_numpy(x), dim, Tensor.from_numpy(index), Tensor.from_numpy(src))
     got = (scatter_add_wrapper(*args) if op == "scatter_add" else scatter_reduce_wrapper(*args, op)).numpy()
     if op in ("amax", "amin"):
         assert np.array_equal(got, ref)

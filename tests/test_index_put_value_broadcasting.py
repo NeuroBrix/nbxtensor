@@ -16,21 +16,21 @@ import ctypes
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import index_wrappers as iw
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 _DTYPE_MAP = {
-    np.dtype("float32"): NBXDtype.float32,
-    np.dtype("int64"): NBXDtype.int64,
-    np.dtype("uint8"): NBXDtype.uint8,
-    np.dtype("bool"): NBXDtype.bool_,
+    np.dtype("float32"): DType.float32,
+    np.dtype("int64"): DType.int64,
+    np.dtype("uint8"): DType.uint8,
+    np.dtype("bool"): DType.bool_,
 }
 
 
-def _cpu_tensor(arr: np.ndarray) -> NBXTensor:
+def _cpu_tensor(arr: np.ndarray) -> Tensor:
     arr_c = np.ascontiguousarray(arr)
-    t = NBXTensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
+    t = Tensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
     if arr_c.nbytes:
         ctypes.memmove(t.data_ptr(), arr_c.ctypes.data, arr_c.nbytes)
     return t
@@ -38,7 +38,7 @@ def _cpu_tensor(arr: np.ndarray) -> NBXTensor:
 
 def _make_fake_kernel(captured):
     """CPU stand-in for `index_put_kernel` that records launch arguments and
-    executes the scatter on CPU NBXTensors so tests verify both shape/flags
+    executes the scatter on CPU Tensors so tests verify both shape/flags
     and bit-exact numerical results without touching any GPU."""
 
     class _FakeKernel:
@@ -83,18 +83,18 @@ def _make_fake_kernel(captured):
 @pytest.fixture
 def cpu_index_put(monkeypatch):
     captured = []
-    _orig_clone = NBXTensor.clone
+    _orig_clone = Tensor.clone
 
     def _cpu_clone(self):
         if self._device == "cpu":
             src_c = self.contiguous()
-            dst = NBXTensor.empty_cpu(src_c._shape, src_c._dtype, pinned=src_c._pinned)
+            dst = Tensor.empty_cpu(src_c._shape, src_c._dtype, pinned=src_c._pinned)
             if src_c._nbytes:
                 ctypes.memmove(dst.data_ptr(), src_c.data_ptr(), src_c._nbytes)
             return dst
         return _orig_clone(self)
 
-    monkeypatch.setattr(NBXTensor, "clone", _cpu_clone)
+    monkeypatch.setattr(Tensor, "clone", _cpu_clone)
     monkeypatch.setattr(iw, "index_put_kernel", _make_fake_kernel(captured))
     monkeypatch.setattr(iw, "set_device", lambda *a, **kw: None)
     monkeypatch.setattr(iw, "fault_channel", lambda code, tensor: (0, 0))

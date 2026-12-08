@@ -228,14 +228,14 @@ def gated_delta_rule(q: Spec, k: Spec, v: Spec, g: Spec, beta: Spec, state: Opti
     row, token, value head), where the kernel computes them: the decay dk*dv, the correction 2*dk*dv + 2*dv, the
     rank-one write 2*dk*dv, the read 2*dk*dv, the query scale dk and, with `qk_l2norm`, two norms of 3*dk + 1 (each
     value head normalises its key head's q and k)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.gated_delta_rule import gated_delta_rule_dtypes, gated_delta_rule_shapes
     B, L, Hk, Hv, dk, dv = gated_delta_rule_shapes(q, k, v, g, beta, state)
-    gated_delta_rule_dtypes(*(None if t is None else NBXDtype[t.dtype] for t in (q, k, v, g, beta, state)),
+    gated_delta_rule_dtypes(*(None if t is None else DType[t.dtype] for t in (q, k, v, g, beta, state)),
                             compute_dtype)
     st = _Steps()
     out = Spec.contiguous((B, L, Hv, dv), v.dtype)
-    state_out = Spec.contiguous((B, Hv, dk, dv), NBXDtype.float32.name)
+    state_out = Spec.contiguous((B, Hv, dk, dv), DType.float32.name)
     st.alloc("output", out.nbytes, returned=True)
     st.alloc("state out", state_out.nbytes, returned=True)
     st.moved += sum(t.nbytes for t in (q, k, v, g, beta, state) if t is not None) + out.nbytes + state_out.nbytes
@@ -258,14 +258,14 @@ def gated_delta_rule_chunked(q: Spec, k: Spec, v: Spec, g: Spec, beta: Spec, sta
     triangular solve 2 C^3 / 3, W and U 2 C^2 (dk + dv), the corrected values 2 C dk dv, the state's write
     2 C dk dv and decay dk dv, the output's 2 C dk dv + 2 C^2 (dk + dv); with `qk_l2norm`, the norms of q and k,
     3 dk + 1 each, per token and value head."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.gated_delta_rule import gated_delta_rule_dtypes, gated_delta_rule_shapes
     from nbxtensor.ops.gated_delta_rule_chunked import (GATED_DELTA_RULE_CHUNK, gated_delta_rule_chunked_tuning_copies,
                                                         gated_delta_rule_chunked_workspace)
     B, L, Hk, Hv, dk, dv = gated_delta_rule_shapes(q, k, v, g, beta, state)
-    gated_delta_rule_dtypes(*(None if t is None else NBXDtype[t.dtype] for t in (q, k, v, g, beta, state)),
+    gated_delta_rule_dtypes(*(None if t is None else DType[t.dtype] for t in (q, k, v, g, beta, state)),
                             compute_dtype)
-    f32 = NBXDtype.float32.name
+    f32 = DType.float32.name
     st = _Steps()
     out = Spec.contiguous((B, L, Hv, dv), v.dtype)
     state_out = Spec.contiguous((B, Hv, dk, dv), f32)

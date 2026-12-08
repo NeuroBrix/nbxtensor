@@ -32,12 +32,12 @@ def test_a_device_the_tensor_cannot_live_on_is_refused(asked, device, said):
 
 
 def test_full_takes_torch_s_dtype_of_its_value(asked):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    for value, dt in [(3, NBXDtype.int64), (2.5, NBXDtype.float32), (False, NBXDtype.bool_)]:
+    from nbxtensor.dtype.nbx_dtype import DType
+    for value, dt in [(3, DType.int64), (2.5, DType.float32), (False, DType.bool_)]:
         nt.full((2,), value)
         assert asked[-1][2]["dtype"] == dt
     nt.full((2,), 3, dtype="float16")
-    assert asked[-1][2]["dtype"] == NBXDtype.float16
+    assert asked[-1][2]["dtype"] == DType.float16
 
 
 def test_sizes_are_written_as_torch_writes_them(asked):

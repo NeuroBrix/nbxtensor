@@ -13,7 +13,7 @@ import pytest
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.arena import Arena
 from nbxtensor.memory.oom_advice import held_memory_report
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 MB = 1 << 20
 
@@ -25,9 +25,9 @@ def _accelerator():
 
 def test_the_large_tensors_are_named_or_orphaned_with_their_holders():
     _accelerator()
-    named = NBXTensor.from_numpy(np.zeros(5 * MB // 4, np.float32))         # 5 MB
-    keeper = {"the_orphan_keeper": NBXTensor.from_numpy(np.zeros(6 * MB // 4, np.float32))}
-    small = NBXTensor.from_numpy(np.zeros(16, np.float32))
+    named = Tensor.from_numpy(np.zeros(5 * MB // 4, np.float32))         # 5 MB
+    keeper = {"the_orphan_keeper": Tensor.from_numpy(np.zeros(6 * MB // 4, np.float32))}
+    small = Tensor.from_numpy(np.zeros(16, np.float32))
     lines = held_memory_report([("act::named", named), ("act::small", small)], big=4 * MB, bucket=4 * MB)
     text = "\n".join(lines)
     dev = DA.get_device()
@@ -43,12 +43,12 @@ def test_the_large_tensors_are_named_or_orphaned_with_their_holders():
 
 def test_an_arena_is_counted_by_region_and_its_large_intermediates_listed():
     _accelerator()
-    w = NBXTensor.from_numpy(np.zeros(3 * MB // 4, np.float32))
-    x = NBXTensor.from_numpy(np.zeros(4, np.float32))
-    big = NBXTensor.from_numpy(np.zeros(2 * MB // 4, np.float32))
+    w = Tensor.from_numpy(np.zeros(3 * MB // 4, np.float32))
+    x = Tensor.from_numpy(np.zeros(4, np.float32))
+    big = Tensor.from_numpy(np.zeros(2 * MB // 4, np.float32))
     arena = Arena(5, num_weights=1, num_inputs=1)
     arena[0], arena[1], arena[2], arena[3] = w, x, big, x
     c = arena.census(MB)
     assert c["weights"] == [1, 3 * MB] and c["inputs"] == [1, 16] and c["intermediates"] == [2, 2 * MB + 16]
-    assert c["empty"] == 1 and c["other"] == 0 and c["types"] == {"NBXTensor": 4}
+    assert c["empty"] == 1 and c["other"] == 0 and c["types"] == {"Tensor": 4}
     assert c["large"] == [(2, big)]

@@ -9,17 +9,17 @@ and v accepted, the op missing from the dispatch table, a launch key that is not
 No device needed: the refusals happen on the operands' shapes and dtypes."""
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import gated_delta_rule as G
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
-F16, BF16, F32 = NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 ATTRS = dict(qk_l2norm=True, eps=1e-6, scale=0.125)
 
 
 def _t(shape, dt=F16):
-    return NBXTensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_cpu(tuple(shape), dtype=dt)
 
 
 def _ops(B=2, L=1, Hk=2, Hv=6, dk=16, dv=8, dt=F16, g=F32, state=F32):
@@ -45,7 +45,7 @@ def test_the_launch_is_one_key_of_the_scan_kernel_at_any_length():
     assert LK.GATED_DELTA_RULE == f"{G.__name__}.{G.gated_delta_rule_scan_kernel.fn.__name__}"
 
 
-@pytest.mark.parametrize("compute", [F16, BF16, "float16", NBXDtype.float64])
+@pytest.mark.parametrize("compute", [F16, BF16, "float16", DType.float64])
 def test_a_compute_dtype_other_than_float32_is_refused_by_name(compute):
     with pytest.raises(ValueError, match="compute_dtype .* is refused"):
         G.gated_delta_rule_wrapper(*_ops(), compute_dtype=compute, **ATTRS)
@@ -60,7 +60,7 @@ def test_a_compute_dtype_that_is_no_dtype_is_refused_by_name():
     ("g", dict(g=F16), "g is float16; it must be float32"),
     ("state", dict(state=F16), "state is float16; it must be float32"),
     ("state", dict(state=BF16), "state is bfloat16; it must be float32"),
-    ("inputs", dict(dt=NBXDtype.float64), "q is float64; it must be one of"),
+    ("inputs", dict(dt=DType.float64), "q is float64; it must be one of"),
 ])
 def test_an_operand_at_a_dtype_the_op_does_not_take_is_refused_by_name(which, kw, match):
     with pytest.raises(ValueError, match=match):

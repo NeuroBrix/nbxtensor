@@ -4,13 +4,13 @@ cannot tell apart ranked by chance), and op `arange` with int bounds and step an
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.dispatch import dispatch
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def _topk(x, k, largest=True):
-    v, i = dispatch("topk")(NBXTensor.from_numpy(x), k, -1, largest, True)
+    v, i = dispatch("topk")(Tensor.from_numpy(x), k, -1, largest, True)
     return v.numpy(), i.numpy()
 
 
@@ -41,9 +41,9 @@ def test_smallest_too():
     assert np.array_equal(v, np.sort(x, -1)[:, :4])
 
 
-@pytest.mark.parametrize("args, dtype", [((5,), NBXDtype.int64), ((2, 11, 3), NBXDtype.int64),
-                                         ((0, 5, 1.5), NBXDtype.float32), ((0.0, 3), NBXDtype.float32)])
+@pytest.mark.parametrize("args, dtype", [((5,), DType.int64), ((2, 11, 3), DType.int64),
+                                         ((0, 5, 1.5), DType.float32), ((0.0, 3), DType.float32)])
 def test_arange_takes_int64_only_when_every_bound_is_an_int(args, dtype):
     out = dispatch("arange")(*args)
     assert out.nbx_dtype == dtype
-    assert np.array_equal(out.numpy(), np.arange(*args).astype(np.int64 if dtype == NBXDtype.int64 else np.float32))
+    assert np.array_equal(out.numpy(), np.arange(*args).astype(np.int64 if dtype == DType.int64 else np.float32))

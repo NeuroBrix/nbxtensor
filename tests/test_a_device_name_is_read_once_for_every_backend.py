@@ -10,7 +10,7 @@ import pytest
 
 from nbxtensor.backend import device_names as M
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 def test_every_backend_s_name_is_an_accelerator_and_keeps_its_ordinal():
@@ -23,7 +23,7 @@ def test_every_backend_s_name_is_an_accelerator_and_keeps_its_ordinal():
 def test_a_tensor_goes_where_its_name_says_and_a_compound_name_moves_nothing():
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
-    host = NBXTensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3))
+    host = Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3))
     assert M.to_named_device(host, "fgp:cuda:0,cuda:1") is host
     on = M.to_named_device(host, "mps:0" if DeviceAllocator.device_count() == 1 else "cuda:0")
     assert on.is_cuda and on.device_idx == 0

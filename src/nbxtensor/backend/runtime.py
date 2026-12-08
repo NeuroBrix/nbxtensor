@@ -406,7 +406,7 @@ def gpu_backend() -> str:
 def device_label(tensor) -> str:
     """How a tensor's placement should READ in a message, e.g. "metal:0".
 
-    `NBXTensor._device` is the engine's internal token for "device memory"
+    `Tensor._device` is the engine's internal token for "device memory"
     and its value is the string `"cuda"` on every backend — `is_cuda()` and
     the allocator paths are written against that token, so it is not a name
     to change. It is also not a name to PRINT: on an Apple machine a refusal
@@ -452,7 +452,7 @@ def _metal_backend_table() -> dict:
     """The Metal entry-point table, imported ONCE and then cached.
 
     Cached rather than imported per call because `backend_table` runs
-    inside `NBXTensor.__del__`, and a finalizer can fire during interpreter
+    inside `Tensor.__del__`, and a finalizer can fire during interpreter
     shutdown when `sys.meta_path` is already None — an import there raises
     `ImportError: Python is likely shutting down` and every tensor still
     alive prints a traceback on the way out. The cuda/hip path never had the

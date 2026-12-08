@@ -143,6 +143,6 @@ def test_an_unbound_do_bench_runs_and_is_bounded_by_the_library_generic_entry(mo
     monkeypatch.setattr(launcher, "_time_ms", lambda fn, n: 0.01)
     monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
     monkeypatch.setattr(DeviceAllocator, "memset_cuda", staticmethod(lambda *a: None))
-    monkeypatch.setattr(T.NBXTensor, "empty", staticmethod(lambda *a, **k: Flush()))
+    monkeypatch.setattr(T.Tensor, "empty", staticmethod(lambda *a, **k: Flush()))
     launcher.do_bench(lambda: None, warmup=1, rep=1, budget_ms=1e9)
     assert seen.get("bound") == float(generic["autotune"]["completion_bound_s"])

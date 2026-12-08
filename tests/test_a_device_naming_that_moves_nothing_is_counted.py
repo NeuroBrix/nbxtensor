@@ -1,4 +1,4 @@
-"""`NBXTensor.to("cuda:N")` moves nothing, whatever N. Before that contract changes, the calls that name ANOTHER
+"""`Tensor.to("cuda:N")` moves nothing, whatever N. Before that contract changes, the calls that name ANOTHER
 device than the tensor's are counted (memory/to_device_census.py): off unless NBX_TO_DEVICE_CENSUS names a file,
 then one JSON line a process, by caller. It measures; it changes no result.
 What this would do if the code were wrong: a count that misses the callers a refusal would break — or an instrument
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory import to_device_census as census
-from nbxtensor.tensor import NBXTensor
+from nbxtensor.tensor import Tensor
 
 
 class _Dev:
@@ -33,7 +33,7 @@ def on(monkeypatch, tmp_path):
 
 
 def test_a_call_naming_another_device_is_counted_by_caller_and_the_tensor_is_returned_as_before(on):
-    t = NBXTensor.from_numpy(np.zeros(4, np.float32))
+    t = Tensor.from_numpy(np.zeros(4, np.float32))
     here = f"cuda:{t._device_idx}"
     assert t.to("cuda:7") is t and t.to(device="cuda:7") is t and t.to("cpu") is t      # nothing moves, as today
     assert t.to(here) is t and t.to("cuda") is t                                         # its own device, no index
@@ -51,6 +51,6 @@ def test_unasked_nothing_is_counted(monkeypatch):
     monkeypatch.setattr(census, "PATH", None)
     monkeypatch.setattr(census, "calls", 0)
     monkeypatch.setattr(census, "other", {})
-    t = NBXTensor.from_numpy(np.zeros(4, np.float32))
+    t = Tensor.from_numpy(np.zeros(4, np.float32))
     assert t.to("cuda:7") is t
     assert census.calls == 0 and census.other == {}

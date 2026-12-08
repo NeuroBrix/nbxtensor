@@ -1,7 +1,7 @@
-"""Triton Arena — NBXTensor slot storage for compiled execution.
+"""Triton Arena — Tensor slot storage for compiled execution.
 
 Memory layout: [weights | inputs | intermediates]
-All slots hold NBXTensor. Zero torch dependency.
+All slots hold Tensor. Zero torch dependency.
 """
 
 from operator import is_ as _is
