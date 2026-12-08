@@ -116,6 +116,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The three kernels of the long-sequence linear-attention path can now be certified on a card**, as the serial
+  scan can: each is drawn at the calls the op is known to take and every candidate is judged against its own exact
+  stage, read from the very buffers the kernels before it wrote, on every buffer it writes and on the call without a
+  state too. Before, certification stopped on these three kernels with no way to draw them. The measurement that
+  chooses between the chunked form and the serial scan can now run its outside reference under its own Python, and
+  its result names both interpreters.
 - **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
   their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
   its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
