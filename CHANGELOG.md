@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The first long linear-attention call on a card with a per-thread register limit no longer spends minutes
+  choosing its kernel**: the chunked gated delta rule's state step now tries only the tile and warp combinations
+  that fit the registers of one thread, read from the device's description. On a V100 the two combinations that
+  spilled cost 154 s of compilation; the step it picks is the same.
 - **A kernel compile or proof stopped from outside no longer answers the next one**: when a run stops waiting for
   its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
   job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
