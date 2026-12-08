@@ -674,8 +674,10 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
 
 __all__ = [
     "Fp16RangeScan",
+    "SF_DTYPE_INFO",
     "ShardConcat",
     "ShardRef",
+    "ShardSource",
     "ShardStack",
     "ShardsRefused",
     "bf16_abs_maxima",

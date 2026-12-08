@@ -6,27 +6,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
 
-PUBLIC_MODULES_WITH_ALL = [
-    "device.py",
-    "host.py",
-    "inspection.py",
-    "interop/__init__.py",
-    "interop/dlpack.py",
-    "interop/handoff.py",
-    "io/__init__.py",
-    "io/constants.py",
-    "io/mapped_shards.py",
-    "io/read_rate.py",
-    "io/reader.py",
-    "io/safetensors.py",
-    "linalg.py",
-    "profile.py",
-    "random/__init__.py",
-    "random/mt_randn.py",
-    "random/rng_pin.py",
-    "random/rng_stream.py",
-    "terminal.py",
-]
+# Explicit exclusions (Mac-owned packages/files, legacy/pending packages, and memory/ which uses the ratchet below).
+_EXCLUDED_PREFIXES = ("memory/", "ops/", "dtype/", "backend/", "functional/", "nn/", "quant/")
+_EXCLUDED_FILES = {"tensor.py"}
 
 # Ratchet: remaining memory/ modules that do not yet declare __all__ (goes down to 0).
 _MEMORY_MISSING_ALL_CAP = 31
@@ -40,9 +22,23 @@ def _has_all(tree: ast.Module) -> bool:
     )
 
 
+def _public_modules_by_glob() -> list[tuple[str, Path]]:
+    out = []
+    for path in sorted(ROOT.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        if any(part.startswith("_") and part != "__init__.py" for part in Path(rel).parts):
+            continue
+        if rel in _EXCLUDED_FILES or rel.startswith(_EXCLUDED_PREFIXES):
+            continue
+        out.append((rel, path))
+    return out
+
+
 def test_public_modules_declare_all_and_docstrings():
-    for rel in PUBLIC_MODULES_WITH_ALL:
-        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+    modules = _public_modules_by_glob()
+    assert len(modules) >= 19
+    for rel, path in modules:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         assert _has_all(tree), f"{rel} must declare __all__"
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_"):

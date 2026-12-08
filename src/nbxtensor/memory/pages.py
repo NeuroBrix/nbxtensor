@@ -21,8 +21,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 class StateExhausted(RuntimeError):
-    """Raised when a paged state pool has no free pages left to allocate."""
-    pass
+    """Raised when the free list cannot cover a grant of n pages."""
 
 
 class PagePool:
