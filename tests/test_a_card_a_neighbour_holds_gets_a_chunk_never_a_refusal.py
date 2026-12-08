@@ -20,7 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from nbxtensor.memory import chunk_rule, trace_replay
+from nbxtensor._impl import trace_replay
+from nbxtensor.memory import chunk_rule
 from nbxtensor.memory.allocator import DeviceAllocator
 
 MiB = 1 << 20

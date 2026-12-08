@@ -35,7 +35,7 @@ from .shape import (MAX_NDIM, broadcast_strides, contiguous_strides, is_contiguo
 from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, _DTYPE_SIZES,  # noqa: F401
                                       _DTYPE_TYPESTR, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP, dtype_size, parse_dtype)
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
-from nbxtensor.memory import to_device_census as _to_census
+from nbxtensor._impl import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
 from nbxtensor.backend import runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging

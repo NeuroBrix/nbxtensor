@@ -12,7 +12,7 @@ import statistics
 
 import pytest
 
-from nbxtensor.memory import trace_replay as T
+from nbxtensor._impl import trace_replay as T
 
 GRAN = 2 << 20
 KS = (1, 2, 4, 8, 16, 32, 64)

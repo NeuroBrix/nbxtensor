@@ -28,7 +28,8 @@ def _in_own_interpreter(visible: int, body: str) -> subprocess.CompletedProcess:
     code = textwrap.dedent(f"""
         from nbxtensor.memory.allocator import DeviceAllocator as DA
         DA.device_count = staticmethod(lambda: {visible})     # a stand-in for the runtime's count
-        from nbxtensor import device
+        from nbxtensor import device, inspect
+        from nbxtensor._impl import shadow
     """) + textwrap.dedent(body)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="", NBX_CENSUS="1")
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=300)
@@ -36,11 +37,11 @@ def _in_own_interpreter(visible: int, body: str) -> subprocess.CompletedProcess:
 
 def test_a_shadow_answers_its_count_and_the_device_selected():
     r = _in_own_interpreter(0, """
-        device.install_shadow(3)
+        shadow.install_shadow(3)
         assert device.count() == 3 and device.current() == 0
         device.select(2)
         assert device.current() == 2
-        device.install_shadow(5)                       # once per process: a second call changes nothing
+        shadow.install_shadow(5)                       # once per process: a second call changes nothing
         assert device.count() == 3
         print("SHADOW")
     """)
@@ -50,8 +51,8 @@ def test_a_shadow_answers_its_count_and_the_device_selected():
 def test_a_shadow_with_a_device_in_sight_is_refused_by_name():
     r = _in_own_interpreter(1, """
         try:
-            device.install_shadow(1)
-        except device.DevicesVisible as e:
+            inspect.enable_shadow_devices(1)
+        except inspect.DevicesVisible as e:
             assert "1 device(s) visible" in str(e), e
             print("REFUSED")
     """)
@@ -59,9 +60,9 @@ def test_a_shadow_with_a_device_in_sight_is_refused_by_name():
 
 
 def test_a_shadow_of_no_device_is_refused_by_name():
-    from nbxtensor import device
+    from nbxtensor._impl import shadow
     with pytest.raises(ValueError, match=r"install_shadow\(0\): a shadow stands for at least one device"):
-        device.install_shadow(0)
+        shadow.install_shadow(0)
 
 
 @pytest.fixture

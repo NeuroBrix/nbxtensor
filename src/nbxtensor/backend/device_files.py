@@ -71,17 +71,10 @@ def merge(library: Dict[str, Any], application: Dict[str, Any], where: str = "")
     return out
 
 
-def _application_dir() -> Optional[Path]:
-    from nbxtensor import host
-    if "vendors_dir" not in host.provided():
-        return None
-    return Path(host.need("vendors_dir")())
-
-
 def names() -> Iterator[Tuple[str, str, Path]]:
-    """(vendor, name, path) of every device described by the library or by the application, once each."""
+    """(vendor, name, path) of every device described by the library, once each."""
     seen = {}
-    roots = [DEVICES] + ([d] if (d := _application_dir()) is not None else [])
+    roots = [DEVICES]
     for root in roots:
         for path in sorted(root.glob("*/*.yml")):
             seen.setdefault((path.parent.name, path.stem), path)
@@ -90,13 +83,8 @@ def names() -> Iterator[Tuple[str, str, Path]]:
 
 
 def _halves(vendor: str, name: str) -> Dict[str, Any]:
-    """Device `vendor/name` as its files state it: the library's half merged with the application's, when it gave its
-    directory (`{}` when neither describes it)."""
-    app = _application_dir()
-    app_half = {}
-    if app is not None and (app / vendor / f"{name}.yml").is_file():
-        app_half = copy.deepcopy(_parsed(str(app / vendor / f"{name}.yml")))
-    return merge(read(vendor, name), app_half, f"{vendor}/{name}: ")
+    """Device `vendor/name` as its library file states it (`{}` when absent)."""
+    return read(vendor, name)
 
 
 class DeviceKeyUnresolved(LookupError):
@@ -231,30 +219,25 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
 
 
 @functools.lru_cache(maxsize=256)
-def _described(vendor: str, name: str, app: Optional[str]) -> Dict[str, Any]:
-    app_half = {}
-    if app is not None and (Path(app) / vendor / f"{name}.yml").is_file():
-        app_half = _parsed(str(Path(app) / vendor / f"{name}.yml"))
+def _described(vendor: str, name: str) -> Dict[str, Any]:
     lib_path = DEVICES / vendor / f"{name}.yml"
-    if not app_half and not lib_path.is_file():
+    if not lib_path.is_file():
         known = ", ".join(f"{v}/{n}" for v, n, _ in names()) or "none"
         raise LookupError(f"ZERO FALLBACK: no device file describes {vendor}/{name} (the library's "
-                          f"backend/devices/{vendor}/{name}.yml, nor the application's). Known: {known}")
-    return merge(_parsed(str(lib_path)) if lib_path.is_file() else {}, app_half, f"{vendor}/{name}: ")
+                          f"backend/devices/{vendor}/{name}.yml). Known: {known}")
+    return _parsed(str(lib_path))
 
 
 def describe(vendor: str, name: str) -> Dict[str, Any]:
-    """Device `vendor/name` whole (both halves), refused by name when neither describes it — the reader a kernel
-    asks for its device's facts. Merged once per process; a copy is handed out."""
-    app = _application_dir()
-    return copy.deepcopy(_described(vendor, name, None if app is None else str(app)))
+    """Device `vendor/name` whole, refused by name when nothing describes it — the reader a kernel
+    asks for its device's facts. Cached once per process; a copy is handed out."""
+    return copy.deepcopy(_described(vendor, name))
 
 
 def param(vendor: str, name: str, section: str, key: str, default):
     """One `<section>.<key>` of device `vendor/name`, `default` when the device states no such key (the device
     itself is refused by name when nothing describes it) — the per-op reader: no copy of the whole description."""
-    app = _application_dir()
-    value = (_described(vendor, name, None if app is None else str(app)).get(section) or {}).get(key, _ABSENT)
+    value = (_described(vendor, name).get(section) or {}).get(key, _ABSENT)
     if value is _ABSENT:
         return default
     return copy.deepcopy(value) if isinstance(value, (dict, list)) else value

@@ -18,7 +18,7 @@ import pytest
 
 
 def _shadow(body: str, **env) -> subprocess.CompletedProcess:
-    code = "from nbxtensor.memory import shadow\n" + textwrap.dedent(body)
+    code = "from nbxtensor._impl import shadow\n" + textwrap.dedent(body)
     e = dict(os.environ, CUDA_VISIBLE_DEVICES="", NBX_CENSUS="1", **env)
     return subprocess.run([sys.executable, "-c", code], env=e, capture_output=True, text=True, timeout=300)
 

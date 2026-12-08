@@ -1435,17 +1435,6 @@ class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
     # truncate(length), clear(), length, nbytes()
 ```
 
-`nbxtensor.memory.to_device_census` — the measure of `.to(<device>)` calls that name another device (off by default)
-
-```python
-ENV = "NBX_TO_DEVICE_CENSUS"      # names a file: a process then appends one JSON line at exit (pid, argv, calls, other)
-PATH                              # that file, read once at import; None: nothing is counted
-calls; other                      # the device-naming calls seen; {"<file>:<line> <where the tensor is> -> <device named>": count}
-def device_named(target) -> Optional[str]     # "cpu" / "cuda:N" a target names, None when it names none (a bare "cuda", a dtype)
-def count_device_naming(location, target, depth=1) -> None   # count one .to(target) on a tensor at `location`, by its caller
-def append_counts(path) -> None                # append this process's line
-```
-
 `nbxtensor.memory.arena`
 
 ```python
@@ -1601,23 +1590,19 @@ def range_reclaimable(pool: SegmentPool, dev: int) -> List[Tuple[Range, int]]
     # The mapped chunks lying whole inside free blocks: what a refusal may unmap.
 ```
 
-`nbxtensor.memory.trace_replay`
+`nbxtensor.inspect` — shadow-device simulation and virtual-memory replay probes
 
 ```python
-TRACES_DIR
-    # The allocation records the library carries (traces/*.tsv: one real run's allocations and frees, by id and bytes, its card size)
-def traces() -> List[Path]
-    # The carried allocation records, by name.
-def load_trace(path) -> Tuple[Dict[str, str], List[Tuple[str, int, int]]]
-    # (the record's header facts, its events (kind M/A/F, id, nbytes)); a record without card_mb or events is refused.
-def replay_trace(events, device: int, chunk: int, limit_bytes: int) -> Dict[str, float]
-    # Replay the events through this process's allocator under limit_bytes, the large class in an expandable range of chunk bytes (0: the driver segments): seconds, map_seconds, reclaims, peak_bytes
-def chunk_by_replay(device: int, granularity: int, ks: Sequence[int], reps: int, trace: Optional[str]=None, off_first: Optional[float]=None) -> Tuple[Optional[int], Dict[int, List[float]]]
-    # The expandable range's chunk: the smallest granularity x k (ascending) whose median replay is within R16 OFF's median plus its spread, each replay in its own process; None when none is; off_first: the first OFF replay, made ahead
+def enable_shadow_devices(device_count: int = 1) -> None
+    # Turn this process into a shadow of `device_count` devices: no device memory, no launch, no value; idempotent; refused (`DevicesVisible`) while the driver sees a device
+class DevicesVisible(RuntimeError)
+    # `enable_shadow_devices` was asked with a device in sight
 def vmm_granularity(device: int) -> Optional[int]
-    # The device's VMM granularity (the chunk probe's unit), None when it has no VMM.
-def first_replay(device: int, trace: Optional[str]=None) -> Tuple[float, float]
-    # The chunk probe's first (OFF) replay made ahead: (its replay seconds, for off_first; its child's whole wall seconds)
+    # The device's VMM granularity in bytes, or None when it has no VMM
+def first_vmm_replay(device: int) -> Tuple[float, float]
+    # The chunk probe's initial replay timing `(replay_s, child_s)`
+def measure_vmm_chunk(device: int, granularity: int, ks: Sequence[int], reps: int, off_first: Optional[float] = None) -> Tuple[Optional[int], Dict[int, List[float]]]
+    # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`
 ```
 
 `nbxtensor.memory.vmm`
@@ -1633,23 +1618,6 @@ class Vmm(lib, device: int)
 ```python
 def process_device_bytes(device: int) -> Optional[int]
     # The bytes the driver attributes to THIS process on the visible `device` (NVML's per-process accounting), or None when the backend or the driver gives none — never the card's free/total
-```
-
-`nbxtensor.memory.shadow`
-
-```python
-def malloc(nbytes: int, dev_idx: Optional[int]=None, pooled: bool=True)
-    # `DeviceAllocator.malloc_direct` in a shadow, its signature kept whole (`pooled`
-def shadow_range(addr: int)
-    # (base, nbytes) of the RECORDED shadow allocation containing `addr`, or None.
-def install_shadow(devices: int = 1) -> None
-    # Turn this process into a shadow of `devices` devices: no device memory, no launch, no value; idempotent; refused (`DevicesVisible`) while the driver sees a device
-def shadow_launch(*args, **kwargs) -> None
-    # What stands behind an autotuned kernel's `run` in a shadow: nothing (a launch observer's `shadow_run`)
-def shadow_device() -> int
-    # The device the shadow's `set_device` named last (0 before any)
-class DevicesVisible(RuntimeError)
-    # `install_shadow` was asked with a device in sight
 ```
 
 `nbxtensor.memory.block_upload`
@@ -4503,8 +4471,6 @@ def release_device_context(index: int) -> ContextRelease   # everything the proc
 def target_name() -> str                 # what the process compiles for, `<backend>-<arch>` (cuda-70); a driver's refusal raised
 class DeviceQueryFailed(RuntimeError)     # a device question the runtime refused: the call, the device, its code
 NoGpuRuntime                             # (backend.runtime) no GPU runtime on this host: the one refusal meaning no device
-def install_shadow(devices: int) -> None # the process becomes a shadow of `devices` devices, once (memory.shadow)
-DevicesVisible                           # (memory.shadow) install_shadow refused: a device is in sight
 def declare_target(maker: str, capability: str) -> None   # the compile target bound with no driver asked
 class TargetNotDeclarable(ValueError)    # declare_target refused: a maker other than nvidia / amd, or no capability number
 @dataclass(frozen=True)
@@ -4524,10 +4490,10 @@ class DeviceProperties:   # device: Device; target: str (target_name); facts {fa
 ```
 
 **A device with no driver asked (2026-11-13).** Two doors serve an application that derives what a run would launch
-without running it. `install_shadow(devices)` turns the process into a shadow: allocations hand out addresses that
+without running it. `nbxtensor.inspect.enable_shadow_devices(device_count)` turns the process into a shadow: allocations hand out addresses that
 address nothing, no kernel launches, a value read answers a benign value (a value born on the host answers its own).
-After it, `count()` answers `devices` and `current()` answers the device `select` named last. It is refused with
-`DevicesVisible` while the runtime sees a device, and with `ValueError` for a count below one.
+After it, `count()` answers `device_count` and `current()` answers the device `select` named last. It is refused with
+`nbxtensor.inspect.DevicesVisible` while the runtime sees a device, and with `ValueError` for a count below one.
 `declare_target(maker, capability)` binds the compile target a hardware description states, so that
 `backend.launcher.target()` and the device description answer as on that device: `"nvidia"` is cuda with 32
 threads a warp, `"amd"` is hip with 64, and `"7.0"` becomes 70. It is refused with `TargetNotDeclarable` for any other
@@ -4687,7 +4653,7 @@ shrinking only.
 | `profile_triton_has_fp64` | the device computes float64 | (a) fact | `backend.device_facts.kernels_carry_fp64()` — the backend's answer, no profile argument | **landed** (fact: Mac; the last reader, `ops.wrappers.set_hardware_profile`: reference GPU host) — the service is gone; an application that states the capability otherwise declares it with `backend.capabilities.set_backend_has_fp64` (NeuroBrix: `triton.dtype.declare_hardware_profile`, from its vendor files) |
 | `certified_dir` | where proven kernel settings live | (a) setting, default measured | default: the user's cache (`$XDG_CACHE_HOME`/`~/.cache` `/nbxtensor/certified/`), filled by the autotune; `nbxtensor.ops.autotune.set_store(path)` for another | default **landed** (Mac); the setter replaces the service (Mac) |
 | `tiling_policy` | the split sizes the tiling rules read | (a) setting, default | the library's table (`ops/tiling.yml`); `nbxtensor.ops.set_tiling(dict)` to replace values | table **landed** (Mac); the setter replaces the service (Mac) |
-| `vendor_config`, `vendor_param`, `vendors_dir` | the kernel-relevant device description (tiles, shared memory, registers, warp size, matrix unit, dispatch limits, identification) | (a) fact, per device | `nbxtensor.backend.device_files`: the library's device files `backend/devices/<vendor>/<name>.yml` hold every key the census lists (`nbxtensor/docs/device_keys.txt`: static ast, string literals, a recorded run); a device is found and described with no application. An application's own half of a device (`vendors_dir`, now OPTIONAL) is merged, a key in both refused by name; `tools/split_vendor_files.py` splits a vendor's files and proves each half merges back to the original | **landed**: apple split (Mac, 21 files); `vendor_config` / `vendor_param` are no services — the library reads `device_files.describe` / `param` (both halves; NVIDIA and AMD read the application's half alone until their split, reference GPU host); `vendors_dir` stays an OPTIONAL hook |
+| `vendor_config`, `vendor_param` | the kernel-relevant device description (tiles, shared memory, registers, warp size, matrix unit, dispatch limits, identification) | (a) fact, per device | `nbxtensor.backend.device_files`: the library's device files `backend/devices/<vendor>/<name>.yml` hold every key the census lists (`nbxtensor/docs/device_keys.txt`: static ast, string literals, a recorded run); a device is found and described with no application | **landed**: `nbxtensor.backend.device_files.describe` / `param` read the library's device files directly; `vendor_config`, `vendor_param`, and `vendors_dir` services are removed |
 | `device_arch_string` | the key a device file is found by | (a) fact | `backend.device_names.arch_string` | **landed** (Mac, M2) |
 | `imposed_rung_mb` | a memory ceiling imposed on the allocator | (a) setting, optional | `nbxtensor.memory.set_limit(bytes)` — a limit the user MAY impose (default: none, the device's own budget); the engine sets its rung through it (`core.prism.memory_budget.apply_imposed_rung`, at start when `NBX_PRISM_BUDGET_MB` is set) | **landed** (reference GPU host, 0fb617eb); the service goes, the library reads no NeuroBrix variable |
 | `deferred_drain_policy_of` | when deferred frees go back | (b) engine | the deferred dead-tensor queue is the engine's Triton hot loop (`triton.sequence`), not the library's: no library code read the policy but its own reader, which only the engine called — no setter is needed; the engine reads its vendor file itself (`core.prism.memory_budget.deferred_drain_policy`, refused by name with no profile declared, where the library's reader returned 2 GB in silence) | **landed** (reference GPU host); the service and `ops.elementwise_wrappers.deferred_drain_policy` go |

@@ -40,6 +40,7 @@ def _refusing_runtime(driver_libs, body: str) -> subprocess.CompletedProcess:
         _table = rt.backend_table
         rt.backend_table = lambda: dict(_table(), driver_libs={driver_libs!r})
         from nbxtensor import device
+        from nbxtensor._impl import shadow
     """) + textwrap.dedent(body)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="", NBX_CENSUS="1")
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=300)
@@ -47,7 +48,7 @@ def _refusing_runtime(driver_libs, body: str) -> subprocess.CompletedProcess:
 
 def test_a_runtime_without_its_driver_takes_a_shadow():
     r = _refusing_runtime(["libnbx-no-such-driver.so.1"], """
-        device.install_shadow(2)
+        shadow.install_shadow(2)
         assert device.count() == 2, device.count()
         print("SHADOW")
     """)
@@ -58,7 +59,7 @@ def test_a_runtime_without_its_driver_takes_a_shadow():
 def test_a_refusal_with_a_driver_or_no_driver_library_named_stands(driver_libs):
     r = _refusing_runtime(driver_libs, """
         try:
-            device.install_shadow(1)
+            shadow.install_shadow(1)
         except DeviceQueryFailed as e:
             assert "error 35" in str(e), e
             print("REFUSED")
