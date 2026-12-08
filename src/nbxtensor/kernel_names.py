@@ -1,4 +1,4 @@
-"""Kernel names: the stable name each kernel of the library declares, and the one rewrite that moves recorded data to it.
+"""Kernel names: the stable name each kernel of the library declares, and the one rewrite moving recorded data to it.
 
 Every key, record and file the library writes about a kernel is filed under the stable name the kernel declares
 (`@kernel_identity("family.variant")`): its certified settings, its refusals, its census, its replay cache. Data
@@ -12,10 +12,11 @@ declaration and gives, for each of those recorded names, the stable name now in 
     plan = kernel_names.rename_records("config/autotune")               # what would change, nothing written
     kernel_names.rename_records("config/autotune", apply=True)          # the files renamed, their keys rewritten
 
-A file named `<recorded name>.<dtype>.json` is renamed `<stable name>.<dtype>.json`; inside every `.json` and
-`.jsonl` file, a string equal to a recorded name becomes the stable name, every other byte kept. Nothing else is
-touched. A rename onto a file that already exists is refused by name, before anything is written; a record file
-named after no kernel of the library (one whose kernel is gone) is listed, never renamed nor deleted.
+Only the positions a record format declares as a kernel name move: a certificate's file name and `kernel` field, a
+refusal line's `kernel` field, the kernel before `::` in a replay cache's keys, the kernel a proof variant's key names
+first (`rename_records` lists them). Any other string is never touched, even one equal to a recorded name, and every
+other byte is kept. A rename onto a file that already exists is refused by name before anything is written; a
+certificate named after no kernel of the library (one whose kernel is gone) is listed, never renamed nor deleted.
 """
 from __future__ import annotations
 
@@ -63,15 +64,12 @@ class RenameRefused(RuntimeError):
 
 
 def _load_every_kernel() -> None:
-    """Import every module of the library, so every kernel's declaration is read."""
+    """Import every module of the library, so every kernel's declaration is read. Every module imports on any host
+    (a backend's own packages are imported inside the functions that need them), so a module that fails to import
+    is an error, raised as it is: nothing is skipped."""
     import nbxtensor
     for info in pkgutil.walk_packages(nbxtensor.__path__, "nbxtensor."):
-        try:
-            importlib.import_module(info.name)
-        except ImportError as exc:
-            if (exc.name or "").startswith("nbxtensor"):
-                raise                       # a module of the library itself that does not import: an error, said
-            continue                        # another backend's optional dependency: that module declares nothing here
+        importlib.import_module(info.name)
 
 
 def declared() -> Dict[str, str]:
@@ -86,13 +84,11 @@ def declared() -> Dict[str, str]:
 
 
 def renames() -> Dict[str, str]:
-    """{a name data recorded a kernel under: its stable name}. Only TUNED kernels have records (a tuner keys the
-    certificates, the refusals, the census and the replay cache): for each tuner of the library, the name of the
-    function it tunes and that function's module path, and the attribute that holds the tuner and its path. A helper
-    jit function no tuner holds keys no record and is not in the table, so a record's other strings that happen to
-    equal a helper's name are never touched. A recorded name two kernels would claim is refused by name."""
-    from triton.runtime.autotuner import Autotuner
-    from nbxtensor._impl.kernel_identity import KernelNameMissing, name_of
+    """{a name data recorded a kernel under: its stable name}: for every declared kernel, its function's name and
+    module path, and the attribute and path of every tuner that holds it. The rewrite reads this table only at the
+    positions a record format declares as a kernel name (`rename_records`). A recorded name two kernels would claim
+    is refused by name."""
+    from nbxtensor._impl.kernel_identity import KernelNameMissing, REGISTRY, name_of
     _load_every_kernel()
     out: Dict[str, str] = {}
 
@@ -101,62 +97,150 @@ def renames() -> Dict[str, str]:
         if held != name:
             raise RenameRefused(f"the recorded name {recorded!r} belongs to {held!r} and to {name!r}")
 
+    for name, fn in REGISTRY.items():
+        inner = fn
+        while hasattr(inner, "fn"):             # to the python function the jit holds
+            inner = inner.fn
+        add(inner.__name__, name)
+        add(f"{inner.__module__}.{inner.__name__}", name)
     for module_name, module in list(sys.modules.items()):
         if module is None or not module_name.startswith("nbxtensor."):
             continue
         for attr, obj in list(vars(module).items()):
-            if not isinstance(obj, Autotuner):
+            if attr.startswith("__") or not hasattr(obj, "fn"):
                 continue
             try:
                 name = name_of(obj)
             except KernelNameMissing:
                 continue
-            fn = obj
-            while hasattr(fn, "fn"):            # through heuristics wrappers to the python function the jit holds
-                fn = fn.fn
             add(attr, name)
             add(f"{module_name}.{attr}", name)
-            add(fn.__name__, name)
-            add(f"{fn.__module__}.{fn.__name__}", name)
     return {k: v for k, v in sorted(out.items()) if k != v}
 
 
-def _rewrite(text: str, table: Dict[str, str]) -> Tuple[str, int]:
-    """`text` (JSON) with every string token equal to a recorded name replaced by its stable name, byte for byte
-    elsewhere (a record's proof keeps its bytes); and how many were."""
+def _swap(text: str, old: str, new: str, count: int, where: Path) -> str:
+    """`text` with the token `old` replaced by `new` exactly `count` times; any other count is refused (the position
+    must be the only place that token sits)."""
+    if text.count(old) != count:
+        raise RenameRefused(f"{where}: the kernel position {old!r} is found {text.count(old)} times, {count} expected: "
+                            "the record holds it elsewhere too, left as it is")
+    return text.replace(old, new)
+
+
+def _kernel_field(text: str, doc, table: Dict[str, str], where: Path) -> Tuple[str, int]:
+    """A record's own `kernel` field (a certificate, a refusal line), moved when it holds a recorded name."""
+    if not isinstance(doc, dict) or doc.get("kernel") not in table:
+        return text, 0
+    old = doc["kernel"]
+    for sep in (": ", ":"):
+        token = f'"kernel"{sep}{json.dumps(old)}'
+        if token in text:
+            return _swap(text, token, f'"kernel"{sep}{json.dumps(table[old])}', 1, where), 1
+    raise RenameRefused(f"{where}: its kernel field {old!r} is not written as the format writes it")
+
+
+def _certificate(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    text = path.read_text()
+    return _kernel_field(text, json.loads(text), table, path)
+
+
+def _refusals(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    lines, count = [], 0
+    for line in path.read_text().split("\n"):
+        if line.strip():
+            line, n = _kernel_field(line, json.loads(line), table, path)
+            count += n
+        lines.append(line)
+    return "\n".join(lines), count
+
+
+_KEY = re.compile(r'"((?:[^"\\]|\\.)*)"(\s*):')     # a JSON object key: a string, then its colon
+
+
+def _move_keys(text: str, move) -> Tuple[str, int]:
+    """`text` (JSON) with each object KEY `k` replaced by `move(k)` where that is not None; values never read."""
     count = 0
 
-    def one(match):
+    def one(m):
         nonlocal count
-        name = table.get(json.loads(match.group(0)))
-        if name is None:
-            return match.group(0)
+        new = move(json.loads(f'"{m.group(1)}"'))
+        if new is None:
+            return m.group(0)
         count += 1
-        return json.dumps(name)
-    return _STRING.sub(one, text), count
+        return json.dumps(new) + m.group(2) + ":"
+    return _KEY.sub(one, text), count
 
 
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+def _replay(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    """A replay cache: its keys are `<kernel>::<launch key>`, the kernel before the first `::`."""
+    def move(key):
+        kernel, sep, rest = key.partition("::")
+        return f"{table[kernel]}::{rest}" if sep and kernel in table else None
+    return _move_keys(path.read_text(), move)
+
+
+def _proofs(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    """The element-wise proof table: each variant's key is a JSON list whose first element is the kernel."""
+    def move(key):
+        if not key.startswith("["):
+            return None
+        try:
+            vid = json.loads(key)
+        except ValueError:
+            return None
+        if not (isinstance(vid, list) and vid and vid[0] in table):
+            return None
+        return json.dumps([table[vid[0]]] + vid[1:])
+    return _move_keys(path.read_text(), move)
+
+
+def _format_of(path: Path):
+    """The record format a file is, by its name, and the handler that moves its kernel positions; None for a file
+    that is no record format of this library (left untouched, listed)."""
+    name = path.name
+    if re.fullmatch(r"refused\.\d+g\.jsonl", name):
+        return _refusals
+    if re.fullmatch(r"autotune_configs_.*\.json", name):
+        return _replay
+    if name == "ew_tile_proof.json":
+        return _proofs
+    if name.endswith(".json") and name.count(".") >= 2:
+        return _certificate
+    return None
 
 
 def _renamed(path: Path, table: Dict[str, str]) -> Path:
-    """The path a record file takes: `<recorded>.<dtype>.json` -> `<stable>.<dtype>.json`; else itself."""
-    stem, _, rest = path.name.partition(".")
-    if path.suffix == ".json" and stem in table and rest.count(".") == 1:
-        return path.with_name(f"{table[stem]}.{rest}")
-    return path
+    """The path a certificate takes: `<recorded>.<dtype>.json` -> `<stable>.<dtype>.json`; else itself."""
+    if _format_of(path) is not _certificate:
+        return path
+    stem, dtype = path.name[:-len(".json")].rsplit(".", 1)
+    return path.with_name(f"{table[stem]}.{dtype}.json") if stem in table else path
 
 
 def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> Dict[str, List]:
-    """Plan, and with `apply` make, the move of every record under `directory` to the stable names (`renames`):
-    {"files": [(old, new)], "rewritten": [(file, names replaced)], "unmatched": [record files named after no kernel
-    of the library]}. Every target is checked before a single byte is written: a rename onto an existing file, or two
-    files onto one, is refused by name."""
+    """Plan, and with `apply` make, the move of every record under `directory` to the stable names (`renames`), at
+    the positions each record format declares as a kernel name and nowhere else:
+
+      * a certificate `<kernel>.<dtype>.json`: its file name and its `kernel` field;
+      * a refusal register `refused.<class>g.jsonl`: each line's `kernel` field;
+      * a replay cache `autotune_configs_*.json`: the kernel before `::` in each key;
+      * the element-wise proof table `ew_tile_proof.json`: the kernel each variant's key names first.
+
+    Any other string, even one equal to a recorded name, is never touched; a file of no record format is listed,
+    never read for names. Returns {"files": [(old, new)], "rewritten": [(file, positions moved)], "unmatched":
+    [certificates named after no kernel of the library], "other": [files of no record format]}. Every target and
+    every position is checked before a single byte is written: a rename onto an existing file, two files onto one, or
+    a kernel token found outside its position is refused by name."""
     table = renames()
     stable = set(table.values()) | set(declared())
     root = Path(directory)
-    files, rewritten, unmatched, targets = [], [], [], {}
+    files, rewritten, unmatched, other, targets = [], [], [], [], {}
+    plan: List[Tuple[Path, str]] = []
     for path in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in (".json", ".jsonl")):
+        handler = _format_of(path)
+        if handler is None:
+            other.append(str(path))
+            continue
         new = _renamed(path, table)
         if new != path:
             if new.exists() or new in targets:
@@ -164,12 +248,9 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
                                     f"{'exists' if new.exists() else 'another file takes'}")
             targets[new] = path
             files.append((str(path), str(new)))
-        elif path.suffix == ".json" and path.name.count(".") >= 2:
-            if path.name.rsplit(".", 2)[0] not in stable:
-                unmatched.append(str(path))
-    plan: List[Tuple[Path, str]] = []
-    for path in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in (".json", ".jsonl")):
-        new_text, count = _rewrite(path.read_text(), table)
+        elif handler is _certificate and path.name[:-len(".json")].rsplit(".", 1)[0] not in stable:
+            unmatched.append(str(path))
+        new_text, count = handler(path, table)
         if count:
             rewritten.append((str(path), count))
             plan.append((path, new_text))
@@ -178,4 +259,4 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
             path.write_text(new_text)
         for old, new in files:
             os.replace(old, new)
-    return {"files": files, "rewritten": rewritten, "unmatched": unmatched}
+    return {"files": files, "rewritten": rewritten, "unmatched": unmatched, "other": other}
