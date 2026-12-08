@@ -1984,7 +1984,7 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
 def _make_contig_tensor(ptr: int, shape: tuple, strides: tuple, dtype: DType,
                         dev_str: str, dev_idx: int, numel: int, elem_size: int, nbytes: int) -> 'Tensor':
     """Construct a contiguous owning Tensor directly without re-running math.prod / is_contiguous."""
-    t = object.__new__(Tensor)
+    t = Tensor.__new__(Tensor)
     t._data_ptr = ptr
     t._shape = shape
     t._strides = strides

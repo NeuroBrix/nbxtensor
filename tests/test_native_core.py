@@ -156,3 +156,13 @@ def test_fast_empty_and_rust_drop_roundtrip():
     assert np.free_bytes == 0x200000
     assert np.block_count() == 1
     np.clear()
+
+
+def test_make_contig_tensor_works_with_native_tensor_base():
+    """_make_contig_tensor must use Tensor.__new__(Tensor), not object.__new__(Tensor)."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    t = nt._make_contig_tensor(0, (2, 3), (3, 1), DType.float16, "cuda", 0, 6, 2, 12)
+    assert isinstance(t, nt.Tensor)
+    assert t._shape == (2, 3) and t._nbytes == 12
