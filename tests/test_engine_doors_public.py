@@ -152,3 +152,39 @@ def test_engine_needed_public_doors_present_and_documented():
     assert inspect.getdoc(DT.policy)
     assert "safetensors" in IO.__all__
     assert inspect.getdoc(IO.safetensors)
+
+
+def test_module_getter_doors_actually_resolve():
+    for getter_name in (
+        "tiling_sizes",
+        "autotune_bucket",
+        "autotune_cache",
+        "autotune_harness",
+        "autotune_settings",
+        "launch_observer",
+        "launch_keys",
+        "certified",
+        "oracles",
+    ):
+        mod = getattr(T, getter_name)()
+        assert mod is not None, f"tuning.{getter_name}() returned None"
+
+    for getter_name in (
+        "install_help",
+        "cpu_backend",
+        "metal_backend",
+        "backend_floor",
+        "level_zero",
+        "device_names",
+        "process_memory",
+        "device_measure",
+        "install_metal",
+        "runtime",
+        "cpu_blas",
+        "host_measure",
+        "frozen_plan",
+        "device_facts",
+        "device_files",
+    ):
+        mod = getattr(D, getter_name)()
+        assert mod is not None, f"device.{getter_name}() returned None"

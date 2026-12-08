@@ -251,7 +251,7 @@ def launch_keys():
 
 def tiling_sizes():
     """Return the declared tiling-size policy module."""
-    from nbxtensor._impl.ops import tiling_sizes as _tiling_sizes
+    from nbxtensor.ops import tiling_sizes as _tiling_sizes
     return _tiling_sizes
 
 
@@ -275,7 +275,7 @@ def OperandSpec(*args, **kwargs):
 
 def autotune_bucket():
     """Return the autotune bucket-ladder module."""
-    from nbxtensor._impl.ops import autotune_bucket as _mod
+    from nbxtensor.ops import autotune_bucket as _mod
     return _mod
 
 
@@ -293,13 +293,13 @@ def autotune_harness():
 
 def autotune_settings():
     """Return the autotune store and miss-explainer settings module."""
-    from nbxtensor._impl.ops import autotune_settings as _mod
+    from nbxtensor.ops import autotune_settings as _mod
     return _mod
 
 
 def launch_observer():
     """Return the kernel launch-observer module."""
-    from nbxtensor._impl.ops import launch_observer as _mod
+    from nbxtensor.ops import launch_observer as _mod
     return _mod
 
 
