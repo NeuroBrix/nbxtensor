@@ -8,7 +8,8 @@ import pytest
 
 import nbxtensor
 from nbxtensor.backend.backend_constants import FACT_SOURCES
-from nbxtensor.device import Device, DeviceNotNamed
+from nbxtensor.device import Device
+from nbxtensor.errors import DeviceNotNamed
 
 
 def test_the_package_names_the_type_the_device_door_defines():
@@ -62,6 +63,7 @@ def test_naming_a_device_opens_no_runtime():
 def test_device_default_reads_backend_facts_and_handles_no_runtime(monkeypatch):
     from nbxtensor.backend import runtime
     from nbxtensor import device as dev_mod
+    from nbxtensor.errors import DeviceQueryFailed
 
     monkeypatch.setattr(runtime, "gpu_backend", lambda: "metal")
     monkeypatch.setattr(dev_mod, "count", lambda: 1)
@@ -78,10 +80,10 @@ def test_device_default_reads_backend_facts_and_handles_no_runtime(monkeypatch):
     assert Device.default() == Device("cpu", 0)
 
     def _query_refused():
-        raise dev_mod.DeviceQueryError("driver refused count")
+        raise DeviceQueryFailed("driver refused count")
 
     monkeypatch.setattr(dev_mod, "count", _query_refused)
-    with pytest.raises(dev_mod.DeviceQueryError, match="driver refused count"):
+    with pytest.raises(DeviceQueryFailed, match="driver refused count"):
         Device.default()
 
     def _no_runtime():

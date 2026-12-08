@@ -106,16 +106,17 @@ def install_shadow(devices: int = 1) -> None:
 
     Refused (`DevicesVisible`) while the driver sees a device. A runtime installed without its driver (it refuses to
     count, and no driver library of the backend table loads) sees none: the shadow installs. A driver library that
-    loads while the runtime refuses is a broken driver: its `DeviceQueryError` stands. Install before the kernels are
+    loads while the runtime refuses is a broken driver: its `DeviceQueryFailed` stands. Install before the kernels are
     defined: an autotuned kernel defined earlier keeps its benchmark (its launch observer reaches `shadow_launch` only
     through the wrapper the library puts on a kernel at its definition)."""
     if _INSTALLED[0]:
         return
-    from nbxtensor.memory.allocator import DeviceAllocator as DA, DeviceQueryError
+    from nbxtensor.errors import DeviceQueryFailed
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
     from nbxtensor.backend import launcher as _launcher
     try:
         visible = DA.device_count()
-    except DeviceQueryError:
+    except DeviceQueryFailed:
         if _a_driver_loads():
             raise                       # a driver is installed and refuses: a broken driver, never "no device"
         visible = 0                     # the runtime is there without its driver (CUDA error 35): no device in sight

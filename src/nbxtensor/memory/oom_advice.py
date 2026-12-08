@@ -11,12 +11,12 @@ cannot compute: with no shape it talks about bands and card size, and it mention
 a spatial extent only when it is given the shape to derive one from.
 
 It lives under `kernels/` because both execution modes raise the same
-`DeviceOOMError` and both need the same sentence — and because `kernels/` is
+`OutOfDeviceMemory` and both need the same sentence — and because `kernels/` is
 already free of torch, so the triton branch can import it without an R33
 question.
 """
-
 from __future__ import annotations
+
 
 import math
 from typing import Iterable, List, Optional, Sequence
@@ -31,7 +31,7 @@ def _mb(n: int) -> str:
 def what_would_have_fit(oom, shape: Optional[Sequence] = None) -> str:
     """One sentence naming what would have made the refused allocation fit.
 
-    `oom` is a `DeviceOOMError` carrying `requested` and `driver_free`. Returns
+    `oom` is a `OutOfDeviceMemory` carrying `requested` and `driver_free`. Returns
     an empty string when it carries neither — a sentence built on a figure the
     driver never gave would be a guess wearing the clothes of a measurement.
 
@@ -82,10 +82,10 @@ def annotate(message: str, cause, shape: Optional[Sequence] = None) -> str:
     failure into one that reads as a memory problem.
     """
     try:
-        from nbxtensor.memory.allocator import DeviceOOMError
+        from nbxtensor.errors import OutOfDeviceMemory
     except Exception:          # pragma: no cover - import cycle safety
         return message
-    if not isinstance(cause, DeviceOOMError):
+    if not isinstance(cause, OutOfDeviceMemory):
         return message
     advice = what_would_have_fit(cause, shape)
     return f"{message} | what would have fit: {advice}" if advice else message
@@ -130,11 +130,12 @@ def _holders(obj, depth: int, ignore: set) -> str:
 def _block_lines(bucket: int) -> List[str]:
     """Every device's blocks in use: the total, and the sizes of at least `bucket` bytes by their totals."""
     from collections import Counter
-    from nbxtensor.memory.allocator import DeviceAllocator as DA, DeviceQueryError
+    from nbxtensor.errors import DeviceQueryFailed
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
     out = []
     try:                                    # an out-of-memory report never hides behind a refused count: it says it
         ndev = DA.device_count()
-    except DeviceQueryError as exc:
+    except DeviceQueryFailed as exc:
         return [f"[LIVE_BLOCKS] the devices could not be counted: {exc}"]
     for d in range(ndev):
         blocks = DA.blocks_in_use(d)

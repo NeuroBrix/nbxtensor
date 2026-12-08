@@ -46,8 +46,8 @@ Nothing in that paragraph is Metal-shaped, and that is the point.
 R33 preserved — no torch, at the boundary included.
 R34 preserved — nothing here is keyed on a model name.
 """
-
 from __future__ import annotations
+
 
 from dataclasses import dataclass
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
