@@ -145,7 +145,7 @@ def _col2im1d_recipe(S):
     exactly L_in x C_out x K elements (the GEMM's [L_in, C_out x K]), the output exactly C_out x L_out. Grid
     (C_out, cdiv(L_out, tile)), the call site's `ew_grid_of(C_out, per_tile(L_out))`."""
     from nbxtensor.ops.elementwise_launch import per_tile
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     taps = int(S.attr("TAPS")[1])
     C_out = int(S.int("C_out", 2))
     strides = [v for v in range(1, 400) if holds(S.attr("stride"), v)][:20]

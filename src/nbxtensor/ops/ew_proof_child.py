@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Any, Dict, List, Tuple
+from nbxtensor.errors import ProofCouldNotRun, DeviceFault
 
 # The job is pickled by the parent into its own private temporary directory (mkdtemp, mode 0700) and read back only
 # by the worker it starts: it carries dtype objects and constexpr values JSON cannot hold. Nothing outside this
@@ -65,16 +66,6 @@ UNRUN_EXIT = 77
 #: (~300 MiB) plus guarded synthetic buffers never OOMs a card already holding a loaded model.
 MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
 
-
-class ProofCouldNotRun(RuntimeError):
-    """The proof's worker did not reach a verdict on a candidate: an exception that is no device fault (a refusal of
-    the launcher, a recipe error, anything raised before the launch), a signal, a timeout, an unexplained exit. The
-    variant is refused by name; nothing is recorded of the candidate."""
-
-
-class DeviceFault(RuntimeError):
-    """In the worker: a device fault of the candidate running (a kernel fault status at its launch or at the
-    synchronize after it, or a shader-validation report on Metal) — the one outcome recorded as a tile's fault."""
 
 
 class _View:

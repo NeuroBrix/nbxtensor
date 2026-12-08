@@ -14,6 +14,7 @@ import pytest
 
 from nbxtensor.ops import ew_proof
 from nbxtensor.ops.ew_tile import EwTile, class_tiles, declared_independence, tile_dependent, tile_independent
+from nbxtensor import errors as _errors
 
 
 def test_a_class_tile_is_its_number_and_keys_apart_from_it():
@@ -111,7 +112,7 @@ def test_a_class_tile_launch_with_a_fixed_grid_is_refused_by_name():
         __name__ = "k"
         fn = type("F", (), {"__module__": "m"})
     tiles = {"tile": EwTile(2048, 65536, "tile")}
-    with pytest.raises(ew_proof.TileUnproven, match="grid is fixed by the caller"):
+    with pytest.raises(_errors.TileUnproven, match="grid is fixed by the caller"):
         ew_proof.settle(K(), (2, 16), {}, [], {"num_warps": 8}, tiles)
 
 

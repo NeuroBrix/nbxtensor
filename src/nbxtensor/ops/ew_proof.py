@@ -71,6 +71,8 @@ import os
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from nbxtensor.errors import TileUnproven
+from nbxtensor import errors as _errors
 
 HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no fault, and for a tile-independent "
           "kernel the same bits as the agreeing candidates on the same inputs. A defect every candidate shares passes "
@@ -79,9 +81,6 @@ HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no f
 TABLE = "ew_tile_proof.json"
 FLOOR = 3                   # the agreeing set holds at least this many candidates (ruling 13:1x, condition 2)
 
-
-class TileUnproven(RuntimeError):
-    """A variant of the element-wise class whose tile cannot be proven."""
 
 
 # ---------------------------------------------------------------------------
@@ -390,7 +389,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
                        "says proven for a tail no run met")
     try:
         launches = ew_synthetic.synthesise(kernel, specialization, cands)
-    except ew_synthetic.NotSynthesisable as why:
+    except _errors.NotSynthesisable as why:
         return _unkept(kernel, guard, str(why))
     unseen = canary(guard)
     if unseen:
@@ -401,7 +400,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
     try:
         results, differ = ew_proof_child.run_candidates(where, cands)
         rec = judge(independent, cands, results, differ)
-    except ew_proof_child.ProofCouldNotRun as why:
+    except _errors.ProofCouldNotRun as why:
         return _unkept(kernel, guard, f"ZERO FALLBACK: the proof of {kernel.__name__} (variant "
                        f"{stamp_key({'v': vid})}) could not run: {why}. {remedy(kernel.__name__, vid)}")
     finally:
@@ -498,7 +497,7 @@ def canary(guard: str) -> str:
                                               f"guard ({guard}): it does not guard on this device")
             if seen and identity is not None:
                 table().keep_canary(guard, identity)
-        except ew_proof_child.ProofCouldNotRun as why:
+        except _errors.ProofCouldNotRun as why:
             _CANARY_UNRUN.add(guard)
             unrun = f"the guard's canary could not run ({why})"
             print(f"[ew-proof] the guard's canary ({guard}): {unrun}", file=sys.stderr)
