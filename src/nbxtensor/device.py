@@ -64,6 +64,20 @@ class Device:
             raise DeviceNotNamed(f"Device.parse({s!r}): a device is written 'kind' or 'kind:index' (index digits)")
         return cls(parts[0], int(parts[1]) if len(parts) == 2 else 0)
 
+    @classmethod
+    def default(cls) -> "Device":
+        """The default device read from the runtime's backend facts: the active GPU backend at current()
+        when a device is visible, or cpu:0 when no GPU runtime is installed or count() == 0.
+        DeviceQueryError from count() or current() propagates."""
+        from nbxtensor.backend.runtime import NoGpuRuntime, gpu_backend
+        try:
+            kind = gpu_backend()
+        except NoGpuRuntime:
+            return cls("cpu", 0)
+        if count() == 0:
+            return cls("cpu", 0)
+        return cls(kind, current())
+
 
 def _ordinal(device: Union[int, Device], door: str, host_answer: str) -> int:
     """The runtime ordinal `device` names for a device door: an int as given, a `Device` by its index. The host has no
