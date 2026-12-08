@@ -7,6 +7,7 @@ __all__ = [
     "DevicesVisible",
     "enable_shadow_devices",
     "first_vmm_replay",
+    "measure_miss_copy",
     "measure_vmm_chunk",
     "vmm_granularity",
 ]
@@ -47,6 +48,12 @@ def measure_vmm_chunk(
     """Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`."""
     from nbxtensor._impl.trace_replay import chunk_by_replay
     return chunk_by_replay(device, granularity, ks, reps, off_first=off_first)
+
+
+def measure_miss_copy(nbytes: int, reps: int, blocks, warps, experts: int) -> dict:
+    """Benchmark host-to-device miss-copy configurations and return the fastest `(block, warps, gbps, grid)`."""
+    from nbxtensor.ops.moe_device_residency import measure_miss_copy as _measure_miss_copy
+    return _measure_miss_copy(nbytes, reps, blocks, warps, experts)
 
 
 def __getattr__(name: str):
