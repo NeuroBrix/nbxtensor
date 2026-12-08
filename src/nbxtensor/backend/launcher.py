@@ -2292,7 +2292,7 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
         kept = _screen_configs(tuner, configs, key, meta=meta, record_key=record_key)
         # the set handed to the timer, sorted so two runs compare line for line (the compile pool's proof: the same
         # set at one compile child as at N)
-        _log.debug(f"[AUTOTUNE_SCREEN_SET] {getattr(tuner.base_fn, "__name__", str(tuner))} at key {key}: to the timer "
+        _log.debug(f"[AUTOTUNE_SCREEN_SET] {_name_of(tuner)} at key {key}: to the timer "
                    f"{sorted(str(c) for c in kept)}")
         return kept
     finally:

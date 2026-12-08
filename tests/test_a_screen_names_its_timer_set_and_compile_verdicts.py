@@ -21,7 +21,6 @@ def _host_buffers(monkeypatch):
 
 class _Kernel:
     compiles_nothing = True
-    __name__ = "verdict_probe_kernel"
 
     def run(self, x, out, B=1, **kw):
         if B == 4:
@@ -33,6 +32,7 @@ def _tuner():
     t = type("Tuner", (), {})()
     x, out = np.arange(64, dtype=np.float32), np.zeros(64, dtype=np.float32)
     t.base_fn, t.fn, t.arg_names, t.nargs = _Kernel(), _Kernel(), ["x", "out"], {"x": x, "out": out}
+    t.__kernel_name__ = "verdict_probe_kernel"    # its own identity (`kernel_identity`): both lines name it
     return t
 
 
@@ -52,6 +52,7 @@ def test_the_set_and_the_verdicts_are_logged_sorted(monkeypatch, caplog):
         assert f"B: {b}" in verdicts and said in verdicts
     assert verdicts.index("B: 1") < verdicts.index("B: 2") < verdicts.index("B: 4") < verdicts.index("B: 8")
     timer = lines["[AUTOTUNE_SCREEN_SET]"]
+    assert "verdict_probe_kernel at key ('k', 1)" in timer
     assert "B: 8" not in timer and all(f"B: {b}" in timer for b in (1, 2, 4))
     import ast
     assert sorted(str(c) for c in kept) == ast.literal_eval(timer.split("to the timer ", 1)[1])
