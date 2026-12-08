@@ -173,7 +173,7 @@ def test_a_launch_that_states_its_warps_and_stages_asks_no_backend(monkeypatch):
     def no_backend(kernel):
         raise AssertionError("the backend was asked for a default the launch states")
     monkeypatch.setattr(launcher, "_binder", no_backend)
-    monkeypatch.setattr(ew_proof, "_DEFAULTS", {})
+    monkeypatch.setattr(launcher, "_OPTION_DEFAULTS", {})
 
     class K:
         __name__ = "k"

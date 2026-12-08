@@ -146,15 +146,10 @@ def _is_tile(v) -> bool:
     return isinstance(v, EwTile)
 
 
-_DEFAULTS: Dict[tuple, int] = {}
-
-
 def _default_option(kernel, name: str) -> int:
-    """The warps or stages the backend compiles when the launch names none (its own option defaults)."""
-    if (id(kernel), name) not in _DEFAULTS:
-        from nbxtensor.backend.launcher import _binder
-        _DEFAULTS[(id(kernel), name)] = int(getattr(_binder(kernel)[2].parse_options({}), name))
-    return _DEFAULTS[(id(kernel), name)]
+    """The warps or stages the backend compiles when the launch names none (the launcher keeps the backend's own)."""
+    from nbxtensor.backend.launcher import option_default
+    return option_default(kernel, name)
 
 
 # ---------------------------------------------------------------------------
