@@ -17,8 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from nbxtensor.tensor import Tensor
-from nbxtensor.dtype.nbx_dtype import DType
-import nbxtensor as _nbx  # the family the moved names live in (M2 split)
+import nbxtensor as _nbx
 
 
 def test_negative_indices_wrap_and_every_output_element_is_written():
