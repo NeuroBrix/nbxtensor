@@ -129,7 +129,7 @@ class HostPinnedPool:
             ptr = int(self._alloc_fn(bucket))
         except Exception:
             # Flush cached buffers from other buckets and retry once (OOM recovery).
-            freed = self.empty_cache()
+            freed = self.release_cached()
             if freed <= 0:
                 raise
             ptr = int(self._alloc_fn(bucket))
@@ -191,7 +191,7 @@ class HostPinnedPool:
         for dead_ptr in to_release:
             self._free_fn(dead_ptr)
 
-    def empty_cache(self) -> int:
+    def release_cached(self) -> int:
         """Release all cached (unused) host buffers via ``free_fn``.
 
         Returns the total number of bytes freed back to the backend.
@@ -304,7 +304,7 @@ def release_host_pinned() -> int:
     """Release all cached buffers held by the default ``HostPinnedPool``."""
     if _DEFAULT_ALLOCATOR is None:
         return 0
-    return _DEFAULT_ALLOCATOR.empty_cache()
+    return _DEFAULT_ALLOCATOR.release_cached()
 
 
 def host_pinned_pool_stats() -> Dict[str, Optional[int]]:

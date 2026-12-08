@@ -25,7 +25,7 @@ Moved from the NeuroBrix certifier (2026-11-12).
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -932,6 +932,72 @@ def _gdr(k):
     return run, (oracle if k.values else None), "o_ptr"
 
 
+#: The chunked gated delta rule's three kernels, each by the index of the census cell's dtype among its key's dtype
+#: tags (`launch_keys.gated_delta_rule_chunked_launches`): the prepare kernel's v, the state kernel's k (it reads no
+#: v; q, k, v and beta share the cell's dtype), the output kernel's output (v's dtype). The main output each key is
+#: filed and judged under is the screen's (`screen_oracle.ORACLES`).
+_GDR_CHUNKED_CELL_DTYPE = {"gated_delta_rule_chunked.prepare": 1, "gated_delta_rule_chunked.state": 0,
+                           "gated_delta_rule_chunked.output": -1}
+
+
+def _gdr_chunked(k):
+    """One kernel of the chunked gated delta rule through the op's own chunked wrapper
+    (`gated_delta_rule_chunked_wrapper`, which forms the three keys), at the call `gdr_drawn_at` names for the key's
+    dimensions and cell dtype and the attributes `_GDR_CERTIFIED_AT` holds: q, k, v and beta at the cell's dtype, g a
+    float32 log-decay (at most zero), beta at least zero, a float32 state in (the call the census measures:
+    tools/measure_the_chunked_gated_delta_rule.py). The kernel under test reads what the kernels before it wrote on
+    the device, so its reference is its own STAGE in float64 from the launch's own operands (`launch_oracle`, the
+    screen's `screen_oracle.ORACLES` entry: `oracles.fp64.delta_rule_prepare_oracle`, `_state_oracle`,
+    `_output_oracle`), every buffer it writes judged; never a chain from the drawn inputs, which would charge it the
+    rounding of the kernels before it. A launch whose operands cannot be read is refused by name (`oracle_fn`)."""
+    from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_workspace
+    cell_dt = k.dts[_GDR_CHUNKED_CELL_DTYPE[k.short]]
+    dk, dv = int(k.key[0]), int(k.key[1])
+    at = gdr_drawn_at(dk, dv, cell_dt)
+    B, L, Hk, Hv = at["B"], at["L"], at["Hk"], at["Hv"]
+    ins = [("q", (B, L, Hk, dk), cell_dt), ("k", (B, L, Hk, dk), cell_dt), ("v", (B, L, Hv, dv), cell_dt),
+           ("g", (B, L, Hv), "fp32"), ("beta", (B, L, Hv), cell_dt), ("state", (B, Hv, dk, dv), "fp32")]
+    made = [((B, L, Hv, dv), cell_dt), ((B, Hv, dk, dv), "fp32")] + \
+        [(shape, "fp32") for shape in gated_delta_rule_chunked_workspace(B, L, Hv, dk, dv).values()]
+    k.room.refuse([(shape, dt) for _, shape, dt in ins] + made, k.short)
+    named = {name: k.arr(shape, dt) for name, shape, dt in ins}
+    if k.values:
+        named["g"], named["beta"] = _signed(named["g"], -1.0), _signed(named["beta"], 1.0)
+    a = dict(_GDR_CERTIFIED_AT, scale=float(dk) ** -0.5)
+
+    def run():
+        from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
+        return gated_delta_rule_chunked_wrapper(*(upload(named[n]) for n in ("q", "k", "v", "g", "beta", "state")),
+                                                compute_dtype=_nbx("fp32"), **a)[0]
+
+    def oracle():
+        raise RuntimeError(f"{k.short} at {k.key!r}: its reference is its stage from the launch's own operands "
+                           f"(`launch_oracle`), and they could not be read: not certified")
+    from nbxtensor.ops import screen_oracle as _so
+    return run, (oracle if k.values else None), _so.ORACLES[k.short][1]
+
+
+def _gdr_stage_oracle(short: str, named: Dict[str, Any]):
+    """The float64 reference of one chunked delta rule kernel's launch from its own operands (`screen_oracle`'s stage
+    entry): its main output, every other buffer it writes (float32, `F.WithOutputs`) and, for the state kernel
+    launched with a state, the same launch WITHOUT one (HAS_STATE off, its state in the state-out buffer, as the
+    wrapper launches a prompt's first call: `F.LaunchVariant`), judged from zeros. None when an operand cannot be
+    read."""
+    from nbxtensor.ops import screen_oracle as _so
+    fn, main = _so.ORACLES[short]
+    refs = fn(named)
+    if refs is None or not isinstance(refs, dict):
+        return refs
+
+    def outputs(r):
+        return F.WithOutputs(r[main], {n: ("fp32", ref) for n, ref in r.items() if n != main})
+    if short != "gated_delta_rule_chunked.state" or not named.get("HAS_STATE"):
+        return outputs(refs)
+    zero = outputs(fn({**named, "HAS_STATE": False}))
+    no_state = F.LaunchVariant({"HAS_STATE": False}, zero, alias={"s_in_ptr": "s_out_ptr"})
+    return F.WithOutputs(refs[main], outputs(refs).also, variants={"no state": no_state})
+
+
 _FAMILIES = {"matmul": _mm, "matmul.addmm": _mm, "elementwise.launch": _ew, "gemv_vec": _gemv,
              "addmv": _gemv, "baddbmm": _bmm, "attention.flash_m8n8k4": _flash,
              "attention.flash.forward": _flash, "mean.forward": _row_reduce,
@@ -945,7 +1011,7 @@ _FAMILIES = {"matmul": _mm, "matmul.addmm": _mm, "elementwise.launch": _ew, "gem
              "layernorm.forward": _row_norm, "rmsnorm.forward": _row_norm,
              "softmax.forward": _softmax, "softmax.forward_looped": _softmax,
              "conv2d.forward": _conv, "depthwise_conv2d": _depthwise, "moe_route": _moe_route,
-             "gated_delta_rule.scan": _gdr}
+             "gated_delta_rule.scan": _gdr, **{short: _gdr_chunked for short in _GDR_CHUNKED_CELL_DTYPE}}
 
 
 def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, values: bool = True,
@@ -969,13 +1035,16 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
 # ---------------------------------------------------------------------------------------------------------------------
 # the launch under test: every candidate configuration against the reference, then the clock
 # ---------------------------------------------------------------------------------------------------------------------
-def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[F.RowWindowedOracle]:
+def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[Union[F.WithOutputs, F.RowWindowedOracle]]:
     """The float64 reference of THE LAUNCH THE AUTOTUNER SEES, from the kernel's own named operands
     (`screen_oracle.windowed_reference`, row-windowed on the launch's own rows) — or None for a launch this does not
     cover (a kernel the screen does not row-window, or an output that is not a 2-D matrix), whose synthesised reference
     then stands. A product the wrapper streams in bands is keyed on its whole shape: each band is proven against its
-    own operands, never against windows cut from one whole-shape reference."""
+    own operands, never against windows cut from one whole-shape reference. A kernel of the chunked gated delta rule
+    is its stage from its own operands, whole (`_gdr_stage_oracle`)."""
     from nbxtensor.ops import screen_oracle as _so
+    if qual in _GDR_CHUNKED_CELL_DTYPE:
+        return _gdr_stage_oracle(qual, {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})})
     if qual not in _so.ROW_WINDOWABLE:
         return None
     try:

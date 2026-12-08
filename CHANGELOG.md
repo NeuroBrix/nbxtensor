@@ -116,6 +116,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Long-sequence linear attention in float32 is now faster than the serial scan** on a card without a float32
+  matrix unit, where it was about five times slower. The step that carries the state from chunk to chunk now sums its
+  two products in slices, so no thread holds a whole axis of their operands; summed whole, every setting of that step
+  spilled its registers to memory. On a V100 that step takes 2.1 ms at 4 096 tokens and 8.3 ms at 16 384 (it took
+  29.3 and 119.4) and spills nothing; the whole operation takes 6.5 and 24.9 ms against the serial scan's 7.2 and
+  28.4 (it took 34.6 and 139.4). The slice width is a setting the tuner chooses; the result stays within the same
+  exact-reference bound.
+- **The three kernels of the long-sequence linear-attention path can now be certified on a card**, as the serial
+  scan can: each is drawn at the calls the op is known to take and every candidate is judged against its own exact
+  stage, read from the very buffers the kernels before it wrote, on every buffer it writes and on the call without a
+  state too. Before, certification stopped on these three kernels with no way to draw them. A long call of these
+  kernels is now checked against the same exact stages on a few row windows when it is too large to check whole;
+  before, it was decided by agreement between candidates, and the step that writes over its own input gave each
+  candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
+  scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
+  both interpreters and the memory the reference found free.
 - **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
   (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
   read its output length past the end of an empty buffer.

@@ -603,6 +603,22 @@ class DeviceAllocator:
         cls._cuda_live_bytes[dev] = 0
         return held
 
+    @classmethod
+    def reset_for_test(cls) -> None:
+        """Reset allocator pool, device generations, and peak counters between unit tests."""
+        devs = (
+            set(cls._cuda_live_bytes)
+            | set(cls._POOL.free)
+            | set(cls._POOL.ranges)
+            | set(cls._cuda_peak_bytes)
+        )
+        for dev in devs:
+            cls.retire_device(dev)
+        cls._retired_ptrs.clear()
+        cls._cuda_peak_bytes.clear()
+        cls._POOL.cached_peak.clear()
+        cls.reset_bytes_peak()
+
     @staticmethod
     def _pool_flush(dev: Optional[int] = None) -> int:
         """Return every wholly free segment to the driver (a segment still holding a live block stays). Returns the

@@ -1,0 +1,107 @@
+"""Single private backend seam for executing nbxtensor operations.
+
+Every public operation reaches its implementation through this seam
+(`execute` / `get_op`), taking only tensors, shapes, dtypes, and devices.
+A future Rust driver backend replaces `TritonBackend` here without changing
+any public API or engine caller.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import importlib
+from typing import Any, Callable, Optional, Protocol, Tuple, runtime_checkable
+
+
+@dataclass(frozen=True)
+class TensorDesc:
+    """Plain-data FFI tensor descriptor mapped one-to-one by a Rust driver backend."""
+
+    ptr: int
+    shape: Tuple[int, ...]
+    strides: Tuple[int, ...]
+    dtype: str
+    device: str
+
+
+def describe_tensor(tensor: Any) -> TensorDesc:
+    """Extract plain FFI data (ptr, shape, strides, dtype, device) from a Tensor-like object."""
+    ptr = int(getattr(tensor, "data_ptr")() if callable(getattr(tensor, "data_ptr", None)) else getattr(tensor, "ptr", 0))
+    shape = tuple(int(s) for s in getattr(tensor, "shape", ()))
+    strides_attr = getattr(tensor, "stride", None)
+    strides = tuple(int(s) for s in (strides_attr() if callable(strides_attr) else getattr(tensor, "strides", ())))
+    dt = getattr(tensor, "nbx_dtype", None) or getattr(tensor, "dtype", "")
+    dtype = getattr(dt, "name", str(dt))
+    device = str(getattr(tensor, "device", ""))
+    return TensorDesc(ptr=ptr, shape=shape, strides=strides, dtype=dtype, device=device)
+
+
+@runtime_checkable
+class BackendDriver(Protocol):
+    """Contract every execution backend implements behind the public API."""
+
+    name: str
+
+    def resolve(self, op_name: str) -> Optional[Callable[..., Any]]:
+        """Return the callable implementing `op_name`, or None if unsupported."""
+        ...
+
+    def execute(self, op_name: str, *args: Any, **kwargs: Any) -> Any:
+        """Execute `op_name` with public tensor/shape/dtype/device arguments."""
+        ...
+
+
+class TritonBackend:
+    """Default Python/Triton backend adapter over nbxtensor's kernel wrappers."""
+
+    name = "triton"
+
+    def _dispatch_fn(self) -> Callable[[str], Optional[Callable[..., Any]]]:
+        for mod_name in ("nbxtensor._impl.ops.dispatch", "nbxtensor.ops.dispatch"):
+            try:
+                mod = importlib.import_module(mod_name)
+                return mod.dispatch
+            except ModuleNotFoundError:
+                continue
+        raise NotImplementedError("nbxtensor._impl.backend: no ops.dispatch module available")
+
+    def resolve(self, op_name: str) -> Optional[Callable[..., Any]]:
+        """Resolve `op_name` from the Triton op dispatch table."""
+        return self._dispatch_fn()(op_name)
+
+    def execute(self, op_name: str, *args: Any, **kwargs: Any) -> Any:
+        """Execute `op_name` through the Triton op dispatch table."""
+        fn = self.resolve(op_name)
+        if fn is None:
+            from nbxtensor.errors import NotOnThisBackend
+            raise NotOnThisBackend(f"nbxtensor: {op_name!r} is not implemented on backend {self.name!r}")
+        return fn(*args, **kwargs)
+
+
+_ACTIVE_BACKEND: BackendDriver = TritonBackend()
+
+
+def get_backend() -> BackendDriver:
+    """Return the active backend driver."""
+    return _ACTIVE_BACKEND
+
+
+def set_backend(backend: BackendDriver) -> BackendDriver:
+    """Swap the active backend driver and return the previous one."""
+    global _ACTIVE_BACKEND
+    prev = _ACTIVE_BACKEND
+    _ACTIVE_BACKEND = backend
+    return prev
+
+
+def get_op(op_name: str) -> Callable[..., Any]:
+    """Return a callable executing `op_name` through the active backend seam."""
+    fn = _ACTIVE_BACKEND.resolve(op_name)
+    if fn is None:
+        from nbxtensor.errors import NotOnThisBackend
+        raise NotOnThisBackend(f"nbxtensor: {op_name!r} is not implemented on backend {_ACTIVE_BACKEND.name!r}")
+    return fn
+
+
+def execute(op_name: str, *args: Any, **kwargs: Any) -> Any:
+    """Execute `op_name` through the active backend seam."""
+    return _ACTIVE_BACKEND.execute(op_name, *args, **kwargs)

@@ -28,7 +28,10 @@ refused by name, never ignored. Every name is resolved at first use: `import nbx
 
 ```python
 import nbxtensor as nt
+import nbxtensor.errors
 import nbxtensor.nn.functional as F
+from nbxtensor.errors import ShapeRefused, DTypeRefused, DeviceRefused, NotOnThisBackend
+from nbxtensor.memory import reset_for_test, PagedKVCache
 ```
 
 #### `nbxtensor` — pointwise (`nbxtensor/functional/pointwise.py`)

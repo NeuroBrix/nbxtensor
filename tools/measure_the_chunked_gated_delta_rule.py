@@ -22,12 +22,17 @@ census itself is changed by hand from it, never by this script.
 
 fla runs in a CHILD process (`--fla-child`), the only process that imports torch: the library is measured in a process
 where torch is absent (the library's Triton branch never imports it). fla is the reference only: nothing of it is
-imported by the library.
+imported by the library. The child runs under `--fla-python`, the interpreter of an environment where fla and its torch
+import as shipped (the reference is never patched to import: an interpreter it does not support is another
+environment, not a shim); without it, the measuring interpreter. The result names both interpreters and their
+versions (`interpreters`). The reference child starts on a card the measuring parent has given back (its pool's
+parked blocks returned to the driver), and each point names the card's free memory at that start.
 
 Run (on the card's host, the library installed or `src` on PYTHONPATH, fla and torch in the same python for the child):
     python tools/measure_the_chunked_gated_delta_rule.py --card "<the card's name>" --device cuda:0 \
         --warmup 3 --reps 10 --out <result.json>
-Optional: --cells i,j (census cell indexes; default every cell), --lengths a,b (a subset of each cell's lengths).
+Optional: --cells i,j (census cell indexes; default every cell), --lengths a,b (a subset of each cell's lengths),
+--fla-python <interpreter> (the reference child's; default the measuring interpreter).
 Exit 0 on PASS, 1 on FAIL, 2 when the run could not be made (a named error).
 """
 from __future__ import annotations
@@ -105,9 +110,33 @@ def fla_child(spec):
             "device_name": torch.cuda.get_device_name(dev), "time": times}
 
 
-def run_fla(spec):
+def interpreter(python: str) -> dict:
+    """{path, version} of the interpreter `python` (its own `sys.version`), or a ValueError naming it when it does not
+    run as a Python: the result names the interpreter each side ran under."""
+    try:
+        run = subprocess.run([python, "-c", "import sys; print(sys.version.split()[0])"], capture_output=True,
+                             text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"--fla-python {python}: does not run ({type(exc).__name__}: {exc})") from exc
+    if run.returncode != 0 or not run.stdout.strip():
+        raise ValueError(f"--fla-python {python}: does not run as a Python (exit {run.returncode})")
+    return {"path": python, "version": run.stdout.strip()}
+
+
+def card_left_for_the_reference(device: str) -> int:
+    """The card handed to the reference child: every block the library's pool keeps parked given back to the driver
+    (`memory.release_cached`: the measuring parent's tensors are already freed, but a pool keeps their memory, and the
+    reference child then ran out of memory beside 10.80 GiB the parent still held, V100 16 GB, 2026-12-08), then the
+    card's free bytes as the driver reads them (`memory.device_free_bytes`), returned for the result and the log."""
+    from nbxtensor import memory
+    memory.release_cached()
+    index = int(device.rsplit(":", 1)[1]) if ":" in device else None
+    return int(memory.device_free_bytes(index))
+
+
+def run_fla(spec, python):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    child = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--fla-child", json.dumps(spec)],
+    child = subprocess.run([python, str(Path(__file__).resolve()), "--fla-child", json.dumps(spec)],
                            env=env, capture_output=True, text=True)
     if child.returncode != 0:
         return {"error": child.stderr.strip().splitlines()[-1] if child.stderr.strip() else f"exit {child.returncode}"}
@@ -186,7 +215,10 @@ def point(cell, L, args):
     arrays = Path(args.out).with_suffix(f".fla_{B}_{L}_{dt}.npz")
     spec = dict(B=B, L=L, Hk=Hk, Hv=Hv, dk=dk, dv=dv, dtype=dt, seed=seed, device=args.device, warmup=args.warmup,
                 reps=args.reps, heads=heads, arrays=str(arrays))
-    fla = run_fla(spec)
+    free = card_left_for_the_reference(args.device)
+    print(f"cell {cell} L={L}: the reference child starts with {free // 2 ** 20} MiB free on {args.device}", flush=True)
+    fla = run_fla(spec, args.fla_python)
+    fla["card_free_mib_at_start"] = free // 2 ** 20
     if "error" not in fla:
         with np.load(arrays) as z:
             fo, fs = {h: z[f"out{h}"] for h in heads}, {h: z[f"state{h}"] for h in heads}
@@ -230,6 +262,8 @@ def main(argv=None):
     ap.add_argument("--out", help="the result file (JSON) to write (required)")
     ap.add_argument("--cells", help="census cell indexes, comma-separated (default: every cell)")
     ap.add_argument("--lengths", help="a subset of the cells' lengths, comma-separated (default: every length)")
+    ap.add_argument("--fla-python", default=sys.executable,
+                    help="the interpreter of the fla reference child (default: this one)")
     ap.add_argument("--fla-child", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.fla_child:
@@ -254,6 +288,11 @@ def main(argv=None):
         print(f"measure: census cells {no_bf16} are bfloat16 and this card has no native bfloat16: pass --cells "
               f"with the others ({[i for i in chosen if i not in no_bf16]})", file=sys.stderr)
         return 2
+    try:
+        interpreters = {"library": interpreter(sys.executable), "reference": interpreter(a.fla_python)}
+    except ValueError as exc:
+        print(f"measure: {exc}", file=sys.stderr)
+        return 2
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if not commit:
         print(f"measure: {ROOT} is not a git checkout: the result must name the commit it measured", file=sys.stderr)
@@ -262,6 +301,7 @@ def main(argv=None):
     proof = {"card": a.card, "commit": commit, "date": when, "result": Path(a.out).name}
     result = {"what": "the gated delta rule: the library's chunked form, its serial scan and fla's chunk form",
               "card": a.card, "device": a.device, "commit": commit, "date": when, "warmup": a.warmup, "reps": a.reps,
+              "interpreters": interpreters,
               "rule": __doc__[__doc__.index("THE VERDICT RULE"):__doc__.index("THE PROPOSED CELL")].strip(),
               "cells": [], "proposed_cells": []}
     for i in chosen:

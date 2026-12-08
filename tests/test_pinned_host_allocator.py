@@ -237,7 +237,7 @@ def test_empty_cache_frees_all_cached_and_preserves_live():
     pool.free(p_cached_a, 4096)
     pool.free(p_cached_b, 8192)
 
-    freed = pool.empty_cache()
+    freed = pool.release_cached()
     assert freed == 4096 + 8192
     assert set(backend.free_calls) == {p_cached_a, p_cached_b}
     assert p_live in backend.live
@@ -247,11 +247,11 @@ def test_empty_cache_frees_all_cached_and_preserves_live():
     assert st["reserved_bytes"] == 4096
     assert st["cached_bytes"] == 0
 
-    # Second empty_cache is a no-op.
-    assert pool.empty_cache() == 0
+    # Second release_cached is a no-op.
+    assert pool.release_cached() == 0
 
     pool.free(p_live, 4096)
-    assert pool.empty_cache() == 4096
+    assert pool.release_cached() == 4096
     assert backend.live == {}
 
 
@@ -290,7 +290,7 @@ def test_thread_safety_concurrent_alloc_free():
                 ptr = pool.alloc(sz)
                 assert ptr != 0
                 if i % 15 == 0:
-                    pool.empty_cache()
+                    pool.release_cached()
                 pool.free(ptr, sz)
         except BaseException as exc:
             errors.append(exc)
@@ -308,7 +308,7 @@ def test_thread_safety_concurrent_alloc_free():
     assert st["cached_bytes"] <= 64 * 1024
     assert st["cache_hits"] > 0
 
-    pool.empty_cache()
+    pool.release_cached()
     assert backend.live == {}
     assert pool.stats()["reserved_bytes"] == 0
 
@@ -374,28 +374,28 @@ def test_stream_and_event_primitives():
     assert int(s1) == s1.handle
     assert ops.current_device == 0  # restored after creating s1 on device 1
 
-    ev = s1.record_event()
+    ev = s1.mark()
     assert isinstance(ev, Event)
     assert ev.enable_timing is False
     assert ("record_event", ev.handle, s1.handle) in ops.log
 
-    s2.wait_event(ev)
+    s2.after(ev)
     assert ("stream_wait_event", s2.handle, ev.handle) in ops.log
 
-    s2.wait_stream(s1)
+    s2.after(s1)
     s2.synchronize()
     assert ("stream_synchronize", s2.handle) in ops.log
 
-    # Non-timing event refuses elapsed_time.
+    # Non-timing event refuses ms_since.
     with pytest.raises(RuntimeError):
-        ev.elapsed_time(ev)
+        ev.ms_since(ev)
 
     t_start = Event(enable_timing=True, _ops=ops)
     t_end = Event(enable_timing=True, _ops=ops)
     t_start.record(s1)
     t_end.record(s1)
     t_end.synchronize()
-    assert t_start.elapsed_time(t_end) == pytest.approx(1.25)
+    assert t_end.ms_since(t_start) == pytest.approx(1.25)
 
     # Idempotent close.
     with s1 as ctx:
@@ -480,7 +480,7 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
         assert ("memcpy_async", back.data_ptr(), 0x9000, 32, 2, 888) in ops.log
         del back
         gc.collect()
-        assert pool.empty_cache() == 4096
+        assert pool.release_cached() == 4096
     finally:
         set_host_pinned_pool(prev)
 

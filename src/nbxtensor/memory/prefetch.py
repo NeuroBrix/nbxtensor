@@ -129,7 +129,7 @@ class LayerPrefetcher:
                 moved[name] = _copy_now(t, dev_str, dev_idx)
         self._buffers[key] = moved
         if enqueued:
-            self._events[key] = self._stream.record_event()
+            self._events[key] = self._stream.mark()
         return moved
 
     def wait(self, key: Hashable, compute_stream: Any = None) -> Dict[str, Any]:
@@ -138,7 +138,7 @@ class LayerPrefetcher:
         if event is not None:
             try:
                 if compute_stream is not None:
-                    compute_stream.wait_event(event)
+                    compute_stream.after(event)
                 else:
                     event.synchronize()
             finally:
