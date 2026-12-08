@@ -1538,40 +1538,45 @@ def launch(kernel, grid, *args, **kwargs):
     fast_cache = None
     fast_key = None
     if not grid_callable and _BUILD is None and _RECORDER is None:
+        global _DEVICE_ALLOCATOR
         dev = _rt._cached_device_idx()
-        if dev is not None:
-            try:
-                kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
-                sig = _fast_arg_sig(args, _param_table(kernel))
-            except TypeError:
-                sig = None
-                kw_key = None
-            if sig is not None and kw_key is not None:
-                fast_cache = _fast_cache(kernel)
-                fast_key = (dev, len(args), kw_key, sig)
-                if fast_cache is not None:
-                    hit = fast_cache.get(fast_key)
-                    if hit is not None:
-                        prep, packed_sources = hit
-                        params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
-                        drv = active_driver()
-                        if drv.wants_scratch_params:
-                            params.append(("ptr", 0))
-                            params.append(("ptr", 0))
-                        if getattr(drv, "wants_extents", False):
-                            extents = [
-                                _addressable_extent(args[idx] if idx >= 0 else val) if is_ptr else None
-                                for (_fn, idx, val), is_ptr in zip(packed_sources, prep.is_ptr)
-                            ]
-                            extents.extend([None] * (len(params) - len(extents)))
-                            drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
-                                       names=prep.names, types=prep.types,
-                                       trailing=prep.trailing, extents=extents)
-                        else:
-                            drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
-                                       names=prep.names, types=prep.types,
-                                       trailing=prep.trailing)
-                        return None
+        if dev is None:
+            if _DEVICE_ALLOCATOR is None:
+                from nbxtensor.memory.allocator import DeviceAllocator as _DA
+                _DEVICE_ALLOCATOR = _DA
+            dev = int(_DEVICE_ALLOCATOR.get_device())
+        try:
+            kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
+            sig = _fast_arg_sig(args, _param_table(kernel))
+        except TypeError:
+            sig = None
+            kw_key = None
+        if sig is not None and kw_key is not None:
+            fast_cache = _fast_cache(kernel)
+            fast_key = (dev, len(args), kw_key, sig)
+            if fast_cache is not None:
+                hit = fast_cache.get(fast_key)
+                if hit is not None:
+                    prep, packed_sources = hit
+                    params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
+                    drv = active_driver()
+                    if drv.wants_scratch_params:
+                        params.append(("ptr", 0))
+                        params.append(("ptr", 0))
+                    if getattr(drv, "wants_extents", False):
+                        extents = [
+                            _addressable_extent(args[idx] if idx >= 0 else val) if is_ptr else None
+                            for (_fn, idx, val), is_ptr in zip(packed_sources, prep.is_ptr)
+                        ]
+                        extents.extend([None] * (len(params) - len(extents)))
+                        drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
+                                   names=prep.names, types=prep.types,
+                                   trailing=prep.trailing, extents=extents)
+                    else:
+                        drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
+                                   names=prep.names, types=prep.types,
+                                   trailing=prep.trailing)
+                    return None
 
     prep, bound_args = prepare(kernel, args, kwargs)
     if _EW_PENDING is not None:

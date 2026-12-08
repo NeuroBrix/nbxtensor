@@ -111,7 +111,13 @@ def test_fast_launch_cache_hits_and_specializes_by_sig(monkeypatch):
         launcher.launch(kernel, (1,), t_aligned_a, 16, 128)
         assert len(prep_calls) == 5
 
-        # 7. clear_compile_cache() invalidates fast_launch_cache
+        # 7. _binders.clear() invalidates fast_launch_cache
         launcher._binders.clear()
         launcher.launch(kernel, (1,), t_aligned_a, 16, 64)
         assert len(prep_calls) == 6
+
+    # 8. Also hits when _cached_device_idx() is None (falls back to DeviceAllocator.get_device())
+    with patch.object(launcher._rt, "_cached_device_idx", return_value=None):
+        with patch("nbxtensor.memory.allocator.DeviceAllocator.get_device", return_value=0):
+            launcher.launch(kernel, (1,), t_aligned_b, 32, 64)
+            assert len(prep_calls) == 6

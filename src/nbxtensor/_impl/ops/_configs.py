@@ -217,16 +217,21 @@ def _announce_first_sweep(tuned):
                 if getattr(cfg, "num_ctas", 1) != 1:
                     merged["num_ctas"] = cfg.num_ctas
                 inner = tuned.fn
+                named = None
                 if hasattr(inner, "values") and hasattr(inner, "fn"):
-                    named = dict(zip(inner.arg_names, args))
+                    named = dict(zip(getattr(inner, "arg_names", ()), args))
                     named.update(merged)
                     for k, heur in inner.values.items():
                         val = heur(named)
                         merged[k] = val
                         named[k] = val
-                    result = inner.fn.run(*args, **merged)
-                else:
-                    result = inner.run(*args, **merged)
+                    inner = inner.fn
+                if callable(merged["grid"]):
+                    if named is None:
+                        named = dict(zip(getattr(inner, "arg_names", ()), args))
+                        named.update(merged)
+                    merged["grid"] = merged["grid"](named)
+                result = inner.run(*args, **merged)
             else:
                 result = original(*args, **kwargs)
         except Exception as exc:
