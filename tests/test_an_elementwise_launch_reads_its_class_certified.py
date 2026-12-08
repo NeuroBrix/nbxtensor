@@ -53,7 +53,7 @@ torch = pytest.importorskip("torch")
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
 @pytest.mark.parametrize("n", [5, 70000, 3_000_000])
 def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
-    import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
+    import nbxtensor.nn.functional as _nbx_nn_f
     from nbxtensor.tensor import Tensor
     from nbxtensor.ops import elementwise_launch as E
     from nbxtensor.ops.autotune_cache import key_of

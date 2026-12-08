@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
   scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
   both interpreters and the memory the reference found free.
+- **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
+  `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
+  loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
 - **A cold first run can no longer hang while choosing a kernel setting.** Every candidate setting is now compiled
   under the device's compile time limit, including the kernels whose block size follows from the input (softmax,
   layer and RMS normalization), and a setting whose compile went over the limit is never timed. Before, those

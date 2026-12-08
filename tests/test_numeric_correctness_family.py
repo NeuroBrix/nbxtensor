@@ -53,11 +53,8 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
 
     pytest = _NoPytest()  # type: ignore[assignment]
 
-import nbxtensor as _nbx  # the family the moved names live in (M2 split)
-import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
+import nbxtensor as _nbx
+import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
@@ -190,7 +187,7 @@ def test_rms_norm_is_correct(n) -> None:
     x = (rng.standard_normal((1, n)) * 1.5).astype(np.float16)
     w = (rng.standard_normal((n,)) * 0.5 + 1.0).astype(np.float16)
     eps = 1e-6
-    got = _d2h(_nbx_nn_f.rms_norm(_t(x), _t(w), eps=eps))
+    got = _d2h(_nbx_nn_f.rms_norm(_t(x), (n,), _t(w), eps=eps))      # torch's form: input, normalized_shape, weight
     xd, wd = x.astype(np.float64), w.astype(np.float64)
     ref = xd / np.sqrt((xd ** 2).mean(-1, keepdims=True) + eps) * wd
     err = _rel(got, ref)

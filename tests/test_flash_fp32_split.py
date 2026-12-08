@@ -159,7 +159,7 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
     (bfloat16: the values must already be bf16-representable), the output read back through float32."""
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
-    import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
+    import nbxtensor.nn.functional as _nbx_nn_f
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     taken = []

@@ -25,7 +25,7 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
 from nbxtensor.ops.paged_decode_attn import PAGED_DECODE_TILE_CANDIDATES
 
 # fp16 K/V, fp32 accumulation over a few thousand positions: a correct kernel sits at a few 1e-4 relative (the

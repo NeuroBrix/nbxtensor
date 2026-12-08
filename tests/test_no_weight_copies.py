@@ -14,13 +14,10 @@ import pytest
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import wrappers as W
-import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
+from nbxtensor.ops import attention_wrappers as _attention
+from nbxtensor.ops import norm_wrappers as _norm
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers
-import nbxtensor as _nbx  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
-  # the family the moved names live in (M2 split)
+import nbxtensor as _nbx
 from nbxtensor.backend import launcher as L
 
 _NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4)}
@@ -38,10 +35,16 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="a CUDA device is needed"
 
 
 @pytest.fixture(autouse=True)
-def volta_profile(monkeypatch):
-    """The engine sets this from the hardware profile at start (V100: no native bf16, so an
-    fp32 activation × fp16 weight promotes the B tile in-kernel); the unit test states it."""
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", False)
+def volta_profile():
+    """The device's compute facts say whether it computes bfloat16 natively (`dtype.policy.Compute.native_bf16`,
+    set from the hardware profile at start; V100: no, so an fp32 activation x fp16 weight promotes the B tile
+    in-kernel); the unit test states it, and gives the facts back after."""
+    import dataclasses
+    from nbxtensor.dtype import policy as P
+    before = P.compute()
+    P.set_compute(native_bf16=False)
+    yield
+    P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
 
 
 def _d2h(t):
@@ -161,14 +164,15 @@ def test_rms_norm_keeps_the_pre_cast_input_the_certified_rows_ran_with():
     at T5's shapes 12–15 % of the elements differ (PixArt-XL-2, 2026-09-08), so rms_norm does
     not declare `_nbx_widens_on_load` and the dtype engine's wrap pre-casts as it always did.
     The kernel's fp32 store from an fp32 input is the certified form."""
-    assert not getattr(_nbx_nn_f.rms_norm, "_nbx_widens_on_load", False)
+    assert not getattr(_norm.rms_norm, "_nbx_widens_on_load", False)
     rng = np.random.default_rng(7)
     x16 = Tensor.from_numpy((rng.standard_normal((6, 256)) * 0.5).astype(np.float16))
     w = Tensor.from_numpy((1.0 + rng.standard_normal(256) * 0.1).astype(np.float16))
-    ref32 = _nbx_nn_f.rms_norm(x16.to(DType.float32), w)
+    ref32 = _norm.rms_norm(x16.to(DType.float32), w)
     assert ref32._dtype == DType.float32 and np.isfinite(_d2h(ref32)).all()
 
 
+@pytest.mark.parametrize("dim", [0, 1, 2])
 def test_index_select_along_any_axis_needs_no_layout_copy(dim):
     """A gather along a middle axis used to move the axis last (a copy), gather, and permute the
     result back (a copy): the middle-axis kernel writes the output in its final layout. The
@@ -228,6 +232,9 @@ def test_a_strided_write_into_a_strided_slice_casts_in_one_launch():
     v = Tensor.from_numpy(src_np)[:, :, 0]                  # (1, 4, 1, 64), heads at stride 512
     assert not v.is_contiguous()
     buf = Tensor.from_numpy(np.zeros((1, 4, 16, 64), dtype=np.float16))
+    # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+    # the count is the op's
+    Tensor.from_numpy(np.zeros((1, 4, 16, 64), dtype=np.float16))[:1, :, 5:6, :] = v
     with _Launches() as l:
         buf[:1, :, 5:6, :] = v
     assert l.names == ["strided_copy_nd_kernel"], l.names
@@ -240,6 +247,9 @@ def test_a_cast_of_a_strided_source_is_one_launch():
     rng = np.random.default_rng(5)
     data = (rng.standard_normal((6, 5)) * 3).astype(np.float32)
     x = Tensor.from_numpy(data).transpose(0, 1)             # (5, 6) strided
+    # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+    # the count is the op's
+    x.to(DType.float16)
     with _Launches() as l:
         y = x.to(DType.float16)
     assert l.names == ["strided_copy_nd_kernel"], l.names
@@ -251,6 +261,9 @@ def test_copy_into_a_strided_view_broadcasts_the_source():
     stride 0 — no read past the source, one launch."""
     buf = Tensor.from_numpy(np.zeros((4, 8), dtype=np.float32))
     row = Tensor.from_numpy(np.array([1.0, 2.0, 3.0], dtype=np.float32))
+    # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+    # the count is the op's
+    Tensor.from_numpy(np.zeros((4, 8), dtype=np.float32))[:, :3].copy_(row)
     with _Launches() as l:
         buf[:, :3].copy_(row)
     assert l.names == ["strided_copy_nd_kernel"], l.names
@@ -306,12 +319,12 @@ def test_decode_attention_reads_a_wider_q_in_the_cache_dtype_without_a_copy(monk
     k, v = Tensor.from_numpy(k_np), Tensor.from_numpy(v_np)
     scale = 1.0 / np.sqrt(D)
     with _Count() as c:
-        out = _nbx_nn_f.scaled_dot_product_attention(Tensor.from_numpy(q_np), k, v, scale=scale,
-                                                     k_pre_transposed=False, q_dtype_of_kv=True)
+        out = _attention.scaled_dot_product_attention_wrapper(Tensor.from_numpy(q_np), k, v, scale=scale,
+                                                              k_pre_transposed=False, q_dtype_of_kv=True)
     assert c.copies == 0
-    assert out.dtype == DType.float16
-    ref = _nbx_nn_f.scaled_dot_product_attention(Tensor.from_numpy(q_np.astype(np.float16)), k, v,
-                                                 scale=scale, k_pre_transposed=False)
+    assert out.nbx_dtype == DType.float16
+    ref = _attention.scaled_dot_product_attention_wrapper(Tensor.from_numpy(q_np.astype(np.float16)), k, v,
+                                                          scale=scale, k_pre_transposed=False)
     assert np.array_equal(_d2h(out), _d2h(ref))
 
 
@@ -339,6 +352,9 @@ def test_a_broadcast_or_strided_binary_operand_is_read_by_its_strides(op):
         else:
             b_np = rng.standard_normal(b_spec).astype(np.float16); b = Tensor.from_numpy(b_np)
         a = Tensor.from_numpy(a_np)
+        # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+        # the count is the op's
+        fn(a, b)
         with _Launches() as l:
             out = fn(a, b)
         assert not any("copy" in n for n in l.names), l.names
@@ -386,10 +402,13 @@ def test_a_mixed_dtype_contiguous_add_casts_exactly_once():
     rng = np.random.default_rng(10)
     a = Tensor.from_numpy(rng.standard_normal((4, 64)).astype(np.float32))
     b = Tensor.from_numpy(rng.standard_normal((4, 64)).astype(np.float16))
+    # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+    # the count is the op's
+    _nbx.add(a, b)
     with _Launches() as l:
         out = _nbx.add(a, b)
     assert l.names == ["copy_kernel", "add_forward_kernel"], l.names
-    assert out.dtype == DType.float32
+    assert out.nbx_dtype == DType.float32
 
 
 def test_rope_widens_the_step_tables_once_per_run_not_once_per_layer():
@@ -427,8 +446,10 @@ def test_rms_norm_stores_fp16_through_the_protected_conversion():
     x = (rng.standard_normal((4, 64)) * 0.5).astype(np.float16); x[0, 3] = 60000.0
     w = np.full(64, 1.0, dtype=np.float16); w[3] = 10000.0; w[5] = -10000.0; x[1, 5] = 60000.0
     xt, wt = Tensor.from_numpy(x), Tensor.from_numpy(w)
-    out = _nbx_nn_f.rms_norm(xt, wt, 1e-6, out_dtype=DType.float16)
-    ref = _nbx_nn_f.rms_norm(xt.to(DType.float32), wt.to(DType.float32), 1e-6).to(DType.float16)
+    out = _norm.rms_norm(xt, wt, 1e-6, out_dtype=DType.float16)
+    # the same call (same inputs, same declared weight dtype, so the same roundings before the store), its result
+    # stored fp32 and cast by the protected conversion: only the store differs
+    ref = _norm.rms_norm(xt, wt, 1e-6, out_dtype=DType.float32).to(DType.float16)
     got, exp = _d2h(out), _d2h(ref)
     assert np.isfinite(got).all() and got.max() == 65504.0 and got.min() == -65504.0
     assert np.array_equal(got, exp)
@@ -446,6 +467,9 @@ def test_a_strided_tensor_with_a_host_scalar_is_read_by_its_strides(op):
     chunk = Tensor.from_numpy(base)[:, 2:3, :]                    # strides (288, 48, 1), not dense
     assert not chunk.is_contiguous()
     fn = _nbx.add if op == "add" else _nbx.mul
+    # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
+    # the count is the op's
+    fn(1.0, chunk) if op == "add" else fn(chunk, 0.5)
     with _Launches() as l:
         out = fn(1.0, chunk) if op == "add" else fn(chunk, 0.5)
     assert l.names == [f"{op}_scalar_strided_nd_kernel"], l.names

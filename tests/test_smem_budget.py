@@ -376,12 +376,11 @@ def test_capability_resolution_covers_more_than_three_cards(monkeypatch):
 
 
 def test_an_unknown_capability_still_declines_to_guess(monkeypatch):
-    """A major with no profile at all must return None, not the nearest
-    number — filtering on an invented budget deletes working configs."""
-    import types
-
+    """A major with no profile at all, on a card whose driver answers nothing, must return None, not the nearest
+    number — filtering on an invented budget deletes working configs. (A card no device file covers runs on its own
+    driver's answer, `_read_budget`: a reading, not a guess; so the test states that the driver answers nothing.)"""
     from nbxtensor.ops import _configs
     from nbxtensor.backend import launcher
-    monkeypatch.setattr(launcher, "target",
-                        lambda: types.SimpleNamespace(arch=30, backend="cuda"))
+    monkeypatch.setattr(launcher, "arch_name", lambda: 30)
+    monkeypatch.setattr(_configs, "_device_facts", lambda: (None, {"facts": {}, "documented": {}, "refused": {}}))
     assert _configs.arch_smem_budget() is None

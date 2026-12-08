@@ -39,17 +39,17 @@ class _T:
         return id(self)
 
 
-def _matmul_kernel():          # the oracle table is keyed on __name__
+def _matmul_kernel():
     raise AssertionError("never called")
 
 
-_matmul_kernel.__name__ = "matmul_kernel"
+_matmul_kernel.__kernel_name__ = "matmul"      # the oracle table is keyed on the identity a kernel declares
 
 
 class _Tuner:
     def __init__(self, nargs):
         self.nargs = nargs
-        self.base_fn = _matmul_kernel
+        self.base_fn = self.fn = _matmul_kernel   # `fn`: where the screen reads the kernel's identity
 
 
 def _named(a, b, c):
