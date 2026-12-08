@@ -438,16 +438,21 @@ def remedy(kernel_name: str, vid) -> str:
             f"proofs with `python -m nbxtensor.ops.ew_proof export <replay cache>/ew_tile_proof.json <that path>`")
 
 
-#: the modules whose code makes and judges the guard: the guard's door and the guarded memory of each backend (the
-#: unmapped granule on CUDA, the validated buffer on Metal), the kernel that overruns, the worker that reads its fault.
-#: A change to any of them is a guard the recorded verdict did not see.
-GUARD_MODULES = ("nbxtensor.memory.guarded", "nbxtensor.memory.vmm", "nbxtensor.memory.metal",
-                 "nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child")
+#: the modules whose code makes and judges the guard: what the guard is made of (`memory.guarded.MADE_OF`, declared
+#: there), the kernel that overruns and the worker that reads its fault. A change to any of them is a guard the
+#: recorded verdict did not see.
+CANARY_JUDGES = ("nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child")
+
+
+def guard_modules() -> tuple:
+    """The modules a canary's verdict is a fact of: the guard's own declaration, then the canary and its judge."""
+    from nbxtensor.memory.guarded import MADE_OF
+    return tuple(MADE_OF) + CANARY_JUDGES
 
 
 def guard_identity() -> Optional[dict]:
     """What a canary's verdict was proven under, beyond the stamp (device class, compiler, assembler, method): the
-    hash of the guard's code (`GUARD_MODULES`) and the driver (`launcher.driver_identity`). None when the driver
+    hash of the guard's code (`guard_modules`) and the driver (`launcher.driver_identity`). None when the driver
     reports no version: then no verdict is kept or read, and the canary runs."""
     import importlib.util
     from nbxtensor.backend.launcher import driver_identity
@@ -456,7 +461,7 @@ def guard_identity() -> Optional[dict]:
     except NotImplementedError:
         return None
     h = hashlib.sha256()
-    for name in GUARD_MODULES:              # read, never imported: another backend's guard module loads nothing here
+    for name in guard_modules():            # read, never imported: another backend's guard module loads nothing here
         with open(importlib.util.find_spec(name).origin, "rb") as fh:
             h.update(fh.read())
     return {"guard_code": h.hexdigest()[:16], "driver": drv}

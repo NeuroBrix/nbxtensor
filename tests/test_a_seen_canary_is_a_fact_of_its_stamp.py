@@ -119,25 +119,36 @@ def test_the_identity_names_the_guard_code_and_the_driver(monkeypatch):
     assert ew_proof.guard_identity() is None
 
 
-def test_the_guard_code_covers_the_guarded_memory_of_every_backend():
-    for name in ("nbxtensor.memory.guarded", "nbxtensor.memory.vmm", "nbxtensor.memory.metal",
-                 "nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child"):
-        assert name in ew_proof.GUARD_MODULES
+def test_the_guard_declares_every_library_module_it_reaches():
+    import ast
+    import importlib.util
+    from nbxtensor.memory import guarded
+    tree = ast.parse(open(importlib.util.find_spec("nbxtensor.memory.guarded").origin).read())
+    reached = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("nbxtensor")}
+    reached |= {f"{n.module}.{a.name}" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                and n.module in ("nbxtensor.backend", "nbxtensor.memory") for a in n.names}
+    reached = {m for m in reached if importlib.util.find_spec(m) is not None and m not in ("nbxtensor.backend",
+                                                                                         "nbxtensor.memory")}
+    assert reached <= set(guarded.MADE_OF) and "nbxtensor.memory.guarded" in guarded.MADE_OF
+    assert {"nbxtensor.memory.vmm", "nbxtensor.memory.metal"} <= set(ew_proof.guard_modules())
 
 
-def test_a_changed_guard_module_is_another_guard_code(monkeypatch, tmp_path):
+@pytest.mark.parametrize("module", ["nbxtensor.memory.guarded", "nbxtensor.backend.runtime",
+                                    "nbxtensor.memory.allocator", "nbxtensor.memory.vmm", "nbxtensor.memory.metal",
+                                    "nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child"])
+def test_a_changed_guard_module_is_another_guard_code(monkeypatch, tmp_path, module):
     import importlib.util
     from nbxtensor.backend import launcher
     monkeypatch.setattr(launcher, "driver_identity", lambda: "cuda 535.309.01 api 12020")
     before = ew_proof.guard_identity()["guard_code"]
     real = importlib.util.find_spec
-    changed = tmp_path / "vmm.py"
-    changed.write_text(open(real("nbxtensor.memory.vmm").origin).read() + "\n# the unmapped granule moved\n")
+    changed = tmp_path / "changed.py"
+    changed.write_text(open(real(module).origin).read() + "\n# the guard changed\n")
 
     class _Spec:
         origin = str(changed)
     monkeypatch.setattr(importlib.util, "find_spec",
-                        lambda name, *a: _Spec() if name == "nbxtensor.memory.vmm" else real(name, *a))
+                        lambda name, *a: _Spec() if name == module else real(name, *a))
     assert ew_proof.guard_identity()["guard_code"] != before
 
 
