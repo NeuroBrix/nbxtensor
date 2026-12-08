@@ -52,7 +52,7 @@ def test_a_turn_prefill_flash_is_confirmed_by_its_certified_square_key(monkeypat
 
 
 def test_a_turn_prefill_flash_without_a_certified_square_is_refused(monkeypatch):
-    from nbxtensor.ops.autotune_certified import KeyNotCertified
+    from nbxtensor.errors import KeyNotCertified
     t, launch = _confirmation_launch(monkeypatch, {})
     with pytest.raises(KeyNotCertified, match="CERTIFIED-ONLY: no certified setting for"):
         launch()

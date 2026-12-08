@@ -31,7 +31,7 @@ def release_flow_memory(device=None) -> None:
          primary-device string — may be compound, e.g. "fgp:cuda:0,cuda:1")
          BEFORE any reference can be finalized;
       2. gc.collect() — drop refs, run finalizers;
-      3. DeviceAllocator.empty_cache_pool() — return pool-cached blocks to
+      3. DeviceAllocator.release_cached() — return pool-cached blocks to
          the driver (no-op under NBX_ALLOC_POOL=0; individual frees then
          already went straight to cudaFree).
     """
@@ -43,7 +43,7 @@ def release_flow_memory(device=None) -> None:
             DeviceAllocator.sync_device()
         DeviceAllocator.restore_device(prev)
     gc.collect()
-    DeviceAllocator.empty_cache_pool()
+    DeviceAllocator.release_cached()
 
 
 def release_weights(weights: dict) -> bool:
@@ -73,7 +73,7 @@ def release_weights(weights: dict) -> bool:
     weights.clear()
     tied.after_release(weights, ties)
     if devs:
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
     return True
 
 
@@ -127,7 +127,7 @@ def break_aliases(tensors, freed) -> int:
 class ComponentArena:
     """Single contiguous GPU memory block for one component's weights.
 
-    Allocates one big block via DeviceAllocator.malloc_cuda, then
+    Allocates one big block via DeviceAllocator.alloc_device, then
     sub-allocates inside via bump pointer with 256-byte alignment.
 
     Usage:
@@ -141,7 +141,7 @@ class ComponentArena:
 
     def __init__(self, total_bytes: int, device_idx: int):
         # Initialize _base_ptr BEFORE the malloc call so __del__ is safe
-        # even if malloc_cuda raises (OOM on one device shouldn't leave
+        # even if alloc_device raises (OOM on one device shouldn't leave
         # a half-constructed object whose __del__ then crashes on
         # attribute access). This closes a secondary issue flagged
         # during the zero3 leak investigation (see tests/scratch/
@@ -153,8 +153,8 @@ class ComponentArena:
 
         DeviceAllocator.set_device(device_idx)
         self._generation = DeviceAllocator.generation(device_idx)   # its free is a no-op once the device is given back
-        # never pooled: once freed, its bytes go back to the driver whole (DeviceAllocator.malloc_cuda `pooled`)
-        self._base_ptr = DeviceAllocator.malloc_cuda(self._total, pooled=False)
+        # never pooled: once freed, its bytes go back to the driver whole (DeviceAllocator.alloc_device `pooled`)
+        self._base_ptr = DeviceAllocator.alloc_device(self._total, pooled=False)
         if self._base_ptr == 0 and self._total > 0:
             raise RuntimeError(
                 f"ComponentArena: failed to allocate {self._total / 1e9:.2f} GB "
@@ -182,7 +182,7 @@ class ComponentArena:
             # that would open a new context there
             if self._generation == DeviceAllocator.generation(self.device_idx):
                 DeviceAllocator.set_device(self.device_idx)
-            DeviceAllocator.free_cuda(self._base_ptr, self.device_idx, self._generation)
+            DeviceAllocator.free_device(self._base_ptr, self.device_idx, self._generation)
             self._base_ptr = 0
             self._offset = 0
             self._total = 0
@@ -208,7 +208,7 @@ class ComponentArena:
 
     def __del__(self):
         # Guard: __init__ may raise before _base_ptr is set (rare but
-        # happens when malloc_cuda throws OOM immediately). Let __del__
+        # happens when alloc_device throws OOM immediately). Let __del__
         # remain a no-op in that case.
         if getattr(self, '_base_ptr', 0):
             self.free()

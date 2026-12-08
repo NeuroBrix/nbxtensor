@@ -12,7 +12,7 @@ import statistics
 
 import pytest
 
-from nbxtensor.memory import trace_replay as T
+from nbxtensor._impl import trace_replay as T
 
 GRAN = 2 << 20
 KS = (1, 2, 4, 8, 16, 32, 64)
@@ -129,12 +129,12 @@ def test_a_replay_stops_once_past_its_bound(monkeypatch):
         def set_limit(n, d=None): pass
 
         @classmethod
-        def malloc_cuda(cls, n, d, pooled=True):
+        def alloc_device(cls, n, d, pooled=True):
             cls.mallocs += 1
             return cls.mallocs
 
         @staticmethod
-        def free_cuda(p): pass
+        def free_device(p): pass
 
         @staticmethod
         def device_synchronize(d): pass

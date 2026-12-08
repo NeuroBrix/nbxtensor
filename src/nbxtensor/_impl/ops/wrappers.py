@@ -25,7 +25,6 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
@@ -98,7 +97,7 @@ def _autotune_headroom_guard(launch):
     "out of memory" and was retried here as one (the V100-32GB certify
     run of 2026-12-04); the sweep answers it itself."""
     from nbxtensor.backend import compile_bound as _cb
-    _worker_answers = (_cb.CompileWorkerDied, _cb.CompileWorkerNoContext, _cb.CompileRefused, _cb.CompileUnbounded)
+    _worker_answers = (_cb.CompileWorkerDied, _cb.CompileRefused, _cb.CompileUnbounded)
 
     def _run(*args, **kwargs):
         try:
@@ -106,7 +105,7 @@ def _autotune_headroom_guard(launch):
         except RuntimeError as exc:
             if isinstance(exc, _worker_answers) or "out of memory" not in str(exc).lower():
                 raise
-            freed = DeviceAllocator.empty_cache_pool()
+            freed = DeviceAllocator.release_cached()
             reclaimed = 0
             try:
                 dev = DeviceAllocator.get_device()

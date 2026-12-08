@@ -273,8 +273,8 @@ def test_a_metal_heap_alignment_that_varies_with_the_length_is_refused_by_name_a
 
 
 def test_a_metal_answer_the_device_refuses_is_that_fact_s_refusal_alone():
-    from nbxtensor.backend.metal_device import MetalUnavailableError
-    answer = facts_from("metal", _metal(max_buffer_bytes=MetalUnavailableError("AttributeError: no maxBufferLength")))
+    from nbxtensor.errors import BackendUnavailable
+    answer = facts_from("metal", _metal(max_buffer_bytes=BackendUnavailable("AttributeError: no maxBufferLength")))
     _well_formed(answer)
     assert "maxBufferLength" in answer["refused"]["max_buffer_bytes"]["why"]
     assert set(answer["facts"]) == {"unified_memory", "shared_memory_per_block_bytes", "device_memory_budget_bytes",

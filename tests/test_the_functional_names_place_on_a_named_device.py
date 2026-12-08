@@ -4,7 +4,8 @@ import pytest
 
 import nbxtensor as nt
 from nbxtensor.functional import creation as F   # the creation doors and the `_op` they call
-from nbxtensor.device import Device, DeviceNotNamed
+from nbxtensor.device import Device
+from nbxtensor.errors import DeviceNotNamed
 
 
 @pytest.fixture

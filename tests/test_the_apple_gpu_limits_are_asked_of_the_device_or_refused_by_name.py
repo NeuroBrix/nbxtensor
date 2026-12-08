@@ -4,7 +4,7 @@ detection before any device is selected, without opening the library's Metal run
 
 What this test would catch if the code were wrong: a limit guessed (a fraction of the host's memory, a table) instead
 of read, the two limits swapped, a working set above the machine's memory, the runtime opened by a mere question, a
-missing Metal answered with numbers or with an anonymous error instead of `MetalUnavailableError` and its reason, or
+missing Metal answered with numbers or with an anonymous error instead of `BackendUnavailable` and its reason, or
 the question importing heavy modules (Triton, the Objective-C bridge) on its way to a refusal — RED."""
 import importlib.abc
 import os
@@ -13,7 +13,8 @@ import sys
 import pytest
 
 from nbxtensor.backend import metal_device
-from nbxtensor.backend.metal_device import MetalUnavailableError, device_limits
+from nbxtensor.backend.metal_device import device_limits
+from nbxtensor.errors import BackendUnavailable
 from nbxtensor import device as _device
 
 
@@ -44,7 +45,7 @@ def test_without_metal_the_answer_is_a_named_refusal_and_nothing_heavy_is_import
     monkeypatch.setattr(sys, "meta_path", [_NoMetal(), *sys.meta_path])
     opened_before = metal_device._RUNTIME
     before = set(sys.modules)
-    with pytest.raises(MetalUnavailableError) as refused:
+    with pytest.raises(BackendUnavailable) as refused:
         device_limits()
     assert str(refused.value).startswith("ModuleNotFoundError: No module named 'Metal'"), str(refused.value)
     new = set(sys.modules) - before
@@ -56,7 +57,7 @@ def test_a_host_with_no_device_is_refused_by_that_reason(monkeypatch):
     fake = type(sys)("Metal")
     fake.MTLCreateSystemDefaultDevice = lambda: None
     monkeypatch.setitem(sys.modules, "Metal", fake)
-    with pytest.raises(MetalUnavailableError, match=r"^MTLCreateSystemDefaultDevice\(\) returned no device$"):
+    with pytest.raises(BackendUnavailable, match=r"^MTLCreateSystemDefaultDevice\(\) returned no device$"):
         device_limits()
 
 
@@ -64,16 +65,15 @@ def _answer(call):
     """What a call answers: its value, or its refusal's type and text."""
     try:
         return ("value", call())
-    except MetalUnavailableError as exc:
+    except BackendUnavailable as exc:
         return ("refused", str(exc))
 
 
 def test_the_device_door_answers_with_the_one_reading_on_any_host():
     """An application asks the device door (`nbxtensor.device`), which answers from `device_limit` itself: the same
     value on a Mac, the same refusal by name on a host without Metal (review 1277-1: the test had no macOS gate)."""
-    assert _device.MetalUnavailableError is MetalUnavailableError
     for key in ("working_set_bytes", "max_buffer_bytes"):
-        assert _answer(lambda: _device.apple_gpu_limit(key)) == _answer(lambda: metal_device.device_limit(key))
+        assert _answer(lambda: _device.unified_memory_limit(key)) == _answer(lambda: metal_device.device_limit(key))
 
 
 def test_a_limit_that_reads_zero_takes_only_itself(monkeypatch):
@@ -83,5 +83,5 @@ def test_a_limit_that_reads_zero_takes_only_itself(monkeypatch):
     fake.MTLCreateSystemDefaultDevice = lambda: dev
     monkeypatch.setitem(sys.modules, "Metal", fake)
     assert metal_device.device_limit("working_set_bytes") == 19069665280
-    with pytest.raises(MetalUnavailableError, match=r"^maxBufferLength\(\) = 0$"):
+    with pytest.raises(BackendUnavailable, match=r"^maxBufferLength\(\) = 0$"):
         metal_device.device_limit("max_buffer_bytes")

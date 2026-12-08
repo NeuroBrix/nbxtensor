@@ -38,7 +38,7 @@ work:
 
 Every failure is loud. If Metal is absent, `runtime()` raises. If a buffer
 cannot be allocated, the entry point returns a non-zero status and
-`DeviceAllocator.malloc_cuda` raises its OOM with full diagnostics. Nothing
+`DeviceAllocator.alloc_device` raises its OOM with full diagnostics. Nothing
 here ever hands back host memory pretending it is device memory, and nothing
 degrades to CPU.
 
@@ -51,8 +51,9 @@ loud refusal and a no-op stub would have been the silent wrong.
 R33 preserved — no torch, at the boundary included.
 R34 preserved — nothing here is keyed on a model name.
 """
-
 from __future__ import annotations
+
+from nbxtensor.errors import BackendUnavailable
 
 import bisect
 import ctypes
@@ -82,14 +83,6 @@ class _MappedView:
 
     def release(self):
         pass
-
-class MetalUnavailableError(RuntimeError):
-    """Metal, or its Python bindings, are not usable on this machine.
-
-    Raised rather than returned so that no caller can mistake absence for an
-    empty device list and quietly continue on the CPU.
-    """
-
 
 def _drop_base(bases: list, address: int) -> None:
     """Remove one base from the sorted index, in log time.
@@ -180,7 +173,7 @@ class MetalRuntime:
         try:
             import Metal  # pyobjc-framework-Metal
         except ImportError as exc:                      # pragma: no cover
-            raise MetalUnavailableError(
+            raise BackendUnavailable(
                 "The Metal Python bindings are not installed. NeuroBrix "
                 "reaches Apple GPUs through pyobjc:\n"
                 "    pip install pyobjc-framework-Metal\n"
@@ -193,7 +186,7 @@ class MetalRuntime:
         declare_new_family_ownership()
         device = Metal.MTLCreateSystemDefaultDevice()
         if device is None:
-            raise MetalUnavailableError(
+            raise BackendUnavailable(
                 "No Metal device. `MTLCreateSystemDefaultDevice()` returned "
                 "nil, so this process cannot reach a GPU at all — a headless "
                 "session or a virtualised host without GPU passthrough will "
@@ -201,7 +194,7 @@ class MetalRuntime:
                 "under a device name."
             )
         if not device.hasUnifiedMemory():
-            raise MetalUnavailableError(
+            raise BackendUnavailable(
                 f"Metal device {device.name()!r} does not report unified "
                 f"memory. Every address this allocator hands out is a "
                 f"shared-storage buffer's `contents()`, which is only the "
@@ -216,7 +209,7 @@ class MetalRuntime:
         # does and does not order against.
         self._queue = device.newCommandQueue()
         if self._queue is None:                         # pragma: no cover
-            raise MetalUnavailableError(
+            raise BackendUnavailable(
                 "Metal device present but `newCommandQueue()` returned nil.")
 
         # The VM page size, read from the system. Every allocation is rounded
@@ -1290,7 +1283,7 @@ def runtime() -> MetalRuntime:
     """
     import os as _os_c
     if _os_c.environ.get("NBX_CENSUS") == "1":
-        from nbxtensor.backend.runtime import NoGpuRuntime
+        from nbxtensor.errors import NoGpuRuntime
         raise NoGpuRuntime(
             "census shadow: the Metal device is deliberately unreachable "
             "(NBX_CENSUS=1). Key formation is pure data and needs no device; "
@@ -1351,7 +1344,7 @@ def device_limits() -> Dict[str, int]:
 
     For hardware detection, before any device is selected: it asks `Metal.MTLCreateSystemDefaultDevice()` and nothing
     else — the library's Metal runtime (`runtime()`) is not opened, no queue, no allocator. Never a guess: when the
-    bindings do not import, no device answers, or the device raises, the refusal is `MetalUnavailableError` and its
+    bindings do not import, no device answers, or the device raises, the refusal is `BackendUnavailable` and its
     text is the reason alone ("MTLCreateSystemDefaultDevice() returned no device", or the exception's type and text),
     for the caller to state in its own words. The values are returned as the device states them."""
     return _ask_system_device(lambda Metal, device: {"working_set_bytes": int(device.recommendedMaxWorkingSetSize()),
@@ -1360,17 +1353,17 @@ def device_limits() -> Dict[str, int]:
 
 def _ask_system_device(ask):
     """`ask(Metal, device)` on the system's default device, asked through `Metal.MTLCreateSystemDefaultDevice()` and
-    nothing else (no runtime, no queue); every failure is `MetalUnavailableError` with its reason alone."""
+    nothing else (no runtime, no queue); every failure is `BackendUnavailable` with its reason alone."""
     try:
         import Metal                                    # pyobjc-framework-Metal
         device = Metal.MTLCreateSystemDefaultDevice()
         if device is None:
-            raise MetalUnavailableError("MTLCreateSystemDefaultDevice() returned no device")
+            raise BackendUnavailable("MTLCreateSystemDefaultDevice() returned no device")
         return ask(Metal, device)
-    except MetalUnavailableError:
+    except BackendUnavailable:
         raise
     except Exception as exc:                            # said, never swallowed
-        raise MetalUnavailableError(f"{type(exc).__name__}: {exc}") from exc
+        raise BackendUnavailable(f"{type(exc).__name__}: {exc}") from exc
 
 
 #: the lengths the heap alignment is asked at: every power of two from 1 B to 1 MiB, and the odd lengths around a page
@@ -1383,7 +1376,7 @@ def device_answers(lengths=HEAP_ALIGN_LENGTHS) -> Dict[str, object]:
     `has_unified_memory` (`hasUnifiedMemory`), `max_threadgroup_memory` (`maxThreadgroupMemoryLength`),
     `working_set_bytes` (`recommendedMaxWorkingSetSize`), `max_buffer_bytes` (`maxBufferLength`) and `heap_aligns`,
     the alignment `heapBufferSizeAndAlignWithLength:options:` gives a shared-storage buffer, by length. Each answer is
-    asked on its own: one the device raises on is that answer's `MetalUnavailableError` (the reason alone), never the
+    asked on its own: one the device raises on is that answer's `BackendUnavailable` (the reason alone), never the
     loss of the others. Raw: whether the alignment is one value is the reader's question (`backend.device_facts`)."""
     def ask(Metal, device):
         shared = Metal.MTLResourceStorageModeShared
@@ -1398,7 +1391,7 @@ def device_answers(lengths=HEAP_ALIGN_LENGTHS) -> Dict[str, object]:
             try:
                 out[key] = call()
             except Exception as exc:                    # this answer's refusal, kept beside the others
-                out[key] = MetalUnavailableError(f"{type(exc).__name__}: {exc}")
+                out[key] = BackendUnavailable(f"{type(exc).__name__}: {exc}")
         return out
     return _ask_system_device(ask)
 
@@ -1409,13 +1402,13 @@ _LIMIT_CALLS = {"working_set_bytes": "recommendedMaxWorkingSetSize()", "max_buff
 
 def device_limit(key: str) -> int:
     """One of the Apple GPU's limits (`working_set_bytes` or `max_buffer_bytes`), in bytes, judged on its own: refused
-    by name (`MetalUnavailableError`, the reason alone) when the device cannot be asked or THIS limit reads not
+    by name (`BackendUnavailable`, the reason alone) when the device cannot be asked or THIS limit reads not
     positive ("maxBufferLength() = 0"); the other limit is not lost with it."""
     if key not in _LIMIT_CALLS:
         raise ValueError(f"device_limit: {key!r} is none of {sorted(_LIMIT_CALLS)}")
     value = device_limits()[key]
     if value <= 0:
-        raise MetalUnavailableError(f"{_LIMIT_CALLS[key]} = {value}")
+        raise BackendUnavailable(f"{_LIMIT_CALLS[key]} = {value}")
     return value
 
 
@@ -1460,7 +1453,7 @@ def reset_runtime_for_tests() -> None:
     import nbxtensor.memory.allocator as _nbx_allocator
     import nbxtensor.backend.runtime as _nbx_runtime
     try:
-        _nbx_allocator.DeviceAllocator.empty_cache_pool()
+        _nbx_allocator.DeviceAllocator.release_cached()
     except Exception:                                   # pragma: no cover
         pass                                            # nothing to release
     nbx_tensor._INT64_ARRAY_CACHE.clear()

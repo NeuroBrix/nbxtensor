@@ -4,8 +4,8 @@ V100 safety: _safe_num_stages() clamps num_stages to 2 on pre-Ampere GPUs.
 V100 (sm_70) lacks cp.async — Triton's software pipelining with num_stages > 2
 emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 """
-
 from __future__ import annotations
+
 
 import contextlib
 import inspect
@@ -16,6 +16,7 @@ from pathlib import Path
 import logging
 
 from nbxtensor.memory import slab as _slab
+from nbxtensor import errors as _errors
 
 
 def next_power_of_2(n: int) -> int:
@@ -164,9 +165,8 @@ def _announce_first_sweep(tuned):
             # A key that cannot be formed cannot be looked up: in a confirmation run that is a refusal,
             # never the autotuner's sweep behind a skipped lookup (the certified-only door, 2026-11-03)
             if _confirm:
-                from nbxtensor.ops import autotune_certified as _cert
                 qual = _atc.qual_of(tuned)
-                raise _cert.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
+                raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
                                             f"({type(exc).__name__}: {exc}) — nothing to look up, never a sweep") from exc
             key = None
         # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms — served
@@ -189,7 +189,7 @@ def _announce_first_sweep(tuned):
                     for k in _cert.lookup_keys(qual, tuned, key, kwargs))
             except Exception as exc:            # the directory is an optimisation, never a failure source —
                 if _confirm:                    # except in a confirmation run, where it is the only source
-                    raise _cert.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
+                    raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
                                                 f"at {key}: {exc}") from exc
                 _log.warning(f"[autotune] certified lookup failed for {qual}: {exc}")
                 applied = False
@@ -831,6 +831,38 @@ def largest_tile_within_smem(candidates, cost, budget: Optional[int]):
         if cost(cand) <= budget:
             return cand
     return min(ordered, key=cost)
+
+
+def flash_tile_within_bound(candidates, compiled_shared, budget: Optional[int], say=None):
+    """(tile, {tile: shared bytes, or None for a tile that did not compile}): the largest of `candidates` whose compile
+    ends within the profile's bound and whose shared memory, read from the compiler by `compiled_shared(tile)`, fits
+    `budget` (`largest_tile_within_smem`). A tile whose compile overruns or is refused does not fit; a choice that still
+    falls on one (none compiled) is `CompileUnbounded` by name, never launched. A probe that fails otherwise changes
+    nothing and says so (`say`): the first candidate stands."""
+    from nbxtensor.backend import compile_bound as CB
+    read, over = {}, set()
+
+    def cost(tile):
+        try:
+            read[tuple(tile)] = int(compiled_shared(tile))
+        except (CB.CompileUnbounded, CB.CompileRefused):
+            read[tuple(tile)] = None
+            over.add(tuple(tile))
+            return budget + 1
+        return read[tuple(tile)]
+
+    ordered = list(candidates)
+    try:
+        sel = largest_tile_within_smem(ordered, cost, budget)
+    except Exception as exc:                       # noqa: BLE001 — a probe that cannot run, said
+        (say or _log.debug)(f"[flash] shared-memory probe unavailable ({type(exc).__name__}: {exc}); "
+                            f"the tile is not checked against the device")
+        return ordered[0], read
+    if tuple(sel) in over:
+        raise CB.CompileUnbounded(
+            f"flash attention: no tile of {ordered} compiles within the bound (autotune.compile_bound_s) and fits "
+            f"the card; {sorted(over)} did not compile, so none is launched")
+    return sel, read
 
 
 def configs_within_smem_budget(configs, budget: Optional[int],

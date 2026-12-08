@@ -19,20 +19,40 @@ from nbxtensor.device import Device  # noqa: E402  (plain data: importing it ope
 from nbxtensor.functional import __all__ as _functional  # noqa: E402  (names only: nothing is opened at import)
 
 #: name -> the module defining it; resolved at first use (`__getattr__`), so `import nbxtensor` opens no runtime
-_LAZY = {**{name: "nbxtensor.functional" for name in _functional}, "finfo": "nbxtensor.dtype.itemsize"}
+_LAZY = {
+    **{name: "nbxtensor.functional" for name in _functional},
+    "finfo": "nbxtensor.dtype.itemsize",
+    "Tensor": "nbxtensor.tensor",
+    "DType": "nbxtensor.dtype.nbx_dtype",
+    "Stream": "nbxtensor.memory.streams",
+    "Event": "nbxtensor.memory.streams",
+}
 
-__all__: list = ["Device", *_LAZY, "linalg", "nn", "random"]
+_NAMESPACES = ("errors", "inspect", "interop", "io", "linalg", "memory", "nn", "random", "tuning")
+
+__all__: list = ["Device", *_LAZY, *_NAMESPACES]
 
 
 def __getattr__(name):
-    """A functional name (`nbxtensor.zeros`), `finfo`, or the `linalg` / `nn` / `random` namespace, imported at first
-    use."""
+    """A functional name (`nbxtensor.zeros`), core type, or public namespace, imported at first use."""
     import importlib
     if name == "tensor":                    # the submodule, callable as the functional `tensor` (tensor.py's end)
         value = importlib.import_module("nbxtensor.tensor")
+    elif name == "Tensor":
+        mod = importlib.import_module("nbxtensor.tensor")
+        value = getattr(mod, "Tensor", None) or getattr(mod, "NBXTensor")
+    elif name == "DType":
+        mod = importlib.import_module("nbxtensor.dtype.nbx_dtype")
+        value = getattr(mod, "DType", None) or getattr(mod, "NBXDtype")
+    elif name == "Stream":
+        mod = importlib.import_module("nbxtensor.memory.streams")
+        value = getattr(mod, "Stream", None) or getattr(mod, "NBXStream")
+    elif name == "Event":
+        mod = importlib.import_module("nbxtensor.memory.streams")
+        value = getattr(mod, "Event", None) or getattr(mod, "NBXEvent")
     elif name in _LAZY:
         value = getattr(importlib.import_module(_LAZY[name]), name)
-    elif name in ("linalg", "nn", "random"):
+    elif name in _NAMESPACES:
         value = importlib.import_module(f"nbxtensor.{name}")
     else:
         raise AttributeError(f"module 'nbxtensor' has no attribute {name!r}")

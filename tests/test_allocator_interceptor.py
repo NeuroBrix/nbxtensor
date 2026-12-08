@@ -63,11 +63,11 @@ class Seeing(AllocatorInterceptor):
 
 
 def _all_five():
-    p = DA.malloc_cuda(100, 0)
+    p = DA.alloc_device(100, 0)
     DA.memcpy(p, 7, 100, 3)
-    DA.memset_cuda(p, 0, 100)
+    DA.fill_device_bytes(p, 0, 100)
     DA.sync_device()
-    DA.free_cuda(p)
+    DA.free_device(p)
     return p
 
 
@@ -113,21 +113,21 @@ def test_a_recording_carves_from_the_slab_of_the_requested_device(fake_direct):
     r.slabs = {0: s0, 1: s1}
     r.recording = True
     n_direct = len(fake_direct)
-    p1 = DA.malloc_cuda(1000, 1)
-    p0 = DA.malloc_cuda(1000, 0)
+    p1 = DA.alloc_device(1000, 1)
+    p0 = DA.alloc_device(1000, 0)
     assert s1.base <= p1 < s1.base + s1.size and s0.base <= p0 < s0.base + s0.size
     assert len(fake_direct) == n_direct, "a carved allocation reached the allocator"
-    arena = DA.malloc_cuda(1000, 0, pooled=False)   # a block outside the pool is never a slab's
+    arena = DA.alloc_device(1000, 0, pooled=False)   # a block outside the pool is never a slab's
     assert fake_direct[-1] == ("malloc", 1000, 0, False) and not (s0.base <= arena < s0.base + s0.size)
-    DA.free_cuda(p0)
+    DA.free_device(p0)
     assert ("free", p0) not in fake_direct, "a carved pointer was freed to the allocator"
     assert s0.free_list == [(0, s0.size)]
-    DA.malloc_cuda(1 << 17, 0)                      # more than the slab holds
+    DA.alloc_device(1 << 17, 0)                      # more than the slab holds
     assert r.refused and "slab exhausted on device 0" in r.refused[0]
     assert fake_direct[-1] == ("malloc", 1 << 17, 0, True), "the refused allocation is the allocator's"
     r.slabs = {1: s1}
     r.slab = None
-    DA.malloc_cuda(64, 0)
+    DA.alloc_device(64, 0)
     assert r.refused[-1] == "no slab recorded for device 0"
 
 
@@ -135,13 +135,13 @@ def test_between_recordings_the_watermark_is_measured(fake_direct):
     r = Recorder()
     DA.install_interceptor(r)
     r.measuring = True
-    a = DA.malloc_cuda(1000, 0)
-    b = DA.malloc_cuda(1, 2)
+    a = DA.alloc_device(1000, 0)
+    b = DA.alloc_device(1, 2)
     assert r.live == 1024 + 512 and r.high_water == 1536 and r.high_water_by_dev == {0: 1024, 2: 512}
-    DA.free_cuda(a)
+    DA.free_device(a)
     assert r.live == 512 and r.live_by_dev[0] == 0 and r.high_water == 1536
     assert ("free", a) in fake_direct
-    DA.free_cuda(b)
+    DA.free_device(b)
     assert r.total_measured == 1536
 
 
@@ -150,10 +150,10 @@ def test_a_retired_slab_returns_to_the_allocator_with_its_last_carving(fake_dire
     DA.install_interceptor(r)
     s = S.SlabAllocator(1 << 16, 0)
     r.slab, r.recording = s, True
-    p = DA.malloc_cuda(10, 0)
+    p = DA.alloc_device(10, 0)
     r.recording = False
     s.retire()
     assert ("free", s.base) not in fake_direct and s in S.ACTIVE_SLABS
     base = s.base
-    DA.free_cuda(p)
+    DA.free_device(p)
     assert ("free", base) in fake_direct and s not in S.ACTIVE_SLABS

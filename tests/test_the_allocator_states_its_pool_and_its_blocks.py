@@ -20,14 +20,14 @@ def test_a_held_block_is_listed_at_its_size_and_a_freed_one_is_parked_not_listed
     _accelerator()
     dev = DA.get_device()
     nbytes = 3 << 20
-    ptr = DA.malloc_cuda(nbytes)
+    ptr = DA.alloc_device(nbytes)
     try:
         held = DA.blocks_in_use(dev)
         assert held.get(ptr, 0) >= nbytes and ptr in DA.blocks_in_use()
         assert ptr not in DA.blocks_in_use(dev + 1)
         parked_before = DA.pool_cached_bytes(dev)
     finally:
-        DA.free_cuda(ptr)
+        DA.free_device(ptr)
     assert ptr not in DA.blocks_in_use(dev)
     if DA.pool_enabled():
         assert DA.pool_cached_bytes(dev) >= parked_before + nbytes

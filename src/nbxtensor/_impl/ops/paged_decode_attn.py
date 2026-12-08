@@ -40,7 +40,7 @@ PAGED_DECODE_MAX_SPLITS = 64
 
 def paged_decode_splits(longest: int) -> int:
     """The splits one decode launch makes for its longest sequence — the read's grid, the autotune key's length class
-    (what a split's work depends on) and the replayed decode's bucket (`PagedTritonKVCache.replay_key`): one rule, so
+    (what a split's work depends on) and the replayed decode's bucket (`PagedKVCache.replay_key`): one rule, so
     a replayed step never meets a launch the certificate keys differently. Keyed on the length's own bucket instead,
     which moves at every token below 64, a replay recorded at one step was verified against another step's
     configuration, and the bytes differed: TinyLlama's decode stopped replaying (25 -> 135 ms a token, 2026-11-04)."""

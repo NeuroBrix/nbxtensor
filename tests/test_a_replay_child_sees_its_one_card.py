@@ -13,7 +13,7 @@ import pytest
 
 from nbxtensor.backend import runtime as R
 from nbxtensor.backend.install_help import one_device_env
-from nbxtensor.memory import trace_replay as T
+from nbxtensor._impl import trace_replay as T
 
 CUDA = {"visible_env": ("CUDA_VISIBLE_DEVICES",)}
 HIP = {"visible_env": ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")}

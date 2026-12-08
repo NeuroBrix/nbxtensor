@@ -9,7 +9,8 @@ import pytest
 
 from nbxtensor.dtype.convert import f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.io.safetensors import (ShardConcat, ShardRef, ShardsRefused, ShardStack, concat_shards, stack_shards)
+from nbxtensor.errors import ShardsRefused
+from nbxtensor.io.safetensors import (ShardConcat, ShardRef, ShardStack, concat_shards, stack_shards)
 
 CODES = {"F16": (np.float16, DType.float16), "F32": (np.float32, DType.float32),
          "BF16": (np.uint16, DType.bfloat16)}

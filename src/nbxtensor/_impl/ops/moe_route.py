@@ -79,7 +79,7 @@ import triton.language as tl
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.launch_keys import moe_route_launches  # noqa: F401  the op's launches, beside it
-from nbxtensor._impl.ops._configs import nbx_autotune
+from nbxtensor._impl.ops._configs import fits_thread_registers, nbx_autotune
 from nbxtensor.tensor import Tensor
 from nbxtensor._impl.kernel_identity import kernel_identity
 
@@ -96,7 +96,28 @@ _MOE_ROUTE_CONFIGS = [triton.Config({'BLOCK_H': bh}, num_warps=w, num_stages=1)
                       for bh in (16, 32, 64, 128) for w in (2, 4, 8)]
 
 
-@nbx_autotune(configs=_MOE_ROUTE_CONFIGS, key=['E', 'H', 'TOP_K'], cache_results=True)
+def route_loop_elements(BLOCK_E: int, BLOCK_H: int) -> int:
+    """The values one program holds live in its loop over the hidden size: the router weight's tile [BLOCK_E,
+    BLOCK_H], the hidden row's piece [BLOCK_H] and the scores it accumulates [BLOCK_E] (one fp32 value a register)."""
+    return BLOCK_E * BLOCK_H + BLOCK_H + BLOCK_E
+
+
+def prune_route_configs(configs, named_args, **kwargs):
+    """The candidates whose loop fits the registers of a thread (`fits_thread_registers`: the profile's
+    `memory.max_registers_per_thread`). Past them the compile never ends: truly cold on a V100 (2026-12-08), at 256
+    experts the three candidates holding 259 to 261 values a thread (BLOCK_H 64 over 2 warps, 128 over 2 and 4) each
+    reached the 120 s compile bound, against 0.3 to 6.4 s for the nine that fit (132 values a thread at most); no
+    certified winner of the Volta table is past the bound. A profile that declares no per-thread bound prunes
+    nothing; a key at which no candidate fits runs the candidate holding the fewest values a thread, slow but run."""
+    def elements(c):
+        return route_loop_elements(kwargs["BLOCK_E"], c.kwargs["BLOCK_H"])
+
+    keep = [c for c in configs if fits_thread_registers(elements(c), c.num_warps)]
+    return keep or [min(configs, key=lambda c: elements(c) / c.num_warps)]
+
+
+@nbx_autotune(configs=_MOE_ROUTE_CONFIGS, key=['E', 'H', 'TOP_K'], cache_results=True,
+              prune_configs_by={'early_config_prune': prune_route_configs})
 @kernel_identity("moe_route")
 @triton.jit
 def moe_route_kernel(

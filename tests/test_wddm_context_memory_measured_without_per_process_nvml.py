@@ -34,7 +34,7 @@ def test_measure_runtime_context_uses_per_process_nvml_when_available(monkeypatc
         raise AssertionError("per-process NVML path must not spawn a WDDM child process")
 
     monkeypatch.setattr(pm.subprocess, "run", no_child)
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(lambda cls, d=None: (total_b - ctx_b, total_b)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(lambda cls, d=None: (total_b - ctx_b, total_b)))
     monkeypatch.setattr(pm, "process_device_bytes", lambda d: ctx_b)
 
     assert pm.measure_runtime_context(0) == (total_b, ctx_b)
@@ -58,7 +58,7 @@ def test_measure_runtime_context_wddm_uses_fresh_child_and_retries_non_positive_
 
     monkeypatch.setattr(pm.subprocess, "run", fake_run)
     monkeypatch.setattr(pm, "device_memory_info", lambda d: (12288 * MiB, 11000 * MiB, 1288 * MiB))
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(lambda cls, d=None: (10720 * MiB, total_b)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(lambda cls, d=None: (10720 * MiB, total_b)))
     monkeypatch.setattr(pm, "process_device_bytes", lambda d: None)  # WDDM NVML_VALUE_NOT_AVAILABLE
 
     assert pm.measure_runtime_context(0) == (total_b, delta_b)
@@ -85,7 +85,7 @@ def test_measure_runtime_context_wddm_returns_none_when_all_deltas_non_positive(
 
     monkeypatch.setattr(pm.subprocess, "run", fake_run)
     monkeypatch.setattr(pm, "device_memory_info", lambda d: (12288 * MiB, 10000 * MiB, 2288 * MiB))
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(lambda cls, d=None: (10050 * MiB, total_b)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(lambda cls, d=None: (10050 * MiB, total_b)))
     monkeypatch.setattr(pm, "process_device_bytes", lambda d: None)
 
     assert pm.measure_runtime_context(0) is None
@@ -101,7 +101,7 @@ def test_measure_runtime_context_returns_none_when_device_nvml_absent(monkeypatc
 
     monkeypatch.setattr(pm.subprocess, "run", no_child)
     monkeypatch.setattr(pm, "device_memory_info", lambda d: None)
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(lambda cls, d=None: (11000 * MiB, 12000 * MiB)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(lambda cls, d=None: (11000 * MiB, 12000 * MiB)))
     monkeypatch.setattr(pm, "process_device_bytes", lambda d: None)
 
     assert pm.measure_runtime_context(0) is None

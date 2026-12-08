@@ -5,7 +5,8 @@ import pytest
 
 pytestmark = pytest.mark.cardless
 
-from nbxtensor.memory.allocator import DeviceAllocator, DeviceOOMError, DeviceUnreadable
+from nbxtensor.errors import DeviceUnreadable, OutOfDeviceMemory
+from nbxtensor.memory.allocator import DeviceAllocator
 
 
 class _FakeUnreadableDM:
@@ -20,7 +21,7 @@ class _FakeUnreadableDM:
 def test_oom_with_0_0_driver_read_reports_device_unreadable_no_context(rc: int, monkeypatch) -> None:
     monkeypatch.setattr(DeviceAllocator, "clear_last_error", staticmethod(lambda: None))
     exc = DeviceAllocator._oom(0, 1, 2, _FakeUnreadableDM(rc=rc, free_b=0, total_b=0))
-    assert not isinstance(exc, DeviceOOMError), (
+    assert not isinstance(exc, OutOfDeviceMemory), (
         f"0/0 driver read returned {type(exc).__name__} instead of DeviceUnreadable"
     )
     assert isinstance(exc, DeviceUnreadable), f"Expected DeviceUnreadable, got {type(exc).__name__}"
@@ -35,7 +36,7 @@ class _FakeRaisingDM:
 def test_oom_when_mem_get_info_raises_keeps_device_oom_error(monkeypatch) -> None:
     monkeypatch.setattr(DeviceAllocator, "clear_last_error", staticmethod(lambda: None))
     exc = DeviceAllocator._oom(0, 1024, 2, _FakeRaisingDM())
-    assert isinstance(exc, DeviceOOMError)
+    assert isinstance(exc, OutOfDeviceMemory)
     assert not isinstance(exc, DeviceUnreadable)
     msg = str(exc)
     assert "GPU malloc failed (error 2) for 1024 bytes" in msg

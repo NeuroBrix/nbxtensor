@@ -45,6 +45,9 @@ for dt in ("float32", "float16"):
     CASES[f"{dt}-chunked-to-chunked-at-23"] = _case(dt, 130, 2, 1, 2, True, cfg=4, cut=23)
     CASES[f"{dt}-serial-state-to-chunked-at-23"] = _case(dt, 130, 2, 1, 2, True, cfg=5, oracle_cut=23)
 CASES["float32-L200-dk64-dv64"] = _case("float32", 200, 2, 2, 4, True, cfg=11, dk=64, dv=64)
+# a key axis that is not a whole number of the state kernel's slices (40 = 2 x 16 + 8 = 32 + 8): the last slice masked
+CASES["float32-L130-dk40-slices16"] = _case("float32", 130, 2, 1, 2, True, cfg=0, dk=40)
+CASES["float32-L130-dk40-slices32"] = _case("float32", 130, 2, 1, 2, True, cfg=3, dk=40)
 
 
 @pytest.fixture(scope="module")

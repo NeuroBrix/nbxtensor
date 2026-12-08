@@ -53,7 +53,7 @@ def _accelerator():
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
     DeviceAllocator.set_device(0)
-    DeviceAllocator.ensure_triton_device(0)
+    DeviceAllocator.ensure_launch_device(0)
 
 
 def _new(ids, bs, E):

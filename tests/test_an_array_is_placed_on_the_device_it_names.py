@@ -13,14 +13,14 @@ from nbxtensor.tensor import Tensor
 
 @pytest.fixture
 def order(monkeypatch):
-    log, real_set, real_malloc = [], DeviceAllocator.set_device, DeviceAllocator.malloc_cuda
+    log, real_set, real_malloc = [], DeviceAllocator.set_device, DeviceAllocator.alloc_device
     current = DeviceAllocator.get_device()
 
     def select(d):
         log.append(("select", int(d)))
         return real_set(current)                       # one device here: the selection is recorded, the card unchanged
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(select))
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda",
+    monkeypatch.setattr(DeviceAllocator, "alloc_device",
                         staticmethod(lambda n, *a, **k: (log.append(("alloc",)), real_malloc(n, *a, **k))[1]))
     return log
 

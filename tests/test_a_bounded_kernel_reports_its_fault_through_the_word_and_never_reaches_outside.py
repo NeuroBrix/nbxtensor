@@ -108,7 +108,7 @@ def test_the_channel_is_armed_on_every_backend_and_hands_the_devices_word(monkey
 def test_no_wrapper_reaches_past_the_brick():
     """The wrappers ask the brick for the channel; none allocates the word for itself."""
     from nbxtensor._impl.ops import wrappers as W
-    # the wrappers are the core and its families (M2 split): every one of them is read
+    # the wrappers are the core and its families: every one of them is read
     src = inspect.getsource(W) + "".join(inspect.getsource(importlib.import_module(f"nbxtensor._impl.ops.{m}"))
                                          for m in W._FAMILY_MODULES)
     assert src.count("fault_channel(") >= 4

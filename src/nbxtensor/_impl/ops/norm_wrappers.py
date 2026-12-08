@@ -1,6 +1,6 @@
 """Normalisation wrappers: layer, RMS, group and batch norm, weight norm, vector norms. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
-
 from __future__ import annotations
+
 
 import os
 import triton
@@ -15,7 +15,6 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel

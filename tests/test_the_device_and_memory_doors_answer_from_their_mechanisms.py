@@ -5,7 +5,8 @@ import pytest
 
 from nbxtensor import device as D
 from nbxtensor import memory as M
-from nbxtensor.device import Device, DeviceNotNamed
+from nbxtensor.device import Device
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator as A
 
 
@@ -40,8 +41,8 @@ def test_a_kind_the_library_has_no_backend_for_is_refused():
 
 
 def test_empty_cache_of_every_device_is_the_pool_flush(monkeypatch):
-    monkeypatch.setattr(A, "empty_cache_pool", staticmethod(lambda: 4096))
-    assert M.empty_cache() == 4096
+    monkeypatch.setattr(A, "release_cached", staticmethod(lambda: 4096))
+    assert M.release_cached() == 4096
 
 
 @pytest.mark.parametrize("device", [1, Device("cuda", 1), Device("metal", 1)])
@@ -50,24 +51,24 @@ def test_empty_cache_of_one_device_flushes_that_device_only(monkeypatch, device)
     monkeypatch.setattr(A, "_maybe_init_pool", staticmethod(lambda: None))
     monkeypatch.setattr(A, "_pool_enabled", True)
     monkeypatch.setattr(A, "_pool_flush", staticmethod(lambda dev=None: asked.append(dev) or 512))
-    assert M.empty_cache(device) == 512 and asked == [1]
+    assert M.release_cached(device) == 512 and asked == [1]
 
 
 def test_empty_cache_with_the_pool_off_frees_nothing(monkeypatch):
     monkeypatch.setattr(A, "_maybe_init_pool", staticmethod(lambda: None))
     monkeypatch.setattr(A, "_pool_enabled", False)
     monkeypatch.setattr(A, "_pool_flush", staticmethod(lambda dev=None: pytest.fail("flushed with the pool off")))
-    assert M.empty_cache(0) == 0
+    assert M.release_cached(0) == 0
 
 
 def test_host_memory_has_no_device_pool_to_empty():
-    with pytest.raises(DeviceNotNamed, match="empty_host_pinned_cache"):
-        M.empty_cache(Device("cpu", 0))
+    with pytest.raises(DeviceNotNamed, match="release_host_pinned"):
+        M.release_cached(Device("cpu", 0))
 
 
 def test_stats_are_the_existing_counters_in_one_record(monkeypatch):
-    monkeypatch.setattr(A, "memory_allocated", staticmethod(lambda d=None: {1: 100}[d]))
-    monkeypatch.setattr(A, "peak_memory_allocated", staticmethod(lambda d=None: {1: 300}[d]))
+    monkeypatch.setattr(A, "bytes_in_use", staticmethod(lambda d=None: {1: 100}[d]))
+    monkeypatch.setattr(A, "bytes_peak", staticmethod(lambda d=None: {1: 300}[d]))
     monkeypatch.setattr(A, "pool_cached_bytes", classmethod(lambda cls, d=None: {1: 40}[d]))
     monkeypatch.setattr(A, "host_pinned_allocated", staticmethod(lambda: 7))
     monkeypatch.setattr(A, "host_pinned_peak", staticmethod(lambda: 9))
@@ -89,3 +90,10 @@ def test_properties_are_the_device_facts_and_the_target(monkeypatch):
     assert p.device == Device("metal", 0) and p.target == "metal-apple-m4-pro"
     assert dict(p.facts) == {"unified_memory": True, "max_buffer_bytes": 64}
     assert dict(p.refused) == {"compute_units": "w"}
+
+
+def test_reset_for_test_resets_allocator_and_stats():
+    M.reset_for_test()
+    s = M.stats(0)
+    assert s.live == 0
+

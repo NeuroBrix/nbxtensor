@@ -6,20 +6,14 @@ reaches into the allocator for a device question.
 Indexes are the runtime's ordinals (0, 1, ...). A refusal of the runtime is raised with its own message, never
 replaced by a default.
 """
+from nbxtensor.errors import DeviceNotNamed, TargetNotDeclarable
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
-           "target_name", "DeviceQueryError", "NoGpuRuntime", "install_shadow", "DevicesVisible", "declare_target",
-           "TargetNotDeclarable", "apple_gpu_limit", "MetalUnavailableError", "release_device_context",
-           "Device", "DeviceNotNamed", "available", "properties", "DeviceProperties"]
-
-
-class DeviceNotNamed(ValueError):
-    """What was given names no device of the library: a kind it has no backend for (its message names the kinds it
-    has), an index that is not a non-negative integer, text that is not "kind" or "kind:index", or a placement over
-    several devices."""
+           "target_name", "declare_target", "unified_memory_limit",
+           "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
 def _kinds() -> Tuple[str, ...]:
@@ -68,7 +62,7 @@ class Device:
     def default(cls) -> "Device":
         """The default device read from the runtime's backend facts: the active GPU backend at current()
         when a device is visible, or cpu:0 when no GPU runtime is installed or count() == 0.
-        DeviceQueryError from count() or current() propagates."""
+        DeviceQueryFailed from count() or current() propagates."""
         from nbxtensor.backend.runtime import NoGpuRuntime, gpu_backend
         try:
             kind = gpu_backend()
@@ -92,28 +86,10 @@ def _ordinal(device: Union[int, Device], door: str, host_answer: str) -> int:
     return device
 
 
-def __getattr__(name):
-    """`DeviceQueryError` (the refusal a device question raises) and `NoGpuRuntime` (no GPU runtime on this host),
-    read from their modules only when asked: importing the door loads no device runtime."""
-    if name == "DeviceQueryError":
-        from nbxtensor.memory.allocator import DeviceQueryError
-        return DeviceQueryError
-    if name == "NoGpuRuntime":                # a host with no GPU runtime: the one refusal that means "no device"
-        from nbxtensor.backend.runtime import NoGpuRuntime
-        return NoGpuRuntime
-    if name == "DevicesVisible":              # `install_shadow` asked with a device in sight
-        from nbxtensor.memory.shadow import DevicesVisible
-        return DevicesVisible
-    if name == "MetalUnavailableError":       # `apple_gpu_limit` asked where the Apple GPU cannot be asked
-        from nbxtensor.backend.metal_device import MetalUnavailableError
-        return MetalUnavailableError
-    raise AttributeError(f"module 'nbxtensor.device' has no attribute {name!r}")
-
-
-def apple_gpu_limit(key: str) -> int:
+def unified_memory_limit(key: str) -> int:
     """One Apple GPU memory limit in bytes ("working_set_bytes" or "max_buffer_bytes"), asked of the device for hardware
     detection (no device selected, no runtime opened), each judged on its own: `backend.metal_device.device_limit`;
-    `MetalUnavailableError` (its text the reason alone) when it cannot be read."""
+    `BackendUnavailable` (its text the reason alone) when it cannot be read."""
     from nbxtensor.backend.metal_device import device_limit
     return device_limit(key)
 
@@ -125,7 +101,7 @@ def _allocator():
 
 def count() -> int:
     """How many devices this process can see (`DeviceAllocator.device_count`): 0 on a host with no GPU runtime or when
-    the runtime says it has no device; any other refusal of the runtime raises `DeviceQueryError` with its code."""
+    the runtime says it has no device; any other refusal of the runtime raises `DeviceQueryFailed` with its code."""
     return _allocator().device_count()
 
 
@@ -143,8 +119,8 @@ def select(index: int) -> None:
 
 def select_for_launch(index: int) -> None:
     """Make `index` current for the next kernel launch too (the runtime and the launcher's context; a no-op when it
-    already is: `DeviceAllocator.ensure_triton_device`)."""
-    _allocator().ensure_triton_device(index)
+    already is: `DeviceAllocator.ensure_launch_device`)."""
+    _allocator().ensure_launch_device(index)
 
 
 def synchronize() -> None:
@@ -161,9 +137,9 @@ def drain(index: Optional[int] = None) -> None:
 
 def mem_info(index: Optional[int] = None) -> Tuple[int, int]:
     """(free, total) bytes of device `index` (None: the current one), as the runtime reports them
-    (`DeviceAllocator.mem_get_info`). On Metal, total is the recommended working set: never read total - free as
+    (`DeviceAllocator._mem_get_info`). On Metal, total is the recommended working set: never read total - free as
     the process's footprint."""
-    return _allocator().mem_get_info(index)
+    return _allocator()._mem_get_info(index)
 
 
 def release_device_context(index: int):
@@ -183,7 +159,7 @@ def release_device_context(index: int):
 def most_free() -> int:
     """The device with the most free memory as the runtime reports it; the current device is restored after
     (`DeviceAllocator.most_free_device`). A device the runtime refuses to describe, or a failed restore, raises
-    `DeviceQueryError` naming it."""
+    `DeviceQueryFailed` naming it."""
     return _allocator().most_free_device()
 
 
@@ -219,6 +195,12 @@ class DeviceProperties:
     documented: Mapping[str, Union[int, bool]]
     refused: Mapping[str, str]
 
+    def unified_memory_limit(self, key: str = "working_set_bytes") -> Optional[int]:
+        """Unified-memory limit in bytes for this device (`device.unified_memory_limit`), or None if not unified."""
+        if not self.facts.get("unified_memory"):
+            return None
+        return unified_memory_limit(key)
+
 
 def properties(index: Optional[int] = None) -> DeviceProperties:
     """The properties of device `index` (None: the current one) of the backend in force, read from its driver now
@@ -243,27 +225,6 @@ def target_name() -> str:
     from nbxtensor.backend.launcher import arch_name, target
     t = target()
     return f"{t.backend}-{arch_name(t)}"
-
-
-def install_shadow(devices: int) -> None:
-    """Turn this process into a shadow of `devices` devices, once (a second call changes nothing): no device memory,
-    no launch, no value, so an application can run its kernels' dispatch to learn every launch key it forms without a
-    card (`memory.shadow.install_shadow`). From then on `count()` answers `devices` and `current()` the device
-    `select` named last (0 before any); allocations hand out addresses that address nothing.
-
-    Refused with `DevicesVisible` while the runtime sees a device (with one in sight, a path the shadow does not cover
-    would succeed on real hardware in silence), and with `ValueError` for a count below one. Install before the
-    kernels are defined."""
-    if int(devices) < 1:
-        raise ValueError(f"install_shadow({devices!r}): a shadow stands for at least one device; name how many the "
-                         f"hardware it stands for has")
-    from nbxtensor.memory.shadow import install_shadow as install
-    install(int(devices))
-
-
-class TargetNotDeclarable(ValueError):
-    """`declare_target` was given a maker whose compile target is not formed from a capability number, or a capability
-    that is not one ("major" or "major.minor")."""
 
 
 # maker -> (compile backend, threads per warp) of a target formed from a capability number

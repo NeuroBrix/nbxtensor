@@ -32,7 +32,7 @@ def test_a_fresh_process_probing_one_card_holds_no_context_on_another():
         import os, subprocess
         from nbxtensor.memory.allocator import DeviceAllocator as D
         assert D.free_memory_mb(1) is not None
-        D.device_total_bytes(1); D.mem_get_info(1)
+        D.device_total_bytes(1); D._mem_get_info(1)
         apps = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,gpu_uuid", "--format=csv,noheader"],
                               capture_output=True, text=True).stdout
         mine = [l for l in apps.splitlines() if l.split(",")[0].strip() == str(os.getpid())]

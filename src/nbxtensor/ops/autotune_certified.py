@@ -33,6 +33,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 import logging
+from nbxtensor.errors import UnreadableKey, KeyNotCertified
 
 __all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_profile", "file_for",
            "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
@@ -172,9 +173,6 @@ def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Opti
 # ---------------------------------------------------------------------------
 # the key and its dtype
 # ---------------------------------------------------------------------------
-class UnreadableKey(RuntimeError):
-    """A key carrying a string that is no dtype this library knows: the directory cannot be read at it."""
-
 
 def key_dtypes(key: tuple) -> List[str]:
     """The dtype names the launcher appended to the key, in argument order.
@@ -1695,9 +1693,6 @@ def certified_only() -> bool:
     swept would hide the census defect that let the key be missed."""
     return os.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
 
-
-class KeyNotCertified(RuntimeError):
-    """A key a confirmation run met that the certified directory does not serve."""
 
 
 def _explain_miss(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str:

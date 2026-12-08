@@ -1,0 +1,21 @@
+"""A bucketize over an empty boundary vector answers all zeros, as torch.bucketize does, and launches nothing.
+
+For a vision-tower position-bucketing key over `cu_seqlens[1:-1]` (inner frame boundaries): a 5-frame video has 4,
+while a one-image request has none — a (0,) tensor whose address is 0, where the Metal driver refused the
+null pointer ("Failed at aten.bucketize::0 ... handed a null pointer parameter"). Before the fix the empty cases
+fail on Metal; every case checks numpy's searchsorted, which bucketize is.
+"""
+import numpy as np
+import pytest
+
+from nbxtensor.tensor import Tensor
+
+
+@pytest.mark.parametrize("right", [False, True])
+@pytest.mark.parametrize("nb", [0, 1, 4])
+def test_bucketize_answers_as_searchsorted(nb, right):
+    from nbxtensor._impl.ops.index_wrappers import bucketize_wrapper
+    x = np.arange(784, dtype=np.int64)
+    b = np.sort(np.random.default_rng(nb).choice(784, size=nb, replace=False)).astype(np.int64)
+    got = bucketize_wrapper(Tensor.from_numpy(x), Tensor.from_numpy(b), right=right).numpy()
+    np.testing.assert_array_equal(got, np.searchsorted(b, x, side="right" if right else "left"))

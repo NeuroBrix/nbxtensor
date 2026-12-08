@@ -94,7 +94,7 @@ def test_no_compile_spec_directory_is_left_behind(tmp_path, monkeypatch, code):
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     monkeypatch.setattr(CB, "bound_s", lambda: 120.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)
-    monkeypatch.setattr(ew_proof_child._WORKER, "ask", lambda job, timeout=None: (code, "text"))
+    _compile_child_answers(monkeypatch, lambda job, timeout=None: (code, "text"))
     try:
         CB.precompile(_K(), (), {"BLOCK": 1})
     except (CB.CompileUnbounded, CB.CompileWorkerDied):
@@ -118,3 +118,9 @@ def test_no_proof_job_is_left_behind_when_the_proof_fails(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="worker died"):
         ew_proof.prove(_K(), [], {}, {}, "vid")
     assert _left(tmp_path) == []
+
+
+def _compile_child_answers(monkeypatch, ask):
+    """The run's compile child stood in: each bounded compile is answered by `ask(job, timeout)`."""
+    import types
+    monkeypatch.setattr(CB, "compile_worker", lambda: types.SimpleNamespace(ask=ask))

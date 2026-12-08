@@ -32,6 +32,7 @@ Filter semantics mirror the transformers LogitsProcessor chain:
   MUST consume draws in the same order.
 """
 
+from nbxtensor.errors import UnusableDistribution
 import json
 import os
 
@@ -111,11 +112,6 @@ def draw_from_masked_logits(logits: np.ndarray, temperature: float, *, top_p: fl
     probs = np.maximum(_softmax(z), 0)
     probs = probs / probs.sum()
     return int((rng if rng is not None else np.random).choice(len(probs), p=probs))
-
-
-class UnusableDistribution(ValueError):
-    """A draw was asked of logits it cannot sample: a NaN or +inf logit, or every logit masked (-inf). Refused by
-    name before the stream is drawn, so no draw is consumed."""
 
 
 def _refuse_unusable(z: np.ndarray, where: str) -> None:

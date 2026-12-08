@@ -1,4 +1,4 @@
-"""Random: seeded streams (the vendor CPU generator's MT19937) and torch-free draws, as `torch.random`'s face.
+"""Random: seeded host streams (MT19937) and reproducible draws.
 
 `Generator`: one seeded host generator object (`random.generator`). The run stream (`random.rng_stream`): one seed per
 run (`set_run_seed`), its draws (`next_normal`, `next_uniform`, `init_draw`, `next_seed` for a kernel), `active`."""

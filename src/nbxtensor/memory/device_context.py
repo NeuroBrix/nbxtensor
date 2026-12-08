@@ -12,7 +12,7 @@ Contract
 
 Order (each step the library's own path, then the driver's):
   1. the library's caches on the device go back first — the allocator's free blocks and expandable range chunks
-     (`DeviceAllocator.give_back_cached`), the cached page-locked host buffers (`pinned_pool.empty_host_pinned_cache`);
+     (`DeviceAllocator.return_to_driver`), the cached page-locked host buffers (`pinned_pool.release_host_pinned`);
   2. the device's primary context is reset (CUDA `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`): the driver
      frees every allocation, module, stream and event of the process on the device, the runtime's included;
   3. only once the driver has answered the reset with success, the library forgets the device: the allocator retires
@@ -26,7 +26,7 @@ After a release (the contract of reuse): the device may be used again, which ope
 The release is never refused because tensors are still alive (whoever asks for it cannot know that the collector ran):
 the retire moves the device's GENERATION on (`DeviceAllocator.generation`), and every owner of device memory in the
 library (a tensor, an arena, a slab, a staging buffer) frees with the generation it allocated in, so the free of an
-allocation of the old context is a named no-op (`DeviceAllocator.free_cuda`) — even when the new context's driver has
+allocation of the old context is a named no-op (`DeviceAllocator.free_device`) — even when the new context's driver has
 handed the same address to a new allocation, which that free never releases, parks or uncounts. The device's live
 bytes count exactly what the new context holds.
 
@@ -74,14 +74,14 @@ def _load_library(table: dict, which: str):
 def _give_back_the_caches(device: int) -> None:
     """Step 1 of the module's order: the library's caches on `device` given back to the driver."""
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.memory.pinned_pool import empty_host_pinned_cache
+    from nbxtensor.memory.pinned_pool import release_host_pinned
     try:
-        DeviceAllocator.give_back_cached(device)
+        DeviceAllocator.return_to_driver(device)
     except RuntimeError:
         # a device that refuses its synchronisation (an earlier fault) keeps its cached blocks: the reset frees them
         # with everything else, and the retire after it keeps the library from handing their addresses out again
         DeviceAllocator.clear_last_error()
-    empty_host_pinned_cache()
+    release_host_pinned()
 
 
 def _forget_the_device(device: int) -> None:

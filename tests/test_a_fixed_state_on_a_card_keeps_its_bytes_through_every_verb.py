@@ -48,7 +48,7 @@ def _random(rng, shape, npd):
 def test_every_verb_keeps_the_declared_bytes_on_the_card(card, kind):
     shape, dtype, npd = KINDS[kind]
     d = F.StateDeclaration(kind, shape, dtype, OPS)
-    live0 = DA.memory_allocated(card) - DA.pool_cached_bytes(card)
+    live0 = DA.bytes_in_use(card) - DA.pool_cached_bytes(card)
     s = F.FixedState(d, BATCH, card)
     assert s.held_bytes() == d.nbytes(BATCH)
     assert all(not _host(s.tensor(op), npd).any() for op in OPS)
@@ -78,5 +78,5 @@ def test_every_verb_keeps_the_declared_bytes_on_the_card(card, kind):
     del witness
     gc.collect()
     DA.device_synchronize(card)
-    live = DA.memory_allocated(card) - DA.pool_cached_bytes(card)     # parked blocks are the pool's, not held
+    live = DA.bytes_in_use(card) - DA.pool_cached_bytes(card)     # parked blocks are the pool's, not held
     assert live - live0 < d.nbytes(BATCH)                              # the state's bytes went back to the allocator

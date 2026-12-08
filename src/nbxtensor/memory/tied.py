@@ -24,13 +24,10 @@ Lifetime (the lead's ruling, 1371):
 Counting (`weight_bytes`): a tie is 0 while its source is loaded (its bytes are the source's); once the source is
 released, the arenas the alias keeps are counted once, in the tables that keep them, whatever tables are summed.
 No torch; the tensors are the library's (Tensor)."""
+from nbxtensor.errors import TiedWeightsRefused
 import weakref
 
 KEY = "_tied"                           # the record's place in a table's "_arenas"
-
-
-class TiedWeightError(ValueError):
-    """A tie that cannot be made or restored; the message names the entry and why."""
 
 
 class _Record:
@@ -141,7 +138,7 @@ def _keeper(weights, tensor, param) -> tuple:
     root = tensor.storage_root()
     if root._owns_data or root._base is not None:
         return ()
-    raise TiedWeightError(f"bind_tied: the source of '{param}' owns no memory and no arena of its table holds its "
+    raise TiedWeightsRefused(f"bind_tied: the source of '{param}' owns no memory and no arena of its table holds its "
                           f"address {tensor.data_ptr():#x}: the tie cannot keep it alive. Bind from the table the "
                           f"loader filled (its \"_arenas\" with it), not from a copy of its entries")
 
@@ -149,7 +146,7 @@ def _keeper(weights, tensor, param) -> tuple:
 def _spec_differs(name, what, mine, theirs):
     """The refusal of a tie whose `what` (shape or dtype) differs, naming the entry and both values: a tie reads the
     source in place, so a different layout would read wrong memory."""
-    return TiedWeightError(f"bind_tied: '{name}' {what} {mine} differs from its source's {theirs}; a tie binds a "
+    return TiedWeightsRefused(f"bind_tied: '{name}' {what} {mine} differs from its source's {theirs}; a tie binds a "
                            f"weight of the same {what} only")
 
 
@@ -173,15 +170,15 @@ def _purge():
 def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None):
     """Make `weights[param]` the tensor `source_weights[source_key]` (another table's loaded weight, or this table's
     own): the same tensor, no copy, no allocation; the source's arenas kept alive while the alias is loaded. Refused by
-    name (TiedWeightError) when the source holds no such key, when it is not a library tensor, or when its shape or
+    name (TiedWeightsRefused) when the source holds no such key, when it is not a library tensor, or when its shape or
     dtype differs from the entry already at `param` (the stored copy) or from `shape` / `dtype` when given. Binding
     again (each request, after a reload) re-binds to what the source holds now. Returns the source tensor."""
     from nbxtensor.tensor import Tensor
     if source_key not in source_weights:
-        raise TiedWeightError(f"bind_tied: the source of '{param}' holds no weight '{source_key}'")
+        raise TiedWeightsRefused(f"bind_tied: the source of '{param}' holds no weight '{source_key}'")
     source = source_weights[source_key]
     if not isinstance(source, Tensor):
-        raise TiedWeightError(f"bind_tied: the source of '{param}' is not a library tensor ({type(source).__name__})")
+        raise TiedWeightsRefused(f"bind_tied: the source of '{param}' is not a library tensor ({type(source).__name__})")
     held = weights.get(param)
     if held is not None and held is not source:
         if tuple(getattr(held, "shape", ())) != tuple(source.shape):
@@ -292,7 +289,7 @@ def rejoin(held: dict, joined: dict) -> dict:
         return joined
     gone = sorted(p for p, tie in rec.binds.items() if tie.source() is None)
     if gone:
-        raise TiedWeightError(f"bind_tied: the source of {gone} can never come back (its table was dropped without "
+        raise TiedWeightsRefused(f"bind_tied: the source of {gone} can never come back (its table was dropped without "
                               f"a release); load the source component and bind the tie again")
     arenas = {**(held.get("_arenas") or {}), **(joined.get("_arenas") or {})}
     view = {**held, **joined, "_arenas": arenas}
@@ -315,7 +312,6 @@ def rejoin(held: dict, joined: dict) -> dict:
 
 __all__ = [
     "KEY",
-    "TiedWeightError",
     "record_of",
     "tied_params",
     "bind_tied",

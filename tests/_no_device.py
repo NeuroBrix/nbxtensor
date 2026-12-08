@@ -2,7 +2,7 @@
 
 THE ONE PLACE the suites learn it: `nbxtensor/tests/conftest.py` and the engine's `tests/conftest.py` both register the
 hooks below. A card test does not ask "is a card visible" its own way: on a host whose GPU runtime library is installed
-without its driver, the runtime refuses to count its devices (CUDA error 35) and the library raises `DeviceQueryError`
+without its driver, the runtime refuses to count its devices (CUDA error 35) and the library raises `DeviceQueryFailed`
 by name. A test that asked only "how many cards" failed there instead of skipping: 169 cells of the CPU suite
 (2026-11-13), red for the absence of a card and not for a result.
 
@@ -15,7 +15,7 @@ The question is the library's own device door, `nbxtensor.device.count()`, execu
   device visible to this process. With no GPU runtime at all (a CPU install without the runtime wheel) the backend
   table cannot be read either (`NoGpuRuntime`): the skip says so ("needs a GPU device: no GPU runtime on this host")
   and the runtime's own phrase ("No GPU runtime found") is the mark. Nothing here raises in `pytest_configure`.
-- it raises `DeviceQueryError`: the runtime is there and refuses. Then the driver libraries the backend table names
+- it raises `DeviceQueryFailed`: the runtime is there and refuses. Then the driver libraries the backend table names
   (`backend_table()["driver_libs"]`) are loaded: if NONE loads, there is no driver on this host, and the skip names
   the backend and the runtime's code ("needs a CUDA device: none answered (driver error 35)"). If one loads, a driver
   is installed and refuses: a broken driver, never a skip: nothing is armed. A table that names no driver library
@@ -44,7 +44,7 @@ CARDLESS = ("cardless: the test's subject is a host without a card (the census s
 
 # Each vendor phrases the absence its own way; torch's reaches the suite through the bridge tests.
 _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found", "No CUDA GPUs are available",
-                 "Found no NVIDIA driver")
+                 "Found no NVIDIA driver", "driver library not found")
 
 
 @functools.lru_cache(maxsize=1)
@@ -52,9 +52,10 @@ def _state() -> tuple:
     """(reason, marks): the skip reason and the texts that name the refusal, or (None, ()) when nothing is armed."""
     from nbxtensor import device
     from nbxtensor.backend import runtime
+    from nbxtensor.errors import DeviceQueryFailed
     try:
         n = device.count()
-    except device.DeviceQueryError as exc:
+    except DeviceQueryFailed as exc:
         libs = runtime.backend_table().get("driver_libs") or []
         if not libs or any(_loads(lib) for lib in libs):
             return None, ()                 # a driver answers ctypes and refuses the runtime: broken, a failure
@@ -137,3 +138,24 @@ def pytest_make_collect_report(collector):
     if reason is None or not _names_the_refusal(text):
         return report
     return pytest.CollectReport(report.nodeid, "skipped", (str(collector.path), 0, f"Skipped: {reason}"), [])
+
+
+# ---- a test that needs no device proves it -------------------------------------------------------------------------
+# A check of shape, dtype, bounds or view offsets runs on a host without a card (the card-less gate): its tensor lies
+# over a pointer no kernel ever reads, and the allocator's device doors raise if anything reaches them.
+
+def fake_tensor(shape, dtype=None):
+    """A contiguous tensor of `shape` over a pointer that is never read (no device, no allocation)."""
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.shape import contiguous_strides
+    from nbxtensor.tensor import Tensor
+    return Tensor(0x1000, tuple(shape), contiguous_strides(tuple(shape)), dtype or DType.float32, device_idx=0)
+
+
+def forbid_the_device(monkeypatch) -> None:
+    """Every allocator door that reaches a device raises: a test that touches one fails, naming it."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    for door in ("get_device", "set_device", "alloc_device", "malloc_direct"):
+        def _refuse(*a, _door=door, **k):
+            raise AssertionError(f"this check needs no device, and it reached DeviceAllocator.{_door}")
+        monkeypatch.setattr(DeviceAllocator, door, staticmethod(_refuse))

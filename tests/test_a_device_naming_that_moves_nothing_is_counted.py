@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pytest
 
-from nbxtensor.memory import to_device_census as census
+from nbxtensor._impl import to_device_census as census
 from nbxtensor.tensor import Tensor
 
 

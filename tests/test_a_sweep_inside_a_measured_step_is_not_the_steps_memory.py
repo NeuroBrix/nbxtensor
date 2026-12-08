@@ -65,19 +65,19 @@ def measurer(fake_direct):
 
 def _sweep():
     """What a sweep does with memory: a screening copy and the flush scratch, both freed before it returns."""
-    copy = DA.malloc_cuda(8 * MIB, 0)
-    flush = DA.malloc_cuda(FLUSH, 0)
-    DA.free_cuda(flush)
-    DA.free_cuda(copy)
+    copy = DA.alloc_device(8 * MIB, 0)
+    flush = DA.alloc_device(FLUSH, 0)
+    DA.free_device(flush)
+    DA.free_device(copy)
 
 
 def test_the_sweeps_allocations_are_not_counted_in_the_steps_watermark(measurer):
-    a = DA.malloc_cuda(1 * MIB, 0)                     # the step's own tensor
+    a = DA.alloc_device(1 * MIB, 0)                     # the step's own tensor
     with S.unmeasured():
         _sweep()
-    b = DA.malloc_cuda(2 * MIB, 0)
-    DA.free_cuda(a)
-    DA.free_cuda(b)
+    b = DA.alloc_device(2 * MIB, 0)
+    DA.free_device(a)
+    DA.free_device(b)
     assert measurer.high_water == 3 * MIB, (
         f"the watermark is {measurer.high_water / MIB:.0f} MiB: the sweep's scratch was counted as the step's memory")
     assert S.first_fit_extent(measurer.events_by_dev[0]) == 3 * MIB
@@ -85,16 +85,16 @@ def test_the_sweeps_allocations_are_not_counted_in_the_steps_watermark(measurer)
 
 
 def test_a_step_tensor_freed_inside_the_sweep_leaves_the_count(measurer):
-    a = DA.malloc_cuda(4 * MIB, 0)
+    a = DA.alloc_device(4 * MIB, 0)
     with S.unmeasured():
-        DA.free_cuda(a)
+        DA.free_device(a)
     assert measurer.live == 0 and measurer.live_by_dev[0] == 0
 
 
 def test_outside_a_measurement_or_without_a_slab_interceptor_it_changes_nothing(fake_direct):
     with S.unmeasured():                               # no interceptor in force
-        p = DA.malloc_cuda(MIB, 0)
-    DA.free_cuda(p)
+        p = DA.alloc_device(MIB, 0)
+    DA.free_device(p)
 
 
 # --------------------------------------------------------------------------- the sweep's own door
@@ -135,9 +135,9 @@ def _wired_tuner(monkeypatch, *, cached: bool):
 
 def test_a_launch_that_sweeps_keeps_the_sweep_out_of_the_measured_step(measurer, monkeypatch):
     tuned = _wired_tuner(monkeypatch, cached=False)
-    a = DA.malloc_cuda(1 * MIB, 0)
+    a = DA.alloc_device(1 * MIB, 0)
     assert tuned.run() == "launched"
-    DA.free_cuda(a)
+    DA.free_device(a)
     assert measurer.high_water == 1 * MIB, (
         f"the watermark is {measurer.high_water / MIB:.0f} MiB after a launch that swept: the sweep's scratch "
         f"would size the replay slab and be held for the plan's life")

@@ -43,14 +43,14 @@ from typing import Dict, Optional, Tuple
 
 import yaml
 
-RULE_FILE = Path(__file__).with_name("chunk_rule.yml")
+_RULE_FILE = Path(__file__).with_name("chunk_rule.yml")
 MiB = 1 << 20
 _GiB = 1 << 30
 
 
 @functools.lru_cache(maxsize=1)
 def _classes() -> Dict[str, dict]:
-    return dict((yaml.safe_load(RULE_FILE.read_text()) or {}).get("classes") or {})
+    return dict((yaml.safe_load(_RULE_FILE.read_text()) or {}).get("classes") or {})
 
 
 def _class_of(card_bytes: int) -> str:
@@ -78,7 +78,7 @@ def bound_bytes(trace: str, room_bytes: int) -> int:
     nominal class size (review 1232-1: a V100-SXM2-16GB states 16 160 MiB and holds a 306 MiB context: 59.7 MiB, where the
     nominal 16 384 MiB gave 75.7)."""
     from nbxtensor.memory.pool import POOL_SMALL_BYTES
-    from nbxtensor.memory.trace_replay import TRACES_DIR, load_trace
+    from nbxtensor._impl.trace_replay import TRACES_DIR, load_trace
     meta, events = load_trace(TRACES_DIR / trace)
     sizes: Dict[int, Tuple[str, int]] = {}
     live = peak = blocks_at_peak = 0
@@ -108,7 +108,7 @@ def rule_chunk_bytes(card_bytes: int, granularity: int, room_bytes: int, archite
         return None
     grid = {int(k): float(v) for k, v in (entry.get("grid_seconds") or {}).items()}
     if 0 not in grid:
-        raise RuntimeError(f"ZERO FALLBACK: {RULE_FILE.name} class {_class_of(card_bytes)} states no OFF (0) time: "
+        raise RuntimeError(f"ZERO FALLBACK: {_RULE_FILE.name} class {_class_of(card_bytes)} states no OFF (0) time: "
                            f"no chunk can be judged faster than the driver segments")
     try:
         bound = bound_bytes(str(entry["trace"]), int(room_bytes))
@@ -129,7 +129,7 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     (qa C18-2): the device file in force (`_configs.active_vendor_profile`) gives the class's architecture AND its
     runtime context; the room is the card's total (the driver's) less that context, the same at every ask whatever a
     neighbour holds; a neighbour seen is said once."""
-    from nbxtensor.memory.trace_replay import vmm_granularity
+    from nbxtensor._impl.trace_replay import vmm_granularity
     gran = vmm_granularity(device)
     if not gran:
         return None
@@ -140,7 +140,7 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     if not entry or str(entry.get("architecture")) != architecture:
         return None                                  # no rule for this class: nothing is read, the caller measures
     from nbxtensor.memory.allocator import DeviceAllocator
-    free_b, total_b = DeviceAllocator.mem_get_info(device)
+    free_b, total_b = DeviceAllocator._mem_get_info(device)
     context = _context_bytes(profile)
     others = max(0, int(total_b) - int(free_b) - DeviceAllocator._cuda_live_bytes.get(device, 0) - context)
     if others and ("others", device) not in _SAID:
@@ -164,8 +164,6 @@ def _context_bytes(profile: dict) -> int:
     return int(stated) * MiB
 
 __all__ = [
-    "RULE_FILE",
-    "MiB",
     "ThisRunOnly",
     "RoomTooSmall",
     "bound_bytes",

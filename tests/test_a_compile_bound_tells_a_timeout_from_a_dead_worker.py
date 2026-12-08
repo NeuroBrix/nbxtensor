@@ -42,10 +42,10 @@ def test_a_dead_worker_is_an_error_and_a_timeout_an_exclusion(monkeypatch):
     monkeypatch.setattr(CB, "bound_s", lambda: 2.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)            # the stand-in, as a kernel a worker can find
     died = "Traceback ...\nAttributeError: 'Autotuner' object has no attribute 'params'\n"
-    monkeypatch.setattr(ew_proof_child._WORKER, "ask", lambda job, timeout=None: (1, died))
+    _compile_child_answers(monkeypatch, lambda job, timeout=None: (1, died))
     with pytest.raises(CB.CompileWorkerDied, match="(?s)not a timeout, not an exclusion.*Autotuner"):
         CB.precompile(_Fn(), (), {"BLOCK_H": 64})
-    monkeypatch.setattr(ew_proof_child._WORKER, "ask",
+    _compile_child_answers(monkeypatch,
                         lambda job, timeout=None: (ew_proof_child.TIMED_OUT, "timed out after 2 s"))
     with pytest.raises(CB.CompileUnbounded, match="did not end within 2 s"):
         CB.precompile(_Fn(), (), {"BLOCK_H": 64})
@@ -57,7 +57,7 @@ def test_the_screen_raises_a_dead_worker_instead_of_counting_it_unrun():
     from nbxtensor.backend import launcher
     src = inspect.getsource(launcher)
     i = src.index("precompile(tuner.fn, args")
-    window = src[i:i + 900]
+    window = src[i:i + 1200]
     assert window.index("except CompileWorkerDied") < window.index("except Exception:")
     assert "raise" in window[window.index("except CompileWorkerDied"):window.index("except Exception:")]
 
@@ -67,7 +67,6 @@ def test_on_a_card_an_autotuned_candidate_compiles_through_the_bound():
     pytest.importorskip("triton")
     import numpy as np
     import triton
-    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.moe_route import moe_route_kernel
     from nbxtensor.tensor import Tensor
@@ -94,7 +93,7 @@ def test_a_kernel_no_module_names_is_compiled_in_process_and_said(monkeypatch, c
     worker that cannot import it (it died there on ModuleNotFoundError): compiled in-process, said once by name."""
     asked = []
     monkeypatch.setattr(CB, "bound_s", lambda: 2.0)
-    monkeypatch.setattr(ew_proof_child._WORKER, "ask", lambda job, timeout=None: asked.append(job) or (0, ""))
+    _compile_child_answers(monkeypatch, lambda job, timeout=None: asked.append(job) or (0, ""))
 
     class Inline:
         __name__ = "inline_kernel"
@@ -106,3 +105,9 @@ def test_a_kernel_no_module_names_is_compiled_in_process_and_said(monkeypatch, c
     assert capsys.readouterr().err.count("inline_kernel: its module 'nbxtensor.tests' does not name it") == 1
     from nbxtensor._impl.ops.moe_route import moe_route_kernel
     assert CB._named(CB.jit_of(moe_route_kernel))            # a library kernel is named: it goes to the worker
+
+
+def _compile_child_answers(monkeypatch, ask):
+    """The run's compile child stood in: each bounded compile is answered by `ask(job, timeout)`."""
+    import types
+    monkeypatch.setattr(CB, "compile_worker", lambda: types.SimpleNamespace(ask=ask))

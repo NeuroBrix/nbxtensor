@@ -1,5 +1,4 @@
-"""Exchange with other array libraries: DLPack, the one protocol nbxtensor speaks (never torch, never a producer's
-own API)."""
+"""Exchange with other array libraries through DLPack."""
 from nbxtensor.interop.dlpack import from_dlpack
 from nbxtensor.interop.handoff import copy_to_address, host_bytes
 
