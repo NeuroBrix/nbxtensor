@@ -24,6 +24,7 @@ class _FakeAutotuner:
     def __init__(self):
         self.cache = {}
         self.calls = 0
+        self.__kernel_name__ = "confirmation_probe"   # its own identity (`kernel_identity`): kernels are found by it
 
     def run(self, *args, **kwargs):
         self.calls += 1

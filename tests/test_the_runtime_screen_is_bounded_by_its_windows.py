@@ -174,7 +174,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
     from nbxtensor.backend import launcher as L
     from nbxtensor.ops import wrappers as W
-    import nbxtensor as _nbx  # the family the moved names live in (M2 split)
+    import nbxtensor as _nbx
     from nbxtensor.ops import screen_oracle as S
     from nbxtensor.ops import autotune_cache as atc
     # The fresh directory alone does not make the sweep fresh: an earlier cell's first launch in

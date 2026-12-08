@@ -223,7 +223,7 @@ def test_occupancy_rule_resolves_vendor_config():
     router shape to 1 and leaves the huge-N grid pinned; with no
     profile, it degrades to the pinned width (prior behavior)."""
     import nbxtensor.ops.wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
+    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers
 
     class _Dev:
         brand = "nvidia"

@@ -66,7 +66,8 @@ class _Tuner:
     def __init__(self, state, produces):
         self.nargs = {"x": object()}
         self.arg_names = ["x"]
-        self.fn = type("_Fn", (), {"run": staticmethod(lambda *a, **k: None)})()
+        # a host stand-in: no Triton kernel to compile under the bound
+        self.fn = type("_Fn", (), {"run": staticmethod(lambda *a, **k: None), "compiles_nothing": True})()
         self.base_fn = lambda: None
         self.base_fn.__name__ = "fake_kernel"
         self.__kernel_name__ = "screen_probe.vote"    # its own identity (`kernel_identity`): no oracle is declared for it

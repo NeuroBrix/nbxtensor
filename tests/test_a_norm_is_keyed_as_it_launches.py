@@ -15,7 +15,7 @@ if not torch.cuda.is_available():
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from nbxtensor.ops import wrappers as W  # noqa: E402
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers
-import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
+import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.tensor import Tensor  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
