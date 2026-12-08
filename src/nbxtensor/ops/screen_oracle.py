@@ -139,19 +139,6 @@ def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
     return out
 
 
-#: kernel short name -> (reference for its OUTPUT from live args, output arg).
-#: A kernel absent from here has no oracle and the screen says so out loud.
-#:
-#: The OUTPUT ARGUMENT NAME is not decoration. The first version of this
-#: provider matched the output buffer by BYTE LENGTH, and for a matmul at
-#: (19, 2048, 2048) the operand `a` and the output `c` are both 19x2048 fp32 —
-#: the same 155648 bytes. The oracle was therefore placed on `a`, an INPUT, so
-#: every candidate "disagreed" with it and the screen refused all ten
-#: candidates of a shape whose certified deviation is 1.7e-06.
-#:
-#: An oracle that refuses correct configurations is worse than no oracle: it
-#: turns a silent wrong into a loud stop on healthy work, and it would have
-#: been believed because a refusal reads as vigilance. Matched by ADDRESS now.
 def _live(named: Dict[str, Any], *args: str) -> Optional[List[np.ndarray]]:
     arrays = [_to_f64(named.get(a)) for a in args]
     return None if any(x is None for x in arrays) else arrays
@@ -192,6 +179,20 @@ def _gdr_output(named: Dict[str, Any]) -> Optional[np.ndarray]:
     return delta_rule_output_oracle(*live, scale=float(named["scale"]), **_gdr_attrs(named))
 
 
+#: kernel short name -> (reference for its OUTPUT from live args, output arg); a kernel that writes several
+#: buffers gives {argument: reference} of each, the main one under the output arg.
+#: A kernel absent from here has no oracle and the screen says so out loud.
+#:
+#: The OUTPUT ARGUMENT NAME is not decoration. The first version of this
+#: provider matched the output buffer by BYTE LENGTH, and for a matmul at
+#: (19, 2048, 2048) the operand `a` and the output `c` are both 19x2048 fp32 —
+#: the same 155648 bytes. The oracle was therefore placed on `a`, an INPUT, so
+#: every candidate "disagreed" with it and the screen refused all ten
+#: candidates of a shape whose certified deviation is 1.7e-06.
+#:
+#: An oracle that refuses correct configurations is worse than no oracle: it
+#: turns a silent wrong into a loud stop on healthy work, and it would have
+#: been believed because a refusal reads as vigilance. Matched by ADDRESS now.
 ORACLES = {
     "matmul_kernel": (_mm, "c_ptr"),
     "addmm_kernel": (_mm, "c_ptr"),
@@ -346,13 +347,6 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     # launch kwargs: an oracle that needs `kernel_height` finds it only here.
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     if not named:
-        return None
-    out_tensor = named.get(out_name)
-    out_addr = int(out_tensor.data_ptr()) if out_tensor is not None else None
-    if out_addr is None:
-        announce_no_oracle(name, key,
-                           why=f"its output argument {out_name!r} is not among "
-                               f"the live arguments")
         return None
     try:
         import time as _time
