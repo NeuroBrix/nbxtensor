@@ -57,7 +57,7 @@ def release_weights(weights: dict) -> bool:
     import sys
     from nbxtensor.memory import tied
     from nbxtensor.tensor import Tensor
-    for module, release in (("nbxtensor.ops.elementwise_wrappers", "clear_bias_caches"),
+    for module, release in (("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),
                             ("nbxtensor.memory.pointer_tables", "release_pinned_tables")):
         if module in sys.modules:                   # a run that never built one holds none
             getattr(sys.modules[module], release)()

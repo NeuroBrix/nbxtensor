@@ -6,7 +6,7 @@ were wrong: the cap of the physical card under the door (red)."""
 import pytest
 
 import nbxtensor.memory.allocator as _nbx_allocator
-from nbxtensor.ops import wrappers as W
+from nbxtensor._impl.ops import wrappers as W
 
 
 @pytest.fixture

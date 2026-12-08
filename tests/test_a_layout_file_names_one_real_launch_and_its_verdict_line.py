@@ -25,7 +25,7 @@ def test_the_flex_layout_parses_as_the_add_wrapper_launches_it():
     """The Flex file parses; its stride arrays are each operand's own strides; each extent is what its view reaches."""
     lay = _tool().read_layout(str(FLEX))
     p = lay["pointers"]
-    assert lay["kernel"] == {"module": "nbxtensor.ops.binary_strided", "name": "add_strided_nd_kernel"}
+    assert lay["kernel"] == {"module": "nbxtensor._impl.ops.binary_strided", "name": "add_strided_nd_kernel"}
     assert lay["count"] == {"name": "n_elements", "value": 1 << 24} and lay["scalars"] == {"alpha": 1.0}
     assert p["shape_ptr"]["values"] == [1, 64, 512, 512] == p["x_ptr"]["shape"] == p["y_ptr"]["shape"]
     assert p["x_stride_ptr"]["values"] == p["x_ptr"]["strides"] == [16777216, 262144, 512, 1]
@@ -47,7 +47,7 @@ def test_a_layout_whose_extent_is_short_of_its_strides_is_refused(tmp_path):
 
 def test_the_flex_launch_specialises_as_the_registers_variant():
     """The launch the file writes out binds as variant e12e614ff0850e36 (6859212e3972bf7a under its module path), three 2^24 buffers and three arrays of 4."""
-    from nbxtensor.ops import ew_proof
+    from nbxtensor._impl.ops import ew_proof
     mod = _tool()
     kernel, spec, options, launch = mod.layout_launch(mod.read_layout(str(FLEX)), CANDS)
     tile = next(v for _t, v in spec if ew_proof._is_tile(v))

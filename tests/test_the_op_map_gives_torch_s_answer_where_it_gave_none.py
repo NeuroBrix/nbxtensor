@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import nbxtensor as nt
-from nbxtensor.ops.dispatch import dispatch
+from nbxtensor._impl.ops.dispatch import dispatch
 
 
 def host(t):

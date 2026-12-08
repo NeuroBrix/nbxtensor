@@ -8,7 +8,7 @@ import tempfile
 
 import pytest
 
-from nbxtensor.ops import ew_proof_child as E
+from nbxtensor._impl.ops import ew_proof_child as E
 
 # reads one job, answers it late, then reads and answers the next at once
 _LATE = ("import sys, time\n"

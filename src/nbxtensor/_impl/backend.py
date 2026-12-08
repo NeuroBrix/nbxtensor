@@ -56,7 +56,7 @@ class TritonBackend:
     name = "triton"
 
     def _dispatch_fn(self) -> Callable[[str], Optional[Callable[..., Any]]]:
-        for mod_name in ("nbxtensor._impl.ops.dispatch", "nbxtensor.ops.dispatch"):
+        for mod_name in ("nbxtensor._impl.ops.dispatch", "nbxtensor._impl.ops.dispatch"):
             try:
                 mod = importlib.import_module(mod_name)
                 return mod.dispatch

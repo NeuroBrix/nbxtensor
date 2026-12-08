@@ -143,7 +143,7 @@ def _run_fused(x_np, packed, scales, mins, K, N):
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.dequant_gemv import (
+    from nbxtensor._impl.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_gemv_int4_kernel)
     x = _nbx(x_np)
     wq, sc, mn = _nbx(packed), _nbx(scales), _nbx(mins)
@@ -207,7 +207,7 @@ def test_dequant_weights_match_float64(K, N) -> None:
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.dequant_gemv import (
+    from nbxtensor._impl.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_int4_kernel)
     rng = np.random.default_rng(K + N)
     w = (rng.standard_normal((K, N)) * 0.05).astype(np.float16)

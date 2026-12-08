@@ -19,7 +19,7 @@ from nbxtensor.backend import process_memory
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend.launcher import CudaDriver
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 from nbxtensor import errors as _errors
 
 MIB = 1024 * 1024

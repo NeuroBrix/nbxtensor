@@ -27,8 +27,8 @@ from pathlib import Path
 import pytest
 
 from nbxtensor.backend import device_files
-from nbxtensor.ops._configs import arch_smem_budget, configs_within_smem_budget, smem_bytes_for_config
-from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA
+from nbxtensor._impl.ops._configs import arch_smem_budget, configs_within_smem_budget, smem_bytes_for_config
+from nbxtensor._impl.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA
 
 
 def _accelerator_vendor_files():
@@ -57,7 +57,7 @@ def _the_library_profile_is_left_as_found():
     `_ACTIVE_PROFILE` on the last profile it resolved: `test_capability_resolution_covers_more_than_three_cards` ended
     on Blackwell, and every later test in the same process read Blackwell's figures.
     The profile is restored in place, on the object the test found."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     held = _configs._ACTIVE_PROFILE
     saved = dict(held)
     yield
@@ -260,7 +260,7 @@ _MAY_OMIT_PREFIX = {
         "ranks plans without a time estimate until then and the explanation says so; never borrowed from another chip",
 }
 _MAY_OMIT.update({f"matrix_unit.{k}": (
-    "optional by contract (nbxtensor.ops.matrix_units.matrix_unit): only an arch whose matrix unit Triton does "
+    "optional by contract (nbxtensor._impl.ops.matrix_units.matrix_unit): only an arch whose matrix unit Triton does "
     "not lower `tl.dot` onto declares one (Volta, triton-lang/triton#5066); absent, every kernel keeps tl.dot")
     for k in ("shape", "operand_dtype", "accumulator_dtype", "flash", "mm", "fp32_split.operands", "fp32_split.mm", "fp32_split.flash", "fp32_split.conv")})
 
@@ -352,7 +352,7 @@ def test_capability_resolution_covers_more_than_three_cards(monkeypatch):
     """
     import types
 
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     from nbxtensor.backend import launcher
 
     # The capability comes from the launcher's target (engine data), never
@@ -379,7 +379,7 @@ def test_an_unknown_capability_still_declines_to_guess(monkeypatch):
     """A major with no profile at all, on a card whose driver answers nothing, must return None, not the nearest
     number — filtering on an invented budget deletes working configs. (A card no device file covers runs on its own
     driver's answer, `_read_budget`: a reading, not a guess; so the test states that the driver answers nothing.)"""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     from nbxtensor.backend import launcher
     monkeypatch.setattr(launcher, "arch_name", lambda: 30)
     monkeypatch.setattr(_configs, "_device_facts", lambda: (None, {"facts": {}, "documented": {}, "refused": {}}))

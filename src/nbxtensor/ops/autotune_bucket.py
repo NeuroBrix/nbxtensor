@@ -91,7 +91,7 @@ def bucket(value: int, ladder: Ladder) -> int:
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     """The profile's ladder for `dim` ("M", "N", "batch", "height", "width"), else exact."""
     if profile is None:
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor._impl.ops._configs import active_vendor_profile
         profile = active_vendor_profile()
     bound = bool(profile)
     spec = ((profile or {}).get("autotune") or {}).get("buckets") or {}

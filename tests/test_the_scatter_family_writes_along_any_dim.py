@@ -53,7 +53,7 @@ def _nbx(a, transposed):
 @pytest.mark.parametrize("shape,dim", LAYOUTS, ids=IDS)
 def test_scatter_writes_every_element_where_its_index_says(shape, dim, transposed):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import scatter_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((shape, dim)).encode()))
     x = rng.standard_normal(shape).astype(np.float32)
     src = rng.standard_normal(shape).astype(np.float32)
@@ -68,8 +68,8 @@ def test_scatter_writes_every_element_where_its_index_says(shape, dim, transpose
 @pytest.mark.parametrize("shape,dim", LAYOUTS, ids=IDS)
 def test_scatter_add_and_scatter_reduce_accumulate_where_the_index_says(shape, dim, op):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import scatter_add_wrapper
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_add_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((shape, dim, op)).encode()))
     out_shape = tuple(s + 3 if d == dim else s for d, s in enumerate(shape))   # a longer destination along dim
     x = rng.standard_normal(out_shape).astype(np.float32)
@@ -88,7 +88,7 @@ def test_scatter_add_and_scatter_reduce_accumulate_where_the_index_says(shape, d
 @pytest.mark.parametrize("shape,dim", LAYOUTS, ids=IDS)
 def test_index_add_adds_every_source_slice_into_its_destination(shape, dim):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import index_add_wrapper
+    from nbxtensor._impl.ops.index_wrappers import index_add_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((shape, dim, "index_add")).encode()))
     x_shape = tuple(s + 2 if d == dim else s for d, s in enumerate(shape))
     x = rng.standard_normal(x_shape).astype(np.float32)

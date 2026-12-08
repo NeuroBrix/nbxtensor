@@ -11,7 +11,7 @@ import yaml
 
 def test_every_candidate_refused_enforces_single_source_triton_floor(monkeypatch):
     from nbxtensor.backend import triton_floor
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
 
     triton_floor.reset()
     fake_errors = types.ModuleType("triton.runtime.errors")
@@ -134,7 +134,7 @@ def test_triton_floor_names_triton_windows_on_win32(monkeypatch):
 
 def test_every_candidate_refused_names_triton_windows_when_ptxas_import_fails_on_win32(monkeypatch):
     from nbxtensor.backend import triton_floor
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
 
     triton_floor.reset()
     monkeypatch.setattr(triton_floor.sys, "platform", "win32")

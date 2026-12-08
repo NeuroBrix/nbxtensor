@@ -11,7 +11,7 @@ import zlib
 import numpy as np
 import pytest
 
-from nbxtensor.ops.scatter_op import collapsed_strides
+from nbxtensor._impl.ops.scatter_op import collapsed_strides
 from nbxtensor.tensor import Tensor
 
 
@@ -117,7 +117,7 @@ def _operands(rng, out_shape, ishape, dim, unique):
 @pytest.mark.parametrize("out_shape,ishape,dim", LAYOUTS, ids=IDS)
 def test_scatter_writes_through_an_index_smaller_than_src_and_out(out_shape, ishape, dim):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import scatter_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((out_shape, ishape, dim)).encode()))
     x, src, index, coords, read = _operands(rng, out_shape, ishape, dim, unique=True)
     ref = x.copy()
@@ -130,8 +130,8 @@ def test_scatter_writes_through_an_index_smaller_than_src_and_out(out_shape, ish
 @pytest.mark.parametrize("out_shape,ishape,dim", LAYOUTS, ids=IDS)
 def test_scatter_add_and_reduce_accumulate_through_an_index_smaller_than_src_and_out(out_shape, ishape, dim, op):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import scatter_add_wrapper
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_add_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((out_shape, ishape, dim, op)).encode()))
     x, src, index, coords, read = _operands(rng, out_shape, ishape, dim, unique=False)
     ref = x.copy()

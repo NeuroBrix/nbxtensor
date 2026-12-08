@@ -27,7 +27,7 @@ import pytest
 
 from nbxtensor.backend import device_files
 from nbxtensor.dtype.operands import matrix_unit_flash_representation as rep
-from nbxtensor.ops import matrix_units as _MU     # the profile's matrix unit, by its public name
+from nbxtensor._impl.ops import matrix_units as _MU     # the profile's matrix unit, by its public name
 
 _EPS32 = float(np.finfo(np.float32).eps)
 
@@ -58,7 +58,7 @@ def _profile(flash_row, smem=98304):
 
 
 def test_a_split_flash_row_without_a_power_of_two_block_k_is_refused(monkeypatch):
-    from nbxtensor.ops import _configs as C
+    from nbxtensor._impl.ops import _configs as C
     prof = _profile({"head_dim_le": 96, "block_m": 64, "block_n": 32, "warps_m": 4, "block_k": 24})
     monkeypatch.setattr(C, "active_vendor_profile", lambda: prof)
     with pytest.raises(ValueError, match="block_k 24"):
@@ -76,8 +76,8 @@ def test_a_flash_row_over_the_profiles_shared_memory_never_loads(monkeypatch):
     by name when the profile is read, not by the compiler at the first launch that reaches it. The split doubles the
     staged tiles (Q, K, V as hi + lo): head dim 256 at 64 x 16 stages 4 x 256 x (64 + 32) = 98 304 bytes — the whole
     V100 budget — and 64 x 32 is over it; the native row at the same tile is half that."""
-    from nbxtensor.ops import _configs as C
-    from nbxtensor.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
+    from nbxtensor._impl.ops import _configs as C
+    from nbxtensor._impl.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
     assert head_parts(256) == (256, 0) and head_parts(96) == (64, 32) and head_parts(80) == (64, 16)
     assert staged_shared_bytes(64, 16, 256, 0, split=True) == 98304
     assert staged_shared_bytes(64, 16, 256, 0, split=False) == 49152
@@ -103,7 +103,7 @@ def test_a_flash_row_over_the_profiles_shared_memory_never_loads(monkeypatch):
 def test_the_committed_volta_rows_all_load_under_their_own_budget():
     """Every row volta.yml declares, native and split, stages within the 96 KB it declares (the door above would
     otherwise refuse the shipped profile at import)."""
-    from nbxtensor.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
+    from nbxtensor._impl.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
     prof = device_files.read("nvidia", "volta")
     budget = prof["memory"]["max_shared_memory_per_block"]
     mu = prof["matrix_unit"]
@@ -117,7 +117,7 @@ def test_the_committed_volta_rows_all_load_under_their_own_budget():
 def _no_gpu_reason():
     """Why the GPU cells cannot run here, or None. Only the ABSENCE of a device or of the profile's split rows skips:
     a broken kernel module, a refused profile or a failing allocator raises at collection, never reads as a skip."""
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import wrappers as W
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend.runtime import gpu_runtime
     try:
@@ -157,8 +157,8 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
     """(output, representation taken or None): the wrapper on the flash route, the unit withheld when `unit` is
     False (the FMA path an fp32 attention took before the split). `dtype`: the operands cast on the device to it
     (bfloat16: the values must already be bf16-representable), the output read back through float32."""
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
+    from nbxtensor._impl.ops import wrappers as W
+    from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers
     import nbxtensor.nn.functional as _nbx_nn_f
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
@@ -314,7 +314,7 @@ def test_a_planned_profile_is_read_against_its_own_shared_memory(monkeypatch):
     """Planning a device that is not this process's (`matrix_unit(vendor_profile=...)`): the planned profile's
     rows are priced against THAT profile's `memory.max_shared_memory_per_block`, never the active one's. A V100
     (96 KB) profile must not have its flash row (36 864 bytes) or weight layout judged against an M4 Pro host's 32 KB."""
-    from nbxtensor.ops import _configs as C
+    from nbxtensor._impl.ops import _configs as C
     row = {"head_dim_le": 96, "block_m": 64, "block_n": 32, "warps_m": 4, "block_k": 32}
     need = 4 * 96 * (64 + 64)                                               # the split row's staged tiles
     planned = _profile(row, smem=98304)

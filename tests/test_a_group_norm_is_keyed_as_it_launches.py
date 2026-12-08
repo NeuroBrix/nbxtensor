@@ -15,7 +15,7 @@ if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.ops import wrappers as W  # noqa: E402
+from nbxtensor._impl.ops import wrappers as W  # noqa: E402
 import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.tensor import Tensor  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType
@@ -37,7 +37,7 @@ def _t(a, dt):
 @pytest.mark.parametrize("dt", [F32, F16])
 @pytest.mark.parametrize("affine", [True, False])
 def test_the_launch_is_its_key(monkeypatch, shape, groups, dt, affine):
-    from nbxtensor.ops.groupnorm import group_norm_forward_kernel as K_
+    from nbxtensor._impl.ops.groupnorm import group_norm_forward_kernel as K_
     seen = []
 
     def run(*args, **kwargs):

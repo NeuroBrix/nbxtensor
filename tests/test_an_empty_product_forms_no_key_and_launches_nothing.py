@@ -29,7 +29,7 @@ def test_the_key_qa_found_is_formed_by_no_call_and_a_zero_contraction_keeps_its_
 
 
 def _no_launch(monkeypatch):
-    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as W
 
     class _Refuse:
         def __getitem__(self, grid):

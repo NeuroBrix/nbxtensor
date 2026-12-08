@@ -48,7 +48,7 @@ def _record(run):
 def test_a_bound_replay_computes_on_the_live_contents_and_looks_nothing_up(monkeypatch):
     _metal()
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.backend.metal_device import runtime
     rng = np.random.default_rng(0)
     a0, b0 = rng.standard_normal(4096).astype(np.float32), rng.standard_normal(4096).astype(np.float32)

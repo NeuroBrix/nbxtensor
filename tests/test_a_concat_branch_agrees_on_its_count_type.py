@@ -20,8 +20,8 @@ torch = pytest.importorskip("torch")
 
 triton = pytest.importorskip("triton")
 
-from nbxtensor.ops.cat_op import cat_copy_kernel_4
-from nbxtensor.ops.stack_op import stack_copy_kernel
+from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
+from nbxtensor._impl.ops.stack_op import stack_copy_kernel
 
 BIG = 2 ** 31 + 4096
 SMALL = 4096

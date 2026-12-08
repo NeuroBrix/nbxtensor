@@ -17,7 +17,7 @@ def _accelerator():
 @pytest.mark.parametrize("rows,dt", [(81, D.bfloat16), (1, D.float32), (1, D.bfloat16), (81, D.float32)])
 def test_the_fused_swiglu_is_its_chain_bit_for_bit(rows, dt):
     _accelerator()
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows)
     gate = Tensor.from_numpy((rng.standard_normal((1, rows, 512)) * 3).astype(np.float32)).to(dt)
@@ -34,7 +34,7 @@ def test_the_concatenated_swiglu_is_its_chain_bit_for_bit(rows, dt):
     """`invoke_silu_and_mul` (fused_moe.silu_and_mul_kernel: gate and up as the two halves of one [M, 2N] tensor, the
     MoE experts' form) against silu(gate) * up, each rounded at its store."""
     _accelerator()
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows + 5)
     both = Tensor.from_numpy((rng.standard_normal((rows, 1024)) * 3).astype(np.float32)).to(dt)

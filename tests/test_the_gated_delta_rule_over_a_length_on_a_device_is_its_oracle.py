@@ -71,14 +71,14 @@ def _operands(q, k, v, g, beta, s, dt):
 
 
 def _run(ops):
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
     return gated_delta_rule_wrapper(*ops, compute_dtype=F32, **ATTRS)
 
 
 @pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16], ids=["fp32", "fp16", "bf16"])
 @pytest.mark.parametrize("L,hk,hv,nonzero", CASES, ids=IDS)
 def test_the_scan_over_a_length_is_the_oracle(dt, L, hk, hv, nonzero):
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
     if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     q, k, v, g, beta, s = draw(2, L, hk, hv, 128, 128, 200 + L, bool(nonzero), decay_max=0.1)

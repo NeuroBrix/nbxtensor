@@ -1,4 +1,4 @@
-"""The routing of a mixture of experts is an op of the library: `nbxtensor.ops.moe_route.moe_route` (hidden,
+"""The routing of a mixture of experts is an op of the library: `nbxtensor._impl.ops.moe_route.moe_route` (hidden,
 router_weight, choice_bias) -> (indices int64, weights float32), its one launch answered by `moe_route_launches`, and
 every operand or attribute the op does not take refused BY NAME before anything reaches a device.
 
@@ -14,7 +14,7 @@ import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.ops import moe_route as R
+from nbxtensor._impl.ops import moe_route as R
 from nbxtensor.tensor import Tensor
 
 F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32

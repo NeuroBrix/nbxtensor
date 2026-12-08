@@ -78,7 +78,7 @@ def test_the_reason_names_the_provider_state():
     # The refusal register is per call and the launcher clears it before each provider call;
     # this test calls the reason function directly, so it clears what an earlier test in the
     # same process recorded (the non-finite reference cell), as the launcher would have.
-    from nbxtensor.ops.screen_oracle import set_last_refusal
+    from nbxtensor._impl.ops.screen_oracle import set_last_refusal
     set_last_refusal(None)
     try:
         assert "covers no oracle" in launcher._no_oracle_reason(None)
@@ -127,7 +127,7 @@ def test_the_provider_sees_the_launch_kwargs_not_only_the_positional_arguments()
     was refused with the oracle's own suite green."""
     import types
     from nbxtensor.backend import launcher
-    from nbxtensor.ops import screen_oracle as S
+    from nbxtensor._impl.ops import screen_oracle as S
 
     seen = {}
 

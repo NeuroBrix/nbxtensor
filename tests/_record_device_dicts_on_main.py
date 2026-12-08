@@ -42,7 +42,7 @@ def resolve(capability: str) -> dict:
     """What one capability resolves to through the library's own path: `profile` (the dict in force, None when
     nothing matched) and `budget` (the shared-memory budget `_profiles_for` returns, None when refused)."""
     from nbxtensor.backend import device_files
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     device_files.forget()                                  # a capability that matches nothing must not inherit
     budget = _configs._profiles_for(capability)
     profile = dict(_configs._ACTIVE_PROFILE) or None

@@ -21,7 +21,7 @@ pip install nbxtensor
 ```python
 import numpy as np
 from nbxtensor.tensor import Tensor
-from nbxtensor.ops.linalg_wrappers import mm
+from nbxtensor import mm
 
 rng = np.random.default_rng(0)
 a = rng.standard_normal((256, 512)).astype(np.float16)

@@ -155,7 +155,7 @@ def enabled() -> bool:
 def active_profile() -> Optional[Tuple[str, str]]:
     """(vendor, profile) of the vendor profile in force, from the profile files themselves."""
     try:
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor._impl.ops._configs import active_vendor_profile
         cfg = active_vendor_profile()
     except Exception:
         return None
@@ -1232,7 +1232,7 @@ def not_certificates() -> Tuple[str, ...]:
     """The files of a certified profile directory that are NOT certificates, each named by its owner: the generator
     alias file (this module) and the element-wise tile proof table (`ew_proof`). Every walk of certificates skips them;
     each has its own reader and gate."""
-    from nbxtensor.ops.ew_proof import TABLE as TILE_PROOF_TABLE
+    from nbxtensor._impl.ops.ew_proof import TABLE as TILE_PROOF_TABLE
     return (GENERATOR_ALIASES, TILE_PROOF_TABLE)
 
 
@@ -1383,7 +1383,7 @@ def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, 
     other_class=True)`) — read from its compiled index (`ops.certified_index`) when one matches the fingerprint of the
     file and of the class's register; else the file is parsed and validated once (`_load`) and the index written.
     None when the file is absent or refused."""
-    from nbxtensor.ops import certified_index as CI
+    from nbxtensor._impl.ops import certified_index as CI
     ident = (vendor, profile, kernel_qual, dtype, memory_gb)
     if ident in _LOADED_CLASS:
         return _LOADED_CLASS[ident]

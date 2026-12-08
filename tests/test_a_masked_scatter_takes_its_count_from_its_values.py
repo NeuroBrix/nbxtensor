@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.tensor import Tensor
-from nbxtensor.ops import index_wrappers as IW
+from nbxtensor._impl.ops import index_wrappers as IW
 
 
 def _t(a):

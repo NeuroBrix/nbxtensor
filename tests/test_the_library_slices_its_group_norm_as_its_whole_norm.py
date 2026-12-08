@@ -3,7 +3,7 @@ is a synchronisation point with whole-input statistics, and each slice is normal
 import numpy as np
 import pytest
 
-from nbxtensor.ops.norm_wrappers import group_norm_apply, group_norm_statistics, native_group_norm_wrapper
+from nbxtensor._impl.ops.norm_wrappers import group_norm_apply, group_norm_statistics, native_group_norm_wrapper
 
 
 def _has_device():

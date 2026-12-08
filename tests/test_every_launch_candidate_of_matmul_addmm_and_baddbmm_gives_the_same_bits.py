@@ -65,7 +65,7 @@ MM_SHAPES = [(16, 2048, 2048, np.float16), (512, 1024, 1024, np.float16), (64, 5
 @pytest.mark.parametrize("bias", [False, True], ids=["matmul", "addmm"])
 @pytest.mark.parametrize("M,K,N,dt", MM_SHAPES, ids=[f"{m}x{k}x{n}-{np.dtype(t).name}" for m, k, n, t in MM_SHAPES])
 def test_matmul_and_addmm(M, K, N, dt, bias):
-    from nbxtensor.ops import matmul as MM
+    from nbxtensor._impl.ops import matmul as MM
     from nbxtensor.ops.launch_keys import bucket_of
     an, bn, cn = _data(1, dt, M, K), _data(2, dt, K, N), _data(3, dt, N)
     a, b, bb = _dev(an), _dev(bn), _dev(cn)
@@ -91,7 +91,7 @@ BMM_SHAPES = [(4, 128, 64, 128, np.float16), (8, 256, 128, 256, np.float16), (2,
 
 @pytest.mark.parametrize("B,M,K,N,dt", BMM_SHAPES, ids=[f"{b}x{m}x{k}x{n}-{np.dtype(t).name}" for b, m, k, n, t in BMM_SHAPES])
 def test_baddbmm(B, M, K, N, dt):
-    from nbxtensor.ops import baddbmm_op as BB, matmul as MM
+    from nbxtensor._impl.ops import baddbmm_op as BB, matmul as MM
     from nbxtensor.ops.launch_keys import bucket_of
     an, bn, cn = _data(4, dt, B, M, K), _data(5, dt, B, K, N), _data(6, dt, B, M, N)
     a, b, bias = _dev(an), _dev(bn), _dev(cn)

@@ -14,7 +14,7 @@ from nbxtensor import device
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import fixed_state as F
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.ops.index_wrappers import index_select_wrapper
+from nbxtensor._impl.ops.index_wrappers import index_select_wrapper
 from nbxtensor.tensor import Tensor
 
 KINDS = {"recurrent": (["batch", 4, 128, 128], DType.float32, np.float32),

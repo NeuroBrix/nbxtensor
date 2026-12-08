@@ -54,8 +54,8 @@ RMS_SHAPES = [(64, 4096), (7, 2880), (320, 512), (3, 33), (5, 1)]   # a feature 
 
 @pytest.mark.parametrize("rows,feat", RMS_SHAPES, ids=[f"{r}x{f}" for r, f in RMS_SHAPES])
 def test_rms_norm_every_candidate_gives_the_same_bits(rows, feat):
-    from nbxtensor.ops import rmsnorm as R
-    from nbxtensor.ops._configs import row_program_configs, prune_row_programs
+    from nbxtensor._impl.ops import rmsnorm as R
+    from nbxtensor._impl.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 31 + feat)
@@ -82,8 +82,8 @@ def test_rms_norm_every_candidate_gives_the_same_bits(rows, feat):
 def test_rms_norm_declared_half_weight_every_candidate_gives_the_same_bits(rows, feat, weight_round):
     """The variant a declared half weight compiles (`WEIGHT_ROUND`, not in the launch key): every candidate a certified
     entry of the key may seat gives the same bits, so the entries certified on the fp32 variant serve it unchanged."""
-    from nbxtensor.ops import rmsnorm as R
-    from nbxtensor.ops._configs import row_program_configs, prune_row_programs
+    from nbxtensor._impl.ops import rmsnorm as R
+    from nbxtensor._impl.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 37 + feat)
@@ -109,8 +109,8 @@ GEMV_SHAPES = [(1024, 2048), (2880, 2880), (512, 4096)]
 
 @pytest.mark.parametrize("n,k", GEMV_SHAPES, ids=[f"{n}x{k}" for n, k in GEMV_SHAPES])
 def test_gemv_vec_every_candidate_gives_the_same_bits(n, k):
-    from nbxtensor.ops import gemv_vec as G
-    from nbxtensor.ops._configs import gemv_vec_configs, prune_gemv_vec
+    from nbxtensor._impl.ops import gemv_vec as G
+    from nbxtensor._impl.ops._configs import gemv_vec_configs, prune_gemv_vec
     from nbxtensor.ops.launch_keys import bucket_of
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(n * 7 + k)
@@ -138,7 +138,7 @@ def test_gemv_vec_refuses_a_chunk_that_is_not_whole_sub_chunks(bk, says):
     chunk of 1.5 sub-chunks dropped the half. Such a candidate must be refused when it is compiled: every first launch
     is compiled under the bound in a compile child, which answers Triton's refusal by its own words."""
     from nbxtensor.backend.compile_bound import CompileRefused
-    from nbxtensor.ops import gemv_vec as G
+    from nbxtensor._impl.ops import gemv_vec as G
     from nbxtensor.ops.launch_keys import bucket_of
     from nbxtensor.tensor import Tensor
     n, k = 64, 512
@@ -156,7 +156,7 @@ PAGED = [(4, 1, 128, 64, 300), (8, 2, 64, 64, 1000)]   # heads, kv heads, head d
 
 @pytest.mark.parametrize("hq,hkv,d,pt,t", PAGED, ids=[f"h{p[0]}k{p[1]}d{p[2]}p{p[3]}t{p[4]}" for p in PAGED])
 def test_paged_decode_every_candidate_gives_the_same_bits(hq, hkv, d, pt, t):
-    from nbxtensor.ops import paged_decode_attn as P
+    from nbxtensor._impl.ops import paged_decode_attn as P
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(hq * 101 + t)
     pages = -(-t // pt)
@@ -191,8 +191,8 @@ def test_paged_decode_every_candidate_gives_the_same_bits(hq, hkv, d, pt, t):
 
 @pytest.mark.parametrize("rows,feat", RMS_SHAPES, ids=[f"{r}x{f}" for r, f in RMS_SHAPES])
 def test_layer_norm_every_candidate_gives_the_same_bits(rows, feat):
-    from nbxtensor.ops import layernorm as L
-    from nbxtensor.ops._configs import row_program_configs, prune_row_programs
+    from nbxtensor._impl.ops import layernorm as L
+    from nbxtensor._impl.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 37 + feat)

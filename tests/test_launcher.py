@@ -38,7 +38,7 @@ def _host(t, np_dtype):
 
 def test_launch_is_byte_identical_to_upstream_on_a_house_kernel():
     from nbxtensor.backend.launcher import launch
-    from nbxtensor.ops.fft_op import scale_kernel
+    from nbxtensor._impl.ops.fft_op import scale_kernel
     rng = np.random.default_rng(7)
     n = 3001                                              # a masked tail
     r0, i0 = rng.standard_normal(n).astype(np.float32), rng.standard_normal(n).astype(np.float32)

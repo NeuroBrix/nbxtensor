@@ -57,8 +57,8 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.quant.quantized_tensor import QuantizedTensor
-from nbxtensor.ops import moe_fused as MOE
-from nbxtensor.ops import moe_wrappers as MW
+from nbxtensor._impl.ops import moe_fused as MOE
+from nbxtensor._impl.ops import moe_wrappers as MW
 from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
 
 
@@ -293,7 +293,7 @@ def test_moe_vec_dsplit_three_state() -> None:
     function-local import re-reads them at every call."""
     if not _has_gpu():
         pytest.skip("no GPU")
-    import nbxtensor.ops.moe_decode_vec as KOPS
+    import nbxtensor._impl.ops.moe_decode_vec as KOPS
 
     counts = {"split": 0, "reduce": 0, "fused": 0}
 

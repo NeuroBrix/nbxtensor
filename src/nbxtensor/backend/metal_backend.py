@@ -401,7 +401,7 @@ def selected_metal_backend() -> str:
         # the Metal device's name and asks for nothing else.
         try:
             from nbxtensor.backend.metal_device import runtime
-            from nbxtensor.ops._configs import vendor_profile_for_arch
+            from nbxtensor._impl.ops._configs import vendor_profile_for_arch
             declared = (vendor_profile_for_arch(runtime().arch_name) or {}).get(_PROFILE_KEY)
         except Exception:
             declared = None

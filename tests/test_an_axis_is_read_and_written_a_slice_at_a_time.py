@@ -7,7 +7,7 @@ import pytest
 
 from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import axis_slices as AX
+from nbxtensor._impl.ops import axis_slices as AX
 from nbxtensor.tensor import Tensor
 
 pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")

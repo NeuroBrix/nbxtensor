@@ -53,7 +53,7 @@ def no_native_bf16_under_the_contract():
 
 
 def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
-    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as W
     from nbxtensor.tensor import Tensor
     B, M, K, N = 2, 5, 32, 48
     if LK.matrix_unit_takes(F16, F16, M):
@@ -72,7 +72,7 @@ def test_the_matrix_unit_stores_the_caller_product_as_the_batched_kernel_does(no
                                                                              monkeypatch):
     """On the matrix unit the store is the same `bmm_out` as off it: an fp16 activation over an fp32 operand stores
     the widest, fp32, never the first operand's half (the unit took the product; the batched kernel would store fp32)."""
-    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as W
     from nbxtensor.tensor import Tensor
     stored = []
     monkeypatch.setattr(W, "_gemm_unit_tile", lambda a, b, m, n: (64, 64, 32))

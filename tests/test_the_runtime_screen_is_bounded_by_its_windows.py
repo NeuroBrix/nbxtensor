@@ -130,7 +130,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
     decision: a buffer set UNDER the budget in device bytes and OVER it in float64 must be
     windowed — delete the footprint term and this cell is red."""
     from nbxtensor.backend import launcher as L
-    from nbxtensor.ops import screen_oracle as S
+    from nbxtensor._impl.ops import screen_oracle as S
     budget = 32 * 1024 * 1024
     macs = [(0, 128 * 2048 * 1024 * 2, "bfloat16"), (1, 3 * 128 * 9 * 2, "bfloat16"),
             (2, 3 * 2048 * 1024 * 2, "bfloat16")]
@@ -173,9 +173,9 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     # without a screen, and this cell would then measure nothing (seen 2026-09-26).
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
     from nbxtensor.backend import launcher as L
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import wrappers as W
     import nbxtensor as _nbx
-    from nbxtensor.ops import screen_oracle as S
+    from nbxtensor._impl.ops import screen_oracle as S
     from nbxtensor.ops import autotune_cache as atc
     # The fresh directory alone does not make the sweep fresh: an earlier cell's first launch in
     # this PROCESS seeds the Autotuners' memory from the default replay cache, which holds this key

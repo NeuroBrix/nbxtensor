@@ -72,19 +72,19 @@ def _operands(q, k, v, g, beta, s, dt):
 
 
 def _chunked(ops):
-    from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
     return gated_delta_rule_chunked_wrapper(*ops, compute_dtype=F32, **ATTRS)
 
 
 def _serial(ops):
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
     return gated_delta_rule_wrapper(*ops, compute_dtype=F32, **ATTRS)
 
 
 @pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16], ids=["fp32", "fp16", "bf16"])
 @pytest.mark.parametrize("L,B,hk,hv,nonzero", CASES, ids=IDS)
 def test_the_chunked_form_over_a_length_is_the_oracle(dt, L, B, hk, hv, nonzero):
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
     if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     q, k, v, g, beta, s = draw(B, L, hk, hv, 128, 128, 600 + L + B, bool(nonzero), decay_max=0.1)
@@ -121,7 +121,7 @@ def test_the_state_passes_between_the_two_forms_as_one_pass(plan):
 
 
 def test_the_chunked_form_allocates_the_workspace_its_helper_names(monkeypatch):
-    from nbxtensor.ops import gated_delta_rule_chunked as CH
+    from nbxtensor._impl.ops import gated_delta_rule_chunked as CH
     seen = []
     real = CH.gated_delta_rule_chunked_launch
 
@@ -141,7 +141,7 @@ def test_tuning_the_state_kernel_leaves_the_result_the_oracle(monkeypatch):
     U restored each config after the first reads a V' as its U and the call returns another sum (Mac M4 Pro,
     2026-11-19: the first, cold, cell of this file at 2.96e+02 against a bound of 4e-06, every later cell and every warm
     run exact). The tuner's chosen-config caches are emptied, so this call benchmarks the configs as a cold run does."""
-    from nbxtensor.ops import gated_delta_rule_chunked as CH
+    from nbxtensor._impl.ops import gated_delta_rule_chunked as CH
     tuner = CH.gated_delta_rule_chunk_state_kernel
     monkeypatch.setattr(tuner, "cache", {})
     monkeypatch.setattr(tuner, "cache_results", False)

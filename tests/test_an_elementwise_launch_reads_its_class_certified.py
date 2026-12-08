@@ -55,7 +55,7 @@ torch = pytest.importorskip("torch")
 def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
     import nbxtensor.nn.functional as _nbx_nn_f
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops import elementwise_launch as E
+    from nbxtensor._impl.ops import elementwise_launch as E
     from nbxtensor.ops.autotune_cache import key_of
 
     class _Launched(Exception):

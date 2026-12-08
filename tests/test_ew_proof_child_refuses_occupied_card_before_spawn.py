@@ -2,7 +2,7 @@
 import subprocess
 import pytest
 
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 from nbxtensor import errors as _errors
 
 

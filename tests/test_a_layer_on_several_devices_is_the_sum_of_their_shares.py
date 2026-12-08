@@ -52,8 +52,8 @@ def _oracle(h, idx, sc, gate, up, down):
 def test_the_layer_is_the_sum_of_each_devices_share(held):
     from nbxtensor.memory.device_transfer import transfer_tensor
     from nbxtensor.memory.pointer_tables import build_ptr_tables
-    from nbxtensor.ops.moe_multi_device import fused_moe_across_devices
-    from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M
+    from nbxtensor._impl.ops.moe_multi_device import fused_moe_across_devices
+    from nbxtensor._impl.ops.moe_wrappers import MOE_BLOCK_M
     cards = DeviceAllocator.device_count()
     if cards == 0:
         pytest.skip("no accelerator on this machine")
@@ -95,8 +95,8 @@ def test_one_devices_pairs_keep_their_positions_in_the_layers_routing():
     the aligned ids name the pairs' positions in the LAYER's flat routing (the kernel reads a pair's score and writes
     its row at that position); the padding is the layer's pair count, the kernel's sentinel. If the ids stayed the
     device's own 0..n-1, a pair would read another pair's score and write another pair's row — RED here."""
-    from nbxtensor.ops.moe_multi_device import _aligned_at_flat_positions
-    from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M
+    from nbxtensor._impl.ops.moe_multi_device import _aligned_at_flat_positions
+    from nbxtensor._impl.ops.moe_wrappers import MOE_BLOCK_M
     if DeviceAllocator.device_count() == 0:
         pytest.skip("no accelerator on this machine")
     DeviceAllocator.set_device(0)

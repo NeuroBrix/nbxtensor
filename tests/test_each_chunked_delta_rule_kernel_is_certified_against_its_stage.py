@@ -22,8 +22,8 @@ from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.oracles import fp64 as F
 
 pytest.importorskip("triton")
-from nbxtensor.ops import gated_delta_rule_chunked as G  # noqa: E402
-from nbxtensor.ops import screen_oracle as S             # noqa: E402
+from nbxtensor._impl.ops import gated_delta_rule_chunked as G  # noqa: E402
+from nbxtensor._impl.ops import screen_oracle as S             # noqa: E402
 
 #: the three kernels by the identity each declares, and their tuners
 KERNELS = ("gated_delta_rule_chunked.prepare", "gated_delta_rule_chunked.state", "gated_delta_rule_chunked.output")
@@ -95,7 +95,7 @@ def one_call(monkeypatch):
     """The fp16 census call at a small cell, its three launches intercepted (`tuner.run`) and run by the faithful
     stand-ins, as on a card the chosen configurations would: {kernel: (qual, key, args, kwargs, synthesized)}."""
     from nbxtensor.backend import device_files
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     from nbxtensor.ops import autotune_cache as atc
     profile = device_files.describe("apple", "apple_m4_pro")
     monkeypatch.setattr(_configs, "active_vendor_profile", lambda: dict(profile))

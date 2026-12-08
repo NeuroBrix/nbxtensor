@@ -16,7 +16,7 @@ import pytest
 
 from nbxtensor.backend import compile_bound as CB
 from nbxtensor.backend import compile_pool as P
-from nbxtensor.ops import ew_proof_child as E
+from nbxtensor._impl.ops import ew_proof_child as E
 
 MB = 1 << 20
 
@@ -120,7 +120,7 @@ def test_the_run_s_children_are_kept_and_reused(monkeypatch):
 
 def test_a_compile_child_that_resolved_a_driver_is_refused_by_name(monkeypatch, tmp_path):
     from nbxtensor.backend import launcher
-    from nbxtensor.ops.softmax import softmax_forward_kernel
+    from nbxtensor._impl.ops.softmax import softmax_forward_kernel
     kernel = CB.jit_of(softmax_forward_kernel)
     spec, _key = CB.spec_of(kernel, (0, 0, 300), {"BLOCK_SIZE_FEAT": 512})
     (tmp_path / "compile.pkl").write_bytes(spec)

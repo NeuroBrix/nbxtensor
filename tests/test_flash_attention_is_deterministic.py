@@ -90,7 +90,7 @@ def test_repeated_identical_calls_return_identical_bytes():
 def test_the_unbarriered_tmp_round_trip_is_gone():
     """Guard the source: the race is invisible in any single run's output."""
     import inspect
-    from nbxtensor.ops import flash_attention as FA
+    from nbxtensor._impl.ops import flash_attention as FA
 
     src = inspect.getsource(FA)
     assert "tl.store(t_ptrs" not in src, (

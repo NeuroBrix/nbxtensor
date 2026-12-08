@@ -107,7 +107,7 @@ def _run_family(x_np, w_np, block_n=None):
     import triton
     from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.dequant_gemv import (
+    from nbxtensor._impl.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_int4_kernel,
         dequant_gemv_int4_kernel, gemv_ref_kernel)
     from nbxtensor.dtype.nbx_dtype import DType
@@ -222,8 +222,8 @@ def test_occupancy_rule_resolves_vendor_config():
     profile whose arch is volta, _dequant_gemv_block_n narrows the
     router shape to 1 and leaves the huge-N grid pinned; with no
     profile, it degrades to the pinned width (prior behavior)."""
-    import nbxtensor.ops.wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers
+    import nbxtensor._impl.ops.wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as _nbx_linalg_wrappers
 
     class _Dev:
         brand = "nvidia"

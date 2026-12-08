@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from .itemsize import itemsize, kind
+from nbxtensor.dtype.itemsize import itemsize, kind
 
 __all__ = ["promoted", "float_math_input", "binary_result", "scalar_result"]
 

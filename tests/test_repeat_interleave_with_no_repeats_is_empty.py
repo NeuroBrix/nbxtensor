@@ -8,8 +8,8 @@ import pytest
 
 from _no_device import fake_tensor, forbid_the_device
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import reduction_wrappers as R
-from nbxtensor.ops import shape_wrappers as S
+from nbxtensor._impl.ops import reduction_wrappers as R
+from nbxtensor._impl.ops import shape_wrappers as S
 from nbxtensor.tensor import Tensor
 
 # An empty answer is a shape and a dtype: those are checked on a fake pointer with every device door shut, so the

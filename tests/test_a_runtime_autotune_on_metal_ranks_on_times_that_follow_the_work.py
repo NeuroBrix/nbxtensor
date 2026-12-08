@@ -27,8 +27,8 @@ if sys.platform != "darwin":
 pytest.importorskip("triton")
 
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
-from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
-from nbxtensor.ops import matmul as MM  # noqa: E402
+from nbxtensor._impl.ops import linalg_wrappers as LW  # noqa: E402
+from nbxtensor._impl.ops import matmul as MM  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 
 

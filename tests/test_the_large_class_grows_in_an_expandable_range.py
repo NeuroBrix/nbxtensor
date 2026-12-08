@@ -14,7 +14,7 @@ import pytest
 
 import nbxtensor.backend.runtime as _nbx_runtime
 import nbxtensor.memory.allocator as _alloc
-import nbxtensor.ops.wrappers as _wrappers
+import nbxtensor._impl.ops.wrappers as _wrappers
 from nbxtensor.memory.pool import SegmentPool
 
 DA = _alloc.DeviceAllocator

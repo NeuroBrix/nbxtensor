@@ -146,7 +146,7 @@ def test_a_compile_worker_that_dies_on_a_library_fault_still_stops_the_sweep(mon
 
 @pytest.mark.parametrize("answer", ["CompileWorkerDied", "CompileRefused", "CompileUnbounded"])
 def test_the_headroom_guard_never_reads_a_compile_worker_s_answer_as_a_refused_buffer(monkeypatch, answer):
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import wrappers as W
     exc_type = getattr(CB, answer, None) or CB.CompileWorkerDied
     calls = []
 

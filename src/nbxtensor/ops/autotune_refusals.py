@@ -297,7 +297,7 @@ def _compute_budget():
     if first is None:
         return None
     try:
-        from nbxtensor.ops.screen_oracle import _ORACLE_MS
+        from nbxtensor._impl.ops.screen_oracle import _ORACLE_MS
         if _ORACLE_MS:
             return first * next(reversed(_ORACLE_MS.values()))
     except Exception:                                  # noqa: BLE001

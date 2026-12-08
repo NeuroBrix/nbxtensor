@@ -23,9 +23,9 @@ def library_log(caplog):
 def without_matrix_unit(monkeypatch):
     """The card as if its profile declared no `matrix_unit`."""
     import importlib
-    from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr("nbxtensor.ops.matrix_units.matrix_unit", lambda: {})
-    for _m in (W, *(importlib.import_module(f"nbxtensor.ops.{f}") for f in W._FAMILY_MODULES)):
+    from nbxtensor._impl.ops import wrappers as W
+    monkeypatch.setattr("nbxtensor._impl.ops.matrix_units.matrix_unit", lambda: {})
+    for _m in (W, *(importlib.import_module(f"nbxtensor._impl.ops.{f}") for f in W._FAMILY_MODULES)):
         monkeypatch.setattr(_m, "_matrix_unit", lambda: {})
 
 

@@ -33,7 +33,7 @@ def _accelerator():
 @pytest.mark.parametrize("shape,ishape,dim", LAYOUTS, ids=IDS)
 def test_gather_reads_every_index_coordinate_of_the_input(shape, ishape, dim):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import gather_wrapper
+    from nbxtensor._impl.ops.index_wrappers import gather_wrapper
     rng = np.random.default_rng(zlib.crc32(repr((shape, ishape, dim)).encode()))
     x = rng.standard_normal(shape).astype(np.float32)
     index = rng.integers(0, shape[dim], size=ishape, dtype=np.int64)
@@ -47,7 +47,7 @@ def test_gather_reads_every_index_coordinate_of_the_input(shape, ishape, dim):
                          ids=["4x5x6-index3x2x4-dim0", "2x3x3x2-index2x2x1x2-dim2"])
 def test_gather_refuses_by_name_a_layout_the_merged_walk_cannot_address(shape, ishape, dim):
     _accelerator()
-    from nbxtensor.ops.index_wrappers import gather_wrapper
+    from nbxtensor._impl.ops.index_wrappers import gather_wrapper
     x = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
     index = np.zeros(ishape, dtype=np.int64)
     with pytest.raises(RuntimeError, match="gather along dim .* cannot walk"):

@@ -15,7 +15,7 @@ if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.ops import wrappers as W  # noqa: E402
+from nbxtensor._impl.ops import wrappers as W  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
@@ -38,7 +38,7 @@ def _t(a, dt):
 @pytest.mark.parametrize("dt", [F32, F16])
 def test_the_launch_is_its_key(monkeypatch, red, shape, dim, dt):
     import importlib
-    K_ = getattr(importlib.import_module(f"nbxtensor.ops.{red}"), f"{red}_forward_kernel")
+    K_ = getattr(importlib.import_module(f"nbxtensor._impl.ops.{red}"), f"{red}_forward_kernel")
     seen = []
 
     def run(*args, **kwargs):
@@ -65,8 +65,8 @@ def test_the_values_are_the_reduction(red, shape, dim):
 def test_a_candidate_block_stays_within_one_block_s_registers(monkeypatch):
     """A 128 x 4 096 block spilled and ptxas took minutes per candidate (2026-10-23): the candidates of a long row
     stay within `memory.max_registers_per_block` fp32 elements (V100's 65 536). Red if the bound is not applied."""
-    from nbxtensor.ops import _configs as K
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import _configs as K
+    from nbxtensor._impl.ops import wrappers as W
     regs = 65536
     real = W._arch_param
     monkeypatch.setattr(W, "_arch_param", lambda sec, key, default: regs if key == "max_registers_per_block"

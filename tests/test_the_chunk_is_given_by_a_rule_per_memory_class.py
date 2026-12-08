@@ -95,7 +95,7 @@ def test_the_engine_s_two_argument_call_reads_the_architecture_from_the_profile_
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})
     files = iter([{"architecture": "volta", "memory": {"runtime_context_mb": 306}},
                   {"architecture": "turing", "memory": {"runtime_context_mb": None}}, {}])
-    monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile", lambda: next(files))   # ONE reader: the file
+    monkeypatch.setattr("nbxtensor._impl.ops._configs.active_vendor_profile", lambda: next(files))   # ONE reader: the file
     assert chunk_rule.vmm_chunk_bytes(0, V100_16) == 32 * MiB
     assert chunk_rule.vmm_chunk_bytes(0, V100_16) is None
     assert chunk_rule.vmm_chunk_bytes(0, V100_16) is None          # no device file in force: no rule answers

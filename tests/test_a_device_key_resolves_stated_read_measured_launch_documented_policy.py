@@ -17,7 +17,7 @@ import pytest
 
 from nbxtensor.backend import device_files
 from nbxtensor.backend.device_files import DeviceKeyUnresolved, merged
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 SMEM, GRANULE, RELEASE = "memory.max_shared_memory_per_block", "memory.state_page_granule_bytes", "memory.async_release"
 

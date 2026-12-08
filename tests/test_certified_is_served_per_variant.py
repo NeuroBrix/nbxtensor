@@ -16,7 +16,7 @@ numbers would still be plausible.
 import pytest
 
 from nbxtensor.ops import autotune_certified as AC
-from nbxtensor.ops import _configs as C
+from nbxtensor._impl.ops import _configs as C
 
 
 def _device_name():

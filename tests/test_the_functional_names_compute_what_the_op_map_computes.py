@@ -12,7 +12,7 @@ import pytest
 
 import nbxtensor as nt
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.dispatch import dispatch
+from nbxtensor._impl.ops.dispatch import dispatch
 
 GOLD = json.loads((Path(__file__).parent / "_lot2_quantile_goldens.json").read_text())
 

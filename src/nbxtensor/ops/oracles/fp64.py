@@ -570,7 +570,7 @@ def delta_rule_oracle(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: flo
         raise ValueError(f"delta_rule_oracle: {Hv} value heads are not a whole multiple of {Hk} key heads")
     q, k, v, g, beta = (f64(x) for x in (q, k, v, g, beta))
     state = None if state is None else f64(state)
-    from nbxtensor.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK as chunk   # the kernels' chunk
+    from nbxtensor._impl.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK as chunk   # the kernels' chunk
 
     def window(b, h0, h1):
         return _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale, chunk)

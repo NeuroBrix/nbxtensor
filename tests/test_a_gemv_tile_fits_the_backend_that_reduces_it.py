@@ -12,7 +12,7 @@ import pytest
 from nbxtensor import tensor as NT
 import nbxtensor.backend.capabilities as _nbx_capabilities
 import nbxtensor.backend.runtime as _nbx_runtime
-from nbxtensor.ops import _configs as CF
+from nbxtensor._impl.ops import _configs as CF
 
 
 def _backend(monkeypatch, name):

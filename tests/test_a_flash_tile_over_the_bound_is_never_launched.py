@@ -6,7 +6,7 @@ import inspect
 import pytest
 
 from nbxtensor.backend import compile_bound as CB
-from nbxtensor.ops import _configs as C
+from nbxtensor._impl.ops import _configs as C
 
 TILES = [(128, 64), (64, 64), (32, 64)]
 BUDGET = 1000
@@ -55,6 +55,6 @@ def test_a_probe_that_fails_otherwise_keeps_the_first_tile_and_says_so():
 
 
 def test_the_flash_wrapper_selects_its_tile_through_it():
-    from nbxtensor.ops import attention_wrappers as A
+    from nbxtensor._impl.ops import attention_wrappers as A
     assert A._flash_tile_within_bound is C.flash_tile_within_bound
     assert "_flash_tile_within_bound(_cands, _compiled_shared, _smem_budget)" in inspect.getsource(A)

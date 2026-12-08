@@ -13,8 +13,8 @@ if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.ops import wrappers as W  # noqa: E402
-from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers
+from nbxtensor._impl.ops import wrappers as W  # noqa: E402
+from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers
 import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.tensor import Tensor  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType
@@ -42,7 +42,7 @@ def _t(shape, dt=np.float32):
 @pytest.mark.parametrize("rows,feat", [(7, 40), (2048, 576), (1, 4096), (300, 1280)])
 @pytest.mark.parametrize("weight,bias", [(True, True), (True, False), (False, False)])
 def test_the_layer_norm_launch_is_its_key(monkeypatch, rows, feat, weight, bias):
-    from nbxtensor.ops.layernorm import layer_norm_forward_kernel as K
+    from nbxtensor._impl.ops.layernorm import layer_norm_forward_kernel as K
     seen = _capture(monkeypatch, K)
     x = _t((rows, feat))
     w = _t((feat,)) if weight else None
@@ -57,7 +57,7 @@ def test_the_layer_norm_launch_is_its_key(monkeypatch, rows, feat, weight, bias)
 @pytest.mark.parametrize("rows,feat", [(7, 40), (2048, 576), (1, 4096), (300, 2240)])
 @pytest.mark.parametrize("weight", [True, False])
 def test_the_rms_norm_launch_is_its_key(monkeypatch, rows, feat, weight):
-    from nbxtensor.ops.rmsnorm import rms_norm_forward_kernel as K
+    from nbxtensor._impl.ops.rmsnorm import rms_norm_forward_kernel as K
     seen = _capture(monkeypatch, K)
     x = _t((rows, feat))
     w = _t((feat,)) if weight else None

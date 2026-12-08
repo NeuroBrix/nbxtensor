@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 
 class _FakeAutotuner:

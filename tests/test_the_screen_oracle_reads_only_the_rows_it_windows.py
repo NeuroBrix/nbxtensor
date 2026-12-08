@@ -18,7 +18,7 @@ import tracemalloc
 import numpy as np
 import pytest
 
-from nbxtensor.ops import screen_oracle as SO
+from nbxtensor._impl.ops import screen_oracle as SO
 from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 

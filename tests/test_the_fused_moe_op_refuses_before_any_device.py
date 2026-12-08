@@ -28,7 +28,7 @@ def _past_the_door(*_a, **_k):
 @pytest.fixture
 def op(monkeypatch):
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops import moe_fused
+    from nbxtensor._impl.ops import moe_fused
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(_past_the_door))
     monkeypatch.setattr(moe_fused, "backend_loads_pointers_from_memory", lambda: True)
     return moe_fused
@@ -64,7 +64,7 @@ def test_no_routing_at_all_is_refused(op):
     ([3, 3, 7, 7, 7, 8], 8),
 ])
 def test_a_store_call_is_cut_into_runs_of_whole_experts(blocks, n_slots):
-    from nbxtensor.ops.moe_fused import _runs_of_experts
+    from nbxtensor._impl.ops.moe_fused import _runs_of_experts
     runs = _runs_of_experts(blocks, n_slots, len(blocks))
     assert runs[0][0] == 0 and runs[-1][1] == len(blocks), runs
     for (lo, hi, experts), nxt in zip(runs, runs[1:] + [None]):

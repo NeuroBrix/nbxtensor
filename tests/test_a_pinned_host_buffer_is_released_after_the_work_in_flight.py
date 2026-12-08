@@ -26,7 +26,7 @@ def _device():
     from nbxtensor.backend import metal_device as M
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
-    import nbxtensor.ops.elementwise_wrappers  # noqa: F401  the launcher's seam
+    import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam
     try:
         DeviceAllocator.set_device(0)
         Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
@@ -38,7 +38,7 @@ def _device():
 
 def test_a_pinned_host_buffer_is_released_only_after_the_queue_retired(monkeypatch):
     M, A, T = _device()
-    from nbxtensor.ops import elementwise_wrappers as E
+    from nbxtensor._impl.ops import elementwise_wrappers as E
     rt = M.runtime()
     ptr = A.malloc_host_pinned(1 << 20)
     x = T.from_numpy(np.ones(N, dtype=np.float32), device="cuda:0")

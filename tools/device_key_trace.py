@@ -59,6 +59,6 @@ def pytest_configure(config):
 
     # the profile in force, read whole (`ops._configs.active_vendor_profile`: the executing device's vendor file,
     # resolved from the machine): every module imports it inside its functions, so the module attribute is the one
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     real_active = _configs.active_vendor_profile
     _configs.active_vendor_profile = lambda: _Tracked(real_active())

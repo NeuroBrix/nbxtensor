@@ -205,7 +205,7 @@ class ExpertSlotStore:
         (misses evicting the least recently used), copy the misses from page-locked host memory, run the half decode
         band through the slots' pointer table. No host decision: every launch is the same at every token."""
         import triton as _tr
-        from nbxtensor.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
+        from nbxtensor._impl.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
         self._host_tables_for(layer, host)
         if not self._dev_valid:
             self._sync_device_from_host()
@@ -231,7 +231,7 @@ class ExpertSlotStore:
     def _band_through_slots(self, hidden, slot_ids, flat_scores, top_k: int, K: int, N_gate: int, bf16: bool):
         """The half decode band read through the slots' fixed pointer tables, indexed by slot."""
         from types import SimpleNamespace
-        from nbxtensor.ops.moe_wrappers import moe_decode_vec_half_pass
+        from nbxtensor._impl.ops.moe_wrappers import moe_decode_vec_half_pass
         dev, s0 = self.device_idx, self.slots[0]
         tables = SimpleNamespace(
             gate_ptrs={dev: self._slot_tabs[0]}, up_ptrs={dev: self._slot_tabs[1]}, down_ptrs={dev: self._slot_tabs[2]},
@@ -241,10 +241,10 @@ class ExpertSlotStore:
 
     def _copy_launch(self):
         """(block, warps) of the miss copy on this store's card: the profile's measured `expert_copy` (measured at the
-        first launch by `nbxtensor.ops.moe_device_residency.measure_miss_copy`, autodetect.ensure_measured_facts) — refused by name when
+        first launch by `nbxtensor._impl.ops.moe_device_residency.measure_miss_copy`, autodetect.ensure_measured_facts) — refused by name when
         the profile does not carry it, never a launch carried from another card."""
         if self._copy is None:
-            from nbxtensor.ops.wrappers import get_hardware_profile
+            from nbxtensor._impl.ops.wrappers import get_hardware_profile
             prof = get_hardware_profile()
             devs = list(getattr(prof, "devices", None) or [])
             dev = next((d for d in devs if getattr(d, "index", None) == self.device_idx), None)
@@ -252,7 +252,7 @@ class ExpertSlotStore:
             if not fact or "block" not in fact or "warps" not in fact:
                 raise RuntimeError(
                     f"ZERO FALLBACK: the expert store copies its misses with the launch measured on its card "
-                    f"(the profile's measured.expert_copy: nbxtensor.ops.moe_device_residency.measure_miss_copy, written at the first "
+                    f"(the profile's measured.expert_copy: nbxtensor._impl.ops.moe_device_residency.measure_miss_copy, written at the first "
                     f"Triton launch by autodetect.ensure_measured_facts), and the profile "
                     f"{getattr(prof, 'id', None)!r} carries none for device {self.device_idx}")
             self._copy = (int(fact["block"]), int(fact["warps"]))

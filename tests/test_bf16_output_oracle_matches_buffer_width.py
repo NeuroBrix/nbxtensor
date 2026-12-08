@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nbxtensor.ops import screen_oracle as S
+from nbxtensor._impl.ops import screen_oracle as S
 from nbxtensor.dtype.convert import f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 

@@ -76,7 +76,7 @@ def bound_s() -> Optional[float]:
     C12-2); an explicit `compile_bound_s: null` is a class's own statement that it compiles in-process, unbounded
     (said once). A file that states nothing, or no file in force, is refused by name; a read error is raised as it is,
     never read as "no bound" (qa C12-1)."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     autotune = active_vendor_profile().get("autotune")
     if not isinstance(autotune, dict) or "compile_bound_s" not in autotune:
         raise CompileBoundUndeclared(
@@ -240,7 +240,7 @@ _SETTLED: Dict[tuple, Any] = {}
 
 def _ask_worker(where, kernel, kwargs: Dict[str, Any], bound: float, worker) -> None:
     """`worker` asked to compile the spec written in `where`, its answer read; raises the candidate's exclusion."""
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor._impl.ops import ew_proof_child
     job = {"mode": "compile", "where": where, "start": 0}
     code, text = worker.ask(job, timeout=bound)
     if code == ew_proof_child.TIMED_OUT:
@@ -286,7 +286,7 @@ def compile_in_worker(where: str, target=None) -> None:
     loaded, no device is seen (`COMPILE_CHILD`: resolving a driver is refused by name)."""
     import importlib
     from nbxtensor.backend import launcher
-    from nbxtensor.ops.ew_proof_child import _View
+    from nbxtensor._impl.ops.ew_proof_child import _View
     if target is not None:
         from triton.backends.compiler import GPUTarget
         launcher.bind_target(GPUTarget(target[0], target[1], int(target[2])))

@@ -63,8 +63,8 @@ CONV_SHAPES = [(1, 64, 32, 32, 64, np.float16), (2, 32, 16, 16, 48, np.float16),
 
 @pytest.mark.parametrize("N_,C,H,W,O,dt", CONV_SHAPES, ids=[f"N{n}C{c}H{h}W{w}O{o}-{np.dtype(t).name}" for n, c, h, w, o, t in CONV_SHAPES])
 def test_conv2d_3x3(N_, C, H, W, O, dt):
-    from nbxtensor.ops import conv2d as CV
-    from nbxtensor.ops.conv_wrappers import _conv_width_key
+    from nbxtensor._impl.ops import conv2d as CV
+    from nbxtensor._impl.ops.conv_wrappers import _conv_width_key
     xn, wn = _data(7, dt, N_, C, H, W), _data(8, dt, O, C, 3, 3)
     x, w = _dev(xn), _dev(wn)
     y = _empty_like_dtype((N_, O, H, W), x)

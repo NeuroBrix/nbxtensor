@@ -31,11 +31,11 @@ def test_no_public_exception_is_defined_twice():
     assert not twice, f"defined beside nbxtensor.errors: {twice}"
 
 
-@pytest.mark.parametrize("module, name", [("nbxtensor.ops.ew_proof_child", "ProofCouldNotRun"),
-                                          ("nbxtensor.ops.ew_proof_child", "DeviceFault"),
-                                          ("nbxtensor.ops.ew_proof", "TileUnproven"),
-                                          ("nbxtensor.ops.ew_synthetic", "NotSynthesisable"),
-                                          ("nbxtensor.ops.ew_synthetic", "WideNotProvable"),
+@pytest.mark.parametrize("module, name", [("nbxtensor._impl.ops.ew_proof_child", "ProofCouldNotRun"),
+                                          ("nbxtensor._impl.ops.ew_proof_child", "DeviceFault"),
+                                          ("nbxtensor._impl.ops.ew_proof", "TileUnproven"),
+                                          ("nbxtensor._impl.ops.ew_synthetic", "NotSynthesisable"),
+                                          ("nbxtensor._impl.ops.ew_synthetic", "WideNotProvable"),
                                           ("nbxtensor.ops.autotune_certified", "KeyNotCertified"),
                                           ("nbxtensor.ops.autotune_certified", "UnreadableKey"),
                                           ("nbxtensor.ops.autotune_harness", "KeyTooLargeForClass")])

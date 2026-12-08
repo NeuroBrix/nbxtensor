@@ -83,10 +83,10 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.dequant_gemv import dequant_int4_kernel
-    from nbxtensor.ops.fused_moe import (fused_moe_wna16_kernel,
+    from nbxtensor._impl.ops.dequant_gemv import dequant_int4_kernel
+    from nbxtensor._impl.ops.fused_moe import (fused_moe_wna16_kernel,
                                                  fused_moe_fp32b_kernel)
-    from nbxtensor.ops.moe_wrappers import moe_align_block_size
+    from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
 
     rng = np.random.default_rng(seed)
     a = _nbx((rng.standard_normal((M, K)) * 0.5).astype(np.float16))

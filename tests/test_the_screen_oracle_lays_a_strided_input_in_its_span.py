@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nbxtensor.ops import screen_oracle as SO
+from nbxtensor._impl.ops import screen_oracle as SO
 
 
 class _View:

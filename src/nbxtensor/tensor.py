@@ -30,8 +30,14 @@ import threading
 from enum import IntEnum
 from typing import Dict, List, Optional, Tuple
 
-from .shape import (MAX_NDIM, broadcast_strides, contiguous_strides, is_contiguous, max_linear_offset,
-                    slice_bounds)
+from nbxtensor.shape import (
+    MAX_NDIM,
+    broadcast_strides,
+    contiguous_strides,
+    is_contiguous,
+    max_linear_offset,
+    slice_bounds,
+)
 from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, _DTYPE_SIZES,  # noqa: F401
                                       _DTYPE_TYPESTR, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP, dtype_size, parse_dtype)
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
@@ -121,7 +127,7 @@ def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     of floats per element that `copy_kernel` already handles).
     """
     import triton
-    from nbxtensor.ops.strided_copy import strided_copy_nd_kernel
+    from nbxtensor._impl.ops.strided_copy import strided_copy_nd_kernel
 
     if tuple(src._shape) != tuple(dst._shape):
         src = src.expand(*dst._shape)
@@ -154,20 +160,20 @@ def _copy_nd(src: 'Tensor', dst: 'Tensor'):
 
 def _ew_grid_of(*axes):
     """`ops/elementwise_launch.ew_grid_of`, imported at use (that module imports this one)."""
-    from nbxtensor.ops.elementwise_launch import ew_grid_of
+    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of
     return ew_grid_of(*axes)
 
 
 def _per_tile(n: int, times: int = 1):
     """`elementwise_launch.per_tile`, imported at use."""
-    from nbxtensor.ops.elementwise_launch import per_tile
+    from nbxtensor._impl.ops.elementwise_launch import per_tile
     return per_tile(n, times)
 
 
 def _ew_meta(n: int) -> dict:
     """An element-wise launch's certified tile and warps (`ops/elementwise_launch.ew_meta`), imported at use: that
     module resolves through an autotuner that allocates its scratch here."""
-    from nbxtensor.ops.elementwise_launch import ew_meta
+    from nbxtensor._impl.ops.elementwise_launch import ew_meta
     return ew_meta(n)
 
 
@@ -292,7 +298,7 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
     without a hardcoded ceiling.
     """
     import triton
-    from nbxtensor.ops.strided_copy import strided_copy_kernel
+    from nbxtensor._impl.ops.strided_copy import strided_copy_kernel
 
     # Complex tensors are stored interleaved [real, imag], but Triton sees the
     # data_ptr as a plain float (no complex dtype). The strided kernel would copy
@@ -359,7 +365,7 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
     consistency and to future-proof any emerging cache layouts.
     """
     import triton
-    from nbxtensor.ops.strided_copy import strided_scatter_kernel
+    from nbxtensor._impl.ops.strided_copy import strided_scatter_kernel
 
     ndim = dst.ndim
     if ndim > MAX_NDIM:
@@ -396,7 +402,7 @@ def _fill_constant(t: 'Tensor', value) -> 'Tensor':
     if t._nbytes == 0:
         return t
     import triton
-    from nbxtensor.ops.fill_op import fill_kernel
+    from nbxtensor._impl.ops.fill_op import fill_kernel
 
     n = t._numel
     _m = _ew_meta(n)                 # the certified tile of the count's class (ops/elementwise_launch.py)
@@ -1642,7 +1648,7 @@ class Tensor:
             return True
         if self._dtype != DType.bool_ and self._elem_size not in _BITS_OF_WIDTH:
             return False
-        from nbxtensor.ops import elementwise_wrappers as _ew, reduction_wrappers as _red
+        from nbxtensor._impl.ops import elementwise_wrappers as _ew, reduction_wrappers as _red
         return bool(_red.all_wrapper(_ew.eq(self.bits(), other.bits())).item())
 
     def saturated(self, dtype) -> 'Tensor':
@@ -1857,7 +1863,7 @@ class Tensor:
             _copy_nd(self, new)
             return new
         if n > 0:
-            from nbxtensor.ops.copy_op import copy_kernel
+            from nbxtensor._impl.ops.copy_op import copy_kernel
             import triton
             src = self.contiguous()
             _rt.set_device(src)
@@ -1980,7 +1986,7 @@ class Tensor:
         else:
             # General case: use cat_copy_kernel which handles dim offsets
             import triton
-            from nbxtensor.ops.cat_op import cat_copy_kernel_4
+            from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
 
             dim_size_out = out_shape[dim]
             # Product of dims after cat dim
@@ -2038,35 +2044,35 @@ class Tensor:
     # ========================================================================
 
     def __add__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import add
+        from nbxtensor._impl.ops.elementwise_wrappers import add
         return add(self, other)
 
     def __radd__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import add
+        from nbxtensor._impl.ops.elementwise_wrappers import add
         return add(other, self)
 
     def __sub__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import sub
+        from nbxtensor._impl.ops.elementwise_wrappers import sub
         return sub(self, other)
 
     def __rsub__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import rsub
+        from nbxtensor._impl.ops.elementwise_wrappers import rsub
         return rsub(self, other)
 
     def __mul__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import mul
+        from nbxtensor._impl.ops.elementwise_wrappers import mul
         return mul(self, other)
 
     def __rmul__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import mul
+        from nbxtensor._impl.ops.elementwise_wrappers import mul
         return mul(other, self)
 
     def __truediv__(self, other):
-        from nbxtensor.ops.elementwise_wrappers import div
+        from nbxtensor._impl.ops.elementwise_wrappers import div
         return div(self, other)
 
     def __neg__(self):
-        from nbxtensor.ops.elementwise_wrappers import neg
+        from nbxtensor._impl.ops.elementwise_wrappers import neg
         return neg(self)
 
     def __repr__(self) -> str:

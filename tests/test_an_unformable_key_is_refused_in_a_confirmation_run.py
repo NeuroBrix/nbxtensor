@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 from nbxtensor.ops import autotune_cache as _atc
 from nbxtensor.ops import autotune_certified as _cert
 

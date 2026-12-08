@@ -11,14 +11,14 @@ pytestmark = pytest.mark.cardless
 
 def test_memory_stacked_slab_promotion_lazy_door() -> None:
     from nbxtensor import memory
-    from nbxtensor.ops.moe_fused import StackedSlabPromotion
+    from nbxtensor._impl.ops.moe_fused import StackedSlabPromotion
 
     assert memory.StackedSlabPromotion is StackedSlabPromotion
 
 
 def test_inspect_measure_miss_copy_delegates(monkeypatch) -> None:
     from nbxtensor import inspect as nbx_inspect
-    from nbxtensor.ops import moe_device_residency as mdr
+    from nbxtensor._impl.ops import moe_device_residency as mdr
 
     calls = []
 
@@ -35,7 +35,7 @@ def test_inspect_measure_miss_copy_delegates(monkeypatch) -> None:
 def test_importing_memory_and_inspect_opens_no_runtime() -> None:
     code = (
         "import sys, nbxtensor.memory, nbxtensor.inspect; "
-        "print(sorted(m for m in sys.modules if m in ('nbxtensor.ops.moe_fused', 'nbxtensor.ops.moe_device_residency')))"
+        "print(sorted(m for m in sys.modules if m in ('nbxtensor._impl.ops.moe_fused', 'nbxtensor._impl.ops.moe_device_residency')))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "[]", out

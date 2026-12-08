@@ -54,7 +54,7 @@ RED = {"mul_scalar_strided_nd": ((4096, 2, 3), (256, 2, 3)), "add_strided_nd": (
 
 def _class_tiles() -> list:
     """The element-wise class's candidate tiles, the ladder every proof runs (`elementwise_launch.class_candidates`)."""
-    from nbxtensor.ops.elementwise_launch import class_candidates
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
     return list(class_candidates())
 
 
@@ -75,9 +75,9 @@ def verdict(rec: dict, bad, good) -> str:
 
 def prove_case(name: str) -> dict:
     """Prove one case's variant and print its record; the record."""
-    from nbxtensor.ops import binary_strided, ew_proof
-    from nbxtensor.ops.elementwise_launch import class_candidates
-    from nbxtensor.ops.ew_tile import EwTile
+    from nbxtensor._impl.ops import binary_strided, ew_proof
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
+    from nbxtensor._impl.ops.ew_tile import EwTile
     kname, params, ndim, want_id = CASES[name]
     kernel = getattr(binary_strided, kname)
     tile = EwTile(max(c[0] for c in class_candidates()), 0, "tile")
@@ -128,9 +128,9 @@ def layout_launch(lay: dict, cands):
     the largest candidate; the specialization as the launcher's binder reads those arguments."""
     import importlib
     from nbxtensor.backend.launcher import _param_table, nbx_binder
-    from nbxtensor.ops.elementwise_launch import per_tile
-    from nbxtensor.ops.ew_synthetic import Buf, Launch, _Fake, dtype_of
-    from nbxtensor.ops.ew_tile import EwTile
+    from nbxtensor._impl.ops.elementwise_launch import per_tile
+    from nbxtensor._impl.ops.ew_synthetic import Buf, Launch, _Fake, dtype_of
+    from nbxtensor._impl.ops.ew_tile import EwTile
     kernel = getattr(importlib.import_module(lay["kernel"]["module"]), lay["kernel"]["name"])
     n = int(lay["count"]["value"])
     qual = f"{lay['kernel']['module']}.{lay['kernel']['name']}"
@@ -179,8 +179,8 @@ def prove_layout(path: str) -> str:
     tile's); print each tile's outcome and the verdict line; the verdict. Writes no proof table."""
     import shutil
     from nbxtensor.memory.guarded import guard_kind
-    from nbxtensor.ops import ew_proof, ew_proof_child
-    from nbxtensor.ops.elementwise_launch import class_candidates
+    from nbxtensor._impl.ops import ew_proof, ew_proof_child
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
     cands = class_candidates()
     try:
         lay = read_layout(path)

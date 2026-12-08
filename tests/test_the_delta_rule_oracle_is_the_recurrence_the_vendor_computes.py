@@ -128,7 +128,7 @@ def test_the_chained_stages_are_the_recurrence_at_any_chunk(chunk):
 
 
 def test_the_oracle_is_its_three_stages_chained_at_the_kernels_chunk():
-    from nbxtensor.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK
+    from nbxtensor._impl.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK
     q, k, v, g, beta, s = draw(2, 150, 2, 6, 32, 16, 25, True)
     out, st, (w, u, gc, starts, vp) = _chained(q, k, v, g, beta, s, GATED_DELTA_RULE_CHUNK)
     ref_o, ref_s = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()

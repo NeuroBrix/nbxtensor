@@ -14,7 +14,7 @@ class _Fn:
 
 
 def test_a_candidate_whose_compile_does_not_end_is_refused_by_name(monkeypatch):
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor._impl.ops import ew_proof_child
     monkeypatch.setattr(CB, "bound_s", lambda: 2.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)            # the stand-in, as a kernel a worker can find
     _compile_child_answers(monkeypatch, lambda job, timeout=None: (ew_proof_child.TIMED_OUT, f"timed out after {timeout:g} s"))
@@ -23,7 +23,7 @@ def test_a_candidate_whose_compile_does_not_end_is_refused_by_name(monkeypatch):
 
 
 def test_a_compile_that_ends_passes_and_no_bound_means_in_process(monkeypatch):
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor._impl.ops import ew_proof_child
     seen = []
     monkeypatch.setattr(CB, "bound_s", lambda: 2.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)            # the stand-in, as a kernel a worker can find

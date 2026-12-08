@@ -84,6 +84,12 @@ def declared() -> Dict[str, str]:
     return dict(sorted(out.items()))
 
 
+def _recorded(path: str) -> str:
+    """The module path data recorded a kernel under: the private kernels' modules (`nbxtensor._impl.ops`) were
+    `nbxtensor.ops` when that data was written."""
+    return "nbxtensor.ops." + path[len("nbxtensor._impl.ops."):] if path.startswith("nbxtensor._impl.ops.") else path
+
+
 def renames() -> Dict[str, str]:
     """{a name data recorded a kernel under: its stable name}: for every declared kernel, its function's name and
     module path, and the attribute and path of every tuner that holds it. The rewrite reads this table only at the
@@ -103,7 +109,7 @@ def renames() -> Dict[str, str]:
         while hasattr(inner, "fn"):             # to the python function the jit holds
             inner = inner.fn
         add(inner.__name__, name)
-        add(f"{inner.__module__}.{inner.__name__}", name)
+        add(_recorded(f"{inner.__module__}.{inner.__name__}"), name)
     for module_name, module in list(sys.modules.items()):
         if module is None or not module_name.startswith("nbxtensor."):
             continue
@@ -115,7 +121,7 @@ def renames() -> Dict[str, str]:
             except KernelNameMissing:
                 continue
             add(attr, name)
-            add(f"{module_name}.{attr}", name)
+            add(_recorded(f"{module_name}.{attr}"), name)
     return {k: v for k, v in sorted(out.items()) if k != v}
 
 

@@ -19,8 +19,8 @@ import pytest
 from _delta_rule_draw import draw
 from _delta_rule_witness import ULPS_BOUND, recurrence, ulps_of_magnitude
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import _cost as C
-from nbxtensor.ops import gated_delta_rule as G
+from nbxtensor._impl.ops import _cost as C
+from nbxtensor._impl.ops import gated_delta_rule as G
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.oracles import fp64 as O
 from nbxtensor.tensor import Tensor

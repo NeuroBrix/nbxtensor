@@ -2,7 +2,7 @@
 """Measure, on a named card, the gated delta rule's two forms in the library (the chunked form,
 `ops.gated_delta_rule_chunked.gated_delta_rule_chunked_wrapper`, and the serial scan,
 `ops.gated_delta_rule.gated_delta_rule_wrapper`) and the flash-linear-attention library's `chunk_gated_delta_rule` (the
-reference to beat), at every cell of the op's census (`src/nbxtensor/ops/gated_delta_rule_census.json`: its batches,
+reference to beat), at every cell of the op's census (`src/nbxtensor/_impl/ops/gated_delta_rule_census.json`: its batches,
 heads, head dims, dtypes and lengths; nothing of the grid is written here), and propose the census cells.
 
 THE VERDICT RULE, fixed before any run (task 547, 2026-11-16):
@@ -49,7 +49,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-CENSUS = ROOT / "src" / "nbxtensor" / "ops" / "gated_delta_rule_census.json"
+CENSUS = ROOT / "src" / "nbxtensor" / "_impl" / "ops" / "gated_delta_rule_census.json"
 OUT_BOUND, STATE_BOUND = 4e-6, 4e-6
 ROUNDING = {"float32": 0.0, "float16": 2.0 ** -11, "bfloat16": 2.0 ** -8}
 EPS = 1e-6
@@ -177,8 +177,8 @@ def measure_ours(form, ops, warmup, reps):
     from nbxtensor import device
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.errors import OutOfDeviceMemory
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
-    from nbxtensor.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule_chunked import gated_delta_rule_chunked_wrapper
     fn = {"chunked": gated_delta_rule_chunked_wrapper, "serial": gated_delta_rule_wrapper}[form]
     attrs = dict(qk_l2norm=True, eps=EPS, scale=ops[0].shape[-1] ** -0.5, compute_dtype=DType.float32)
     try:
@@ -282,7 +282,7 @@ def main(argv=None):
     cells = doc["cells"]
     chosen = range(len(cells)) if not a.cells else [int(i) for i in a.cells.split(",")]
     only = None if not a.lengths else {int(x) for x in a.lengths.split(",")}
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
     no_bf16 = [i for i in chosen if cells[i]["dtype"] == "bfloat16"]
     if no_bf16 and not has_native_bf16():
         print(f"measure: census cells {no_bf16} are bfloat16 and this card has no native bfloat16: pass --cells "

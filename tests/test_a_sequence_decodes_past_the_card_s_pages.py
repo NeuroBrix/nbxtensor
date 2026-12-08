@@ -204,7 +204,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
             wanted.append(qq_dev)
     wanted = []
     monkeypatch.setattr(paged_kv, "_chunk_attention_spilled", spilled)
-    from nbxtensor.ops import attention_wrappers
+    from nbxtensor._impl.ops import attention_wrappers
     real_attention = attention_wrappers.scaled_dot_product_attention_wrapper
 
     def attention(*args, **kw):                                            # every attention leaves ANOTHER device

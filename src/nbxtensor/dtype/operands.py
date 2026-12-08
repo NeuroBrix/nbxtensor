@@ -46,7 +46,7 @@ def contraction_accumulator_bytes(store_bytes: int) -> int:
 
 
 def matrix_unit_representation(dtype: str, unit: dict) -> Optional[str]:
-    """How the hardware profile's matrix unit (`matrix_unit`, nbxtensor.ops.matrix_units.matrix_unit) carries one GEMM
+    """How the hardware profile's matrix unit (`matrix_unit`, nbxtensor._impl.ops.matrix_units.matrix_unit) carries one GEMM
     operand whose dtype in memory is `dtype` (a name): "native" when it IS the unit's operand dtype (one MMA term
     per operand), "split" when the profile declares `matrix_unit.fp32_split` with this dtype among its `operands`
     (the value, widened to fp32, is carried as hi + lo of the operand dtype under a power-of-two scale, see
@@ -65,7 +65,7 @@ def matrix_unit_representation(dtype: str, unit: dict) -> Optional[str]:
 
 def matrix_unit_flash_representation(q: str, k: str, v: str, unit: dict) -> Optional[str]:
     """How the profile's matrix unit carries an attention's three operands (names, already aligned by
-    `attention_operand_dtypes`) in its flash kernel (nbxtensor/ops/flash_attention_m8n8k4.py): "native" when all three
+    `attention_operand_dtypes`) in its flash kernel (nbxtensor/_impl/ops/flash_attention_m8n8k4.py): "native" when all three
     ARE the unit's operand dtype and the profile lists `matrix_unit.flash` rows; "split" when all three are among
     `matrix_unit.fp32_split.operands` and the profile lists `matrix_unit.fp32_split.flash` rows — Q, K, V and the
     softmax's P carried as hi + lo as `matrix_unit_representation` carries a GEMM operand, the vendor's fp32

@@ -54,7 +54,7 @@ def _no_hardware_profile() -> bool:
     empty and four cells failed on that refusal instead of saying their premise
     was absent (2026-09-16, the suite under the device door)."""
     try:
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor._impl.ops._configs import active_vendor_profile
         return not active_vendor_profile()
     except Exception:
         return True

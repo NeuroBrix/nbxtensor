@@ -15,7 +15,7 @@ import pytest
 
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import ew_proof, ew_proof_child
+from nbxtensor._impl.ops import ew_proof, ew_proof_child
 from nbxtensor import errors as _errors
 
 MIB = 1024 * 1024
@@ -130,4 +130,4 @@ def test_a_proof_that_could_not_run_says_the_remedy_and_the_variant_s_signature(
     assert text.startswith("REMEDY: free memory on a card of this class (nvidia/volta")
     assert "visible card 1, the freest of the run's declared cards of the class, 31801 MiB free" in text
     assert f"mul_scalar_strided_nd_kernel variant {ew_proof.stamp_key({'v': vid})}" in text
-    assert "/certified/nvidia/volta/t.json" in text and "python -m nbxtensor.ops.ew_proof export" in text
+    assert "/certified/nvidia/volta/t.json" in text and "python -m nbxtensor._impl.ops.ew_proof export" in text

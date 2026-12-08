@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from nbxtensor.ops import screen_oracle as S
+from nbxtensor._impl.ops import screen_oracle as S
 from nbxtensor.ops.oracles import delta_rule_rows as RR
 from nbxtensor.ops.oracles import fp64 as O
 from nbxtensor.tensor import Tensor

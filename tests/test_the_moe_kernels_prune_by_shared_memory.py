@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 
 def _pruned(tuner, budget, monkeypatch, **named):
@@ -21,7 +21,7 @@ def _pruned(tuner, budget, monkeypatch, **named):
 
 @pytest.mark.parametrize("name", ["moe_gateup_vec_half_kernel", "moe_down_split_vec_half_kernel"])
 def test_the_half_band_keeps_only_what_fits(monkeypatch, name):
-    from nbxtensor.ops import moe_decode_vec as MV
+    from nbxtensor._impl.ops import moe_decode_vec as MV
     tuner = getattr(MV, name)
     every = tuner.configs
     metal = _pruned(tuner, 32768, monkeypatch)
@@ -41,7 +41,7 @@ _ALIGN = {
 
 @pytest.mark.parametrize("kernel", list(_ALIGN))
 def test_the_alignment_keeps_only_what_fits(monkeypatch, kernel):
-    from nbxtensor.ops import moe_align as MA
+    from nbxtensor._impl.ops import moe_align as MA
     tuner = getattr(MA, f"moe_align_{kernel}_kernel")
     named, widest = _ALIGN[kernel]
     metal = _pruned(tuner, 32768, monkeypatch, **named)

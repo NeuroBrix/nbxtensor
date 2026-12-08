@@ -102,7 +102,7 @@ def test_outside_a_measurement_or_without_a_slab_interceptor_it_changes_nothing(
 def _wired_tuner(monkeypatch, *, cached: bool):
     """A tuner wrapped by `_configs._announce_first_sweep`, its certified directory and replay cache stubbed: its
     `run` sweeps (allocates and frees what `_sweep` does, then stores the key) unless the key is already cached."""
-    from nbxtensor.ops import _configs as C
+    from nbxtensor._impl.ops import _configs as C
     from nbxtensor.ops import autotune_cache as atc
     from nbxtensor.ops import autotune_certified as cert
     key = ("k",)

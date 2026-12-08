@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.dispatch import dispatch
+from nbxtensor._impl.ops.dispatch import dispatch
 from nbxtensor.tensor import Tensor
 
 

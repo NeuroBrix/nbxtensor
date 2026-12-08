@@ -32,7 +32,7 @@ def _defines_a_kernel(tree):
 # inside a function body runs only if that function is called (qa on 1195, 2026-11-19: kv_host_pages' install moved
 # into a function stayed green while importing the module alone left the launcher not installed).
 def _imports_the_seam(tree):
-    return any(isinstance(n, ast.Import) and any(a.name == "nbxtensor.ops._launch_seam" for a in n.names)
+    return any(isinstance(n, ast.Import) and any(a.name == "nbxtensor._impl.ops._launch_seam" for a in n.names)
                or isinstance(n, ast.ImportFrom) and (n.module or "").endswith("_launch_seam")
                for n in tree.body)
 
@@ -59,8 +59,8 @@ def test_every_kernel_module_of_the_library_installs_the_launcher():
     assert missing == [], f"kernel modules that would launch through upstream Triton when imported first: {missing}"
 
 
-@pytest.mark.parametrize("module", ["nbxtensor.ops.gated_delta_rule_chunked", "nbxtensor.ops.gated_delta_rule",
-                                    "nbxtensor.ops.conv2d", "nbxtensor.ops.softmax"])
+@pytest.mark.parametrize("module", ["nbxtensor._impl.ops.gated_delta_rule_chunked", "nbxtensor._impl.ops.gated_delta_rule",
+                                    "nbxtensor._impl.ops.conv2d", "nbxtensor._impl.ops.softmax"])
 def test_importing_one_kernel_module_installs_the_launcher(module):
     pytest.importorskip("triton")
     child = (f"import os; os.environ.pop('NBX_LAUNCHER', None)\nimport {module}\n"

@@ -17,7 +17,7 @@ def _card_with_unit():
         from nbxtensor.memory.allocator import DeviceAllocator
         if DeviceAllocator.device_count() < 1:
             return False
-        from nbxtensor.ops.matrix_units import matrix_unit
+        from nbxtensor._impl.ops.matrix_units import matrix_unit
         return bool((matrix_unit() or {}).get("mm"))
     except Exception:
         return False
@@ -36,10 +36,10 @@ def test_parity_with_the_oracle(T, top_k, E, K, N, mul, divide, tile):
     import triton
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor.ops.matrix_units import matrix_unit
-    from nbxtensor.ops.matmul_m8n8k4 import mm_layouts
-    from nbxtensor.ops.fused_moe_m8n8k4 import fused_moe_m8n8k4_kernel
-    from nbxtensor.ops.moe_wrappers import moe_align_block_size
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
+    from nbxtensor._impl.ops.matmul_m8n8k4 import mm_layouts
+    from nbxtensor._impl.ops.fused_moe_m8n8k4 import fused_moe_m8n8k4_kernel
+    from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.memory.allocator import DeviceAllocator
     row = matrix_unit()["mm"][tile]
     BM, BN, BK, WM, WN = (int(row[k]) for k in ("block_m", "block_n", "block_k", "warps_m", "warps_n"))

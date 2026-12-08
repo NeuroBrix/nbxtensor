@@ -7,7 +7,7 @@ import pytest
 from nbxtensor import device
 from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.ops.shape_wrappers import roll_wrapper
+from nbxtensor._impl.ops.shape_wrappers import roll_wrapper
 
 
 def _has_cuda() -> bool:

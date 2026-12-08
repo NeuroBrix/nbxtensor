@@ -36,7 +36,7 @@ def test_a_class_b_file_says_it_was_rewritten_names_its_project_and_keeps_the_or
             assert name in head[0], (rel, name)
             body = "\n".join(text.split("\n")[3:])
             assert re.search(name.replace("-", "[-_ ]?"), body, re.I), f"{rel} lost its original notice naming {name}"
-            assert LICENCE_MARK[name] in NOTICES and f"`ops/{Path(rel).name}`" in NOTICES, rel
+            assert LICENCE_MARK[name] in NOTICES and f"`{Path(rel).relative_to('src/nbxtensor')}`" in NOTICES, rel
 
 
 def test_a_class_c_file_keeps_its_original_notice_alone():

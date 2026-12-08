@@ -288,7 +288,7 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
 def __getattr__(name):
     """`SlotStore`, its lifecycle (`memory.slot_stores`), and `StackedSlabPromotion`, read only when asked."""
     if name == "StackedSlabPromotion":
-        from nbxtensor.ops.moe_fused import StackedSlabPromotion
+        from nbxtensor._impl.ops.moe_fused import StackedSlabPromotion
         return StackedSlabPromotion
     if name == "PagedKVCache":
         from nbxtensor.memory.paged_kv import PagedKVCache

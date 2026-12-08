@@ -14,9 +14,9 @@ import pytest
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import attention_wrappers as _attention
-from nbxtensor.ops import norm_wrappers as _norm
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+from nbxtensor._impl.ops import attention_wrappers as _attention
+from nbxtensor._impl.ops import norm_wrappers as _norm
+from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
 import nbxtensor as _nbx
 from nbxtensor.backend import launcher as L
 
@@ -144,7 +144,7 @@ def test_fp16_activation_is_widened_in_registers_not_materialised(M, monkeypatch
     The same numbers AT THE SAME LAUNCH CONFIG: the two activations are two autotune keys, and on a cache that holds
     neither (no certified setting at this test's shape) each was swept on its own and could seat another config —
     another summation order, one ulp apart (M = 1 and 4). The GEMV is held to one candidate."""
-    from nbxtensor.ops.gemv_vec import gemv_vec_kernel
+    from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel
     monkeypatch.setattr(gemv_vec_kernel, "configs", gemv_vec_kernel.configs[:1])
     monkeypatch.setattr(gemv_vec_kernel, "cache", {})
     Wt, a16 = _weight(96, 128), _act16(M, 128)
@@ -307,7 +307,7 @@ def test_decode_attention_reads_a_wider_q_in_the_cache_dtype_without_a_copy(monk
     neither each was swept on its own and could seat another config — another summation order, one ulp apart (V100
     16 GB, 2026-11-15: 8 warps against 4, one element of 512). The vector decode kernel is held to one candidate, as the
     fp16-widening cell holds the GEMV."""
-    from nbxtensor.ops.decode_attn_vec import decode_attn_vec_split_kernel
+    from nbxtensor._impl.ops.decode_attn_vec import decode_attn_vec_split_kernel
     monkeypatch.setattr(decode_attn_vec_split_kernel, "configs", decode_attn_vec_split_kernel.configs[:1])
     monkeypatch.setattr(decode_attn_vec_split_kernel, "cache", {})
     monkeypatch.setenv("NBX_DECODE_VEC", "1")
@@ -333,10 +333,10 @@ def test_a_broadcast_or_strided_binary_operand_is_read_by_its_strides(op):
     """A conv bias (C,) over an (N, C, H, W) image, an adaLN vector (B, 1, D) over (B, S, D),
     and a transposed operand: the strided kernels read them in place — no expand+contiguous
     transient, no copy launched — with the bytes of the flat kernel on materialised operands."""
-    from nbxtensor.ops.add import add_forward_kernel
-    from nbxtensor.ops.mul import mul_forward_kernel
-    from nbxtensor.ops.sub import sub_forward_kernel
-    from nbxtensor.ops.div import div_forward_kernel
+    from nbxtensor._impl.ops.add import add_forward_kernel
+    from nbxtensor._impl.ops.mul import mul_forward_kernel
+    from nbxtensor._impl.ops.sub import sub_forward_kernel
+    from nbxtensor._impl.ops.div import div_forward_kernel
     rng = np.random.default_rng(8)
     fn = {"add": _nbx.add, "mul": _nbx.mul, "sub": _nbx.sub, "div": _nbx.div}[op]
     cases = [
@@ -460,8 +460,8 @@ def test_a_strided_tensor_with_a_host_scalar_is_read_by_its_strides(op):
     """`1 + scale` on a chunk of the adaLN vector — a (2, 1, 48) slice of (2, 6, 48) — used to be
     copied contiguous first; the strided scalar kernel reads it in place, with the flat scalar
     kernel's bytes. A scalar on the left is normalised the same way."""
-    from nbxtensor.ops.add import add_scalar_kernel
-    from nbxtensor.ops.mul import mul_scalar_kernel
+    from nbxtensor._impl.ops.add import add_scalar_kernel
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel
     rng = np.random.default_rng(15)
     base = rng.standard_normal((2, 6, 48)).astype(np.float16)
     chunk = Tensor.from_numpy(base)[:, 2:3, :]                    # strides (288, 48, 1), not dense

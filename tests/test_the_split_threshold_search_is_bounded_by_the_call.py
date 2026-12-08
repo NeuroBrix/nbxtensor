@@ -118,7 +118,7 @@ def test_the_host_decode_partial_probe_stays_within_the_call_s_memory():
         import tracemalloc
         import numpy as np
         from nbxtensor.backend.cpu import pool
-        from nbxtensor.ops.host_decode_partial import host_decode_partial
+        from nbxtensor._impl.ops.host_decode_partial import host_decode_partial
         pool.set_threads(2)
         rng = np.random.default_rng(0)
         kv, g, d, n = 2, 2, 64, 1 << 14
@@ -141,7 +141,7 @@ def test_a_decode_over_its_spilled_positions_builds_no_probe_and_runs_inline(mon
     on the host, two KV heads of 64): the threshold search is bounded by the call, every size it could probe is above
     the call, so no probe's arrays are built at all and the partial runs inline, equal to one piece over the whole."""
     import numpy as np
-    from nbxtensor.ops import host_decode_partial as HDP
+    from nbxtensor._impl.ops import host_decode_partial as HDP
     built = []
     monkeypatch.setattr(HDP, "_probe", lambda n, *a: built.append(n))
     P.set_threads(4)

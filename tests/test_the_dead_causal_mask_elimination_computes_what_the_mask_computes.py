@@ -17,7 +17,7 @@ def _accelerator():
 @pytest.mark.parametrize("n,dt", [(81, D.bfloat16), (81, D.float32), (7, D.bfloat16), (1, D.float32)])
 def test_causal_attention_is_the_masked_chain_bit_for_bit(n, dt):
     _accelerator()
-    from nbxtensor.ops.attention_wrappers import scaled_dot_product_attention_wrapper as sdpa
+    from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper as sdpa
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(n)
     q, k, v = (Tensor.from_numpy(rng.standard_normal((1, 16, n, 64)).astype(np.float32)).to(dt) for _ in range(3))

@@ -84,21 +84,21 @@ class _CompileChild:
     """`ew_proof_child`'s worker process started for compiles only: no visible device, flagged a compile child."""
 
     def __init__(self) -> None:
-        from nbxtensor.ops.ew_proof_child import _Worker
+        from nbxtensor._impl.ops.ew_proof_child import _Worker
         self.worker = _Worker(idle=COMPILE_IDLE_SECONDS)
         self.target = None
         self.worker._start = self._start
 
     def _start(self) -> None:
         import subprocess
-        from nbxtensor.ops import ew_proof_child as E
+        from nbxtensor._impl.ops import ew_proof_child as E
         w = self.worker
         w._reap()
         w.err = tempfile.TemporaryFile("w+")
         env = dict(os.environ)
         env["CUDA_VISIBLE_DEVICES"] = ""          # the child can open no card, whatever it calls
         env[CB.COMPILE_CHILD] = "1"
-        w.proc = subprocess.Popen([sys.executable, "-m", "nbxtensor.ops.ew_proof_child", "serve", repr(w.idle)],
+        w.proc = subprocess.Popen([sys.executable, "-m", "nbxtensor._impl.ops.ew_proof_child", "serve", repr(w.idle)],
                                   env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=w.err, text=True)
         E._Worker.started += 1
 

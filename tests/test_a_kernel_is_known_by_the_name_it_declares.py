@@ -80,6 +80,7 @@ def test_every_name_data_recorded_a_kernel_under_maps_to_its_declared_name():
     assert table["nbxtensor.ops.matmul.matmul_kernel"] == "matmul"
     assert table["addmm_kernel"] == "matmul.addmm"                  # a certificate file is named by the function
     assert set(table.values()) <= set(kernel_names.declared())
+    assert not any(p.startswith("nbxtensor._impl.") for p in table), "a path no data ever recorded"
 
 
 def test_a_certificate_file_is_named_by_the_kernel_name():

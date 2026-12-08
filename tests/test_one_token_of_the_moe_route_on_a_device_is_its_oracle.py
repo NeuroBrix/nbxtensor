@@ -75,14 +75,14 @@ def _host(t):
 
 
 def _skip_bf16(dt):
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
     if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
 
 
 def _route_on_device(x, w, b, dt, a):
     """Each token row routed by its own launch: (indices [T, k] int64, weights [T, k] float64)."""
-    from nbxtensor.ops.moe_route import moe_route
+    from nbxtensor._impl.ops.moe_route import moe_route
     dw, db = _to_device(w, dt), None if b is None else _to_device(b, DType.float32)
     dx = _to_device(x, dt)
     idx, wt = [], []

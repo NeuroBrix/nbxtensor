@@ -22,7 +22,7 @@ from __future__ import annotations
 import ctypes
 from typing import Tuple
 
-from .device_memory import DeviceMemory
+from nbxtensor.memory.device_memory import DeviceMemory
 
 #: this backend's status for an allocation refused (the runtime's `_ERR_ALLOC`): the account returns it when the budget
 #: refuses, so a refusal reads the same whichever of the two said no
@@ -57,7 +57,7 @@ class MetalMemory(DeviceMemory):
         return 0, int(self._rt.budget_bytes())
 
     def mem_get_info(self):
-        from .allocator import DeviceAllocator as DA
+        from nbxtensor.memory.allocator import DeviceAllocator as DA
         total = int(self._rt.budget_bytes())
         held = DA._cuda_live_bytes.get(0, 0) + DA._host_pinned_live_bytes
         return 0, max(0, total - held), total

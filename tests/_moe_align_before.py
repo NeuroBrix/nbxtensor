@@ -8,8 +8,8 @@ import numpy as np
 import triton
 import triton.language as tl
 
-import nbxtensor.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher on a device
-from nbxtensor.ops import moe_align as MA
+import nbxtensor._impl.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher on a device
+from nbxtensor._impl.ops import moe_align as MA
 
 
 @triton.jit
@@ -56,9 +56,9 @@ def before_stage3_kernel(topk_ids_ptr, offsets_ptr, sorted_ids_ptr, n, N_BUCKET,
 
 
 # The launcher routes a kernel by the module it was written in (`launcher._is_ours`); these were written in
-# `nbxtensor.ops.moe_align` and keep that home, so a device launch takes the library's own path as they did.
+# `nbxtensor._impl.ops.moe_align` and keep that home, so a device launch takes the library's own path as they did.
 for _k in (before_stage1_kernel, before_stage3_kernel):
-    _k.fn.__module__ = "nbxtensor.ops.moe_align"
+    _k.fn.__module__ = "nbxtensor._impl.ops.moe_align"
 
 
 def launch_before(ids, offsets, padded, npad, sorted_ids, expert_ids, n, max_total, BS, BE, E, nb,

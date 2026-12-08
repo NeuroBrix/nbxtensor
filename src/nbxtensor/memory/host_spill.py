@@ -15,7 +15,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from nbxtensor.ops.host_decode_partial import host_decode_partial
+from nbxtensor._impl.ops.host_decode_partial import host_decode_partial
 
 
 def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: int, v_dim: int) -> int:

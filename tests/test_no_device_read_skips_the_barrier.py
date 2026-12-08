@@ -90,7 +90,7 @@ def test_the_oracle_reads_what_the_copy_path_reads(dtype):
     says nothing about when it was read. Only the two paths against each
     other, on the same buffer after the same kernel, can.
     """
-    from nbxtensor.ops.screen_oracle import _to_f64
+    from nbxtensor._impl.ops.screen_oracle import _to_f64
 
     t = _kernel_written(dtype)
     by_oracle = _to_f64(t)
@@ -158,7 +158,7 @@ def test_no_raw_device_read_survives_anywhere_in_the_oracle():
     conversion kernel. A removal that is real at ninety percent leaves the next
     anomaly with the same two candidate causes.
     """
-    import nbxtensor.ops.screen_oracle as mod
+    import nbxtensor._impl.ops.screen_oracle as mod
 
     found = _raw_reads(Path(mod.__file__))
     assert not found, (

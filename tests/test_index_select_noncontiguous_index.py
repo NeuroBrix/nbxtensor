@@ -17,9 +17,9 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import dispatch as _dispatch
-from nbxtensor.ops import index_select as _isel
-from nbxtensor.ops import index_wrappers as _iw
+from nbxtensor._impl.ops import dispatch as _dispatch
+from nbxtensor._impl.ops import index_select as _isel
+from nbxtensor._impl.ops import index_wrappers as _iw
 from nbxtensor.tensor import Tensor
 
 REPO = Path(__file__).resolve().parents[1]
@@ -120,7 +120,7 @@ def cpu_index_select(monkeypatch):
 
 @pytest.mark.cardless
 def test_zero_torch_ast():
-    p = REPO / "src" / "nbxtensor" / "ops" / "index_wrappers.py"
+    p = REPO / "src" / "nbxtensor" / "_impl" / "ops" / "index_wrappers.py"
     tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

@@ -6,7 +6,7 @@ measure_runtime_context() must:
   yields delta <= 0,
 - NEVER clamp delta <= 0 to 0 (return None if all attempts yield delta <= 0 or NVML is absent).
 
-Also verifies that nbxtensor.ops._configs, nbxtensor.memory.chunk_rule, and
+Also verifies that nbxtensor._impl.ops._configs, nbxtensor.memory.chunk_rule, and
 nbxtensor.memory.kv_host_pages (HostPages) import cleanly both when triton is absent and when
 triton raises an unexpected import error (e.g., broken triton-windows install).
 """
@@ -112,7 +112,7 @@ def test_vendor_profile_chunk_rule_and_host_pages_import_without_triton():
 import sys
 sys.modules["triton"] = None
 sys.modules["triton.language"] = None
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 from nbxtensor.memory import chunk_rule
 from nbxtensor.memory.kv_host_pages import HostPages
 assert _configs.next_power_of_2(1) == 1

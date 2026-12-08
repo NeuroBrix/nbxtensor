@@ -66,7 +66,7 @@ def test_the_store_rule_holds_no_row_number():
 
 
 def test_the_wrapper_obeys_the_fact(record):
-    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as W
     from nbxtensor.tensor import Tensor
     record(decode_rows_full_precision=8, native_bf16=True, activations_fp16_safe=False)
     B, M, K, N = 2, 6, 32, 48

@@ -21,7 +21,7 @@ import pytest
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import attention_wrappers as AW
+from nbxtensor._impl.ops import attention_wrappers as AW
 
 _NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4)}
 

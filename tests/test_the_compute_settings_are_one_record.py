@@ -6,7 +6,7 @@ import dataclasses
 import pytest
 
 from nbxtensor.dtype import policy as P
-from nbxtensor.ops import wrappers as W
+from nbxtensor._impl.ops import wrappers as W
 
 
 @pytest.fixture(autouse=True)

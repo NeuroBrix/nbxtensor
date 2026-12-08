@@ -4,8 +4,17 @@ worker by module name (the test puts this directory on its path)."""
 import triton
 import triton.language as tl
 
-import nbxtensor.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher
-from nbxtensor.ops.ew_tile import tile_independent
+import nbxtensor._impl.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher
+from nbxtensor._impl.ops.ew_tile import tile_independent
+
+
+def _named(name):
+    """Give a test kernel its stable name as `kernel_identity` would, outside the library's registry: the identity gate
+    holds the registry to the library's own kernels, and this module is the test's."""
+    def declare(fn):
+        fn.__kernel_name__ = name
+        return fn
+    return declare
 
 
 def _named(name):

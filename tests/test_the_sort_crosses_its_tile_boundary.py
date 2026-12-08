@@ -37,7 +37,7 @@ import pytest
 def _sorted_desc(host):
     from nbxtensor.backend import launcher as L
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops.elementwise_wrappers import sort_wrapper
+    from nbxtensor._impl.ops.elementwise_wrappers import sort_wrapper
 
     L.install()
     got = sort_wrapper(Tensor.from_numpy(host.copy()), descending=True)
@@ -50,7 +50,7 @@ def _tile() -> int:
     import inspect
     import re
 
-    from nbxtensor.ops.elementwise_wrappers import sort_wrapper
+    from nbxtensor._impl.ops.elementwise_wrappers import sort_wrapper
 
     src = inspect.getsource(sort_wrapper)
     m = re.search(r"^\s*SWEEP_TILE\s*=\s*(\d+)", src, re.M)
@@ -84,7 +84,7 @@ def test_the_scatter_does_not_spin_on_other_programs():
     import ast
     import inspect
 
-    from nbxtensor.ops import sort_op
+    from nbxtensor._impl.ops import sort_op
 
     tree = ast.parse(inspect.getsource(sort_op))
     scatter = next((f for f in ast.walk(tree)

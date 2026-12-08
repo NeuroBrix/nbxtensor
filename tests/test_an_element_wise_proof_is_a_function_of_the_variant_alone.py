@@ -29,8 +29,8 @@ import sys
 
 import pytest
 
-from nbxtensor.ops import ew_proof, ew_proof_child, ew_synthetic
-from nbxtensor.ops.ew_tile import EwTile, synthetic
+from nbxtensor._impl.ops import ew_proof, ew_proof_child, ew_synthetic
+from nbxtensor._impl.ops.ew_tile import EwTile, synthetic
 from nbxtensor import errors as _errors
 
 CANDS = [(b, w, 3) for b in (256, 512, 1024, 2048, 4096) for w in (2, 4, 8)]
@@ -59,7 +59,7 @@ def test_the_ladder_holds_masked_tails_in_the_counts_own_specialization(attr):
 
 
 def test_a_64_bit_count_walks_the_same_small_counts_as_a_wide_binary():
-    from nbxtensor.ops.mul import mul_scalar_kernel
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel
     spec = [("*fp32", "D"), ("*fp32", "D"), ("i64", "D"), ("fp32", None), ("constexpr", TILE)]
     launches = ew_synthetic.synthesise(mul_scalar_kernel, spec, CANDS)
     assert [int(ln.count) for ln in launches] == [16, 240, 4080, 4112, 8240]
@@ -124,7 +124,7 @@ def test_the_vmm_range_maps_only_the_buffer_and_leaves_the_next_granule_unmapped
 
 
 def test_no_guard_on_a_device_without_one_means_not_proven(monkeypatch):
-    from nbxtensor.ops.binary_strided import mul_scalar_strided_nd_kernel as k
+    from nbxtensor._impl.ops.binary_strided import mul_scalar_strided_nd_kernel as k
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: None)
     monkeypatch.setattr(ew_proof_child, "run_candidates", lambda *a: pytest.fail("a candidate ran unguarded"))
     vid, _ = ew_proof.variant_of(k, RED, {"num_warps": 2, "num_stages": 3}, {"tile": TILE})
@@ -140,7 +140,7 @@ def test_no_guard_on_a_device_without_one_means_not_proven(monkeypatch):
 
 # --- 3. a function of the variant alone ---------------------------------------------------------------------------
 def test_the_red_variant_synthesises_on_its_ladder_in_both_layouts_within_a_megabyte():
-    from nbxtensor.ops.binary_strided import mul_scalar_strided_nd_kernel as k
+    from nbxtensor._impl.ops.binary_strided import mul_scalar_strided_nd_kernel as k
     launches = ew_synthetic.synthesise(k, RED, CANDS)
     assert sorted({ln.count for ln in launches}) == [16, 240, 4080, 4112, 8240]
     assert {ln.layout for ln in launches} == {"contiguous", "permuted"} and len(launches) == 10
@@ -197,10 +197,10 @@ class _MemTable:
 def test_two_launches_of_different_counts_give_one_proof_and_the_same_record(monkeypatch):
     """The same variant met by a launch of 64 elements and one of 100 000 (both 'D'): ONE proof, its job made of the
     variant alone, the second launch served by the record."""
-    from nbxtensor.ops.mul import mul_scalar_kernel as k
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel as k
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     monkeypatch.setattr(ew_proof, "canary", lambda guard: "")
-    monkeypatch.setattr("nbxtensor.ops.elementwise_launch.class_candidates", lambda: list(CANDS))
+    monkeypatch.setattr("nbxtensor._impl.ops.elementwise_launch.class_candidates", lambda: list(CANDS))
     jobs = []
 
     def run(where, cands):
@@ -257,7 +257,7 @@ def test_a_kernel_its_signature_does_not_determine_is_refused_by_name_until_it_d
 
 
 def test_a_recipe_that_makes_another_binary_is_refused_by_name():
-    from nbxtensor.ops.mul import mul_scalar_kernel as k
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel as k
     bad = ew_synthetic.flat("n_elements")
     spec = [("*fp32", "D"), ("*fp32", ""), ("i32", "D"), ("fp32", None), ("constexpr", TILE)]
     ok = ew_synthetic.synthesise(k, spec, CANDS, recipe=bad)                 # the unaligned output kept unaligned
@@ -275,7 +275,7 @@ def test_every_class_tiled_kernel_with_several_integers_declares_its_recipe():
     (one runtime integer) or declares its recipe where it is defined."""
     import ast
     import pathlib
-    root = pathlib.Path(ew_proof.__file__).resolve().parents[1]
+    root = pathlib.Path(ew_proof.__file__).resolve().parents[2]
     defs, launched = {}, set()
     for p in root.rglob("*.py"):
         tree = ast.parse(p.read_text())
@@ -372,7 +372,7 @@ def test_a_lane_past_its_extent_is_caught_at_exactly_its_tile(_own_worker):
     if kind is None:
         pytest.skip("no device with a guard on this machine")
     import _ew_overrun_kernel as K
-    from nbxtensor.ops.elementwise_launch import class_candidates
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
     cands = class_candidates()
     spec = [("*fp32", "D"), ("*fp32", "D"), ("i32", "D"), ("constexpr", EwTile(256, 65536, "tile"))]
     opts = {"num_warps": 2, "num_stages": 3}
@@ -433,7 +433,7 @@ def test_the_worker_exits_on_its_idle_bound_and_a_later_job_starts_a_fresh_one()
     job sent to the one that ended is sent again, never recorded as a death)."""
     import time
     w = ew_proof_child._Worker(idle=0.3)
-    from nbxtensor.ops.mul import mul_scalar_kernel as k
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel as k
     spec = [("*fp32", "D"), ("*fp32", "D"), ("i32", "D"), ("fp32", None), ("constexpr", TILE)]
     launches = ew_synthetic.synthesise(k, spec, CANDS)
     job, _n = ew_proof_child.write_job(k, launches, CANDS, {}, "vmm")
@@ -515,7 +515,7 @@ def test_a_device_fault_recorded_by_the_worker_is_the_tiles_fault(tmp_path, monk
 
 
 def test_a_proof_that_could_not_run_is_refused_by_name_and_nothing_is_written(monkeypatch):
-    from nbxtensor.ops.mul import mul_scalar_kernel as k
+    from nbxtensor._impl.ops.mul import mul_scalar_kernel as k
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     monkeypatch.setattr(ew_proof, "canary", lambda guard: "")
     # the stamp the refusal names, pinned: the test is about the proof that could not run, on any host (with no vendor
@@ -543,7 +543,7 @@ def test_a_canary_the_guard_does_not_see_makes_the_device_unguarded(monkeypatch,
     monkeypatch.setattr(ew_proof_child, "run_candidates",
                         lambda where, cands: ({tuple(c): ("ran", ("x",)) for c in cands}, None))
     assert "NOT seen" in ew_proof.canary("vmm")
-    from nbxtensor.ops.binary_strided import mul_scalar_strided_nd_kernel as k
+    from nbxtensor._impl.ops.binary_strided import mul_scalar_strided_nd_kernel as k
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     rec = ew_proof.prove(k, RED, {"num_warps": 2, "num_stages": 3}, {"tile": TILE}, "v")
     assert rec["unkept"] and rec["refused"].startswith("unguarded: the canary's overrun")

@@ -81,7 +81,7 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
 
 import triton
 
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
 import nbxtensor as _nbx
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType

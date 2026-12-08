@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 from _delta_rule_draw import draw
-from nbxtensor.ops import gated_delta_rule_chunked as C
+from nbxtensor._impl.ops import gated_delta_rule_chunked as C
 from nbxtensor.ops.oracles import fp64 as O
 
 KERNELS = ("gated_delta_rule_chunk_prepare_kernel", "gated_delta_rule_chunk_state_kernel",

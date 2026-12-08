@@ -30,7 +30,7 @@ def _on_device(a: np.ndarray, dtype: str):
 def matmul_tflops(dtype: str, sizes: Sequence[int] = (2048, 4096, 8192), warmup: int = 50, rep: int = 200) -> dict:
     """{"best": TFLOP/s, "per_size": {n: TFLOP/s}} of a square GEMM at `dtype` on device 0."""
     from nbxtensor.backend import launcher as L
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     rng = np.random.default_rng(0)
     per = {}
     for n in sizes:
@@ -45,7 +45,7 @@ def matmul_tflops(dtype: str, sizes: Sequence[int] = (2048, 4096, 8192), warmup:
 def gemv_gbps(dtype: str, k: int, n: int, reps: int) -> float:
     """GB/s of weights one decode step's x[1, k] @ W[n, k]^T streams on device 0, timed over `reps` launches."""
     from nbxtensor.backend import launcher as L
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     rng = np.random.default_rng(0)
     x = _on_device(rng.standard_normal((1, k)) * 0.1, dtype)
     w = _on_device(rng.standard_normal((n, k)) * 0.05, dtype)

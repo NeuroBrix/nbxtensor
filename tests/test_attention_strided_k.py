@@ -46,8 +46,8 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
     pytest = _NoPytest()  # type: ignore[assignment]
 
 import nbxtensor as _nbx
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
-from nbxtensor.ops import linalg_wrappers as _linalg_wrappers
+from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers
+from nbxtensor._impl.ops import linalg_wrappers as _linalg_wrappers
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor

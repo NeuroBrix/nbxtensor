@@ -87,7 +87,7 @@ def test_a_heavier_kernel_ranks_heavier_and_each_launch_is_counted_by_its_name()
 
 
 def _chain(a, b):
-    from nbxtensor.ops import attention_wrappers as AW, elementwise_wrappers as EW
+    from nbxtensor._impl.ops import attention_wrappers as AW, elementwise_wrappers as EW
     c = AW.softmax(EW.mul(EW.add(a, b), a), dim=-1)
     return EW.add(c, b).to_cpu().numpy().tobytes()
 

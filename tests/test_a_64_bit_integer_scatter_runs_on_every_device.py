@@ -34,7 +34,7 @@ def _case(seed, dim):
 
 @pytest.mark.parametrize("dim", [0, 1, 2])
 def test_scatter_add_of_int64_is_exact(dim):
-    from nbxtensor.ops.index_wrappers import scatter_add_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_add_wrapper
     x, index, src = _case(dim, dim)
     ref = x.copy()
     np.add.at(ref, _coords(index, dim), src)
@@ -45,7 +45,7 @@ def test_scatter_add_of_int64_is_exact(dim):
 @pytest.mark.parametrize("mode,ufunc", [("sum", np.add), ("amax", np.maximum), ("amin", np.minimum)])
 @pytest.mark.parametrize("dim", [0, 1, 2])
 def test_scatter_reduce_of_int64_is_exact_with_self(mode, ufunc, dim):
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     x, index, src = _case(10 + dim, dim)
     ref = x.copy()
     ufunc.at(ref, _coords(index, dim), src)
@@ -56,8 +56,8 @@ def test_scatter_reduce_of_int64_is_exact_with_self(mode, ufunc, dim):
 
 @pytest.mark.parametrize("which", ["scatter_add", "scatter_reduce"])
 def test_an_int64_index_out_of_range_is_refused_by_name(which):
-    from nbxtensor.ops.index_wrappers import scatter_add_wrapper
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.index_wrappers import scatter_add_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     x, index, src = _case(99, 1)
     index[1, 2, 3] = 7                                  # the output's extent on dim 1 is 7: one past the last
     args = (Tensor.from_numpy(x), 1, Tensor.from_numpy(index), Tensor.from_numpy(src))

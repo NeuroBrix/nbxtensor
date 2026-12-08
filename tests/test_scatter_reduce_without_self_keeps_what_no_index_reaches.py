@@ -60,7 +60,7 @@ def _case(mode, dtype, include_self):
 @pytest.mark.parametrize("mode,dtype", CASES, ids=[f"{m}-{np.dtype(d).name}" for m, d in CASES])
 def test_scatter_reduce_without_self_keeps_what_no_index_reaches(mode, dtype, include_self):
     _accelerator()
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     x, index, src, dim, ref, reached = _case(mode, dtype, include_self)
     got = scatter_reduce_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index),
                                  Tensor.from_numpy(src), mode, include_self=include_self).numpy()
@@ -74,6 +74,6 @@ def test_scatter_reduce_without_self_keeps_what_no_index_reaches(mode, dtype, in
 
 @pytest.mark.parametrize("mode", ["prod", "mean", "median"])
 def test_a_mode_the_wrapper_does_not_run_is_refused_by_name_before_any_launch(mode):
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     with pytest.raises(RuntimeError, match=f"scatter_reduce mode '{mode}' not implemented"):
         scatter_reduce_wrapper(None, 0, None, None, mode, include_self=False)

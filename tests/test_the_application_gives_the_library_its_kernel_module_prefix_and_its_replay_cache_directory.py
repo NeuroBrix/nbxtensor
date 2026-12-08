@@ -1,5 +1,5 @@
 """The library names no application's module prefix: the kernel modules it walks for autotuners are its own
-(`nbxtensor.ops.`) and the prefixes an application registers, and the replay cache directory is the one the application
+(`nbxtensor._impl.ops.`) and the prefixes an application registers, and the replay cache directory is the one the application
 gives (`set_replay_cache_dir`), which wins over every default. The border (qa on 1217: autotune_cache.py named the
 engine's `neurobrix.kernels.ops.` module prefix).
 
@@ -40,10 +40,10 @@ def _walked(tuner):
 
 
 def test_the_library_walks_only_its_own_prefix_until_an_application_registers_one(monkeypatch):
-    own = _module_with_a_tuner(monkeypatch, "nbxtensor.ops.a_kernel_file_of_the_test")
+    own = _module_with_a_tuner(monkeypatch, "nbxtensor._impl.ops.a_kernel_file_of_the_test")
     foreign = _module_with_a_tuner(monkeypatch, "someapp.kernels.ops.a_kernel_file")
     assert _walked(own) and not _walked(foreign)
-    assert getattr(AC, "_KERNEL_MODULE_PREFIXES", None) == ("nbxtensor.ops.",)
+    assert getattr(AC, "_KERNEL_MODULE_PREFIXES", None) == ("nbxtensor._impl.ops.",)
 
 
 def test_a_registered_prefix_is_walked_and_registering_twice_changes_nothing(monkeypatch):
@@ -51,7 +51,7 @@ def test_a_registered_prefix_is_walked_and_registering_twice_changes_nothing(mon
     AC.register_kernel_module_prefix("someapp.kernels.ops")          # the dot is added
     AC.register_kernel_module_prefix("someapp.kernels.ops.")
     assert _walked(foreign)
-    assert AC._KERNEL_MODULE_PREFIXES == ("nbxtensor.ops.", "someapp.kernels.ops.")
+    assert AC._KERNEL_MODULE_PREFIXES == ("nbxtensor._impl.ops.", "someapp.kernels.ops.")
 
 
 @pytest.mark.parametrize("bad", ["", ".", None, 3])
@@ -61,7 +61,7 @@ def test_a_prefix_that_is_not_one_is_refused(bad):
 
 
 def test_the_library_source_registers_no_application_prefix_by_default():
-    assert AC._KERNEL_MODULE_PREFIXES == ("nbxtensor.ops.",)
+    assert AC._KERNEL_MODULE_PREFIXES == ("nbxtensor._impl.ops.",)
     import inspect
     assert "kernels.ops." not in inspect.getsource(AC._autotuners)
 

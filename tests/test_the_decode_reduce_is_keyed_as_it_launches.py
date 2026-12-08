@@ -36,7 +36,7 @@ class _Launched(Exception):
 
 def _capture(monkeypatch):
     from nbxtensor.ops.autotune_cache import key_of
-    from nbxtensor.ops.flash_decode import flash_decode_reduce_kernel as K
+    from nbxtensor._impl.ops.flash_decode import flash_decode_reduce_kernel as K
     seen = []
 
     def run(*args, **kwargs):
@@ -55,7 +55,7 @@ def _t(shape, dt):
 @pytest.mark.parametrize("Tk", [1, 255, 257, 4000, 70000])
 @pytest.mark.parametrize("q_name,kv_name,rounded", [("f16", "f16", False), ("f32", "f16", True), ("bf16", "bf16", False)])
 def test_the_vector_decode_reduce_is_its_key(monkeypatch, Tk, q_name, kv_name, rounded):
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor.ops import launch_keys as LK
     f16, bf16, f32 = _dtypes()
     q_dt, kv_dt = ({"f16": f16, "bf16": bf16, "f32": f32}[n] for n in (q_name, kv_name))
@@ -72,7 +72,7 @@ def test_the_vector_decode_reduce_is_its_key(monkeypatch, Tk, q_name, kv_name, r
 @pytest.mark.parametrize("q_name", ["f16", "f32"])
 def test_the_paged_decode_reduce_is_its_key(monkeypatch, Tk, q_name):
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor.ops import launch_keys as LK
     f16, _bf16, f32 = _dtypes()
     q_dt = {"f16": f16, "f32": f32}[q_name]

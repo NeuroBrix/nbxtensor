@@ -114,7 +114,7 @@ def test_a_census_key_is_the_launch_the_op_forms_and_is_drawn_at_its_cell():
 def test_the_output_a_key_is_filed_and_judged_under_is_the_scans_output():
     pytest.importorskip("triton")
     from nbxtensor.ops import autotune_certified as C
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_scan_kernel as tuner
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_scan_kernel as tuner
     assert C.output_dtype(tuner, VOLTA_KEY) == "fp16"
     apple = (128, 128, "bf16", "bf16", "bf16", "fp32", "bf16", "fp32", "bf16", "fp32")
     assert C.output_dtype(tuner, apple) == "bf16"
@@ -180,7 +180,7 @@ def _profile_in_force(monkeypatch) -> dict:
     """The M4 Pro device file as the one in force, whatever this host resolves: the final state's tolerance is read
     from it (`autotune_screen_rtol.float32`), so the test is the same on a host with no device."""
     from nbxtensor.backend import device_files
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     profile = device_files.describe("apple", "apple_m4_pro")
     monkeypatch.setattr(_configs, "active_vendor_profile", lambda: dict(profile))
     return profile
@@ -190,7 +190,7 @@ def test_one_key_is_certified_end_to_end_and_a_wrong_candidate_is_refused(monkey
     pytest.importorskip("triton")
     _profile_in_force(monkeypatch)
     from nbxtensor.ops import autotune_cache as atc
-    from nbxtensor.ops import gated_delta_rule as GDR
+    from nbxtensor._impl.ops import gated_delta_rule as GDR
     tuner = GDR.gated_delta_rule_scan_kernel
     key = (8, 8, "fp16", "fp16", "fp16", "fp32", "fp32", "fp32", "fp16", "fp32")
     monkeypatch.setattr(H, "gdr_drawn_at", lambda dk, dv, v_dt: {"B": 2, "Hk": 2, "Hv": 4, "L": 24})
@@ -232,7 +232,7 @@ def test_a_configuration_that_corrupts_only_the_final_state_is_refused_naming_it
     never the output's fp16 one, which a 1e-3 corruption meets. The faithful configuration is still accepted.
     Seen red on 93e44304: `state_one` accepted (only `o_ptr` was measured)."""
     pytest.importorskip("triton")
-    from nbxtensor.ops import gated_delta_rule as GDR
+    from nbxtensor._impl.ops import gated_delta_rule as GDR
     profile = _profile_in_force(monkeypatch)
     fp32_tol = float(profile["autotune_screen_rtol"]["float32"])
     tuner = GDR.gated_delta_rule_scan_kernel
@@ -265,7 +265,7 @@ def test_a_configuration_wrong_only_without_a_state_is_refused_naming_that_varia
     naming the variant; the faithful one is still accepted, its time the call with a state (the token step's).
     Seen red on f2718ee2: `state_always_read` accepted (only the call with a state was launched)."""
     pytest.importorskip("triton")
-    from nbxtensor.ops import gated_delta_rule as GDR
+    from nbxtensor._impl.ops import gated_delta_rule as GDR
     _profile_in_force(monkeypatch)
     tuner = GDR.gated_delta_rule_scan_kernel
     key = (8, 8, "fp16", "fp16", "fp16", "fp32", "fp32", "fp32", "fp16", "fp32")

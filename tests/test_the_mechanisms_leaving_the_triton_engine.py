@@ -34,12 +34,12 @@ ENGINE_TILE_STARTS = [
 
 @pytest.mark.parametrize("extent,tile,stride,want", ENGINE_TILE_STARTS)
 def test_tile_starts_answers_as_the_engine_did(extent, tile, stride, want):
-    from nbxtensor.ops.tiles import tile_starts
+    from nbxtensor._impl.ops.tiles import tile_starts
     assert tile_starts(extent, tile, stride) == want
 
 
 def test_every_tile_fits_and_the_last_is_flush_with_the_edge():
-    from nbxtensor.ops.tiles import tile_starts
+    from nbxtensor._impl.ops.tiles import tile_starts
     for extent in range(1, 300):
         for tile, stride in ((16, 8), (64, 48), (7, 7)):
             s = tile_starts(extent, tile, stride)
@@ -85,7 +85,7 @@ def test_the_huge_page_switch_is_numpys_and_set_once(fresh_switches):
 
 # --- the in-place activations ---------------------------------------------------------------------------------------
 def test_the_in_place_activations_are_the_seven_element_wise_ones():
-    from nbxtensor.ops.inplace import INPLACE_SAFE, unary_
+    from nbxtensor._impl.ops.inplace import INPLACE_SAFE, unary_
     assert INPLACE_SAFE == {"leaky_relu", "relu", "silu", "gelu", "hardswish", "elu", "mish"}
     with pytest.raises(ValueError, match="softmax"):
         unary_("softmax", object(), min_bytes=1)
@@ -95,8 +95,8 @@ def test_the_in_place_activations_are_the_seven_element_wise_ones():
 @pytest.mark.parametrize("big", [True, False])
 @pytest.mark.parametrize("strided", [False, True])
 def test_unary_writes_into_its_input_only_when_big_and_contiguous(name, big, strided):
-    from nbxtensor.ops import wrappers
-    from nbxtensor.ops.inplace import unary_
+    from nbxtensor._impl.ops import wrappers
+    from nbxtensor._impl.ops.inplace import unary_
     rng = np.random.default_rng(20261207)
     a = rng.uniform(-4, 4, (16, 3 * 1024 + 7)).astype(np.float32)
     a[0, :3] = (0.0, -0.0, -3.5)

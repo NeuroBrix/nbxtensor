@@ -9,8 +9,8 @@ import pytest
 
 from _delta_rule_draw import draw
 from nbxtensor._impl.kernel_identity import name_of
-from nbxtensor.ops import gated_delta_rule_chunked as G
-from nbxtensor.ops import screen_oracle as S
+from nbxtensor._impl.ops import gated_delta_rule_chunked as G
+from nbxtensor._impl.ops import screen_oracle as S
 from nbxtensor.ops.oracles import fp64 as O
 
 CHUNK, EPS, L2 = 16, 1e-6, True

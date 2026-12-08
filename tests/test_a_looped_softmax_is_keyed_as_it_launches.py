@@ -15,7 +15,7 @@ if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.ops import wrappers as W  # noqa: E402
+from nbxtensor._impl.ops import wrappers as W  # noqa: E402
 import nbxtensor as _nbx
 import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.tensor import Tensor  # noqa: E402
@@ -48,7 +48,7 @@ def _t(shape, dt):
 @pytest.mark.parametrize("dt", [F32, F16])
 @pytest.mark.parametrize("log", [False, True])
 def test_a_long_row_launches_the_looped_kernel_with_its_key(monkeypatch, rows, feat, dt, log):
-    from nbxtensor.ops.softmax import softmax_forward_looped_kernel as K_
+    from nbxtensor._impl.ops.softmax import softmax_forward_looped_kernel as K_
     seen = _capture(monkeypatch, K_)
     x = _t((rows, feat), dt)
     with pytest.raises(_Launched):

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 # SOURCES: CUDA C++ Programming Guide 12.9, "Technical Specifications per Compute Capability"
 # (https://docs.nvidia.com/cuda/archive/12.9.0/cuda-c-programming-guide/index.html) for 5.x to 7.2 and 10.1 (the

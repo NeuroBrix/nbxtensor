@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers
+from nbxtensor._impl.ops import conv_wrappers as _nbx_conv_wrappers
 from nbxtensor.tensor import Tensor
 
 C, H, W_ = 64, 6000, 6000               # 2 304 000 000 elements; channel 60 starts past 2^31

@@ -30,7 +30,7 @@ def math_attention_cost(
     head_dim_ok: bool = True,
 ):
     """Estimate memory and compute cost for unfused math attention."""
-    from nbxtensor.ops.attention_wrappers import math_attention_cost as _cost
+    from nbxtensor._impl.ops.attention_wrappers import math_attention_cost as _cost
     return _cost(
         q,
         k,
@@ -54,7 +54,7 @@ def chunked_math_attention_cost(
     force_accum=None,
 ):
     """Estimate memory and compute cost for row-chunked math attention."""
-    from nbxtensor.ops.attention_wrappers import chunked_math_attention_cost as _cost
+    from nbxtensor._impl.ops.attention_wrappers import chunked_math_attention_cost as _cost
     return _cost(
         q,
         k,
@@ -79,7 +79,7 @@ def conv3d_cost(
     unit=None,
 ):
     """Estimate workspace and output cost for a 3D convolution."""
-    from nbxtensor.ops.conv_wrappers import conv3d_cost as _cost
+    from nbxtensor._impl.ops.conv_wrappers import conv3d_cost as _cost
     return _cost(
         x,
         w,
@@ -125,7 +125,7 @@ def bind_hardware(hardware: Any) -> Iterator[Any]:
     """Bind `hardware` as the active hardware description for the current scope."""
     from nbxtensor.backend.capabilities import backend_has_fp64, set_backend_has_fp64
     from nbxtensor.dtype.policy import compute as _compute, set_compute as _set_compute
-    from nbxtensor.ops.wrappers import set_hardware_profile
+    from nbxtensor._impl.ops.wrappers import set_hardware_profile
 
     prev = _compute()
     try:

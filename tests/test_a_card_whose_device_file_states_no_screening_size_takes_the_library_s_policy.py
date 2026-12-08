@@ -11,7 +11,7 @@ screen read refusing it or taking another value, a policy without its source, a 
 import pytest
 
 from nbxtensor.backend import backend_constants, device_files, launcher
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 KEY = "autotune_screen_max_bytes"
 VOLTA_STATED = device_files.read("nvidia", "volta")[KEY]

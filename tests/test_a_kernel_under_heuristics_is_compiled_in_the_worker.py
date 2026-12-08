@@ -10,9 +10,9 @@ import triton
 import triton.language as tl
 
 from nbxtensor.backend import compile_bound as CB
-from nbxtensor.ops.layernorm import layer_norm_forward_kernel
-from nbxtensor.ops.rmsnorm import rms_norm_forward_kernel
-from nbxtensor.ops.softmax import softmax_forward_kernel
+from nbxtensor._impl.ops.layernorm import layer_norm_forward_kernel
+from nbxtensor._impl.ops.rmsnorm import rms_norm_forward_kernel
+from nbxtensor._impl.ops.softmax import softmax_forward_kernel
 
 
 @pytest.fixture

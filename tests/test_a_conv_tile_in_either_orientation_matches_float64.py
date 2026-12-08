@@ -10,7 +10,7 @@ import triton
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 from nbxtensor.ops.oracles.conv2d_fp64 import conv2d_reference
-from nbxtensor.ops.conv2d import conv2d_forward_kernel
+from nbxtensor._impl.ops.conv2d import conv2d_forward_kernel
 
 
 def _gpu() -> bool:

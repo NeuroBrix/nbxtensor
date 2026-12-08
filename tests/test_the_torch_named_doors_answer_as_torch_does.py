@@ -75,7 +75,7 @@ def test_each_door_is_its_op(name, fn):
     other op: the door adds no computation of its own beyond torch's argument rules. Only `_op("...")` calls are seen:
     a door that calls another door is not followed into it. One does: `stft(center=True)` pads its input through the
     `pad` door before its own op, as torch pads it; its answer is still checked against torch's by the cases."""
-    from nbxtensor.ops.dispatch import dispatch
+    from nbxtensor._impl.ops.dispatch import dispatch
     doc = inspect.getdoc(fn) or ""
     if "(no op:" in doc:                           # a host copy, no op map entry: it must then call none
         assert "_op(" not in inspect.getsource(fn), f"{name}: says no op but calls one"

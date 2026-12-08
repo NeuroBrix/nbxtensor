@@ -47,7 +47,7 @@ def _chain(gate, up):
 @pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
 def test_the_element_wise_launch_writes_the_chains_bytes(m, n, split, dtype):
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     rng = np.random.default_rng(m * 7 + n)
     dt = getattr(DType, dtype)
     if split:                                   # the halves of a fused projection: row stride 2N
@@ -64,8 +64,8 @@ def test_the_element_wise_launch_writes_the_chains_bytes(m, n, split, dtype):
 
 
 def test_the_wrapper_launches_at_the_element_wise_class_certificate(monkeypatch):
-    from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.ops.elementwise_launch import ew_meta
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops.elementwise_launch import ew_meta
     seen = []
 
     class Spy:

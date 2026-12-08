@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 
 def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(monkeypatch):
-    from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+    from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
     rng = np.random.default_rng(0)
     host = rng.standard_normal((2, 7, 64)).astype(np.float32)
     fused = Tensor.from_numpy(host).to_cuda(0)

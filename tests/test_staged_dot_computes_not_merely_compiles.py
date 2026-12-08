@@ -80,7 +80,7 @@ OUT_W = (IN_W + 2 * PAD - KW) // STRIDE + 1
 #: so a config added there cannot stay unmeasured.
 def _servable_configs():
     import re
-    src = Path(__import__("nbxtensor.ops.conv2d", fromlist=["x"]).__file__).read_text()
+    src = Path(__import__("nbxtensor._impl.ops.conv2d", fromlist=["x"]).__file__).read_text()
     found = re.findall(
         r"BLOCK_SIZE_BHW':\s*(\d+),\s*'BLOCK_SIZE_OUTF':\s*(\d+),\s*'BLOCK_SIZE_INF':\s*(\d+)",
         src)
@@ -173,7 +173,7 @@ def _run_pinned(x32, w32, blocks=None):
     import triton
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor.ops.conv2d import conv2d_forward_kernel
+    from nbxtensor._impl.ops.conv2d import conv2d_forward_kernel
     from nbxtensor.dtype.convert import f32_to_bf16_bits, bf16_bits_to_f32
 
     def _bf16(arr):
@@ -197,7 +197,7 @@ def _run_pinned(x32, w32, blocks=None):
         # was calling the jit function positionally and was never updated, so every config
         # died with "missing argument 'output_height_stride'": the strides were landing two
         # positions early. The wrapper passes them here and so does this call now.
-        from nbxtensor.ops.conv_wrappers import _conv_width_key
+        from nbxtensor._impl.ops.conv_wrappers import _conv_width_key
         _in_w_key, _out_w_key = _conv_width_key(IN_H, OUT_H, IN_W, OUT_W, KW, STRIDE, PAD, 1)
         conv2d_forward_kernel.fn[grid](
             x, w, out,

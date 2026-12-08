@@ -25,7 +25,7 @@ import pytest
 def test_the_loop_bound_is_cast_to_int32():
     """Structural: the value feeding the range() is narrowed. Asserted on the
     source so it holds for the shapes no runtime test exercises."""
-    import nbxtensor.ops.repeat_interleave as R
+    import nbxtensor._impl.ops.repeat_interleave as R
 
     src = Path(R.__file__).read_text()
     assert ".to(tl.int32)" in src, (
@@ -37,8 +37,8 @@ def test_the_loop_bound_is_cast_to_int32():
 def test_repeat_interleave_matches_torch():
     import numpy as np
     torch = pytest.importorskip("torch")
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import shape_wrappers as _nbx_shape_wrappers
+    from nbxtensor._impl.ops import wrappers as W
+    from nbxtensor._impl.ops import shape_wrappers as _nbx_shape_wrappers
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
 

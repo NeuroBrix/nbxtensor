@@ -78,7 +78,7 @@ def test_the_screen_names_no_backend():
 
 def test_the_tolerance_comes_from_the_profile_not_the_code():
     """A number written here would be a hardware fact in the wrong place."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
 
     profile = active_vendor_profile()
     if not profile:
@@ -230,7 +230,7 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     starts throwing out configs for the wrong reason.
     """
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops import wrappers
+    from nbxtensor._impl.ops import wrappers
     import nbxtensor as _nbx
 
     launcher.install()

@@ -38,7 +38,7 @@ def profile(monkeypatch):
     # chunk. Clear it, and the profile is what chooses.
     monkeypatch.delenv("NEUROBRIX_METAL_BACKEND", raising=False)
 
-    import nbxtensor.ops._configs as C
+    import nbxtensor._impl.ops._configs as C
     # BOTH remaining doors: the seam reads its declaration through
     # `vendor_profile_for_arch` (see the cycle it had to break), and everything
     # else in the library reads `active_vendor_profile`.
@@ -185,7 +185,7 @@ def test_the_declaration_is_READ_never_inferred(monkeypatch):
     supplies the declaration only through the door the seam must use. Verified
     red on the pre-fix seam, green after.
     """
-    import nbxtensor.ops._configs as C
+    import nbxtensor._impl.ops._configs as C
 
     def _cycle():
         raise RuntimeError("profile needs target, target needs backend")
