@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 __all__ = [
-    "active_profile",
-    "bind_profile",
+    "active_hardware",
+    "bind_hardware",
     "certifying",
     "chunked_math_attention_cost",
     "configs_for",
@@ -114,15 +114,15 @@ def launch_key(key: tuple) -> str:
     return key_repr(key)
 
 
-def active_profile() -> Optional[Tuple[str, str]]:
-    """Return `(vendor, profile)` for the active vendor profile, or None."""
+def active_hardware() -> Optional[Tuple[str, str]]:
+    """Return `(vendor, name)` for the active hardware description, or None."""
     from nbxtensor.ops.autotune_certified import active_profile as _active_profile
     return _active_profile()
 
 
 @contextmanager
-def bind_profile(profile: Any) -> Iterator[Any]:
-    """Bind `profile` as the active hardware profile for the current scope."""
+def bind_hardware(hardware: Any) -> Iterator[Any]:
+    """Bind `hardware` as the active hardware description for the current scope."""
     from nbxtensor.backend.capabilities import backend_has_fp64, set_backend_has_fp64
     from nbxtensor.dtype.policy import compute as _compute, set_compute as _set_compute
     from nbxtensor.ops.wrappers import set_hardware_profile
@@ -135,10 +135,10 @@ def bind_profile(profile: Any) -> Iterator[Any]:
         prev_fp64 = None
         has_prev_fp64 = False
 
-    if profile is not None:
-        set_hardware_profile(profile)
+    if hardware is not None:
+        set_hardware_profile(hardware)
     try:
-        yield profile
+        yield hardware
     finally:
         _set_compute(hardware_profile=prev.hardware_profile, native_bf16=prev.native_bf16)
         if has_prev_fp64 and prev_fp64 is not None:

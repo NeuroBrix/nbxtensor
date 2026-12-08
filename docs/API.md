@@ -1019,10 +1019,10 @@ def configs_for(kernel_name: str) -> "List[Dict[str, Any]]"
     # Return candidate configuration dictionaries for a registered kernel.
 def launch_key(key: tuple) -> "str"
     # Format a tuning launch key tuple into its canonical certificate string.
-def active_profile() -> "Optional[Tuple[str, str]]"
-    # Return `(vendor, profile)` for the active vendor profile, or None.
-def bind_profile(profile: "Any")
-    # Bind `profile` as the active hardware profile for the current scope.
+def active_hardware() -> "Optional[Tuple[str, str]]"
+    # Return `(vendor, name)` for the active hardware description, or None.
+def bind_hardware(hardware: "Any")
+    # Bind `hardware` as the active hardware description for the current scope.
 def certifying(on: "Optional[bool]" = None) -> "bool"
     # Query or toggle certification sweep mode.
 def oracles()
@@ -1033,7 +1033,7 @@ def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> "float"
 
 ```python
 from nbxtensor import tuning
-with tuning.bind_profile(profile):
+with tuning.bind_hardware(hardware):
     kernels = tuning.registered_kernels()
 ```
 

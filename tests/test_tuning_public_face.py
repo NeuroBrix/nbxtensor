@@ -27,7 +27,7 @@ def test_tuning_cost_models_and_oracles_delegate():
     assert callable(tuning.certifying)
     assert isinstance(tuning.certifying(), bool)
     assert isinstance(tuning.launch_key((128, 128, "fp16")), str)
-    assert isinstance(tuning.active_profile(), (tuple, type(None)))
+    assert isinstance(tuning.active_hardware(), (tuple, type(None)))
 
 
 def test_tuning_registry_doors(monkeypatch):
@@ -43,7 +43,7 @@ def test_tuning_registry_doors(monkeypatch):
         tuning.configs_for("nbx.missing_kernel")
 
 
-def test_tuning_bind_profile_restores_previous_state(monkeypatch):
+def test_tuning_bind_hardware_restores_previous_state(monkeypatch):
     from nbxtensor.backend import capabilities, device_facts
     from nbxtensor.dtype import policy
 
@@ -51,10 +51,10 @@ def test_tuning_bind_profile_restores_previous_state(monkeypatch):
     monkeypatch.setattr(device_facts, "kernels_carry_fp64", lambda profile=None: False)
     capabilities.set_backend_has_fp64(True)
 
-    fake_profile = SimpleNamespace(has_native_bf16=False, devices=[])
-    with tuning.bind_profile(fake_profile) as bound:
-        assert bound is fake_profile
-        assert policy.compute().hardware_profile is fake_profile
+    fake_hardware = SimpleNamespace(has_native_bf16=False, devices=[])
+    with tuning.bind_hardware(fake_hardware) as bound:
+        assert bound is fake_hardware
+        assert policy.compute().hardware_profile is fake_hardware
         assert policy.compute().native_bf16 is False
         assert capabilities.backend_has_fp64() is False
 
