@@ -13,10 +13,11 @@ declaration and gives, for each of those recorded names, the stable name now in 
     kernel_names.rename_records("config/autotune", apply=True)          # the files renamed, their keys rewritten
 
 Only the positions a record format declares as a kernel name move: a certificate's file name and `kernel` field, a
-refusal line's `kernel` field, the kernel before `::` in a replay cache's keys, the kernel a proof variant's key names
-first (`rename_records` lists them). Any other string is never touched, even one equal to a recorded name, and every
-other byte is kept. A rename onto a file that already exists is refused by name before anything is written; a
-certificate named after no kernel of the library (one whose kernel is gone) is listed, never renamed nor deleted.
+refusal or census row's `kernel` field, a census chunk launch's kernel, the kernel before `::` in a replay cache's
+keys, the kernel a proof variant's key names first (`rename_records` lists them). Any other string is never touched,
+even one equal to a recorded name, and every other byte is kept. A rename onto a file that already exists is refused
+by name before anything is written; a certificate named after no kernel of the library (one whose kernel is gone) is
+listed, never renamed nor deleted.
 """
 from __future__ import annotations
 
@@ -144,7 +145,8 @@ def _certificate(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
     return _kernel_field(text, json.loads(text), table, path)
 
 
-def _refusals(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+def _kernel_lines(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    """One record per line whose own `kernel` field is the position: a refusal register, a census's rows."""
     lines, count = [], 0
     for line in path.read_text().split("\n"):
         if line.strip():
@@ -194,12 +196,43 @@ def _proofs(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
     return _move_keys(path.read_text(), move)
 
 
+def _chunks(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    """A census's prefill-chunk candidates, one model per line: each candidate's `graph` launches are tuples
+    (kernel, key, dtype, count) and its `attention` launches (chunk, kernel, key, dtype, count). In a line, every
+    occurrence of a kernel's token must be one of those positions; a token found elsewhere refuses the line."""
+    lines, count = [], 0
+    for line in path.read_text().split("\n"):
+        if line.strip():
+            at: Dict[str, int] = {}
+            for cand in json.loads(line).get("candidates", []):
+                for launch in cand.get("graph", []):
+                    if launch and launch[0] in table:
+                        at[launch[0]] = at.get(launch[0], 0) + 1
+                for launch in cand.get("attention", []):
+                    if len(launch) > 1 and launch[1] in table:
+                        at[launch[1]] = at.get(launch[1], 0) + 1
+            for kernel, n in at.items():
+                line = _swap(line, json.dumps(kernel), json.dumps(table[kernel]), n, path)
+                count += n
+        lines.append(line)
+    return "\n".join(lines), count
+
+
+def _no_kernels(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
+    """A record format of the library that holds no kernel name (a census's inputs)."""
+    return path.read_text(), 0
+
+
 def _format_of(path: Path):
     """The record format a file is, by its name, and the handler that moves its kernel positions; None for a file
     that is no record format of this library (left untouched, listed)."""
     name = path.name
-    if re.fullmatch(r"refused\.\d+g\.jsonl", name):
-        return _refusals
+    if re.fullmatch(r"(refused\.)?\d+g\.jsonl", name):
+        return _kernel_lines
+    if re.fullmatch(r"\d+g\.chunks\.jsonl", name):
+        return _chunks
+    if re.fullmatch(r"\d+g\.inputs\.jsonl", name):
+        return _no_kernels
     if re.fullmatch(r"autotune_configs_.*\.json", name):
         return _replay
     if name == "ew_tile_proof.json":
@@ -222,7 +255,8 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
     the positions each record format declares as a kernel name and nowhere else:
 
       * a certificate `<kernel>.<dtype>.json`: its file name and its `kernel` field;
-      * a refusal register `refused.<class>g.jsonl`: each line's `kernel` field;
+      * a refusal register `refused.<class>g.jsonl` and a census's rows `<class>g.jsonl`: each line's `kernel` field;
+      * a census's chunk candidates `<class>g.chunks.jsonl`: the kernel of each graph and attention launch;
       * a replay cache `autotune_configs_*.json`: the kernel before `::` in each key;
       * the element-wise proof table `ew_tile_proof.json`: the kernel each variant's key names first.
 
