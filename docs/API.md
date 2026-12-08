@@ -4380,7 +4380,7 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     # in page-locked host memory (host_keys); every decision the caller's, passed as data; an unknown dtype refused
 def stack_shards(sources: Sequence[ShardRef | ShardConcat | ShardStack], axis: int, out_dtype=None) -> Tensor
 def concat_shards(sources, axis: int, out_dtype=None) -> Tensor
-    # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to Tensor.stack / cat; peak memory =
+    # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to nbxtensor.stack / cat; peak memory =
     # result + one source; a source may itself be a ShardConcat / ShardStack (concat per expert, then stack, no
     # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes: ShardsRefused by name)
 def half_in_place(ptr: int, count: int, device_idx: int)
@@ -5204,7 +5204,7 @@ ACCELERATOR_PREFIXES      # cuda, hip, xpu, mps, tt, musa, npu: a device name's 
 def accelerator_index(device) -> int | None
     # the ordinal an accelerator's name carries ("hip:2" -> 2, "mps" -> 0); None for "cpu" or a compound placement
 def to_named_device(tensor, device)
-    # "cpu" -> to_cpu(), an accelerator -> to_cuda(ordinal), any other name -> the tensor itself
+    # "cpu" -> to_host(), an accelerator -> to_device(ordinal), any other name -> the tensor itself
 def synchronize_named(device=None) -> None
     # wait for the named device (the current one when none is named); the current device restored, even on a raise
 ```

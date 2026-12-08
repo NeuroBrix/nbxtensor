@@ -81,7 +81,7 @@ def _pad_nd(t, h, w, which="constant"):
 
 
 def _cat(t, h, w):
-    """A cat of a [2, 256, 1, h, w] and a [2, 256, t, h, w] on dim 2, as `Tensor.cat` launches it."""
+    """A cat of a [2, 256, 1, h, w] and a [2, 256, t, h, w] on dim 2, as `cat` launches it."""
     from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as k
     post = h * w
     return k, (_ptr(0), _ptr(1), _ptr(2), _ptr(0), _ptr(0), 1, t, 0, 0, t + 1, post, 0, 1, t + 1, t + 1,

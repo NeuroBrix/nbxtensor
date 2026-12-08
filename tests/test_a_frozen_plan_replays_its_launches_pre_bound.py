@@ -65,9 +65,9 @@ def test_a_bound_replay_computes_on_the_live_contents_and_looks_nothing_up(monke
     monkeypatch.setattr(rt, "buffer_for_pointer", lambda p: looked.append(p) or real(p))
     for tag, rec in actions:
         FP._run_action(tag, rec)
-    got = out["d"].to_cpu().numpy()
+    got = out["d"].to_host().numpy()
     monkeypatch.undo()
-    live = EW.mul(EW.add(a, b), a).to_cpu().numpy()
+    live = EW.mul(EW.add(a, b), a).to_host().numpy()
     assert got.tobytes() == live.tobytes()                       # the replay computed on the rewritten inputs
     assert not np.array_equal(got, (a0 + b0) * a0)
     assert looked == []                                          # nothing resolved at replay

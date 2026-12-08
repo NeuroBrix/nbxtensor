@@ -25,6 +25,7 @@ try:
 except ModuleNotFoundError:
     pytest = None
 
+import nbxtensor.tensor as _nt
 import numpy as np
 
 
@@ -101,7 +102,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
         scs.append(sc_t)
         mns.append(mn_t)
         # oracle dense fp32 from the FAMILY's own dequant kernel
-        dense = Tensor.empty((K, N), dtype=DType.float32,
+        dense = _nt.empty((K, N), dtype=DType.float32,
                                 device="cuda")
         dequant_int4_kernel[(triton.cdiv(K, 128), triton.cdiv(N, 64))](
             qw_t, sc_t, mn_t, dense, K, N,
@@ -121,7 +122,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
     grid = (triton.cdiv(EM, BLOCK_M) * triton.cdiv(N, BLOCK_N),)
 
     def out_buf():
-        o = Tensor.empty((n_valid, N), dtype=DType.float16,
+        o = _nt.empty((n_valid, N), dtype=DType.float16,
                             device="cuda")
         return o
 

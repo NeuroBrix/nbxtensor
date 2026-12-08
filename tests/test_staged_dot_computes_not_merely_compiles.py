@@ -44,6 +44,7 @@ Runnable: PYTHONPATH=src python3 -m pytest \
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import sys
 import warnings
 from pathlib import Path
@@ -186,7 +187,7 @@ def _run_pinned(x32, w32, blocks=None):
 
     bhw, outf, inf = blocks or (BLOCK_BHW, BLOCK_OUTF, BLOCK_INF)
     x, w = _bf16(x32), _bf16(w32)
-    out = Tensor.empty((N, OUT_C, OUT_H, OUT_W), device=x.device,
+    out = _nt.empty((N, OUT_C, OUT_H, OUT_W), device=x.device,
                           dtype=DType.bfloat16)
     grid = (triton.cdiv(N * OUT_H * OUT_W, bhw), triton.cdiv(OUT_C, outf), 1)
     with warnings.catch_warnings(record=True) as caught:

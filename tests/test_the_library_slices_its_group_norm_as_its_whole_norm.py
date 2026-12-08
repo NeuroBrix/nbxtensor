@@ -24,7 +24,7 @@ def test_the_library_slices_its_group_norm_as_its_whole_norm(shape, group, dtype
     xs = (rng.standard_normal(shape) * 3 + 1).astype(dtype)
     w = rng.standard_normal(shape[1]).astype(dtype)
     b = rng.standard_normal(shape[1]).astype(dtype)
-    up = lambda a: Tensor.from_numpy(np.ascontiguousarray(a)).to_cuda(0)
+    up = lambda a: Tensor.from_numpy(np.ascontiguousarray(a)).to_device(0)
     n, c = shape[0], shape[1]
     hw = int(np.prod(shape[2:]))
     ref = native_group_norm_wrapper(up(xs), up(w), up(b), n, c, hw, group, 1e-6)[0].numpy().astype(np.float64)

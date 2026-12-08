@@ -1,7 +1,7 @@
 """Convolution and pooling wrappers: conv1d/2d/3d (strided, depthwise, transposed, chunked), im2col, pooling. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -329,7 +329,7 @@ def conv_transpose_wrapper(
     OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
 
-    output = Tensor.empty((N, C_out, OH, OW), device=x_c.device, dtype=out_dtype)
+    output = _nt.empty((N, C_out, OH, OW), device=x_c.device, dtype=out_dtype)
     set_device(x_c)
     BLOCK = 256
     grid = (N * C_out, triton.cdiv(OH * OW, BLOCK))
@@ -367,7 +367,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding):
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + K
     out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
-    output = Tensor.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
+    output = _nt.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
     w_2d = weight.contiguous().reshape(C_in, C_out * K)             # [C_in, C_out * K]
     x_c = x.contiguous()
     taps = -(-K // stride)
@@ -428,7 +428,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
         for kti in range(kt):
             start = kti * dt
             w2 = weight[:, :, kti:kti + 1].contiguous().reshape(Cout, Cin_g, kh, kw)
-            tap = Tensor.empty((B, Cout, T_out, Ho, Wo), device=x.device, dtype=out_dt)
+            tap = _nt.empty((B, Cout, T_out, Ho, Wo), device=x.device, dtype=out_dt)
             for b in range(B):
                 x2 = x[b][:, start:start + T_out].permute(1, 0, 2, 3)
                 conv2d_wrapper(x2, w2, None, (sh, sw), (ph, pw), (dh, dw), False, 0, groups,
@@ -558,7 +558,7 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
         acc = None
         if out is None:
             out_dt = y.nbx_dtype if hasattr(y, 'nbx_dtype') else y.dtype
-            out = Tensor.empty((B, Cout, T_out, Ho, Wo),
+            out = _nt.empty((B, Cout, T_out, Ho, Wo),
                                   device=y.device, dtype=out_dt)
         out[:, :, t0:t0 + n] = y  # strided-scatter into the temporal slice
         y = None
@@ -777,7 +777,7 @@ def conv2d_wrapper(
                                f"{out_w}) {out_dtype} result{' with a bias' if bias is not None else ''} — refused")
         output = out
     else:
-        output = Tensor.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)
+        output = _nt.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)
 
     unit_route = _lk.matrix_unit_conv_operands(x_c.nbx_dtype, w_c.nbx_dtype, N * out_h * out_w, out_c // groups, kh, kw)
     if unit_route is not None:
@@ -788,7 +788,7 @@ def conv2d_wrapper(
         # The matrix-unit kernel writes a contiguous result: a caller's strided view (a conv3d tap's frames in their
         # [B, C, T, H, W] layout) receives it by one copy. Refused instead, every CUDA video model whose conv3d runs
         # its taps through here failed at its first convolution (6 gate cells, 2026-10-22).
-        dest = output if out is None else Tensor.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)
+        dest = output if out is None else _nt.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)
         _conv2d_m8n8k4(x_c, w_c, bias, dest, N, in_c, in_h, in_w, out_c, out_h, out_w, kh, kw,
                        stride_h, stride_w, pad_h, pad_w, dil_h, dil_w, groups,
                        split=(reps[0] == "split", reps[1] == "split"), split_rows=split_rows)
@@ -870,7 +870,7 @@ def _depthwise_conv2d_dispatch(
     the depthwise signature (groups == in_c == out_c, dilation == 1) and
     done dtype narrowing + contiguous(). Bias is added separately so the
     kernel stays signature-clean."""
-    output = Tensor.empty((N, C, out_h, out_w), device=x_c.device, dtype=out_dtype)
+    output = _nt.empty((N, C, out_h, out_w), device=x_c.device, dtype=out_dtype)
     x_nbx_dt = x_c.nbx_dtype if hasattr(x_c, 'nbx_dtype') else x_c._dtype
     fp16 = x_nbx_dt == DType.float16
 
@@ -923,7 +923,7 @@ def _conv2d_band_streamed(
     # the headroom covers transient input slice + kernel intermediate.
     band_oh = _lk.conv2d_band_rows(N, out_c, out_h, out_w, out_dtype_bytes, _ts.conv2d_band_bytes())
 
-    output = Tensor.empty((N, out_c, out_h, out_w), device=x_c.device, dtype=out_dtype)
+    output = _nt.empty((N, out_c, out_h, out_w), device=x_c.device, dtype=out_dtype)
 
     for oh_start in range(0, out_h, band_oh):
         oh_end = min(oh_start + band_oh, out_h)
@@ -998,8 +998,8 @@ def causal_conv1d_wrapper(x, weight, bias=None, state=None):
         x.shape, x.nbx_dtype, weight.shape, None if bias is None else bias.shape,
         None if state is None else state.shape, None if state is None else state.nbx_dtype)
     w3 = weight if weight.ndim == 3 else weight.unsqueeze(1)          # [C, 1, K]
-    past = state if state is not None else Tensor.zeros((B, C, K - 1), dtype=x.nbx_dtype, device=x.device)
-    joined = Tensor.cat([past, x], 2)                               # [B, C, K-1+L]
+    past = state if state is not None else _nt.zeros((B, C, K - 1), dtype=x.nbx_dtype, device=x.device)
+    joined = _nt.cat([past, x], 2)                               # [B, C, K-1+L]
     y = conv1d_wrapper(joined, w3, bias, stride=1, padding=0, dilation=1, groups=C)
     return y, joined.narrow(2, L, K - 1).contiguous()
 
@@ -1058,7 +1058,7 @@ def avg_pool2d_wrapper(
         oh = (H + 2 * ph - kh) // sh + 1
         ow = (W + 2 * pw - kw) // sw + 1
 
-    output = Tensor.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
 
     # Contiguous-guard (manifesto pattern): materialize ONCE and launch
     # with THAT tensor's strides. The previous form passed
@@ -1140,8 +1140,8 @@ def max_pool2d_wrapper(
         oh = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         ow = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
 
-    output = Tensor.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
-    indices = Tensor.empty((N, C, oh, ow), device=x.device, dtype=DType.int64)
+    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
+    indices = _nt.empty((N, C, oh, ow), device=x.device, dtype=DType.int64)
 
     # Contiguous-guard: same fix as avg_pool2d_wrapper — one
     # materialization, ITS strides.
@@ -1203,8 +1203,8 @@ def max_pool3d_with_indices_wrapper(
     ow = _odim(W, kw, sw, pw, dw)
 
     x_c = x.contiguous()
-    output = Tensor.empty((N, C, ot, oh, ow), device=x_c.device, dtype=x_c.dtype)
-    indices = Tensor.empty((N, C, ot, oh, ow), device=x_c.device,
+    output = _nt.empty((N, C, ot, oh, ow), device=x_c.device, dtype=x_c.dtype)
+    indices = _nt.empty((N, C, ot, oh, ow), device=x_c.device,
                               dtype=DType.int64)
 
     grid = (
@@ -1240,7 +1240,7 @@ def adaptive_avg_pool2d_wrapper(x, output_size) :
         OH = OW = output_size
     else:
         OH, OW = output_size
-    output = Tensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
     total = N * C * OH * OW
     grid = _ew._1d_grid(total)
     x_c = x.contiguous()
@@ -1263,7 +1263,7 @@ def conv_depthwise2d_wrapper(x, weight, bias=None,
     _, _, KH, KW = weight.shape
     OH = (IH + 2*padding[0] - dilation[0]*(KH-1) - 1) // stride[0] + 1
     OW = (IW + 2*padding[1] - dilation[1]*(KW-1) - 1) // stride[1] + 1
-    output = Tensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
     grid = (
         triton.cdiv(OW, _core._BILINEAR_BX),
         triton.cdiv(OH, _core._BILINEAR_BY),
@@ -1307,7 +1307,7 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
     for d in out_shape[:dim]:
         B *= d
     g2 = grad_in.reshape(B, N_frames, sz)
-    out = Tensor.zeros((B, L), dtype=grad_in.dtype, device=grad_in.device)
+    out = _nt.zeros((B, L), dtype=grad_in.dtype, device=grad_in.device)
     set_device(g2)
     max_overlap = (sz // step) + 2
     BLOCK = 256
@@ -1340,7 +1340,7 @@ def im2col_wrapper(x, kernel_size, dilation, padding, stride):
     OH = (IH + 2 * pad_h - dil_h * (KH - 1) - 1) // stride_h + 1
     OW = (IW + 2 * pad_w - dil_w * (KW - 1) - 1) // stride_w + 1
     L = OH * OW
-    out = Tensor.empty((N, C * KH * KW, L), dtype=x.dtype, device=x.device)
+    out = _nt.empty((N, C * KH * KW, L), dtype=x.dtype, device=x.device)
     in_sn, in_sc, in_sh, in_sw = C * IH * IW, IH * IW, IW, 1
     out_sn, out_sc, out_sl = C * KH * KW * L, L, 1
     BLOCK_L = min(1024, triton.next_power_of_2(L))

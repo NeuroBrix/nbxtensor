@@ -11,6 +11,7 @@ subprocess (the fake addresses must never reach the real allocator's free).
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import os
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import numpy as np
 import nbxtensor.memory.allocator as A
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
+import nbxtensor.tensor as _nt
 calls, keep = [], []
 def malloc(nbytes, dev_idx=None):
     b = ctypes.create_string_buffer(max(nbytes, 1)); keep.append(b); return ctypes.addressof(b)
@@ -41,7 +43,7 @@ import nbxtensor.memory.pointer_tables as PT
 E, H, F = 4, 6, 3
 
 def host(shape):
-    t = Tensor.empty_cpu(shape, DType.float16)
+    t = Tensor.empty_host(shape, DType.float16)
     a = np.arange(int(np.prod(shape)), dtype=np.float16).reshape(shape)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
@@ -64,7 +66,7 @@ print("PROMOTED OK")
 # 2. the table rule: per-call weights never enter (nor read) the pointer-table cache
 built = []
 PT.build_ptr_tables = lambda *a: built.append(1) or object()
-ws = [Tensor.empty((F, H), "float16", 0) for _ in range(E)]
+ws = [_nt.empty((F, H), "float16", 0) for _ in range(E)]
 fp = PT._ptr_cache_fingerprint(ws, ws, ws, E)
 t1 = PT.tables_for_call(ws, ws, ws, E, True, 0)
 assert PT._ptr_cache_get(fp) is None, "a per-call table entered the cache"

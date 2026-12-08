@@ -111,4 +111,4 @@ def label(t) -> str:
     never its address ("-" for an empty slot)."""
     if t is None:
         return "-"
-    return f"{tuple(t.shape)} {t.nbx_dtype.name} {'cpu' if t.is_cpu else 'device'}:{t.device_idx} id={id(t):#x}"
+    return f"{tuple(t.shape)} {t.nbx_dtype.name} {'cpu' if t.is_cpu else 'device'}:{t._device_idx} id={id(t):#x}"

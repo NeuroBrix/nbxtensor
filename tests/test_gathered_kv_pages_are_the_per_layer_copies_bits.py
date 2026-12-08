@@ -6,6 +6,7 @@ copies 150-230 ms, one copy 7-21 ms for 125 TinyLlama pages).
 
 What this test would do if the code were wrong: a page or row misplaced, a layer's K and V swapped, the host layout
 differing from the per-layer path's (red: the cross restore differs), a pool moved, the other pages written (red)."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -22,7 +23,7 @@ def _cards(n):
         if DeviceAllocator.device_count() < n:
             pytest.skip(f"{n} accelerator(s) needed, {DeviceAllocator.device_count()} visible")
         DeviceAllocator.set_device(0)
-        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                   # a card-less machine
         pytest.skip(f"no accelerator: {e}")
 

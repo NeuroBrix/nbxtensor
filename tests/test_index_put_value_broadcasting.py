@@ -30,7 +30,7 @@ _DTYPE_MAP = {
 
 def _cpu_tensor(arr: np.ndarray) -> Tensor:
     arr_c = np.ascontiguousarray(arr)
-    t = Tensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
+    t = Tensor.empty_host(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
     if arr_c.nbytes:
         ctypes.memmove(t.data_ptr(), arr_c.ctypes.data, arr_c.nbytes)
     return t
@@ -88,7 +88,7 @@ def cpu_index_put(monkeypatch):
     def _cpu_clone(self):
         if self._device == "cpu":
             src_c = self.contiguous()
-            dst = Tensor.empty_cpu(src_c._shape, src_c._dtype, pinned=src_c._pinned)
+            dst = Tensor.empty_host(src_c._shape, src_c._dtype, pinned=src_c._pinned)
             if src_c._nbytes:
                 ctypes.memmove(dst.data_ptr(), src_c.data_ptr(), src_c._nbytes)
             return dst

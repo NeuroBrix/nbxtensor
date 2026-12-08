@@ -13,6 +13,7 @@ map read back; a held expert's projection off by one aligned step — RED on its
 
 Device test: one card nobody else uses. Run: CUDA_VISIBLE_DEVICES=<free card> python -m pytest <this file>
 """
+import nbxtensor.tensor as _nt
 import ctypes
 from collections import OrderedDict
 
@@ -68,7 +69,7 @@ class _Residency:
 
 
 def _host(a):
-    t = Tensor.empty_cpu(a.shape, DType.float16, pinned=True)
+    t = Tensor.empty_host(a.shape, DType.float16, pinned=True)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
 
@@ -77,7 +78,7 @@ def _host(a):
 def experts():
     try:
         DA.set_device(0)
-        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                  # no accelerator: a card-less machine
         pytest.skip(f"no accelerator: {e}")
     rng = np.random.default_rng(3)
@@ -200,6 +201,6 @@ def test_whole_layers_held_on_a_device_are_there_bit_for_bit(experts):
 def test_a_held_expert_that_is_not_a_host_tensor_is_refused_by_name(experts):
     from nbxtensor.memory.expert_slots import HeldExperts
     _values, host = experts
-    on_device = Tensor.zeros((F, H), dtype=DType.float16, device="cuda:0")
+    on_device = _nt.zeros((F, H), dtype=DType.float16, device="cuda:0")
     with pytest.raises(RuntimeError, match=r"an expert of 'A' held on card 0 .* contiguous"):
         HeldExperts(0, {"A": [(host[0][0], on_device, host[0][2])]})

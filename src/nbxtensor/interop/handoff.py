@@ -24,7 +24,7 @@ def host_bytes(tensor) -> bytearray:
         return bytearray()
     host = tensor.contiguous()
     if not host.is_cpu:
-        host = host.to_cpu()
+        host = host.to_host()
     else:
         from nbxtensor.backend.metal_device import host_reads
         host_reads()                                # a kernel may still be writing it (a unified alias)

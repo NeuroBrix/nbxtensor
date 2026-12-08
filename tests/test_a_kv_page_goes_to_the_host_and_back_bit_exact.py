@@ -1,5 +1,6 @@
 """A KV page offloaded to the host tier and restored comes back bit-exact, every layer's K and V, into the same pool
 addresses; the other pages are untouched. On the machine's accelerator (Metal or CUDA), pageable and pinned host pages."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -14,7 +15,7 @@ LAYERS, PAGES, HEADS, TOKENS, DK, DV = 3, 6, 2, 16, 64, 32
 def _accelerator():
     try:
         DeviceAllocator.set_device(0)
-        Tensor.zeros((1,), dtype=DType.float16, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float16, device="cuda:0")
     except Exception as e:                                  # no accelerator: a card-less machine
         pytest.skip(f"no accelerator: {e}")
 

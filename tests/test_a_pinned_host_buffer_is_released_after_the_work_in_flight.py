@@ -8,6 +8,7 @@ the allocator's own path (`DeviceAllocator.free_host_pinned`); at the moment the
 
 Run: python -m pytest tests/test_a_pinned_host_buffer_is_released_after_the_work_in_flight.py
 """
+import nbxtensor.tensor as _nt
 import sys
 
 import numpy as np
@@ -29,7 +30,7 @@ def _device():
     import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam
     try:
         DeviceAllocator.set_device(0)
-        Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float32, device="cuda:0")
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")

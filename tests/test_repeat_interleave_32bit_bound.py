@@ -45,7 +45,7 @@ def test_repeat_interleave_matches_torch():
     repeats = np.array([3, 1, 4, 1, 5, 2], dtype=np.int64)
     # the tensor wrapper returns the INDEX map (0,0,0,1,2,2,2,2,...)
     got = _nbx_shape_wrappers.repeat_interleave_tensor_wrapper(
-        Tensor.from_numpy(repeats)).to_cpu().numpy().ravel()
+        Tensor.from_numpy(repeats)).to_host().numpy().ravel()
     want = torch.repeat_interleave(
         torch.arange(len(repeats)), torch.from_numpy(repeats)).numpy()
     assert np.array_equal(got, want), (

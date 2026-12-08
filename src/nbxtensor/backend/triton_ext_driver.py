@@ -315,7 +315,8 @@ def _zeroed_block(nbytes: int):
     """A zeroed device block for an emitter's print or assert records, from nbxtensor's own allocator."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.tensor import Tensor
-    return Tensor.zeros((max(int(nbytes) // 4, 1),), dtype=DType.int32, device="cuda:0")
+    import nbxtensor.tensor as _nt
+    return _nt.zeros((max(int(nbytes) // 4, 1),), dtype=DType.int32, device="cuda:0")
 
 
 def _print_records(layout, block) -> None:

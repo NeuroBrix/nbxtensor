@@ -1,7 +1,7 @@
 """Linear-algebra wrappers: matmul, bmm, addmm, baddbmm, addmv, mv, dot, gemv. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -389,7 +389,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
 
     if a.ndim == 2 and M == 1 or a.ndim == 1:
         x = a.contiguous().view(-1)
-        out32 = Tensor.empty((N,), dtype=DType.float32,
+        out32 = _nt.empty((N,), dtype=DType.float32,
                                 device=a.device)
         bn = _dequant_gemv_block_n(N)
         dequant_gemv_int4_kernel[(_tr.cdiv(N, bn),)](
@@ -403,7 +403,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
         return out.view(1, N) if a.ndim == 2 else out
 
     # Prefill: transient dense via the family's standalone dequant.
-    dense32 = Tensor.empty((K, N), dtype=DType.float32,
+    dense32 = _nt.empty((K, N), dtype=DType.float32,
                               device=a.device)
     dequant_int4_kernel[(_tr.cdiv(K, BLOCK_K), _tr.cdiv(N, BLOCK_N))](
         wq, sc, mn, dense32, K, N,
@@ -635,7 +635,7 @@ def mm(a, b, _epilogue: int = 0) :
         dtype_out = _matmul_out_dtype(a, M)
         dev_str = (f"cuda:{a._device_idx}" if hasattr(a, '_device_idx')
                    else 'cuda')
-        c = Tensor.empty((M, N), device=dev_str, dtype=dtype_out)
+        c = _nt.empty((M, N), device=dev_str, dtype=dtype_out)
         _gemv_rows(bt, a, c, M)
         return _apply_matmul_epilogue(c, _epilogue)
 
@@ -649,7 +649,7 @@ def mm(a, b, _epilogue: int = 0) :
     if any(st == 0 for st in b.stride()):
         b = b.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
-    c = Tensor.empty((M, N), device=f"cuda:{a._device_idx}" if hasattr(a, '_device_idx') else 'cuda',
+    c = _nt.empty((M, N), device=f"cuda:{a._device_idx}" if hasattr(a, '_device_idx') else 'cuda',
                         dtype=out_dtype)
     # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
     # inputs to fp32 for overflow protection. Otherwise tl.dot silently
@@ -721,7 +721,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
     if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
-        return Tensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
+        return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
             a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
             bool(_core._compute().activations_fp16_safe)))
 
@@ -738,7 +738,7 @@ def bmm(a, b, allow_strided_b: bool = False) :
         a = a.contiguous()
         if not allow_strided_b:
             b = b.contiguous()
-        c = Tensor.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
+        c = _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
         _gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, 0, _mu_tile)
         return c
 
@@ -762,11 +762,11 @@ def bmm(a, b, allow_strided_b: bool = False) :
     a = a.contiguous()
     if not allow_strided_b:
         b = b.contiguous()
-    c = Tensor.empty((B, M, N), device=a.device, dtype=out_dtype)
+    c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
 
     # Match mm() — sync Triton driver to a's device immediately before launch.
-    # Tensor.empty(...) above can cudaSetDevice without updating Triton's
+    # _nt.empty(...) above can cudaSetDevice without updating Triton's
     # driver active device, and dtype alignment paths may also have touched
     # it. Without this, batched kernels on non-zero devices hit
     # "Pointer argument (at 0) cannot be accessed from Triton".
@@ -928,7 +928,7 @@ def addmm(bias, a, b,
         a = a.contiguous()
         bias = bias.contiguous()
         bt = b.t()
-        c = Tensor.empty((M, N), device=a.device,
+        c = _nt.empty((M, N), device=a.device,
                             dtype=_matmul_out_dtype(a, M))
         bias_per_row = (bias.ndim == 2 and bias.shape[0] == M)
         if bias.ndim == 2 and bias.shape[0] == 1:
@@ -955,7 +955,7 @@ def addmm(bias, a, b,
         b = b.contiguous()
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
-    c = Tensor.empty((M, N), device=a.device, dtype=out_dtype)
+    c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
     # Row banding above 2^31 output elements, exactly as `mm` — see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
@@ -1026,17 +1026,17 @@ def dot_wrapper(x, y) :
     BLOCK_SIZE = min(triton.next_power_of_2(N), 4096)
 
     if N <= BLOCK_SIZE:
-        out = Tensor.empty([], dtype=DType.float32, device=x.device)
+        out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(x)
         dot_kernel_small[(1,)](x, y, out, N, BLOCK_SIZE=BLOCK_SIZE)
         return out.to(x.dtype)
     else:
         mid_size = triton.cdiv(N, BLOCK_SIZE)
-        mid = Tensor.empty(mid_size, dtype=DType.float32, device=x.device)
+        mid = _nt.empty(mid_size, dtype=DType.float32, device=x.device)
         set_device(x)
         dot_kernel_partial[(mid_size,)](x, y, mid, N, BLOCK_SIZE=BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        out = Tensor.empty([], dtype=DType.float32, device=x.device)
+        out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(mid)
         dot_kernel_reduce[(1,)](mid, out, mid_size, BLOCK_MID=BLOCK_MID)
         return out.to(x.dtype)
@@ -1078,7 +1078,7 @@ def mv_wrapper(mat, vec, out=None) :
         vec = vec.contiguous()          # justified: a broadcast vector has no stride to walk
     N, K = mat.shape
     if out is None:
-        out = Tensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
+        out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
     elif tuple(out.shape) != (N,) or out.nbx_dtype != _matmul_out_dtype(mat):
         raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) "
                          f"{_matmul_out_dtype(mat)}")
@@ -1112,7 +1112,7 @@ def baddbmm_wrapper(
             f"baddbmm shape mismatch: ({B}, {M}, {K}) @ (..., {K2}, {N}) — the "
             f"contracted dimension differs, {K} against {K2}")
 
-    output = Tensor.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)
+    output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)
     if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
         return output
 
@@ -1180,7 +1180,7 @@ def addmv_wrapper(
     mat, vec = mat.contiguous(), vec.contiguous()
     input = input.contiguous()
     N, M = mat.shape
-    out = Tensor.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
+    out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
     set_device(mat)
     # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) — the N and M
     # buckets and the dtypes of its tensors, the key the derived census forms (`launch_keys.addmv_launches`)
@@ -1204,7 +1204,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
         OH, OW = output_size
     else:
         OH, OW = output_size, output_size
-    output = Tensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
     if align_corners and OH > 1:
         scale_h = (IH - 1) / (OH - 1)
         scale_w = (IW - 1) / (OW - 1)

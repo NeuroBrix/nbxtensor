@@ -42,4 +42,4 @@ def test_the_running_sum_of_an_empty_tensor_is_empty(no_device):
 def test_repeats_still_give_each_index_its_count():
     repeats = Tensor.from_numpy(np.array([2, 3, 1], dtype=np.int64))
     out = S.repeat_interleave_tensor_wrapper(repeats)
-    assert out.to_cpu().numpy().ravel().tolist() == [0, 0, 1, 1, 1, 2]
+    assert out.to_host().numpy().ravel().tolist() == [0, 0, 1, 1, 1, 2]

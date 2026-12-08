@@ -13,6 +13,7 @@ and is chosen by the certificate, never by a run-time sweep.
 A card test: on a host with no device it skips by name.
 
 What it catches: a candidate whose sum over K is taken in another order (a split K, a reordered chunk) - red."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 import triton
@@ -56,7 +57,7 @@ def _every_candidate(configs, launch, out):
 
 def _empty_like_dtype(shape, a):
     from nbxtensor.tensor import Tensor
-    return Tensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
+    return _nt.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
 
 
 MM_SHAPES = [(16, 2048, 2048, np.float16), (512, 1024, 1024, np.float16), (64, 512, 512, np.float32)]

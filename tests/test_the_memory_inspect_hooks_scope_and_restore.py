@@ -1,4 +1,5 @@
 """Scoped memory inspection hooks (`without_pool`, `shadowed_card`, `allocation_bytes`) restore allocator state."""
+import nbxtensor.tensor as _nt
 import pytest
 
 
@@ -79,7 +80,7 @@ def test_allocation_bytes_accepts_documented_types_and_rejects_raw_int():
         assert shadow_range(ptr) == (ptr, 4096)
         from nbxtensor.dtype import DType
 
-        t = Tensor.empty((1024,), DType.float32, device=0)
+        t = _nt.empty((1024,), DType.float32, device=0)
         assert inspect.allocation_bytes(t) == 4096
         t_ptr = t.data_ptr()
         DA._cuda_ptr_size.pop(t_ptr, None)

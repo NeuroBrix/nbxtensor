@@ -6,6 +6,7 @@ one-row launch, with a Q of the traced dtype (bf16) and a Q wider than it (fp32:
 Red on the base: the kernel's plain expression rounded once where the chain rounds three times (bf16: one ulp off) and
 was contracted into an fma (fp32: 2.4e-7 off), and granite's fresh and cached prefills on the compiled Triton sequence
 parted (28 / 52 / 52 tokens against the referee's 24 / 24 / 24, the reference Apple Silicon host 23/11)."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -22,7 +23,7 @@ def _chain(x, cos, sin):
     from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.tensor import Tensor
     h = x.shape[-1] // 2
-    rot = Tensor.cat([EW.neg(x.narrow(3, h, h)), x.narrow(3, 0, h)], 3)
+    rot = _nt.cat([EW.neg(x.narrow(3, h, h)), x.narrow(3, 0, h)], 3)
     return EW.add(EW.mul(x, cos), EW.mul(rot, sin))
 
 

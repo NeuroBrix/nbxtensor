@@ -25,7 +25,7 @@ def test_host_bytes_never_goes_through_string_at(monkeypatch):
     def refused(*a, **k):
         raise AssertionError("host_bytes read through ctypes.string_at, whose size is a C int")
     monkeypatch.setattr(handoff.ctypes, "string_at", refused)
-    t = Tensor.empty_cpu((3, 4), DType.float32)
+    t = Tensor.empty_host((3, 4), DType.float32)
     src = np.arange(12, dtype=np.float32)
     ctypes.memmove(t.data_ptr(), src.ctypes.data, src.nbytes)
     got = np.frombuffer(handoff.host_bytes(t), dtype=np.float32).reshape(3, 4)
@@ -34,7 +34,7 @@ def test_host_bytes_never_goes_through_string_at(monkeypatch):
 
 def test_a_tensor_of_two_gib_and_more_is_read_whole():
     n = (1 << 31) + 8
-    t = Tensor.empty_cpu((n,), DType.uint8)
+    t = Tensor.empty_host((n,), DType.uint8)
     assert t.is_cpu
     ctypes.memset(t.data_ptr(), 7, 8)
     ctypes.memset(t.data_ptr() + n - 8, 9, 8)

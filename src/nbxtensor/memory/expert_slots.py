@@ -34,6 +34,7 @@ the card moved its slots by reading the card's clock — a replayed step runs no
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 from collections import OrderedDict
 from typing import Callable, Dict, Tuple
 
@@ -81,7 +82,7 @@ class ExpertSlotStore:
         """The arena: one allocation for every slot, each projection a 256-byte-aligned view into it."""
         proj_bytes = [aligned(numel(s) * dtype_size(d)) for s, d in self._shape]
         stride = sum(proj_bytes)
-        self._arena = Tensor.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
+        self._arena = _nt.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
                                       device=f"cuda:{self.device_idx}")
         base = self._arena.data_ptr()
         for k in range(self.residency.n_slots):
@@ -126,7 +127,7 @@ class ExpertSlotStore:
         li = self.layer_index[layer]
         for e in range(self.n_experts):
             for i, t in enumerate(host(e)):
-                if (not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous()
+                if (not isinstance(t, Tensor) or t._device != "cpu" or not t.is_contiguous()
                         or (tuple(t.shape), t.nbx_dtype) != self._shape[i] or not t.is_pinned):
                     raise RuntimeError(
                         f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is not a contiguous page-locked host "
@@ -214,8 +215,8 @@ class ExpertSlotStore:
         DA.ensure_launch_device(dev)
         S = self.residency.n_slots
         base = self.layer_index[layer] * self.n_experts
-        slot_ids = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
-        miss = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        slot_ids = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        miss = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
         ids = flat_indices if flat_indices.nbx_dtype == DType.int64 else flat_indices.to(DType.int64)
         expert_slot_assign_kernel[(1,)](ids, self._slot_of, self._owner, self._stamp, self._clock, slot_ids, miss,
                                         base, S, TOP_K=top_k, BLOCK_S=_tr.next_power_of_2(S), num_warps=4)
@@ -315,7 +316,7 @@ class ExpertSlotStore:
         """One geometry per component: projection `i` of expert `e` is a contiguous host tensor of the store's shape
         and dtype, or the call is refused by name (`does`: what this store does with a host expert)."""
         if (not isinstance(s, Tensor) or (tuple(s.shape), s.nbx_dtype) != self._shape[i]
-                or not s.is_contiguous() or s.raw_device != "cpu"):
+                or not s.is_contiguous() or s._device != "cpu"):
             raise RuntimeError(
                 f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                 f"{type(s).__name__} {tuple(getattr(s, 'shape', ()))} on "
@@ -439,7 +440,7 @@ class HeldExperts:
         total = 0
         for key, triples in layers.items():
             for t in (t for trip in triples for t in trip):
-                if not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous():
+                if not isinstance(t, Tensor) or t._device != "cpu" or not t.is_contiguous():
                     raise RuntimeError(
                         f"ZERO FALLBACK: an expert of {key!r} held on card {self.device_idx} is "
                         f"{type(t).__name__} on {getattr(t, '_device', '?')}; the card is filled from contiguous "

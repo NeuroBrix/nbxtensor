@@ -3,6 +3,7 @@
 over stride, padding, dilation and groups. The certifier picks the orientation per key per hardware (Metal: spatial
 fast, 2x on CogVideoX's VAE; V100: today's on five shapes of six), so both must be exact, not only the one a
 directory happens to serve."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 import triton
@@ -39,7 +40,7 @@ def test_the_tile_orientation_computes_the_definition(spatial_fast, N, C, H, Wd,
     ref = conv2d_reference(x, w, stride=(stride, stride), padding=(pad, pad), dilation=(dil, dil), groups=groups)
     OH, OW = ref.shape[2], ref.shape[3]
     xt, wt = Tensor.from_numpy(x), Tensor.from_numpy(w)
-    y = Tensor.empty((N, O, OH, OW), dtype=xt._dtype, device="cuda")
+    y = _nt.empty((N, O, OH, OW), dtype=xt._dtype, device="cuda")
     bhw, outf, inf = 32, 32, 16
     grid = (triton.cdiv(N * OH * OW, bhw), triton.cdiv(O // groups, outf), groups)
     conv2d_forward_kernel.fn[grid](

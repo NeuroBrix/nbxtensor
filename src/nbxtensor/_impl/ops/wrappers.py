@@ -2,13 +2,14 @@
 
 Each wrapper:
   1. Receives Tensor
-  2. Allocates output via Tensor.empty (cudaMalloc)
+  2. Allocates output via the tensor module's empty (cudaMalloc)
   3. Launches @triton.jit kernel
   4. Returns Tensor
 
 Dependencies: triton, Tensor. Used exclusively by dispatch.py.
 """
 
+import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -431,7 +432,7 @@ def _transfer_to_device(tensor, target_device_idx: int):
     if not hasattr(tensor, '_device_idx') or tensor._device_idx == target_device_idx:
         return tensor
     src = tensor.contiguous()
-    dst = Tensor.empty(src._shape, src._dtype, f"cuda:{target_device_idx}")
+    dst = _nt.empty(src._shape, src._dtype, f"cuda:{target_device_idx}")
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
     return dst
 
@@ -470,15 +471,15 @@ def _prepare_binary(a, b):
     # into launch scalars). The *_scalar_dev kernels load the scalar
     # in-register with bit-exact host-path arithmetic (2026-08-15).
     def _dev_scalar(x):
-        # Tensor.device returns self (its own device context) — the
-        # canonical device string lives in _device ('cuda' / 'cpu').
+        # the allocator's own token lives in _device ('cuda' for any card,
+        # 'cpu' for the host); t.device is the public Device.
         return (isinstance(x, Tensor) and getattr(x, 'ndim', None) == 0
                 and str(getattr(x, '_device', 'cpu')).startswith('cuda'))
 
     if _is_scalar(b):
         a = a.contiguous()
         set_device(a)
-        output = Tensor.empty_like(a)
+        output = _nt.empty_like(a)
         if _dev_scalar(b):
             return a, b, output, a.numel(), None, "dev"
         return a, _to_scalar(b), output, a.numel(), None, True
@@ -487,7 +488,7 @@ def _prepare_binary(a, b):
         # Swap: tensor goes to `a`, scalar goes to `b`
         b = b.contiguous()
         set_device(b)
-        output = Tensor.empty_like(b)
+        output = _nt.empty_like(b)
         if _dev_scalar(a):
             return b, a, output, b.numel(), None, "dev"
         return b, _to_scalar(a), output, b.numel(), None, True
@@ -515,7 +516,7 @@ def _prepare_binary(a, b):
         b = b.contiguous()
 
     set_device(a)
-    output = Tensor.empty_like(a)
+    output = _nt.empty_like(a)
     return a, b, output, a.numel(), None, False
 
 
@@ -551,7 +552,7 @@ def _prepare_binary_strided(a, b):
     a_st = tuple(a._strides) or (0,)
     b_st = tuple(b._strides) or (0,)
     set_device(a)
-    output = Tensor.empty(tuple(out_shape), a._dtype, f"cuda:{a._device_idx}")
+    output = _nt.empty(tuple(out_shape), a._dtype, f"cuda:{a._device_idx}")
     n = output.numel()
     return (a, b, output, n,
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(a_st, a._device_idx),
@@ -576,7 +577,7 @@ def _prepare_scalar_strided(a, b):
     shape = tuple(a.shape) or (1,)
     st = tuple(a._strides) or (0,)
     set_device(a)
-    output = Tensor.empty(tuple(a.shape), a._dtype, f"cuda:{a._device_idx}")
+    output = _nt.empty(tuple(a.shape), a._dtype, f"cuda:{a._device_idx}")
     return (a, _to_scalar(b), output, output.numel(),
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(st, a._device_idx), ndim)
 
@@ -592,14 +593,14 @@ def _prepare_comparison(a, b):
     if _is_scalar(b):
         a = a.contiguous()
         set_device(a)
-        output = Tensor.empty(a.shape, DType.bool_, device=a.device)
+        output = _nt.empty(a.shape, DType.bool_, device=a.device)
         return a, _to_scalar(b), output, a.numel(), None, True
 
     if _is_scalar(a):
         # Swap: tensor goes to `a`, scalar goes to `b`
         b = b.contiguous()
         set_device(b)
-        output = Tensor.empty(b.shape, DType.bool_, device=b.device)
+        output = _nt.empty(b.shape, DType.bool_, device=b.device)
         return b, _to_scalar(a), output, b.numel(), None, True
 
     # Align dtypes for comparison (both must be same type for the kernel)
@@ -623,7 +624,7 @@ def _prepare_comparison(a, b):
         b = b.contiguous()
 
     set_device(a)
-    output = Tensor.empty(a.shape, DType.bool_, device=a.device)
+    output = _nt.empty(a.shape, DType.bool_, device=a.device)
     return a, b, output, a.numel(), None, False
 
 

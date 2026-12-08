@@ -51,11 +51,11 @@ def test_the_element_wise_launch_writes_the_chains_bytes(m, n, split, dtype):
     rng = np.random.default_rng(m * 7 + n)
     dt = getattr(DType, dtype)
     if split:                                   # the halves of a fused projection: row stride 2N
-        fused = Tensor.from_numpy(rng.standard_normal((m, 2 * n)).astype(np.float32)).to_cuda(0).to(dt)
+        fused = Tensor.from_numpy(rng.standard_normal((m, 2 * n)).astype(np.float32)).to_device(0).to(dt)
         gate, up = fused[:, :n], fused[:, n:]
     else:
-        gate = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
-        up = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
+        gate = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_device(0).to(dt)
+        up = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_device(0).to(dt)
     fused = EW.swiglu_fused_wrapper(gate, up)
     chain = _chain(gate, up)
     assert fused.dtype == chain.dtype
@@ -74,7 +74,7 @@ def test_the_wrapper_launches_at_the_element_wise_class_certificate(monkeypatch)
             return lambda *a, **k: seen.append(k)
 
     monkeypatch.setattr(EW, "silu_mul_split_kernel", Spy())
-    gate = Tensor.from_numpy(np.ones((1, 5632), np.float32)).to_cuda(0)
+    gate = Tensor.from_numpy(np.ones((1, 5632), np.float32)).to_device(0)
     EW.swiglu_fused_wrapper(gate, gate)
     meta = ew_meta(5632)
     grid, kwargs = seen

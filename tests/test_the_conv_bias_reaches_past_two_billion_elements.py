@@ -20,6 +20,7 @@ map.
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -55,7 +56,7 @@ def _require_room():
 def test_the_bias_lands_on_every_channel_past_the_boundary():
     _require_room()
     assert (C - 1) * H * W_ >= BOUNDARY > 59 * H * W_, "the shape must straddle 2^31"
-    out = Tensor.ones((1, C, H, W_), dtype="float16")
+    out = _nt.ones((1, C, H, W_), dtype="float16")
     bias = Tensor.from_numpy(np.arange(C, dtype=np.float16) / np.float16(64))
     out = _nbx_conv_wrappers._conv_bias_inplace(out, bias)
     for c in (0, 59, 60, 61, 63):

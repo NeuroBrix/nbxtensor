@@ -42,7 +42,7 @@ def _sorted_desc(host):
     L.install()
     got = sort_wrapper(Tensor.from_numpy(host.copy()), descending=True)
     out = got[0] if isinstance(got, (tuple, list)) else got
-    return out.to_cpu().numpy()
+    return out.to_host().numpy()
 
 
 def _tile() -> int:

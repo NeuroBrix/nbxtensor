@@ -23,7 +23,7 @@ ATTRS = dict(score_fn="sigmoid", top_k=8, n_group=8, topk_group=4, group_score="
 
 
 def _t(shape, dt=BF16):
-    return Tensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_host(tuple(shape), dtype=dt)
 
 
 def _ops(T=1, E=256, H=64, dt=BF16, wdt=None, bias=F32):

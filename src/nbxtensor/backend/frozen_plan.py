@@ -11,6 +11,7 @@ value, nbytes), `SETDEV` (device), `SYNC` (device), `H2D` (dst, host bytes snaps
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import logging
 import os
 import traceback
@@ -449,7 +450,7 @@ class FrozenPlan:
                     f"ZERO FALLBACK: replay boundary slot {slot}: {tuple(new.shape)}/{new.nbx_dtype} vs frozen "
                     f"{tuple(frozen.shape)}/{frozen.nbx_dtype} — the bucket signature should have caught this")
             _scan_copied += 1
-            DeviceAllocator.set_device(frozen.device_idx)
+            DeviceAllocator.set_device(frozen._device_idx)
             copy_into(frozen, new)
         return _scan_copied
 
@@ -660,7 +661,7 @@ def heap_copy(t: Tensor) -> Tensor:
     ends on a permute to frames-first, and every replayed tile of the I2V conditioning came back in the wrong order,
     the video a mosaic of tiles (2026-11-04)."""
     if t.is_contiguous():
-        fresh = Tensor.empty_like(t)
+        fresh = _nt.empty_like(t)
         DeviceAllocator.memcpy(fresh.data_ptr(), t.data_ptr(), t.nbytes(), 3)
         return fresh
     return t.contiguous()                          # a strided copy kernel: the values in their logical order

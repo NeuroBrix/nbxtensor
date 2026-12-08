@@ -229,6 +229,7 @@ def tiled_conv2d(
     non-tiled `conv2d_wrapper` + `_torch` backend.
     """
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
     from nbxtensor._impl.ops.shape_wrappers import constant_pad_nd_wrapper
 
@@ -237,7 +238,7 @@ def tiled_conv2d(
     out_h = (IH + 2 * pad_h - dh * (kh - 1) - 1) // sh_st + 1
     out_w = (IW + 2 * pad_w - dw * (kw - 1) - 1) // sw_st + 1
 
-    output = Tensor.empty(
+    output = _nt.empty(
         (N, out_c, out_h, out_w),
         device=input_tensor.device, dtype=input_tensor.dtype,
     )
@@ -258,7 +259,7 @@ def tiled_conv2d(
             # contiguous copy then constant_pad_nd held two input bands where the band's price holds one (HAT-L at
             # 2048 px on 16 GB, 2026-10-22).
             hb, wb = int(view.shape[2]), int(view.shape[3])
-            in_band = Tensor.zeros((int(view.shape[0]), int(view.shape[1]), hb + pad_top_real + pad_bot_real,
+            in_band = _nt.zeros((int(view.shape[0]), int(view.shape[1]), hb + pad_top_real + pad_bot_real,
                                        wb + 2 * pad_w), dtype=view.dtype, device=view.device)
             in_band.narrow(2, pad_top_real, hb).narrow(3, pad_w, wb).copy_(view)
         else:
@@ -307,6 +308,7 @@ def tiled_upsample_conv2d(
     differences are the backend ops and explicit Tensor allocations.
     """
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.shape_wrappers import upsample_nearest2d_wrapper
     from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
 
@@ -330,7 +332,7 @@ def tiled_upsample_conv2d(
     conv_out_h = (OH + 2 * pad_h - dh * (kh - 1) - 1) // sh_st + 1
     conv_out_w = (OW + 2 * pad_w - dw * (kw - 1) - 1) // sw_st + 1
 
-    output = Tensor.empty(
+    output = _nt.empty(
         (N, out_c, conv_out_h, conv_out_w),
         device=pre_input.device, dtype=pre_input.dtype,
     )

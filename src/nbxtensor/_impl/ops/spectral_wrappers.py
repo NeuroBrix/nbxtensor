@@ -1,7 +1,7 @@
 """Spectral wrappers: FFTs (r2c, c2r, c2c), DFT matrices, STFT and its inverse. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -222,8 +222,8 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     rows = x_real.numel() // N
     xr = x_real.reshape(rows, N).contiguous()
     xi = x_imag.reshape(rows, N).contiguous()
-    out_real = Tensor.empty_like(xr)
-    out_imag = Tensor.empty_like(xi)
+    out_real = _nt.empty_like(xr)
+    out_imag = _nt.empty_like(xi)
     log2n = N.bit_length() - 1
     total = rows * N
     set_device(xr)
@@ -256,8 +256,8 @@ def _dft_rfft_matrices(N, N_bins, ref):
     import math
     from nbxtensor._impl.ops.dft import dft_rfft_matrix_kernel
     set_device(ref)
-    cos_mat = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
-    nsin_mat = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    cos_mat = _nt.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    nsin_mat = _nt.empty((N_bins, N), dtype=DType.float32, device=ref.device)
     total = N_bins * N
     dft_rfft_matrix_kernel[_ew._1d_grid(total)](
         cos_mat, nsin_mat, N_bins, N, 2.0 * math.pi / N, **_ew_meta(total))
@@ -269,8 +269,8 @@ def _idft_c2r_matrices(N, N_bins, ref):
     import math
     from nbxtensor._impl.ops.dft import idft_c2r_matrix_kernel
     set_device(ref)
-    C = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
-    S = Tensor.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    C = _nt.empty((N_bins, N), dtype=DType.float32, device=ref.device)
+    S = _nt.empty((N_bins, N), dtype=DType.float32, device=ref.device)
     total = N_bins * N
     idft_c2r_matrix_kernel[_ew._1d_grid(total)](
         C, S, N_bins, N, 2.0 * math.pi / N, 1.0 / N,
@@ -329,7 +329,7 @@ def fft_r2c_wrapper(x, dim=-1, norm: str = None,
     if N > 1 and (N & (N - 1)) == 0:
         # power of 2 → radix-2 butterfly
         x_real = x.to(DType.float32) if x.nbx_dtype != DType.float32 else x
-        x_imag = Tensor.zeros_like(x_real)
+        x_imag = _nt.zeros_like(x_real)
         out_real, out_imag = _triton_fft_forward(x_real, x_imag)
         if onesided:
             half = N // 2 + 1
@@ -486,9 +486,9 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     if window is not None:
         win_sq = _ew.mul(window, window)
     else:
-        win_sq = Tensor.ones((win_length,), dtype=frames.nbx_dtype, device=frames.device)
+        win_sq = _nt.ones((win_length,), dtype=frames.nbx_dtype, device=frames.device)
     win_sq_b = win_sq.reshape([1, 1, win_length])
-    win_sq_frames = _ew.mul(Tensor.ones((batch, n_frames, win_length),
+    win_sq_frames = _ew.mul(_nt.ones((batch, n_frames, win_length),
                                        dtype=frames.nbx_dtype, device=frames.device),
                         win_sq_b)
     win_env = _cnv.unfold_backward_wrapper(win_sq_frames, [batch, sig_len], 1, win_length, hop_length)

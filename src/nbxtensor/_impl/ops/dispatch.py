@@ -336,6 +336,7 @@ def _meta_fill(x, value):
     # would corrupt other consumers of the input and (on a strided view) write the
     # wrong addresses under flat-indexed fill.
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     if isinstance(value, Tensor):
         value = value.item()
     if value is None:
@@ -348,7 +349,7 @@ def _meta_fill(x, value):
         # Default to 0 here so both triton paths match the native 0-default (HAT
         # OCAB counter; the value is a build-time artefact, not runtime data).
         value = 0
-    out = Tensor.empty(x._shape, x._dtype, f"cuda:{x._device_idx}")
+    out = _nt.empty(x._shape, x._dtype, f"cuda:{x._device_idx}")
     return out.fill_(value)
 
 def _meta_as_strided(x, size, stride, storage_offset=None):
@@ -459,7 +460,8 @@ def _meta_index(x, indices):
                 # a [0, tail...] gather — allocated directly, the select
                 # kernel has no zero-length grid.
                 from nbxtensor.tensor import Tensor
-                return Tensor.empty(
+                import nbxtensor.tensor as _nt
+                return _nt.empty(
                     [0] + list(x.shape[idx.ndim:]),
                     dtype=x.dtype, device=x.device)
             return _nbx_index_wrappers.index_select_wrapper(x_flat, 0, rows)
@@ -614,9 +616,10 @@ def _extract_creation_args(args, kwargs):
 def _create_ones(*args, **kwargs):
     """aten::ones — fill with 1.0 via Triton fill kernel."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
     size, dtype, device = _extract_creation_args(args, kwargs)
-    out = Tensor.empty(size, dtype=dtype, device=device or 'cuda')
+    out = _nt.empty(size, dtype=dtype, device=device or 'cuda')
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -627,26 +630,29 @@ def _create_ones(*args, **kwargs):
 def _create_zeros(*args, **kwargs):
     """aten::zeros — cudaMemset zero."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return Tensor.zeros(size, dtype=dtype, device=device or 'cuda')
+    return _nt.zeros(size, dtype=dtype, device=device or 'cuda')
 
 
 def _create_empty(*args, **kwargs):
     """aten::empty — uninitialized allocation."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return Tensor.empty(size, dtype=dtype, device=device or 'cuda')
+    return _nt.empty(size, dtype=dtype, device=device or 'cuda')
 
 
 def _create_full(*args, **kwargs):
     """aten::full — fill with arbitrary value via Triton fill kernel."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
     size = args[0] if args else kwargs.get('size', ())
     fill_value = args[1] if len(args) > 1 else kwargs.get('fill_value', 0)
     dtype = kwargs.get('dtype')
     device = kwargs.get('device', 'cuda')
-    out = Tensor.empty(size, dtype=dtype, device=device or 'cuda')
+    out = _nt.empty(size, dtype=dtype, device=device or 'cuda')
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -657,10 +663,11 @@ def _create_full(*args, **kwargs):
 def _create_scalar_tensor(value=0, **kwargs):
     """aten::scalar_tensor — single-element tensor."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
     dtype = kwargs.get('dtype')
     device = kwargs.get('device', 'cuda')
-    out = Tensor.empty((1,), dtype=dtype, device=device or 'cuda')
+    out = _nt.empty((1,), dtype=dtype, device=device or 'cuda')
     set_device(out)
     fill_kernel[_1d_grid_fixed(1)](out, float(value) if value is not None else 0.0, 1, **_ew(1))
     return out
@@ -673,6 +680,7 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
     Reference: FlagGems ops/arange.py — uses triton arange_func kernel.
     """
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.arange_op import arange_kernel
     import math
     if end is None:
@@ -690,7 +698,7 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
     if dtype is None:
         from nbxtensor.dtype.nbx_dtype import DType
         dtype = DType.int64 if whole else DType.float32
-    out = Tensor.empty((size,), dtype=dtype, device=device or 'cuda')
+    out = _nt.empty((size,), dtype=dtype, device=device or 'cuda')
     if size > 0:
         BLOCK_SIZE = 128
         grid = (triton.cdiv(size, BLOCK_SIZE),)
@@ -702,14 +710,16 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
 def _create_zeros_like(x, *, dtype=None, layout=None, device=None,
                        pin_memory=None, **kwargs):
     from nbxtensor.tensor import Tensor
-    return Tensor.zeros_like(x, dtype=dtype, device=device)
+    import nbxtensor.tensor as _nt
+    return _nt.zeros_like(x, dtype=dtype, device=device)
 
 
 def _create_ones_like(x, *, dtype=None, layout=None, device=None,
                       pin_memory=None, **kwargs):
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = Tensor.empty_like(x, dtype=dtype, device=device)
+    out = _nt.empty_like(x, dtype=dtype, device=device)
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -720,14 +730,16 @@ def _create_ones_like(x, *, dtype=None, layout=None, device=None,
 def _create_empty_like(x, *, dtype=None, layout=None, device=None,
                        pin_memory=None, **kwargs):
     from nbxtensor.tensor import Tensor
-    return Tensor.empty_like(x, dtype=dtype, device=device)
+    import nbxtensor.tensor as _nt
+    return _nt.empty_like(x, dtype=dtype, device=device)
 
 
 def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
                       pin_memory=None, **kwargs):
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = Tensor.empty_like(x, dtype=dtype, device=device)
+    out = _nt.empty_like(x, dtype=dtype, device=device)
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -749,13 +761,14 @@ def _create_linspace(start, end, steps, *, dtype=None, layout=None,
     for that lone element, so it is special-cased through fill_kernel.
     """
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor._impl.ops.linspace_op import linspace_kernel
     from nbxtensor._impl.ops.fill_op import fill_kernel
     steps = int(steps)
     start = float(start)
     end = float(end)
-    out = Tensor.empty((steps,), dtype=dtype if dtype is not None else DType.float32,
+    out = _nt.empty((steps,), dtype=dtype if dtype is not None else DType.float32,
                           device=device or 'cuda')
     if steps <= 0:
         return out
@@ -775,6 +788,7 @@ def _create_linspace(start, end, steps, *, dtype=None, layout=None,
 def _build_creation_ops():
     """Creation ops with proper ATen signatures."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
 
     return {
         "zeros": _create_zeros,
@@ -792,9 +806,9 @@ def _build_creation_ops():
         "arange": _create_arange,
         "linspace": _create_linspace,
         # Cat/Stack
-        "cat": lambda tensors, dim=0: Tensor.cat(tensors, dim),
-        "stack": lambda tensors, dim=0: Tensor.stack(tensors, dim),
-        "concat": lambda tensors, dim=0: Tensor.cat(tensors, dim),
+        "cat": lambda tensors, dim=0: _nt.cat(tensors, dim),
+        "stack": lambda tensors, dim=0: _nt.stack(tensors, dim),
+        "concat": lambda tensors, dim=0: _nt.cat(tensors, dim),
     }
 
 

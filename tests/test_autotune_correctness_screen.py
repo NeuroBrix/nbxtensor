@@ -41,7 +41,7 @@ def _has_gpu():
     The module may legitimately be absent; a NAME inside it may not — hence the
     split between importorskip and the attribute read."""
     nbx = pytest.importorskip("nbxtensor.tensor")
-    empty, f32 = nbx.Tensor.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
+    empty, f32 = nbx.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
     try:
         empty((1,), f32, "cuda:0")
         return True

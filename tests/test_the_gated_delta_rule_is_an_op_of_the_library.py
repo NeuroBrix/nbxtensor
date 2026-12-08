@@ -19,7 +19,7 @@ ATTRS = dict(qk_l2norm=True, eps=1e-6, scale=0.125)
 
 
 def _t(shape, dt=F16):
-    return Tensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_host(tuple(shape), dtype=dt)
 
 
 def _ops(B=2, L=1, Hk=2, Hv=6, dk=16, dv=8, dt=F16, g=F32, state=F32):

@@ -1,7 +1,7 @@
 """Attention wrappers: softmax, scaled dot-product attention (math, chunked, flash, the matrix-unit flash), paged and split-KV decode. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -250,7 +250,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
     # Move softmax dim to last, flatten
     x_perm = x.movedim(dim, -1).contiguous()
     x_2d = x_perm.view(batch_dim, feat_dim)
-    output_2d = Tensor.empty_like(x_2d)
+    output_2d = _nt.empty_like(x_2d)
 
     set_device(x_2d)
     if feat_dim > _SOFTMAX_MAX_FUSED_FEAT:
@@ -277,7 +277,7 @@ def log_softmax(x, dim: int = -1) :
 
     x_perm = x.movedim(dim, -1).contiguous()
     x_2d = x_perm.view(batch_dim, feat_dim)
-    output_2d = Tensor.empty_like(x_2d)
+    output_2d = _nt.empty_like(x_2d)
 
     set_device(x_2d)
     if feat_dim > _SOFTMAX_MAX_FUSED_FEAT:
@@ -631,9 +631,9 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     T_k = k.shape[2]
     D_v = v.shape[3]
     device_idx = q._device_idx if hasattr(q, '_device_idx') else 0
-    out = Tensor.empty((B, H, T_q, D_v), dtype=q.nbx_dtype,
+    out = _nt.empty((B, H, T_q, D_v), dtype=q.nbx_dtype,
                           device=f"cuda:{device_idx}")
-    lse = Tensor.empty((B, H, T_q), dtype=DType.float32, device=f"cuda:{device_idx}") if return_lse else None
+    lse = _nt.empty((B, H, T_q), dtype=DType.float32, device=f"cuda:{device_idx}") if return_lse else None
     bias_full = None
     if is_causal and attn_mask is None:
         bias_full = _ew._get_causal_bias(device_idx, T_q, T_k,
@@ -760,7 +760,7 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
     if pool.stride(3) != 1:
         raise ValueError("paged_kv_gather: the pool's head dim must be contiguous")
     batch = int(block_table.shape[0])
-    out = Tensor.empty((batch, heads, positions, d), dtype=dtype, device=f"cuda:{pool._device_idx}")
+    out = _nt.empty((batch, heads, positions, d), dtype=dtype, device=f"cuda:{pool._device_idx}")
     set_device(pool)
     paged_kv_gather_kernel[(batch * positions, heads)](
         pool, block_table, out, page_tokens, positions, heads // h_kv,
@@ -816,16 +816,16 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     q2 = q.reshape(bhq, headdim)
     dev = f"cuda:{q._device_idx}"
     cols = split + (host_partial is not None)          # the host's partial, when there is one, is the last split
-    opart = Tensor.empty((bhq, cols, d_v), dtype=DType.float32, device=dev)
-    mpart = Tensor.empty((bhq, cols), dtype=DType.float32, device=dev)
-    lpart = Tensor.empty((bhq, cols), dtype=DType.float32, device=dev)
+    opart = _nt.empty((bhq, cols, d_v), dtype=DType.float32, device=dev)
+    mpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
+    lpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
     out_dtype = q_round if q_round is not None else q.nbx_dtype
     q_to = _TL_DTYPE[q_round] if q_round is not None else None
     q_saturate = (q_round == DType.float16
                   and q.nbx_dtype in (DType.float32, DType.float64, DType.bfloat16))
     eff_scale = float(softmax_scale) * (float(k_scale) if k_scale is not None else 1.0)
     has_q_scale = q_scale is not None
-    out = Tensor.empty((bhq, 1, d_v), dtype=out_dtype, device=dev)
+    out = _nt.empty((bhq, 1, d_v), dtype=out_dtype, device=dev)
     set_device(q)
     paged_decode_attn_split_kernel[(bhq, split)](
         q2, k_pool, v_pool, block_table, seq_lens,
@@ -904,13 +904,13 @@ def _decode_attn_vec(q, k, v, bias, softmax_scale,
                   and q.nbx_dtype in (DType.float32, DType.float64, DType.bfloat16))
 
     dev = f"cuda:{q._device_idx}"
-    opart = Tensor.empty((BHq, split, D_v), dtype=DType.float32,
+    opart = _nt.empty((BHq, split, D_v), dtype=DType.float32,
                             device=dev)
-    mpart = Tensor.empty((BHq, split), dtype=DType.float32,
+    mpart = _nt.empty((BHq, split), dtype=DType.float32,
                             device=dev)
-    lpart = Tensor.empty((BHq, split), dtype=DType.float32,
+    lpart = _nt.empty((BHq, split), dtype=DType.float32,
                             device=dev)
-    out = Tensor.empty((BHq, 1, D_v), dtype=out_dtype, device=dev)
+    out = _nt.empty((BHq, 1, D_v), dtype=out_dtype, device=dev)
 
     set_device(q)
     decode_attn_vec_split_kernel[(BHq, split)](
@@ -948,10 +948,10 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
     hi_exp, lo_shift = matrix_unit_split_scale(_matrix_unit())
     ksa = min(tile["block_k"], DA) // UNIT["k"] if split else 1       # instructions per round-to-nearest add
     ksb = min(tile["block_k"], DB) // UNIT["k"] if split and DB else 1
-    o = Tensor.empty_like(q)
+    o = _nt.empty_like(q)
     # the LSE rows rounded to the largest query tile a candidate takes (the tile is the certified one of this key)
     seqlen_q_rounded = math.ceil(seqlen_q / 128) * 128
-    lse = Tensor.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
+    lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
     set_device(q)
     grid = lambda META: (triton.cdiv(seqlen_q, 16 * META["MB"]), batch * nheads)
@@ -1329,9 +1329,9 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if _hd_broken:
         _pad = _lk.flash_headdim_detour(headdim) - headdim
         def _pad_hd(t):
-            z = Tensor.zeros(tuple(t.shape[:-1]) + (_pad,),
+            z = _nt.zeros(tuple(t.shape[:-1]) + (_pad,),
                                 dtype=t._dtype, device=f"cuda:{t._device_idx}")
-            return Tensor.cat([t, z], dim=-1).contiguous()
+            return _nt.cat([t, z], dim=-1).contiguous()
         _dv = v.shape[-1]
         _kw = {k_: v_ for k_, v_ in kwargs.items() if k_ != "k_pre_transposed"}
         out = scaled_dot_product_attention_wrapper(
@@ -1507,12 +1507,12 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # the log-sum-exp and its scratch are sized for the tallest candidate tile, so every candidate's rows fit.
     if _lk.flash_tiles_certified():
         from nbxtensor._impl.ops.flash_attention import flash_attention_certified_kernel, flash_configs
-        o = Tensor.empty_like(q)
+        o = _nt.empty_like(q)
         _rows_top = max(c.kwargs["BLOCK_M"] for c in flash_configs())
         seqlen_q_rounded = math.ceil(seqlen_q / _rows_top) * _rows_top
         _dev = f"cuda:{q._device_idx}" if hasattr(q, "_device_idx") else "cuda"
-        lse = Tensor.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
-        tmp = Tensor.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
+        lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
+        tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         set_device(q)
         flash_attention_certified_kernel[lambda META: (triton.cdiv(seqlen_q, META["BLOCK_M"]), batch * nheads)](
             q, k, v, bias,
@@ -1534,11 +1534,11 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         return (o, _lse_rows(lse.narrow(2, 0, seqlen_q))) if return_lse else o
 
     # Output allocation. seqlen_q_rounded must align with actual BLOCK_M.
-    o = Tensor.empty_like(q)
+    o = _nt.empty_like(q)
     seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M
-    lse = Tensor.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
+    lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
-    tmp = Tensor.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
+    tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
 
     grid = (triton.cdiv(seqlen_q, BLOCK_M), batch * nheads)
@@ -1625,9 +1625,9 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             # Everything downstream that was derived from the proposed tile.
             seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M
             _dev = f"cuda:{q._device_idx}" if hasattr(q, "_device_idx") else "cuda"
-            lse = Tensor.empty((batch, nheads, seqlen_q_rounded),
+            lse = _nt.empty((batch, nheads, seqlen_q_rounded),
                                   dtype=DType.float32, device=_dev)
-            tmp = Tensor.empty((batch, nheads, seqlen_q_rounded),
+            tmp = _nt.empty((batch, nheads, seqlen_q_rounded),
                                   dtype=DType.float32, device=_dev)
             grid = (triton.cdiv(seqlen_q, BLOCK_M), batch * nheads)
 

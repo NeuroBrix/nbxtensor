@@ -18,6 +18,7 @@ values. A layer held by one device does not come here: its alignment stays on th
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import numpy as np
 
 from nbxtensor.memory.allocator import DeviceAllocator
@@ -37,7 +38,7 @@ def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, t
     `tables.device_experts`); `n_gate` the experts' intermediate width; `block_m` the row block the grouped kernel
     runs at (the alignment's block). The current device is `act_dev` again on return."""
     M, K = hidden_states.shape
-    output = Tensor.zeros((M, K), dtype=hidden_states.nbx_dtype, device=f"cuda:{act_dev}")
+    output = _nt.zeros((M, K), dtype=hidden_states.nbx_dtype, device=f"cuda:{act_dev}")
     flat_ids = _int64_on_host(flat_indices)
     for dev, held in tables.device_experts.items():
         mask = np.isin(flat_ids, list(set(held)))
@@ -95,14 +96,14 @@ def _swiglu_passes(scores, hidden, tables, dev: int, aligned, dims, dtype):
     reads) and indexes the scores by it, so the FULL scores are passed and every pass's output holds the layer's
     `rows` — this device's pairs filled, the others 0. Returns the down pass's [rows, K], weighted by the scores."""
     rows, n_gate, K, top_k = dims
-    gate_out = Tensor.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
+    gate_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
     invoke_fused_moe(hidden, tables.gate_ptrs[dev], gate_out, scores, *aligned, n_gate, K,
                      tables.gate_stride_bk[dev], tables.gate_stride_bn[dev], top_k, mul_routed_weight=False)
-    up_out = Tensor.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
+    up_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
     invoke_fused_moe(hidden, tables.up_ptrs[dev], up_out, scores, *aligned, n_gate, K,
                      tables.up_stride_bk[dev], tables.up_stride_bn[dev], top_k, mul_routed_weight=False)
     activated = _elementwise.mul(_elementwise.silu(gate_out), up_out)
-    down_out = Tensor.zeros((rows, K), dtype=dtype, device=f"cuda:{dev}")
+    down_out = _nt.zeros((rows, K), dtype=dtype, device=f"cuda:{dev}")
     invoke_fused_moe(activated, tables.down_ptrs[dev], down_out, scores, *aligned, K, n_gate,
                      tables.down_stride_bk[dev], tables.down_stride_bn[dev], top_k,
                      mul_routed_weight=True, topk_divide=False)

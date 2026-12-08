@@ -15,6 +15,7 @@ the caller's. Whatever is not supported is refused by name. Zero torch (R33): Te
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import math
 from typing import Dict, Optional, Sequence, Tuple, Union
 
@@ -136,18 +137,18 @@ class FixedState:
         if tuple(src.shape) != tuple(dst.shape) or src.nbx_dtype != dst.nbx_dtype:
             raise ValueError(f"fixed state '{self.declaration.kind}': writing {list(src.shape)} {src.nbx_dtype.name} "
                              f"into op {op_id!r}, declared {list(dst.shape)} {dst.nbx_dtype.name}")
-        if src.device_idx != dst.device_idx:
-            raise ValueError(f"fixed state '{self.declaration.kind}': writing from device {src.device_idx} into op "
-                             f"{op_id!r} on device {dst.device_idx}; the state is written on its own card")
+        if src._device_idx != dst._device_idx:
+            raise ValueError(f"fixed state '{self.declaration.kind}': writing from device {src._device_idx} into op "
+                             f"{op_id!r} on device {dst._device_idx}; the state is written on its own card")
         with _Fenced(self):
-            DeviceAllocator.set_device(dst.device_idx)
+            DeviceAllocator.set_device(dst._device_idx)
             dst.copy_(src)
 
     def zero(self) -> None:
         """Every buffer back to zero in place (a new conversation in the same state)."""
         with _Fenced(self):
             for t in self._live().values():
-                DeviceAllocator.set_device(t.device_idx)
+                DeviceAllocator.set_device(t._device_idx)
                 DeviceAllocator.fill_device_bytes(t.data_ptr(), 0, t.nbytes())
 
     def reorder(self, index: Sequence[int]) -> None:
@@ -246,17 +247,17 @@ def _devices(declaration: StateDeclaration, devices) -> Tuple[int, ...]:
 
 def _zeros(shape, dtype: DType, device_idx: int) -> Tensor:
     DeviceAllocator.set_device(device_idx)
-    return Tensor.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
+    return _nt.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
 
 
 def _twin(t: Tensor) -> Tensor:
     """An uninitialised buffer of `t`'s shape and dtype on `t`'s card (every byte of it is written next)."""
-    DeviceAllocator.set_device(t.device_idx)
-    return Tensor.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t.device_idx}")
+    DeviceAllocator.set_device(t._device_idx)
+    return _nt.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t._device_idx}")
 
 
 def _bytes(dst: Tensor, src: Tensor) -> None:
-    DeviceAllocator.set_device(dst.device_idx)
+    DeviceAllocator.set_device(dst._device_idx)
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst.nbytes(), _D2D)
 
 

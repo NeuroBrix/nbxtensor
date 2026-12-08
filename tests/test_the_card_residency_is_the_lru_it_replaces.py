@@ -2,6 +2,7 @@
 a run of tokens across layers, every routed expert lands in a slot holding exactly its bytes, a resident expert is not
 copied again, a miss takes a free slot first and then the least recently used slot the token does not read, and the
 slot map always names what each slot holds. Checked against a Python model of that LRU. Needs a device."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -39,7 +40,7 @@ def test_slots_follow_the_lru_and_hold_the_routed_experts():
         return t
     host = [[[pinned(rng.standard_normal(n).astype(np.float16)) for _p in range(3)] for _e in range(E)]
             for _l in range(L)]
-    slots = [[Tensor.empty((n,), dtype=DType.float16, device=dev) for _p in range(3)] for _s in range(S)]
+    slots = [[_nt.empty((n,), dtype=DType.float16, device=dev) for _p in range(3)] for _s in range(S)]
     i64 = lambda a: Tensor.from_numpy(np.asarray(a, dtype=np.int64)).to(dev)   # noqa: E731
     host_tabs = [i64([host[l][e][p].data_ptr() for l in range(L) for e in range(E)]) for p in range(3)]
     slot_tabs = [i64([slots[s][p].data_ptr() for s in range(S)]) for p in range(3)]
@@ -51,7 +52,7 @@ def test_slots_follow_the_lru_and_hold_the_routed_experts():
     for step in range(40):
         layer = step % L
         ids = rng.choice(E, size=K, replace=False)
-        so, mo = Tensor.empty((K,), dtype=DType.int64, device=dev), Tensor.empty((K,), dtype=DType.int64,
+        so, mo = _nt.empty((K,), dtype=DType.int64, device=dev), _nt.empty((K,), dtype=DType.int64,
                                                                                            device=dev)
         expert_slot_assign_kernel[(1,)](i64(ids), slot_of, owner, stamp, clock, so, mo, layer * E, S, TOP_K=K,
                                         BLOCK_S=triton.next_power_of_2(S))

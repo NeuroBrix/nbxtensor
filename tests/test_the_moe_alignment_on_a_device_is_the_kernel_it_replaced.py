@@ -17,6 +17,7 @@ The replaced kernels took about 330 ms there at that n.
 
 A card test: on a host with no device it skips by name. It runs on a V100 card job and on the reference Apple Silicon
 host (Metal), the same file."""
+import nbxtensor.tensor as _nt
 import time
 
 import numpy as np
@@ -73,7 +74,7 @@ def _old(ids, bs, E):
     n = ids.size
     BE, nb = moe_align_classes(E, n)
     max_total, max_blocks = B.sizes(n, bs, E)
-    e = lambda size: Tensor.empty((size,), dtype=DType.int64, device="cuda:0")  # noqa: E731
+    e = lambda size: _nt.empty((size,), dtype=DType.int64, device="cuda:0")  # noqa: E731
     sids, eids, npad = e(max_total), e(max_blocks), e(1)
     B.launch_before(Tensor.from_numpy(ids).to(device="cuda:0"), e(E), e(E), npad, sids, eids, n, max_total, bs,
                     BE, E, nb)

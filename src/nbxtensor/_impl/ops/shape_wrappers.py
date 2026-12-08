@@ -1,7 +1,7 @@
 """Shape and copy wrappers: concatenation, stacking, padding, flips, rolls, repeats, triangles, pixel (un)shuffle, upsampling, broadcasting. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -235,7 +235,7 @@ def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
     N, C, H, W = inp.shape
     gN, oH, oW, two = grid.shape
     out_spatial = oH * oW
-    out32 = Tensor.empty((N, C, oH, oW), dtype=DType.float32,
+    out32 = _nt.empty((N, C, oH, oW), dtype=DType.float32,
                             device=inp.device)
     inp32 = inp.to(DType.float32)
     grid32 = grid.to(DType.float32)
@@ -259,7 +259,7 @@ def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
 
 def copy_to(x, dtype: object) :
     x = x.contiguous()
-    output = Tensor.empty_like(x, dtype=dtype)
+    output = _nt.empty_like(x, dtype=dtype)
     set_device(x)
     copy_forward_kernel[_ew._1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -323,7 +323,7 @@ def upsample_nearest2d_wrapper(
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
     reciprocal_scale_w = (1.0 / scales_w) if scales_w is not None else (IW / OW)
 
-    output = Tensor.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
     total_threads = OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
@@ -340,7 +340,7 @@ def upsample_nearest2d_wrapper(
 def triu_wrapper(x, diagonal: int = 0) :
     """Upper triangular. Wrapper from FlagGems."""
     x = x.contiguous()
-    out = Tensor.empty_like(x)
+    out = _nt.empty_like(x)
     assert x.ndim >= 2
     M, N = x.shape[-2:]
 
@@ -367,7 +367,7 @@ def triu_wrapper(x, diagonal: int = 0) :
 def tril_wrapper(x, diagonal: int = 0) :
     """Lower triangular. Adapted from FlagGems triu."""
     x = x.contiguous()
-    out = Tensor.empty_like(x)
+    out = _nt.empty_like(x)
     assert x.ndim >= 2
     M, N = x.shape[-2:]
 
@@ -398,7 +398,7 @@ def tril_wrapper(x, diagonal: int = 0) :
 def roll_wrapper(x, shifts, dims=None):
     """Circular shift along given dim(s) — `torch.roll` semantics.
 
-    R33-pure: decomposed into `narrow` + `Tensor.cat`, no new
+    R33-pure: decomposed into `narrow` + `cat`, no new
     Triton kernel. A roll by `s` on a dim of size `n` is
     `cat([x[..., n-s:, ...], x[..., :n-s, ...]], dim)`. Used by
     Swin-attention models (Swin2SR / SwinIR / HAT) for the cyclic
@@ -412,7 +412,7 @@ def roll_wrapper(x, shifts, dims=None):
         s = int(shifts if isinstance(shifts, int) else shifts[0]) % n
         if s == 0:
             return x
-        rolled = Tensor.cat(
+        rolled = _nt.cat(
             [flat.narrow(0, n - s, s), flat.narrow(0, 0, n - s)], dim=0)
         return rolled.view(*x.shape)
 
@@ -435,7 +435,7 @@ def roll_wrapper(x, shifts, dims=None):
             moves.append([(dim, n - s, 0, s), (dim, 0, s, n - s)])     # (dim, from, to, length)
     if not moves:
         return x.contiguous()
-    out = Tensor.empty(tuple(x.shape), device=x.device, dtype=x.dtype)
+    out = _nt.empty(tuple(x.shape), device=x.device, dtype=x.dtype)
     for blocks in product(*moves):
         src, dst = x, out
         for dim, frm, to, length in blocks:
@@ -455,14 +455,14 @@ def flip_wrapper(x, dims) :
     for dim in dims:
         dim = dim % result.ndim
         if result.ndim == 1:
-            output = Tensor.empty_like(result)
+            output = _nt.empty_like(result)
             set_device(result)
             flip_1d_kernel[_ew._1d_grid(result.numel())](
                 result, output, result.numel(),
                 **_ew_meta(result.numel()))
             result = output
         else:
-            output = Tensor.empty_like(result)
+            output = _nt.empty_like(result)
             n_elements = result.numel()
             dim_size = result.shape[dim]
             # stride_dim = product of dims after flip dim
@@ -535,7 +535,7 @@ def pixel_shuffle_wrapper(x, upscale_factor: int) :
     C_out = C_in // (r * r)
     OH, OW = H * r, W * r
     x = x.contiguous()
-    output = Tensor.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
     set_device(x)
@@ -586,7 +586,7 @@ def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
     C_out = C_in_view // (r * r)
     OH, OW = H * r, W * r
 
-    output = Tensor.empty((N, C_out, OH, OW),
+    output = _nt.empty((N, C_out, OH, OW),
                              device=view.device, dtype=view.dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
@@ -606,7 +606,7 @@ def pixel_unshuffle_wrapper(x, downscale_factor: int) :
     C_out = C * r * r
     OH, OW = IH // r, IW // r
     x = x.contiguous()
-    output = Tensor.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
     set_device(x)
@@ -638,7 +638,7 @@ def upsample_nearest3d_wrapper(
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
     reciprocal_scale_w = (1.0 / scales_w) if scales_w is not None else (IW / OW)
 
-    output = Tensor.empty((N, C, OD, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OD, OH, OW), device=x.device, dtype=x.dtype)
     total_threads = OD * OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
@@ -666,7 +666,7 @@ def repeat_interleave_self_int_wrapper(
     output_shape[dim] *= repeats
 
     if repeats == 0:
-        return Tensor.empty(output_shape, dtype=inp.dtype, device=inp.device)
+        return _nt.empty(output_shape, dtype=inp.dtype, device=inp.device)
 
     # Use expand + clone to implement the stride trick
     view_shape = inp_shape[:dim + 1] + [repeats] + inp_shape[dim + 1:]
@@ -686,13 +686,13 @@ def repeat_interleave_tensor_wrapper(
     if repeats.size(0) == 0:
         # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
         # to launch.
-        return Tensor.empty((0,), dtype=repeats.dtype, device=repeats.device)
+        return _nt.empty((0,), dtype=repeats.dtype, device=repeats.device)
     # Tensor has no .cumsum()/[-1] — use the cumsum wrapper + select/item
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)
     result_size = int(cumsum.select(0, -1).item())
 
-    out = Tensor.empty((result_size,), dtype=repeats.dtype, device=repeats.device)
+    out = _nt.empty((result_size,), dtype=repeats.dtype, device=repeats.device)
     size = repeats.size(0)
 
     BLOCK_SIZE = 32
@@ -770,7 +770,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
 
     if ndim > 5:
         raise NotImplementedError(f"constant_pad_nd: {ndim}-D input; the one-pass kernel takes up to 5 dims")
-    output = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
+    output = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
     total = output.numel()
 
     if total == 0:
@@ -840,7 +840,7 @@ def pad_wrapper(x, pad_list, mode: str = "constant",
     arg ('constant'/'reflect'/'replicate') rather than lowering to the
     `aten::reflection_padNd` op, so the per-rank kernels must be reached from
     here too. The reflection/replication wrappers below are R33-pure
-    (flip + narrow + Tensor.cat — no new kernel), so reflect/replicate are
+    (flip + narrow + cat — no new kernel), so reflect/replicate are
     real Triton paths, not torch fallbacks. The padded-dim count is the last-
     dim-first PyTorch convention: 2 entries → 1 dim, 4 → 2 dims.
     """
@@ -895,14 +895,14 @@ def reflection_pad1d_wrapper(x, pad_list) :
     if right > 0:
         parts.append(flip_wrapper(out.narrow(-1, L - 1 - right, right), [-1]))
     if len(parts) > 1:
-        out = Tensor.cat(parts, dim=-1).contiguous()
+        out = _nt.cat(parts, dim=-1).contiguous()
     return out
 
 
 def reflection_pad2d_wrapper(x, pad_list) :
     """Reflection pad 2D — `F.pad(mode='reflect')` semantics.
 
-    R33-pure: decomposed into `narrow` + `flip` + `Tensor.cat`,
+    R33-pure: decomposed into `narrow` + `flip` + `cat`,
     no new Triton kernel (flip is already a Triton kernel; cat and
     narrow are Triton-backed). Reflection excludes the edge pixel
     itself (PyTorch `reflect`, not `replicate`/`symmetric`): a left
@@ -927,7 +927,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
     if right > 0:
         parts.append(flip_wrapper(out.narrow(-1, W - 1 - right, right), [-1]))
     if len(parts) > 1:
-        out = Tensor.cat(parts, dim=-1).contiguous()
+        out = _nt.cat(parts, dim=-1).contiguous()
 
     # --- Height axis (dim=-2), on the width-padded tensor ---
     H = out.shape[-2]
@@ -938,7 +938,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
     if bottom > 0:
         parts.append(flip_wrapper(out.narrow(-2, H - 1 - bottom, bottom), [-2]))
     if len(parts) > 1:
-        out = Tensor.cat(parts, dim=-2).contiguous()
+        out = _nt.cat(parts, dim=-2).contiguous()
 
     return out
 
@@ -946,7 +946,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
 def _reflect_pad_axis(out, axis, before, after):
     """Reflect (mirror, excluding the edge element — PyTorch `reflect`)
     `before`/`after` slices along `axis` and cat. R33-pure: narrow + flip +
-    Tensor.cat (no new kernel), the per-axis core of reflection_pad2d_wrapper.
+    cat (no new kernel), the per-axis core of reflection_pad2d_wrapper.
     """
     if before <= 0 and after <= 0:
         return out
@@ -957,7 +957,7 @@ def _reflect_pad_axis(out, axis, before, after):
     parts.append(out)
     if after > 0:
         parts.append(flip_wrapper(out.narrow(axis, L - 1 - after, after), [axis]))
-    return Tensor.cat(parts, dim=axis).contiguous()
+    return _nt.cat(parts, dim=axis).contiguous()
 
 
 def reflection_pad3d_wrapper(x, pad_list) :
@@ -992,7 +992,7 @@ def _replication_pad_last(x, pad_list, n_axes: int):
     out_shape = list(x.shape)
     for k in range(n_axes):
         out_shape[ndim - 1 - k] += pads[2 * k] + pads[2 * k + 1]
-    output = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
+    output = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
     total = output.numel()
     if total == 0:
         return output

@@ -140,9 +140,10 @@ def assert_block(pipe: Pipeline, layout) -> Any:
     and after every flush (`metal_device.MetalRuntime.flush`)."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     held = _ASSERT_BLOCKS.get(id(pipe))
     if held is None:
-        block = Tensor.zeros((max(int(layout.nbytes) // 4, 1),), dtype=DType.int32, device="cuda:0")
+        block = _nt.zeros((max(int(layout.nbytes) // 4, 1),), dtype=DType.int32, device="cuda:0")
         held = _ASSERT_BLOCKS[id(pipe)] = (layout, block)
     _PENDING[id(pipe)] = held
     return held[1]

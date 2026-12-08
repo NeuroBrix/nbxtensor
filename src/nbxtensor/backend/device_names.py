@@ -36,13 +36,13 @@ def accelerator_index(device) -> Optional[int]:
 
 
 def to_named_device(tensor, device):
-    """`tensor` (a Tensor or a QuantizedTensor) on the device `device` names: "cpu" -> `to_cpu()`, an accelerator
-    -> `to_cuda(ordinal)` (the move every backend dispatches: a Tensor on Metal reports "cuda" too). A name that is
+    """`tensor` (a Tensor or a QuantizedTensor) on the device `device` names: "cpu" -> `to_host()`, an accelerator
+    -> `to_device(ordinal)` (the move every backend dispatches: a Tensor on Metal reports "cuda" too). A name that is
     neither moves nothing."""
     if str(device).partition(":")[0] == "cpu":
-        return tensor.to_cpu()
+        return tensor.to_host()
     idx = accelerator_index(device)
-    return tensor if idx is None else tensor.to_cuda(idx)
+    return tensor if idx is None else tensor.to_device(idx)
 
 
 def synchronize_named(device=None) -> None:

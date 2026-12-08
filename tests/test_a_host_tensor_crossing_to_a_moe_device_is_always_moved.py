@@ -30,7 +30,7 @@ def test_a_host_tensor_whose_index_is_the_target_is_moved(monkeypatch):
     record = lambda t, dev: (moved.append((t, dev)), "moved")[1]  # noqa: E731
     monkeypatch.setattr(moe_multi_device, "transfer_tensor", record)
     monkeypatch.setattr(moe_fused, "transfer_tensor", record, raising=False)
-    host = Tensor.empty_cpu((4,), DType.float32)
+    host = Tensor.empty_host((4,), DType.float32)
     host._device_idx = 0
     assert host.is_cpu
     assert _fused_transfer()(host, 0) == "moved", "a host tensor with index 0 was handed to device 0 unmoved"

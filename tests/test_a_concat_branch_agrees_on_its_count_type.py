@@ -15,6 +15,7 @@ warmup with one count above 2^31 and the others below, on a CUDA device with onl
 
 Run: python -m pytest tests/unit/kernels/test_a_concat_branch_agrees_on_its_count_type.py
 """
+import nbxtensor.tensor as _nt
 import pytest
 torch = pytest.importorskip("torch")
 
@@ -45,5 +46,5 @@ def test_one_element_inputs_take_the_constexpr_form_and_still_run():
     from nbxtensor.tensor import Tensor
     g = lambda x: Tensor.from_numpy(x).to("cuda")
     one, two = np.array([1.5], dtype=np.float32), np.array([-2.0], dtype=np.float32)
-    assert np.array_equal(Tensor.cat([g(one), g(two)], dim=0).to("cpu").numpy(), np.concatenate([one, two]))
-    assert np.array_equal(Tensor.stack([g(one), g(two)], dim=0).to("cpu").numpy(), np.stack([one, two], 0))
+    assert np.array_equal(_nt.cat([g(one), g(two)], dim=0).to("cpu").numpy(), np.concatenate([one, two]))
+    assert np.array_equal(_nt.stack([g(one), g(two)], dim=0).to("cpu").numpy(), np.stack([one, two], 0))

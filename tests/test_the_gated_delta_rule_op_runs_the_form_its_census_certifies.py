@@ -112,7 +112,7 @@ def test_an_unreadable_census_is_refused_by_name(tmp_path, monkeypatch):
 
 
 def _ops(B, L, dt=F32, Hk=16, Hv=48, dk=128, dv=128):
-    t = lambda shape, d=dt: Tensor.empty_cpu(tuple(shape), dtype=d)
+    t = lambda shape, d=dt: Tensor.empty_host(tuple(shape), dtype=d)
     return (t((B, L, Hk, dk)), t((B, L, Hk, dk)), t((B, L, Hv, dv)), t((B, L, Hv), F32), t((B, L, Hv)),
             t((B, Hv, dk, dv), F32))
 

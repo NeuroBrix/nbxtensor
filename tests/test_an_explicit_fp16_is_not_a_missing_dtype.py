@@ -10,6 +10,7 @@ a masked -inf stored in a bool reads back as 1: an additive mask that adds +1 in
 
 Injection: this test is RED on the tree before the fix (the four sites tested `dtype` by
 truthiness) — the fix's own proof; restoring any one site turns its case RED."""
+import nbxtensor.tensor as _nt
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ def _capture(monkeypatch, name):
     def factory(shape, dtype=None, device=None):
         seen["dtype"] = dtype
         return SimpleNamespace(shape=shape, dtype=dtype)
-    monkeypatch.setattr(Tensor, name, staticmethod(factory))
+    monkeypatch.setattr(_nt, name, factory)
     return seen
 
 
@@ -35,14 +36,14 @@ def test_a_like_op_honours_the_dtype_it_is_given(monkeypatch, like, factory, wan
     assert not bool(DType.float16)          # the trap itself: fp16 is the IntEnum's 0
     seen = _capture(monkeypatch, factory)
     other = SimpleNamespace(_shape=(2, 3), _dtype=DType.bool_, _device="cuda:0", _device_idx=0)
-    getattr(Tensor, like)(other, dtype=want)
+    getattr(_nt, like)(other, dtype=want)
     assert seen["dtype"] == want
 
 
 def test_a_like_op_without_a_dtype_follows_its_template(monkeypatch):
     seen = _capture(monkeypatch, "zeros")
     other = SimpleNamespace(_shape=(2,), _dtype=DType.bool_, _device="cuda:0", _device_idx=0)
-    Tensor.zeros_like(other)
+    _nt.zeros_like(other)
     assert seen["dtype"] == DType.bool_
 
 

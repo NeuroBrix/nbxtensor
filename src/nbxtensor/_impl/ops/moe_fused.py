@@ -19,6 +19,7 @@ activations' again on return. Moved from the NeuroBrix engine's triton/moe.py (2
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import logging
 
 import numpy as np
@@ -58,7 +59,7 @@ class StackedSlabPromotion:
         t = self._fetch(tid)
         if t is not None and getattr(t, "_device", "cuda") == "cpu":
             self.per_call = True
-            return t.to_cuda(self._device_idx)
+            return t.to_device(self._device_idx)
         return t
 
 
@@ -92,7 +93,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     logs then). log_memory: log the device's live bytes around a host promotion."""
     _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights)
     c = _Call(top_k, num_experts, store, layer, dump, label)
-    c.act_dev = hidden_states.device_idx
+    c.act_dev = hidden_states._device_idx
     _use(c.act_dev)
     blended = topk_indices is not None or topk_weights is not None
     if blended:
@@ -165,7 +166,7 @@ def _promote(c: _Call) -> None:
     allocation may reuse their addresses, which a cached table would then serve stale."""
     if c.memory_log:
         _log_memory(c, "pre-promote")
-    c.experts = tuple([w.to_cuda(c.act_dev) if getattr(w, '_device', 'cuda') == 'cpu' else w for w in lst]
+    c.experts = tuple([w.to_device(c.act_dev) if getattr(w, '_device', 'cuda') == 'cpu' else w for w in lst]
                       for lst in c.experts)
     if c.memory_log:
         _log_memory(c, "post-promote")
@@ -357,12 +358,12 @@ def _log_placement(c: _Call, dev: int, hidden, scores, aligned) -> None:
     s, e, n = aligned
     g = c.tables.gate_ptrs[dev]
     _log.debug(f"[MOE_DIAG] {c.label} dev={dev} act_dev={c.act_dev} "
-               f"h=(d{hidden.device_idx},{hidden.shape},{hidden.data_ptr():#x}) "
-               f"scores=(d{scores.device_idx},{scores.shape}) "
-               f"sorted=(d{s.device_idx},{s.shape}) "
-               f"expids=(d{e.device_idx},{e.shape}) "
-               f"npad=(d{n.device_idx}) "
-               f"tbl_gate=(d{g.device_idx},{g.shape},{g.data_ptr():#x}) "
+               f"h=(d{hidden._device_idx},{hidden.shape},{hidden.data_ptr():#x}) "
+               f"scores=(d{scores._device_idx},{scores.shape}) "
+               f"sorted=(d{s._device_idx},{s.shape}) "
+               f"expids=(d{e._device_idx},{e.shape}) "
+               f"npad=(d{n._device_idx}) "
+               f"tbl_gate=(d{g._device_idx},{g.shape},{g.data_ptr():#x}) "
                f"M={c.M} topk={c.top_k}")
 
 
@@ -383,16 +384,16 @@ def _three_passes(c: _Call, dev: int, hidden, route):
     padded = route[1][0].shape[0]
     if c.dump is not None:
         _log_strides(c, dev, route[1])
-    gate_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    gate_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "gate", hidden, gate_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "gate_out", gate_out)
-    up_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    up_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "up", hidden, up_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "up_out", up_out)
     gate_silu = _elementwise.silu(gate_out)
     activated = _elementwise.mul(gate_silu, up_out)
     _dump(c, "activated", activated)
-    down_out = Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
+    down_out = _nt.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "down", activated, down_out, (c.K, c.n_gate, True, False), route)
     _dump(c, "down_out", down_out)
     result = down_out.narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
@@ -462,9 +463,9 @@ def _store_grouped(c: _Call):
     dt = c.hidden.nbx_dtype
     padded = sorted_ids.shape[0]
     DeviceAllocator.set_device(dev)
-    outs = (Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
+    outs = (_nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            _nt.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
     for lo, hi, experts in groups:
         _store_run(c, (sorted_ids, expert_ids), (lo, hi), experts, outs)
     result = outs[2].narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)

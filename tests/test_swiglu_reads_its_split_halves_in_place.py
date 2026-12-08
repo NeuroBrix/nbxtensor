@@ -27,7 +27,7 @@ def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(mon
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
     rng = np.random.default_rng(0)
     host = rng.standard_normal((2, 7, 64)).astype(np.float32)
-    fused = Tensor.from_numpy(host).to_cuda(0)
+    fused = Tensor.from_numpy(host).to_device(0)
     gate, up = fused[:, :, :32], fused[:, :, 32:]
     sizes = []
     orig = DeviceAllocator.malloc_direct

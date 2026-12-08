@@ -1,7 +1,7 @@
 """Normalisation wrappers: layer, RMS, group and batch norm, weight norm, vector norms. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -224,9 +224,9 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     batch_dim = x.numel() // feat_dim
 
     x_2d = x.contiguous().view(batch_dim, feat_dim)
-    output_2d = Tensor.empty_like(x_2d)
-    mean = Tensor.empty(batch_dim, dtype=DType.float32, device=x.device)
-    inv_std = Tensor.empty(batch_dim, dtype=DType.float32, device=x.device)
+    output_2d = _nt.empty_like(x_2d)
+    mean = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
+    inv_std = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
 
     has_weight = weight is not None
     has_bias = bias is not None and has_weight
@@ -297,7 +297,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
         # paying for a second 8 GiB allocation.
         output_2d = x_2d
     else:
-        output_2d = Tensor.empty(x_2d.shape, dtype=out_dt, device=x_2d.device)
+        output_2d = _nt.empty(x_2d.shape, dtype=out_dt, device=x_2d.device)
 
     has_weight = weight is not None
     w_round = _rms_weight_round_code(weight_dtype if weight_dtype is not None else weight.nbx_dtype) if has_weight else 0
@@ -358,9 +358,9 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-5):
     HxW = x.numel() // (N * C)
     group_size = C // num_groups
 
-    y = Tensor.empty_like(x)
-    mean = Tensor.empty((N, num_groups), dtype=DType.float32, device=x.device)
-    rstd = Tensor.empty((N, num_groups), dtype=DType.float32, device=x.device)
+    y = _nt.empty_like(x)
+    mean = _nt.empty((N, num_groups), dtype=DType.float32, device=x.device)
+    rstd = _nt.empty((N, num_groups), dtype=DType.float32, device=x.device)
 
     grid = (N * num_groups,)
     set_device(x)
@@ -426,9 +426,9 @@ def batch_norm_wrapper(
     # x is now [N, C, spatial_dim]
     N, C, spatial = x.shape
 
-    output = Tensor.empty_like(x)
-    mean_out = Tensor.empty(C, dtype=DType.float32, device=x.device)
-    inv_std_out = Tensor.empty(C, dtype=DType.float32, device=x.device)
+    output = _nt.empty_like(x)
+    mean_out = _nt.empty(C, dtype=DType.float32, device=x.device)
+    inv_std_out = _nt.empty(C, dtype=DType.float32, device=x.device)
 
     grid = (C,)
     xc = x.contiguous()
@@ -482,7 +482,7 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False) :
     out_shape = [shape[i] for i in range(x.ndim)]
     for d in dim_list:
         out_shape[d] = 1
-    out = Tensor.empty(M, dtype=DType.float32, device=x.device)
+    out = _nt.empty(M, dtype=DType.float32, device=x.device)
 
     grid, _bm, _bn = _ew._reduction_tile(M)
 
@@ -518,8 +518,8 @@ def weight_norm_interface_wrapper(
     """
     v = v.contiguous()
     g = g.contiguous()
-    output = Tensor.empty_like(v)
-    norm = Tensor.empty_like(g)
+    output = _nt.empty_like(v)
+    norm = _nt.empty_like(g)
     eps = 1e-45
 
     if dim == 0:
@@ -563,7 +563,7 @@ def normal_wrapper(*args, **kwargs) :
         device = str('cuda')
     output = _ew._stream_draw("normal", size, dtype, device)
     if output is None:
-        output = Tensor.empty(size, dtype=dtype, device=device)
+        output = _nt.empty(size, dtype=dtype, device=device)
         n = output.numel()
         if n == 0:
             return output
@@ -587,8 +587,8 @@ def group_norm_statistics(x, num_groups: int, eps: float):
     if C % int(num_groups):
         raise ValueError(f"tiled group norm: {C} channels in {num_groups} groups")
     HW = x.numel() // (N * C)
-    mean = Tensor.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
-    rstd = Tensor.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
+    mean = _nt.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
+    rstd = _nt.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
     set_device(x)
     group_norm_stats_kernel[(N * int(num_groups),)](x, mean, rstd, C // int(num_groups), C, HW, int(num_groups),
                                                      float(eps), BLOCK_SIZE=TILED_NORM_BLOCK, num_warps=TILED_NORM_WARPS)
@@ -603,8 +603,8 @@ def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
     N, C = int(x.shape[0]), int(x.shape[1])
     HW = x.numel() // (N * C)
     if mean._device != "cuda" or getattr(mean, "_device_idx", None) != getattr(x, "_device_idx", None):
-        mean, rstd = mean.to_cuda(x._device_idx), rstd.to_cuda(x._device_idx)
-    y = Tensor.empty_like(x)
+        mean, rstd = mean.to_device(x._device_idx), rstd.to_device(x._device_idx)
+    y = _nt.empty_like(x)
     set_device(x)
     group_norm_apply_kernel[(N * int(num_groups),)](
         x, y, weight if weight is not None else x, bias if bias is not None else x, mean, rstd,

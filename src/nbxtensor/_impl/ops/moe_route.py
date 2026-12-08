@@ -70,6 +70,7 @@ its op census (the primitives it uses per backend, the keys a card certifies, th
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import math
 
 import triton
@@ -317,8 +318,8 @@ def moe_route(hidden, router_weight, *, choice_bias, score_fn, top_k, n_group, t
                          group_score=group_score, fill=float(fill), renorm_eps=renorm_eps, scale=float(scale))
     top_k, n_group = int(top_k), int(n_group)
     lead = tuple(hidden.shape)[:-1]
-    indices = Tensor.empty(lead + (top_k,), dtype=DType.int64, device=hidden.device)
-    weights = Tensor.empty(lead + (top_k,), dtype=DType.float32, device=hidden.device)
+    indices = _nt.empty(lead + (top_k,), dtype=DType.int64, device=hidden.device)
+    weights = _nt.empty(lead + (top_k,), dtype=DType.float32, device=hidden.device)
     set_device(hidden)
     _launch(hidden, router_weight, choice_bias, indices, weights, B, T, H, E, score_fn=score_fn, top_k=top_k,
             n_group=n_group, topk_group=topk_group, group_score=group_score, fill=fill, renorm_eps=renorm_eps,

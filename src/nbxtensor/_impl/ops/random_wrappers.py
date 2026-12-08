@@ -1,7 +1,7 @@
 """Random wrappers: rand, randn, uniform, multinomial, dropout, the seeded draws. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
-
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -209,7 +209,7 @@ def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
     if not train or p == 0.0:
         # Inference mode: passthrough
         x = x.contiguous()
-        output = Tensor.empty_like(x)
+        output = _nt.empty_like(x)
         set_device(x)
         dropout_inference_kernel[_ew._1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
         return output
@@ -252,7 +252,7 @@ def rand_wrapper(*args, **kwargs) :
     drawn = _ew._stream_draw("uniform", size, dtype, device)
     if drawn is not None:
         return drawn
-    output = Tensor.empty(size, dtype=dtype, device=device)
+    output = _nt.empty(size, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -275,7 +275,7 @@ def randn_wrapper(*args, **kwargs) :
     drawn = _ew._stream_draw("normal", size, dtype, device)
     if drawn is not None:
         return drawn
-    output = Tensor.empty(size, dtype=dtype, device=device)
+    output = _nt.empty(size, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -293,7 +293,7 @@ def rand_like_wrapper(x, **kwargs) :
     drawn = _ew._stream_draw("uniform", x.shape, kwargs.get('dtype', x._dtype), device)
     if drawn is not None:
         return drawn
-    output = Tensor.empty(x.shape, dtype=dtype, device=device)
+    output = _nt.empty(x.shape, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -314,7 +314,7 @@ def randn_like_wrapper(x, **kwargs) :
     drawn = _ew._stream_draw("normal", x.shape, kwargs.get('dtype', x._dtype), device)
     if drawn is not None:
         return drawn
-    output = Tensor.empty(x.shape, dtype=dtype, device=device)
+    output = _nt.empty(x.shape, dtype=dtype, device=device)
     n = output.numel()
     if n == 0:
         return output
@@ -364,7 +364,7 @@ def multinomial_wrapper(x, num_samples: int,
     if num_samples == 1:
         # Single sample: Gumbel-max trick
         # gumbel = -log(-log(uniform(0,1)))
-        gumbel = Tensor.empty_like(probs)
+        gumbel = _nt.empty_like(probs)
         n = gumbel.numel()
         seed = _draw_seed()
         rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
@@ -377,7 +377,7 @@ def multinomial_wrapper(x, num_samples: int,
         # Multiple samples: repeated Gumbel-max
         all_indices = []
         for _ in range(num_samples):
-            gumbel = Tensor.empty_like(probs)
+            gumbel = _nt.empty_like(probs)
             n = gumbel.numel()
             seed = _draw_seed()
             rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
@@ -386,7 +386,7 @@ def multinomial_wrapper(x, num_samples: int,
             log_probs = _ew.clamp(_ew.log_wrapper(probs), min_val=-1e30)
             scores = _ew.add(log_probs, gumbel)
             all_indices.append(_red.argmax_wrapper(scores, dim=-1, keepdim=True))
-        indices = Tensor.cat(all_indices, dim=-1)
+        indices = _nt.cat(all_indices, dim=-1)
 
     if squeeze_out:
         indices = indices.squeeze(0)

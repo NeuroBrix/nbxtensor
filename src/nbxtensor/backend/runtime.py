@@ -403,8 +403,8 @@ def device_label(tensor) -> str:
     """How a tensor's placement should READ in a message, e.g. "metal:0".
 
     `Tensor._device` is the engine's internal token for "device memory"
-    and its value is the string `"cuda"` on every backend — `is_cuda()` and
-    the allocator paths are written against that token, so it is not a name
+    and its value is the string `"cuda"` on every backend — the allocator
+    paths are written against that token, so it is not a name
     to change. It is also not a name to PRINT: on an Apple machine a refusal
     that says `arg0=cuda:0` is telling the reader something false about the
     hardware, and the first Metal diagnostics did exactly that.

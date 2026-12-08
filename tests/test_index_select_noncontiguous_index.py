@@ -9,6 +9,7 @@ stride `(3,)`. Both `index_select_mid_kernel` (`dim != x.ndim - 1`) and
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import ast
 import ctypes
 from pathlib import Path
@@ -34,7 +35,7 @@ _DTYPE_MAP = {
 
 def _cpu_tensor(arr: np.ndarray) -> Tensor:
     arr_c = np.ascontiguousarray(arr)
-    t = Tensor.empty_cpu(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
+    t = Tensor.empty_host(arr_c.shape, _DTYPE_MAP[arr_c.dtype])
     if arr_c.nbytes:
         ctypes.memmove(t.data_ptr(), arr_c.ctypes.data, arr_c.nbytes)
     return t
@@ -103,12 +104,12 @@ def _make_fake_last_kernel(captured):
 @pytest.fixture
 def cpu_index_select(monkeypatch):
     captured = []
-    _orig_empty = Tensor.empty
+    _orig_empty = _nt.empty
     def _cpu_empty(shape, dtype, device="cuda"):
         if "cpu" in str(device).lower():
-            return Tensor.empty_cpu(shape, dtype)
+            return Tensor.empty_host(shape, dtype)
         return _orig_empty(shape, dtype, device=device)
-    monkeypatch.setattr(Tensor, "empty", staticmethod(_cpu_empty))
+    monkeypatch.setattr(_nt, "empty", _cpu_empty)
     monkeypatch.setattr(_isel, "index_select_mid_kernel", _make_fake_mid_kernel(captured))
     monkeypatch.setattr(_iw, "index_select_kernel", _make_fake_last_kernel(captured))
     monkeypatch.setattr(_iw, "set_device", lambda *a, **kw: None)

@@ -128,7 +128,7 @@ def test_a_parked_tensor_comes_back_once_with_its_bytes(dt):
 def _host_weights(seed, pinned=("w0",)):
     rng = np.random.default_rng(seed)
     arrs = {f"w{i}": rng.standard_normal((17, 33)).astype(np.float16) for i in range(3)}
-    hosts = {k: Tensor.from_numpy(v, device=0).to_cpu(pinned=k in pinned) for k, v in arrs.items()}
+    hosts = {k: Tensor.from_numpy(v, device=0).to_host(pinned=k in pinned) for k, v in arrs.items()}
     return arrs, hosts
 
 

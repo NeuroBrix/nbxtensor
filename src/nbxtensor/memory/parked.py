@@ -30,7 +30,7 @@ class ParkedTensor:
 
     def __init__(self, t: Any):
         on_device = t._device == "cuda"
-        self._host = t.to_cpu(pinned=on_device)
+        self._host = t.to_host(pinned=on_device)
         self._device: Optional[int] = getattr(t, "_device_idx", 0) if on_device else None
         self.shape: Tuple[int, ...] = tuple(t.shape)
         self.dtype = t.dtype
@@ -44,4 +44,4 @@ class ParkedTensor:
         h, self._host = self._host, None
         if h is None:
             raise AlreadyUploaded("a parked tensor is uploaded once; this one already was")
-        return h if self._device is None else h.to_cuda(self._device)
+        return h if self._device is None else h.to_device(self._device)
