@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+import nbxtensor
 import nbxtensor._impl.ops.wrappers as W
 from nbxtensor._impl.ops import moe_route as M
 
-VOLTA = Path(M.__file__).resolve().parents[1] / "backend" / "devices" / "nvidia" / "volta.yml"
+VOLTA = Path(nbxtensor.__file__).resolve().parent / "backend" / "devices" / "nvidia" / "volta.yml"
 #: the certified Volta table's winners (experts, BLOCK_H, warps), every dtype of its eight keys
 CERTIFIED = [(160, 128, 8), (256, 128, 8), (256, 64, 8), (64, 32, 8), (64, 128, 4)]
 

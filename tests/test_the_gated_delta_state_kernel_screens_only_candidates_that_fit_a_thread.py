@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+import nbxtensor
 import nbxtensor._impl.ops.wrappers as W
 from nbxtensor._impl.ops import gated_delta_rule_chunked as G
 
-VOLTA = Path(G.__file__).resolve().parents[1] / "backend" / "devices" / "nvidia" / "volta.yml"
+VOLTA = Path(nbxtensor.__file__).resolve().parent / "backend" / "devices" / "nvidia" / "volta.yml"
 PROBE = {"BT": G.GATED_DELTA_RULE_CHUNK, "BLOCK_K": 128}          # the cold probe's key: dk 128
 WINNER = (16, 8)                                                    # the cold probe's chosen tile: BV 16, 8 warps
 
