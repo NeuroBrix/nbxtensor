@@ -1,7 +1,7 @@
-"""How many rows a matrix product may have and still keep its float32 store is a FACT, never a number in the code
-(card 1963, ORCH 08/12 02:48 and 03:01): the library ships it as data with its evidence (`policy.yml`,
+"""How many rows a matrix product may have and still keep its float32 store is a FACT, never a number in the code:
+the library ships it as data with its evidence (`policy.yml`,
 `shipped_decode_rows_full_precision`), so a standalone user needs no call; an application overrides it through the
-public `set_compute(decode_rows_full_precision=N)`; NeuroBrix always passes its own dtype brick's value.
+public `set_compute(decode_rows_full_precision=N)`; an application with its own dtype rule passes that value.
 
 What it would do if the claim were wrong: a literal row bound left in the store rule keeps a 6-row half product in
 half when the fact says 8 (red); an unset record does not read the shipped value (red); a shipped file without a
