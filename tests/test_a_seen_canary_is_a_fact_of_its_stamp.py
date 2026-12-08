@@ -117,3 +117,41 @@ def test_the_identity_names_the_guard_code_and_the_driver(monkeypatch):
         raise NotImplementedError("this driver reports no version")
     monkeypatch.setattr(launcher, "driver_identity", no_version)
     assert ew_proof.guard_identity() is None
+
+
+def test_the_guard_code_covers_the_guarded_memory_of_every_backend():
+    for name in ("nbxtensor.memory.guarded", "nbxtensor.memory.vmm", "nbxtensor.memory.metal",
+                 "nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child"):
+        assert name in ew_proof.GUARD_MODULES
+
+
+def test_a_changed_guard_module_is_another_guard_code(monkeypatch, tmp_path):
+    import importlib.util
+    from nbxtensor.backend import launcher
+    monkeypatch.setattr(launcher, "driver_identity", lambda: "cuda 535.309.01 api 12020")
+    before = ew_proof.guard_identity()["guard_code"]
+    real = importlib.util.find_spec
+    changed = tmp_path / "vmm.py"
+    changed.write_text(open(real("nbxtensor.memory.vmm").origin).read() + "\n# the unmapped granule moved\n")
+
+    class _Spec:
+        origin = str(changed)
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a: _Spec() if name == "nbxtensor.memory.vmm" else real(name, *a))
+    assert ew_proof.guard_identity()["guard_code"] != before
+
+
+def test_the_cuda_driver_is_named_by_its_release_not_its_api_level(monkeypatch):
+    from nbxtensor.backend import launcher, process_memory
+
+    class _Lib:
+        def cuDriverGetVersion(self, ref):
+            ref._obj.value = 12020
+            return 0
+    drv = launcher.CudaDriver.__new__(launcher.CudaDriver)
+    drv.lib = _Lib()
+    monkeypatch.setattr(process_memory, "driver_release", lambda: "535.309.01")
+    assert drv.version() == "535.309.01 api 12020"
+    monkeypatch.setattr(process_memory, "driver_release", lambda: None)
+    with pytest.raises(NotImplementedError, match="no driver release"):
+        drv.version()

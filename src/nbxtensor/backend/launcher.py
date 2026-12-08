@@ -561,10 +561,16 @@ class CudaDriver(ModuleDriver):
         self._arg_buffers: Dict[Tuple[int, tuple], tuple] = {}
 
     def version(self) -> str:
-        """`cuDriverGetVersion`: the driver's CUDA version, 1000 * major + 10 * minor."""
+        """The driver's release as NVML names it (`process_memory.driver_release`, e.g. 535.309.01) and its CUDA API
+        level (`cuDriverGetVersion`, 1000 * major + 10 * minor). The API level alone is shared by every release of a
+        branch, so a release NVML cannot name is refused by name."""
+        from nbxtensor.backend.process_memory import driver_release
+        release = driver_release()
+        if release is None:
+            raise NotImplementedError("CudaDriver: NVML names no driver release (nvmlSystemGetDriverVersion)")
         v = ctypes.c_int()
         self._check(self.lib.cuDriverGetVersion(ctypes.byref(v)), "cuDriverGetVersion")
-        return str(v.value)
+        return f"{release} api {v.value}"
 
     def _check(self, ret: int, what: str) -> None:
         """Raise a driver call's non-zero status by name, as a `faults.DeviceStatusError` carrying the call and the
