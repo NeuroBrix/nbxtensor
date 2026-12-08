@@ -656,6 +656,10 @@ def repeat_interleave_tensor_wrapper(
     repeats=[2,3,1] -> [0,0,1,1,1,2]
     """
     assert repeats.ndim == 1, "repeats must be a 1D tensor"
+    if repeats.size(0) == 0:
+        # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
+        # to launch.
+        return Tensor.empty((0,), dtype=repeats.dtype, device=repeats.device)
     # Tensor has no .cumsum()/[-1] — use the cumsum wrapper + select/item
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)
