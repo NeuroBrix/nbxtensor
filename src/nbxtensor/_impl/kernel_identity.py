@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Tuple
 
-__all__ = ["kernel_identity", "name_of", "kernel", "names", "REGISTRY", "RULE", "FORBIDDEN",
+__all__ = ["kernel_identity", "name_of", "kernel", "names", "REGISTRY", "TRAITS", "TRAIT_NAMES", "RULE", "FORBIDDEN",
            "KernelNameRefused", "KernelNameTaken", "KernelNameMissing"]
 
 RULE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
@@ -54,9 +54,16 @@ def _check(name: str) -> None:
                                 "never a backend, a vendor or where its code lives")
 
 
-def kernel_identity(name: str):
-    """Declare the stable name of the jit function this decorates; a malformed or taken name is refused at import."""
+TRAITS: Dict[str, Tuple[str, ...]] = {}     # name -> the traits its declaration set (the reader: `kernel_names.traits`)
+TRAIT_NAMES: Tuple[str, ...] = ("padded_row", "element_count_key", "matrix_unit_candidate")
+
+
+def kernel_identity(name: str, *, padded_row: bool = False, element_count_key: bool = False,
+                    matrix_unit_candidate: bool = False):
+    """Declare the stable name of the jit function this decorates, and the facts about its launch key a certifier
+    reads (`nbxtensor.kernel_names.KernelTraits`, field by field); a malformed or taken name is refused at import."""
     _check(name)
+    traits = tuple(t for t, on in zip(TRAIT_NAMES, (padded_row, element_count_key, matrix_unit_candidate)) if on)
 
     def declare(fn):
         held = REGISTRY.get(name)
@@ -64,6 +71,7 @@ def kernel_identity(name: str):
             raise KernelNameTaken(f"kernel name {name!r} is declared by {_where(held)} and again by {_where(fn)}")
         fn.__kernel_name__ = name
         REGISTRY[name] = fn
+        TRAITS[name] = traits
         return fn
 
     return declare

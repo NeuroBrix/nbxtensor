@@ -4,7 +4,8 @@ Every key, record and file the library writes about a kernel is filed under the 
 (`@kernel_identity("family.variant")`): its certified settings, its refusals, its census, its replay cache. Data
 written before kernels declared names is filed under the name of the kernel's function (`addmm_kernel`), of the
 module attribute that holds its tuner, or under its module path (`nbxtensor.ops.linalg_wrappers.addmm_kernel`).
-`renames()` reads every declaration and gives, for each of those recorded names, the stable name now in force;
+`traits(name)` gives what a kernel's declaration says about its launch key (`KernelTraits`). `renames()` reads every
+declaration and gives, for each of those recorded names, the stable name now in force;
 `rename_records(directory)` applies it to a directory of records, once:
 
     from nbxtensor import kernel_names
@@ -24,10 +25,37 @@ import os
 import pkgutil
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Tuple, Union
 
-__all__ = ["declared", "renames", "rename_records", "RenameRefused"]
+__all__ = ["declared", "traits", "KernelTraits", "renames", "rename_records", "RenameRefused"]
+
+
+@dataclass(frozen=True)
+class KernelTraits:
+    """What a kernel's declaration says about its launch key, for whoever certifies its settings. Each is False unless
+    the kernel's `@kernel_identity(...)` sets it.
+
+    padded_row: the key carries a padded row length (a row reduction's feature width, bucketed): a certifier draws
+        the row at the top of the key's class where the card holds it.
+    element_count_key: the key's first field is an element count on the element-class ladder: a certifier draws the
+        count at the top of its class where that fits.
+    matrix_unit_candidate: the kernel has a matrix-unit candidate beside its FMA configurations: a certificate made
+        before the unit existed owes the unit's tiles.
+    """
+    padded_row: bool = False
+    element_count_key: bool = False
+    matrix_unit_candidate: bool = False
+
+
+def traits(name: str) -> KernelTraits:
+    """The traits the kernel declared under `name` declares (`KernelTraits`); a name no kernel declares is refused
+    (`KernelNameMissing`)."""
+    from nbxtensor._impl.kernel_identity import TRAITS, kernel
+    _load_every_kernel()
+    kernel(name)                            # refuses an undeclared name by name
+    return KernelTraits(**{t: True for t in TRAITS.get(name, ())})
 
 
 class RenameRefused(RuntimeError):
