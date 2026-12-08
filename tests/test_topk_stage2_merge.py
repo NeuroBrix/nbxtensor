@@ -208,16 +208,14 @@ def test_topk_matches_numpy(V: int, k: int, seed: int) -> None:
 
 @pytest.mark.parametrize("V,k", _VOCABS[:6])
 def test_topk_fp32_input(V: int, k: int) -> None:
-    """fp32 in / fp32 out. The wrapper downcasts internally for the
-    kernel; the oracle is built on the same fp16 rounding so this tests
-    the kernel, not the cast."""
+    """fp32 in / fp32 out. `topk_wrapper` preserves float32 values without
+    narrowing through float16, so the oracle compares against exact fp32."""
     if not _has_gpu():
         pytest.skip("no GPU")
     a32 = np.random.default_rng(3).standard_normal((1, V)).astype(np.float32)
-    a16 = a32.astype(np.float16)
     v, i = _nbx.topk(Tensor.from_numpy(a32), k, dim=-1)
     got_v, got_i = _d2h(v).astype(np.float32), _d2h(i)
-    ref = a16[0].astype(np.float32)
+    ref = a32[0]
     want = np.sort(ref)[::-1][:k]
     assert np.array_equal(np.sort(got_v)[::-1], want), f"V={V} k={k} values"
     assert got_i.min() >= 0 and got_i.max() < V, f"V={V} k={k} index range"

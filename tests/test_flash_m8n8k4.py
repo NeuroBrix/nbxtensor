@@ -17,6 +17,7 @@ import pytest
 
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
+import nbxtensor.nn.functional as _nbx_nn_f
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 
