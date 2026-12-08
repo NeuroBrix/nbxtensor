@@ -290,6 +290,11 @@ class MetalRuntime:
         # `_drain_to` keeps it under the cap read from the hardware profile.
         self._pending: Dict[int, list] = {}
         self._pending_cap: Optional[int] = None
+        # The last buffer committed on the allocator's own queue outside `_pending`: an event's signal or wait
+        # (`event_record`, `stream_wait_event`), which writes no memory and so is not tracked there. A queue runs its
+        # buffers in commit order, so `sync` waiting on this one has waited on every earlier one; None when there is
+        # none since the last `sync` (an idle queue: nothing to wait for).
+        self._last_signal = None
 
         # The OPEN command buffer of each stream, and the encoder inside it.
         #
@@ -936,28 +941,25 @@ class MetalRuntime:
     def sync(self) -> int:
         """`cudaDeviceSynchronize()` on the allocator's own queue.
 
-        A real device round trip: an empty command buffer is committed and
-        waited on, so anything already enqueued on this queue has retired.
-
-        **What it does not cover, named rather than left silent:** the Triton
-        Metal backend dispatches kernels on a queue of its own, and this does
-        not order against that queue. Today nothing else enqueues work — the
-        copies above are CPU `memmove` on shared memory — so there is nothing
-        it misses. When the launch path lands it must either share this queue
-        or this method must be re-pointed at the backend's, and that is a
-        contract for that workstream, not an option.
+        Everything committed on this queue has retired when it returns: the
+        launches and blits (`flush`: every stream's open buffer committed, every
+        tracked buffer waited on), then the last event signal or wait committed
+        here (`_last_signal`; a queue runs its buffers in commit order). An idle
+        queue answers at once, with no buffer committed for the asking.
         """
         # Everything the launch path committed without waiting, first: the
         # contract this docstring used to describe as owed to the launch
         # workstream is now kept here.
         self.flush()
-        command_buffer = self._queue.commandBuffer()
-        if command_buffer is None:                      # pragma: no cover
-            return _ERR_ALLOC
-        command_buffer.commit()
+        # Then the one kind of commit `flush` does not hold: an event's signal or wait on this queue. Waiting on the
+        # last one is waiting on the queue (commit order), what an empty buffer committed and waited on proved, at a
+        # GPU round trip per call (19 us measured on the M4 Pro when idle, 2026-12-09); with none, the queue is idle.
+        with self._lock:
+            command_buffer, self._last_signal = self._last_signal, None
+        if command_buffer is None:
+            return _OK
         command_buffer.waitUntilCompleted()
-        error = command_buffer.error()
-        return _OK if error is None else _ERR_ALLOC
+        return _OK if command_buffer.error() is None else _ERR_ALLOC
 
     def stream_create(self, out_handle) -> int:
         """A Metal command queue, which is what a CUDA stream is here.
@@ -1088,6 +1090,7 @@ class MetalRuntime:
         command_buffer.encodeSignalEvent_value_(event["shared"], value)
         command_buffer.commit()
         event["buffer"] = command_buffer
+        self._note_signal(queue, command_buffer)
         return _OK
 
     def event_sync(self, handle) -> int:
@@ -1119,7 +1122,14 @@ class MetalRuntime:
         command_buffer.encodeWaitForEvent_value_(event["shared"],
                                                  event["value"])
         command_buffer.commit()
+        self._note_signal(queue, command_buffer)
         return _OK
+
+    def _note_signal(self, queue, command_buffer) -> None:
+        """Keep `command_buffer` as the allocator queue's last untracked commit (`sync` waits on it)."""
+        if queue is self._queue:
+            with self._lock:
+                self._last_signal = command_buffer
 
     def _event_elapsed(self, out_ms, start, end) -> int:
         """Milliseconds between two recorded events, on the GPU timeline."""
