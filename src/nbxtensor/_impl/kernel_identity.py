@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Tuple
 
-__all__ = ["kernel_identity", "name_of", "kernel", "names", "legacy_paths", "REGISTRY", "RULE", "FORBIDDEN",
+__all__ = ["kernel_identity", "name_of", "kernel", "names", "REGISTRY", "RULE", "FORBIDDEN",
            "KernelNameRefused", "KernelNameTaken", "KernelNameMissing"]
 
 RULE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
@@ -96,20 +96,3 @@ def names() -> Tuple[str, ...]:
     """Every name declared in this process, sorted."""
     return tuple(sorted(REGISTRY))
 
-
-def legacy_paths() -> Dict[str, str]:
-    """{the module path data recorded a kernel under before stable names: its name}: each declared function's own
-    path, and the path of every module attribute wrapping one (a tuner bound under another name recorded that name).
-    A transition tool for the one data rewrite; it leaves with that rewrite."""
-    import sys
-    paths = {_where(fn): name for name, fn in REGISTRY.items()}
-    for module_name, module in list(sys.modules.items()):
-        if module is None or not module_name.startswith("nbxtensor."):
-            continue
-        for attr, obj in list(vars(module).items()):
-            if hasattr(obj, "fn"):
-                try:
-                    paths.setdefault(f"{module_name}.{attr}", name_of(obj))
-                except KernelNameMissing:
-                    pass
-    return paths
