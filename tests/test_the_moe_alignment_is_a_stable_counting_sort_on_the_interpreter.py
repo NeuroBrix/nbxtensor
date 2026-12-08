@@ -144,3 +144,20 @@ def test_no_program_of_the_counting_sort_walks_the_whole_routing():
     tree = ast.parse(lib.read_text())
     names = {f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
     assert not names & {"moe_align_stage1_kernel", "moe_align_stage3_kernel"}, "the replaced kernels are retired"
+
+
+def _static_unrolls(path, kernel):
+    """The `tl.static_range` loops of `kernel`: each unrolls its body once per step at compile time."""
+    tree = ast.parse(Path(path).read_text())
+    fn = next(f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == kernel)
+    return [n.lineno for n in ast.walk(fn) if isinstance(n, ast.For) and isinstance(n.iter, ast.Call)
+            and isinstance(n.iter.func, ast.Attribute) and n.iter.func.attr == "static_range"]
+
+
+def test_no_kernel_of_the_counting_sort_unrolls_its_expert_loop():
+    """The expert chunks are a loop, never a compile-time unroll: unrolled BE / BF times, a wide tile at few warps
+    compiled for minutes and past the compile bound (BE 256), so the cost of compiling grew with the expert count."""
+    lib = SRC / "nbxtensor" / "ops" / "moe_align.py"
+    for kernel in ("moe_align_count_kernel", "moe_align_scan_kernel", "moe_align_stage2_kernel",
+                   "moe_align_scatter_kernel"):
+        assert _static_unrolls(lib, kernel) == [], f"{kernel} unrolls a loop at compile time"
