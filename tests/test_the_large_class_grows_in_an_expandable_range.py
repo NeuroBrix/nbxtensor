@@ -93,11 +93,11 @@ def card(monkeypatch):
 
 def _pinned_remainder():
     """One 16 MB growth carved in two (A, B), A freed: an 8 MB free remainder beside live B in ONE grown region."""
-    x = DA.malloc_cuda(16 * MB)
-    DA.free_cuda(x)
-    a = DA.malloc_cuda(8 * MB)            # the half rule splits: the remainder (8 MB) is at most the request
-    b = DA.malloc_cuda(8 * MB)
-    DA.free_cuda(a)
+    x = DA.alloc_device(16 * MB)
+    DA.free_device(x)
+    a = DA.alloc_device(8 * MB)            # the half rule splits: the remainder (8 MB) is at most the request
+    b = DA.alloc_device(8 * MB)
+    DA.free_device(a)
     return a, b
 
 
@@ -106,7 +106,7 @@ def test_a_free_remainder_beside_a_live_block_gives_its_pages_back_at_a_refusal(
     remainder's 4 whole chunks are unmapped at the refusal and the request maps in their place."""
     DA._rung_limit_bytes[0] = 20 * MB
     a, b = _pinned_remainder()
-    c = DA.malloc_cuda(10 * MB)
+    c = DA.alloc_device(10 * MB)
     assert c is not None and DA._cuda_live_bytes[0] <= 20 * MB
     assert not DA._POOL.blocks[b][3], "B stayed live"
 
@@ -120,7 +120,7 @@ def test_a_mapping_s_reclaim_maps_the_chunks_it_took_back_without_creating_them_
     DA._rung_limit_bytes[0] = 20 * MB
     _pinned_remainder()
     created, unmapped = card.n, DA._POOL.stats.get("range_unmaps", 0)
-    DA.malloc_cuda(10 * MB)
+    DA.alloc_device(10 * MB)
     reclaimed = DA._POOL.stats.get("range_unmaps", 0) - unmapped
     assert reclaimed == 3, f"the reclaim took back {reclaimed} chunks, the mapping needed 3"
     assert card.n - created == 5 - reclaimed, f"{card.n - created} chunks created for a 5-chunk request, {reclaimed} reclaimed"
@@ -136,14 +136,14 @@ def test_the_same_remainder_in_a_driver_segment_refuses_the_request(card, monkey
     DA._rung_limit_bytes[0] = 20 * MB
     _pinned_remainder()
     with pytest.raises(_alloc.OutOfDeviceMemory):
-        DA.malloc_cuda(10 * MB)
+        DA.alloc_device(10 * MB)
 
 
 def test_a_request_the_card_cannot_hold_even_after_the_reclaim_is_refused_by_name(card):
     DA._rung_limit_bytes[0] = 12 * MB
-    DA.malloc_cuda(8 * MB)
+    DA.alloc_device(8 * MB)
     with pytest.raises(_alloc.OutOfDeviceMemory, match="GPU malloc failed"):
-        DA.malloc_cuda(8 * MB)
+        DA.alloc_device(8 * MB)
 
 
 def _a_device_that_can_map(monkeypatch, can: bool):
@@ -164,7 +164,7 @@ def test_a_profile_without_the_measured_chunk_is_refused_by_name(card, monkeypat
     prof = SimpleNamespace(devices=[SimpleNamespace(index=0, memory_mb=64, measured={})])
     monkeypatch.setattr(_wrappers, "get_hardware_profile", lambda: prof)
     with pytest.raises(RuntimeError, match="vmm_chunk_bytes"):
-        DA.malloc_cuda(8 * MB)
+        DA.alloc_device(8 * MB)
 
 
 def test_a_process_without_the_driver_api_needs_no_chunk_fact(card, monkeypatch):
@@ -175,7 +175,7 @@ def test_a_process_without_the_driver_api_needs_no_chunk_fact(card, monkeypatch)
     _a_device_that_can_map(monkeypatch, False)
     prof = SimpleNamespace(devices=[SimpleNamespace(index=0, memory_mb=64, measured={})])
     monkeypatch.setattr(_wrappers, "get_hardware_profile", lambda: prof)
-    p = DA.malloc_cuda(8 * MB)
+    p = DA.alloc_device(8 * MB)
     assert not DA._POOL.ranges.get(0) and p in _nbx_runtime.gpu_runtime().live
 
 
@@ -183,20 +183,20 @@ def test_a_device_measured_without_vmm_keeps_its_driver_segments(card, monkeypat
     DA._VMM.clear()
     prof = SimpleNamespace(devices=[SimpleNamespace(index=0, memory_mb=64, measured={"vmm_chunk_bytes": 0})])
     monkeypatch.setattr(_wrappers, "get_hardware_profile", lambda: prof)
-    p = DA.malloc_cuda(8 * MB)
+    p = DA.alloc_device(8 * MB)
     assert not DA._POOL.ranges.get(0) and p in _nbx_runtime.gpu_runtime().live
 
 
 def test_a_weight_arena_refused_takes_back_the_range_s_free_chunks(card):
     """A weight arena (`pooled=False`: straight from the driver) refused on a full card gets the range's free chunks
-    back (what it needs) and is retried; `empty_cache_pool` between phases leaves them mapped (the next component's
+    back (what it needs) and is retried; `release_cached` between phases leaves them mapped (the next component's
     pages: unmapped there, SANA-Video mapped 47 737 chunks back, +26 s). What this test would do if the code were wrong:
-    the arena refused although whole free chunks were mappable (red), or the chunks unmapped by empty_cache_pool (red)."""
+    the arena refused although whole free chunks were mappable (red), or the chunks unmapped by release_cached (red)."""
     DA._rung_limit_bytes[0] = 20 * MB
-    x = DA.malloc_cuda(16 * MB)
-    DA.free_cuda(x)
+    x = DA.alloc_device(16 * MB)
+    DA.free_device(x)
     mapped_before = len(card.mapped)
-    DA.empty_cache_pool()
-    assert len(card.mapped) == mapped_before, "empty_cache_pool unmapped the range's chunks"
-    a = DA.malloc_cuda(10 * MB, pooled=False)
+    DA.release_cached()
+    assert len(card.mapped) == mapped_before, "release_cached unmapped the range's chunks"
+    a = DA.alloc_device(10 * MB, pooled=False)
     assert a is not None and DA._cuda_live_bytes[0] <= 20 * MB

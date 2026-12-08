@@ -2204,7 +2204,7 @@ def bench_would_swap(total_bytes: int):
         _acct = ""
         try:
             from nbxtensor.memory.allocator import DeviceAllocator as _DA
-            _live = _DA.memory_allocated() / 1e6
+            _live = _DA.bytes_in_use() / 1e6
             _cached = sum(_DA._POOL.cached.values()) / 1e6
             _n = len(_DA._cuda_ptr_size)
             _acct = (f" | allocator: live {_live:.0f} MB, pooled {_cached:.0f} MB, "
@@ -2284,7 +2284,7 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
     finally:
         with contextlib.suppress(Exception):                # a sweep must not fail on cleanup
             from nbxtensor.memory.allocator import DeviceAllocator
-            DeviceAllocator.empty_cache_pool()
+            DeviceAllocator.release_cached()
 
 
 def _screen_max_bytes() -> int:
@@ -2750,7 +2750,7 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()
-    times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.memset_cuda(flush.data_ptr(), 0, flush._nbytes),
+    times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.fill_device_bytes(flush.data_ptr(), 0, flush._nbytes),
                                           rep, t_est, size_repetitions_by), dtype=np.float64)
     if quantiles is not None:
         return [float(q) for q in np.quantile(times, quantiles)]

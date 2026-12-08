@@ -1085,12 +1085,12 @@ class LaunchUnderTest:
             from nbxtensor.memory.allocator import DeviceAllocator
             for name in getattr(self.tuner, "reset_to_zero", None) or []:
                 if nargs[name] is not None:                # contiguous: the constructor refused a strided view
-                    DeviceAllocator.memset_cuda(int(nargs[name].data_ptr()), 0, int(nargs[name].nbytes()))
+                    DeviceAllocator.fill_device_bytes(int(nargs[name].data_ptr()), 0, int(nargs[name].nbytes()))
 
     def poison(self) -> None:
         from nbxtensor.memory.allocator import DeviceAllocator
         for ptr, nbytes in [self._span] + self._also_spans:
-            DeviceAllocator.memset_cuda(ptr, 0xFF, nbytes)
+            DeviceAllocator.fill_device_bytes(ptr, 0xFF, nbytes)
 
     def _also(self, oracle, args=None) -> List[Tuple[str, Any, Any, float]]:
         """(argument name, its buffer, its reference, its tolerance) of every output the oracle names beside the main

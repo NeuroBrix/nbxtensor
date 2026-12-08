@@ -26,7 +26,7 @@ CHILD = textwrap.dedent("""
     DA.set_device(0)
     DA._maybe_init_pool()
     DA._pool_enabled = True
-    a, b = DA.malloc_cuda(4096), DA.malloc_cuda(4096)
+    a, b = DA.alloc_device(4096), DA.alloc_device(4096)
     blocks = DA._POOL.blocks
     base, other = (a, b) if blocks[a][1] is None else (b, a)
     p = base
@@ -34,16 +34,16 @@ CHILD = textwrap.dedent("""
         p = blocks[p][2]
     assert blocks[base][1] is None and p == other, "the two blocks are not one segment's"
     # what a test fixture does to measure with the pool off: empty it, switch it off, then a live block is freed
-    DA.empty_cache_pool()
+    DA.release_cached()
     DA._pool_enabled = False
-    DA.free_cuda(base)
+    DA.free_device(base)
     DA._pool_enabled = True
     host = np.arange(1024, dtype=np.float32)
     DA.memcpy(other, host.ctypes.data, host.nbytes, kind=1)
     back = np.empty_like(host)
     DA.memcpy(back.ctypes.data, other, host.nbytes, kind=2)
     assert (back == host).all(), "the live block of the segment did not keep its bytes"
-    DA.free_cuda(other)
+    DA.free_device(other)
     print("child done")
 """)
 

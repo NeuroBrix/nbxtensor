@@ -365,7 +365,7 @@ def test_f3_f4_paged_decode_signatures_and_cpu_reference():
     attn_args = [a.arg for a in aw_fns["paged_decode_attention"].args.args]
     assert "q_scale" in attn_args and "k_scale" in attn_args
 
-    # Check PagedTritonKVCache.decode uses ADVANCE_LENS=True and no paged_lens_advance_kernel
+    # Check PagedKVCache.decode uses ADVANCE_LENS=True and no paged_lens_advance_kernel
     pkv_src = (_SRC / "memory" / "paged_kv.py").read_text()
     assert "ADVANCE_LENS=True" in pkv_src
     assert "paged_lens_advance_kernel" not in pkv_src

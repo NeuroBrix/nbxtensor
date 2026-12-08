@@ -15,13 +15,7 @@ from pathlib import Path
 FORBIDDEN = re.compile(r"(cuda|triton)", re.IGNORECASE)
 
 # Coordinated renames shared with ops/ and the engine; shrinks only.
-OFFENDERS = {
-    "nbxtensor.memory.allocator:DeviceAllocator.malloc_cuda",
-    "nbxtensor.memory.allocator:DeviceAllocator.free_cuda",
-    "nbxtensor.memory.allocator:DeviceAllocator.memset_cuda",
-    "nbxtensor.memory.allocator:DeviceAllocator.ensure_triton_device",
-    "nbxtensor.memory.paged_kv:PagedTritonKVCache",
-}
+OFFENDERS: set[str] = set()
 
 
 def _owned_modules() -> list[tuple[str, Path]]:

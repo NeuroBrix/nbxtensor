@@ -65,8 +65,8 @@ class LayerPrefetcher:
         if depth >= 1 and self._device_str != "cpu":
             from nbxtensor.backend.device_facts import host_shares_memory_with_device
             if not host_shares_memory_with_device():
-                from nbxtensor.memory.streams import NBXStream
-                self._stream = NBXStream(self._device_idx)
+                from nbxtensor.memory.streams import Stream
+                self._stream = Stream(self._device_idx)
 
     @property
     def depth(self) -> int:

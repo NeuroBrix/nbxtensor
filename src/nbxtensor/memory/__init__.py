@@ -111,25 +111,25 @@ def _allocator():
     return DeviceAllocator
 
 
-def memory_allocated(device_idx=None) -> int:
+def bytes_in_use(device_idx=None) -> int:
     """Live bytes the allocator handed out on `device_idx` (None: every device)."""
-    return _allocator().memory_allocated(device_idx)
+    return _allocator().bytes_in_use(device_idx)
 
 
-def peak_memory_allocated(device_idx=None) -> int:
-    """The highest live bytes the allocator handed out on `device_idx` since its last `reset_peak_memory` (None: the
+def bytes_peak(device_idx=None) -> int:
+    """The highest live bytes the allocator handed out on `device_idx` since its last `reset_bytes_peak` (None: the
     sum over every device)."""
-    return _allocator().peak_memory_allocated(device_idx)
+    return _allocator().bytes_peak(device_idx)
 
 
-def reset_peak_memory(device_idx=None) -> None:
-    """Restart `peak_memory_allocated` from the live bytes on `device_idx` (None: every device)."""
-    _allocator().reset_peak_memory(device_idx)
+def reset_bytes_peak(device_idx=None) -> None:
+    """Restart `bytes_peak` from the live bytes on `device_idx` (None: every device)."""
+    _allocator().reset_bytes_peak(device_idx)
 
 
 def pool_cached_bytes(device_idx=None) -> int:
     """Bytes the pool keeps parked in free blocks on `device_idx` (None: every device); counted in
-    `memory_allocated`."""
+    `bytes_in_use`."""
     return _allocator().pool_cached_bytes(device_idx)
 
 
@@ -161,10 +161,10 @@ def free_memory_mb(index: int):
     return _allocator().free_memory_mb(index)
 
 
-def peak_device_bytes():
+def driver_bytes_peak():
     """The most one device held at once since the process started (live driver bytes, the pool's cache included);
     None where the backend keeps no such count."""
-    return _allocator().peak_device_bytes()
+    return _allocator().driver_bytes_peak()
 
 
 def host_pinned_allocated() -> int:
@@ -172,48 +172,48 @@ def host_pinned_allocated() -> int:
     return _allocator().host_pinned_allocated()
 
 
-def empty_host_pinned_cache() -> int:
+def release_host_pinned() -> int:
     """Release all cached unused pinned host buffers back to the backend; returns bytes freed."""
-    from nbxtensor.memory.pinned_pool import empty_host_pinned_cache as _empty
+    from nbxtensor.memory.pinned_pool import release_host_pinned as _empty
     return _empty()
 
 
 def host_pinned_pool_stats() -> dict:
-    """Counters and byte totals of the default `CachingHostAllocator`."""
+    """Counters and byte totals of the default `HostPinnedPool`."""
     from nbxtensor.memory.pinned_pool import host_pinned_pool_stats as _stats
     return _stats()
 
 
-def get_pinned_host_allocator():
-    """Return the process-wide default `CachingHostAllocator`."""
-    from nbxtensor.memory.pinned_pool import get_pinned_host_allocator as _get
+def host_pinned_pool():
+    """Return the process-wide default `HostPinnedPool`."""
+    from nbxtensor.memory.pinned_pool import host_pinned_pool as _get
     return _get()
 
 
-from nbxtensor.memory.pinned_pool import CachingHostAllocator  # noqa: E402
-from nbxtensor.memory.streams import NBXEvent, NBXStream, copy_async  # noqa: E402
+from nbxtensor.memory.pinned_pool import HostPinnedPool  # noqa: E402
+from nbxtensor.memory.streams import Event, Stream, copy_async  # noqa: E402
 from nbxtensor.memory.peak_sampler import PeakSampler  # noqa: E402  (threading only: no device opened)
 
 
-def empty_cache_pool() -> int:
+def release_cached() -> int:
     """Every block the pool keeps parked given back to the driver; the bytes freed (0 with the pool off)."""
-    return _allocator().empty_cache_pool()
+    return _allocator().release_cached()
 
 
 def empty_cache(device=None) -> int:
     """The blocks the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given
-    back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.empty_cache_pool`). Host memory has no
-    device pool: a "cpu" device is refused naming `empty_host_pinned_cache`."""
+    back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.release_cached`). Host memory has no
+    device pool: a "cpu" device is refused naming `release_host_pinned`."""
     if device is None:
-        return _allocator().empty_cache_pool()
+        return _allocator().release_cached()
     from nbxtensor.device import _ordinal
-    return _allocator().empty_cache_pool(_ordinal(device, "memory.empty_cache", "memory.empty_host_pinned_cache()"))
+    return _allocator().release_cached(_ordinal(device, "memory.empty_cache", "memory.release_host_pinned()"))
 
 
 @dataclass(frozen=True)
 class AllocatorStats:
     """One reading of the allocator's counters, plain ints (`memory.stats`): the `device` read (None: every device),
-    its `live` bytes handed out, their `peak` since the last `reset_peak_memory`, the bytes the pool keeps parked
+    its `live` bytes handed out, their `peak` since the last `reset_bytes_peak`, the bytes the pool keeps parked
     there (`pool_cached`, counted in `live`), and the process's pinned host bytes now and at their highest
     (`host_pinned`, `host_pinned_peak`)."""
 
@@ -227,22 +227,22 @@ class AllocatorStats:
 
 def stats(device=None) -> AllocatorStats:
     """The allocator's counters for `device` (a `Device` or the runtime's ordinal; None: every device) in one record:
-    the same numbers `memory_allocated`, `peak_memory_allocated`, `pool_cached_bytes`, `host_pinned_allocated` and the
+    the same numbers `bytes_in_use`, `bytes_peak`, `pool_cached_bytes`, `host_pinned_allocated` and the
     pinned peak answer one by one. A "cpu" device is refused naming `host_pinned_allocated`."""
     dev = None
     if device is not None:
         from nbxtensor.device import _ordinal
         dev = _ordinal(device, "memory.stats", "memory.host_pinned_allocated()")
     a = _allocator()
-    return AllocatorStats(device=dev, live=a.memory_allocated(dev), peak=a.peak_memory_allocated(dev),
+    return AllocatorStats(device=dev, live=a.bytes_in_use(dev), peak=a.bytes_peak(dev),
                           pool_cached=a.pool_cached_bytes(dev), host_pinned=a.host_pinned_allocated(),
                           host_pinned_peak=a.host_pinned_peak())
 
 
-def give_back_cached(dev: int) -> None:
+def return_to_driver(dev: int) -> None:
     """After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks and
     the pool's free blocks)."""
-    _allocator().give_back_cached(dev)
+    _allocator().return_to_driver(dev)
 
 
 def open_window(device_idx: int) -> int:
@@ -276,13 +276,13 @@ def weight_arenas():
 #: the application's door to the library's memory, as `torch.cuda`'s memory functions (resolved where they live)
 __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer", "gather_and_pin",
            "host_tensor_bytes", "pin_host_tensors", "join_weights", "bind_tied", "tied_params", "weight_bytes",
-           "pool_enabled", "pool_parked_cap_bytes", "pool_fit_slack", "memory_allocated", "peak_memory_allocated",
-           "reset_peak_memory", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
-           "device_total_bytes", "free_memory_mb", "peak_device_bytes", "host_pinned_allocated",
-           "empty_host_pinned_cache", "host_pinned_pool_stats", "get_pinned_host_allocator", "empty_cache_pool",
-           "empty_cache", "AllocatorStats", "stats", "give_back_cached", "open_window", "window_start",
-           "close_window", "register_idle_reclaimer", "weight_arenas", "CachingHostAllocator",
-           "NBXEvent", "NBXStream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
+           "pool_enabled", "pool_parked_cap_bytes", "pool_fit_slack", "bytes_in_use", "bytes_peak",
+           "reset_bytes_peak", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
+           "device_total_bytes", "free_memory_mb", "driver_bytes_peak", "host_pinned_allocated",
+           "release_host_pinned", "host_pinned_pool_stats", "host_pinned_pool", "release_cached",
+           "empty_cache", "AllocatorStats", "stats", "return_to_driver", "open_window", "window_start",
+           "close_window", "register_idle_reclaimer", "weight_arenas", "HostPinnedPool",
+           "Event", "Stream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
            "release_store", "store_held_bytes", "store_contents"]
 
 

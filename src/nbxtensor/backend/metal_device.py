@@ -38,7 +38,7 @@ work:
 
 Every failure is loud. If Metal is absent, `runtime()` raises. If a buffer
 cannot be allocated, the entry point returns a non-zero status and
-`DeviceAllocator.malloc_cuda` raises its OOM with full diagnostics. Nothing
+`DeviceAllocator.alloc_device` raises its OOM with full diagnostics. Nothing
 here ever hands back host memory pretending it is device memory, and nothing
 degrades to CPU.
 
@@ -1453,7 +1453,7 @@ def reset_runtime_for_tests() -> None:
     import nbxtensor.memory.allocator as _nbx_allocator
     import nbxtensor.backend.runtime as _nbx_runtime
     try:
-        _nbx_allocator.DeviceAllocator.empty_cache_pool()
+        _nbx_allocator.DeviceAllocator.release_cached()
     except Exception:                                   # pragma: no cover
         pass                                            # nothing to release
     nbx_tensor._INT64_ARRAY_CACHE.clear()

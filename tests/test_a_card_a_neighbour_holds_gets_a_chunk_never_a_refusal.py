@@ -32,7 +32,7 @@ def card(monkeypatch):
     """A V100-SXM2-16GB: 16 160 MiB; the process holds no block; a neighbour may hold `held` MiB."""
     state = SimpleNamespace(neighbour_mb=0, context_mb=306)
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", staticmethod(
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(
         lambda dev: (TOTAL - (state.context_mb + state.neighbour_mb) * MiB, TOTAL)))
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
     monkeypatch.setattr("nbxtensor.ops.autotune_certified.active_profile", lambda: ("nvidia", "volta"))
@@ -70,7 +70,7 @@ def test_a_ruled_class_without_its_measured_context_is_refused_and_an_unruled_cl
         with pytest.raises(RuntimeError, match="states no measured memory.runtime_context_mb"):
             chunk_rule.vmm_chunk_bytes(0, TOTAL)
     asked = []
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", staticmethod(lambda dev: asked.append(dev) or (0, 0)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda dev: asked.append(dev) or (0, 0)))
     card.file = {"architecture": "ampere", "memory": {"runtime_context_mb": None}}
     assert chunk_rule.vmm_chunk_bytes(0, TOTAL) is None and asked == []      # no rule for ampere: nothing read
 

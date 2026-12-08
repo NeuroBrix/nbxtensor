@@ -30,7 +30,7 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 
 
-class PagedTritonKVCache:
+class PagedKVCache:
     """Per-layer paged K / V for a batch of decoding sequences. `fence` (optional, `record()` / `drain(...)`): taken
     around the host's in-place rewrites of the fixed device buffers on a device whose queue may still read them
     (§4.3.1); None on CUDA, where the host write is stream-ordered after the kernels already launched."""
@@ -41,7 +41,7 @@ class PagedTritonKVCache:
                  dtype: DType, page_tokens: int, async_release: bool, window_ceiling: int = 0,
                  decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None):
         if page_tokens <= 0 or max_cache_len <= 0:
-            raise ValueError(f"PagedTritonKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
+            raise ValueError(f"PagedKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
         self.num_layers = int(num_layers)
         self.num_kv_heads = int(num_kv_heads)
         self.k_head_dim = int(k_head_dim)
@@ -72,7 +72,7 @@ class PagedTritonKVCache:
         self.length = 0                                                     # host authority: positions held
         self._published_pages = -1
         self.capacity = 0                                                   # positions per sequence the pools hold
-        self._uid = next(PagedTritonKVCache._uids)
+        self._uid = next(PagedKVCache._uids)
         self.generation = 0                                                 # moves when the pools are reallocated
         self.regrowths = 0
         self.holder = None      # the serving session whose positions the cache holds (memory.kv_session), or None
@@ -308,7 +308,7 @@ class PagedTritonKVCache:
         from nbxtensor.backend.runtime import set_device
         from nbxtensor.ops.paged_decode_attn import paged_kv_append_step_kernel
         if int(k.shape[2]) != 1:
-            raise RuntimeError(f"PagedTritonKVCache.decode: {int(k.shape[2])} new positions — a decode step brings one")
+            raise RuntimeError(f"PagedKVCache.decode: {int(k.shape[2])} new positions — a decode step brings one")
         new_len = self.length + 1
         if layer_idx == 0 and new_len > self.spilled + len(self.tables[0].pages) * self.page_tokens:
             self._reserve(new_len)                              # past the request's reservation: one more page
@@ -459,9 +459,9 @@ class PagedTritonKVCache:
         DeviceAllocator.memcpy(_c.addressof(b), self.lens[0].data_ptr(), 4, 2)
         return int(b[0]), self.length
 
-    def clone_empty(self) -> "PagedTritonKVCache":
+    def clone_empty(self) -> "PagedKVCache":
         """An empty cache of this geometry — a decode branch (a CFG negative context)."""
-        twin = PagedTritonKVCache(self.num_layers, self.num_kv_heads, self.k_head_dim, self.v_head_dim,
+        twin = PagedKVCache(self.num_layers, self.num_kv_heads, self.k_head_dim, self.v_head_dim,
                                   self.max_cache_len, self.dtype, self.page_tokens, self.async_release,
                                   self.window_ceiling, self.decode_budget, self.initial_cache_len, self.fence,
                                   self.card_pages)        # no host spill of its own: past the card, refused by name
@@ -627,7 +627,7 @@ def require_causal_mask(attn_mask, rows: int, memo: Dict, where: str) -> None:
     memo[key] = True
 
 
-def chunk_attention(cache: "PagedTritonKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
+def chunk_attention(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
                     memo: Dict):
     """A prefill chunk of q's rows at cached position `start` (its K/V already appended) attending over the cache's
     keys gathered as WHOLE PAGES: every key read back from the pages (the cache's dtype, widened exactly to the
@@ -645,7 +645,7 @@ def chunk_attention(cache: "PagedTritonKVCache", layer_idx: int, q, start: int, 
                                                 scale=scale, k_pre_transposed=False)
 
 
-def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
+def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
                              memo: Dict):
     """A prefill chunk of a sequence whose first `cache.spilled` positions live in host memory (memory/host_spill.py):
     the card's part through the same attention over its own pages, with its rows' log-sum-exp (return_lse); the
@@ -703,7 +703,7 @@ def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, sta
     return res.to(q._dtype) if q._dtype != DType.float32 else res
 
 __all__ = [
-    "PagedTritonKVCache",
+    "PagedKVCache",
     "device_length",
     "device_positions",
     "keys_seq_major",

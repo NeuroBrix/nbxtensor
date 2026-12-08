@@ -43,7 +43,7 @@ def _start_with(monkeypatch, readings):
     gave = []
     seq = iter(readings)
     monkeypatch.setattr(C, "proof_device", lambda: (0, next(seq)))
-    monkeypatch.setattr(M, "give_back_cached", lambda dev: gave.append(dev))
+    monkeypatch.setattr(M, "return_to_driver", lambda dev: gave.append(dev))
 
     def popen(*a, **k):
         raise _Started()

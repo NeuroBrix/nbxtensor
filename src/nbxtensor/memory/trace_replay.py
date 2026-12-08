@@ -74,9 +74,9 @@ def replay_trace(events: Sequence[Tuple[str, int, int]], device: int, chunk: int
         if kind == "F":
             ptr = live.pop(key, None)
             if ptr is not None:
-                DA.free_cuda(ptr)
+                DA.free_device(ptr)
         elif nbytes:
-            live[key] = DA.malloc_cuda(nbytes, device, pooled=(kind == "M"))
+            live[key] = DA.alloc_device(nbytes, device, pooled=(kind == "M"))
     DA.device_synchronize(device)
     seconds = time.perf_counter() - t0
     st = DA._POOL.stats

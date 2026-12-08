@@ -426,7 +426,7 @@ def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, ali
     one allocation — through the allocator's own pool (`SegmentPool`) and its own order: a request is served from the
     pool first; on a miss the device grows by `grow_size` and the new segment is taken from; a freed block parks, and
     wholly free segments beyond `parked_cap` (0: unbounded) return to the driver. An "arena" is a block outside the
-    pool (`malloc_cuda(pooled=False)`, a weight arena): straight from the driver, back to it whole when freed.
+    pool (`alloc_device(pooled=False)`, a weight arena): straight from the driver, back to it whole when freed.
     `pooled=False`: the pool is off (`NBX_ALLOC_POOL=0`), every free returns to the driver. One device; the driver is a
     byte counter that never refuses (what a refusal flushes is the parked whole segments, counted in `parked_bytes`).
 

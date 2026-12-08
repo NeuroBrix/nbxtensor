@@ -142,7 +142,7 @@ BROKEN = {("info", 0): 700, ("info", 1): 700}          # cudaErrorIllegalAddress
 
 
 @pytest.mark.parametrize("read", [lambda: DeviceAllocator.free_memory_mb(1), lambda: DeviceAllocator.device_total_bytes(1),
-                                  lambda: DeviceAllocator.device_free_bytes(1), lambda: DeviceAllocator.mem_get_info(1),
+                                  lambda: DeviceAllocator.device_free_bytes(1), lambda: DeviceAllocator._mem_get_info(1),
                                   lambda: DeviceAllocator.device_total_bytes(), lambda: DeviceAllocator.device_free_bytes()],
                          ids=["free_memory_mb", "device_total_bytes", "device_free_bytes", "mem_get_info",
                               "total of the current", "free of the current"])

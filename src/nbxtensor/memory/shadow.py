@@ -152,9 +152,9 @@ def _shadow_allocator(DA, n_dev: int) -> None:
     memory, device queries. A path not listed here fails LOUDLY (no device) — never silently."""
     DA.malloc_direct = staticmethod(malloc)
     for name in ("free_direct", "memset_direct", "memcpy_direct", "memcpy_async", "sync_direct",
-                 "ensure_triton_device", "device_synchronize", "stream_synchronize", "event_synchronize",
+                 "ensure_launch_device", "device_synchronize", "stream_synchronize", "event_synchronize",
                  "record_event", "stream_wait_event", "destroy_stream", "destroy_event",
-                 "reset_peak_memory", "print_alloc_stats", "_maybe_init_pool", "free_host_pinned"):
+                 "reset_bytes_peak", "print_alloc_stats", "_maybe_init_pool", "free_host_pinned"):
         if hasattr(DA, name):
             setattr(DA, name, staticmethod(_noop))
     DA.device_count = staticmethod(lambda: n_dev)
@@ -172,8 +172,8 @@ def _shadow_allocator(DA, n_dev: int) -> None:
                         ("can_access_peer", False), ("ensure_peer_access", False),
                         ("enable_peer_access", False), ("most_free_device", 0),
                         ("device_free_bytes", -1), ("device_total_bytes", -1),
-                        ("mem_get_info", (0, 0)), ("visible_device_memory", []),
-                        ("holds", False), ("empty_cache_pool", 0), ("_pool_flush", 0)):
+                        ("_mem_get_info", (0, 0)), ("visible_device_memory", []),
+                        ("holds", False), ("release_cached", 0), ("_pool_flush", 0)):
         if hasattr(DA, name):
             setattr(DA, name, staticmethod(lambda *a, _v=value, **k: _v))
     if hasattr(DA, "malloc_host_pinned"):

@@ -34,7 +34,7 @@ def _cards(monkeypatch, used_mib, arches, own=0, backend="cuda", visible=("CUDA_
         """A per-card runtime reading would select the card and open a context on it: refused."""
         raise AssertionError("a context was opened on a card to read its free memory")
 
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(_no_context))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(_no_context))
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(_no_context))
     monkeypatch.setattr(ew_proof_child, "_card_free_bytes",
                         lambda cards: {i: TOTAL - used_mib[i] * MIB for i in cards}, raising=False)

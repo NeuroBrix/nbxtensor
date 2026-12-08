@@ -105,7 +105,7 @@ def _autotune_headroom_guard(launch):
         except RuntimeError as exc:
             if isinstance(exc, _worker_answers) or "out of memory" not in str(exc).lower():
                 raise
-            freed = DeviceAllocator.empty_cache_pool()
+            freed = DeviceAllocator.release_cached()
             reclaimed = 0
             try:
                 dev = DeviceAllocator.get_device()

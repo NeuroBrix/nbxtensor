@@ -13,7 +13,7 @@ from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
            "target_name", "install_shadow", "DevicesVisible", "declare_target",
-           "apple_gpu_limit", "release_device_context",
+           "unified_memory_limit", "release_device_context",
            "Device", "available", "properties", "DeviceProperties"]
 
 
@@ -96,7 +96,7 @@ def __getattr__(name):
     raise AttributeError(f"module 'nbxtensor.device' has no attribute {name!r}")
 
 
-def apple_gpu_limit(key: str) -> int:
+def unified_memory_limit(key: str) -> int:
     """One Apple GPU memory limit in bytes ("working_set_bytes" or "max_buffer_bytes"), asked of the device for hardware
     detection (no device selected, no runtime opened), each judged on its own: `backend.metal_device.device_limit`;
     `BackendUnavailable` (its text the reason alone) when it cannot be read."""
@@ -129,8 +129,8 @@ def select(index: int) -> None:
 
 def select_for_launch(index: int) -> None:
     """Make `index` current for the next kernel launch too (the runtime and the launcher's context; a no-op when it
-    already is: `DeviceAllocator.ensure_triton_device`)."""
-    _allocator().ensure_triton_device(index)
+    already is: `DeviceAllocator.ensure_launch_device`)."""
+    _allocator().ensure_launch_device(index)
 
 
 def synchronize() -> None:
@@ -147,9 +147,9 @@ def drain(index: Optional[int] = None) -> None:
 
 def mem_info(index: Optional[int] = None) -> Tuple[int, int]:
     """(free, total) bytes of device `index` (None: the current one), as the runtime reports them
-    (`DeviceAllocator.mem_get_info`). On Metal, total is the recommended working set: never read total - free as
+    (`DeviceAllocator._mem_get_info`). On Metal, total is the recommended working set: never read total - free as
     the process's footprint."""
-    return _allocator().mem_get_info(index)
+    return _allocator()._mem_get_info(index)
 
 
 def release_device_context(index: int):
@@ -204,6 +204,12 @@ class DeviceProperties:
     facts: Mapping[str, Union[int, bool]]
     documented: Mapping[str, Union[int, bool]]
     refused: Mapping[str, str]
+
+    def unified_memory_limit(self, key: str = "working_set_bytes") -> Optional[int]:
+        """Unified-memory limit in bytes for this device (`device.unified_memory_limit`), or None if not unified."""
+        if not self.facts.get("unified_memory"):
+            return None
+        return unified_memory_limit(key)
 
 
 def properties(index: Optional[int] = None) -> DeviceProperties:
