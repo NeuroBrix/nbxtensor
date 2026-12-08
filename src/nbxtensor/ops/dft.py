@@ -41,7 +41,7 @@ _basis_launch.description = "dft basis: N = count, N_bins 1/2/16, two [N_bins, N
 def _idft_basis_launch(S):
     """The synthetic launch of `idft_c2r_matrix_kernel`: the DFT basis launch (`_basis_launch`) and the Nyquist flag
     `n_even` as the call site passes it, 1 (the variant's constant 1) or 0 (the variant's 'D')."""
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     args, axes = _basis_launch(S)
     a = S.attr("n_even")
     if a == "D":
