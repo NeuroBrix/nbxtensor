@@ -1,0 +1,4 @@
+# Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
+# Allow PyO3 extension-module symbols to resolve dynamically against the host Python on macOS.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
