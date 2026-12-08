@@ -19,17 +19,19 @@ _FORBIDDEN_WORDS = ("cuda", "triton", "hip", "rocm", "metal", "apple", "nbx", "o
 
 
 def _unwrap_jit(obj):
+    """Through autotune / heuristics wrappers down to the jit function, which also holds a `fn` (its Python body):
+    the walk stops AT the jit function."""
     seen = set()
     cur = obj
-    while id(cur) not in seen and hasattr(cur, "fn"):
+    while id(cur) not in seen and hasattr(cur, "fn") and not _is_jit_kernel(cur):
         seen.add(id(cur))
         cur = cur.fn
     return cur
 
 
 def _is_jit_kernel(obj) -> bool:
-    cls = type(obj)
-    return cls.__name__ == "JITFunction" and cls.__module__.startswith("triton")
+    """A jit function of any kind: Triton's and Gluon's (`GluonJITFunction` subclasses `JITFunction`)."""
+    return any(c.__name__ == "JITFunction" and c.__module__.startswith("triton") for c in type(obj).__mro__)
 
 
 def _walk_kernels() -> dict[str, object]:
@@ -42,7 +44,9 @@ def _walk_kernels() -> dict[str, object]:
             mod = importlib.import_module(mod_info.name)
             for attr_name, val in vars(mod).items():
                 inner = _unwrap_jit(val)
-                if _is_jit_kernel(inner):
+                # ours only: a jit function Triton itself defines (`triton.language.standard.zeros_like`, imported
+                # into a kernel file) is not a library kernel
+                if _is_jit_kernel(inner) and getattr(inner.fn, "__module__", "").startswith("nbxtensor."):
                     kernels[f"{mod_info.name}.{attr_name}"] = inner
     return kernels
 
@@ -67,13 +71,14 @@ def test_every_kernel_declares_unique_stable_backend_neutral_name() -> None:
         assert ki.name_of(fn) == name, f"name_of({qual}) != __kernel_name__ ({name!r})"
         if not _NAME_RE.fullmatch(name):
             invalid.append(f"{qual}: {name!r} fails regex")
-        parts = set(name.split("."))
-        bad_words = [w for w in _FORBIDDEN_WORDS if w in parts or w in name]
+        words = set(re.split(r"[._]", name))           # whole words: `loops` is no `ops`
+        bad_words = [w for w in _FORBIDDEN_WORDS if w in words]
         if bad_words:
             invalid.append(f"{qual}: {name!r} contains forbidden words {bad_words}")
-        if name in seen_names and seen_names[name] != qual:
+        # one kernel bound under several module paths (re-imported) is one kernel; two kernels under one name are not
+        if name in seen_names and walked[seen_names[name]] is not fn:
             duplicates.append(f"{name!r}: {seen_names[name]} vs {qual}")
-        seen_names[name] = qual
+        seen_names.setdefault(name, qual)
         assert _unwrap_jit(ki.kernel(name)) is fn, f"kernel({name!r}) did not resolve back to {qual}"
 
     assert not missing, f"Kernels missing @kernel_identity: {missing}"
