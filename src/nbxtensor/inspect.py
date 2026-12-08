@@ -51,7 +51,7 @@ def measure_vmm_chunk(
 
 
 def measure_miss_copy(nbytes: int, reps: int, blocks, warps, experts: int) -> dict:
-    """Benchmark host-to-device miss-copy configurations and return the fastest `(block, warps, gbps, grid)`."""
+    """Benchmark host-to-device miss-copy configurations and return `{block, warps, gbps, grid}` with every candidate's rate in `grid`."""
     from nbxtensor.ops.moe_device_residency import measure_miss_copy as _measure_miss_copy
     return _measure_miss_copy(nbytes, reps, blocks, warps, experts)
 
