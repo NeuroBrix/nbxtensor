@@ -411,7 +411,7 @@ def _fill_constant(t: 'Tensor', value) -> 'Tensor':
         # Flat 1-D indexing assumes contiguous storage; on a strided view it
         # would write the wrong addresses. Fill a contiguous temp, then scatter
         # into the view's strided positions.
-        tmp = empty(t._shape, t._dtype, f"cuda:{t._device_idx}")
+        tmp = empty(t._shape, t._dtype, t.device)
         _rt.set_device(tmp)
         fill_kernel[_ew_grid_of(_per_tile(n))](tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
         _strided_scatter(tmp, t)
@@ -467,7 +467,10 @@ def _positional_target(a):
     if isinstance(a, Tensor):
         return None, True
     s = a if isinstance(a, str) else str(a)
-    if 'cuda' in s or 'cpu' in s or (not isinstance(a, str) and 'device' in s):
+    from nbxtensor.device import Device
+    if isinstance(a, Device):
+        return None, True
+    if any(k in s for k in ('cuda', 'metal', 'hip', 'xpu', 'cpu')) or (not isinstance(a, str) and 'device' in s):
         return None, True
     return parse_dtype(s), False
 
@@ -1332,7 +1335,7 @@ class Tensor:
             return self
         if self._device == 'cpu':
             return self._contiguous_cpu()
-        new = empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
+        new = empty(self._shape, self._dtype, self.device)
         n = self._numel
         if n > 0:
             _strided_copy(self, new)
@@ -1485,7 +1488,7 @@ class Tensor:
             # Device guard: transfer source to destination device
             if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
                 src_contig = value.contiguous()
-                tmp = empty(src_contig._shape, src_contig._dtype, f"cuda:{dst._device_idx}")
+                tmp = empty(src_contig._shape, src_contig._dtype, dst.device)
                 DeviceAllocator.memcpy(tmp.data_ptr(), src_contig.data_ptr(), src_contig._nbytes, kind=3)
                 value = tmp
             if (value.is_contiguous() and dst.is_contiguous()
@@ -1508,7 +1511,7 @@ class Tensor:
 
     def clone(self) -> 'Tensor':
         """Return a newly allocated contiguous copy of this tensor on the same device."""
-        new = empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
+        new = empty(self._shape, self._dtype, self.device)
         n = self._numel
         if n > 0:
             if self.is_contiguous():
@@ -1710,7 +1713,7 @@ class Tensor:
     def _note_device_naming(self, args, kwargs) -> None:
         """Hand the devices this `.to()` call names to the census of namings that move nothing
         (memory/to_device_census.py; asked only when that census is on)."""
-        where = "cpu" if self._device == "cpu" else f"cuda:{self._device_idx}"
+        where = "cpu" if self._device == "cpu" else str(self.device)
         for given in args[:1] + (("device" in kwargs) and (kwargs["device"],) or ()):
             _to_census.count_device_naming(where, given, depth=3)
 
@@ -1732,16 +1735,20 @@ class Tensor:
             d = kwargs['dtype']
             target = d if isinstance(d, DType) else parse_dtype(str(d))
         if explicit_async and device_arg is not None:
-            dev_str = device_arg if isinstance(device_arg, str) else (
-                f"{device_arg.type}:{device_arg.index}"
-                if getattr(device_arg, "type", None) == "cuda" and getattr(device_arg, "index", None) is not None
-                else getattr(device_arg, "type", str(device_arg))
-            )
+            from nbxtensor.device import Device
+            if isinstance(device_arg, Device):
+                dev_str = str(device_arg)
+            else:
+                dev_str = device_arg if isinstance(device_arg, str) else (
+                    f"{device_arg.type}:{device_arg.index}"
+                    if getattr(device_arg, "type", None) and getattr(device_arg, "index", None) is not None
+                    else getattr(device_arg, "type", str(device_arg))
+                )
             stream_handle = int(stream) if stream is not None else 0
-            if dev_str == "cpu":
+            if dev_str == "cpu" or dev_str.startswith("cpu:"):
                 moved = self.to_host_async(pinned=bool(kwargs.get("pinned", True)), stream=stream_handle)
-            elif dev_str.startswith("cuda"):
-                head, _, tail = dev_str.partition(":")
+            elif dev_str.partition(":")[0] in ("cuda", "metal", "hip", "xpu"):
+                _, _, tail = dev_str.partition(":")
                 dev_idx = int(tail) if tail.isdigit() else 0
                 moved = self.to_device_async(dev_idx, stream=stream_handle)
             else:
@@ -1779,7 +1786,7 @@ class Tensor:
         # of the compiled DtypeEngine contract; raw tl.store overflows
         # bf16/fp32-range sentinels (finfo.min mask fills) to ±inf.
         _sat = _saturating_cast(self._dtype, target)
-        new = empty(self._shape, target, f"cuda:{self._device_idx}")
+        new = empty(self._shape, target, self.device)
         n = self._numel
         if n > 0 and not self.is_contiguous() and not self.is_complex():
             # a strided source is read in place and cast on the store —
@@ -1899,7 +1906,7 @@ class Tensor:
 # module functions, not methods of the class, so each act has one name.
 
 
-def empty(shape, dtype=None, device='cuda') -> 'Tensor':
+def empty(shape, dtype=None, device=None) -> 'Tensor':
     if isinstance(shape, int):
         shape = (shape,)
     if isinstance(shape, list):
@@ -1914,6 +1921,8 @@ def empty(shape, dtype=None, device='cuda') -> 'Tensor':
     if isinstance(device, str):
         if ':' in device:
             dev_idx = int(device.split(':')[1])
+    elif isinstance(device, int) and not isinstance(device, bool):
+        dev_idx = device
     elif hasattr(device, '_device_idx'):
         dev_idx = device._device_idx
     elif hasattr(device, 'index') and device.index is not None:
@@ -1953,19 +1962,19 @@ def empty(shape, dtype=None, device='cuda') -> 'Tensor':
                      owns_data=True, device_idx=dev_idx)
 
 
-def zeros(shape, dtype=None, device='cuda') -> 'Tensor':
+def zeros(shape, dtype=None, device=None) -> 'Tensor':
     t = empty(shape, dtype, device)
     if t._nbytes > 0:
         DeviceAllocator.fill_device_bytes(t._data_ptr, 0, t._nbytes)
     return t
 
 
-def ones(shape, dtype=None, device='cuda') -> 'Tensor':
+def ones(shape, dtype=None, device=None) -> 'Tensor':
     return _fill_constant(empty(shape, dtype, device), 1.0)
 
 
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
-    dev = device if device else f"cuda:{other._device_idx}"
+    dev = device if device else other.device
     return empty(other._shape,
                            dtype if dtype is not None else other._dtype,
                            dev)
@@ -1987,7 +1996,7 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # Filter out 0-dim scalars and empty tensors (Gemma2 attention pattern)
     valid = [t for t in tensors if t.ndim > 0 and t._numel > 0]
     if not valid:
-        return tensors[0] if tensors else empty((0,), DType.float32, 'cuda')
+        return tensors[0] if tensors else empty((0,), DType.float32, None)
     if len(valid) == 1:
         return valid[0]
     tensors = valid
@@ -2019,7 +2028,7 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     for t in tensors:
         if hasattr(t, '_device_idx') and t._device_idx != target_dev:
             src = t.contiguous()
-            dst = empty(src._shape, src._dtype, f"cuda:{target_dev}")
+            dst = empty(src._shape, src._dtype, tensors[0].device)
             DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
             aligned.append(dst)
         else:

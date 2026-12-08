@@ -78,7 +78,7 @@ class TritonBackend:
                 norm = importlib.import_module("nbxtensor._impl.ops.norm_wrappers").vector_norm_wrapper(
                     x, ord=p, dim=dim, keepdim=True
                 )
-                denom = self.execute("clamp", norm, min=eps)
+                denom = self.execute("clamp", norm, min_val=eps)
                 return self.execute("div", x, denom)
             return _normalize
         return None
