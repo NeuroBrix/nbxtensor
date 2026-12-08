@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **A kernel compile or proof stopped from outside no longer answers the next one**: when a run stops waiting for
+  its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
+  job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
+  is now said by its meaning.
 - **The first call of a mixture-of-experts router with 256 experts no longer spends six minutes choosing its kernel**
   on a card with a per-thread register limit: the routing kernel now tries only the tile and warp combinations that
   fit the registers of one thread, read from the device's description. On a V100 three combinations never finished

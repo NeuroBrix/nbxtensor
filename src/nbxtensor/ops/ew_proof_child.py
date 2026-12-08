@@ -155,6 +155,17 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
 TIMED_OUT = -1000
 
 
+def exit_meaning(code: int) -> str:
+    """What a worker's exit code says, for a message: its own codes by name, a signal by number."""
+    named = {IDLE_EXIT: "it ended on its idle bound", DEVICE_EXIT: "a device fault in a proof job",
+             UNRUN_EXIT: "a proof job that could not run", TIMED_OUT: "it did not answer in time"}
+    if code in named:
+        return named[code]
+    if code < 0:
+        return f"killed by signal {-code}"
+    return "an uncaught exception (its traceback is on its stderr)" if code == 1 else "an unexplained exit"
+
+
 def _card_arch(ordinal: int):
     """The compute capability of the visible card `ordinal` (70 for sm_70) on a CUDA process; None on a backend whose
     cards are not told apart here (that card is then never chosen for the proof but the launch's own)."""
@@ -326,7 +337,17 @@ class _Worker:
         sel = selectors.DefaultSelector()
         sel.register(self.proc.stdout, selectors.EVENT_READ)
         limit = _CHILD_SECONDS if timeout is None else timeout
-        reply = self.proc.stdout.readline() if sel.select(timeout=limit) else None
+        try:
+            reply = self.proc.stdout.readline() if sel.select(timeout=limit) else None
+        except BaseException:
+            # The parent was interrupted while the job ran (a test's timeout, a signal, a KeyboardInterrupt): the job
+            # is still in the worker, and its end (a reply, or a death on the job's removed files) would answer the
+            # NEXT job sent. The worker goes with the interrupted job (the 240 s timeout of one test read as
+            # "compile worker died (exit 77)" by the next, 2026-12-08).
+            self.kill()
+            raise
+        finally:
+            sel.close()
         if reply:
             return 0, ""
         if self.proc.poll() is None:
@@ -337,6 +358,12 @@ class _Worker:
         self.err.seek(0, 2)
         return (code if reply is not None else TIMED_OUT), (text if reply is not None
                                                      else f"timed out after {limit:g} s: {text[-400:]}")
+
+    def kill(self):
+        """End the live worker now, whatever it is doing, and reap it: a job in flight is abandoned with it."""
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+        self._reap()
 
     def _reap(self):
         """Close and reap the worker that ended (its idle bound, a fault, a timeout) before another starts: its stdin
