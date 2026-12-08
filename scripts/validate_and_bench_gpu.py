@@ -202,7 +202,14 @@ def run_benchmark(dev: D.Device) -> List[Dict[str, Any]]:
             nbx_ms = _bench_ms(nbx_fn, sync_nbx)
             th_ms = _bench_ms(torch_fn, sync_torch)
             ratio = round(nbx_ms / th_ms, 3) if th_ms > 0 else None
-            rows.append({"op": name, "nbxtensor_ms": nbx_ms, "pytorch_ms": th_ms, "ratio_nbx_over_torch": ratio})
+            rows.append({
+                "op": name,
+                "nbxtensor_ms": nbx_ms,
+                "pytorch_ms": th_ms,
+                "ratio_nbx_over_torch": ratio,
+                "warm_launches_only": True,
+                "certified_only": bool(T.certified().certified_only()),
+            })
         except Exception as exc:
             rows.append({"op": name, "error": f"{type(exc).__name__}: {exc}"})
 

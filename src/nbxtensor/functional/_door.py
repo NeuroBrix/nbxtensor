@@ -7,8 +7,6 @@ bit. Arguments are torch's (same names, order and defaults). An argument torch h
 caller gives it, never ignored (`_refuse`)."""
 from __future__ import annotations
 
-from typing import Optional
-
 
 def _op(name: str):
     """The active backend seam's entry `name` (refused by name when unsupported: never a second path)."""
@@ -19,9 +17,8 @@ def _op(name: str):
         raise NotImplementedError(f"nbxtensor: the op map has no {name!r}") from exc
 
 
-def _placement(device, door: str) -> Optional[str]:
-    """The library's placement token for `device` ("cuda:<index>": the token names device memory on every backend,
-    `backend.runtime.device_label`), None for the current device."""
+def _placement(device, door: str):
+    """The library's placement for `device` (`nbxtensor.Device` on the backend in force), None for the current device."""
     if device is None:
         return None
     from nbxtensor.backend.runtime import gpu_backend
@@ -36,7 +33,7 @@ def _placement(device, door: str) -> Optional[str]:
         raise DeviceNotNamed(f"{door}(device={d}): an nbxtensor tensor lives on a device; a host array is NumPy's")
     if d.kind != backend:
         raise DeviceNotNamed(f"{door}(device={d}): the backend in force is {backend!r}")
-    return f"cuda:{d.index}"
+    return d
 
 
 def _dtype(dtype):

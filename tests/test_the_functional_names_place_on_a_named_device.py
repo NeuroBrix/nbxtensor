@@ -17,8 +17,8 @@ def asked(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("device, token", [(None, None), (1, "cuda:1"), (Device("metal", 2), "cuda:2"),
-                                           ("metal:3", "cuda:3"), ("metal", "cuda:0")])
+@pytest.mark.parametrize("device, token", [(None, None), (1, Device("metal", 1)), (Device("metal", 2), Device("metal", 2)),
+                                           ("metal:3", Device("metal", 3)), ("metal", Device("metal", 0))])
 def test_a_device_becomes_the_library_s_placement(asked, device, token):
     nt.zeros(2, 3, device=device)
     assert asked == [("zeros", ((2, 3),), {"dtype": None, "device": token})]
