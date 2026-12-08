@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
+  (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
+  read its output length past the end of an empty buffer.
 - **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
   `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
   loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
