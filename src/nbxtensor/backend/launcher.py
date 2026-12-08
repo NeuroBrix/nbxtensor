@@ -2289,8 +2289,12 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
     a key's sweep finishes is what makes each door's view of "available" true.
     """
     try:
-        return _screen_configs(tuner, configs, key, meta=meta,
-                               record_key=record_key)
+        kept = _screen_configs(tuner, configs, key, meta=meta, record_key=record_key)
+        # the set handed to the timer, sorted so two runs compare line for line (the compile pool's proof: the same
+        # set at one compile child as at N)
+        _log.debug(f"[AUTOTUNE_SCREEN_SET] {getattr(tuner.base_fn, "__name__", str(tuner))} at key {key}: to the timer "
+                   f"{sorted(str(c) for c in kept)}")
+        return kept
     finally:
         with contextlib.suppress(Exception):                # a sweep must not fail on cleanup
             from nbxtensor.memory.allocator import DeviceAllocator
@@ -2449,6 +2453,10 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # run is a screen that checked nothing.
             unrun.append(config)
     _restore(buffers, before)
+    # each candidate's compile verdict, sorted (the compile pool's proof compares them at one child and at N)
+    verdict = {**{str(c): "ran" for c, _ in results}, **{str(c): "excluded by the bound" for c in excluded},
+               **{str(c): "refused" for c in unrun}}
+    _log.debug(f"[AUTOTUNE_SCREEN_VERDICTS] {kernel_name} at key {key}: {sorted(verdict.items())}")
 
     if unrun:
         _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name}: {len(unrun)} of "
