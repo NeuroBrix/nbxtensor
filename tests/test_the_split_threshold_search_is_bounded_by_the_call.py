@@ -118,7 +118,7 @@ def test_the_host_decode_partial_probe_stays_within_the_call_s_memory():
         import tracemalloc
         import numpy as np
         from nbxtensor.backend.cpu import pool
-        from nbxtensor.ops.host_decode_partial import host_decode_partial
+        from nbxtensor._impl.ops.host_decode_partial import host_decode_partial
         pool.set_threads(2)
         rng = np.random.default_rng(0)
         kv, g, d, n = 2, 2, 64, 1 << 14
