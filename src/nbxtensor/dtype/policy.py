@@ -38,7 +38,7 @@ CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "cre
 
 __all__ = ["Policy", "default_classes", "get_policy", "CLASSES", "Compute", "compute", "set_compute",
            "set_compute_dtype", "get_compute_dtype", "set_activations_fp16_safe", "get_activations_fp16_safe",
-           "has_native_bf16"]
+           "has_native_bf16", "shipped_decode_rows_full_precision"]
 
 
 @functools.lru_cache(maxsize=1)
@@ -50,6 +50,19 @@ def _classes_from_file() -> Tuple[Tuple[str, FrozenSet[str]], ...]:
     if unknown or missing:
         raise ValueError(f"{_FILE}: classes {unknown} unknown, {missing} missing (known: {', '.join(CLASSES)})")
     return tuple((c, frozenset(str(o) for o in data[c])) for c in CLASSES)
+
+
+@functools.lru_cache(maxsize=1)
+def shipped_decode_rows_full_precision() -> int:
+    """The decode-row count the library ships (`policy.yml`, with the evidence that set it): a matrix product with at
+    most this many rows keeps a float32 result from half inputs, unless `set_compute(decode_rows_full_precision=N)`
+    declared another. A file without it is refused by name."""
+    import yaml
+    rows = (yaml.safe_load(_FILE.read_text()) or {}).get("decode_rows_full_precision")
+    if isinstance(rows, bool) or not isinstance(rows, int) or rows < 1:
+        raise ValueError(f"{_FILE}: decode_rows_full_precision must be a whole number of rows, 1 or more; "
+                         f"it reads {rows!r}")
+    return rows
 
 
 def default_classes() -> Dict[str, FrozenSet[str]]:
@@ -174,12 +187,16 @@ class Compute:
     - `native_bf16`: whether the device computes bfloat16 natively (the hardware profile's `has_native_bf16`); the
       matrix products keep a float32 output from half inputs when False.
     - `hardware_profile`: the profile the application gave (`ops.wrappers.set_hardware_profile`, a name API.md
-      section 11 sends back to the engine), None before."""
+      section 11 sends back to the engine), None before.
+    - `decode_rows_full_precision`: a matrix product with at most this many rows keeps a float32 store from half
+      inputs (a decode row: stored half, decoding drifts). None: the value the library ships in `policy.yml` with its
+      evidence (`shipped_decode_rows_full_precision`); an application declares another here."""
 
     dtype: object = None
     activations_fp16_safe: bool = False
     native_bf16: bool = True
     hardware_profile: object = None
+    decode_rows_full_precision: object = None
 
 
 _HELD = [Compute()]                 # the one record; replaced whole, never mutated
@@ -193,6 +210,9 @@ def compute() -> Compute:
 def set_compute(**changes) -> Compute:
     """Replace the settings by a copy with `changes` (the `Compute` fields); returns the record replaced, for the
     caller to restore (`set_compute(**dataclasses.asdict(previous))`). An unknown field is refused by name."""
+    rows = changes.get("decode_rows_full_precision")
+    if rows is not None and (isinstance(rows, bool) or not isinstance(rows, int) or rows < 1):
+        raise ValueError(f"decode_rows_full_precision: a whole number of rows, 1 or more (or None), not {rows!r}")
     previous = _HELD[0]
     _HELD[0] = dataclasses.replace(previous, **changes)
     return previous

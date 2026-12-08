@@ -10,6 +10,13 @@
 # scaled-dot-product attention ops are in no class (the attention kernels choose their operand dtypes); the high-level
 # RNN ops (lstm, gru, rnn_tanh, rnn_relu) are lower precision, their kernels accumulate in float32.
 
+# A matrix product with at most this many rows keeps a float32 result from half-precision inputs (a decode step's rows).
+# Measured, never chosen: stored in half precision, the decode rows drifted — MiniCPM-o-4_5 decoded "The!!!!!" and
+# VibeVoice-1.5B said "Thank you." (gate tha3, 2026-10-26, bisected on a card); whisper-large-v3-turbo's decoder on the
+# Apple M4 Pro drifted from its first tokens (bisected 2026-10-28). An application overrides it with
+# `set_compute(decode_rows_full_precision=N)`; NeuroBrix always passes its own dtype brick's value, kept equal to this.
+decode_rows_full_precision: 4
+
 classes:
   # compute in float32 (numerical range or accuracy): transcendental, power, norms, losses, reductions, softmax
   float32: [
