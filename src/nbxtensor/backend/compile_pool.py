@@ -186,9 +186,13 @@ def settle(kernel, args: tuple, kwargs_list: Sequence[Dict[str, Any]], child: Ca
     time; answers N (1 = nothing done here: the serial path asks each candidate itself)."""
     if cores() <= 1:
         return 1                                  # one core: the serial path as it is, nothing measured
-    bound = CB.bound_s()
     kernel_jit, _ = CB.through_heuristics(kernel, args, {})
-    if bound is None or not hasattr(kernel_jit, "params") or not CB._named(kernel_jit):
+    if not hasattr(kernel_jit, "params"):
+        # no Triton kernel (a host stand-in): nothing to compile here, so no bound is read; each candidate's own ask
+        # (`precompile`) passes a stand-in that says it compiles nothing and refuses any other, in the serial order
+        return 1
+    bound = CB.bound_s()
+    if bound is None or not CB._named(kernel_jit):
         return 1                      # nothing bounded here: each candidate's own ask decides (the serial path)
     jobs = []
     for kw in kwargs_list:
