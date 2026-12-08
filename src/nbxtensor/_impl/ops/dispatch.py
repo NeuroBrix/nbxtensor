@@ -613,13 +613,22 @@ def _extract_creation_args(args, kwargs):
     return size, dtype, device
 
 
+_NT_MOD = None
+
+
+def _nt_mod():
+    global _NT_MOD
+    if _NT_MOD is None:
+        import nbxtensor.tensor as _nt
+        _NT_MOD = _nt
+    return _NT_MOD
+
+
 def _create_ones(*args, **kwargs):
     """aten::ones — fill with 1.0 via Triton fill kernel."""
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
     size, dtype, device = _extract_creation_args(args, kwargs)
-    out = _nt.empty(size, dtype=dtype, device=device or 'cuda')
+    out = _nt_mod().empty(size, dtype=dtype, device=device)
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -629,18 +638,14 @@ def _create_ones(*args, **kwargs):
 
 def _create_zeros(*args, **kwargs):
     """aten::zeros — cudaMemset zero."""
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return _nt.zeros(size, dtype=dtype, device=device or 'cuda')
+    return _nt_mod().zeros(size, dtype=dtype, device=device)
 
 
 def _create_empty(*args, **kwargs):
     """aten::empty — uninitialized allocation."""
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
     size, dtype, device = _extract_creation_args(args, kwargs)
-    return _nt.empty(size, dtype=dtype, device=device or 'cuda')
+    return _nt_mod().empty(size, dtype=dtype, device=device)
 
 
 def _create_full(*args, **kwargs):

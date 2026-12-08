@@ -247,9 +247,13 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
     feat_dim = x.shape[dim]
     batch_dim = x.numel() // feat_dim
 
-    # Move softmax dim to last, flatten
-    x_perm = x.movedim(dim, -1).contiguous()
-    x_2d = x_perm.view(batch_dim, feat_dim)
+    # Move softmax dim to last, flatten (fast-path 2D last-dim contiguous)
+    fast_2d = x.ndim == 2 and dim == 1 and x.is_contiguous()
+    if fast_2d:
+        x_2d = x
+    else:
+        x_perm = x.movedim(dim, -1).contiguous()
+        x_2d = x_perm.view(batch_dim, feat_dim)
     output_2d = _nt.empty_like(x_2d)
 
     set_device(x_2d)
@@ -266,7 +270,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
             output_2d.stride(0), output_2d.stride(1),
             log=False,
         )
-    return output_2d.view_as(x_perm).movedim(-1, dim)
+    return output_2d if fast_2d else output_2d.view_as(x_perm).movedim(-1, dim)
 
 
 def log_softmax(x, dim: int = -1) :
@@ -275,8 +279,12 @@ def log_softmax(x, dim: int = -1) :
     feat_dim = x.shape[dim]
     batch_dim = x.numel() // feat_dim
 
-    x_perm = x.movedim(dim, -1).contiguous()
-    x_2d = x_perm.view(batch_dim, feat_dim)
+    fast_2d = x.ndim == 2 and dim == 1 and x.is_contiguous()
+    if fast_2d:
+        x_2d = x
+    else:
+        x_perm = x.movedim(dim, -1).contiguous()
+        x_2d = x_perm.view(batch_dim, feat_dim)
     output_2d = _nt.empty_like(x_2d)
 
     set_device(x_2d)
@@ -293,7 +301,7 @@ def log_softmax(x, dim: int = -1) :
             output_2d.stride(0), output_2d.stride(1),
             log=True,
         )
-    return output_2d.view_as(x_perm).movedim(-1, dim)
+    return output_2d if fast_2d else output_2d.view_as(x_perm).movedim(-1, dim)
 
 
 def _sdpa_math_scores_budget_bytes() -> int:

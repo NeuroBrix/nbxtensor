@@ -88,13 +88,24 @@ def bucket(value: int, ladder: Ladder) -> int:
     return -(-v // step) * step
 
 
+_LADDER_CACHE: Dict[Tuple[str, int, int], Ladder] = {}
+
+
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     """The profile's ladder for `dim` ("M", "N", "batch", "height", "width"), else exact."""
-    if profile is None:
-        from nbxtensor._impl.ops._configs import active_vendor_profile
-        profile = active_vendor_profile()
+    is_active = profile is None
+    if is_active:
+        from nbxtensor._impl.ops import _configs
+        profile = _configs.active_vendor_profile()
     bound = bool(profile)
     spec = ((profile or {}).get("autotune") or {}).get("buckets") or {}
+    if is_active and isinstance(spec, dict) and spec:
+        ckey = (dim, id(spec), len(spec))
+        cached = _LADDER_CACHE.get(ckey)
+        if cached is not None:
+            return cached
+    else:
+        ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
@@ -105,7 +116,10 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     if rows is None:
         rows = spec.get("default") if isinstance(spec, dict) else None
     if rows:
-        return parse_ladder(rows)
+        lad = parse_ladder(rows)
+        if ckey is not None:
+            _LADDER_CACHE[ckey] = lad
+        return lad
     if bound:
         # ZERO FALLBACK: a real profile that forgot the ladder is a defect in the profile,
         # and keying exact would hide it behind a plausible-looking answer.

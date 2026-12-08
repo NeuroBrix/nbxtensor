@@ -683,7 +683,11 @@ class CudaDriver(ModuleDriver):
         # afterwards: a decode step launches six hundred kernels, and allocating one ctypes object per parameter plus a
         # pointer array per launch was a fifth of the launcher's cost (2026-09-08); a launch is synchronous from
         # Python's side (cuLaunchKernel reads the values before it returns), so one buffer is enough.
-        _CL.refuse(lambda: self._param_counts, function, params, names, trailing)
+        try:
+            pc_fn = self._param_counts_fn
+        except AttributeError:
+            pc_fn = self._param_counts_fn = lambda: self._param_counts
+        _CL.refuse(pc_fn, function, params, names, trailing)
         launch_dims = _CL.dims(grid, block)
         if launch_dims is None:
             return
@@ -1045,9 +1049,28 @@ def _pack_param(ty: str, value: Any) -> Tuple[str, Any]:
 # The launch: Triton's binder + compiler, our driver
 # ---------------------------------------------------------------------------
 
+def _packer_for(ty: str):
+    """Return a fast single-parameter packer for Triton signature type `ty`."""
+    if ty.startswith("*"):
+        return lambda v: ("ptr", int(v.data_ptr()) if hasattr(v, "data_ptr") else int(v))
+    if ty in _INT_KINDS:
+        k = _INT_KINDS[ty]
+        return lambda v, _k=k: (_k, int(v))
+    if ty in ("fp32", "f32"):
+        return lambda v: ("bits32", struct.unpack("<I", struct.pack("<f", float(v)))[0])
+    if ty == "fp64":
+        return lambda v: ("bits64", struct.unpack("<Q", struct.pack("<d", float(v)))[0])
+    if ty == "fp16":
+        return lambda v: ("bits16", int(np.array(float(v), dtype=np.float16).view(np.uint16)))
+    if ty == "bf16":
+        from nbxtensor.dtype.convert import f32_to_bf16_bits
+        return lambda v: ("bits16", int(f32_to_bf16_bits(np.array([float(v)], dtype=np.float32))[0]))
+    raise RuntimeError(f"NeuroBrix launcher: cannot pack a parameter of type {ty!r}")
+
+
 class _Prepared:
     __slots__ = ("function", "signature", "shared", "num_warps", "block", "name",
-                 "trailing")
+                 "trailing", "runtime", "names", "types", "is_ptr", "packers")
 
     def __init__(self, function, signature, shared, num_warps, name, block=None,
                  trailing=None):
@@ -1063,6 +1086,11 @@ class _Prepared:
         #: compilation and reading it per launch would cost a metadata walk on
         #: the hot path.
         self.trailing = trailing
+        self.runtime = tuple((k, ty) for k, ty in signature.items() if ty != "constexpr")
+        self.names = [k for k, _ in self.runtime]
+        self.types = [ty for _, ty in self.runtime]
+        self.is_ptr = tuple(str(ty).startswith("*") for _, ty in self.runtime)
+        self.packers = tuple(_packer_for(ty) for _, ty in self.runtime)
 
 
 # ---------------------------------------------------------------------------
@@ -1445,32 +1473,22 @@ def launch(kernel, grid, *args, **kwargs):
     grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
     if 0 in grid:
         return None
-    runtime = [(name, ty) for name, ty in prep.signature.items()
-               if ty != "constexpr"]
-    params = [_pack_param(ty, bound_args[name]) for name, ty in runtime]
-    # The parameter NAMES, in the same order. A backend whose artifact
-    # declares its arguments by name — and may declare only the ones the
-    # compiled kernel kept — binds by name rather than by position, which is
-    # the only mapping that stays correct when the two lists differ in length.
-    names = [name for name, _ty in runtime]
+    params = [fn(bound_args[name]) for fn, (name, _ty) in zip(prep.packers, prep.runtime)]
+    names = prep.names
     drv = active_driver()
     if drv.wants_scratch_params:
         params.append(("ptr", 0))    # global scratch (Triton ≥ 3.6 ABI)
         params.append(("ptr", 0))    # profile scratch
-    # The Triton TYPE of every runtime parameter, in the same order. A backend
-    # that packs its scalars into one buffer computes the field offsets from
-    # these; our `(kind, value)` pairs have already lost the distinction between
-    # an i16 and a bf16, and packing to the wrong offset is silent.
     extra = {}
     if getattr(drv, "wants_extents", False):
         # One extent per runtime parameter (the scratch slots, if any, after them have none).
-        extents = [_addressable_extent(bound_args[name]) if str(ty).startswith("*") else None
-                   for name, ty in runtime]
+        extents = [_addressable_extent(bound_args[name]) if is_ptr else None
+                   for (name, _ty), is_ptr in zip(prep.runtime, prep.is_ptr)]
         extra["extents"] = extents + [None] * (len(params) - len(extents))
     if _RECORDER is not None:
         _RECORDER(prep, grid, params, extra.get("extents"))
     drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
-               names=names, types=[ty for _name, ty in runtime],
+               names=names, types=prep.types,
                trailing=prep.trailing, **extra)
 
 
