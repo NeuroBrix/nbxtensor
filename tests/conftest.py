@@ -2,3 +2,41 @@
 engine's suite registers too)."""
 from _no_device import (pytest_configure, pytest_make_collect_report, pytest_runtest_call,  # noqa: F401
                         pytest_runtest_setup)
+import logging
+import pytest
+
+
+@pytest.fixture
+def library_log(caplog):
+    """Capture `nbxtensor.*` debug log records emitted since the previous call."""
+    caplog.set_level(logging.DEBUG, logger="nbxtensor")
+
+    def text() -> str:
+        out = "\n".join(r.getMessage() for r in caplog.records)
+        caplog.clear()
+        return out
+
+    return text
+
+
+@pytest.fixture
+def without_matrix_unit(monkeypatch):
+    """The card as if its profile declared no `matrix_unit`."""
+    import importlib
+    from nbxtensor.ops import wrappers as W
+    monkeypatch.setattr("nbxtensor.ops.matrix_units.matrix_unit", lambda: {})
+    for _m in (W, *(importlib.import_module(f"nbxtensor.ops.{f}") for f in W._FAMILY_MODULES)):
+        monkeypatch.setattr(_m, "_matrix_unit", lambda: {})
+
+
+@pytest.fixture
+def needs_device():
+    """Skip on a host without a visible GPU device."""
+    from nbxtensor import device
+    from nbxtensor.errors import NoGpuRuntime
+    try:
+        n = device.count()
+    except NoGpuRuntime:
+        n = 0
+    if n < 1:
+        pytest.skip("needs a GPU device: none visible on this host")
