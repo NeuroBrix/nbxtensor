@@ -9,6 +9,7 @@ __all__ = [
     "allocation_bytes",
     "enable_shadow_devices",
     "first_vmm_replay",
+    "host_values",
     "measure_miss_copy",
     "measure_vmm_chunk",
     "shadowed_card",
@@ -107,6 +108,12 @@ def allocation_bytes(obj) -> int:
     if sr is not None:
         return int(sr[1])
     raise KeyError(f"no recorded allocation for {type(obj).__name__} at {ptr:#x}")
+
+
+def host_values(tensor, *args, **kwargs):
+    """Read a tensor's values onto the host as a NumPy array for diagnostics."""
+    from nbxtensor.inspection import host_values as _host_values
+    return _host_values(tensor, *args, **kwargs)
 
 
 def __getattr__(name: str):

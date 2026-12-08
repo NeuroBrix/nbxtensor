@@ -832,6 +832,8 @@ def _build_recurrent_ops():
     from nbxtensor._impl.ops import fused_upsample_conv as _nbx_fused_upsample_conv
     from nbxtensor._impl.ops import gated_delta_rule as _nbx_gated_delta_rule
     from nbxtensor._impl.ops import moe_fused as _nbx_moe_fused
+    from nbxtensor._impl.ops import token_bitmask as _nbx_token_bitmask
+    from nbxtensor._impl.ops import token_filters as _nbx_token_filters
 
     return {
         "lstm": _nbx_elementwise_wrappers.lstm_wrapper,                 # triton-pure assembly
@@ -840,6 +842,9 @@ def _build_recurrent_ops():
         "fused_moe": _nbx_moe_fused.fused_moe,
         "tiled_conv2d": _nbx_fused_upsample_conv.tiled_conv2d,
         "tiled_upsample_conv2d": _nbx_fused_upsample_conv.tiled_upsample_conv2d,
+        "apply_token_bitmask": _nbx_token_bitmask.apply_token_bitmask,
+        "outside_nucleus": _nbx_token_filters.outside_nucleus,
+        "penalize_repeats": _nbx_token_filters.penalize_repeats,
         # no "moe_route" here, by ruling: the routing stays outside the dispatch and reaches
         # fused_moe through its precomputed-routing entry (ops/moe_route.py)
     }

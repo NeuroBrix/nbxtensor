@@ -8,6 +8,11 @@ _NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("DType", "parse_dtype", "d
           **{n: "nbxtensor.dtype.promotion" for n in ("promoted", "binary_result", "scalar_result",
                                                       "float_math_input")},
           **{n: "nbxtensor.dtype.policy" for n in ("Policy", "get_policy", "Compute", "compute", "set_compute",
-                                                   "has_native_bf16")}}
+                                                   "has_native_bf16", "set_compute_dtype", "get_compute_dtype",
+                                                   "set_activations_fp16_safe", "get_activations_fp16_safe")},
+          **{n: "nbxtensor.dtype.operands" for n in ("attention_operand_alignment", "contraction_accumulator_dtype")},
+          **{n: "nbxtensor.dtype.convert" for n in ("saturate_scalar", "bf16_bits_to_f32")},
+          **{n: "nbxtensor.dtype.outputs" for n in ("amp_fp32_output_dtype", "built_output_dtype_name",
+                                                    "built_output_is_complex")}}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

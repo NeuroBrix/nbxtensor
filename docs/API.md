@@ -498,6 +498,18 @@ def bernoulli(input, *, generator=None, out=None)
     # 0 or 1 per entry, 1 with the probability the entry holds (op `bernoulli`).
 def multinomial(input, num_samples, replacement=False, *, generator=None, out=None)
     # `num_samples` indices drawn per row of `input`, each with the probability its weight holds (op `multinomial`).
+def rand(*size, dtype=None, device=None, out=None)
+    # Draw uniform `[0, 1)` random values of `size` from the run stream (op `rand`).
+def randn(*size, dtype=None, device=None, out=None)
+    # Draw standard normal random values of `size` from the run stream (op `randn`).
+def randn_like(input, *, dtype=None, device=None, out=None)
+    # Draw standard normal random values with the shape of `input` (op `randn_like`).
+def apply_token_bitmask(logits, bitmask) -> None
+    # Mask disallowed token logits in place from a packed bitmask (op `apply_token_bitmask`).
+def outside_nucleus(cumulative, top_p: float)
+    # Return boolean mask of sorted tokens outside cumulative probability `top_p` (op `outside_nucleus`).
+def penalize_repeats(logits, seen_ids, penalty: float)
+    # Apply repetition `penalty` to `logits` at `seen_ids` (op `penalize_repeats`).
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
@@ -923,6 +935,28 @@ def set_compute(**changes) -> "Compute"
     # caller to restore (`set_compute(**dataclasses.asdict(previous))`).
 def has_native_bf16() -> "bool"
     # `Compute.native_bf16`: whether the device computes bfloat16 natively.
+def set_compute_dtype(dtype) -> None
+    # Set the active compute dtype policy.
+def get_compute_dtype() -> "str"
+    # Return the active compute dtype policy name.
+def set_activations_fp16_safe(safe: "bool") -> None
+    # Set whether activations are safe in float16.
+def get_activations_fp16_safe() -> "bool"
+    # Return whether activations are safe in float16.
+def attention_operand_alignment(q_dtype, k_dtype, v_dtype, native_bf16: "bool")
+    # Return aligned operand dtypes for attention.
+def contraction_accumulator_dtype(a_dtype, b_dtype, native_bf16: "bool", force_accum: "bool" = False)
+    # Return accumulator dtype for matrix contractions.
+def saturate_scalar(value: "float", dtype)
+    # Saturate a Python scalar to the finite range of `dtype`.
+def bf16_bits_to_f32(bits)
+    # Decode uint16 bfloat16 bit patterns to float32 NumPy values.
+def amp_fp32_output_dtype(dtype, policy=None)
+    # Return the float32-promoted output dtype under mixed-precision policy.
+def built_output_dtype_name(op_name: "str", *input_dtypes)
+    # Return the output dtype name produced by `op_name`.
+def built_output_is_complex(op_name: "str", *input_dtypes) -> "bool"
+    # Return whether `op_name` produces a complex output tensor.
 ```
 
 ```python
@@ -1064,6 +1098,14 @@ def measure_ms(fn, warmup: int = 25, rep: int = 100) -> "float"
 from nbxtensor import tuning
 with tuning.bind_hardware(hardware):
     kernels = tuning.registered_kernels()
+```
+
+#### `nbxtensor.device` and `nbxtensor.inspect` additions
+
+```python
+def gpu_backend() -> "str"                     # Return the active GPU backend kind name.
+def set_cpu_threads(threads: "int") -> "None"  # Set the worker thread count for the CPU backend pool.
+def host_values(tensor, *args, **kwargs)       # Read a tensor's values onto the host as a NumPy array for diagnostics.
 ```
 
 #### `nbxtensor.errors`

@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
-           "target_name", "declare_target", "unified_memory_limit",
+           "target_name", "declare_target", "unified_memory_limit", "gpu_backend", "set_cpu_threads",
            "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
@@ -252,3 +252,15 @@ def declare_target(maker: str, capability: str) -> None:
     minor = int(parts[1]) if len(parts) == 2 else 0
     launcher.bind_target(GPUTarget(backend, int(parts[0]) * 10 + minor, warp))
     device_files.forget()     # a description resolved before the bind is read again
+
+
+def gpu_backend() -> str:
+    """Return the active GPU backend kind name."""
+    from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
+    return _gpu_backend()
+
+
+def set_cpu_threads(threads: int) -> None:
+    """Set the worker thread count for the CPU backend pool."""
+    from nbxtensor.backend.cpu.pool import set_threads
+    set_threads(int(threads))
