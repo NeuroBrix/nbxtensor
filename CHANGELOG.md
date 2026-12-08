@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
+  their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
+  its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
+  of them. Before, their setting was chosen by agreement between candidates alone, and it could not be certified.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and
