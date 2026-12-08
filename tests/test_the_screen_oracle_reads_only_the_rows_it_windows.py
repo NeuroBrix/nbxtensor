@@ -2,11 +2,9 @@
 
 `screen_oracle._mm(named, rows=(r0, r1))` is the launch oracle of the certifier and the
 runtime screen: three row windows of a product "are a few megabytes" (its own docstring).
-Measured 2026-09-28 on the Mac (results/certifier_price/phases, matmul 262144x1024x512 bf16):
-the certifier's footprint spiked by 3 684 MB in the oracle phase and fell back — the WHOLE
-operand `a` read to the host and cast whole to float64 (`_to_f64(a)` then `a[r0:r1]`), once
-per window, so the window saved nothing on the host and the certifier's price for the matmul
-family was 16 bytes per element where the draws and copies account for 8.
+On a large matmul (`262144x1024x512` bf16), reading the whole operand `a` to the host and casting it whole to float64
+(`_to_f64(a)` then `a[r0:r1]`) once per window spiked host memory by 3 684 MB in the oracle phase, so the window saved
+nothing on the host and cost 16 bytes per element where draws and copies account for 8.
 
 What this test does if the code is wrong: the host peak of one windowed call on a
 1 048 576 x 256 fp32 operand is the whole operand in float64 (2 GiB) plus its fp32 copy, far

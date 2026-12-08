@@ -12,7 +12,7 @@ Three things this pins, because the ruling has three parts:
 * the seating still happens — nothing here refuses to run;
 * the provenance is recorded and says plainly what it is;
 * it cannot reach the certified directory, which is a different path filled only
-  by `neurobrix autotune certify` and its own fp64 oracle.
+  by certified tuning and its own fp64 oracle.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_an_unscreened_configuration_says_so.py
 """

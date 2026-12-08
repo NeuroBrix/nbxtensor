@@ -1,21 +1,10 @@
-"""The library launcher (docs/internal/metal_launcher_contract.md): Triton
-compiles, the dispatch layer launches through a vendor driver of its own.
-
-Two gates: (1) byte identity with upstream's `kernel[grid](...)` on a house
-kernel; (2) the launch path imports no torch — measured in a subprocess, the
-same instrument as the end-of-run proof (tools/r33_sys_modules_probe.py)."""
+"""The library launcher: Triton compiles, and the dispatch layer launches through a vendor driver of its own."""
 from __future__ import annotations
-
-import subprocess
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
-
-SRC = Path(__file__).resolve().parents[3] / "src"
 
 
 def _cuda():
@@ -45,24 +34,6 @@ def _host(t, np_dtype):
     buf = np.empty(t._nbytes, dtype=np.uint8)
     DeviceAllocator.memcpy(buf.ctypes.data, t.data_ptr(), t._nbytes, 2)
     return buf.view(np_dtype).reshape(t.shape)
-
-
-def _torch_verdict(stdout: str) -> str:
-    """The child's verdict line, which is the LAST thing it prints.
-
-    These tests used to compare the whole of stdout to "False". That holds only
-    while the engine prints nothing else, and the engine legitimately does: on a
-    shape the directory does not serve it announces a runtime sweep
-    ("[autotune] no certified setting for matmul_kernel fp16 (M=67 N=65
-    K=33) ... sweeping at runtime"). The verdict was still False — torch was
-    still absent — and the test failed anyway, on an informational line that is
-    not its subject (2026-09-18, after the replay cache was cleared).
-
-    Reading the LAST line keeps the gate exactly as strict: a child that
-    imported torch prints True there and still fails.
-    """
-    lines = [ln for ln in stdout.strip().splitlines() if ln.strip()]
-    return lines[-1].strip() if lines else ""
 
 
 def test_launch_is_byte_identical_to_upstream_on_a_house_kernel():

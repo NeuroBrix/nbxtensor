@@ -122,7 +122,7 @@ def test_no_backend_at_all_is_refused(monkeypatch, profile):
 
 
 def test_the_shared_refusal_module_names_no_vendor():
-    """`autotune_refusals` is run by the Dell too; it must ask the seam."""
+    """`autotune_refusals` runs on CUDA hosts too; it must ask the seam."""
     import inspect
 
     from nbxtensor.ops import autotune_refusals as R
@@ -131,7 +131,7 @@ def test_the_shared_refusal_module_names_no_vendor():
 
 
 def test_no_metal_backend_means_no_refusal_type(monkeypatch):
-    """Inert on CUDA: the Dell has no Metal backend, so the shared check answers
+    """Inert on CUDA: without a Metal backend, the shared check answers
     False rather than raising."""
     monkeypatch.setattr(MB, "backend_refusal_types", lambda: ())
     assert MB.is_backend_refusal(ValueError("x")) is False

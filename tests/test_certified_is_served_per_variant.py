@@ -10,7 +10,7 @@ That is the property worth pinning, because it is the one that would rot
 quietly. If a variant file ever stopped being the exact match — a renamed
 key, a `compute_capability` that no longer equals the reported target — the
 engine would fall back to the family profile and start serving `apple_silicon`
-entries to every Mac, which is precisely the averaging this cut removed. The
+entries to every Apple Silicon machine, which is precisely the averaging this cut removed. The
 numbers would still be plausible.
 """
 import pytest

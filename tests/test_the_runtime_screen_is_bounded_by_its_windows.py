@@ -16,10 +16,9 @@ Three things hold now, and this file holds each:
   groups, depthwise);
 * the full screen is refused when its float64 footprint — not the device bytes — exceeds the
   budget, and the windowed screen takes it (CPU cell);
-* the Mac's key itself, on a card: screened by the fp64 oracle on named windows, host peak
+* the target conv2d key itself, on a card: screened by the fp64 oracle on named windows, host peak
   under a bound an order of magnitude below the whole input in float64, and the kernel's rows
-  on the last window equal to the reference. Seen RED against main f29981a8 (the key seated
-  unscreened, no window record), GREEN on the branch.
+  on the last window equal to the reference.
 
     CUDA_VISIBLE_DEVICES=3 NEUROBRIX_REPLAY_CACHE=<scratch>/replay_cache_x PYTHONPATH=src \
       pytest tests/unit/kernels/test_the_runtime_screen_is_bounded_by_its_windows.py -p no:cacheprovider
@@ -76,14 +75,14 @@ def test_the_flat_row_reference_equals_the_whole_reference_on_every_window(geom)
         np.testing.assert_allclose(got, flat[r0:r1], rtol=0, atol=1e-12)
         # EVERY window — the ones straddling a channel or a batch element included — reads a
         # slab bounded by its own rows and their halo, never the whole input: a window
-        # that crosses a channel used to be widened to every row of the element (the
-        # guardian, 2026-09-26), which for the Mac's key is the whole 2.1 GB input.
+        # that crosses a channel used to be widened to every row of the element,
+        # which for a large conv2d key is the whole 2.1 GB input.
         bound = ((r1 - r0) * s + halo) * w
         assert max(reads) <= bound, f"window {(r0, r1)} read {max(reads)} elements, bound {bound}"
 
 
 def test_a_window_straddling_a_channel_reads_only_its_rows():
-    """The window the Mac's key would place at rows 2046..2051 crosses from channel 0 to
+    """A window placed at rows 2046..2051 crosses from channel 0 to
     channel 1; each side is its own segment with its own slab."""
     n, cin, h, w, cout, k = 1, 4, 8, 6, 3, 3
     rng = np.random.default_rng(3)
@@ -126,7 +125,7 @@ def test_the_depthwise_rows_equal_the_whole_reference():
 
 
 def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_bytes():
-    """The Mac's key: 12 MB of output, 537 MB of input on the device, 2.2 GB of float64 for the
+    """A conv2d key with 12 MB of output, 537 MB of input on the device, and 2.2 GB of float64 for the
     reference. The device bytes were what the budget saw. This drives the launcher's own
     decision: a buffer set UNDER the budget in device bytes and OVER it in float64 must be
     windowed — delete the footprint term and this cell is red."""
@@ -149,7 +148,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
     assert "conv2d_forward_kernel" in S.ROW_WINDOWABLE and "depthwise_conv2d_kernel" in S.ROW_WINDOWABLE
 
 
-# ───────────────────────────── the Mac's key, on a card ─────────────────────────────
+# ───────────────────────────── conv2d key, on a card ─────────────────────────────
 
 N_, CIN, H_, W_, COUT, K_ = 1, 128, 2048, 1024, 3, 3
 #: What the whole input costs in float64 — the footprint the windows exist to avoid.

@@ -55,7 +55,7 @@ def _vendor_file(path):
 def _the_library_profile_is_left_as_found():
     """A test here that resolves a capability under a patched launcher target (`arch_smem_budget`) leaves the library's
     `_ACTIVE_PROFILE` on the last profile it resolved: `test_capability_resolution_covers_more_than_three_cards` ended
-    on Blackwell, and every later test in the same process read Blackwell's figures (45 failed on the Mac, 2026-11-19).
+    on Blackwell, and every later test in the same process read Blackwell's figures.
     The profile is restored in place, on the object the test found."""
     from nbxtensor.ops import _configs
     held = _configs._ACTIVE_PROFILE
@@ -332,8 +332,8 @@ def test_every_profile_declares_what_the_reference_declares(path):
     assert not missing, (
         f"{name} does not declare, and has no recorded reason to omit:\n  "
         + "\n  ".join(missing)
-        + f"\n\nEither add the key, or add it to _MAY_OMIT in this file with "
-          f"the reason it does not apply to this architecture."
+        + "\n\nEither add the key, or add it to _MAY_OMIT in this file with "
+          "the reason it does not apply to this architecture."
     )
 
 

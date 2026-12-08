@@ -1,7 +1,6 @@
 """The device MoE align runs for a model with 128 experts on Metal, and sorts as the host sort does.
 
-Qwen3-Coder-30B-A3B-Instruct, Triton certified-only on the Mac (VALIDATE 49, 2026-10-04 20:06, tree 1e94a1dc):
-`moe_align_block_size` stopped at stage 1 with "out of resource: MSL threadgroup memory, Required: 65536,
+At 128 experts on Metal, `moe_align_block_size` stopped at stage 1 with "out of resource: MSL threadgroup memory, Required: 65536,
 Hardware limit: 32768". Stage 1 is one program holding [BE, BT] and [BE, BE] int32 matrices; with 128 experts
 (BE 128, BT 128) each is 64 KB, twice Metal's 32 KB. Granite's 40 experts (BE 64) fit, so only stage 3 had been
 narrowed for Metal. Before the fix the 128-expert cases fail on Metal; a chunk wider than the expert block

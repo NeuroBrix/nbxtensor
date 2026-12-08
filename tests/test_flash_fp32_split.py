@@ -103,7 +103,6 @@ def test_a_flash_row_over_the_profiles_shared_memory_never_loads(monkeypatch):
 def test_the_committed_volta_rows_all_load_under_their_own_budget():
     """Every row volta.yml declares, native and split, stages within the 96 KB it declares (the door above would
     otherwise refuse the shipped profile at import)."""
-    from nbxtensor.ops import _configs as C
     from nbxtensor.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
     prof = device_files.read("nvidia", "volta")
     budget = prof["memory"]["max_shared_memory_per_block"]
@@ -312,11 +311,9 @@ def test_the_contract_clauses(B, H, Hk, Tq, Tk, D, mask):
 
 
 def test_a_planned_profile_is_read_against_its_own_shared_memory(monkeypatch):
-    """Prism plans a device that is not this process's (`matrix_unit(vendor_profile=...)`): the planned profile's
-    rows are priced against THAT profile's `memory.max_shared_memory_per_block`, never the active one's. Seen red
-    on the Mac 2026-10-29: Prism planning a V100 (96 KB) refused its own flash row (36 864 bytes) against the
-    M4 Pro's 32 KB, then the planned unit against the M4 Pro's KRSC weight layout: 28 Prism plans for CUDA cards
-    failed on the Mac only."""
+    """Planning a device that is not this process's (`matrix_unit(vendor_profile=...)`): the planned profile's
+    rows are priced against THAT profile's `memory.max_shared_memory_per_block`, never the active one's. A V100
+    (96 KB) profile must not have its flash row (36 864 bytes) or weight layout judged against an M4 Pro host's 32 KB."""
     from nbxtensor.ops import _configs as C
     row = {"head_dim_le": 96, "block_m": 64, "block_n": 32, "warps_m": 4, "block_k": 32}
     need = 4 * 96 * (64 + 64)                                               # the split row's staged tiles
