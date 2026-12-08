@@ -268,3 +268,10 @@ def _gather_rows(t: NBXTensor, rows) -> None:
     for i, r in enumerate(rows):
         if r != i:
             DeviceAllocator.memcpy(t.data_ptr() + i * row, src.data_ptr() + r * row, row, _D2D)
+
+__all__ = [
+    "STATE_KINDS",
+    "BATCH",
+    "StateDeclaration",
+    "FixedState",
+]

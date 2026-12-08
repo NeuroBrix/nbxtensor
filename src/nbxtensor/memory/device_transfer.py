@@ -152,3 +152,10 @@ def transfer_tensor(tensor: NBXTensor, target_dev: int) -> NBXTensor:
     return NBXTensor(
         dst_raw_ptr, tensor._shape, tensor._strides, tensor._dtype,
         "cuda", owns_data=True, device_idx=target_dev, offset=0)
+
+__all__ = [
+    "parse_device_idxs",
+    "parse_device_idx",
+    "needs_move",
+    "transfer_tensor",
+]

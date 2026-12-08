@@ -152,3 +152,11 @@ class GuardedMetalBuffer:
         """Give the dedicated MTLBuffer back through the account."""
         from nbxtensor.memory.allocator import DeviceAllocator
         DeviceAllocator.free_cuda(self.base, self.device, self.generation)
+
+__all__ = [
+    "ALLOC_REFUSED",
+    "MetalMemory",
+    "SHADER_VALIDATION",
+    "shader_validation_on",
+    "GuardedMetalBuffer",
+]

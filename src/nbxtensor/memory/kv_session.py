@@ -127,3 +127,10 @@ def chunk_rows(ids: Sequence[int], start: int, rows: int, absolute: bool) -> Lis
         out.append((s, real, chunk, pos))
         s += real
     return out
+
+__all__ = [
+    "KVSession",
+    "forgetting_on_failure",
+    "held_ids",
+    "chunk_rows",
+]

@@ -312,3 +312,15 @@ def rejoin(held: dict, joined: dict) -> dict:
             tie.alias = tie.offer
             out[param] = tie.offer[0]
     return out
+
+__all__ = [
+    "KEY",
+    "TiedWeightError",
+    "record_of",
+    "tied_params",
+    "bind_tied",
+    "weight_bytes",
+    "before_release",
+    "after_release",
+    "rejoin",
+]

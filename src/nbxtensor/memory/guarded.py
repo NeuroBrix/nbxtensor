@@ -115,3 +115,10 @@ def guarded(nbytes: int, elem: int, aligned: bool):
         return GuardedMetalBuffer(nbytes, elem, aligned)
     raise RuntimeError("ZERO FALLBACK: no guarded buffer can be made on this device (no VMM, no shader validation): "
                        "an access past an extent cannot be seen here")
+
+__all__ = [
+    "UNIT",
+    "place",
+    "guard_kind",
+    "guarded",
+]

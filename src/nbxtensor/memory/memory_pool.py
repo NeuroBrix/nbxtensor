@@ -309,3 +309,13 @@ class HostPinnedArena:
                 DeviceAllocator.unregister_host_pinned(self._base_ptr)
             self._pageable = None
             self._base_ptr = 0
+
+__all__ = [
+    "release_flow_memory",
+    "release_weights",
+    "join_weights",
+    "break_aliases",
+    "ComponentArena",
+    "WeightArenas",
+    "HostPinnedArena",
+]
