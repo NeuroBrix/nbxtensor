@@ -25,6 +25,7 @@ import contextlib
 import ctypes
 import os
 import sys
+import weakref
 
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import c_compiler as _c_compiler
@@ -1105,18 +1106,18 @@ def specialize_arg(arg, specialize: bool = True, align: bool = True):
 
 def _param_table(kernel):
     """The kernel's parameter list as plain tuples, read once: a launch reads five attributes per
-    parameter, and there are fifteen to twenty of them on the kernels a decode step calls."""
-    table = _PARAM_TABLES.get(id(kernel))
+    parameter, and there are fifteen to twenty of them on the kernels a decode step calls. Kept on the kernel
+    itself, so it dies with it: keyed by `id(kernel)`, a kernel built at run time inherited the table of a freed
+    one Python had given the same id."""
+    held = kernel.__dict__
+    table = held.get("_nbx_param_table")
     if table is None:
-        table = _PARAM_TABLES[id(kernel)] = tuple(
+        table = held["_nbx_param_table"] = tuple(
             (kp.name, kp.is_constexpr, kp.has_default, kp.default,
              not kp.do_not_specialize, not kp.do_not_specialize_on_alignment,
              getattr(kp, "annotation_type", None))
             for kp in kernel.params)
     return table
-
-
-_PARAM_TABLES: Dict[int, tuple] = {}
 
 
 def nbx_binder(kernel, args, kwargs):
@@ -1155,7 +1156,21 @@ def nbx_binder(kernel, args, kwargs):
     return bound, spec, options
 
 
-_binders: Dict[int, tuple] = {}     # id(kernel) → (kernel_cache, key_cache, backend)
+# id(kernel) -> (weak reference to the kernel, kernel_cache, key_cache, backend). The entry is the kernel's only while
+# that reference still names it: Python gives a freed kernel's id to the next object, and an entry inherited that way
+# would launch the freed kernel's compiled binary for the same specialization. It leaves with its kernel.
+_binders: Dict[int, tuple] = {}
+
+# option name -> the value the backend compiles when a launch names none: the backend's own, the same for every
+# kernel, so kept by name (never by `id(kernel)`, which a freed kernel hands on); it goes with the runtime.
+_OPTION_DEFAULTS: Dict[str, int] = {}
+
+
+def option_default(kernel, name: str) -> int:
+    """The warps or stages the backend compiles when the launch names none (its own option defaults)."""
+    if name not in _OPTION_DEFAULTS:
+        _OPTION_DEFAULTS[name] = int(getattr(_binder(kernel)[2].parse_options({}), name))
+    return _OPTION_DEFAULTS[name]
 
 
 def reset_caches() -> None:
@@ -1173,7 +1188,7 @@ def reset_caches() -> None:
     """
     global _TARGET
     _binders.clear()
-    _PARAM_TABLES.clear()
+    _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
 
@@ -1191,11 +1206,15 @@ def _source(kernel, signature, constexprs, attrs):
 
 
 def _binder(kernel):
-    b = _binders.get(id(kernel))
-    if b is None:
+    """(kernel_cache, key_cache, backend) of this kernel: its compiled binaries by specialization."""
+    key = id(kernel)
+    entry = _binders.get(key)
+    if entry is None or entry[0]() is not kernel:
         from triton.compiler import make_backend
-        b = _binders[id(kernel)] = ({}, {}, make_backend(target()))
-    return b
+        ref = weakref.ref(kernel, lambda dead, key=key: _binders.pop(key, None) if _binders.get(key, (None,))[0] is dead
+                          else None)
+        entry = _binders[key] = (ref, {}, {}, make_backend(target()))
+    return entry[1:]
 
 
 def _forward_debug(kernel, options: Dict[str, Any]) -> None:
