@@ -240,11 +240,14 @@ def proof_device() -> Tuple[int, int]:
     RUN'S DECLARED CARDS of the launch's stamp (`declare_proof_cards`; none declared: the launch's own card alone) —
     those whose compute capability is the launch card's, the launch's own card included, the most free memory by NVML
     (`_card_free_bytes`, no context opened), the lowest ordinal on a tie. Without NVML, the launch's own card, said
-    once. A declared card this process does not see is refused by name. With one device, that device (-1)."""
+    once. A declared card this process does not see is refused by name. With one device, that device and its free
+    bytes read the same way (-1 when NVML does not answer): a single visible card is where a full card meets the
+    worker, so its room is read too."""
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     seen = DA.device_count()
     if seen <= 1:
-        return 0, -1
+        free = _card_free_bytes([0])
+        return 0, (free[0] if free is not None and 0 in free else -1)
     own = int(DA.get_device())
     declared = _DECLARED_CARDS or ()
     unseen = [i for i in declared if not 0 <= i < seen]
@@ -369,7 +372,13 @@ class _Worker:
         self.err = tempfile.TemporaryFile("w+")
         from nbxtensor.memory.metal import SHADER_VALIDATION
         self.device = proof_device()
-        if self.device[1] >= 0 and self.device[1] < MIN_PROOF_FREE_BYTES:
+        if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
+            # what this process keeps parked on the card is room it does not use: given back to the driver before the
+            # worker is refused (a run that filled the card holds its freed blocks in its pool)
+            from nbxtensor.memory import give_back_cached
+            give_back_cached(self.device[0])
+            self.device = proof_device()
+        if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
             free_mib = self.device[1] // (1024 * 1024)
             need_mib = MIN_PROOF_FREE_BYTES // (1024 * 1024)
             raise ProofCouldNotRun(
