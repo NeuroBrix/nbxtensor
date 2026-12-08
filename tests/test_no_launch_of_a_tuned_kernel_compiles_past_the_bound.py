@@ -105,19 +105,20 @@ def _launcher_stood_in(monkeypatch):
     return L, cache
 
 
-def test_a_bounded_prepare_compiles_a_candidate_under_the_bound_first_and_never_past_it(monkeypatch, _installed):
+def test_every_first_compile_in_prepare_is_under_the_bound_first_and_never_past_it(monkeypatch, _installed):
     L, cache = _launcher_stood_in(monkeypatch)
     k = _Kernel()
     with pytest.raises(_Compiled):
-        L.prepare(k, (1,), {"BLOCK": 16}, bounded=True)
+        L.prepare(k, (1,), {"BLOCK": 16})
     assert _installed == [16]                       # asked under the bound before Triton's compile
     _OVER.add(32)
     with pytest.raises(CB.CompileUnbounded, match="BLOCK=32"):
-        L.prepare(k, (1,), {"BLOCK": 32}, bounded=True)        # refused: Triton's compile never reached
+        L.prepare(k, (1,), {"BLOCK": 32})                      # refused: Triton's compile never reached
     _installed.clear()
     with pytest.raises(_Compiled):
-        L.prepare(k, (1,), {"BLOCK": 64})                      # a launch, not a candidate: nothing asked
-    assert _installed == []
+        L.prepare(k, (1,), {"BLOCK": 64})                      # a decided setting's first launch: asked too
+    assert _installed == [64]
+    _installed.clear()
     cache[(( 128,), (), 0)] = "prepared"
-    assert L.prepare(k, (1,), {"BLOCK": 128}, bounded=True)[0] == "prepared"
+    assert L.prepare(k, (1,), {"BLOCK": 128})[0] == "prepared"
     assert _installed == []                         # a hit costs nothing more

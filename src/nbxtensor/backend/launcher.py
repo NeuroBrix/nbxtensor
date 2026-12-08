@@ -1308,7 +1308,7 @@ def compile_only(kernel, args, kwargs) -> None:
     _compile(kernel, backend, kwargs, bound_args, specialization, options)
 
 
-def prepare(kernel, args, kwargs, bounded: bool = False) -> Tuple[_Prepared, Dict[str, Any]]:
+def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     """Specialise (our binder), compile (Triton's compiler with the engine's
     target), load (our driver) — once per specialisation and device.
 
@@ -1321,9 +1321,10 @@ def prepare(kernel, args, kwargs, bounded: bool = False) -> Tuple[_Prepared, Dic
     runtime round trip per launch is what a launcher must not do (2026-09-08:
     the launcher held ten times the decode rate of the engine).
 
-    `bounded`: the caller compiles a CANDIDATE it has not yet chosen (a probe reading a candidate's cost): on a miss,
-    the compile is done first in the worker under the profile's bound (`compile_bound.precompile`), so one that does
-    not end is excluded by name, never a hang of the main process; a hit costs nothing more.
+    Every miss (the first compile of a specialisation, any kernel: a sweep candidate, a probe's candidate, a setting
+    already chosen, a kernel with one setting) is compiled first in the run's compile child under the profile's bound
+    (`compile_bound.precompile`): one that does not end is refused by name, never a hang of the main process, and this
+    compile is then a hit of Triton's disk cache. A hit costs nothing more.
     """
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
     from triton.runtime.jit import compute_cache_key
@@ -1343,9 +1344,8 @@ def prepare(kernel, args, kwargs, bounded: bool = False) -> Tuple[_Prepared, Dic
     key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
-        if bounded:
-            from nbxtensor.backend.compile_bound import precompile
-            precompile(kernel, asked_args, asked_kwargs)
+        from nbxtensor.backend.compile_bound import precompile
+        precompile(kernel, asked_args, asked_kwargs)
         compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
         md = compiled.metadata
         drv = active_driver()
@@ -2416,6 +2416,10 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     from nbxtensor.backend.compile_bound import CompileTargetUnknown, CompileUnbounded, CompileWorkerDied, precompile
     from nbxtensor.ops import autotune_cache as _ac
     stamp = _compile_stamp()
+    from nbxtensor.backend import compile_pool
+    n_at_once = compile_pool.settle(tuner.fn, args, [{**meta, **c.all_kwargs()} for c in configs if stamp is None or
+                                                     not _ac.compile_timed_out(kernel_name, key, str(c), stamp)])
+    _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name} at key {key}: {len(configs)} candidates, compiled {n_at_once} at a time")
     for config in configs:
         if stamp is not None and _ac.compile_timed_out(kernel_name, key, str(config), stamp):
             print(f"[AUTOTUNE_SCREEN] {kernel_name} {config}: skipped — its compile was recorded as not ending within "

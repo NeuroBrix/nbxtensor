@@ -4,6 +4,7 @@ heuristics wrapper, which has no `params`: read as a test's stand-in, every cand
 compiled in-process with no bound and nothing said. Every autotuned kernel that wears the decorator is checked
 (softmax, layer norm, rms norm), and an object that holds no kernel at all is refused by name, never skipped. Host
 only: the worker's side is stubbed, the handing is checked."""
+
 import pytest
 import triton
 import triton.language as tl
@@ -19,7 +20,7 @@ def asked(monkeypatch):
     seen = []
     monkeypatch.setattr(CB, "bound_s", lambda: 120.0)
     monkeypatch.setattr(CB, "_named", lambda kernel: True)
-    monkeypatch.setattr(CB, "_compile_in", lambda where, kernel, args, kwargs, bound, child: seen.append((kernel, kwargs)))
+    monkeypatch.setattr(CB, "_compile_in", lambda where, kernel, args, kwargs, bound: seen.append((kernel, kwargs)))
     return seen
 
 
@@ -111,11 +112,12 @@ def test_a_candidate_whose_compile_did_not_end_is_never_timed(monkeypatch):
 
 def test_a_compile_asked_twice_in_a_process_asks_the_worker_once(monkeypatch, tmp_path):
     monkeypatch.setattr(CB, "_SETTLED", {})
+    monkeypatch.setattr(CB, "compile_worker", lambda: None)    # never reached: `_ask_worker` is stood in
     asks = []
-    monkeypatch.setattr(CB, "_ask_worker", lambda where, kernel, kwargs, bound, child: asks.append(1))
+    monkeypatch.setattr(CB, "_ask_worker", lambda *a: asks.append(1))
     kernel = softmax_forward_kernel.fn.fn
     for _ in range(2):
-        CB._compile_in(str(tmp_path), kernel, (0, 0, 300), {"BLOCK_SIZE_FEAT": 512}, 120.0, None)
+        CB._compile_in(str(tmp_path), kernel, (0, 0, 300), {"BLOCK_SIZE_FEAT": 512}, 120.0)
     assert asks == [1]
 
     def unbounded(*a):
@@ -124,7 +126,7 @@ def test_a_compile_asked_twice_in_a_process_asks_the_worker_once(monkeypatch, tm
     monkeypatch.setattr(CB, "_ask_worker", unbounded)
     for _ in range(2):
         with pytest.raises(CB.CompileUnbounded):
-            CB._compile_in(str(tmp_path), kernel, (0, 0, 301), {"BLOCK_SIZE_FEAT": 512}, 120.0, None)
+            CB._compile_in(str(tmp_path), kernel, (0, 0, 301), {"BLOCK_SIZE_FEAT": 512}, 120.0)
     assert asks == [1, 2]                          # an overrun is never waited on twice
 
 

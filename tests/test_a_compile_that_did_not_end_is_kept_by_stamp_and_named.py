@@ -33,7 +33,7 @@ class _Kernel:
 def test_the_timeout_line_names_the_candidate(monkeypatch):
     monkeypatch.setattr(CB, "bound_s", lambda: 120.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)
-    monkeypatch.setattr(ew_proof_child._WORKER, "ask",
+    _compile_child_answers(monkeypatch,
                         lambda job, timeout=None: (ew_proof_child.TIMED_OUT, "timed out after 120 s"))
     with pytest.raises(CB.CompileUnbounded, match="moe_route_kernel BLOCK_H=64 num_warps=2 num_stages=1: the "
                                                   "candidate's compile did not end within 120 s"):
@@ -56,3 +56,9 @@ def test_the_screen_skips_a_recorded_timeout_before_compiling_and_says_so():
     skip, compile_ = src.index("compile_timed_out("), src.index("precompile(tuner.fn")
     assert skip < compile_ and "skipped — its compile was recorded as not ending" in src
     assert "record_compile_timeout(" in src
+
+
+def _compile_child_answers(monkeypatch, ask):
+    """The run's compile child stood in: each bounded compile is answered by `ask(job, timeout)`."""
+    import types
+    monkeypatch.setattr(CB, "compile_worker", lambda: types.SimpleNamespace(ask=ask))

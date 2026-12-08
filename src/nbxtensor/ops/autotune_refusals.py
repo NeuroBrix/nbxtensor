@@ -86,11 +86,11 @@ def _bounded_bench(original, tuner, args, config, kwargs):
     (`compile_bound.precompile`, a cost of nothing when the screen compiled it): every path to the timer is bounded,
     not only the full screen's (a windowed or unscreened key, a shape whose screen was already run, handed its
     candidates to the timer, which compiled them in-process with no bound). A candidate whose compile did not end,
-    that the compiler refused or that this card cannot compile now scores `inf`, said once by its text."""
+    that the compiler refused scores `inf`, said once by its text."""
     from nbxtensor.backend import compile_bound as CB
     try:
         CB.precompile(tuner.fn, args, {**kwargs, **(config.all_kwargs() if config is not None else {})})
-    except (CB.CompileUnbounded, CB.CompileRefused, CB.CompileWorkerNoContext) as exc:
+    except (CB.CompileUnbounded, CB.CompileRefused) as exc:
         reason = str(exc).strip().splitlines()[0][:300]
         if reason not in _ANNOUNCED:
             _ANNOUNCED.add(reason)
@@ -126,7 +126,7 @@ def _refuse_an_excluded_choice(tuner, config, timing) -> None:
 def _bounded_prune(original, tuner, kwargs):
     """Triton's prune, and what it leaves noted for the sweep (`_refuse_an_excluded_choice`). When it leaves ONE config,
     Triton launches it with no timing, so with no `_bench` and no bounded compile: that one compiles under the bound
-    here first, and a candidate that overruns, that the compiler refuses or that this card cannot compile now is
+    here first, and a candidate that overruns or that the compiler refuses is
     refused by name, never launched."""
     from nbxtensor.backend import compile_bound as CB
     pruned = original(tuner, kwargs)
