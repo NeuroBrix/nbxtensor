@@ -1306,7 +1306,7 @@ def compile_only(kernel, args, kwargs) -> None:
     _compile(kernel, backend, kwargs, bound_args, specialization, options)
 
 
-def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
+def prepare(kernel, args, kwargs, bounded: bool = False) -> Tuple[_Prepared, Dict[str, Any]]:
     """Specialise (our binder), compile (Triton's compiler with the engine's
     target), load (our driver) — once per specialisation and device.
 
@@ -1318,10 +1318,15 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     comes from the allocator's own cache — `get_device` asks the runtime, and a
     runtime round trip per launch is what a launcher must not do (2026-09-08:
     the launcher held ten times the decode rate of the engine).
+
+    `bounded`: the caller compiles a CANDIDATE it has not yet chosen (a probe reading a candidate's cost): on a miss,
+    the compile is done first in the worker under the profile's bound (`compile_bound.precompile`), so one that does
+    not end is excluded by name, never a hang of the main process; a hit costs nothing more.
     """
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
     from triton.runtime.jit import compute_cache_key
     kernel_cache, key_cache, backend = _binder(kernel)
+    asked_args, asked_kwargs = args, kwargs
     kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend.runtime import _cached_device_idx
@@ -1336,6 +1341,9 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
+        if bounded:
+            from nbxtensor.backend.compile_bound import precompile
+            precompile(kernel, asked_args, asked_kwargs)
         compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
         md = compiled.metadata
         drv = active_driver()

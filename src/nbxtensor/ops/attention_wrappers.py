@@ -1568,13 +1568,20 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _heur.update(_inner.values)
             _inner = _inner.fn
 
+        from nbxtensor.backend import compile_bound as _CB
+        _over = set()       # tiles whose compile does not end within the profile's bound: never launched
+
         def _tile_cost(_t):
             _kw = dict(_probe_kw, BLOCK_M=_t[0], BLOCK_N=_t[1])
             if _heur:
                 _named = dict(zip(_inner.arg_names, _probe_args))
                 for _v, _h in _heur.items():
                     _kw[_v] = _h({**_named, **_kw})
-            _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw)
+            try:            # a candidate tile: its first compile under the bound (`prepare(..., bounded=True)`)
+                _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw, bounded=True)
+            except (_CB.CompileUnbounded, _CB.CompileRefused, _CB.CompileWorkerNoContext):
+                _over.add(tuple(_t))
+                return _smem_budget + 1                 # a tile that cannot be compiled does not fit
             return int(_prep.shared)
 
         # The shrink stops at the backend's floor, not at 16: a candidate the
@@ -1591,6 +1598,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _log.debug(f"[flash] shared-memory probe unavailable ({type(_e).__name__}: "
                        f"{_e}); the tile is not checked against the device")
             _sel = (BLOCK_M, BLOCK_N)
+        if tuple(_sel) in _over:
+            raise _CB.CompileUnbounded(
+                f"flash attention: no tile of {_cands} compiles within the bound (autotune.compile_bound_s) and fits "
+                f"the card; {sorted(_over)} did not compile, so none is launched")
         if _sel != (BLOCK_M, BLOCK_N):
             _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} needs "
                        f"{_tile_cost((BLOCK_M, BLOCK_N))} bytes of shared memory and this "

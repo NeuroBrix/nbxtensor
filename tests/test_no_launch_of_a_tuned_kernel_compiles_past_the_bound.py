@@ -78,3 +78,43 @@ def test_the_one_config_the_prune_leaves_is_refused_by_name_when_it_overruns(_in
     with pytest.raises(CB.CompileUnbounded, match="BLOCK=32"):
         t.run(object(), 9)
     assert k.launched == []
+
+
+# --- a probe that compiles a candidate to read its cost (the flash tile's shared memory) -----------------------------
+class _Compiled(Exception):
+    """Raised by the stood-in compile: the launcher reached Triton's compile."""
+
+
+def _launcher_stood_in(monkeypatch):
+    import triton.runtime.jit as J
+    from nbxtensor.backend import launcher as L
+    from nbxtensor.backend import runtime as RT
+    cache = {}
+    monkeypatch.setattr(L._triton_floor, "ensure", lambda: None)
+    monkeypatch.setattr(L, "_binder", lambda k: (cache, None, None))
+    monkeypatch.setattr(L, "_bind", lambda k, a, kw: (dict(kw), {}, (kw.get("BLOCK"),), {}))
+    monkeypatch.setattr(J, "compute_cache_key", lambda kc, spec, opts: ("key",) + tuple(spec))
+    monkeypatch.setattr(RT, "_cached_device_idx", lambda: 0)
+
+    def compile_(*a):
+        raise _Compiled()
+    monkeypatch.setattr(L, "_compile", compile_)
+    return L, cache
+
+
+def test_a_bounded_prepare_compiles_a_candidate_under_the_bound_first_and_never_past_it(monkeypatch, _installed):
+    L, cache = _launcher_stood_in(monkeypatch)
+    k = _Kernel()
+    with pytest.raises(_Compiled):
+        L.prepare(k, (1,), {"BLOCK": 16}, bounded=True)
+    assert _installed == [16]                       # asked under the bound before Triton's compile
+    _OVER.add(32)
+    with pytest.raises(CB.CompileUnbounded, match="BLOCK=32"):
+        L.prepare(k, (1,), {"BLOCK": 32}, bounded=True)        # refused: Triton's compile never reached
+    _installed.clear()
+    with pytest.raises(_Compiled):
+        L.prepare(k, (1,), {"BLOCK": 64})                      # a launch, not a candidate: nothing asked
+    assert _installed == []
+    cache[(( 128,), (), 0)] = "prepared"
+    assert L.prepare(k, (1,), {"BLOCK": 128}, bounded=True)[0] == "prepared"
+    assert _installed == []                         # a hit costs nothing more
