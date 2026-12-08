@@ -60,16 +60,20 @@ GATED_DELTA_RULE_CHUNK = 4 * GATED_DELTA_RULE_SUB_BLOCK
 
 _PREPARE_CONFIGS = [triton.Config({'BK': bk, 'BV': bv}, num_warps=w, num_stages=1)
                     for bk in (32, 64) for bv in (32, 64) for w in (1, 2, 4)]
-_STATE_CONFIGS = [triton.Config({'BV': bv}, num_warps=w, num_stages=s)
-                  for bv in (16, 32, 64) for w in (2, 4, 8) for s in (1, 2)]
+#: The state kernel's tiles: BV value columns a program carries, and BS the width of each slice of the two reductions
+#: it cuts (`gated_delta_rule_chunk_state_kernel`). One pipeline stage: the loop over chunks carries the state, no
+#: load of one step can be issued ahead of the step before.
+_STATE_CONFIGS = [triton.Config({'BV': bv, 'BS': bs}, num_warps=w, num_stages=1)
+                  for bv in (16, 32, 64) for bs in (16, 32) for w in (2, 4, 8)]
 _OUTPUT_CONFIGS = [triton.Config({'BK': bk, 'BV': bv}, num_warps=w, num_stages=s)
                    for bk in (32, 64) for bv in (32, 64) for w in (4, 8) for s in (1, 2)]
 
 
-def state_loop_elements(BT: int, BLOCK_K: int, BV: int) -> int:
+def state_loop_elements(BT: int, BLOCK_K: int, BV: int, BS: int) -> int:
     """The values one program of the state kernel holds live in its loop over chunks: the carried state s
-    [BLOCK_K, BV], the chunk's W [BT, BLOCK_K] and K^T [BLOCK_K, BT], and V' [BT, BV] (one fp32 value a register)."""
-    return BLOCK_K * BV + 2 * BT * BLOCK_K + BT * BV
+    [BLOCK_K, BV] and the chunk's V' [BT, BV], plus one slice of each product's operands at a time: W [BT, BS] with
+    the state's rows [BS, BV], and K^T [BLOCK_K, BS] with V''s rows [BS, BV] (one fp32 value a register)."""
+    return BLOCK_K * BV + BT * BV + BT * BS + BLOCK_K * BS + 2 * BS * BV
 
 
 def prune_state_configs(configs, named_args, **kwargs):
@@ -79,13 +83,12 @@ def prune_state_configs(configs, named_args, **kwargs):
     2 to 9 s for every candidate that fits; the run's winner (BV 16, 8 warps, 76 values a thread) fits. A profile
     that declares no per-thread bound prunes nothing; a key at which no candidate fits (a key axis too wide for any
     tile) runs the candidate holding the fewest values a thread, slow but run."""
-    def per_thread(c):
-        return state_loop_elements(kwargs["BT"], kwargs["BLOCK_K"], c.kwargs["BV"]) / c.num_warps
+    def elements(c):
+        return state_loop_elements(kwargs["BT"], kwargs["BLOCK_K"], c.kwargs["BV"], c.kwargs["BS"])
 
-    keep = [c for c in configs
-            if fits_thread_registers(state_loop_elements(kwargs["BT"], kwargs["BLOCK_K"], c.kwargs["BV"]),
-                                     c.num_warps)]
-    return keep or [min(configs, key=per_thread)]
+    sliced = [c for c in configs if c.kwargs["BS"] <= min(kwargs["BLOCK_K"], kwargs["BT"])]   # a slice within its axis
+    keep = [c for c in sliced if fits_thread_registers(elements(c), c.num_warps)]
+    return keep or [min(sliced, key=lambda c: elements(c) / c.num_warps)]
 
 
 @kernel_identity("gated_delta_rule_chunked.forward_substitution")
@@ -309,7 +312,16 @@ def gated_delta_rule_chunk_state_kernel(
     BT: tl.constexpr,
     BLOCK_K: tl.constexpr,                    # DK rounded up to a power of two: the whole key axis in one tile
     BV: tl.constexpr,
+    BS: tl.constexpr,                         # the width of each slice of the two reductions
 ):
+    """One program carries the state of one (batch row, value head) over BV value columns, chunk after chunk.
+
+    Both products of a step are summed slice by slice (BS wide), the slices read back from the buffers the step has
+    just written: the chunk's starting state from `hs`, V' from U, each after a block barrier so every thread reads
+    what the others wrote. Summed whole, a product over float32 on a card without a float32 matrix unit is lowered to
+    multiply-adds where each thread holds its rows and columns over the WHOLE reduction axis: at dk=128, BV 16 and 4
+    warps that was 768 values a thread for W s alone, and every candidate spilled (stack 1440 to 12960 B at 56
+    registers with 199 free; 4x the serial scan's time; V100, 2026-12-08). Same products, summed in slices."""
     i_v = tl.program_id(0).to(tl.int64)
     i_bh = tl.program_id(1).to(tl.int64)
     b = (i_bh // HV).to(tl.int64)
@@ -329,24 +341,42 @@ def gated_delta_rule_chunk_state_kernel(
     wb = w_ptr + (b * T * HV + h) * DK
     ub = u_ptr + (b * T * HV + h) * DV
     gb = gc_ptr + b * T * HV + h
+    o_s = tl.arange(0, BS)
     for i_t in range(0, NT):                  # a 32-bit bound: the Metal lowering refuses a 64-bit scf.for bound
-        tl.store(hs_ptr + (((b * NT + i_t) * HV + h) * DK + o_k[:, None]) * DV + o_v[None, :], s, mask=m_s)
+        hb = hs_ptr + ((b * NT + i_t) * HV + h) * DK * DV
+        tl.store(hb + o_k[:, None] * DV + o_v[None, :], s, mask=m_s)
+        tl.debug_barrier()                    # the chunk's starting state, written whole, is read back by slices
         o_t = i_t * BT + tl.arange(0, BT)
         mt = o_t < T
         rows = o_t.to(tl.int64)
-        w = tl.load(wb + rows[:, None] * (HV * DK) + o_k[None, :], mask=mt[:, None] & mk[None, :], other=0.)
+        ws_ = tl.zeros([BT, BV], dtype=tl.float32)
+        for kk in range(0, DK, BS):                                      # W s, summed over slices of the key axis
+            o_kk = kk + o_s
+            m_kk = o_kk < DK
+            w = tl.load(wb + rows[:, None] * (HV * DK) + o_kk[None, :], mask=mt[:, None] & m_kk[None, :], other=0.)
+            sk = tl.load(hb + o_kk[:, None] * DV + o_v[None, :], mask=m_kk[:, None] & mv[None, :], other=0.)
+            ws_ = tl.dot(w, sk, ws_, input_precision="ieee")
         pu = ub + rows[:, None] * (HV * DV) + o_v[None, :]
-        vn = tl.load(pu, mask=mt[:, None] & mv[None, :], other=0.) - tl.dot(w, s, input_precision="ieee")
+        vn = tl.load(pu, mask=mt[:, None] & mv[None, :], other=0.) - ws_
         tl.store(pu, vn, mask=mt[:, None] & mv[None, :])        # V' over U: the output kernel reads it
+        tl.debug_barrier()                    # V', written whole, is read back by slices
         last = (tl.minimum((i_t + 1) * BT, T) - 1).to(tl.int64)
         gl = tl.load(gb + last * HV)
-        gc = tl.load(gb + rows * HV, mask=mt, other=0.)
-        vn = vn * tl.where(mt, tl.exp(gl - gc), 0.)[:, None]
-        kt = tl.load(kb + o_k[:, None].to(tl.int64) * sk_d + rows[None, :] * sk_t, mask=mk[:, None] & mt[None, :],
-                     other=0.).to(tl.float32)
-        if QK_L2NORM:
-            kt = kt * (1.0 / tl.sqrt(tl.sum(kt * kt, 0) + eps))[None, :]
-        s = tl.dot(kt, vn, s * tl.exp(gl), input_precision="ieee")
+        s = s * tl.exp(gl)
+        for jj in range(0, tl.minimum(BT, T - i_t * BT), BS):            # K^T V' decayed, over the chunk's rows
+            o_j = i_t * BT + jj + o_s
+            m_j = o_j < T
+            r_j = o_j.to(tl.int64)
+            gc = tl.load(gb + r_j * HV, mask=m_j, other=0.)
+            vj = tl.load(ub + r_j[:, None] * (HV * DV) + o_v[None, :], mask=m_j[:, None] & mv[None, :], other=0.)
+            vj = vj * tl.where(m_j, tl.exp(gl - gc), 0.)[:, None]
+            kt = tl.load(kb + o_k[:, None].to(tl.int64) * sk_d + r_j[None, :] * sk_t,
+                         mask=mk[:, None] & m_j[None, :], other=0.).to(tl.float32)
+            if QK_L2NORM:
+                kt = kt * (1.0 / tl.sqrt(tl.sum(kt * kt, 0) + eps))[None, :]
+            s = tl.dot(kt, vj, s, input_precision="ieee")
+        # No barrier here: the next step writes only its own chunk's rows of U and its own entry of hs, and only after
+        # its first barrier, which every thread reaches once it has read this step's slices.
     tl.store(s_out_ptr + ((b * HV + h) * DK + o_k[:, None]) * DV + o_v[None, :], s, mask=m_s)
 
 
