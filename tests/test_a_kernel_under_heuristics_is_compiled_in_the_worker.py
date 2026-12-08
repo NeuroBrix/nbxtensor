@@ -126,3 +126,23 @@ def test_a_compile_asked_twice_in_a_process_asks_the_worker_once(monkeypatch, tm
         with pytest.raises(CB.CompileUnbounded):
             CB._compile_in(str(tmp_path), kernel, (0, 0, 301), {"BLOCK_SIZE_FEAT": 512}, 120.0, None)
     assert asks == [1, 2]                          # an overrun is never waited on twice
+
+
+def test_the_screen_then_the_timer_of_one_candidate_make_one_worker_job(monkeypatch, tmp_path):
+    """One candidate asked by the screen (`{**meta, **config.all_kwargs()}`, as `_screen_configs` asks) and then by
+    Triton's timer (`_bounded_bench(original, tuner, args, config, kwargs)`, as the installed `_bench` asks) is ONE
+    compile job in the worker: the second ask is answered by the memo, whatever the heuristics wrapper adds."""
+    from nbxtensor.ops import autotune_refusals as R
+    monkeypatch.setattr(CB, "_SETTLED", {})
+    monkeypatch.setenv("TRITON_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(CB, "bound_s", lambda: 120.0)
+    jobs = []
+    monkeypatch.setattr(CB, "_ask_worker", lambda where, kernel, kwargs, *a: jobs.append(dict(kwargs)))
+    tuner = softmax_forward_kernel                  # the Autotuner; its .fn is the heuristics wrapper
+    names = tuner.fn.arg_names
+    args = tuple(300 if n == "feat_dim" else 0 for n in names[:names.index("feat_dim") + 1])
+    meta = {}
+    config = triton.Config({"BLOCK_SIZE_BATCH": 4}, num_warps=4)
+    CB.precompile(tuner.fn, args, {**meta, **config.all_kwargs()})                    # the screen
+    timed = R._bounded_bench(lambda *a, **k: [1.0], tuner, args, config, meta)          # the timer
+    assert timed == [1.0] and len(jobs) == 1, jobs
