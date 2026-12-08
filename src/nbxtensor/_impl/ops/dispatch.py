@@ -816,14 +816,30 @@ def _build_creation_ops():
 # BUILD COMPLETE OP MAP
 # ============================================================================
 
+def _normalize_op(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
+    import numpy as np
+    if isinstance(x, np.ndarray) and p == 2.0 and dim == -1:
+        from nbxtensor._impl.ops.embedding_pool import l2_normalize
+        return l2_normalize(x)
+    from nbxtensor._impl.ops.norm_wrappers import vector_norm_wrapper
+    norm = vector_norm_wrapper(x, ord=p, dim=dim, keepdim=True)
+    return dispatch("div")(x, dispatch("clamp")(norm, min=eps))
+
+
 def _build_recurrent_ops():
     """The ops that carry a state along a sequence (each self-manages its dtypes)."""
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+    from nbxtensor._impl.ops import fused_upsample_conv as _nbx_fused_upsample_conv
     from nbxtensor._impl.ops import gated_delta_rule as _nbx_gated_delta_rule
+    from nbxtensor._impl.ops import moe_fused as _nbx_moe_fused
 
     return {
         "lstm": _nbx_elementwise_wrappers.lstm_wrapper,                 # triton-pure assembly
         "gated_delta_rule": _nbx_gated_delta_rule.gated_delta_rule_op,   # the scan or the chunked form, by the census
+        "normalize": _normalize_op,
+        "fused_moe": _nbx_moe_fused.fused_moe,
+        "tiled_conv2d": _nbx_fused_upsample_conv.tiled_conv2d,
+        "tiled_upsample_conv2d": _nbx_fused_upsample_conv.tiled_upsample_conv2d,
         # no "moe_route" here, by ruling: the routing stays outside the dispatch and reaches
         # fused_moe through its precomputed-routing entry (ops/moe_route.py)
     }

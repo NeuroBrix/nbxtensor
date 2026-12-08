@@ -127,7 +127,7 @@ def frombuffer(buffer, dtype, count: int = -1, offset: int = 0, device=None):
 
 
 def from_bytes(buffer, dtype, count: int = -1, offset: int = 0, device=None):
-    """Create a 1-D tensor of `dtype` from raw bytes in `buffer`."""
+    """Create a 1-D tensor of `dtype` from raw bytes in `buffer` (no op: host copy via `frombuffer`)."""
     return frombuffer(buffer, dtype, count=count, offset=offset, device=device)
 
 

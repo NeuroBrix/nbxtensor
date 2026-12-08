@@ -78,12 +78,12 @@ def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_paddi
 
 
 def matmul_add(input, mat1, mat2, *, beta=1, alpha=1, out=None):
-    """Compute `beta * input + alpha * (mat1 @ mat2)` through the backend seam."""
+    """Compute `beta * input + alpha * (mat1 @ mat2)` (op `addmm`)."""
     _refuse("matmul_add", out=out)
     return _op("addmm")(input, mat1, mat2, beta=beta, alpha=alpha)
 
 
 def matmul_batched(input, mat2, *, out_dtype=None, out=None):
-    """Compute batched matrix product `[b, n, m] @ [b, m, p]` through the backend seam."""
+    """Compute batched matrix product `[b, n, m] @ [b, m, p]` (op `bmm`)."""
     _refuse("matmul_batched", out_dtype=out_dtype, out=out)
     return _op("bmm")(input, mat2)

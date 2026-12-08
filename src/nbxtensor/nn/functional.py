@@ -245,14 +245,14 @@ def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, r
 
 
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None):
-    """Normalize `input` along `dim` with Lp norm clamped below by `eps`."""
+    """Normalize `input` along `dim` with Lp norm clamped below by `eps` (op `normalize`)."""
     _refuse("normalize", out=out)
     return _op("normalize")(input, p=p, dim=dim, eps=eps)
 
 
 def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0,
          train: bool = False, bidirectional: bool = False, batch_first: bool = False):
-    """Run an LSTM layer sequence through the backend seam."""
+    """Run an LSTM layer sequence (op `lstm`)."""
     return _op("lstm")(
         input,
         hx,
@@ -267,7 +267,7 @@ def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropou
 
 
 def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, **kwargs):
-    """Run a routed SwiGLU mixture-of-experts layer through the backend seam."""
+    """Run a routed SwiGLU mixture-of-experts layer (op `fused_moe`)."""
     return _op("fused_moe")(
         gate_scores,
         hidden_states,
@@ -281,7 +281,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
 
 
 def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor):
-    """Run band-streaming 2D convolution through the backend seam."""
+    """Run band-streaming 2D convolution (op `tiled_conv2d`)."""
     return _op("tiled_conv2d")(
         input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor
     )
@@ -289,7 +289,7 @@ def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw,
 
 def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilation,
                           transposed, output_padding, groups, tile_factor):
-    """Run fused band-streaming upsample and 2D convolution through the backend seam."""
+    """Run fused band-streaming upsample and 2D convolution (op `tiled_upsample_conv2d`)."""
     return _op("tiled_upsample_conv2d")(
         proxy_or_tensor, weight, bias, stride, padding, dilation,
         transposed, output_padding, groups, tile_factor,

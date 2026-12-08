@@ -13,6 +13,7 @@ __all__ = [
     "conv3d_cost",
     "launch_key",
     "math_attention_cost",
+    "measure_ms",
     "oracles",
     "read_seconds",
     "registered_kernels",
@@ -175,3 +176,9 @@ def resolve_op(op_name: str):
     """Resolve a canonical or graph operation name through the backend seam."""
     from nbxtensor._impl.backend import resolve_op as _resolve_op
     return _resolve_op(op_name)
+
+
+def measure_ms(fn, warmup: int = 25, rep: int = 100) -> float:
+    """Measure median execution time of `fn` in milliseconds."""
+    from nbxtensor.ops.autotune_harness import time_launch
+    return float(time_launch(fn, warmup=warmup, rep=rep))

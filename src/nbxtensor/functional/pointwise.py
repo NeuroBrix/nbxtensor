@@ -379,10 +379,10 @@ def bucketize(input, boundaries, *, out_int32=False, right=False, out=None):
 
 
 def fill_where(input, mask, value):
-    """Return a copy of `input` with `value` written where `mask` is True."""
+    """Return a copy of `input` with `value` written where `mask` is True (op `masked_fill`)."""
     return _op("masked_fill")(input, mask, value)
 
 
 def sub_from(input, other):
-    """Return `other - input` element-wise."""
+    """Return `other - input` element-wise (op `rsub`)."""
     return _op("rsub")(input, other)

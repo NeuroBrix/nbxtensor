@@ -1056,6 +1056,8 @@ def reset_run_caches() -> "None"
     # Clear per-run op and dtype widening caches at request start.
 def resolve_op(op_name: str)
     # Resolve a canonical or graph operation name through the backend seam.
+def measure_ms(fn, warmup: int = 25, rep: int = 100) -> "float"
+    # Measure median execution time of `fn` in milliseconds.
 ```
 
 ```python

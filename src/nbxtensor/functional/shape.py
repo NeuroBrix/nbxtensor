@@ -166,7 +166,7 @@ def index_select(input, dim, index, *, out=None):
 
 
 def gather_rows(input, dim, index, *, out=None):
-    """Select slices of `input` along `dim` at the 1-D `index`."""
+    """Select slices of `input` along `dim` at the 1-D `index` (op `index_select`)."""
     _refuse("gather_rows", out=out)
     return _op("index_select")(input, dim, index)
 

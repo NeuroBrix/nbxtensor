@@ -67,3 +67,10 @@ def test_io_and_tuning_expose_read_seconds():
     assert io.read_seconds is not None
     assert tuning.read_seconds is not None
     assert "read_seconds" in io.__all__
+
+
+def test_tuning_measure_ms_delegates(monkeypatch):
+    harness_mod = importlib.import_module("nbxtensor.ops.autotune_harness")
+    monkeypatch.setattr(harness_mod, "time_launch", lambda fn, warmup, rep: 1.5 if fn() == 42 and warmup == 5 and rep == 10 else 0.0)
+    assert tuning.measure_ms(lambda: 42, warmup=5, rep=10) == 1.5
+
