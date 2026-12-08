@@ -1,6 +1,6 @@
-"""CI gate: every Triton kernel declares a unique, backend-neutral stable name (#1959).
+"""CI gate: every kernel of the library declares a unique, backend-neutral stable name.
 
-Enforces Mac + Antigravity's 4-part contract (fails red until nbxtensor._impl.kernel_identity lands):
+Four claims:
 1. Every JIT kernel under ops and memory (unwrapping Autotuner / Heuristics via .fn) declares @kernel_identity.
 2. Declared names are globally unique.
 3. Every name matches ^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$ with no forbidden vendor/module words.
