@@ -4,7 +4,7 @@ chunk's base per expert and the padded offsets, the sentinel fill (stage 2) is u
 its tokens in order. Its three outputs (sorted ids, block experts, padded total) must be BYTE-IDENTICAL to the kernels
 it replaced (`_moe_align_before`: stage 3 ranked each token among ALL earlier ones, n^2 compares) and to the plain
 reference (numpy's stable argsort, `_moe_align_before.reference`), on any host: Triton's interpreter runs both on torch
-CPU buffers in child processes (`_moe_align_interpreter_run.py`, the cases dealt over the host's cores), each tuned
+CPU buffers in child processes (`_moe_align_interpreter_run.py`, the cases dealt over the cores it may use), each tuned
 kernel pinned to a configuration its pruning keeps, the configuration changing from case to case.
 
 The prune reads `memory.max_shared_memory_per_block` of the profile in force, and a host with no device has none (the
@@ -66,8 +66,10 @@ CASES["all-to-one-expert-k1"] = dict(tokens=900, top_k=1, E=32, BS=16, mode="hot
 
 #: the device files whose shared-memory budgets prune the kernels in the two runs: Metal 32 KB, a CUDA class 96 KB
 PINS = ("apple/apple_m4_pro", "nvidia/volta")
-#: children per device file: the host's cores shared by the two runs (at least one each, at most eight)
-SHARDS = max(1, min(8, (os.cpu_count() or 2) // len(PINS)))
+#: children per device file: the cores this process may use (its affinity, where the system has one) shared by the
+#: two runs, at least one each, at most eight
+_CORES = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+SHARDS = max(1, min(8, _CORES // len(PINS)))
 
 
 @pytest.fixture(scope="module")
@@ -89,10 +91,11 @@ def results():
     out = {pin: {} for pin in PINS}
     for (pin, i), child in children.items():
         stdout, stderr = child.communicate(timeout=3600)
-        assert child.returncode == 0, f"the interpreter run at {pin} (shard {i}) failed:\n{stderr[-3000:]}"
+        assert child.returncode == 0, \
+            f"the interpreter run at {pin} failed, its cases {shards[i]}:\n{stderr[-3000:]}"
         rows = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
         assert len(rows) == len(shards[i]), \
-            f"{pin} shard {i}: {len(rows)} results for {len(shards[i])} cases:\n{stderr[-3000:]}"
+            f"{pin}: {len(rows)} results for the {len(shards[i])} cases {shards[i]}:\n{stderr[-3000:]}"
         out[pin].update(zip(shards[i], rows))
     return {pin: {n: out[pin][n] for n in names} for pin in PINS}
 
