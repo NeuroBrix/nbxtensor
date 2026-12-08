@@ -1,5 +1,5 @@
 """`bmm` decides the dtype it stores from the operands its CALLER gave, never from the copies it widened for its own
-launch (card 1963, Chatterbox dtype parity).
+launch.
 
 On hardware without native bf16 `bmm_dtypes` widens an fp16 activation to fp32 in memory (bmm has no PROMOTE_A). The
 store was then decided from that widened copy, so under the fp16 precision contract a batched product the compiled
