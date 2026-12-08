@@ -14,10 +14,10 @@ declaration and gives, for each of those recorded names, the stable name now in 
 
 Only the positions a record format declares as a kernel name move: a certificate's file name and `kernel` field, a
 refusal or census row's `kernel` field, a census chunk launch's kernel, the kernel before `::` in a replay cache's
-keys, the kernel a proof variant's key names first (`rename_records` lists them). Any other string is never touched,
-even one equal to a recorded name, and every other byte is kept. A rename onto a file that already exists is refused
-by name before anything is written; a certificate named after no kernel of the library (one whose kernel is gone) is
-listed, never renamed nor deleted.
+keys, the kernel a proof variant's key names first and its record's `kernel` field (`rename_records` lists them).
+Any other string is never touched, even one equal to a recorded name, and every other byte is kept. A rename onto a
+file that already exists is refused by name before anything is written; a certificate named after no kernel of the
+library (one whose kernel is gone) is listed, never renamed nor deleted.
 """
 from __future__ import annotations
 
@@ -182,7 +182,8 @@ def _replay(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
 
 
 def _proofs(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
-    """The element-wise proof table: each variant's key is a JSON list whose first element is the kernel."""
+    """The element-wise proof table: each variant's key is a JSON list whose first element is the kernel, and each
+    variant's record holds the kernel in its own `kernel` field."""
     def move(key):
         if not key.startswith("["):
             return None
@@ -193,7 +194,22 @@ def _proofs(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
         if not (isinstance(vid, list) and vid and vid[0] in table):
             return None
         return json.dumps([table[vid[0]]] + vid[1:])
-    return _move_keys(path.read_text(), move)
+    text, count = _move_keys(path.read_text(), move)
+    fields: Dict[str, int] = {}
+    for block in json.loads(text).get("stamps", {}).values():
+        for rec in block.get("variants", {}).values():
+            if isinstance(rec, dict) and rec.get("kernel") in table:
+                fields[rec["kernel"]] = fields.get(rec["kernel"], 0) + 1
+    for kernel, n in fields.items():
+        for sep in (": ", ":"):
+            old = f'"kernel"{sep}{json.dumps(kernel)}'
+            if old in text:
+                text = _swap(text, old, f'"kernel"{sep}{json.dumps(table[kernel])}', n, path)
+                break
+        else:
+            raise RenameRefused(f"{path}: a variant's kernel field {kernel!r} is not written as the format writes it")
+        count += n
+    return text, count
 
 
 def _chunks(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
@@ -258,7 +274,8 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
       * a refusal register `refused.<class>g.jsonl` and a census's rows `<class>g.jsonl`: each line's `kernel` field;
       * a census's chunk candidates `<class>g.chunks.jsonl`: the kernel of each graph and attention launch;
       * a replay cache `autotune_configs_*.json`: the kernel before `::` in each key;
-      * the element-wise proof table `ew_tile_proof.json`: the kernel each variant's key names first.
+      * the element-wise proof table `ew_tile_proof.json`: the kernel each variant's key names first, and each
+        variant record's `kernel` field.
 
     Any other string, even one equal to a recorded name, is never touched; a file of no record format is listed,
     never read for names. Returns {"files": [(old, new)], "rewritten": [(file, positions moved)], "unmatched":

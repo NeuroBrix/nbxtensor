@@ -59,7 +59,7 @@ def test_a_replay_cache_and_the_proof_table_move_their_kernel_keys(tmp_path):
     assert list(replay) == ["matmul::(64, 64)"]
     proofs = json.loads((rc / "ew_tile_proof.json").read_text())["stamps"]["s"]["variants"]
     assert [json.loads(v)[0] for v in proofs] == ["matmul"]
-    assert list(proofs.values()) == [{"kernel": "matmul_kernel"}]            # the variant's own field: not a key
+    assert list(proofs.values()) == [{"kernel": "matmul"}]                   # the variant record's own kernel field
 
 
 def test_a_census_moves_its_rows_and_chunk_launches_and_keeps_the_rest(tmp_path):
