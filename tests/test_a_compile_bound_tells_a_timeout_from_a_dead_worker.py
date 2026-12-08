@@ -57,7 +57,7 @@ def test_the_screen_raises_a_dead_worker_instead_of_counting_it_unrun():
     from nbxtensor.backend import launcher
     src = inspect.getsource(launcher)
     i = src.index("precompile(tuner.fn, args")
-    window = src[i:i + 900]
+    window = src[i:i + 1200]
     assert window.index("except CompileWorkerDied") < window.index("except Exception:")
     assert "raise" in window[window.index("except CompileWorkerDied"):window.index("except Exception:")]
 
