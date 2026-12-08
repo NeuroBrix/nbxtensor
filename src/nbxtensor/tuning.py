@@ -13,6 +13,7 @@ __all__ = [
     "active_hardware",
     "arch_fingerprint",
     "autotune_bucket",
+    "autotune_cache",
     "autotune_harness",
     "autotune_settings",
     "axis_slices",
@@ -275,6 +276,12 @@ def OperandSpec(*args, **kwargs):
 def autotune_bucket():
     """Return the autotune bucket-ladder module."""
     from nbxtensor._impl.ops import autotune_bucket as _mod
+    return _mod
+
+
+def autotune_cache():
+    """Return the autotune replay-cache module."""
+    from nbxtensor.ops import autotune_cache as _mod
     return _mod
 
 

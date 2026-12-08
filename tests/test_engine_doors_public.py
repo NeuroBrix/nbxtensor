@@ -105,7 +105,7 @@ def test_engine_needed_public_doors_present_and_documented():
         assert name in IO.__all__
         assert inspect.getdoc(getattr(IO, name))
 
-    for name in ("autotune_bucket", "autotune_harness", "autotune_settings", "launch_observer",
+    for name in ("autotune_bucket", "autotune_cache", "autotune_harness", "autotune_settings", "launch_observer",
                  "declare_proof_cards", "kernel_qual", "TileBlend", "BroadcastClonePyroxy",
                  "FusionUpsampleProxy", "ChainSentinel", "axis_slices"):
         assert name in T.__all__

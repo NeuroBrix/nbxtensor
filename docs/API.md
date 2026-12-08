@@ -1140,7 +1140,7 @@ is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_
 ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held
 # nbxtensor.tuning (batch 4)
-autotune_bucket, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, kernel_qual
+autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, kernel_qual
 # nbxtensor.nn.functional (batch 4)
 TileBlend, tile_window, add_inplace, make_upsample_proxy_interceptor, BroadcastClonePyroxy, FusionUpsampleProxy
 pair, ChainSentinel, resolve_chain_weights, band_streamed_chain, l2_normalize, axis_slices
