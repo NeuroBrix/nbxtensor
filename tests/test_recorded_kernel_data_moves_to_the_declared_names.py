@@ -62,6 +62,30 @@ def test_a_replay_cache_and_the_proof_table_move_their_kernel_keys(tmp_path):
     assert list(proofs.values()) == [{"kernel": "matmul_kernel"}]            # the variant's own field: not a key
 
 
+def test_a_census_moves_its_rows_and_chunk_launches_and_keeps_the_rest(tmp_path):
+    d = tmp_path / "census" / "nvidia" / "volta"
+    d.mkdir(parents=True)
+    k = "nbxtensor.ops.matmul.matmul_kernel"
+    (d / "16g.jsonl").write_text(json.dumps({"kernel": k, "model": "matmul_kernel"}) + "\n")
+    (d / "16g.chunks.jsonl").write_text(json.dumps({"model": "m", "candidates": [
+        {"graph": [[k, "(1,)", "fp32", 1]], "attention": [[64, k, "(2,)", "fp32", 1]], "rows": 3}]}) + "\n")
+    (d / "16g.inputs.jsonl").write_text(json.dumps({"model": k}) + "\n")         # holds no kernel position
+    plan = kernel_names.rename_records(tmp_path, apply=True)
+    assert json.loads((d / "16g.jsonl").read_text()) == {"kernel": "matmul", "model": "matmul_kernel"}
+    cand = json.loads((d / "16g.chunks.jsonl").read_text())["candidates"][0]
+    assert cand["graph"][0][0] == "matmul" and cand["attention"][0][1] == "matmul"
+    assert json.loads((d / "16g.inputs.jsonl").read_text()) == {"model": k} and plan["other"] == []
+
+
+def test_a_kernel_token_outside_a_chunk_position_refuses_the_line(tmp_path):
+    d = tmp_path / "census"
+    d.mkdir()
+    k = "nbxtensor.ops.matmul.matmul_kernel"
+    (d / "16g.chunks.jsonl").write_text(json.dumps({"model": k, "candidates": [{"graph": [[k, "(1,)", "fp32", 1]]}]}))
+    with pytest.raises(kernel_names.RenameRefused, match="found 2 times"):
+        kernel_names.rename_records(tmp_path, apply=True)
+
+
 def test_a_rename_onto_an_existing_file_is_refused_before_anything_is_written(tmp_path):
     d = _tree(tmp_path)
     (d / "matmul.addmm.fp16.json").write_text("{}")
