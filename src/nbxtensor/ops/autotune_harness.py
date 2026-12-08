@@ -1168,7 +1168,7 @@ class LaunchUnderTest:
                 _sync()
                 run_s = time.time() - t_one
                 dev = F.deviation_against(self.out, oracle)
-            except CB.CompileWorkerDied:
+            except (CB.CompileWorkerDied, CB.CompileTargetUnknown):
                 raise                                    # a fault of this library: never certified around
             except Exception as exc:                     # a config that cannot run: counted with its kind, never trusted
                 kind = ("compile did not end" if isinstance(exc, CB.CompileUnbounded) else
@@ -1293,8 +1293,8 @@ def candidate_configs(tuner, kwargs) -> list:
     """The autotuner's own candidates for this launch, pruned by Triton's own pruning (the library's screen is not
     applied: the certification measures every candidate itself)."""
     from triton.runtime.autotuner import Autotuner
-    upstream = getattr(Autotuner.prune_configs, "_nbx_upstream", Autotuner.prune_configs)
-    return list(upstream(tuner, kwargs))
+    from nbxtensor.ops.autotune_refusals import upstream_prune
+    return list(upstream_prune(Autotuner.prune_configs)(tuner, kwargs))
 
 
 def stored_config(d: Dict[str, Any]):
