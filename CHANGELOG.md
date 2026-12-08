@@ -120,6 +120,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
   job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
   is now said by its meaning.
+- **The first call of a mixture-of-experts router with 256 experts no longer spends six minutes choosing its kernel**
+  on a card with a per-thread register limit: the routing kernel now tries only the tile and warp combinations that
+  fit the registers of one thread, read from the device's description. On a V100 three combinations never finished
+  compiling and each waited for the 120 s bound; every certified choice stays.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and

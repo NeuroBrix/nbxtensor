@@ -16,6 +16,7 @@ from pathlib import Path
 import logging
 
 from nbxtensor.memory import slab as _slab
+from nbxtensor import errors as _errors
 
 
 def next_power_of_2(n: int) -> int:
@@ -166,7 +167,7 @@ def _announce_first_sweep(tuned):
             if _confirm:
                 from nbxtensor.ops import autotune_certified as _cert
                 qual = _atc.qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", "?")
-                raise _cert.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
+                raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
                                             f"({type(exc).__name__}: {exc}) — nothing to look up, never a sweep") from exc
             key = None
         # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms — served
@@ -189,7 +190,7 @@ def _announce_first_sweep(tuned):
                     for k in _cert.lookup_keys(qual, tuned, key, kwargs))
             except Exception as exc:            # the directory is an optimisation, never a failure source —
                 if _confirm:                    # except in a confirmation run, where it is the only source
-                    raise _cert.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
+                    raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
                                                 f"at {key}: {exc}") from exc
                 _log.warning(f"[autotune] certified lookup failed for {qual}: {exc}")
                 applied = False
