@@ -107,7 +107,9 @@ def moe_align_count_kernel(
     c1 = tl.minimum(c0 + CH, n)
     # the loop bound is a count and stays 32-bit (the Metal lowering refuses a 64-bit bound); the addresses stay 64-bit
     span = (c1 - c0).to(tl.int32)
-    for f0 in tl.static_range(0, BE, BF):
+    # a loop, never an unroll: each expert chunk builds its tile, and unrolled BE / BF times a wide tile at few warps
+    # compiled for minutes (BE 256, a [256, 64] tile at 2 warps: past a 120 s compile bound on a V100)
+    for f0 in range(0, BE, BF):
         f = f0 + tl.arange(0, BF)
         counts = tl.zeros((BF,), dtype=tl.int32)
         for s in range(0, span, BT):
@@ -141,7 +143,7 @@ def moe_align_scan_kernel(
     e = tl.arange(0, BE)
     excl = tl.zeros((BE,), dtype=tl.int32)
     total = tl.sum(tl.zeros((BF,), dtype=tl.int32), axis=0)
-    for f0 in tl.static_range(0, BE, BF):
+    for f0 in range(0, BE, BF):                     # a loop, never an unroll (the count's note)
         f = f0 + tl.arange(0, BF)
         running = tl.zeros((BF,), dtype=tl.int32)
         for p0 in range(0, P, BP):
@@ -193,7 +195,7 @@ def moe_align_stage2_kernel(
     pb = (b * BS).to(tl.int64)
     eid = tl.zeros((BLK,), dtype=tl.int32)
     hits = tl.zeros((BLK,), dtype=tl.int32)
-    for f0 in tl.static_range(0, BE, BF):
+    for f0 in range(0, BE, BF):                     # a loop, never an unroll (the count's note)
         e = f0 + tl.arange(0, BF)
         mask_e = e < E
         offs = tl.load(offsets_ptr + e, mask=mask_e, other=0)
