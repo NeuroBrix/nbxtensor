@@ -256,6 +256,7 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
     from nbxtensor.backend.runtime import set_device as launch_on     # Triton's driver on the tensor's device
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.tensor import Tensor as _T
+    import nbxtensor.tensor as _nt
     if len(pages) != len(host_pages):
         raise ValueError(f"kv_host_pages: {len(pages)} device pages, {len(host_pages)} host pages")
     elem = k_pools[0].element_size()
@@ -275,7 +276,7 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
         layers = [i for a, b in runs for i in range(a, b)]
         if to_host:
             DeviceAllocator.device_synchronize(dev)          # queued kernels may still write the pages
-        stage = _T.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
+        stage = _nt.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
                          device=f"cuda:{dev}")
         page_ids = _T.from_numpy(np.asarray(list(pages), dtype=np.int64))
         tables, pins = [], []

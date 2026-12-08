@@ -4340,7 +4340,7 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     # in page-locked host memory (host_keys); every decision the caller's, passed as data; an unknown dtype refused
 def stack_shards(sources: Sequence[ShardRef | ShardConcat | ShardStack], axis: int, out_dtype=None) -> Tensor
 def concat_shards(sources, axis: int, out_dtype=None) -> Tensor
-    # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to Tensor.stack / cat; peak memory =
+    # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to nbxtensor.stack / cat; peak memory =
     # result + one source; a source may itself be a ShardConcat / ShardStack (concat per expert, then stack, no
     # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes: ShardsRefused by name)
 def half_in_place(ptr: int, count: int, device_idx: int)

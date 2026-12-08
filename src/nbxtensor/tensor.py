@@ -394,7 +394,7 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
 
 def _fill_constant(t: 'Tensor', value) -> 'Tensor':
     """Fill a contiguous Tensor's storage with a scalar constant via the
-    pure-Triton `full_kernel`. Backs `Tensor.ones` and the non-zero branch
+    pure-Triton `full_kernel`. Backs `ones` and the non-zero branch
     of `fill_` — the zero case stays on the cheaper byte-`memset` path. Flat
     1-D indexing assumes contiguous storage (the only callers are freshly
     allocated tensors and the existing full-storage fill_ semantics).
@@ -411,7 +411,7 @@ def _fill_constant(t: 'Tensor', value) -> 'Tensor':
         # Flat 1-D indexing assumes contiguous storage; on a strided view it
         # would write the wrong addresses. Fill a contiguous temp, then scatter
         # into the view's strided positions.
-        tmp = Tensor.empty(t._shape, t._dtype, f"cuda:{t._device_idx}")
+        tmp = empty(t._shape, t._dtype, f"cuda:{t._device_idx}")
         _rt.set_device(tmp)
         fill_kernel[_ew_grid_of(_per_tile(n))](tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
         _strided_scatter(tmp, t)
@@ -742,7 +742,7 @@ class Tensor:
     def imag(self) -> 'Tensor':
         """Imaginary part (strided view, stride 2) of a complex tensor."""
         if not self.is_complex():
-            return Tensor.zeros(self._shape, dtype=self._dtype, device=self._device)
+            return zeros(self._shape, dtype=self._dtype, device=self._device)
         vr = self.view_as_real()
         return vr.select(vr.ndim - 1, 1)
 
@@ -781,89 +781,11 @@ class Tensor:
     # FACTORY METHODS — raw cudaMalloc
     # ========================================================================
 
-    @staticmethod
-    def empty(shape, dtype=None, device='cuda') -> 'Tensor':
-        if isinstance(shape, int):
-            shape = (shape,)
-        if isinstance(shape, list):
-            shape = tuple(shape)
-        nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(str(dtype)) if dtype else DType.float32
-        dev_str = 'cuda'
-        # C3: resolve an explicit device index WITHOUT touching the
-        # driver; cudaGetDevice fires at most once per allocation, and
-        # not at all on the hot path (explicit device matching the
-        # cached current device).
-        dev_idx = None
-        if isinstance(device, str):
-            if ':' in device:
-                dev_idx = int(device.split(':')[1])
-        elif hasattr(device, '_device_idx'):
-            dev_idx = device._device_idx
-        elif hasattr(device, 'index') and device.index is not None:
-            dev_idx = device.index
 
-        numel = math.prod(shape) if shape else 1
-        nbytes = numel * dtype_size(nbx_dt)
-        if nbytes == 0:
-            if dev_idx is None:
-                dev_idx = DeviceAllocator.get_device()
-            return Tensor(0, shape, contiguous_strides(shape), nbx_dt, dev_str, device_idx=dev_idx)
 
-        if dev_idx is None:
-            # No explicit device: allocate on the current one. Single
-            # query, no switch, and the resolved idx is threaded into
-            # malloc_cuda so it does not re-query.
-            dev_idx = DeviceAllocator.get_device()
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
-        elif dev_idx == _rt._cached_device_idx():
-            # Explicit device already fully current (C2 cache invariant
-            # guarantees the runtime device equals the cached idx): no
-            # driver query, no switch.
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
-        else:
-            # Multi-GPU: allocate on the requested device, restore the
-            # previous one after. The restore target comes from a real
-            # driver query (never from the cache) so a cold/invalidated
-            # cache can never misdirect the restore.
-            cur = DeviceAllocator.get_device()
-            if cur != dev_idx:
-                DeviceAllocator.set_device(dev_idx)
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
-            if cur != dev_idx:
-                DeviceAllocator.set_device(cur)
 
-        return Tensor(ptr, shape, contiguous_strides(shape), nbx_dt, dev_str,
-                         owns_data=True, device_idx=dev_idx)
 
-    @staticmethod
-    def zeros(shape, dtype=None, device='cuda') -> 'Tensor':
-        t = Tensor.empty(shape, dtype, device)
-        if t._nbytes > 0:
-            DeviceAllocator.memset_cuda(t._data_ptr, 0, t._nbytes)
-        return t
 
-    @staticmethod
-    def ones(shape, dtype=None, device='cuda') -> 'Tensor':
-        return _fill_constant(Tensor.empty(shape, dtype, device), 1.0)
-
-    @staticmethod
-    def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
-        dev = device if device else f"cuda:{other._device_idx}"
-        return Tensor.empty(other._shape,
-                               dtype if dtype is not None else other._dtype,
-                               dev)
-
-    @staticmethod
-    def zeros_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
-        return Tensor.zeros(other._shape,
-                               dtype if dtype is not None else other._dtype,
-                               device if device else other._device)
-
-    @staticmethod
-    def ones_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
-        return Tensor.ones(other._shape,
-                              dtype if dtype is not None else other._dtype,
-                              device if device else other._device)
 
     @staticmethod
     def from_numpy(arr, dtype: 'Optional[DType]' = None, device=None) -> 'Tensor':
@@ -1408,7 +1330,7 @@ class Tensor:
             return self
         if self._device == 'cpu':
             return self._contiguous_cpu()
-        new = Tensor.empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
+        new = empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
         n = self._numel
         if n > 0:
             _strided_copy(self, new)
@@ -1561,7 +1483,7 @@ class Tensor:
             # Device guard: transfer source to destination device
             if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
                 src_contig = value.contiguous()
-                tmp = Tensor.empty(src_contig._shape, src_contig._dtype, f"cuda:{dst._device_idx}")
+                tmp = empty(src_contig._shape, src_contig._dtype, f"cuda:{dst._device_idx}")
                 DeviceAllocator.memcpy(tmp.data_ptr(), src_contig.data_ptr(), src_contig._nbytes, kind=3)
                 value = tmp
             if (value.is_contiguous() and dst.is_contiguous()
@@ -1583,7 +1505,7 @@ class Tensor:
     # ========================================================================
 
     def clone(self) -> 'Tensor':
-        new = Tensor.empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
+        new = empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
         n = self._numel
         if n > 0:
             if self.is_contiguous():
@@ -1854,7 +1776,7 @@ class Tensor:
         # of the compiled DtypeEngine contract; raw tl.store overflows
         # bf16/fp32-range sentinels (finfo.min mask fills) to ±inf.
         _sat = _saturating_cast(self._dtype, target)
-        new = Tensor.empty(self._shape, target, f"cuda:{self._device_idx}")
+        new = empty(self._shape, target, f"cuda:{self._device_idx}")
         n = self._numel
         if n > 0 and not self.is_contiguous() and not self.is_complex():
             # a strided source is read in place and cast on the store —
@@ -1896,12 +1818,12 @@ class Tensor:
     # ========================================================================
 
     def new_zeros(self, size, **kwargs) -> 'Tensor':
-        return Tensor.zeros(tuple(size) if isinstance(size, list) else size,
+        return zeros(tuple(size) if isinstance(size, list) else size,
                                kwargs.get('dtype', self._dtype),
                                kwargs.get('device', self._device))
 
     def new_ones(self, size, **kwargs) -> 'Tensor':
-        # Must actually FILL ones — the former `Tensor.empty` returned
+        # Must actually FILL ones — the former `empty` returned
         # uninitialized memory (a leftover TODO). The Allegro/T5 extended
         # attention mask opens with `aten::new_ones([]) & (positions >= 0)`;
         # the uninitialized 0-dim byte read as 0 -> False -> the AND zeroed the
@@ -1910,12 +1832,12 @@ class Tensor:
         # positive-prompt embeddings washed toward the pad-token mean (cond
         # branch corr 0.9288 vs the sequential oracle while the empty-prompt
         # uncond branch stayed clean).
-        return Tensor.ones(tuple(size) if isinstance(size, list) else size,
+        return ones(tuple(size) if isinstance(size, list) else size,
                               kwargs.get('dtype', self._dtype),
                               kwargs.get('device', self._device))
 
     def new_empty(self, size, **kwargs) -> 'Tensor':
-        return Tensor.empty(tuple(size) if isinstance(size, list) else size,
+        return empty(tuple(size) if isinstance(size, list) else size,
                                kwargs.get('dtype', self._dtype),
                                kwargs.get('device', self._device))
 
@@ -1923,116 +1845,7 @@ class Tensor:
     # STATIC ASSEMBLY — cat, stack (require data copy)
     # ========================================================================
 
-    @staticmethod
-    def cat(tensors: list, dim: int = 0) -> 'Tensor':
-        # Filter out 0-dim scalars and empty tensors (Gemma2 attention pattern)
-        valid = [t for t in tensors if t.ndim > 0 and t._numel > 0]
-        if not valid:
-            return tensors[0] if tensors else Tensor.empty((0,), DType.float32, 'cuda')
-        if len(valid) == 1:
-            return valid[0]
-        tensors = valid
-        # Complex cat: the copy kernel concatenates the interleaved [re,im] float
-        # storage as if it were flat floats. For dim==0 that is correct (whole
-        # element-blocks stay contiguous), but for any inner dim it splits the
-        # boundary mid-pair, pairing re of one operand with im of the next
-        # (the Wan rotary freqs concat per-axis along the last dim). Route via
-        # the real view: cat on the same element dim with the [.,2] pair axis
-        # appended (untouched), then reinterpret as complex.
-        if valid[0].is_complex():
-            ndc = valid[0].ndim
-            dd = dim % ndc
-            real_parts = [t.view_as_real() for t in valid]
-            return Tensor.cat(real_parts, dd).view_as_complex()
-        dim = dim % tensors[0].ndim
-        # Contiguous-guard (manifesto pattern): the cat copy kernels
-        # flat-index their sources; a strided view (e.g. the MLA rope
-        # de-interleave slices x[..., 0::2]) fed directly reads wrong
-        # addresses — layout-dependent illegal access at runtime.
-        # Contiguous inputs short-circuit at zero cost.
-        tensors = [t.contiguous() for t in tensors]
-        # Align dtypes — cat_copy_kernel requires all inputs same type
-        target_dtype = tensors[0]._dtype
-        tensors = [t.to(target_dtype) if t._dtype != target_dtype else t for t in tensors]
-        # Align devices — all tensors must be on same GPU
-        target_dev = tensors[0]._device_idx
-        aligned = []
-        for t in tensors:
-            if hasattr(t, '_device_idx') and t._device_idx != target_dev:
-                src = t.contiguous()
-                dst = Tensor.empty(src._shape, src._dtype, f"cuda:{target_dev}")
-                DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
-                aligned.append(dst)
-            else:
-                aligned.append(t)
-        tensors = aligned
-        out_shape = list(tensors[0]._shape)
-        out_shape[dim] = sum(t._shape[dim] for t in tensors)
-        # Allocate on same device as first input tensor
-        DeviceAllocator.set_device(tensors[0]._device_idx)
-        out = Tensor.empty(tuple(out_shape), target_dtype, tensors[0]._device)
 
-        if dim == 0:
-            # Simple case: concat on first dim → contiguous slices
-            offset = 0
-            for t in tensors:
-                tc = t.contiguous()
-                if tc._nbytes > 0:
-                    DeviceAllocator.memcpy(
-                        out._data_ptr + offset * _DTYPE_SIZES[out._dtype],
-                        tc.data_ptr(), tc._nbytes)
-                offset += tc._numel
-        else:
-            # General case: use cat_copy_kernel which handles dim offsets
-            import triton
-            from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
-
-            dim_size_out = out_shape[dim]
-            # Product of dims after cat dim
-            dim_prod_post = 1
-            for d in range(dim + 1, len(out_shape)):
-                dim_prod_post *= out_shape[d]
-
-            # Process tensors in groups of 4 (kernel handles up to 4)
-            dim_offset = 0
-            for batch_start in range(0, len(tensors), 4):
-                batch = tensors[batch_start:batch_start + 4]
-                # Pad to 4 with dummy (zero-element) tensors
-                contig = [t.contiguous() for t in batch]
-                while len(contig) < 4:
-                    contig.append(out)  # dummy, total_elements=0
-
-                sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
-                totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
-                offsets = []
-                off = dim_offset
-                for s in sizes:
-                    offsets.append(off)
-                    off += s
-
-                max_total = max(totals)
-                if max_total == 0:
-                    continue
-                _m = _ew_meta(max_total)                 # the certified tile of the count's class (ops/elementwise_launch.py)
-                BLOCK = _m['BLOCK_SIZE']
-                grid = _ew_grid_of(_per_tile(max_total), len(batch))     # a function of the tile
-                _rt.set_device(out)
-                cat_copy_kernel_4[grid](
-                    out,
-                    contig[0], contig[1], contig[2], contig[3],
-                    sizes[0], sizes[1], sizes[2], sizes[3],
-                    dim_size_out, dim_prod_post,
-                    offsets[0], offsets[1], offsets[2], offsets[3],
-                    totals[0], totals[1], totals[2], totals[3],
-                    BLOCK_X=BLOCK, num_warps=_m['num_warps'],
-                )
-                dim_offset = off
-
-        return out
-
-    @staticmethod
-    def stack(tensors: list, dim: int = 0) -> 'Tensor':
-        return Tensor.cat([t.unsqueeze(dim) for t in tensors], dim=dim)
 
     # ========================================================================
     # REPR
@@ -2077,6 +1890,205 @@ class Tensor:
     def __repr__(self) -> str:
         return (f"Tensor(shape={self._shape}, dtype={self._dtype.name}, "
                 f"device={self._device}, ptr=0x{self._data_ptr:x})")
+
+
+# The allocations and joins of the library's own code (the public doors are `nbxtensor.empty`, ...):
+# module functions, not methods of the class, so each act has one name.
+
+
+def empty(shape, dtype=None, device='cuda') -> 'Tensor':
+    if isinstance(shape, int):
+        shape = (shape,)
+    if isinstance(shape, list):
+        shape = tuple(shape)
+    nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(str(dtype)) if dtype else DType.float32
+    dev_str = 'cuda'
+    # C3: resolve an explicit device index WITHOUT touching the
+    # driver; cudaGetDevice fires at most once per allocation, and
+    # not at all on the hot path (explicit device matching the
+    # cached current device).
+    dev_idx = None
+    if isinstance(device, str):
+        if ':' in device:
+            dev_idx = int(device.split(':')[1])
+    elif hasattr(device, '_device_idx'):
+        dev_idx = device._device_idx
+    elif hasattr(device, 'index') and device.index is not None:
+        dev_idx = device.index
+
+    numel = math.prod(shape) if shape else 1
+    nbytes = numel * dtype_size(nbx_dt)
+    if nbytes == 0:
+        if dev_idx is None:
+            dev_idx = DeviceAllocator.get_device()
+        return Tensor(0, shape, contiguous_strides(shape), nbx_dt, dev_str, device_idx=dev_idx)
+
+    if dev_idx is None:
+        # No explicit device: allocate on the current one. Single
+        # query, no switch, and the resolved idx is threaded into
+        # malloc_cuda so it does not re-query.
+        dev_idx = DeviceAllocator.get_device()
+        ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+    elif dev_idx == _rt._cached_device_idx():
+        # Explicit device already fully current (C2 cache invariant
+        # guarantees the runtime device equals the cached idx): no
+        # driver query, no switch.
+        ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+    else:
+        # Multi-GPU: allocate on the requested device, restore the
+        # previous one after. The restore target comes from a real
+        # driver query (never from the cache) so a cold/invalidated
+        # cache can never misdirect the restore.
+        cur = DeviceAllocator.get_device()
+        if cur != dev_idx:
+            DeviceAllocator.set_device(dev_idx)
+        ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+        if cur != dev_idx:
+            DeviceAllocator.set_device(cur)
+
+    return Tensor(ptr, shape, contiguous_strides(shape), nbx_dt, dev_str,
+                     owns_data=True, device_idx=dev_idx)
+
+
+def zeros(shape, dtype=None, device='cuda') -> 'Tensor':
+    t = empty(shape, dtype, device)
+    if t._nbytes > 0:
+        DeviceAllocator.memset_cuda(t._data_ptr, 0, t._nbytes)
+    return t
+
+
+def ones(shape, dtype=None, device='cuda') -> 'Tensor':
+    return _fill_constant(empty(shape, dtype, device), 1.0)
+
+
+def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    dev = device if device else f"cuda:{other._device_idx}"
+    return empty(other._shape,
+                           dtype if dtype is not None else other._dtype,
+                           dev)
+
+
+def zeros_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    return zeros(other._shape,
+                           dtype if dtype is not None else other._dtype,
+                           device if device else other._device)
+
+
+def ones_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    return ones(other._shape,
+                          dtype if dtype is not None else other._dtype,
+                          device if device else other._device)
+
+
+def cat(tensors: list, dim: int = 0) -> 'Tensor':
+    # Filter out 0-dim scalars and empty tensors (Gemma2 attention pattern)
+    valid = [t for t in tensors if t.ndim > 0 and t._numel > 0]
+    if not valid:
+        return tensors[0] if tensors else empty((0,), DType.float32, 'cuda')
+    if len(valid) == 1:
+        return valid[0]
+    tensors = valid
+    # Complex cat: the copy kernel concatenates the interleaved [re,im] float
+    # storage as if it were flat floats. For dim==0 that is correct (whole
+    # element-blocks stay contiguous), but for any inner dim it splits the
+    # boundary mid-pair, pairing re of one operand with im of the next
+    # (the Wan rotary freqs concat per-axis along the last dim). Route via
+    # the real view: cat on the same element dim with the [.,2] pair axis
+    # appended (untouched), then reinterpret as complex.
+    if valid[0].is_complex():
+        ndc = valid[0].ndim
+        dd = dim % ndc
+        real_parts = [t.view_as_real() for t in valid]
+        return cat(real_parts, dd).view_as_complex()
+    dim = dim % tensors[0].ndim
+    # Contiguous-guard (manifesto pattern): the cat copy kernels
+    # flat-index their sources; a strided view (e.g. the MLA rope
+    # de-interleave slices x[..., 0::2]) fed directly reads wrong
+    # addresses — layout-dependent illegal access at runtime.
+    # Contiguous inputs short-circuit at zero cost.
+    tensors = [t.contiguous() for t in tensors]
+    # Align dtypes — cat_copy_kernel requires all inputs same type
+    target_dtype = tensors[0]._dtype
+    tensors = [t.to(target_dtype) if t._dtype != target_dtype else t for t in tensors]
+    # Align devices — all tensors must be on same GPU
+    target_dev = tensors[0]._device_idx
+    aligned = []
+    for t in tensors:
+        if hasattr(t, '_device_idx') and t._device_idx != target_dev:
+            src = t.contiguous()
+            dst = empty(src._shape, src._dtype, f"cuda:{target_dev}")
+            DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
+            aligned.append(dst)
+        else:
+            aligned.append(t)
+    tensors = aligned
+    out_shape = list(tensors[0]._shape)
+    out_shape[dim] = sum(t._shape[dim] for t in tensors)
+    # Allocate on same device as first input tensor
+    DeviceAllocator.set_device(tensors[0]._device_idx)
+    out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
+
+    if dim == 0:
+        # Simple case: concat on first dim → contiguous slices
+        offset = 0
+        for t in tensors:
+            tc = t.contiguous()
+            if tc._nbytes > 0:
+                DeviceAllocator.memcpy(
+                    out._data_ptr + offset * _DTYPE_SIZES[out._dtype],
+                    tc.data_ptr(), tc._nbytes)
+            offset += tc._numel
+    else:
+        # General case: use cat_copy_kernel which handles dim offsets
+        import triton
+        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
+
+        dim_size_out = out_shape[dim]
+        # Product of dims after cat dim
+        dim_prod_post = 1
+        for d in range(dim + 1, len(out_shape)):
+            dim_prod_post *= out_shape[d]
+
+        # Process tensors in groups of 4 (kernel handles up to 4)
+        dim_offset = 0
+        for batch_start in range(0, len(tensors), 4):
+            batch = tensors[batch_start:batch_start + 4]
+            # Pad to 4 with dummy (zero-element) tensors
+            contig = [t.contiguous() for t in batch]
+            while len(contig) < 4:
+                contig.append(out)  # dummy, total_elements=0
+
+            sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
+            totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
+            offsets = []
+            off = dim_offset
+            for s in sizes:
+                offsets.append(off)
+                off += s
+
+            max_total = max(totals)
+            if max_total == 0:
+                continue
+            _m = _ew_meta(max_total)                 # the certified tile of the count's class (ops/elementwise_launch.py)
+            BLOCK = _m['BLOCK_SIZE']
+            grid = _ew_grid_of(_per_tile(max_total), len(batch))     # a function of the tile
+            _rt.set_device(out)
+            cat_copy_kernel_4[grid](
+                out,
+                contig[0], contig[1], contig[2], contig[3],
+                sizes[0], sizes[1], sizes[2], sizes[3],
+                dim_size_out, dim_prod_post,
+                offsets[0], offsets[1], offsets[2], offsets[3],
+                totals[0], totals[1], totals[2], totals[3],
+                BLOCK_X=BLOCK, num_warps=_m['num_warps'],
+            )
+            dim_offset = off
+
+    return out
+
+
+def stack(tensors: list, dim: int = 0) -> 'Tensor':
+    return cat([t.unsqueeze(dim) for t in tensors], dim=dim)
 
 
 class _CallableTensorModule(type(sys)):

@@ -12,6 +12,7 @@ list leaves it out by the profile's pool (Mac, 2026-11-19: 16 and 32 KB tiles ga
 tiles other bits; 34 of 36 candidates kept on Apple, 36 of 36 on a V100).
 
 What it catches: a candidate whose sum over the input features is taken in another order - red."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 import triton
@@ -55,7 +56,7 @@ def _every_candidate(configs, launch, out):
 
 def _empty_like_dtype(shape, a):
     from nbxtensor.tensor import Tensor
-    return Tensor.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
+    return _nt.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
 
 
 CONV_SHAPES = [(1, 64, 32, 32, 64, np.float16), (2, 32, 16, 16, 48, np.float16), (1, 32, 16, 16, 32, np.float32)]

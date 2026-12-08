@@ -10,6 +10,7 @@ with no device in sight (`CUDA_VISIBLE_DEVICES=`; on an Apple host `NBX_CENSUS=1
 What these tests would do if the code were wrong: a launch or a device operation reaches the driver (no device: an
 error); `from_numpy(arr, dtype, device)` raises a TypeError; a host-born count reads 1 instead of its value; the
 device `set_device` named is forgotten; a visible device is accepted — RED."""
+import nbxtensor.tensor as _nt
 import os
 import subprocess
 import sys
@@ -53,16 +54,17 @@ def test_a_host_born_value_answers_its_value_and_an_unknown_one_its_benign_read(
         shadow.install_shadow()
         import numpy as np
         from nbxtensor.tensor import Tensor
+        import nbxtensor.tensor as _nt
         from nbxtensor.dtype.nbx_dtype import DType
         frames = Tensor.from_numpy(np.array([7], dtype=np.int64), None, 0)     # every argument from_numpy takes
         assert frames.item() == 7 and isinstance(frames.item(), int)
         grid = Tensor.from_numpy(np.array([[1, 4, 6]], dtype=np.int64))
         assert grid.numpy().tolist() == [[1, 4, 6]]
-        unknown = Tensor.empty((2, 3), dtype=DType.int32)
+        unknown = _nt.empty((2, 3), dtype=DType.int32)
         assert unknown.numpy().tolist() == [[1, 1, 1], [1, 1, 1]]
-        assert Tensor.empty((2,), dtype=DType.float16).numpy().tolist() == [0.0, 0.0]
-        assert Tensor.empty((1,), dtype=DType.bool_).item() is True
-        assert Tensor.empty((1,), dtype=DType.float32).item() == 0.0
+        assert _nt.empty((2,), dtype=DType.float16).numpy().tolist() == [0.0, 0.0]
+        assert _nt.empty((1,), dtype=DType.bool_).item() is True
+        assert _nt.empty((1,), dtype=DType.float32).item() == 0.0
         print("VALUES")
     """)
     assert r.returncode == 0 and "VALUES" in r.stdout, r.stderr[-1500:]

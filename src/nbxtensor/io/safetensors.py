@@ -365,7 +365,7 @@ def _build_shards(node, out_dtype) -> Tensor:
 
 def stack_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[DType] = None) -> Tensor:
     """ONE host tensor: the stored tensors `sources` (each a `ShardRef`, or a `ShardConcat` / `ShardStack` declaration)
-    stacked along a new `axis`, bit-equal to `Tensor.stack` of the same tensors read whole. Peak memory = the result
+    stacked along a new `axis`, bit-equal to `nbxtensor.stack` of the same tensors read whole. Peak memory = the result
     plus ONE source: the result is allocated once, from the headers, and each source is copied from a read-only map of
     its file straight into its slice of it, in the order given; a nested declaration writes into the slice of its
     parent, so `ShardStack` of `ShardConcat`s holds no intermediate. Sources keep their stored dtype; `out_dtype` None
@@ -375,7 +375,7 @@ def stack_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[
 
 
 def concat_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[DType] = None) -> Tensor:
-    """The same as `stack_shards`, the sources joined along their existing `axis` (bit-equal to `Tensor.cat`)."""
+    """The same as `stack_shards`, the sources joined along their existing `axis` (bit-equal to `nbxtensor.cat`)."""
     return _build_shards(ShardConcat(tuple(sources), axis), out_dtype)
 
 

@@ -20,6 +20,7 @@ Zero torch (R33): Tensor and Triton only.
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -150,9 +151,9 @@ class PagedTritonKVCache:
 
     def _new_pools(self, num_pages: int, device: int):
         dev = f"cuda:{device}"
-        return (Tensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype,
+        return (_nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype,
                                 device=dev),
-                Tensor.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype,
+                _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype,
                                 device=dev))
 
     def _grow(self, positions: int) -> None:

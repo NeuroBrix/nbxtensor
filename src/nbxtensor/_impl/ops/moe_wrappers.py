@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -422,13 +423,13 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
 
     DeviceAllocator.set_device(device_idx)
     dev = f"cuda:{device_idx}"
-    sorted_ids = Tensor.empty((max_total,), dtype=DType.int64, device=dev)
-    expert_ids = Tensor.empty((max_blocks,), dtype=DType.int64, device=dev)
-    num_post_pad = Tensor.empty((1,), dtype=DType.int64, device=dev)
-    counts_ws = Tensor.empty((chunks * BE,), dtype=DType.int64, device=dev)
-    base_ws = Tensor.empty((chunks * BE,), dtype=DType.int64, device=dev)
-    offsets_ws = Tensor.empty((num_experts,), dtype=DType.int64, device=dev)
-    padded_ws = Tensor.empty((num_experts,), dtype=DType.int64, device=dev)
+    sorted_ids = _nt.empty((max_total,), dtype=DType.int64, device=dev)
+    expert_ids = _nt.empty((max_blocks,), dtype=DType.int64, device=dev)
+    num_post_pad = _nt.empty((1,), dtype=DType.int64, device=dev)
+    counts_ws = _nt.empty((chunks * BE,), dtype=DType.int64, device=dev)
+    base_ws = _nt.empty((chunks * BE,), dtype=DType.int64, device=dev)
+    offsets_ws = _nt.empty((num_experts,), dtype=DType.int64, device=dev)
+    padded_ws = _nt.empty((num_experts,), dtype=DType.int64, device=dev)
 
     ids = topk_ids_flat.contiguous()
     set_device(sorted_ids)
@@ -452,9 +453,9 @@ def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = Tensor.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
-    part = Tensor.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
-    out32 = Tensor.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
+    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
+    part = _nt.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
+    out32 = _nt.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
     set_device(h)
     # the tiles are each key's certified configuration (`moe_decode_vec._HALF_VEC_CONFIGS`, `_PART_REDUCE_CONFIGS`)
     moe_gateup_vec_half_kernel[lambda META: (top_k, triton.cdiv(N_gate, META["BLOCK_N"]))](
@@ -499,12 +500,12 @@ def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = Tensor.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
-    out32 = Tensor.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
+    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
+    out32 = _nt.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
     set_device(h)
     _int4_gateup(moe_gateup_vec_kernel, x, flat_indices, tables, dev, h, (top_k, K, N_gate))
     if split_down:
-        part = Tensor.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
+        part = _nt.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
         _int4_down(moe_down_split_vec_kernel, (top_k, triton.cdiv(K, _INT4_BAND_DOWN_BLOCK_N)), {},
                    (h, flat_indices, flat_scores), tables, dev, part, (N_gate, K))
         moe_part_reduce_kernel[lambda META: (triton.cdiv(K, META['BLOCK_N']),)](part, out32, K, TOP_K=top_k)

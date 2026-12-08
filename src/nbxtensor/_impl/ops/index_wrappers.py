@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -219,7 +220,7 @@ def where_wrapper(cond, x, y) :
         y = y.expand(out_shape).contiguous()
     else:
         cond, x, y = cond.contiguous(), x.contiguous(), y.contiguous()
-    output = Tensor.empty_like(x)
+    output = _nt.empty_like(x)
     set_device(cond)
     where_forward_kernel[_ew._1d_grid(x.numel())](cond, x, y, output, x.numel(), **_ew_meta(x.numel()))
     return output
@@ -234,7 +235,7 @@ def masked_fill(x, mask, value: float) :
     else:
         x, mask = x.contiguous(), mask.contiguous()
     value = _core._to_scalar(value) if isinstance(value, Tensor) else value
-    output = Tensor.empty_like(x)
+    output = _nt.empty_like(x)
     set_device(x)
     masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
     x, mask, output, x.numel(), float(value),
@@ -280,10 +281,10 @@ def embedding(weight, indices, padding_idx=-1, **kwargs) :
     # Move indices to weight's device if needed
     if hasattr(indices, '_device_idx') and hasattr(weight, '_device_idx') and indices._device_idx != weight._device_idx:
         # Cross-device: copy indices to weight's device
-        new_indices = Tensor.empty(indices._shape, indices._dtype, dev)
+        new_indices = _nt.empty(indices._shape, indices._dtype, dev)
         DeviceAllocator.memcpy(new_indices.data_ptr(), indices.data_ptr(), indices._nbytes)
         indices = new_indices
-    output = Tensor.empty((*indices.shape, N), dtype=weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype, device=dev)
+    output = _nt.empty((*indices.shape, N), dtype=weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype, device=dev)
     set_device(weight)
     # weight.shape[0] = the id bound the kernel traps on (OOB parity with torch).
     embedding_kernel[M,](
@@ -338,7 +339,7 @@ def index_select_wrapper(x, dim: int, index) :
         for d_ in inp_shape[dim + 1:]:
             inner *= d_
         out_shape = list(inp_shape); out_shape[dim] = index_len
-        out = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
+        out = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
         total = outer * index_len * inner
         if total > 0:
             from nbxtensor._impl.ops.index_select import index_select_mid_kernel
@@ -354,7 +355,7 @@ def index_select_wrapper(x, dim: int, index) :
     M = x.numel() // N
     out_shape = list(x.shape)
     out_shape[-1] = index_len
-    out = Tensor.empty(out_shape, dtype=x.dtype, device=x.device)
+    out = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
     # Diagnostic (NBX_INDEX_SELECT_SENTINEL=1, §8): pre-fill the output with a
     # sentinel and count what the kernel leaves unwritten — the kernel stores
     # under `index_valid_mask`, so an out-of-range index leaves its output
@@ -400,7 +401,7 @@ def gather_wrapper(input, dim: int, index) :
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
 
-    out = Tensor.empty_like(index, dtype=input.dtype)
+    out = _nt.empty_like(index, dtype=input.dtype)
     N = index.numel()
     if N == 0:
         return out
@@ -577,7 +578,7 @@ def index_add_wrapper(x, dim: int, index,
     if x.numel() == 0 or dim_size == 0:     # nothing to add -> out = x
         return x.clone()
 
-    out = Tensor.empty_like(x)
+    out = _nt.empty_like(x)
 
     src_stride_outer = source.stride(dim - 1) if dim > 0 else 0     # the innermost outer dim's: stride(0) is right only at dim 1
     src_stride_dim = source.stride(dim)
@@ -627,9 +628,9 @@ def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
     if expected is not None:
         from nbxtensor.ops.launch_observer import launch_observer
         if launch_observer().active():
-            return Tensor.empty([int(expected)], dtype=DType.int64, device=m.device)
-    out = Tensor.empty([max(n, 1)], dtype=DType.int64, device=m.device)
-    count = Tensor.zeros([1], dtype=DType.int32, device=m.device)
+            return _nt.empty([int(expected)], dtype=DType.int64, device=m.device)
+    out = _nt.empty([max(n, 1)], dtype=DType.int64, device=m.device)
+    count = _nt.zeros([1], dtype=DType.int32, device=m.device)
     if n > 0:
         BLOCK = min(1024, triton.next_power_of_2(n))
         set_device(m)
@@ -661,10 +662,10 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
         # No boundary is below any element: every index is 0, and the empty
         # boundary vector has no buffer to bind (a one-image Qwen3-VL request
         # buckets over cu_seqlens[1:-1], which is empty).
-        out = Tensor.zeros(list(xc.shape) or [1], dtype=DType.int64,
+        out = _nt.zeros(list(xc.shape) or [1], dtype=DType.int64,
                               device=xc.device)
         return out.to(DType.int32) if out_int32 else out
-    out = Tensor.empty(list(xc.shape) or [1], dtype=DType.int64,
+    out = _nt.empty(list(xc.shape) or [1], dtype=DType.int64,
                           device=xc.device)
     if n > 0:
         BLOCK = min(1024, triton.next_power_of_2(n))

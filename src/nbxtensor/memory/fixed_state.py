@@ -15,6 +15,7 @@ the caller's. Whatever is not supported is refused by name. Zero torch (R33): Te
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import math
 from typing import Dict, Optional, Sequence, Tuple, Union
 
@@ -246,13 +247,13 @@ def _devices(declaration: StateDeclaration, devices) -> Tuple[int, ...]:
 
 def _zeros(shape, dtype: DType, device_idx: int) -> Tensor:
     DeviceAllocator.set_device(device_idx)
-    return Tensor.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
+    return _nt.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
 
 
 def _twin(t: Tensor) -> Tensor:
     """An uninitialised buffer of `t`'s shape and dtype on `t`'s card (every byte of it is written next)."""
     DeviceAllocator.set_device(t._device_idx)
-    return Tensor.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t._device_idx}")
+    return _nt.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t._device_idx}")
 
 
 def _bytes(dst: Tensor, src: Tensor) -> None:

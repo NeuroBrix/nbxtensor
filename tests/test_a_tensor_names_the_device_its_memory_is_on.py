@@ -31,8 +31,10 @@ def test_a_host_tensor_is_on_the_host():
 @pytest.mark.cardless
 def test_the_old_names_are_gone():
     gone = ("to_cuda", "to_cuda_async", "to_cpu", "to_cpu_async", "empty_cpu", "pin_memory", "is_cuda",
-            "device_idx", "raw_device", "type", "index")
+            "device_idx", "raw_device", "type", "index",
+            "empty", "zeros", "ones", "empty_like", "zeros_like", "ones_like", "cat", "stack")
     assert [n for n in gone if hasattr(Tensor, n)] == []
+    assert hasattr(Tensor, "from_numpy")                 # the one constructor kept on the class
 
 
 @pytest.mark.cardless

@@ -248,6 +248,7 @@ def band_streamed_chain_nbx(
     no top halo has been overwritten yet.
     """
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.backend.runtime import set_device
     from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper
     from nbxtensor._impl.ops.elementwise_wrappers import silu as silu_w, add as add_w
@@ -291,7 +292,7 @@ def band_streamed_chain_nbx(
             top_size = h_start - h_in_start
             top_band = halo_carry[:, :, -top_size:, :]
             rest_band = t_base[:, :, h_start:h_in_end, :]
-            band = Tensor.cat([top_band, rest_band], dim=2).contiguous()
+            band = _nt.cat([top_band, rest_band], dim=2).contiguous()
         else:
             band = t_base[:, :, h_in_start:h_in_end, :].contiguous()
 
@@ -303,7 +304,7 @@ def band_streamed_chain_nbx(
                                 h_end - halo_save_size:h_end, :].clone()
 
         # conv1 — anchor device per op (the band size at 4096² is
-        # 1 GiB; the allocator path inside Tensor.empty cudaSetDevice
+        # 1 GiB; the allocator path inside the tensor module's empty cudaSetDevice
         # can drift Triton's active device).
         set_device(band)
         w1 = chain_weights["conv1_weight"]

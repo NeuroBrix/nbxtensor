@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -333,7 +334,7 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = Tensor.empty(batch_dim, dtype=DType.float32, device=x.device)
+    output = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -401,7 +402,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = Tensor.empty(batch_dim, dtype=DType.float32, device=x.device)
+    output = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -441,7 +442,7 @@ def amax_wrapper(x, dim=None, keepdim=False) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = Tensor.empty(batch_dim, dtype=x.dtype, device=x.device)
+    output = _nt.empty(batch_dim, dtype=x.dtype, device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -472,9 +473,9 @@ def argmax_wrapper(x, dim=None, keepdim=False) :
         mid_size = triton.cdiv(M, block_size)
         block_mid = triton.next_power_of_2(mid_size)
 
-        mid_value = Tensor.empty((mid_size,), dtype=x.dtype, device=x.device)
-        mid_index = Tensor.empty((mid_size,), dtype=DType.int64, device=x.device)
-        out = Tensor.empty([], dtype=DType.int64, device=x.device)
+        mid_value = _nt.empty((mid_size,), dtype=x.dtype, device=x.device)
+        mid_index = _nt.empty((mid_size,), dtype=DType.int64, device=x.device)
+        out = _nt.empty([], dtype=DType.int64, device=x.device)
 
         set_device(x.contiguous())
         argmax_kernel_1[(mid_size, 1, 1)](x.contiguous(), mid_value, mid_index, M, block_size)
@@ -488,7 +489,7 @@ def argmax_wrapper(x, dim=None, keepdim=False) :
         x = x.contiguous()
         shape_list = list(x.shape)
         shape_list[dim] = 1
-        out_index = Tensor.empty(shape_list, dtype=DType.int64, device=x.device)
+        out_index = _nt.empty(shape_list, dtype=DType.int64, device=x.device)
         if not keepdim:
             out_index = out_index.squeeze(dim)
 
@@ -511,9 +512,9 @@ def argmin_wrapper(x, dim=None, keepdim=False) :
         mid_size = triton.cdiv(M, block_size)
         block_mid = triton.next_power_of_2(mid_size)
 
-        mid_value = Tensor.empty((mid_size,), dtype=x.dtype, device=x.device)
-        mid_index = Tensor.empty((mid_size,), dtype=DType.int64, device=x.device)
-        out = Tensor.empty([], dtype=DType.int64, device=x.device)
+        mid_value = _nt.empty((mid_size,), dtype=x.dtype, device=x.device)
+        mid_index = _nt.empty((mid_size,), dtype=DType.int64, device=x.device)
+        out = _nt.empty([], dtype=DType.int64, device=x.device)
 
         set_device(x.contiguous())
         argmin_kernel_1[(mid_size, 1, 1)](x.contiguous(), mid_value, mid_index, M, block_size)
@@ -534,7 +535,7 @@ def argmin_wrapper(x, dim=None, keepdim=False) :
 
         shape_list = list(shape)
         shape_list[dim] = 1
-        out_index = Tensor.empty(shape_list, dtype=DType.int64, device=x.device)
+        out_index = _nt.empty(shape_list, dtype=DType.int64, device=x.device)
         if not keepdim:
             out_index = out_index.squeeze(dim)
 
@@ -582,12 +583,12 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
     BLOCK_SIZE = min(triton.next_power_of_2(scan_size), 4096)
 
     # Process each row independently
-    output_2d = Tensor.empty_like(x_2d)
+    output_2d = _nt.empty_like(x_2d)
     for row in range(batch_size):
         row_in = x_2d[row]
         row_out = output_2d[row]
         part_num = triton.cdiv(scan_size, BLOCK_SIZE)
-        partial_sum = Tensor.empty(part_num, dtype=DType.float32, device=x.device)
+        partial_sum = _nt.empty(part_num, dtype=DType.float32, device=x.device)
 
         set_device(row_in)
         scan_part_sum_kernel[(part_num,)](
@@ -619,8 +620,8 @@ def all_wrapper(x, dim=None, keepdim=False) :
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = Tensor.empty(mid_size, dtype=DType.bool_, device=x.device)
-        out = Tensor.empty([], dtype=DType.bool_, device=x.device)
+        mid = _nt.empty(mid_size, dtype=DType.bool_, device=x.device)
+        out = _nt.empty([], dtype=DType.bool_, device=x.device)
         set_device(x)
         all_kernel_mid[(mid_size,)](x, mid, M, mid_size, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -632,7 +633,7 @@ def all_wrapper(x, dim=None, keepdim=False) :
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = Tensor.empty(M, dtype=DType.bool_, device=x.device)
+        out = _nt.empty(M, dtype=DType.bool_, device=x.device)
         BLOCK_N = min(4096, triton.next_power_of_2(N))
         _red_bm, _red_bn, _red_warps = _ew._reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
@@ -655,8 +656,8 @@ def any_wrapper(x, dim=None, keepdim=False) :
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = Tensor.empty(mid_size, dtype=DType.bool_, device=x.device)
-        out = Tensor.empty([], dtype=DType.bool_, device=x.device)
+        mid = _nt.empty(mid_size, dtype=DType.bool_, device=x.device)
+        out = _nt.empty([], dtype=DType.bool_, device=x.device)
         set_device(x)
         any_kernel_mid[(mid_size,)](x, mid, M, mid_size, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -668,7 +669,7 @@ def any_wrapper(x, dim=None, keepdim=False) :
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = Tensor.empty(M, dtype=DType.bool_, device=x.device)
+        out = _nt.empty(M, dtype=DType.bool_, device=x.device)
         BLOCK_N = min(4096, triton.next_power_of_2(N))
         _red_bm, _red_bn, _red_warps = _ew._reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
@@ -695,8 +696,8 @@ def prod_wrapper(x, dim=None, keepdim=False) :
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = Tensor.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = Tensor.empty([], dtype=x.dtype, device=x.device)
+        mid = _nt.empty(mid_size, dtype=x.dtype, device=x.device)
+        out = _nt.empty([], dtype=x.dtype, device=x.device)
         set_device(x.view(-1))
         prod_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -708,7 +709,7 @@ def prod_wrapper(x, dim=None, keepdim=False) :
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = Tensor.empty(M, dtype=x.dtype, device=x.device)
+        out = _nt.empty(M, dtype=x.dtype, device=x.device)
         _red_bm, _red_bn, _red_warps = _ew._reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
         set_device(x_perm)
@@ -738,9 +739,9 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         N = x.numel()
         BLOCK_N = min(triton.next_power_of_2(math.ceil(math.sqrt(N))), 4096)
         num_blocks = triton.cdiv(N, BLOCK_N)
-        tmp_sum = Tensor.empty(num_blocks, dtype=DType.float32, device=x.device)
-        tmp_sum_sq = Tensor.empty(num_blocks, dtype=DType.float32, device=x.device)
-        out = Tensor.empty([], dtype=DType.float32, device=x.device)
+        tmp_sum = _nt.empty(num_blocks, dtype=DType.float32, device=x.device)
+        tmp_sum_sq = _nt.empty(num_blocks, dtype=DType.float32, device=x.device)
+        out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(x.view(-1))
         std_map_kernel[(num_blocks,)](x.view(-1), tmp_sum, tmp_sum_sq, N, BLOCK_N=BLOCK_N)
         BLOCK_SIZE = triton.next_power_of_2(num_blocks)
@@ -757,7 +758,7 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(M, N)
-        out_flat = Tensor.empty(M, dtype=DType.float32, device=x.device)
+        out_flat = _nt.empty(M, dtype=DType.float32, device=x.device)
         grid, _bm, _bn = _ew._reduction_tile(M)
         set_device(x_2d)
         std_dim_kernel[grid](
@@ -786,10 +787,10 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
         N = x.numel()
         BLOCK_N = min(triton.next_power_of_2(math.ceil(math.sqrt(N))), 4096)
         num_blocks = triton.cdiv(N, BLOCK_N)
-        acc = Tensor.empty(num_blocks, dtype=DType.float32, device=x.device)
-        average = Tensor.empty(num_blocks, dtype=DType.float32, device=x.device)
-        count = Tensor.empty(num_blocks, dtype=DType.float32, device=x.device)
-        out = Tensor.empty([], dtype=DType.float32, device=x.device)
+        acc = _nt.empty(num_blocks, dtype=DType.float32, device=x.device)
+        average = _nt.empty(num_blocks, dtype=DType.float32, device=x.device)
+        count = _nt.empty(num_blocks, dtype=DType.float32, device=x.device)
+        out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(x.view(-1))
         var_kernel_1[(num_blocks,)](x.view(-1), acc, average, count, N, BLOCK_N=BLOCK_N)
         BLOCK_NUM = triton.next_power_of_2(num_blocks)
@@ -806,7 +807,7 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(M, N)
-        out_flat = Tensor.empty(M, dtype=DType.float32, device=x.device)
+        out_flat = _nt.empty(M, dtype=DType.float32, device=x.device)
         grid, _bm, _bn = _ew._reduction_tile(M)
         set_device(x_2d)
         var_welford_kernel[grid](x_2d, out_flat, M, N, float(correction),
@@ -901,7 +902,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
 
     set_device(out)
     if not include_self:
-        identity = Tensor.empty_like(index, dtype=out.dtype).fill_(_scatter_reduce_identity(reduce, out.nbx_dtype))
+        identity = _nt.empty_like(index, dtype=out.dtype).fill_(_scatter_reduce_identity(reduce, out.nbx_dtype))
         scatter_kernel[_ew._1d_grid(N)](
             identity, index, out, N, out_dim,
             *collapsed_strides(identity, dim, index, "scatter_reduce", bounded_on_dim=True),

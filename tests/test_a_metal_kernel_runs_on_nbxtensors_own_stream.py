@@ -22,6 +22,7 @@ What this test does if the code is wrong, a long kernel (milliseconds) writing 3
 
 Run: python -m pytest nbxtensor/tests/test_a_metal_kernel_runs_on_nbxtensors_own_stream.py
 """
+import nbxtensor.tensor as _nt
 import sys
 
 import numpy as np
@@ -82,7 +83,7 @@ def _device():
     import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam, as every op module installs it
     try:
         DeviceAllocator.set_device(0)
-        Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float32, device="cuda:0")
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")
@@ -90,7 +91,7 @@ def _device():
 
 
 def _filled(T, D):
-    o = T.empty((N,), dtype=D.float32, device="cuda:0")
+    o = _nt.empty((N,), dtype=D.float32, device="cuda:0")
     _slow_fill[(N // 1024,)](o, N, 1.5, REPS, BLOCK=1024)
     return o
 
@@ -163,7 +164,7 @@ def test_a_view_inside_an_allocation_binds_at_its_offset():
 
 def test_int64_and_float_scalars_arrive_as_given():
     M, T, D, A = _device()
-    o = T.empty((256,), dtype=D.float32, device="cuda:0")
+    o = _nt.empty((256,), dtype=D.float32, device="cuda:0")
     _scalars[(1,)](o, 3 << 33, 0.5, 256, BLOCK=256)
     want = ((np.int64(3 << 33) + np.arange(256)).astype(np.float32) * np.float32(0.5))
     assert np.array_equal(o.numpy(), want)
@@ -196,7 +197,7 @@ _scalars33 = _ours(_scalars33)
 def test_a_kernel_of_more_than_31_arguments_reads_every_one():
     """34 arguments, more than Metal's 31 buffer slots: the scalars travel packed in one block."""
     M, T, D, A = _device()
-    o = T.zeros((1,), dtype=D.int32, device="cuda:0")
+    o = _nt.zeros((1,), dtype=D.int32, device="cuda:0")
     _scalars33[(1,)](o, *range(1, 33), 7)
     assert int(o.numpy()[0]) == sum(range(1, 33)) + 7000
 
@@ -270,7 +271,7 @@ def test_a_table_of_captured_addresses_is_read_through():
     with pinned_addresses(*rows):
         table = T.from_numpy(np.array([pinned_gpu_address(r.data_ptr()) for r in rows], dtype=np.int64),
                              device="cuda:0")
-        o = T.empty((4 * 64,), dtype=D.float32, device="cuda:0")
+        o = _nt.empty((4 * 64,), dtype=D.float32, device="cuda:0")
         _read_through[(4,)](table, o, 64, BLOCK=64)
         got = o.numpy().reshape(4, 64)
     assert np.array_equal(got, np.repeat(np.arange(1, 5, dtype=np.float32)[:, None], 64, axis=1))

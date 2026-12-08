@@ -19,6 +19,7 @@ activations' again on return. Moved from the NeuroBrix engine's triton/moe.py (2
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import logging
 
 import numpy as np
@@ -383,16 +384,16 @@ def _three_passes(c: _Call, dev: int, hidden, route):
     padded = route[1][0].shape[0]
     if c.dump is not None:
         _log_strides(c, dev, route[1])
-    gate_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    gate_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "gate", hidden, gate_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "gate_out", gate_out)
-    up_out = Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
+    up_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "up", hidden, up_out, (c.n_gate, c.K, False, True), route)
     _dump(c, "up_out", up_out)
     gate_silu = _elementwise.silu(gate_out)
     activated = _elementwise.mul(gate_silu, up_out)
     _dump(c, "activated", activated)
-    down_out = Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
+    down_out = _nt.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}")
     _projection(c, dev, "down", activated, down_out, (c.K, c.n_gate, True, False), route)
     _dump(c, "down_out", down_out)
     result = down_out.narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
@@ -462,9 +463,9 @@ def _store_grouped(c: _Call):
     dt = c.hidden.nbx_dtype
     padded = sorted_ids.shape[0]
     DeviceAllocator.set_device(dev)
-    outs = (Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            Tensor.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
-            Tensor.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
+    outs = (_nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            _nt.zeros((padded, c.n_gate), dtype=dt, device=f"cuda:{dev}"),
+            _nt.zeros((padded, c.K), dtype=dt, device=f"cuda:{dev}"))
     for lo, hi, experts in groups:
         _store_run(c, (sorted_ids, expert_ids), (lo, hi), experts, outs)
     result = outs[2].narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)

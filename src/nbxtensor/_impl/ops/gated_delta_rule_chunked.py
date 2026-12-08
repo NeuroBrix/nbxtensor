@@ -40,6 +40,7 @@ delta_rule_oracle`, the same as the serial scan's.
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 from typing import Dict, Tuple
 
 import triton
@@ -452,9 +453,9 @@ def gated_delta_rule_chunked_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm:
     the float32 workspace `gated_delta_rule_chunked_workspace` names."""
     B, L, Hk, Hv, dk, dv = gated_delta_rule_shapes(q, k, v, g, beta, state)
     gated_delta_rule_dtypes(*(None if t is None else t.nbx_dtype for t in (q, k, v, g, beta, state)), compute_dtype)
-    out = Tensor.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
-    state_out = Tensor.empty((B, Hv, dk, dv), dtype=DType.float32, device=v.device)
-    ws = {name: Tensor.empty(shape, dtype=DType.float32, device=v.device)
+    out = _nt.empty((B, L, Hv, dv), dtype=v.nbx_dtype, device=v.device)
+    state_out = _nt.empty((B, Hv, dk, dv), dtype=DType.float32, device=v.device)
+    ws = {name: _nt.empty(shape, dtype=DType.float32, device=v.device)
           for name, shape in gated_delta_rule_chunked_workspace(B, L, Hv, dk, dv).items()}
     set_device(v)
     gated_delta_rule_chunked_launch(q, k, v, g, beta, state, out, state_out, ws, qk_l2norm=qk_l2norm, eps=eps,

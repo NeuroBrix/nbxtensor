@@ -34,6 +34,7 @@ the card moved its slots by reading the card's clock — a replayed step runs no
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 from collections import OrderedDict
 from typing import Callable, Dict, Tuple
 
@@ -81,7 +82,7 @@ class ExpertSlotStore:
         """The arena: one allocation for every slot, each projection a 256-byte-aligned view into it."""
         proj_bytes = [aligned(numel(s) * dtype_size(d)) for s, d in self._shape]
         stride = sum(proj_bytes)
-        self._arena = Tensor.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
+        self._arena = _nt.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
                                       device=f"cuda:{self.device_idx}")
         base = self._arena.data_ptr()
         for k in range(self.residency.n_slots):
@@ -214,8 +215,8 @@ class ExpertSlotStore:
         DA.ensure_triton_device(dev)
         S = self.residency.n_slots
         base = self.layer_index[layer] * self.n_experts
-        slot_ids = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
-        miss = Tensor.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        slot_ids = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        miss = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
         ids = flat_indices if flat_indices.nbx_dtype == DType.int64 else flat_indices.to(DType.int64)
         expert_slot_assign_kernel[(1,)](ids, self._slot_of, self._owner, self._stamp, self._clock, slot_ids, miss,
                                         base, S, TOP_K=top_k, BLOCK_S=_tr.next_power_of_2(S), num_warps=4)

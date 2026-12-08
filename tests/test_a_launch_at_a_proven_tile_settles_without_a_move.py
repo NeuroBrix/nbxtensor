@@ -13,6 +13,7 @@ What this test does if the code is wrong:
 3. (Metal) 50 launches of one small element-wise op print "[ew-proof] class" lines after the first proof.
 Run: python -m pytest tests/test_a_launch_at_a_proven_tile_settles_without_a_move.py
 """
+import nbxtensor.tensor as _nt
 import os
 import subprocess
 import sys
@@ -89,8 +90,9 @@ def test_a_real_move_is_said_once_per_class_however_many_launches(monkeypatch, c
 _FIFTY = r"""
 import sys
 from nbxtensor.tensor import Tensor
+import nbxtensor.tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType
-x = Tensor.empty((40000,), dtype=DType.float32, device='cuda')
+x = _nt.empty((40000,), dtype=DType.float32, device='cuda')
 for _ in range(50):
     x.fill_(1.0)
 print("fifty done", file=sys.stderr)

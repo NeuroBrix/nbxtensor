@@ -18,6 +18,7 @@ multiply that the compiler fused into the next add on some launches (a layer nor
 the norms divide with `tl.div_rn`.
 
 What it catches: a reduction in these kernels whose order depends on any launch setting - red."""
+import nbxtensor.tensor as _nt
 import itertools
 import numpy as np
 import pytest
@@ -62,7 +63,7 @@ def test_rms_norm_every_candidate_gives_the_same_bits(rows, feat):
     a = (rng.standard_normal((rows, feat)) * 4.0).astype(np.float32)
     w = rng.standard_normal(feat).astype(np.float32)
     x, wt = _dev(a), _dev(w)
-    y = Tensor.empty_like(x)
+    y = _nt.empty_like(x)
     kernel = R.rms_norm_forward_kernel.fn
     outs = {}
     for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):
@@ -90,7 +91,7 @@ def test_rms_norm_declared_half_weight_every_candidate_gives_the_same_bits(rows,
     a = (rng.standard_normal((rows, feat)) * 4.0).astype(np.float32)
     w = rng.standard_normal(feat).astype(np.float32)
     x, wt = _dev(a), _dev(w)
-    y = Tensor.empty_like(x)
+    y = _nt.empty_like(x)
     kernel = R.rms_norm_forward_kernel.fn
     outs = {}
     for c in prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows}):
@@ -199,7 +200,7 @@ def test_layer_norm_every_candidate_gives_the_same_bits(rows, feat):
     w = rng.standard_normal(feat).astype(np.float32)
     bb = rng.standard_normal(feat).astype(np.float32)
     x, wt, bt = _dev(a), _dev(w), _dev(bb)
-    y = Tensor.empty_like(x)
+    y = _nt.empty_like(x)
     # as the one launch in the library (`norm_wrappers`) makes it: the stats saved. Measured 2026-11-18: with
     # save_stats=False a [3, 33] row on 1 warp gave other bits in the OUTPUT (the stats equal), a path nothing launches.
     st = Tensor.from_numpy(np.zeros(rows, np.float32)).to(device="cuda:0")

@@ -9,6 +9,7 @@ stride `(3,)`. Both `index_select_mid_kernel` (`dim != x.ndim - 1`) and
 """
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import ast
 import ctypes
 from pathlib import Path
@@ -103,12 +104,12 @@ def _make_fake_last_kernel(captured):
 @pytest.fixture
 def cpu_index_select(monkeypatch):
     captured = []
-    _orig_empty = Tensor.empty
+    _orig_empty = _nt.empty
     def _cpu_empty(shape, dtype, device="cuda"):
         if "cpu" in str(device).lower():
             return Tensor.empty_host(shape, dtype)
         return _orig_empty(shape, dtype, device=device)
-    monkeypatch.setattr(Tensor, "empty", staticmethod(_cpu_empty))
+    monkeypatch.setattr(_nt, "empty", _cpu_empty)
     monkeypatch.setattr(_isel, "index_select_mid_kernel", _make_fake_mid_kernel(captured))
     monkeypatch.setattr(_iw, "index_select_kernel", _make_fake_last_kernel(captured))
     monkeypatch.setattr(_iw, "set_device", lambda *a, **kw: None)

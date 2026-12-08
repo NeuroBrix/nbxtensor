@@ -7,6 +7,7 @@ the same verbs is test_a_fixed_state_on_a_card_keeps_its_bytes_through_every_ver
 What this test would do if the code were wrong: a buffer not zeroed (the fake memory starts at 0xA5), a buffer that moves
 on a write, a reorder that reads a row it already overwrote, a restore that gives back anything but the copied bytes, a
 verb accepted on a forgotten state, a declaration of the wrong dtype or shape accepted -> red."""
+import nbxtensor.tensor as _nt
 import ctypes
 import gc
 
@@ -191,9 +192,9 @@ def test_a_write_that_is_not_the_declarations_is_refused_by_name(host, kind):
     with pytest.raises(ValueError, match="declared"):
         s.write(OPS[0], Tensor.from_numpy(_random(rng, (BATCH + 1, *shape[1:]), npd), dtype=dtype))
     with pytest.raises(ValueError, match="declared"):
-        s.write(OPS[0], Tensor.zeros((BATCH, *shape[1:]), dtype=other, device="cuda:0"))
+        s.write(OPS[0], _nt.zeros((BATCH, *shape[1:]), dtype=other, device="cuda:0"))
     with pytest.raises(ValueError, match="on its own card"):
-        s.write(OPS[0], Tensor.zeros((BATCH, *shape[1:]), dtype=dtype, device="cuda:1"))
+        s.write(OPS[0], _nt.zeros((BATCH, *shape[1:]), dtype=dtype, device="cuda:1"))
     with pytest.raises(KeyError, match="not one it serves"):
         s.tensor("layers.2.self_attn")
 

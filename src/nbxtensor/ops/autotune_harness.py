@@ -132,9 +132,10 @@ def upload(a):
     """The Tensor the kernel receives, at the dtype the key names: a bf16 operand IS its bits (`from_numpy`'s
     dtype names the dtype the bits already are), an `ArgSpec` an empty tensor of its shape."""
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.dtype.nbx_dtype import DType
     if isinstance(a, ArgSpec):
-        return Tensor.empty(a.shape, dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name))
+        return _nt.empty(a.shape, dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name))
     if getattr(a, "key_dtype", None) == "bf16":
         return Tensor.from_numpy(np.ascontiguousarray(np.asarray(a)), dtype=DType.bfloat16)
     return Tensor.from_numpy(np.ascontiguousarray(np.asarray(a)))
@@ -145,12 +146,13 @@ def _upload_conv_weight(a, groups):
     weight is timed and checked as the run reads it, the logical (K, C, R, S) tensor over channels-innermost memory."""
     from nbxtensor.ops import launch_keys as _lk
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.dtype.nbx_dtype import DType
     if not _lk.conv_weight_krsc(tuple(a.shape), groups, False, _lk.conv_weight_layout()):
         return upload(a)
     K, Cg, R, S = a.shape
     if isinstance(a, ArgSpec):
-        return Tensor.empty((K, R, S, Cg), dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name)).permute(0, 3, 1, 2)
+        return _nt.empty((K, R, S, Cg), dtype=_SPEC_NBX.get(a.dtype_name, a.dtype_name)).permute(0, 3, 1, 2)
     bits = np.ascontiguousarray(np.asarray(a).transpose(0, 2, 3, 1))
     if getattr(a, "key_dtype", None) == "bf16":
         return Tensor.from_numpy(bits, dtype=DType.bfloat16).permute(0, 3, 1, 2)
@@ -401,13 +403,14 @@ def _ew(k):
     import triton
     from nbxtensor._impl.ops.elementwise_launch import ew_launch_kernel
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     top = int(k.filed[0])
     n = k.room.ew_count(int(k.key[0]), k.d(0, "fp32"), k.short)
     x = k.arr((n,), k.d(0, "fp32"))
 
     def run():
         xd = upload(x)
-        y = Tensor.empty_like(xd)
+        y = _nt.empty_like(xd)
         ew_launch_kernel[lambda META: (triton.cdiv(n, META['BLOCK_SIZE']),)](xd, y, n, top)
         return y
     return run, ((lambda: np.asarray(x, dtype=np.float64)) if k.values else None), "y_ptr"
@@ -516,6 +519,7 @@ def _align(k):
     from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
     from nbxtensor.ops.autotune_bucket import class_floor
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.memory.allocator import DeviceAllocator
     kernel = k.short[len("moe_align_"):-len("_kernel")]
     (at_bs, at_e, at_nb), out = _ALIGN_KEYS[kernel]
@@ -551,12 +555,13 @@ def _expert_table(experts: List[Any]) -> Any:
 def _fused_moe_run(x, ws, score, route, w_dt, N, K, mul, divide):
     from nbxtensor._impl.ops import moe_wrappers as MW
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.memory.allocator import DeviceAllocator
     nv, n_exp = int(x.shape[0]), len(ws)
     ptrs = _expert_table([upload(w) for w in ws])
     sids, eids, npad = MW.moe_align_block_size(Tensor.from_numpy(route), MW.MOE_BLOCK_M, n_exp,
                                                DeviceAllocator.get_device())
-    out = Tensor.zeros((nv, N), dtype=_nbx(w_dt))
+    out = _nt.zeros((nv, N), dtype=_nbx(w_dt))
     MW.invoke_fused_moe(upload(x), ptrs, out, upload(score), sids, eids, npad, N, K, 1, K, 1,
                         mul_routed_weight=mul, topk_divide=divide)
     return out
@@ -581,11 +586,12 @@ def _moe_part_reduce(k):
     import triton
     from nbxtensor._impl.ops import moe_decode_vec as MV
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     n_out, top_k = int(k.key[0]), int(k.key[1])
     part = k.arr((top_k, n_out), "fp32")
 
     def run():
-        out = Tensor.empty((n_out,), dtype=_nbx("fp32"))
+        out = _nt.empty((n_out,), dtype=_nbx("fp32"))
         MV.moe_part_reduce_kernel[lambda META: (triton.cdiv(n_out, META["BLOCK_N"]),)](upload(part), out, n_out,
                                                                                        TOP_K=top_k)
         return out
@@ -596,8 +602,9 @@ def _moe_vec_run(gate, x, ids, rw, ws, k_in, n_out, top_k, bf):
     import triton
     from nbxtensor._impl.ops import moe_decode_vec as MV
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     tabs = [_expert_table(proj) for proj in [[upload(w) for w in proj] for proj in ws]]
-    out = Tensor.empty((top_k, n_out), dtype=_nbx("fp32"))
+    out = _nt.empty((top_k, n_out), dtype=_nbx("fp32"))
     grid = lambda META: (top_k, triton.cdiv(n_out, META["BLOCK_N"]))     # noqa: E731
     if gate:
         MV.moe_gateup_vec_half_kernel[grid](upload(x), upload(ids), tabs[0], tabs[1], out, k_in, n_out, 1, k_in,
@@ -702,6 +709,7 @@ def _decode_reduce(k):
     output, running max and sum of exponentials drawn, some splits dead."""
     from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     split, groups, dv = int(k.key[0]), int(k.key[1]), int(k.key[2])
     if groups != 1:
         raise ValueError(f"no launch forms the reduce key {k.key}: every decode views its partials at GROUPS 1")
@@ -713,7 +721,7 @@ def _decode_reduce(k):
         mpart[dead], lpart[dead] = -np.inf, 0.0
 
     def run():
-        out = Tensor.empty((rows, 1, dv), dtype=_nbx(out_dt))
+        out = _nt.empty((rows, 1, dv), dtype=_nbx(out_dt))
         AW.decode_reduce(upload(opart), upload(mpart), upload(lpart), out)
         return out
     return run, ((lambda: _reduce_reference(opart, mpart, lpart, rows, dv)) if k.values else None), "out_ptr"
@@ -739,6 +747,7 @@ def _paged(k):
     from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor._impl.ops import paged_decode_attn as PD
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     splits, pt, D, Dv, G = (int(x) for x in k.key[:5])
     T = splits * PD.PAGED_DECODE_SPLIT_POSITIONS
     if PD.paged_decode_splits(T) != splits:
@@ -1240,6 +1249,7 @@ def fused_moe_unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]
         return []
     from nbxtensor._impl.ops import moe_wrappers as MW
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     from nbxtensor.memory.allocator import DeviceAllocator
     named = dict(zip(tuner.arg_names, args))
     a = named["a_ptr"]
@@ -1291,6 +1301,7 @@ def witness_ms(M: int, N: int, K: int, dtype: str, warmup: int, rep: int) -> flo
     from nbxtensor.backend import launcher as L
     from nbxtensor._impl.ops import linalg_wrappers as LW
     from nbxtensor.tensor import Tensor
+    import nbxtensor.tensor as _nt
     npd = NP_DTYPES.get(dtype, np.float16)
     rng = np.random.default_rng(0)
     a = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((M, K)) * 0.1).astype(npd)))

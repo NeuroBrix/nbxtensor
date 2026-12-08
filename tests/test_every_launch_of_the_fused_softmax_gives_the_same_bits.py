@@ -9,6 +9,7 @@ fresh sweep chose (3 of 6 fresh homes on card 0, published 0.6.16).
 A card test: on a host with no device it skips by name.
 
 What it catches: a row reduction whose order depends on the launch configuration - red."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 import triton
@@ -38,7 +39,7 @@ def test_every_candidate_gives_the_bits_of_every_other(rows, feat, log):
     from nbxtensor.tensor import Tensor
     a = (np.random.default_rng(rows * 7919 + feat).standard_normal((rows, feat)) * 8.0).astype(np.float32)
     x = Tensor.from_numpy(a).to(device="cuda:0")
-    y = Tensor.empty_like(x)
+    y = _nt.empty_like(x)
     kernel = S.softmax_forward_kernel.fn                # behind the tuner: each candidate launched as itself
     outs = {}
     for c in _candidates(rows, feat):

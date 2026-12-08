@@ -11,6 +11,7 @@ Measured before this door: casting the real Sana 4K grids float64 -> float32 -> 
 torch's single float64 -> bf16 rounding, 0 of 41 287 680 elements differing at 3072x4096, 2048x2560 and 1024x1024.
 Seen red on Metal with the device-side float64 cast (values garbage, non-finite) before the host cast. The rule lived
 in the engine (`computed_array_to_container`) until 2026-11-12; the library holds it now."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
@@ -44,7 +45,7 @@ def test_the_values_are_the_formulas_whatever_the_backend(target):
 
 
 def test_new_tensor_takes_the_tensor_s_dtype_and_card_and_leaves_the_current_device():
-    like = Tensor.zeros((2, 3), dtype=DType.float16, device="cuda:0")
+    like = _nt.zeros((2, 3), dtype=DType.float16, device="cuda:0")
     before = DeviceAllocator.get_device()
     t = like.new_tensor(np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
     assert t.nbx_dtype == DType.float16 and t.device == like.device

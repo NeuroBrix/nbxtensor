@@ -137,7 +137,8 @@ def device_fault_buffer(device_idx: int) -> 'Tensor':
             if buf is None:
                 from nbxtensor.dtype.nbx_dtype import DType  # the tensor module imports this one
                 from nbxtensor.tensor import Tensor
-                buf = Tensor.zeros((1,), DType.int32, f"cuda:{device_idx}")
+                import nbxtensor.tensor as _nt
+                buf = _nt.zeros((1,), DType.int32, f"cuda:{device_idx}")
                 _FAULT_BUFFERS[device_idx] = buf
     return buf
 

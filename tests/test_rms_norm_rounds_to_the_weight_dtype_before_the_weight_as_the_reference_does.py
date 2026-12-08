@@ -13,6 +13,7 @@ An fp32 weight is a no-op of the change: the output is the fp32 product `normali
 No weight: the row is rounded once, at the store, as before.
 
 A card test: on a host with no device it skips by name."""
+import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 import triton
@@ -56,7 +57,7 @@ def _run(x, w, out_name, scale_by_weight=True):
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     rows, feat = x.shape
-    y = Tensor.empty(x.shape, dtype=DType[out_name], device=x.device)
+    y = _nt.empty(x.shape, dtype=DType[out_name], device=x.device)
     c = prune_row_programs(row_program_configs(), {"feat_dim": feat, "batch_dim": rows})[0]
     b = c.kwargs["BLOCK_SIZE_BATCH"]
     R.rms_norm_forward_kernel.fn[(triton.cdiv(rows, b),)](

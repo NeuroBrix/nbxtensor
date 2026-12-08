@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import nbxtensor.tensor as _nt
 import os
 import triton
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -213,7 +214,7 @@ def mse_loss_wrapper(input, target,
     import math
     input, target = input.contiguous(), target.contiguous()
     if reduction == 0:
-        output = Tensor.empty_like(input)
+        output = _nt.empty_like(input)
         set_device(input)
         mse_loss_none_kernel[_ew._1d_grid(input.numel())](
             input, target, output, input.numel(),
@@ -224,8 +225,8 @@ def mse_loss_wrapper(input, target,
     BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
     mid_size = triton.cdiv(M, BLOCK_SIZE)
     BLOCK_MID = triton.next_power_of_2(mid_size)
-    mid = Tensor.empty(mid_size, dtype=DType.float32, device=input.device)
-    out = Tensor.empty([], dtype=DType.float32, device=input.device)
+    mid = _nt.empty(mid_size, dtype=DType.float32, device=input.device)
+    out = _nt.empty([], dtype=DType.float32, device=input.device)
     set_device(input)
     mse_loss_partial_kernel[(mid_size,)](
         input, target, mid, M, BLOCK_SIZE=BLOCK_SIZE, reduction=reduction)
@@ -250,12 +251,12 @@ def nll_loss_wrapper(input, target,
     num_blocks = triton.cdiv(N, BLOCK_N)
 
     if reduction == 0:
-        out = Tensor.zeros(N, dtype=DType.float32, device=input.device)
+        out = _nt.zeros(N, dtype=DType.float32, device=input.device)
     elif reduction == 1:
         # [sum_loss, sum_weight, counter, final_result]
-        out = Tensor.zeros(4, dtype=DType.float32, device=input.device)
+        out = _nt.zeros(4, dtype=DType.float32, device=input.device)
     else:
-        out = Tensor.zeros(1, dtype=DType.float32, device=input.device)
+        out = _nt.zeros(1, dtype=DType.float32, device=input.device)
 
     wgt_ptr = weight.contiguous() if weight is not None else None
 
@@ -290,8 +291,8 @@ def cross_entropy_wrapper(input, target,
     BLOCK_SIZE_BATCH = min(triton.next_power_of_2(batch_dim), 64)
     num_blocks = triton.cdiv(batch_dim, BLOCK_SIZE_BATCH)
 
-    output = Tensor.empty(num_blocks, dtype=DType.float32, device=input.device)
-    sum_weights = Tensor.empty(num_blocks, dtype=DType.float32, device=input.device) if weighted else output
+    output = _nt.empty(num_blocks, dtype=DType.float32, device=input.device)
+    sum_weights = _nt.empty(num_blocks, dtype=DType.float32, device=input.device) if weighted else output
 
     set_device(input)
     cross_entropy_loss_forward_kernel[(num_blocks,)](

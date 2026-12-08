@@ -420,7 +420,7 @@ def lstm_launches(B: int, T: int, I: int, H: int, num_layers: int, bidirectional
     h[B,H] @ W_hh^T `mm` per step. The weights and the initial state are cast to the input's
     dtype `x` (`cdt`, read once); the elementwise gate arithmetic promotes to the wider operand,
     so the state after a step is the widest of the projection's, the step mm's and `x`, and a
-    later layer reads the concatenation at its FIRST operand's dtype (`Tensor.cat`): the
+    later layer reads the concatenation at its FIRST operand's dtype (`nbxtensor.cat`): the
     forward direction's first step. The state's dtype is iterated to its fixed point (it can
     only widen), so the step keys are every dtype the state takes."""
     nd = 2 if bidirectional else 1
