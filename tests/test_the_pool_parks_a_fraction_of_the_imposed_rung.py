@@ -5,7 +5,6 @@ cap and peaked at 22.6 GB; with the cap of the rung, 11.1 GB, output byte-identi
 were wrong: the cap of the physical card under the door (red)."""
 import pytest
 
-from nbxtensor import tensor as N
 import nbxtensor.memory.allocator as _nbx_allocator
 from nbxtensor.ops import wrappers as W
 

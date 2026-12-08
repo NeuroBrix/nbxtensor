@@ -17,7 +17,6 @@ import pytest
 
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers
-import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 
@@ -81,7 +80,7 @@ def test_m8n8k4_flash_matches_fp64(B, H, Hk, Tq, Tk, D, mask, monkeypatch):
             m[..., 7, :] = -np.inf
         bias = np.broadcast_to(m.astype(np.float64), (B, H, Tq, Tk))
         kw["attn_mask"] = nb(m)
-    out = _nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v), k_pre_transposed=False, **kw)
+    out = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(nb(q), nb(k), nb(v), k_pre_transposed=False, **kw)
     assert calls, "the m8n8k4 route was not taken"
     got = out.numpy().astype(np.float64)
     ref = _oracle(q.astype(np.float64), k.astype(np.float64), v.astype(np.float64), bias, 1.0 / D ** 0.5)

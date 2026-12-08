@@ -51,7 +51,7 @@ pytestmark = pytest.mark.skipif(not _device_ready(), reason="a GPU device is req
 
 def test_repeated_identical_calls_return_identical_bytes():
     from nbxtensor.tensor import Tensor
-    import nbxtensor.nn.functional as _nbx_nn_f  # the family the moved names live in (M2 split)
+    import nbxtensor.nn.functional as _nbx_nn_f
 
     # S=512 is the smallest shape MEASURED to detect the race: with the
     # round-trip restored it gives 7 distinct results in 8 calls, while S=256

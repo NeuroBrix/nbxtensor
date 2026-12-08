@@ -45,8 +45,7 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
 
     pytest = _NoPytest()  # type: ignore[assignment]
 
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-import nbxtensor as _nbx  # the family the moved names live in (M2 split)
+from nbxtensor.ops import linalg_wrappers as _linalg_wrappers
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
@@ -91,7 +90,7 @@ def _new_strided_kt(q, k, v, attn_mask=None, is_causal=False):
     T_k = k.shape[2]
     q_3d = q.reshape(B * H, T_q, D)
     kt = k.reshape(B * H, T_k, D).transpose(-2, -1)
-    return _nbx.bmm(q_3d, kt, allow_strided_b=True)
+    return _linalg_wrappers.bmm(q_3d, kt, allow_strided_b=True)
 
 
 def _rand(shape, seed, dt=np.float16):

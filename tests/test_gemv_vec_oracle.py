@@ -41,7 +41,7 @@ import numpy as np
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-import nbxtensor as _nbx  # the family the moved names live in (M2 split)
+import nbxtensor as _nbx
 
 # fp16 weights, fp32 activation, fp32 accumulation over K<=4096 terms:
 # a correct kernel sits at ~1e-4 relative; 2e-3 is the family bound.
@@ -170,8 +170,8 @@ def test_gemv_vec_fp16_weight_fp32_activation() -> None:
     if not _has_gpu():
         pytest.skip("no GPU")
     mat, vec = _mk(2048, 4096, seed=7)
-    assert mat.dtype == DType.float16
-    assert vec.dtype == DType.float32
+    assert mat.nbx_dtype == DType.float16
+    assert vec.nbx_dtype == DType.float32
     out = _run_vec(mat, vec)
     got = _d2h(out).astype(np.float64)
     ref = _d2h(mat).astype(np.float64).reshape(2048, 4096) @ \
@@ -196,8 +196,6 @@ if __name__ == "__main__":
     print("  OK determinism x3")
     test_gemv_vec_masked_tail_inert()
     print("  OK masked tail inert")
-    test_gemv_vec_route_activation_counted()
-    print("  OK route activation counted")
     test_gemv_vec_fp16_weight_fp32_activation()
     print("  OK fp16 x fp32 contract")
     print("PASS: gemv_vec oracle complete")
