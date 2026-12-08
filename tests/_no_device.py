@@ -71,7 +71,7 @@ def _state() -> tuple:
     except runtime.NoGpuRuntime as exc:
         # no runtime at all (a CPU install with no runtime wheel): the same class as "no driver", named for what it is
         return f"needs a GPU device: no GPU runtime on this host ({str(exc).splitlines()[0]})", ()
-    marks = (re.compile(rf"\berror {no_device}\b"),) if no_device is not None else ()
+    marks = (re.compile(rf"(?:\berror {no_device}\b|\({no_device}:)"),) if no_device is not None else ()
     return "no GPU visible to this process", marks
 
 
