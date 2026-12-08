@@ -15,7 +15,7 @@ import yaml
 pytest.importorskip("triton")
 from nbxtensor._impl.ops import conv2d as CV  # noqa: E402
 
-DEVICES = Path(CV.__file__).resolve().parents[1] / "backend" / "devices"
+DEVICES = Path(CV.__file__).resolve().parents[2] / "backend" / "devices"
 
 
 def _pool(profile):

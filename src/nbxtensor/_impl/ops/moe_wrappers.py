@@ -284,7 +284,7 @@ def fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, sorted
     certifier's sweep take the FMA kernel (the unit's tiles are measured beside it, `matrix_unit_runs`). The
     arguments are `invoke_fused_moe`'s at the FMA alignment."""
     from nbxtensor.ops import autotune_certified as _cert
-    from nbxtensor._impl.ops.launch_observer import launch_observer
+    from nbxtensor.ops.launch_observer import launch_observer
     tiles = fused_moe_unit_tiles(hidden_states)
     if not tiles:
         return None

@@ -12,7 +12,7 @@ def test_the_host_reading_is_the_librarys_own():
 
 
 def test_the_tiling_policy_is_the_librarys_file():
-    from nbxtensor._impl.ops.tiling_policy import tiling_table
+    from nbxtensor.ops.tiling_policy import tiling_table
     policy = tiling_table()
     assert "sdpa" in policy and isinstance(policy, dict)
     policy["sdpa"] = None                                       # a copy: the library's table is untouched
@@ -20,7 +20,7 @@ def test_the_tiling_policy_is_the_librarys_file():
 
 
 def test_a_caller_sets_its_own_tiling_and_restores_the_librarys():
-    from nbxtensor._impl.ops.tiling_policy import set_tiling, tiling_table
+    from nbxtensor.ops.tiling_policy import set_tiling, tiling_table
     from nbxtensor.ops.tiling_sizes import _value
     own = tiling_table()
     try:

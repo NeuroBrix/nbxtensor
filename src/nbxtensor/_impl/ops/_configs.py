@@ -135,7 +135,7 @@ def _announce_first_sweep(tuned):
     # A dry run (an application's launch observer, active: NeuroBrix's census shadow) keeps this wrapper — it is the
     # one door where the key is formed and recorded — and drops what stands behind it: no bench, no launch, no
     # device. The observer is read at every call, so one installed after this kernel was defined is the one consulted.
-    from nbxtensor._impl.ops.launch_observer import launch_observer
+    from nbxtensor.ops.launch_observer import launch_observer
 
     def run_with_notice(*args, **kwargs):
         _census = launch_observer()             # the application's launch observer (dry run), if any

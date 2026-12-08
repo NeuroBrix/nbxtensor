@@ -444,7 +444,7 @@ def _gemm_route(tuner, args, kwargs, unit_tile):
     if unit_tile is None:
         return None
     from nbxtensor.ops import autotune_certified as _cert
-    from nbxtensor._impl.ops.launch_observer import launch_observer
+    from nbxtensor.ops.launch_observer import launch_observer
     if launch_observer().active() or _cert.certifying():
         return None
     mu = _matrix_unit()

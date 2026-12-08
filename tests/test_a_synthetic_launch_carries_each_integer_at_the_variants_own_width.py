@@ -36,7 +36,7 @@ from nbxtensor._impl.ops.ew_tile import EwTile
 
 CANDS = [(b, w, 3) for b in (256, 512, 1024, 2048, 4096) for w in (2, 4, 8)]
 TILE = EwTile(1024, 65536, "tile")
-ROOT = pathlib.Path(E.__file__).resolve().parents[1]
+ROOT = pathlib.Path(E.__file__).resolve().parents[2]
 
 
 def _ptr(i):

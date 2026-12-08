@@ -274,7 +274,7 @@ def test_every_class_tiled_kernel_with_several_integers_declares_its_recipe():
     (one runtime integer) or declares its recipe where it is defined."""
     import ast
     import pathlib
-    root = pathlib.Path(ew_proof.__file__).resolve().parents[1]
+    root = pathlib.Path(ew_proof.__file__).resolve().parents[2]
     defs, launched = {}, set()
     for p in root.rglob("*.py"):
         tree = ast.parse(p.read_text())

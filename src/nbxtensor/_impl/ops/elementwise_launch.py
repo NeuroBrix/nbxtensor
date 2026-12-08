@@ -61,7 +61,7 @@ def ew_meta(n_elements: int) -> dict:
     from nbxtensor.ops.autotune_bucket import class_floor
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor._impl.ops.launch_observer import launch_observer
+    from nbxtensor.ops.launch_observer import launch_observer
     _census = launch_observer()                 # the application's launch observer (dry run), if any
     from nbxtensor.ops.autotune_cache import key_of
     rep = class_floor("elements", nb)

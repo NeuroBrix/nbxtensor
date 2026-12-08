@@ -6,7 +6,7 @@ the edges). It has three parts:
 
 - the declaration;
 - the list of what Prism re-derives today, and what replaces each one;
-- the prototype (`nbxtensor/src/nbxtensor/ops/_cost.py`) and its proof.
+- the prototype (`nbxtensor/src/nbxtensor/_impl/ops/_cost.py`) and its proof.
 
 ## 1. The declaration
 
@@ -71,7 +71,7 @@ library declares its own ops only.
 
 ## 3. The prototype
 
-`nbxtensor/src/nbxtensor/ops/_cost.py` declares the families whose kernels are in the library and whose wrappers
+`nbxtensor/src/nbxtensor/_impl/ops/_cost.py` declares the families whose kernels are in the library and whose wrappers
 allocate in a few readable lines:
 
 - the element-wise ops: unary, and binary with a dtype cast and broadcast views;

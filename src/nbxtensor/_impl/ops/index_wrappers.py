@@ -625,7 +625,7 @@ def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
     m = mask.contiguous()
     n = int(m.shape[0])
     if expected is not None:
-        from nbxtensor._impl.ops.launch_observer import launch_observer
+        from nbxtensor.ops.launch_observer import launch_observer
         if launch_observer().active():
             return Tensor.empty([int(expected)], dtype=DType.int64, device=m.device)
     out = Tensor.empty([max(n, 1)], dtype=DType.int64, device=m.device)

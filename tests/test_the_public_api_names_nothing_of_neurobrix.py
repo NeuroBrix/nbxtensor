@@ -23,8 +23,6 @@ NEUROBRIX_NAMES = re.compile(r"vendor|rung|census|neurobrix|memory_class|profile
 OFFENDERS = {
     "nbxtensor.host:vendors_dir",
     "nbxtensor.ops.autotune_certified.active_profile",
-    "nbxtensor._impl.ops.wrappers.get_hardware_profile",
-    "nbxtensor._impl.ops.wrappers.set_hardware_profile",
 }
 
 

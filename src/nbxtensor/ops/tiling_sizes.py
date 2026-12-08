@@ -4,7 +4,7 @@ wrappers and the TilingEngine's executor.
 One module for every caller: the Triton branch (the wrappers, the launch keys and the derived census through them)
 and NeuroBrix's PyTorch branch (Prism, the core executors and the TilingEngine) alike — the engine keeps no copy.
 
-Every size a memory split is cut by is computed here, from the library's `nbxtensor/_impl/ops/tiling.yml` (engine-wide
+Every size a memory split is cut by is computed here, from the library's `nbxtensor/ops/tiling.yml` (engine-wide
 values, each with its source) and from the values the caller reads in the active hardware
 profile (per-architecture values stay there). Pure arithmetic: Prism prices with it at plan time,
 the launch keys and the census derive with it, the wrappers and the executor cut with it — one
@@ -41,12 +41,12 @@ __all__ = ["PAGED_DECODE_TILE_CANDIDATES", "conv3d_chunk_bytes", "conv2d_band_by
 PAGED_DECODE_TILE_CANDIDATES = (16, 32, 64)
 
 def _value(*path: str) -> Any:
-    """One value of nbxtensor/_impl/ops/tiling.yml, refused by name when absent."""
-    from nbxtensor._impl.ops.tiling_policy import tiling_table   # the policy in force (nbxtensor._impl.ops.tiling_policy.set_tiling)
+    """One value of nbxtensor/ops/tiling.yml, refused by name when absent."""
+    from nbxtensor.ops.tiling_policy import tiling_table   # the policy in force (nbxtensor.ops.tiling_policy.set_tiling)
     node: Any = tiling_table()
     for i, key in enumerate(path):
         if not isinstance(node, dict) or key not in node:
-            raise KeyError(f"ZERO FALLBACK: nbxtensor/_impl/ops/tiling.yml states no {'.'.join(path[:i + 1])}")
+            raise KeyError(f"ZERO FALLBACK: nbxtensor/ops/tiling.yml states no {'.'.join(path[:i + 1])}")
         node = node[key]
     return node
 
