@@ -49,7 +49,8 @@ def _adaptive_avg_pool2d_recipe(S):
     largest window a lane below the count averages (the PyTorch window: floor start, ceil end); grid
     `cdiv(n_elements, tile)`."""
     import numpy as np
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable, solve_dims
+    from nbxtensor.ops.ew_synthetic import solve_dims
+    from nbxtensor.errors import NotSynthesisable
     OH, OW = S.int("OH", 2), S.int("OW", 3)
     d = solve_dims(S, ["stride_w", "IW", "IH", "C"], _pool_dims)     # a wide stride_n (past 2^31) makes C wide: N is 0
     d.pop("C", None)

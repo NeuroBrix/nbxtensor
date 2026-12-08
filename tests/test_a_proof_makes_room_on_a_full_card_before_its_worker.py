@@ -11,6 +11,7 @@ Three claims, each red before the fix:
 No card is touched: the allocator, the free-memory reader and the child process are stand-ins."""
 import pytest
 
+from nbxtensor import errors as _errors
 from nbxtensor.ops import ew_proof, ew_proof_child as C
 
 MIB = 1024 * 1024
@@ -60,7 +61,7 @@ def test_a_full_card_gets_back_the_parked_pool_and_the_worker_starts(monkeypatch
 
 def test_a_card_still_full_after_the_give_back_is_refused_naming_its_free_memory(monkeypatch):
     gave = _start_with(monkeypatch, [100 * MIB, 200 * MIB])
-    with pytest.raises(C.ProofCouldNotRun, match="200 MiB free"):
+    with pytest.raises(_errors.ProofCouldNotRun, match="200 MiB free"):
         C._Worker()._start()
     assert gave == [0]
 
@@ -80,7 +81,7 @@ def test_a_canary_that_could_not_run_is_asked_again(monkeypatch, tmp_path):
     monkeypatch.setattr(ew_proof, "_CANARY_UNRUN", set())
     monkeypatch.setattr(ew_synthetic, "synthesise", lambda kernel, spec, cands: [object()])
     monkeypatch.setattr(C, "write_job", lambda *a, **k: ("/nonexistent-proof-job", 0))
-    outcomes = iter([C.ProofCouldNotRun("no room for the worker"), {(256, 4, 3): ("fault", "")}])
+    outcomes = iter([_errors.ProofCouldNotRun("no room for the worker"), {(256, 4, 3): ("fault", "")}])
 
     def run(where, cands):
         o = next(outcomes)
