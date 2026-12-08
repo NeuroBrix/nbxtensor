@@ -542,6 +542,8 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
     if _out_dtype is not None and x.dtype != _out_dtype:
         x = x.to(_out_dtype)
     dim = dim % x.ndim
+    if x.numel() == 0:
+        return Tensor.empty_like(x)          # torch's answer: nothing to sum, the same empty shape (no row to scan)
 
     # Reshape to [batch, scan_dim] where scan_dim is the cumsum axis
     scan_size = x.shape[dim]
