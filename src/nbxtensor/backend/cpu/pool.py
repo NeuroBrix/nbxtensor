@@ -10,13 +10,13 @@ by hand.
 - `threads()`: the pool's size. Default: what this library measures of the machine — on Apple silicon its performance
   cores (`hw.perflevel0.physicalcpu`: an efficiency core in a parallel region holds every other thread at its barrier),
   else the physical cores the process may run on (Linux: its CPU affinity and `/sys` topology; macOS:
-  `hw.physicalcpu`). An application sets its own (`set_threads`; NeuroBrix: its hardware profile's compute threads).
+  `hw.physicalcpu`). An application sets its own (`set_threads`), e.g. from its hardware profile.
 - `parallel_for(n, run, kind)`: `run(start, stop)` over contiguous pieces of `[0, n)`, inline under the measured
   threshold of `kind`; returns the pieces' results in order.
 - the threshold search is bounded by the call that asks it: it probes only sizes up to the call's `n` (its memory is
   that of work the caller already holds); where no such size splits faster, the call runs inline and a later, larger
   call resumes from the next size. `set_probe_seconds(s)` caps the whole search of a kind with the time the
-  application gives (NeuroBrix: its hardware profile's `cpu.probe_seconds`; none given, no time cap). A threshold
+  application gives (e.g. from its hardware profile; none given, no time cap). A threshold
   measured here is handed once to `on_measured(fn)`, for the application to keep and give back with
   `set_split_threshold` in its next process; the library writes nothing.
 - the BLAS numpy calls: as many threads as the pool outside it, one per piece inside `parallel_for` — no
@@ -201,8 +201,8 @@ def _settle(kind: str, n: int, why: Optional[str]) -> int:
 
 
 def set_probe_seconds(seconds: Optional[float]) -> None:
-    """The seconds the threshold search of each kind may take (the application's; NeuroBrix: its hardware profile's
-    `cpu.probe_seconds`), or `None` for no time cap (the search is then bounded by the asking call alone)."""
+    """The seconds the threshold search of each kind may take (the application's, e.g. from its hardware profile),
+    or `None` for no time cap (the search is then bounded by the asking call alone)."""
     if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0):
         raise ValueError(f"set_probe_seconds: {seconds!r} (a positive number of seconds, or None)")
     _SEARCH["seconds"] = None if seconds is None else float(seconds)

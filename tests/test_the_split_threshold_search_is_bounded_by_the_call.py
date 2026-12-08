@@ -108,10 +108,14 @@ def test_a_measured_threshold_is_handed_once_to_the_observer():
 
 
 def test_the_host_decode_partial_probe_stays_within_the_call_s_memory():
-    """A child process: the host decode partial over 2^14 positions with a pool of 2 threads; its peak RSS stays far
-    below the gigabytes an unbounded search reached (17.5 GB on a two-core VM)."""
+    """A child process: the host decode partial over 2^14 positions with a pool of 2 threads; the memory the library
+    allocates for it stays far below the gigabytes an unbounded search reached (17.5 GB on a two-core VM).
+
+    Read with `tracemalloc` (numpy reports its array buffers to it), from inside the child: the child's own
+    allocations, never a high-water mark a process inherits across fork and exec (Linux keeps `ru_maxrss` there,
+    so a large test process would fail it)."""
     code = textwrap.dedent("""
-        import resource, sys
+        import tracemalloc
         import numpy as np
         from nbxtensor.backend.cpu import pool
         from nbxtensor.ops.host_decode_partial import host_decode_partial
@@ -121,11 +125,11 @@ def test_the_host_decode_partial_probe_stays_within_the_call_s_memory():
         q = rng.standard_normal((kv * g, d)).astype(np.float32)
         k = rng.standard_normal((kv, n, d)).astype(np.float32)
         v = rng.standard_normal((kv, n, d)).astype(np.float32)
+        tracemalloc.start()
         host_decode_partial(q, k, v, n, g, 0.125)
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        print(peak if sys.platform != "darwin" else peak // 1024)
+        print(tracemalloc.get_traced_memory()[1])
     """)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600)
     assert out.returncode == 0, out.stderr[-2000:]
-    peak_kib = int(out.stdout.strip().splitlines()[-1])
-    assert peak_kib < 1_500_000, f"peak RSS {peak_kib} KiB"
+    peak = int(out.stdout.strip().splitlines()[-1])
+    assert peak < 256 << 20, f"the call allocated up to {peak} bytes"
