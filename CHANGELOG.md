@@ -99,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first sentence of its documentation and an example. Every example of a torch-named function is checked against
   torch's answer by the library's tests.
 ### Changed
+- **An idle synchronize on Apple Silicon answers at once**: `nbxtensor.device.synchronize()` no longer makes a GPU round trip when nothing is pending (about 19 us per call on an M4 Pro before); after an event signal or wait it still returns only once that work has retired. Every per-step synchronisation gets cheaper; small allocations, copies and short kernels timed with a synchronize read their own cost.
 - **Long prompts to mixture-of-experts models no longer pay a routing cost that grew with the square of the
   prompt**: sorting the prompt's tokens by expert now costs time in proportion to the prompt (per layer, 2.5 ms instead of
   407 ms for a 32 768-token prompt at 8 experts per token on an Apple M4 Pro, 17 ms instead of 25 s at 262 144
