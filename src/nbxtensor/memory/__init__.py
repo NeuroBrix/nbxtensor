@@ -287,7 +287,8 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "transfer_tensor", "StepStabilizer", "ExpertSlotStore", "HeldExperts", "HostSpill", "HostPages",
            "DeferredFrees", "arena_layout", "tensor_nbytes", "keys_seq_major", "one_head_per_group",
            "held_ids", "chunk_rows", "host_memory_state", "oom_advice",
-           "shadow_launch", "spill_bytes_per_position", "kv_host_tier", "KVSession", "block_upload", "pool_simulate"]
+           "shadow_launch", "spill_bytes_per_position", "kv_host_tier", "KVSession", "block_upload", "pool_simulate",
+           "chunk_rule", "paged_kv"]
 
 
 def __getattr__(name):
@@ -342,6 +343,12 @@ def __getattr__(name):
     if name == "block_upload":
         import importlib as _imp
         return _imp.import_module("nbxtensor.memory.block_upload")
+    if name == "chunk_rule":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.memory.chunk_rule")
+    if name == "paged_kv":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.memory.paged_kv")
     if name == "pool_simulate":
         from nbxtensor.memory.pool import simulate as _fn
         return _fn

@@ -142,3 +142,13 @@ def test_engine_needed_public_doors_present_and_documented():
     for name in ("cold_read_gbps", "evict"):
         assert name in IO.__all__
         assert inspect.getdoc(getattr(IO, name))
+    for name in ("device", "kernel_names"):
+        assert name in nbxtensor.__all__
+        assert inspect.getdoc(getattr(nbxtensor, name))
+    for name in ("chunk_rule", "paged_kv"):
+        assert name in M.__all__
+        assert inspect.getdoc(getattr(M, name))
+    assert "policy" in DT.__all__
+    assert inspect.getdoc(DT.policy)
+    assert "safetensors" in IO.__all__
+    assert inspect.getdoc(IO.safetensors)

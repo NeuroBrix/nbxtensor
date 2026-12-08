@@ -15,5 +15,13 @@ _NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("DType", "parse_dtype", "d
           **{n: "nbxtensor.dtype.convert" for n in ("saturate_scalar", "bf16_bits_to_f32")},
           **{n: "nbxtensor.dtype.outputs" for n in ("amp_fp32_output_dtype", "built_output_dtype_name",
                                                     "built_output_is_complex")}}
-__all__ = list(_NAMES)
-__getattr__ = attach(__name__, _NAMES, globals())
+__all__ = list(_NAMES) + ["policy"]
+_attach = attach(__name__, _NAMES, globals())
+
+
+def __getattr__(name: str):
+    """Resolve dtype names and the `policy` submodule lazily."""
+    if name == "policy":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.dtype.policy")
+    return _attach(name)

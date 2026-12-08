@@ -12,5 +12,13 @@ _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "fp16_range_scan": "nbxtensor.io.safetensors", "load_to_pinned_host": "nbxtensor.io.safetensors",
           "held_form": "nbxtensor.io.safetensors", "place_in_arena": "nbxtensor.io.safetensors",
           "place_held": "nbxtensor.io.safetensors"}
-__all__ = list(_NAMES)
-__getattr__ = attach(__name__, _NAMES, globals())
+__all__ = list(_NAMES) + ["safetensors"]
+_attach = attach(__name__, _NAMES, globals())
+
+
+def __getattr__(name: str):
+    """Resolve io names and the `safetensors` submodule lazily."""
+    if name == "safetensors":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.io.safetensors")
+    return _attach(name)
