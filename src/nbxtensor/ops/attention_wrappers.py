@@ -24,7 +24,7 @@ from nbxtensor.ops._configs import sdpa_block_ceiling as _sdpa_block_ceiling
 from nbxtensor.ops._configs import sdpa_launch_meta as _sdpa_launch_meta
 from nbxtensor.ops.matrix_units import matrix_unit as _matrix_unit
 from nbxtensor.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
-from nbxtensor.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
+from nbxtensor.ops._configs import flash_tile_within_bound as _flash_tile_within_bound
 from nbxtensor.backend import launcher as _nbx_launcher
 from nbxtensor.backend.launcher import install as _install_launcher
 from nbxtensor.ops.relu import relu_forward_kernel
@@ -1568,21 +1568,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _heur.update(_inner.values)
             _inner = _inner.fn
 
-        from nbxtensor.backend import compile_bound as _CB
-        _over = set()       # tiles whose compile does not end within the profile's bound: never launched
-
-        def _tile_cost(_t):
+        def _compiled_shared(_t):   # a candidate tile's first compile, under the bound (`prepare(..., bounded=True)`)
             _kw = dict(_probe_kw, BLOCK_M=_t[0], BLOCK_N=_t[1])
             if _heur:
                 _named = dict(zip(_inner.arg_names, _probe_args))
                 for _v, _h in _heur.items():
                     _kw[_v] = _h({**_named, **_kw})
-            try:            # a candidate tile: its first compile under the bound (`prepare(..., bounded=True)`)
-                _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw, bounded=True)
-            except (_CB.CompileUnbounded, _CB.CompileRefused, _CB.CompileWorkerNoContext):
-                _over.add(tuple(_t))
-                return _smem_budget + 1                 # a tile that cannot be compiled does not fit
-            return int(_prep.shared)
+            _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw, bounded=True)
+            return _prep.shared
 
         # The shrink stops at the backend's floor, not at 16: a candidate the
         # backend refuses is not a candidate.
@@ -1590,22 +1583,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         while _m > max(16, _fa_min_tile()):
             _m //= 2
             _cands.append((_m, BLOCK_N))
-        try:
-            _sel = _largest_tile_within_smem(_cands, _tile_cost, _smem_budget)
-        except Exception as _e:
-            # A probe that cannot run changes nothing — but it SAYS SO. A guard
-            # that degrades in silence is the defect this whole change is about.
-            _log.debug(f"[flash] shared-memory probe unavailable ({type(_e).__name__}: "
-                       f"{_e}); the tile is not checked against the device")
-            _sel = (BLOCK_M, BLOCK_N)
-        if tuple(_sel) in _over:
-            raise _CB.CompileUnbounded(
-                f"flash attention: no tile of {_cands} compiles within the bound (autotune.compile_bound_s) and fits "
-                f"the card; {sorted(_over)} did not compile, so none is launched")
+        _sel, _read = _flash_tile_within_bound(_cands, _compiled_shared, _smem_budget)
         if _sel != (BLOCK_M, BLOCK_N):
-            _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} needs "
-                       f"{_tile_cost((BLOCK_M, BLOCK_N))} bytes of shared memory and this "
-                       f"device declares {_smem_budget} — using {_sel}")
+            _need = _read.get((BLOCK_M, BLOCK_N))
+            _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} "
+                       + (f"needs {_need} bytes of shared memory and this device declares {_smem_budget}"
+                          if _need is not None else "did not compile within the bound")
+                       + f" — using {_sel}")
             BLOCK_M, BLOCK_N = _sel
             # Everything downstream that was derived from the proposed tile.
             seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M

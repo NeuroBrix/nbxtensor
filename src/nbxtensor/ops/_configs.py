@@ -833,6 +833,38 @@ def largest_tile_within_smem(candidates, cost, budget: Optional[int]):
     return min(ordered, key=cost)
 
 
+def flash_tile_within_bound(candidates, compiled_shared, budget: Optional[int], say=None):
+    """(tile, {tile: shared bytes, or None for a tile that did not compile}): the largest of `candidates` whose compile
+    ends within the profile's bound and whose shared memory, read from the compiler by `compiled_shared(tile)`, fits
+    `budget` (`largest_tile_within_smem`). A tile whose compile overruns or is refused does not fit; a choice that still
+    falls on one (none compiled) is `CompileUnbounded` by name, never launched. A probe that fails otherwise changes
+    nothing and says so (`say`): the first candidate stands."""
+    from nbxtensor.backend import compile_bound as CB
+    read, over = {}, set()
+
+    def cost(tile):
+        try:
+            read[tuple(tile)] = int(compiled_shared(tile))
+        except (CB.CompileUnbounded, CB.CompileRefused, CB.CompileWorkerNoContext):
+            read[tuple(tile)] = None
+            over.add(tuple(tile))
+            return budget + 1
+        return read[tuple(tile)]
+
+    ordered = list(candidates)
+    try:
+        sel = largest_tile_within_smem(ordered, cost, budget)
+    except Exception as exc:                       # noqa: BLE001 — a probe that cannot run, said
+        (say or _log.debug)(f"[flash] shared-memory probe unavailable ({type(exc).__name__}: {exc}); "
+                            f"the tile is not checked against the device")
+        return ordered[0], read
+    if tuple(sel) in over:
+        raise CB.CompileUnbounded(
+            f"flash attention: no tile of {ordered} compiles within the bound (autotune.compile_bound_s) and fits "
+            f"the card; {sorted(over)} did not compile, so none is launched")
+    return sel, read
+
+
 def configs_within_smem_budget(configs, budget: Optional[int],
                                dtype_bytes: int = 2):
     """Drop the tiles that cannot physically fit in `budget` bytes.
