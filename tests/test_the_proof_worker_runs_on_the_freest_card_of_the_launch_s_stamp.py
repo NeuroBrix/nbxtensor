@@ -95,7 +95,7 @@ def test_a_card_of_another_stamp_is_never_chosen(monkeypatch):
 
 def test_with_one_device_the_choice_is_that_device_and_the_environment_is_as_it_was(monkeypatch):
     """One visible device (a Mac's one Metal device, a one-card host): that device, the environment unchanged (its free
-    memory is read as any card's is, so a full card is met before the worker starts: card 1959)."""
+    memory is read as any card's is, so a full card is met before the worker starts)."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "5")
     _cards(monkeypatch, [1000], [70], own=0, backend="metal", visible=())
     assert ew_proof_child.proof_device()[0] == 0

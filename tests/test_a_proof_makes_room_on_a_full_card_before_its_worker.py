@@ -1,5 +1,5 @@
-"""An element-wise proof on a card the run has filled (card 1959, ORCH 08/12 05:00; certification logs 1208_041256 and
-1208_042146: 46 keys refused because the guard's canary worker could not open a context on a full card).
+"""An element-wise proof on a card the run has filled (a certification run had
+46 keys refused because the guard's canary worker could not open a context on a full card).
 
 Three claims, each red before the fix:
   * with ONE visible card the proof reads that card's free memory (it used to answer "unread", so the room check
