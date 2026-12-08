@@ -44,7 +44,7 @@ CARDLESS = ("cardless: the test's subject is a host without a card (the census s
 
 # Each vendor phrases the absence its own way; torch's reaches the suite through the bridge tests.
 _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found", "No CUDA GPUs are available",
-                 "Found no NVIDIA driver")
+                 "Found no NVIDIA driver", "driver library not found")
 
 
 @functools.lru_cache(maxsize=1)
@@ -52,9 +52,10 @@ def _state() -> tuple:
     """(reason, marks): the skip reason and the texts that name the refusal, or (None, ()) when nothing is armed."""
     from nbxtensor import device
     from nbxtensor.backend import runtime
+    from nbxtensor.errors import DeviceQueryFailed
     try:
         n = device.count()
-    except device.DeviceQueryFailed as exc:
+    except DeviceQueryFailed as exc:
         libs = runtime.backend_table().get("driver_libs") or []
         if not libs or any(_loads(lib) for lib in libs):
             return None, ()                 # a driver answers ctypes and refuses the runtime: broken, a failure
@@ -137,3 +138,24 @@ def pytest_make_collect_report(collector):
     if reason is None or not _names_the_refusal(text):
         return report
     return pytest.CollectReport(report.nodeid, "skipped", (str(collector.path), 0, f"Skipped: {reason}"), [])
+
+
+# ---- a test that needs no device proves it -------------------------------------------------------------------------
+# A check of shape, dtype, bounds or view offsets runs on a host without a card (the card-less gate): its tensor lies
+# over a pointer no kernel ever reads, and the allocator's device doors raise if anything reaches them.
+
+def fake_tensor(shape, dtype=None):
+    """A contiguous tensor of `shape` over a pointer that is never read (no device, no allocation)."""
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.shape import contiguous_strides
+    from nbxtensor.tensor import Tensor
+    return Tensor(0x1000, tuple(shape), contiguous_strides(tuple(shape)), dtype or DType.float32, device_idx=0)
+
+
+def forbid_the_device(monkeypatch) -> None:
+    """Every allocator door that reaches a device raises: a test that touches one fails, naming it."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    for door in ("get_device", "set_device", "alloc_device", "malloc_direct"):
+        def _refuse(*a, _door=door, **k):
+            raise AssertionError(f"this check needs no device, and it reached DeviceAllocator.{_door}")
+        monkeypatch.setattr(DeviceAllocator, door, staticmethod(_refuse))

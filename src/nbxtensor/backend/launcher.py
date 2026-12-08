@@ -1308,7 +1308,7 @@ def compile_only(kernel, args, kwargs) -> None:
     _compile(kernel, backend, kwargs, bound_args, specialization, options)
 
 
-def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
+def prepare(kernel, args, kwargs, bounded: bool = False) -> Tuple[_Prepared, Dict[str, Any]]:
     """Specialise (our binder), compile (Triton's compiler with the engine's
     target), load (our driver) — once per specialisation and device.
 
@@ -1320,10 +1320,15 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     comes from the allocator's own cache — `get_device` asks the runtime, and a
     runtime round trip per launch is what a launcher must not do (2026-09-08:
     the launcher held ten times the decode rate of the engine).
+
+    `bounded`: the caller compiles a CANDIDATE it has not yet chosen (a probe reading a candidate's cost): on a miss,
+    the compile is done first in the worker under the profile's bound (`compile_bound.precompile`), so one that does
+    not end is excluded by name, never a hang of the main process; a hit costs nothing more.
     """
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
     from triton.runtime.jit import compute_cache_key
     kernel_cache, key_cache, backend = _binder(kernel)
+    asked_args, asked_kwargs = args, kwargs
     kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend.runtime import _cached_device_idx
@@ -1338,6 +1343,9 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
+        if bounded:
+            from nbxtensor.backend.compile_bound import precompile
+            precompile(kernel, asked_args, asked_kwargs)
         compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
         md = compiled.metadata
         drv = active_driver()
@@ -2417,14 +2425,15 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     meta = dict(meta or {})
 
     # -- run each candidate once, from the same starting state --------------
-    results, unrun = [], []
-    from nbxtensor.backend.compile_bound import CompileUnbounded, CompileWorkerDied, precompile
+    results, unrun, excluded = [], [], []
+    from nbxtensor.backend.compile_bound import CompileTargetUnknown, CompileUnbounded, CompileWorkerDied, precompile
     from nbxtensor.ops import autotune_cache as _ac
     stamp = _compile_stamp()
     for config in configs:
         if stamp is not None and _ac.compile_timed_out(kernel_name, key, str(config), stamp):
             print(f"[AUTOTUNE_SCREEN] {kernel_name} {config}: skipped — its compile was recorded as not ending within "
                   f"the bound under this compiler and card class", file=sys.stderr)
+            excluded.append(config)
             continue
         try:
             precompile(tuner.fn, args, {**meta, **config.all_kwargs()})     # under the profile's bound, in the worker
@@ -2435,10 +2444,13 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # excluded for good: it goes neither to the vote nor to the timer, which would compile it again; kept
             # under the stamp so a later sweep in this home does not pay the bound again
             print(f"[AUTOTUNE_SCREEN] {kernel_name}: {exc}", file=sys.stderr)
+            excluded.append(config)
             if stamp is not None:
                 _ac.record_compile_timeout(kernel_name, key, str(config), stamp)
         except CompileWorkerDied:
             raise                       # a fault of this library: an error with its text, never a lost candidate
+        except CompileTargetUnknown:
+            raise                       # the same: what was handed holds no kernel
         except Exception:
             # A config the backend refuses is not a screen failure — the
             # autotuner already handles one that will not compile. Counted,
@@ -2451,8 +2463,15 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name}: {len(unrun)} of "
                    f"{len(configs)} configs could not be run for screening at key "
                    f"{key}; they go to the timer unchecked")
+    # A candidate excluded above (its compile did not end within the bound, now or by its stamp) never reaches the
+    # timer, on ANY return: handed back with the rest, the timer compiled it in-process with no bound, inside the
+    # compiler where no alarm reaches (a sweep hung on the routing kernel's candidate, 2026-12-08).
+    survivors = [c for c in configs if c not in excluded]
+    if not survivors:
+        raise CompileUnbounded(f"{kernel_name} at key {key}: no candidate's compile ends within the bound "
+                               f"(autotune.compile_bound_s): every one of the {len(configs)} was excluded")
     if len(results) < 2:
-        return _seat_unscreened(kernel_name, _rk, configs, len(results),
+        return _seat_unscreened(kernel_name, _rk, survivors, len(results),
                                 "fewer than two candidates ran, so there is "
                                 "nothing to compare them against")
 

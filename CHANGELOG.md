@@ -132,6 +132,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
   scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
   both interpreters and the memory the reference found free.
+- **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
+  (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
+  read its output length past the end of an empty buffer.
+- **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
+  `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
+  loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
+- **A cold first run can no longer hang while choosing a kernel setting.** Every candidate setting is now compiled
+  under the device's compile time limit, including the kernels whose block size follows from the input (softmax,
+  layer and RMS normalization), and a setting whose compile went over the limit is never timed. Before, those
+  kernels and some timing paths compiled their candidates with no limit at all, and an over-long compile could stall
+  the run.
 - **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
   their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
   its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
