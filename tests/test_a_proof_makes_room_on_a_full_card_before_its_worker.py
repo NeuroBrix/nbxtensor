@@ -1,0 +1,93 @@
+"""An element-wise proof on a card the run has filled (a certification run had
+46 keys refused because the guard's canary worker could not open a context on a full card).
+
+Three claims, each red before the fix:
+  * with ONE visible card the proof reads that card's free memory (it used to answer "unread", so the room check
+    never ran where a run sees a single card, and the worker started on a full card and died allocating one byte);
+  * a card short of room for the worker first gets back what this process keeps parked in its pool, then is read
+    again: the worker starts when that frees enough, and is refused naming the free bytes when it does not;
+  * a canary that could not run (no room) is not the run's verdict: the next proof asks it again.
+
+No card is touched: the allocator, the free-memory reader and the child process are stand-ins."""
+import pytest
+
+from nbxtensor.ops import ew_proof, ew_proof_child as C
+
+MIB = 1024 * 1024
+
+
+@pytest.fixture
+def one_card(monkeypatch):
+    from nbxtensor.memory.allocator import DeviceAllocator
+    monkeypatch.setattr(DeviceAllocator, "device_count", staticmethod(lambda: 1))
+    return DeviceAllocator
+
+
+def test_one_visible_card_has_its_free_memory_read(one_card, monkeypatch):
+    monkeypatch.setattr(C, "_card_free_bytes", lambda ordinals: {i: 123 * MIB for i in ordinals})
+    assert C.proof_device() == (0, 123 * MIB)
+
+
+def test_one_visible_card_unread_by_the_driver_stays_unread(one_card, monkeypatch):
+    monkeypatch.setattr(C, "_card_free_bytes", lambda ordinals: None)
+    assert C.proof_device() == (0, -1)
+
+
+class _Started(Exception):
+    """The stand-in for the child process: reaching it means the worker was allowed to start."""
+
+
+def _start_with(monkeypatch, readings):
+    """`_Worker._start` with the free-memory readings given in turn, and the give-backs it asked recorded."""
+    import nbxtensor.memory as M
+    gave = []
+    seq = iter(readings)
+    monkeypatch.setattr(C, "proof_device", lambda: (0, next(seq)))
+    monkeypatch.setattr(M, "give_back_cached", lambda dev: gave.append(dev))
+
+    def popen(*a, **k):
+        raise _Started()
+    monkeypatch.setattr(C.subprocess, "Popen", popen)
+    return gave
+
+
+def test_a_full_card_gets_back_the_parked_pool_and_the_worker_starts(monkeypatch):
+    gave = _start_with(monkeypatch, [100 * MIB, 2048 * MIB])
+    with pytest.raises(_Started):
+        C._Worker()._start()
+    assert gave == [0]
+
+
+def test_a_card_still_full_after_the_give_back_is_refused_naming_its_free_memory(monkeypatch):
+    gave = _start_with(monkeypatch, [100 * MIB, 200 * MIB])
+    with pytest.raises(C.ProofCouldNotRun, match="200 MiB free"):
+        C._Worker()._start()
+    assert gave == [0]
+
+
+def test_a_card_with_room_gives_nothing_back(monkeypatch):
+    gave = _start_with(monkeypatch, [4096 * MIB])
+    with pytest.raises(_Started):
+        C._Worker()._start()
+    assert gave == []
+
+
+def test_a_canary_that_could_not_run_is_asked_again(monkeypatch):
+    from nbxtensor.ops import ew_synthetic
+    monkeypatch.setattr(ew_proof, "_CANARY", {})
+    monkeypatch.setattr(ew_proof, "_CANARY_UNRUN", set())
+    monkeypatch.setattr(ew_synthetic, "synthesise", lambda kernel, spec, cands: [object()])
+    monkeypatch.setattr(C, "write_job", lambda *a, **k: ("/nonexistent-proof-job", 0))
+    outcomes = iter([C.ProofCouldNotRun("no room for the worker"), {(256, 4, 3): ("fault", "")}])
+
+    def run(where, cands):
+        o = next(outcomes)
+        if isinstance(o, Exception):
+            raise o
+        return o, None
+    monkeypatch.setattr(C, "run_candidates", run)
+    first = ew_proof.canary("vmm")
+    assert "could not run" in first and "vmm" in ew_proof._CANARY_UNRUN
+    assert ew_proof.canary("vmm") == ""                # asked again, and seen
+    assert "vmm" not in ew_proof._CANARY_UNRUN
+    assert ew_proof.canary("vmm") == ""                # a seen guard is kept: not asked a third time

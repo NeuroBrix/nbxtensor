@@ -137,7 +137,10 @@ def test_the_candidates_are_only_the_cards_the_run_declared(host, monkeypatch):
     # its own card's free memory is read by NVML (the 512 MiB refusal before a worker starts), no other card's
     own_free = TOTAL - BOARDS[2][1] * MIB
     assert ew_proof_child.proof_device() == (0, own_free), "an undeclared run reached past the launch's own card"
-    # that card is the full one (341 MiB free): the worker is refused there by name, never moved to the emptier board 3
+    # that card is the full one (341 MiB free): what the process keeps parked there is given back first (here none, so
+    # it stays full), then the worker is refused there by name, never moved to the emptier board 3
+    import nbxtensor.memory as _memory
+    monkeypatch.setattr(_memory, "give_back_cached", lambda dev: None)
     with pytest.raises(ew_proof_child.ProofCouldNotRun, match="proof card 0"):
         _started_env(monkeypatch)
     ew_proof_child.declare_proof_cards([2])

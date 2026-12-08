@@ -424,7 +424,9 @@ def canary(guard: str) -> str:
     canary kernel (`ops/ew_canary.py`), which writes one element past its output, runs on its synthetic launches
     against the guard in the worker, and must end as a device fault (a 700 on CUDA, a validation report on Metal).
     Once per process and not per worker: a fault ends the worker that meets it (a CUDA fault is sticky), and what is
-    proven is the device's and the library's guard, the same for every worker of the run."""
+    proven is the device's and the library's guard, the same for every worker of the run. A canary that COULD NOT RUN
+    (no room for its worker) proves nothing about the guard: it is said and asked again at the next proof, never kept
+    as the run's verdict."""
     if guard not in _CANARY:
         from nbxtensor.ops import ew_proof_child, ew_synthetic
         from nbxtensor.ops.ew_canary import CANARY_SPEC, ew_canary_kernel
@@ -434,11 +436,14 @@ def canary(guard: str) -> str:
         try:
             results, _d = ew_proof_child.run_candidates(where, cand)
             seen = results[cand[0]][0] == "fault"
+            _CANARY_UNRUN.discard(guard)
             _CANARY[guard] = "" if seen else ("the canary's overrun one element past its buffer was NOT seen by the "
                                               f"guard ({guard}): it does not guard on this device")
         except ew_proof_child.ProofCouldNotRun as why:
-            _CANARY[guard] = f"the guard's canary could not run ({why})"
             _CANARY_UNRUN.add(guard)
+            unrun = f"the guard's canary could not run ({why})"
+            print(f"[ew-proof] the guard's canary ({guard}): {unrun}", file=sys.stderr)
+            return unrun
         finally:
             import shutil
             shutil.rmtree(where, ignore_errors=True)
