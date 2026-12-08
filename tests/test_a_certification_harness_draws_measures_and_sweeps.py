@@ -92,6 +92,8 @@ class _Cfg:
 
 
 class _Fn:
+    compiles_nothing = True              # runs on the host: no Triton kernel to compile
+
     def __init__(self, good):
         self.good = good
 
@@ -125,6 +127,8 @@ def test_every_candidate_runs_on_a_poisoned_output():
 class _OverwritesItsInput:
     """A kernel that reads `a` into `out`, then writes over `a` (the chunked gated delta rule's state kernel and its
     `u_ptr`, declared `restore_value`)."""
+    compiles_nothing = True              # runs on the host: no Triton kernel to compile
+
     def __init__(self, other):
         self.other = other
 
@@ -135,6 +139,8 @@ class _OverwritesItsInput:
 
 class _Accumulates:
     """A kernel that adds one into `acc` and writes the sum to `out` (an atomic accumulator, `reset_to_zero`)."""
+    compiles_nothing = True              # runs on the host: no Triton kernel to compile
+
     def run(self, acc, out, MODE):
         from nbxtensor.tensor import Tensor
         acc.copy_(Tensor.from_numpy(F.host_values(acc).astype(np.float32) + 1.0))

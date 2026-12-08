@@ -55,6 +55,12 @@ class CompileWorkerNoContext(RuntimeError):
     records it and goes on; never read as a fault of the candidate nor of this library."""
 
 
+class CompileTargetUnknown(TypeError):
+    """What a sweep handed to be compiled holds no Triton kernel, even past its `triton.heuristics` wrappers, and does
+    not declare `compiles_nothing` (a host stand-in's own word): a fault of this library, refused by the object's type,
+    never a candidate left to compile in-process with no bound."""
+
+
 class CompileWorkerDied(RuntimeError):
     """The worker died on the compile for a reason that is not the candidate's (a fault of this library): raised with
     the worker's text, never read as an exclusion."""
@@ -169,11 +175,30 @@ def candidate_text(kernel, kwargs: Dict[str, Any]) -> str:
     return " ".join(shown) or "(no setting)"
 
 
+def through_heuristics(kernel, args: tuple, kwargs: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
+    """The function a launch of `kernel` compiles and the keywords it compiles with: each `triton.heuristics` wrapper on
+    the way adds its constexprs exactly as its own `run` does (from the positional arguments by name and the keywords),
+    then hands on to what it wraps. An autotuned kernel under `@triton.heuristics` reaches the screen as the wrapper:
+    read as a stand-in, its candidates compiled in-process with no bound and nothing said (softmax, 2026-12-08)."""
+    kwargs = dict(kwargs)
+    while not hasattr(kernel, "params") and hasattr(kernel, "values") and hasattr(kernel, "fn"):
+        for name, rule in kernel.values.items():
+            kwargs[name] = rule({**dict(zip(kernel.arg_names, args)), **kwargs})
+        kernel = kernel.fn
+    return kernel, kwargs
+
+
 def precompile(kernel, args: tuple, kwargs: Dict[str, Any]) -> None:
     """Compile `kernel` for this launch in the run's worker, under the profile's bound; raise CompileUnbounded when it
-    does not end in time. A no-op where the profile declares no bound."""
-    if not hasattr(kernel, "params"):       # not a Triton kernel (a test's stand-in): nothing is compiled to bound
-        return
+    does not end in time. A no-op where the profile declares no bound. A `triton.heuristics` wrapper is followed to
+    the kernel it wraps, its constexprs added (`through_heuristics`)."""
+    kernel, kwargs = through_heuristics(kernel, args, kwargs)
+    if not hasattr(kernel, "params") and getattr(kernel, "compiles_nothing", False):
+        return                              # a host stand-in that SAYS it compiles nothing (a test's): nothing to bound
+    if not hasattr(kernel, "params"):
+        raise CompileTargetUnknown(
+            f"a sweep candidate's compile was asked of a {type(kernel).__name__}, which holds no Triton kernel (not a "
+            f"@triton.jit function, nor a triton.heuristics wrapper around one): it cannot be compiled under the bound")
     bound = bound_s()
     if bound is None or not _named(kernel):
         return
@@ -190,8 +215,32 @@ def _compile_in(where, kernel, args: tuple, kwargs: Dict[str, Any], bound: float
     launch_only = _launch_only(kernel)
     spec = {"module": kernel.fn.__module__, "name": kernel.__name__, "args": [_describe(a) for a in args],
             "kwargs": {k: _describe(v) for k, v in kwargs.items() if k not in launch_only}}
+    blob = pickle.dumps(spec)
+    # an outcome holds for the on-disk cache the compile filled (the process's one worker writes there), nothing wider
+    blob = (blob, os.environ.get("TRITON_CACHE_DIR"))
+    settled = _SETTLED.get(blob)
+    if settled is not None:                 # this very compile was asked already in this process: its outcome again
+        if isinstance(settled, BaseException):
+            raise settled
+        return
     with open(os.path.join(where, "compile.pkl"), "wb") as fh:      # read back only by the worker this process starts
-        pickle.dump(spec, fh)
+        fh.write(blob[0])
+    try:
+        _ask_worker(where, kernel, kwargs, bound, ew_proof_child)
+    except (CompileUnbounded, CompileRefused) as exc:
+        _SETTLED[blob] = exc                # the candidate's own outcome: never waited on twice
+        raise
+    _SETTLED[blob] = True
+
+
+#: (compile spec, Triton cache directory) this process has already settled -> True (compiled) or the candidate's
+#: exclusion: the screen and the timer ask the same candidate one after the other (`precompile` in both), and the
+#: second asking must cost nothing.
+_SETTLED: Dict[tuple, Any] = {}
+
+
+def _ask_worker(where, kernel, kwargs: Dict[str, Any], bound: float, ew_proof_child) -> None:
+    """The worker asked to compile the spec written in `where`, its answer read; raises the candidate's exclusion."""
     job = {"mode": "compile", "where": where, "start": 0}
     code, text = ew_proof_child._WORKER.ask(job, timeout=bound)
     no_context = os.path.join(where, _NO_CONTEXT)
