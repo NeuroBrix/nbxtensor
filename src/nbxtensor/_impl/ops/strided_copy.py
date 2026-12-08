@@ -53,6 +53,56 @@ from nbxtensor._impl.ops.ew_synthetic import strided_nd  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@triton.jit
+def transpose_2d_kernel(
+    src_ptr,
+    dst_ptr,
+    M,
+    N,
+    stride_z,
+    stride_m,
+    stride_n,
+    BLOCK_M: tl.constexpr = 32,
+    BLOCK_N: tl.constexpr = 32,
+):
+    """Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0).
+
+    Coalesced tiled 2-D / batched-3-D transpose: loads a (BLOCK_N, BLOCK_M) tile
+    along the smaller-stride `M` inner axis, transposes in registers/shared
+    memory via `tl.trans`, and stores a coalesced (BLOCK_M, BLOCK_N) tile to
+    contiguous `dst` without shape/stride H2D scratch uploads.
+    """
+    pid_m = tl.program_id(0)
+    pid_n = tl.program_id(1)
+    pid_z = tl.program_id(2)
+
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+
+    m64 = M.to(tl.int64)
+    n64 = N.to(tl.int64)
+    z64 = pid_z.to(tl.int64)
+
+    src_ptrs = (
+        src_ptr
+        + z64 * stride_z
+        + offs_n[:, None].to(tl.int64) * stride_n
+        + offs_m[None, :].to(tl.int64) * stride_m
+    )
+    mask_src = (offs_n[:, None] < N) & (offs_m[None, :] < M)
+    tile = tl.load(src_ptrs, mask=mask_src)
+    tile_t = tl.trans(tile)
+
+    dst_ptrs = (
+        dst_ptr
+        + z64 * (m64 * n64)
+        + offs_m[:, None].to(tl.int64) * n64
+        + offs_n[None, :].to(tl.int64)
+    )
+    mask_dst = (offs_m[:, None] < M) & (offs_n[None, :] < N)
+    tl.store(dst_ptrs, tile_t, mask=mask_dst)
+
+
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"src_ptr": "stride_ptr"}))
 @tile_independent

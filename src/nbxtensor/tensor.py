@@ -279,6 +279,10 @@ def _index_wide(n_elements: int, *max_offsets: int) -> bool:
 
 
 
+_TRANSPOSE_2D_KERNEL = None
+_CAT_COPY_KERNEL_4 = None
+
+
 def _strided_copy(src: 'Tensor', dst: 'Tensor'):
     """Copy non-contiguous src into contiguous dst via the N-D scalable
     Triton kernel.
@@ -335,6 +339,27 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
             f"hard limit of {MAX_NDIM}. Please open an issue with the "
             f"model name and the place it was raised."
         )
+    if (
+        not src.is_complex()
+        and src._dtype != DType.bool_
+        and (ndim == 2 or (ndim == 3 and src._strides[0] >= 0))
+        and 0 < src._strides[-2] <= src._strides[-1]
+    ):
+        global _TRANSPOSE_2D_KERNEL
+        if _TRANSPOSE_2D_KERNEL is None:
+            from nbxtensor._impl.ops.strided_copy import transpose_2d_kernel as _t2d
+            _TRANSPOSE_2D_KERNEL = _t2d
+        Z = 1 if ndim == 2 else src._shape[0]
+        M, N = src._shape[-2], src._shape[-1]
+        if Z > 0 and M > 0 and N > 0:
+            stride_z = 0 if ndim == 2 else src._strides[0]
+            _rt.set_device(src)
+            grid = ((M + 31) // 32, (N + 31) // 32, Z)
+            _TRANSPOSE_2D_KERNEL[grid](
+                src, dst, M, N, stride_z, src._strides[-2], src._strides[-1],
+                BLOCK_M=32, BLOCK_N=32, num_warps=4,
+            )
+        return
     n = src._numel
 
     _bound = max_linear_offset(src._shape, src._strides)
@@ -2041,61 +2066,53 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     DeviceAllocator.set_device(tensors[0]._device_idx)
     out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
 
-    if dim == 0:
-        # Simple case: concat on first dim → contiguous slices
-        offset = 0
-        for t in tensors:
-            tc = t.contiguous()
-            if tc._nbytes > 0:
-                DeviceAllocator.memcpy(
-                    out._data_ptr + offset * _DTYPE_SIZES[out._dtype],
-                    tc.data_ptr(), tc._nbytes)
-            offset += tc._numel
-    else:
-        # General case: use cat_copy_kernel which handles dim offsets
-        import triton
-        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
+    # Single-launch cat_copy_kernel_4 for both dim == 0 and dim > 0 (groups of 4).
+    global _CAT_COPY_KERNEL_4
+    if _CAT_COPY_KERNEL_4 is None:
+        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as _cck4
+        _CAT_COPY_KERNEL_4 = _cck4
+    cat_copy_kernel_4 = _CAT_COPY_KERNEL_4
 
-        dim_size_out = out_shape[dim]
-        # Product of dims after cat dim
-        dim_prod_post = 1
-        for d in range(dim + 1, len(out_shape)):
-            dim_prod_post *= out_shape[d]
+    dim_size_out = out_shape[dim]
+    # Product of dims after cat dim
+    dim_prod_post = 1
+    for d in range(dim + 1, len(out_shape)):
+        dim_prod_post *= out_shape[d]
 
-        # Process tensors in groups of 4 (kernel handles up to 4)
-        dim_offset = 0
-        for batch_start in range(0, len(tensors), 4):
-            batch = tensors[batch_start:batch_start + 4]
-            # Pad to 4 with dummy (zero-element) tensors
-            contig = [t.contiguous() for t in batch]
-            while len(contig) < 4:
-                contig.append(out)  # dummy, total_elements=0
+    # Process tensors in groups of 4 (kernel handles up to 4)
+    dim_offset = 0
+    for batch_start in range(0, len(tensors), 4):
+        batch = tensors[batch_start:batch_start + 4]
+        # Pad to 4 with dummy (zero-element) tensors
+        contig = [t.contiguous() for t in batch]
+        while len(contig) < 4:
+            contig.append(out)  # dummy, total_elements=0
 
-            sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
-            totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
-            offsets = []
-            off = dim_offset
-            for s in sizes:
-                offsets.append(off)
-                off += s
+        sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
+        totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
+        offsets = []
+        off = dim_offset
+        for s in sizes:
+            offsets.append(off)
+            off += s
 
-            max_total = max(totals)
-            if max_total == 0:
-                continue
-            _m = _ew_meta(max_total)                 # the certified tile of the count's class (ops/elementwise_launch.py)
-            BLOCK = _m['BLOCK_SIZE']
-            grid = _ew_grid_of(_per_tile(max_total), len(batch))     # a function of the tile
-            _rt.set_device(out)
-            cat_copy_kernel_4[grid](
-                out,
-                contig[0], contig[1], contig[2], contig[3],
-                sizes[0], sizes[1], sizes[2], sizes[3],
-                dim_size_out, dim_prod_post,
-                offsets[0], offsets[1], offsets[2], offsets[3],
-                totals[0], totals[1], totals[2], totals[3],
-                BLOCK_X=BLOCK, num_warps=_m['num_warps'],
-            )
-            dim_offset = off
+        max_total = max(totals)
+        if max_total == 0:
+            continue
+        _m = _ew_meta(max_total)                 # the certified tile of the count's class (ops/elementwise_launch.py)
+        BLOCK = _m['BLOCK_SIZE']
+        grid = _ew_grid_of(_per_tile(max_total), len(batch))     # a function of the tile
+        _rt.set_device(out)
+        cat_copy_kernel_4[grid](
+            out,
+            contig[0], contig[1], contig[2], contig[3],
+            sizes[0], sizes[1], sizes[2], sizes[3],
+            dim_size_out, dim_prod_post,
+            offsets[0], offsets[1], offsets[2], offsets[3],
+            totals[0], totals[1], totals[2], totals[3],
+            BLOCK_X=BLOCK, num_warps=_m['warps' if False else 'num_warps'],
+        )
+        dim_offset = off
 
     return out
 

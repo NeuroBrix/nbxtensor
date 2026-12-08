@@ -263,8 +263,12 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     dt = a.nbx_dtype if hasattr(a, 'nbx_dtype') else a.dtype
     # The decision is `launch_keys.matmul_out_dtype` — the one the derived census computes keys
     # with (NBX_FORCE_FP32_ACCUM first, then the hardware gate, then the M / force_fp32 gate).
-    return _lk.matmul_out_dtype(dt, M, force_fp32, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
-                                contract_half=bool(_core._compute().activations_fp16_safe))
+    comp = _core._compute()
+    # Public API outside an engine DtypeEngine contract (`comp.dtype is None` and not `force_fp32`):
+    # prefill/spatial rows (M > declared_decode_rows) honour the half input dtype instead of forcing fp32.
+    contract_half = bool(comp.activations_fp16_safe) or (comp.dtype is None)
+    return _lk.matmul_out_dtype(dt, M, force_fp32, comp.native_bf16, NBX_FORCE_FP32_ACCUM,
+                                contract_half=contract_half)
 
 
 def _apply_matmul_epilogue(c, epilogue_code: int):
@@ -434,6 +438,7 @@ def _gemm_unit_tile(a, b, M: int, N: int):
 
 _CERT_MOD = None
 _LAUNCH_OBSERVER_FN = None
+_GEMM_ROUTE_CACHE: dict[tuple, dict] = {}
 _M8N8K4_IMPORTS = None
 _MM_LAYOUTS_CACHE: dict[tuple, dict] = {}
 _NBX_MM_SHAPES = os.environ.get("NBX_MM_SHAPES") == "1"
@@ -457,12 +462,25 @@ def _gemm_route(tuner, args, kwargs, unit_tile):
         _LAUNCH_OBSERVER_FN = launch_observer
     if _LAUNCH_OBSERVER_FN().active() or _CERT_MOD.certifying():
         return None
+    split_a, split_b = unit_tile["split_a"], unit_tile["split_b"]
+    route_key = (
+        id(tuner),
+        args[0].nbx_dtype, args[1].nbx_dtype,
+        args[3], args[4], args[5],
+        kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"), kwargs.get("PROMOTE_A"), kwargs.get("EPILOGUE"),
+        unit_tile["block_m"], unit_tile["block_n"], unit_tile["block_k"], split_a, split_b,
+    )
+    cached = _GEMM_ROUTE_CACHE.get(route_key)
+    if cached is not None:
+        return cached
     mu = _matrix_unit()
-    split = unit_tile["split_a"] or unit_tile["split_b"]
+    split = split_a or split_b
     rows = (mu["fp32_split"] if split else mu)["mm"]
     rule_tile = {f: int(unit_tile[f]) for f in _CERT_MOD._UNIT_TILE_FIELDS}
     tile = _CERT_MOD.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows)
-    return {**tile, "split_a": unit_tile["split_a"], "split_b": unit_tile["split_b"]}
+    res = {**tile, "split_a": split_a, "split_b": split_b}
+    _GEMM_ROUTE_CACHE[route_key] = res
+    return res
 
 
 def matrix_unit_runs(tuner, args, kwargs):
