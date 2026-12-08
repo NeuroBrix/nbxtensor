@@ -7,11 +7,14 @@ from __future__ import annotations
 
 from enum import IntEnum
 
+__all__ = ["NBXDtype", "dtype_size", "parse_dtype"]
+
 # ============================================================================
 # DTYPE SYSTEM
 # ============================================================================
 
 class NBXDtype(IntEnum):
+    """The element types a tensor can hold, as the library names them."""
     float16 = 0
     bfloat16 = 1
     float32 = 2

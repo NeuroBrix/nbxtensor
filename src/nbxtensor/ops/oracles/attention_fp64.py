@@ -13,6 +13,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+__all__ = ["attention_fp64"]
+
 
 def attention_fp64(q, k, v, scale: float, windows: Sequence[Tuple[int, int]], mask=None,
                    widen: Callable = np.asarray) -> List[Tuple[Tuple[int, int], np.ndarray]]:

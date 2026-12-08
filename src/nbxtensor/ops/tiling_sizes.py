@@ -25,6 +25,14 @@ from __future__ import annotations
 import math
 from typing import Any, Sequence, Tuple
 
+__all__ = ["PAGED_DECODE_TILE_CANDIDATES", "conv3d_chunk_bytes", "conv2d_band_bytes", "conv3d_need",
+           "conv3d_one_shot_peak", "residual_chain_bands", "chunk_frames", "conv2d_band_rows", "tiled_conv2d_bands",
+           "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
+           "sdpa_device_scores_budget", "sdpa_math_scores_budget", "op_budget_fraction", "op_budget_bytes",
+           "conv_band_factor", "upsample_overflows", "rms_norm_overflows", "rms_norm_band_factor",
+           "residual_chain_band_factor", "residual_chain_min_base_bytes_fp32", "spatial_halo", "spatial_overlap",
+           "temporal_halo", "inplace_min_bytes"]
+
 
 # The position tiles the paged read is compiled for: powers of two, each dividing the largest, so a page sized from the
 # largest holds a whole number of tiles of every candidate. 32 is the vector decode kernel's judged tile (its locked

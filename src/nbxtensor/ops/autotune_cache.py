@@ -27,6 +27,11 @@ import os
 from typing import Dict, Iterator, List, Optional, Tuple
 import logging
 import re
+
+__all__ = ["set_replay_cache_dir", "arch_fingerprint", "register_kernel_module_prefix", "config_to_dict",
+           "config_from_dict", "COMPILE_DID_NOT_END", "record_compile_timeout", "compile_timed_out",
+           "record_screen_exclusions", "screen_exclusions", "mark_unmeasured", "is_unmeasured", "capture",
+           "seed_late", "seed", "key_of", "qual_of", "note_timings"]
 _log = logging.getLogger(__name__)
 
 # The machine's replay cache (the producer's accumulation across models, and
@@ -317,10 +322,12 @@ _UNMEASURED: set = set()
 
 
 def mark_unmeasured(at, key) -> None:
+    """Mark a key of this autotuner as served without a measurement."""
     _UNMEASURED.add((id(at), tuple(key) if isinstance(key, (list, tuple)) else key))
 
 
 def is_unmeasured(at, key) -> bool:
+    """Whether a key of this autotuner was served without a measurement."""
     return (id(at), tuple(key) if isinstance(key, (list, tuple)) else key) in _UNMEASURED
 
 
