@@ -389,6 +389,7 @@
   "stats",
   "store_contents",
   "store_held_bytes",
+  "StackedSlabPromotion",
   "tied_params",
   "unpin_host_buffer",
   "weight_arenas",

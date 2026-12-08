@@ -125,6 +125,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
   scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
   both interpreters and the memory the reference found free.
+- **A cold first run can no longer hang while choosing a kernel setting.** Every candidate setting is now compiled
+  under the device's compile time limit, including the kernels whose block size follows from the input (softmax,
+  layer and RMS normalization), and a setting whose compile went over the limit is never timed. Before, those
+  kernels and some timing paths compiled their candidates with no limit at all, and an over-long compile could stall
+  the run.
 - **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
   their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
   its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one

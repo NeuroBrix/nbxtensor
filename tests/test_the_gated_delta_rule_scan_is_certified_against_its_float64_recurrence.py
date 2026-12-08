@@ -138,6 +138,8 @@ class _HostScan:
     of v's columns, "state_one" the output exact and ONE element of the final state moved by 1e-3 of the state's largest
     magnitude (within the output's fp16 tolerance, beyond the state's float32 one), "state_always_read" exact with a
     state handed in but reading s_in_ptr even without one (HAS_STATE=False), where it holds no state: garbage."""
+    compiles_nothing = True              # runs on the host: no Triton kernel to compile
+
 
     def __init__(self, arg_names):
         self.arg_names = arg_names
