@@ -126,22 +126,46 @@ def main() -> int:
 
     host_np = np.random.default_rng(0).normal(size=(1024, 1024)).astype(np.float16)
     nbx_a = nt.tensor(host_np, device=dev)
-    nbx_v = nt.zeros((8, 512, 512), dtype=nt.DType.float16, device=dev)
+    nbx_v = nt.zeros((4, 512, 512) if args.certified_only else (8, 512, 512),
+                     dtype=nt.DType.float32 if args.certified_only else nt.DType.float16, device=dev)
     nbx_parts = [nt.zeros((256, 1024), dtype=nt.DType.float16, device=dev) for _ in range(4)]
-    nbx_s = nt.tensor(np.random.default_rng(1).normal(size=(64, 4096)).astype(np.float16), device=dev)
-    nbx_w = nt.ones((4096,), dtype=nt.DType.float16, device=dev)
-    nbx_q = nt.tensor(np.random.default_rng(2).normal(size=(2, 8, 256, 64)).astype(np.float16), device=dev)
+    if args.certified_only:
+        nbx_mm_a = nt.tensor(np.random.default_rng(3).normal(size=(1024, 2048)).astype(np.float16), device=dev)
+        nbx_mm_b = nt.tensor(np.random.default_rng(4).normal(size=(2048, 1024)).astype(np.float16), device=dev)
+        nbx_s = nt.tensor(np.random.default_rng(1).normal(size=(1024, 64)).astype(np.float16), device=dev)
+        nbx_r = nt.tensor(np.random.default_rng(5).normal(size=(1024, 4096)).astype(np.float32), device=dev)
+        nbx_w = nt.ones((4096,), dtype=nt.DType.float32, device=dev)
+        nbx_q = nt.tensor(np.random.default_rng(2).normal(size=(1, 8, 3840, 128)).astype(np.float16), device=dev)
+    else:
+        nbx_mm_a = nbx_a
+        nbx_mm_b = nbx_a
+        nbx_s = nt.tensor(np.random.default_rng(1).normal(size=(64, 4096)).astype(np.float16), device=dev)
+        nbx_r = nbx_s
+        nbx_w = nt.ones((4096,), dtype=nt.DType.float16, device=dev)
+        nbx_q = nt.tensor(np.random.default_rng(2).normal(size=(2, 8, 256, 64)).astype(np.float16), device=dev)
 
     if torch is not None:
         host_th = torch.from_numpy(host_np)
         th_a = host_th.to(torch_dev)
-        th_v = torch.zeros((8, 512, 512), dtype=torch.float16, device=torch_dev)
+        th_v = torch.zeros((4, 512, 512) if args.certified_only else (8, 512, 512),
+                           dtype=torch.float32 if args.certified_only else torch.float16, device=torch_dev)
         th_parts = [torch.zeros((256, 1024), dtype=torch.float16, device=torch_dev) for _ in range(4)]
-        th_s = torch.randn((64, 4096), dtype=torch.float16, device=torch_dev)
-        th_w = torch.ones((4096,), dtype=torch.float16, device=torch_dev)
-        th_q = torch.randn((2, 8, 256, 64), dtype=torch.float16, device=torch_dev)
+        if args.certified_only:
+            th_mm_a = torch.randn((1024, 2048), dtype=torch.float16, device=torch_dev)
+            th_mm_b = torch.randn((2048, 1024), dtype=torch.float16, device=torch_dev)
+            th_s = torch.randn((1024, 64), dtype=torch.float16, device=torch_dev)
+            th_r = torch.randn((1024, 4096), dtype=torch.float32, device=torch_dev)
+            th_w = torch.ones((4096,), dtype=torch.float32, device=torch_dev)
+            th_q = torch.randn((1, 8, 3840, 128), dtype=torch.float16, device=torch_dev)
+        else:
+            th_mm_a = th_a
+            th_mm_b = th_a
+            th_s = torch.randn((64, 4096), dtype=torch.float16, device=torch_dev)
+            th_r = th_s
+            th_w = torch.ones((4096,), dtype=torch.float16, device=torch_dev)
+            th_q = torch.randn((2, 8, 256, 64), dtype=torch.float16, device=torch_dev)
     else:
-        host_th = th_a = th_v = th_parts = th_s = th_w = th_q = None
+        host_th = th_a = th_v = th_parts = th_mm_a = th_mm_b = th_s = th_r = th_w = th_q = None
 
     ops: List[Tuple[str, Callable[[], Any], Callable[[], Any] | None]] = [
         ("alloc_empty_1024x1024_f16",
@@ -159,16 +183,16 @@ def main() -> int:
         ("cat_4x256x1024_f16",
          lambda: nt.cat(nbx_parts, dim=0),
          (lambda: torch.cat(th_parts, dim=0)) if torch else None),
-        ("matmul_1024x1024_f16",
-         lambda: nt.matmul(nbx_a, nbx_a),
-         (lambda: torch.matmul(th_a, th_a)) if torch else None),
-        ("softmax_64x4096_f16",
+        ("matmul_certified" if args.certified_only else "matmul_1024x1024_f16",
+         lambda: nt.matmul(nbx_mm_a, nbx_mm_b),
+         (lambda: torch.matmul(th_mm_a, th_mm_b)) if torch else None),
+        ("softmax_certified" if args.certified_only else "softmax_64x4096_f16",
          lambda: nn.functional.softmax(nbx_s, dim=-1),
          (lambda: torch.nn.functional.softmax(th_s, dim=-1)) if torch else None),
-        ("rms_norm_64x4096_f16",
-         lambda: nn.functional.rms_norm(nbx_s, (4096,), weight=nbx_w, eps=1e-5),
-         (lambda: th_s * torch.rsqrt(th_s.pow(2).mean(-1, keepdim=True) + 1e-5) * th_w) if torch else None),
-        ("sdpa_2x8x256x64_f16",
+        ("rms_norm_certified" if args.certified_only else "rms_norm_64x4096_f16",
+         lambda: nn.functional.rms_norm(nbx_r, (4096,), weight=nbx_w, eps=1e-5),
+         (lambda: th_r * torch.rsqrt(th_r.pow(2).mean(-1, keepdim=True) + 1e-5) * th_w) if torch else None),
+        ("sdpa_certified" if args.certified_only else "sdpa_2x8x256x64_f16",
          lambda: nn.functional.scaled_dot_product_attention(nbx_q, nbx_q, nbx_q),
          (lambda: torch.nn.functional.scaled_dot_product_attention(th_q, th_q, th_q)) if torch else None),
     ]
@@ -209,7 +233,7 @@ def main() -> int:
         ("alloc_empty", lambda: nt.empty((1024, 1024), dtype=nt.DType.float16, device=dev)),
         ("copy_d2h", lambda: nbx_a.numpy()),
         ("cat", lambda: nt.cat(nbx_parts, dim=0)),
-        ("matmul", lambda: nt.matmul(nbx_a, nbx_a)),
+        ("matmul", lambda: nt.matmul(nbx_mm_a, nbx_mm_b)),
         ("softmax", lambda: nn.functional.softmax(nbx_s, dim=-1)),
     ]:
         profiles[pname] = _profile_op(pname, pfn, sync_nbx, n=100)
