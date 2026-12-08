@@ -37,7 +37,7 @@ def test_native_segment_pool_alloc_free_coalesce():
 
 
 def test_segment_pool_uses_native_when_available():
-    sp = pool_mod.SegmentPool()
+    sp = pool_mod.SegmentPool(on_block=lambda *a: None)
     sp.add_free_segment(0, 0x200000, 0x200000, 0x100000)
     p1 = sp.take(0, 0x100000)
     assert p1 is not None

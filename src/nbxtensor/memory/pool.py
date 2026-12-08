@@ -151,7 +151,7 @@ class SegmentPool:
         such block, or the only ones would be left with more free than the request pins). The block's size is left in
         `alloc_size[ptr]` for the caller (it may exceed the request by less than the split threshold)."""
         st = self.stats
-        if _NativePool is not None and not self.ranges and self.on_block is _no_report:
+        if _NativePool is not None and not self.ranges:
             np = self._native.get(dev)
             if np is None:
                 st["miss"] += 1
@@ -220,7 +220,7 @@ class SegmentPool:
     def add_free_segment(self, dev: int, ptr: int, nbytes: int, request: int) -> None:
         """A driver allocation of `nbytes` grown for `request` (`grow_size`) joins the pool as a one-block FREE segment
         of the request's class, parked; the caller takes the request from it next."""
-        if _NativePool is not None and not self.ranges and self.on_block is _no_report:
+        if _NativePool is not None and not self.ranges:
             np = self._native.get(dev)
             if np is None:
                 np = self._native[dev] = _NativePool()
