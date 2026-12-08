@@ -116,6 +116,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
+  their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
+  its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
+  of them. Before, their setting was chosen by agreement between candidates alone, and it could not be certified.
+- **The first long linear-attention call on a card with a per-thread register limit no longer spends minutes
+  choosing its kernel**: the chunked gated delta rule's state step now tries only the tile and warp combinations
+  that fit the registers of one thread, read from the device's description. On a V100 the two combinations that
+  spilled cost 154 s of compilation; the step it picks is the same.
+- **A kernel compile or proof stopped from outside no longer answers the next one**: when a run stops waiting for
+  its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
+  job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
+  is now said by its meaning.
+- **The first call of a mixture-of-experts router with 256 experts no longer spends six minutes choosing its kernel**
+  on a card with a per-thread register limit: the routing kernel now tries only the tile and warp combinations that
+  fit the registers of one thread, read from the device's description. On a V100 three combinations never finished
+  compiling and each waited for the 120 s bound; every certified choice stays.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and

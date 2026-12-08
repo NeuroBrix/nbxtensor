@@ -14,6 +14,7 @@ def test_inspect_exports_all_public_doors_with_docstrings() -> None:
         "allocation_bytes",
         "enable_shadow_devices",
         "first_vmm_replay",
+        "measure_miss_copy",
         "measure_vmm_chunk",
         "shadowed_card",
         "vmm_granularity",

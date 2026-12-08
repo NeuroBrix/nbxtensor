@@ -283,11 +283,14 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "empty_cache", "AllocatorStats", "stats", "return_to_driver", "open_window", "window_start",
            "close_window", "register_idle_reclaimer", "weight_arenas", "HostPinnedPool",
            "Event", "Stream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
-           "release_store", "store_held_bytes", "store_contents"]
+           "release_store", "store_held_bytes", "store_contents", "StackedSlabPromotion"]
 
 
 def __getattr__(name):
-    """`SlotStore` and its lifecycle (`memory.slot_stores`), read from their module only when asked."""
+    """`SlotStore`, its lifecycle (`memory.slot_stores`), and `StackedSlabPromotion`, read only when asked."""
+    if name == "StackedSlabPromotion":
+        from nbxtensor.ops.moe_fused import StackedSlabPromotion
+        return StackedSlabPromotion
     import importlib
     stores = importlib.import_module("nbxtensor.memory.slot_stores")
     if name in stores.__all__:

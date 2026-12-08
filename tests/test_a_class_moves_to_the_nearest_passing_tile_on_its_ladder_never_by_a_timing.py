@@ -14,6 +14,7 @@ import pytest
 
 from nbxtensor.ops import elementwise_launch as EL
 from nbxtensor.ops import ew_proof, ew_proof_child
+from nbxtensor import errors as _errors
 
 LADDER = [(256, 2, 3), (512, 4, 3), (1024, 4, 3), (2048, 8, 3), (4096, 8, 3), (4096, 16, 3)]
 
@@ -48,6 +49,6 @@ def test_the_nearest_on_the_ladder_and_a_tie_goes_to_the_earlier():
 
 
 def test_a_winner_off_the_ladder_is_refused_and_no_common_tile_is_none():
-    with pytest.raises(ew_proof.TileUnproven, match="is no candidate of the class's ladder"):
+    with pytest.raises(_errors.TileUnproven, match="is no candidate of the class's ladder"):
         _home({"a": [LADDER[0]]}).class_winner(65536, (8192, 32))
     assert _home({"a": [LADDER[0]], "b": [LADDER[1]]}).class_winner(65536, (2048, 8)) is None

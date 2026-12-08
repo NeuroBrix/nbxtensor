@@ -437,17 +437,17 @@ def depthwise_from_args(named: dict, to_f64) -> Optional[np.ndarray]:
 #: and refused ten correct candidates of a shape whose certified deviation is
 #: 1.7e-06. It is matched by ADDRESS, and this table is what says which address.
 ORACLES = {
-    "conv2d_forward_kernel": (conv2d_from_args, "output_pointer"),
-    "depthwise_conv2d_kernel": (depthwise_from_args, "out_ptr"),
+    "conv2d.forward": (conv2d_from_args, "output_pointer"),
+    "depthwise_conv2d": (depthwise_from_args, "out_ptr"),
 }
 
 #: The same kernels on FLAT OUTPUT ROWS, for the runtime screen's windows.
 ROW_ORACLES = {
-    "conv2d_forward_kernel": RowOracle(
+    "conv2d.forward": RowOracle(
         conv2d_rows, "input_pointer", "weight_pointer",
         lambda named: _conv_geometry(named)[0],
         lambda named: _row_bytes_of(_conv_geometry(named))),
-    "depthwise_conv2d_kernel": RowOracle(
+    "depthwise_conv2d": RowOracle(
         depthwise_rows, "x_ptr", "w_ptr",
         lambda named: _depthwise_geometry(named)[0],
         lambda named: _row_bytes_of(_depthwise_geometry(named))),

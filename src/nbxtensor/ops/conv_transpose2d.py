@@ -21,8 +21,10 @@ import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import holds  # noqa: E402  helpers of the synthetic recipes
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("conv_transpose2d")
 @triton.jit
 def conv_transpose2d_kernel(
     input_ptr,       # (N, C_in, IH, IW) contiguous
@@ -145,7 +147,7 @@ def _col2im1d_recipe(S):
     exactly L_in x C_out x K elements (the GEMM's [L_in, C_out x K]), the output exactly C_out x L_out. Grid
     (C_out, cdiv(L_out, tile)), the call site's `ew_grid_of(C_out, per_tile(L_out))`."""
     from nbxtensor.ops.elementwise_launch import per_tile
-    from nbxtensor.ops.ew_synthetic import NotSynthesisable
+    from nbxtensor.errors import NotSynthesisable
     taps = int(S.attr("TAPS")[1])
     C_out = int(S.int("C_out", 2))
     strides = [v for v in range(1, 400) if holds(S.attr("stride"), v)][:20]
@@ -188,6 +190,7 @@ _col2im1d_recipe.description = ("col2im1d: L_out nearest the count by the transp
 
 @synthetic(_col2im1d_recipe)
 @tile_independent
+@kernel_identity("conv_transpose2d.col2im1d")
 @triton.jit
 def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad,
                     BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr):

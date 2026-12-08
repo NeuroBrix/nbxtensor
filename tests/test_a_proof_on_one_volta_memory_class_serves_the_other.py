@@ -21,14 +21,15 @@ from nbxtensor.ops import certified_index as CI
 
 GEN = "triton 3.6.0"
 OTHER_GEN = "triton 3.8.0"
-QUAL = "nbxtensor.ops.matmul.matmul_kernel"
+QUAL = "matmul"
 KEY = (61440, 131072, 3072, True, True, "fp32", "fp16", "fp32")
 KTEXT = C.key_repr(KEY)
-# a line exactly as the certifier's register writes it (engine `record_refusal`; nvidia/volta/refused.32g.jsonl)
+# a line as the certifier's register writes it (engine `record_refusal`; nvidia/volta/refused.32g.jsonl), its
+# "kernel" field holding the kernel's declared name
 REAL_LINE = ('{"asked_bytes": 33773060096, "card_bytes": 34359738368, "date": "2026-11-28T23:38:15+00:00", '
-             '"kernel": "nbxtensor.ops.matmul.matmul_kernel", "key": "(61440, 131072, 3072, True, True, \'fp32\', '
+             '"kernel": "matmul", "key": "(61440, 131072, 3072, True, True, \'fp32\', '
              '\'fp16\', \'fp32\')", "reason": "the key\'s operands and output ask 33773060096 bytes of the 32641751449 '
-             'bytes a 34359738368-byte card plans against (matmul_kernel)", "usable_bytes": 32641751449}')
+             'bytes a 34359738368-byte card plans against (matmul)", "usable_bytes": 32641751449}')
 
 
 def _cert(cls_gb: int, block: int, gen: str = GEN) -> dict:
@@ -64,7 +65,7 @@ def store(tmp_path, monkeypatch):
 
     def put(entry: dict, refused: dict = None):
         held["entries"] = {KTEXT: entry}
-        (prof / "matmul_kernel.fp32.json").write_text(json.dumps({"entries": held["entries"]}), encoding="utf-8")
+        (prof / "matmul.fp32.json").write_text(json.dumps({"entries": held["entries"]}), encoding="utf-8")
         for cls_gb, line in (refused or {}).items():
             (prof / f"refused.{cls_gb}g.jsonl").write_text(line + "\n", encoding="utf-8")
     return put

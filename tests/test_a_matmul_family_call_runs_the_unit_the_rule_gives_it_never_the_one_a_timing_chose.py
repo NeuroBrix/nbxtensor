@@ -78,7 +78,7 @@ def test_a_certificate_naming_the_fma_kernel_is_refused_by_name_and_the_rules_ti
     refused = CERT.refused_unit_entries()
     assert len(refused) == 1
     (kernel, _key), why = next(iter(refused.items()))
-    assert "matmul_kernel" in kernel and "FMA kernel" in why
+    assert kernel == "matmul" and "FMA kernel" in why
     # said once per entry, not once per launch
     caplog.clear()
     with caplog.at_level("WARNING"):

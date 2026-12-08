@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import logging
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
 #: Keys already announced as running without an oracle. Once per process: a
@@ -139,7 +140,48 @@ def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
     return out
 
 
-#: kernel short name -> (reference for its OUTPUT from live args, output arg).
+def _live(named: Dict[str, Any], *args: str) -> Optional[List[np.ndarray]]:
+    arrays = [_to_f64(named.get(a)) for a in args]
+    return None if any(x is None for x in arrays) else arrays
+
+
+def _gdr_attrs(named: Dict[str, Any]) -> Dict[str, Any]:
+    return {"qk_l2norm": bool(named["QK_L2NORM"]), "eps": float(named["eps"]), "chunk": int(named["BT"])}
+
+
+def _gdr_prepare(named: Dict[str, Any]) -> Optional[Dict[str, np.ndarray]]:
+    """The chunked gated delta rule's first kernel: W, U and gc from the k, v, g, beta it reads."""
+    from nbxtensor.ops.oracles.fp64 import delta_rule_prepare_oracle
+    live = _live(named, "k_ptr", "v_ptr", "g_ptr", "beta_ptr")
+    if live is None:
+        return None
+    w, u, gc = delta_rule_prepare_oracle(*live, **_gdr_attrs(named))
+    return {"w_ptr": w, "u_ptr": u, "gc_ptr": gc}
+
+
+def _gdr_state(named: Dict[str, Any]) -> Optional[Dict[str, np.ndarray]]:
+    """The second kernel: each chunk's starting state, V' (written over U) and the final state, from the k, W, U, gc
+    it reads and its state in (zeros when HAS_STATE is off: the state-out buffer is then passed as the state in)."""
+    from nbxtensor.ops.oracles.fp64 import delta_rule_state_oracle
+    live = _live(named, "k_ptr", "w_ptr", "u_ptr", "gc_ptr")
+    state = _live(named, "s_in_ptr") if named.get("HAS_STATE") else [None]
+    if live is None or state is None:
+        return None
+    starts, vp, s_out = delta_rule_state_oracle(*live, state[0], **_gdr_attrs(named))
+    return {"s_out_ptr": s_out, "hs_ptr": starts, "u_ptr": vp}
+
+
+def _gdr_output(named: Dict[str, Any]) -> Optional[np.ndarray]:
+    """The third kernel: the output, from the q, k, V', gc and starting states it reads."""
+    from nbxtensor.ops.oracles.fp64 import delta_rule_output_oracle
+    live = _live(named, "q_ptr", "k_ptr", "u_ptr", "gc_ptr", "hs_ptr")
+    if live is None:
+        return None
+    return delta_rule_output_oracle(*live, scale=float(named["scale"]), **_gdr_attrs(named))
+
+
+#: kernel short name -> (reference for its OUTPUT from live args, output arg); a kernel that writes several
+#: buffers gives {argument: reference} of each, the main one under the output arg.
 #: A kernel absent from here has no oracle and the screen says so out loud.
 #:
 #: The OUTPUT ARGUMENT NAME is not decoration. The first version of this
@@ -153,9 +195,12 @@ def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
 #: turns a silent wrong into a loud stop on healthy work, and it would have
 #: been believed because a refusal reads as vigilance. Matched by ADDRESS now.
 ORACLES = {
-    "matmul_kernel": (_mm, "c_ptr"),
-    "addmm_kernel": (_mm, "c_ptr"),
-    "baddbmm_kernel": (_baddbmm, "out_ptr"),}
+    "matmul": (_mm, "c_ptr"),
+    "matmul.addmm": (_mm, "c_ptr"),
+    "baddbmm": (_baddbmm, "out_ptr"),
+    "gated_delta_rule_chunked.prepare": (_gdr_prepare, "w_ptr"),
+    "gated_delta_rule_chunked.state": (_gdr_state, "s_out_ptr"),
+    "gated_delta_rule_chunked.output": (_gdr_output, "o_ptr"),}
 
 # The convolution family — the 11.5 % the table above did not cover (owed-proofs
 # item 3: 822 of 7 158 keys on this rack). Its reference lives in its own module
@@ -179,7 +224,7 @@ ORACLES.update({
 #: CONSENSUS or to no screen at all, while an under-budget one read its WHOLE input in float64
 #: (a 128-channel 2048x1024 input: 2.1 GB, the reference Apple Silicon host's 27.5 GB footprint). A kernel absent from
 #: this set falls back to windowed consensus, announced, rather than to nothing.
-ROW_WINDOWABLE = {"matmul_kernel", "addmm_kernel"} | set(_conv.ROW_ORACLES)
+ROW_WINDOWABLE = {"matmul", "matmul.addmm"} | set(_conv.ROW_ORACLES)
 
 
 def _slab_reader(tensor, shape):
@@ -199,7 +244,7 @@ def oracle_row_bytes(tuner, meta) -> Optional[int]:
     Raises `ValueError` for a kernel the table windows whose cost cannot be formed — the
     launcher then seats the key unscreened and says why, rather than sizing the window to the
     output row."""
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     return _conv.oracle_row_bytes(name, named)
 
@@ -233,7 +278,7 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
     rows and compares, so both sides are the same rows of the same tensor. A refusal by a
     row oracle is recorded through `set_last_refusal`, so the launcher's seat line can say
     "the oracle refused, and why" instead of "no oracle covers this kernel"."""
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     if name not in ROW_WINDOWABLE:
         return None
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
@@ -293,7 +338,7 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     Returning the oracle for all of them compares an input to an output.
     """
 
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     entry = ORACLES.get(name)
     if entry is None:
         announce_no_oracle(name or str(tuner), key)
@@ -303,13 +348,6 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     # launch kwargs: an oracle that needs `kernel_height` finds it only here.
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     if not named:
-        return None
-    out_tensor = named.get(out_name)
-    out_addr = int(out_tensor.data_ptr()) if out_tensor is not None else None
-    if out_addr is None:
-        announce_no_oracle(name, key,
-                           why=f"its output argument {out_name!r} is not among "
-                               f"the live arguments")
         return None
     try:
         import time as _time
@@ -326,6 +364,16 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     if reference is None:
         announce_no_oracle(name, key, why="its operands could not be read here")
         return None
+    # A kernel that writes several buffers gives {argument: reference} of each (the main one under `out_name`); every
+    # buffer it writes is then judged against its own reference, never read as an unchanged input.
+    references = dict(reference) if isinstance(reference, dict) else {out_name: reference}
+    written = {}
+    for arg, ref in references.items():
+        live = named.get(arg)
+        if live is None:
+            announce_no_oracle(name, key, why=f"its written argument {arg!r} is not among the live arguments")
+            return None
+        written[int(live.data_ptr())] = (np.asarray(ref), live)
 
     # A reference built from non-finite operands vouches for nothing. NaN
     # compares unequal to everything including itself, so every candidate
@@ -339,10 +387,10 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     # `screened: false` with this reason and keeps it out of the certified
     # directory. The engine still runs; it just stops claiming the run was
     # validated.
-    bad = int(np.count_nonzero(~np.isfinite(reference)))
+    bad = sum(int(np.count_nonzero(~np.isfinite(r))) for r, _ in written.values())
     if bad:
         set_last_refusal(
-            f"the fp64 reference is not finite ({bad} of {reference.size} "
+            f"the fp64 reference is not finite ({bad} of {sum(r.size for r, _ in written.values())} "
             f"elements NaN or Inf), so it cannot adjudicate any candidate — "
             f"the operands read for this key were themselves not finite")
         announce_no_oracle(name, key, why=last_refusal())
@@ -371,7 +419,8 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
 
     out: List[bytes] = []
     for addr, nbytes, dtype_name in buffers:
-        if int(addr) == out_addr:                      # the output, BY ADDRESS
+        if int(addr) in written:                       # a written buffer, BY ADDRESS
+            reference, out_tensor = written[int(addr)]
             if dtype_name in ("bf16", "bfloat16"):
                 # bfloat16 is not a numpy dtype, so `_NP.get` fell through to
                 # fp32 -- and the reference then measured 4 bytes/element while

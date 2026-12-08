@@ -14,8 +14,10 @@ Extracted from FlagGems reference (addr.py).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("addr")
 @triton.jit(do_not_specialize=['beta', 'alpha'])
 def addr_kernel(
     input_ptr,

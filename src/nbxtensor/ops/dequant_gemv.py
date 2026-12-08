@@ -38,6 +38,7 @@ the GemLite pruner rule).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 GROUP_SIZE: int = 128
 PACK: int = 8  # nibbles per int32
@@ -60,6 +61,7 @@ BLOCK_K: int = 128
 NUM_WARPS: int = 4
 
 
+@kernel_identity("dequant_gemv.dequant_int4")
 @triton.jit
 def dequant_int4_kernel(
     wq_ptr, scales_ptr, mins_ptr, out_ptr,
@@ -106,6 +108,7 @@ def dequant_int4_kernel(
              + offs_n[None, :] * stride_on, w, mask=mask)
 
 
+@kernel_identity("dequant_gemv.gemv_ref")
 @triton.jit
 def gemv_ref_kernel(
     x_ptr, w_ptr, out_ptr,
@@ -140,6 +143,7 @@ def gemv_ref_kernel(
     tl.store(out_ptr + offs_n, acc, mask=mask_n)
 
 
+@kernel_identity("dequant_gemv.int4")
 @triton.jit
 def dequant_gemv_int4_kernel(
     x_ptr, wq_ptr, scales_ptr, mins_ptr, out_ptr,

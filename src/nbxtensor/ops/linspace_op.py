@@ -17,8 +17,10 @@ Grid: (ceil(steps / BLOCK_SIZE),)
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("linspace")
 @triton.jit
 def linspace_kernel(
     out_ptr,

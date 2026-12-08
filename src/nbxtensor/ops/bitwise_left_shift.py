@@ -17,9 +17,11 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tile_independent
+@kernel_identity("bitwise_left_shift")
 @triton.jit
 def bitwise_left_shift_kernel(
     x_ptr,
@@ -41,6 +43,7 @@ def bitwise_left_shift_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("bitwise_left_shift.scalar")
 @triton.jit
 def bitwise_left_shift_scalar_kernel(
     x_ptr,

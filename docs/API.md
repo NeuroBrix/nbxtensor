@@ -1212,6 +1212,7 @@ def end_store_request(store) -> None                           # a request ended
 def release_store(store) -> None                               # an unload: devices synchronised, then every slot dropped
 def store_held_bytes(store, device_idx) -> tuple               # (weights, the rest) bytes it holds on a device
 def store_contents(store, large: int) -> dict                  # what it holds by region, its large intermediates
+class StackedSlabPromotion(fetch, device_idx: int)             # promote a host expert slab to device once per slab
 ```
 
 ### `nbxtensor.memory.streams` — device streams and events, and an ordered copy (re-exported by `nbxtensor.memory`)

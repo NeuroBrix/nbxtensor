@@ -30,6 +30,7 @@ this transparently via a cached zero buffer).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @triton.heuristics(
@@ -39,6 +40,7 @@ import triton.language as tl
         "EVEN_HEADDIM": lambda args: args["headdim"] == args["BLOCK_HEADDIM"],
     }
 )
+@kernel_identity("attention.flash.forward")
 @triton.jit
 def flash_attention_forward_kernel(
     Q, K, V, Bias,

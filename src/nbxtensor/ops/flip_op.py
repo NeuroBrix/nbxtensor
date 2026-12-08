@@ -14,9 +14,11 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tile_independent
+@kernel_identity("flip.rank1")
 @triton.jit
 def flip_1d_kernel(
     src_ptr, dst_ptr,
@@ -52,6 +54,7 @@ _flip_strided_recipe.description = "flip strided: n_elements of [pre, dim_size, 
 
 @synthetic(_flip_strided_recipe)
 @tile_independent
+@kernel_identity("flip.strided")
 @triton.jit
 def flip_strided_kernel(
     src_ptr, dst_ptr,

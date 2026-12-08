@@ -36,6 +36,7 @@ from triton.experimental.gluon import language as gl
 from nbxtensor.ops.matmul_m8n8k4 import _bcast_cols, _bcast_rows, _pow2, hi_lo, split_exponent
 from nbxtensor.ops.mma_m8n8k4 import (MMA_ASM, MMA_CONSTRAINTS, acc_rows_cols, bcast_rows, mma_k4, row_layout_rows, row_max,
                          row_sum, stage_k_inner, stage_k_outer)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 LOG2E: gl.constexpr = gl.constexpr(1.4426950408889634)
 
@@ -70,6 +71,7 @@ def _prune_unit_flash(configs, named_args, **kwargs):
 
 @nbx_autotune(configs=unit_flash_configs(), key=["Q_BUCKET", "K_BUCKET", "headdim", "SPLIT"],
               prune_configs_by={"early_config_prune": _prune_unit_flash}, cache_results=True)
+@kernel_identity("attention.flash_m8n8k4")
 @gluon.jit
 def flash_attention_m8n8k4_kernel(
     Q, K, V, Bias, Out, Lse,
@@ -311,6 +313,7 @@ def flash_attention_m8n8k4_kernel(
                  mask=(o_rows_b < seqlen_q) & (o_cols_b < headdim))
 
 
+@kernel_identity("attention.flash_m8n8k4.mma_frag")
 @gluon.jit
 def _mma_frag(fa, sb, b_row0, acc, MB: gl.constexpr, NB: gl.constexpr, LA: gl.constexpr, LB: gl.constexpr,
               L: gl.constexpr):

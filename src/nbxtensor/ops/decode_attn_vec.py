@@ -41,8 +41,10 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("decode_attn_vec.round_q")
 @triton.jit
 def _round_q(q, Q_TO: tl.constexpr, Q_SATURATE: tl.constexpr):
     """Q as the caller asked it read: rounded to Q_TO (the KV cache's
@@ -79,6 +81,7 @@ _DECODE_VEC_CONFIGS = [triton.Config({'BLOCK_N': bn}, num_warps=w, num_stages=1)
 
 
 @nbx_autotune(configs=_DECODE_VEC_CONFIGS, key=['T_BUCKET', 'D', 'D_V', 'GQA_GROUPS', 'HAS_BIAS'], cache_results=True)
+@kernel_identity("decode_attn_vec.split")
 @triton.jit
 def decode_attn_vec_split_kernel(
     q_ptr,          # [B*H_q, D]        one query row per program (fp16)
