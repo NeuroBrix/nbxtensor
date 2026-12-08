@@ -37,3 +37,23 @@ def test_state_catches_device_query_failed_on_driverless_host(monkeypatch):
         assert any(m.search("error 35") for m in marks)
     finally:
         _no_device._state.cache_clear()
+
+
+def test_names_the_refusal_recognises_missing_driver_library(monkeypatch):
+    def _raise_driver_refusal():
+        raise DeviceQueryFailed(
+            "cudaGetDeviceCount failed with error 35 on cuda: the runtime is there and refuses "
+            "to count its devices (a driver older than the runtime, or a broken install)"
+        )
+
+    _no_device._state.cache_clear()
+    try:
+        monkeypatch.setattr(device, "count", _raise_driver_refusal)
+        monkeypatch.setattr(_no_device, "_loads", lambda _lib: False)
+        msg = (
+            "DeviceFactUnreadable: ZERO FALLBACK: the cuda device fact 'unified_memory' cannot be read: "
+            "RuntimeError: NeuroBrix launcher: the CUDA driver library not found (tried ['libcuda.so.1', 'libcuda.so'])"
+        )
+        assert _no_device._names_the_refusal(msg)
+    finally:
+        _no_device._state.cache_clear()

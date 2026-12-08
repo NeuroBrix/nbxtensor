@@ -44,7 +44,7 @@ CARDLESS = ("cardless: the test's subject is a host without a card (the census s
 
 # Each vendor phrases the absence its own way; torch's reaches the suite through the bridge tests.
 _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found", "No CUDA GPUs are available",
-                 "Found no NVIDIA driver")
+                 "Found no NVIDIA driver", "driver library not found")
 
 
 @functools.lru_cache(maxsize=1)
