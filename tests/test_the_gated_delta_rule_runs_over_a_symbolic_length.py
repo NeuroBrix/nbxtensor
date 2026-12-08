@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
+from _delta_rule_witness import ULPS_BOUND, recurrence, ulps_of_magnitude
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import _cost as C
 from nbxtensor.ops import gated_delta_rule as G
@@ -146,13 +147,19 @@ def test_the_chunked_closed_form_is_the_recurrence(L):
 
 @pytest.mark.parametrize("L", [23, 65])
 def test_zero_padding_leaves_the_state_and_the_outputs_unchanged(L):
+    """Exact on the token recurrence (a zero key writes nothing, a zero gate decays by exactly one), and the chunked
+    reference, which sums over the chunk, meets that witness within four ulps of the magnitude padded or not."""
     q, k, v, g, beta, s = draw(2, L, 2, 6, 16, 8, 50 + L, True)
     pad = -L % 64
     padded = [np.concatenate([x, np.zeros((2, pad) + x.shape[2:], np.float32)], 1) for x in (q, k, v, g, beta)]
+    wo, ws = recurrence(q, k, v, g, beta, s, **ATTRS)
+    wpo, wps = recurrence(*padded, s, **ATTRS)
+    np.testing.assert_array_equal(wps, ws)
+    np.testing.assert_array_equal(wpo[:, :L], wo)
     ro, rs = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
     po, ps = O.delta_rule_oracle(*padded, s, **ATTRS)()
-    np.testing.assert_array_equal(ps, rs)
-    np.testing.assert_array_equal(po[:, :L], ro)
+    for got, want in ((ro, wo), (rs, ws), (po[:, :L], wo), (ps, ws)):
+        assert ulps_of_magnitude(got, want) <= ULPS_BOUND
 
 
 def test_a_prompt_cut_anywhere_and_a_prefill_then_single_tokens_compose_into_one_pass():

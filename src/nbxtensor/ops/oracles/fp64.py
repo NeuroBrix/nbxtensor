@@ -414,23 +414,120 @@ def _unit_rows(x: np.ndarray, eps: float) -> np.ndarray:
     return x / np.sqrt((x * x).sum(axis=-1, keepdims=True) + eps)
 
 
-def _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale):
-    """The recurrence for batch row `b`, value heads h0..h1, over the whole length, in float64 (arrays already float64,
-    q and k un-expanded): (out [1, L, h, dv], state [1, h, dk, dv])."""
-    kh = np.arange(h0, h1) // (v.shape[2] // q.shape[2])
-    qw, kw = q[b][:, kh], k[b][:, kh]                     # [L, h, dk]: each value head's key head
-    if qk_l2norm:
-        qw, kw = _unit_rows(qw, eps), _unit_rows(kw, eps)
-    qw = qw * scale
+def _spans(L: int, chunk: int):
+    """The chunks of a length: (start, end) of each `chunk` tokens, the last one short."""
+    return [(t0, min(t0 + chunk, L)) for t0 in range(0, L, chunk)]
+
+
+def _key_heads(x: np.ndarray, Hv: int) -> np.ndarray:
+    """[..., Hk, d] -> [..., Hv, d]: value head h reads key head h // (Hv / Hk)."""
+    Hk = x.shape[-2]
+    if Hk == 0 or Hv % Hk:
+        raise ValueError(f"delta rule oracle: {Hv} value heads are not a whole multiple of {Hk} key heads")
+    return np.repeat(x, Hv // Hk, axis=-2)
+
+
+def _lower(n: int, strict: bool) -> np.ndarray:
+    return np.tril(np.ones((n, n), dtype=bool), -1 if strict else 0)
+
+
+def _decay(c: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """exp(c_i - c_j) where `mask` holds, 0 elsewhere ([h, n] -> [h, n, n]); the masked exponents are never formed."""
+    d = c[:, :, None] - c[:, None, :]
+    return np.where(mask, np.exp(np.where(mask, d, 0.0)), 0.0)
+
+
+def _prepare_rows(kn, v, g, beta, chunk):
+    """The prepare stage over one batch row ([L, h, d] arrays, keys already normalised): (W, U, gc)."""
+    w, u, gc = np.empty(kn.shape), np.empty(v.shape), np.empty(g.shape)
+    for t0, t1 in _spans(kn.shape[0], chunk):
+        c = np.cumsum(g[t0:t1], 0).T                          # [h, n]: the gate summed inside the chunk
+        b = beta[t0:t1].T                                     # [h, n]
+        K = kn[t0:t1].transpose(1, 0, 2)                      # [h, n, dk]
+        n = t1 - t0
+        A = (K @ K.transpose(0, 2, 1)) * _decay(c, _lower(n, True)) * b[:, :, None]
+        T = np.linalg.inv(np.eye(n) + A)                      # (I + A)^-1, A strictly lower
+        u[t0:t1] = (T @ (b[:, :, None] * v[t0:t1].transpose(1, 0, 2))).transpose(1, 0, 2)
+        w[t0:t1] = (T @ ((b * np.exp(c))[:, :, None] * K)).transpose(1, 0, 2)
+        gc[t0:t1] = c.T
+    return w, u, gc
+
+
+def _state_rows(kn, w, u, gc, s, chunk):
+    """The state stage over one batch row from state s [h, dk, dv]: (each chunk's starting state [NT, h, dk, dv],
+    V' [L, h, dv], the final state)."""
+    starts, vp = [], np.empty(u.shape)
+    for t0, t1 in _spans(kn.shape[0], chunk):
+        starts.append(s.copy())
+        V = u[t0:t1].transpose(1, 0, 2) - w[t0:t1].transpose(1, 0, 2) @ s       # V' = U - W s
+        vp[t0:t1] = V.transpose(1, 0, 2)
+        c = gc[t0:t1].T
+        last = c[:, -1]
+        s = s * np.exp(last)[:, None, None] + kn[t0:t1].transpose(1, 2, 0) @ (V * np.exp(last[:, None] - c)[:, :, None])
+    return np.stack(starts), vp, s
+
+
+def _output_rows(qs, kn, vp, gc, starts, chunk):
+    """The output stage over one batch row (queries normalised and scaled): out [L, h, dv]."""
+    out = np.empty(vp.shape)
+    for i, (t0, t1) in enumerate(_spans(qs.shape[0], chunk)):
+        Q, K, c = qs[t0:t1].transpose(1, 0, 2), kn[t0:t1].transpose(1, 0, 2), gc[t0:t1].T
+        inter = (Q * np.exp(c)[:, :, None]) @ starts[i]
+        intra = ((Q @ K.transpose(0, 2, 1)) * _decay(c, _lower(t1 - t0, False))) @ vp[t0:t1].transpose(1, 0, 2)
+        out[t0:t1] = (inter + intra).transpose(1, 0, 2)
+    return out
+
+
+def _normed(x: np.ndarray, qk_l2norm: bool, eps: float) -> np.ndarray:
+    return _unit_rows(x, eps) if qk_l2norm else x
+
+
+def delta_rule_prepare_oracle(k, v, g, beta, *, qk_l2norm: bool, eps: float, chunk: int):
+    """The chunked gated delta rule's first stage (`gated_delta_rule_chunk_prepare_kernel`) in float64, from k
+    [B, L, Hk, dk], v [B, L, Hv, dv], g and beta [B, L, Hv]: per chunk of `chunk` tokens, A = strictly-lower(beta_i
+    k_i.k_j exp(gc_i - gc_j)) of the normalised keys, U = (I + A)^-1 diag(beta) V and W = (I + A)^-1 diag(beta exp(gc))
+    K, gc the gate summed inside the chunk: (W [B, L, Hv, dk], U [B, L, Hv, dv], gc [B, L, Hv])."""
+    v, g, beta = f64(v), f64(g), f64(beta)
+    kn = _normed(_key_heads(f64(k), v.shape[2]), qk_l2norm, eps)
+    parts = [_prepare_rows(kn[b], v[b], g[b], beta[b], chunk) for b in range(v.shape[0])]
+    return tuple(np.stack([p[i] for p in parts]) for i in range(3))
+
+
+def delta_rule_state_oracle(k, w, u, gc, state=None, *, qk_l2norm: bool, eps: float, chunk: int):
+    """The second stage (`gated_delta_rule_chunk_state_kernel`) in float64, from k [B, L, Hk, dk] and the first
+    stage's W, U, gc, from `state` [B, Hv, dk, dv] (None: zeros): per chunk, its starting state s, V' = U - W s, then
+    s exp(gc_last) + K^T (V' exp(gc_last - gc)): (the starting states [B, NT, Hv, dk, dv], V' [B, L, Hv, dv], the final
+    state [B, Hv, dk, dv])."""
+    w, u, gc = f64(w), f64(u), f64(gc)
+    B, _, Hv, dk = w.shape
+    kn = _normed(_key_heads(f64(k), Hv), qk_l2norm, eps)
+    s0 = np.zeros((B, Hv, dk, u.shape[3])) if state is None else f64(state)
+    parts = [_state_rows(kn[b], w[b], u[b], gc[b], s0[b].copy(), chunk) for b in range(B)]
+    return tuple(np.stack([p[i] for p in parts]) for i in range(3))
+
+
+def delta_rule_output_oracle(q, k, vp, gc, starts, *, qk_l2norm: bool, eps: float, scale: float, chunk: int):
+    """The third stage (`gated_delta_rule_chunk_output_kernel`) in float64, from q, k [B, L, Hk, dk], V' [B, L, Hv, dv],
+    gc [B, L, Hv] and the starting states [B, NT, Hv, dk, dv]: per chunk, (q exp(gc)) s + causal(q.k exp(gc_i - gc_j))
+    V', q normalised then scaled: out [B, L, Hv, dv]."""
+    vp, gc, starts = f64(vp), f64(gc), f64(starts)
+    Hv = vp.shape[2]
+    qs = _normed(_key_heads(f64(q), Hv), qk_l2norm, eps) * scale
+    kn = _normed(_key_heads(f64(k), Hv), qk_l2norm, eps)
+    return np.stack([_output_rows(qs[b], kn[b], vp[b], gc[b], starts[b], chunk) for b in range(vp.shape[0])])
+
+
+def _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale, chunk):
+    """The three stages chained for batch row `b`, value heads h0..h1, over the whole length, in float64 (arrays
+    already float64, q and k un-expanded): (out [1, L, h, dv], state [1, h, dk, dv])."""
+    Hv = v.shape[2]
+    kn = _normed(_key_heads(k[b], Hv)[:, h0:h1], qk_l2norm, eps)
+    qs = _normed(_key_heads(q[b], Hv)[:, h0:h1], qk_l2norm, eps) * scale
     vw, gw, bw = v[b][:, h0:h1], g[b][:, h0:h1], beta[b][:, h0:h1]
-    s = (np.zeros((h1 - h0, q.shape[3], v.shape[3])) if state is None else state[b, h0:h1].copy())
-    out = np.empty(vw.shape)
-    for t in range(q.shape[1]):
-        s *= np.exp(gw[t])[:, None, None]                                         # the decay
-        u = (vw[t] - np.einsum("hkv,hk->hv", s, kw[t])) * bw[t][:, None]          # the correction
-        s += np.einsum("hk,hv->hkv", kw[t], u)                                    # the rank-one write
-        out[t] = np.einsum("hkv,hk->hv", s, qw[t])                                # the read, after the write
-    return out[None], s[None]
+    s = np.zeros((h1 - h0, q.shape[3], v.shape[3])) if state is None else state[b, h0:h1].copy()
+    w, u, gc = _prepare_rows(kn, vw, gw, bw, chunk)
+    starts, vp, s = _state_rows(kn, w, u, gc, s, chunk)
+    return _output_rows(qs, kn, vp, gc, starts, chunk)[None], s[None]
 
 
 class LaunchVariant:
@@ -463,16 +560,20 @@ def delta_rule_oracle(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: flo
                       ) -> Callable[[], Tuple[Any, Any]]:
     """The reference of the gated delta rule (`ops.gated_delta_rule`) over q, k [B, L, Hk, dk], v [B, L, Hv, dv], g,
     beta [B, L, Hv] from `state` [B, Hv, dk, dv] (None: zeros): (out [B, L, Hv, dv], state [B, Hv, dk, dv]) in float64,
-    each whole under the cap, a `HeadWindowedOracle` above it (a head costs L x dk x dv x 3 multiply-adds)."""
+    each whole under the cap, a `HeadWindowedOracle` above it (a head costs L x dk x dv x 3 multiply-adds). It is the
+    three stage references chained (`delta_rule_prepare_oracle`, `delta_rule_state_oracle`, `delta_rule_output_oracle`)
+    at the kernels' chunk: the chunked form is the recurrence exactly, and its tests hold it to the token recurrence and
+    to the vendor's two functions."""
     B, L, Hk, dk = q.shape
     Hv, dv = v.shape[2], v.shape[3]
     if Hk == 0 or Hv % Hk:
         raise ValueError(f"delta_rule_oracle: {Hv} value heads are not a whole multiple of {Hk} key heads")
     q, k, v, g, beta = (f64(x) for x in (q, k, v, g, beta))
     state = None if state is None else f64(state)
+    from nbxtensor.ops.gated_delta_rule_chunked import GATED_DELTA_RULE_CHUNK as chunk   # the kernels' chunk
 
     def window(b, h0, h1):
-        return _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale)
+        return _delta_rule_window(q, k, v, g, beta, state, b, h0, h1, qk_l2norm, eps, scale, chunk)
 
     def build():
         wins = head_windows(B, Hv, L * dk * dv * 3)

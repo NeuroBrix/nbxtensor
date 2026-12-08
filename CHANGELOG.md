@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
+  their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
+  its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
+  of them. Before, their setting was chosen by agreement between candidates alone, and it could not be certified.
 - **The first long linear-attention call on a card with a per-thread register limit no longer spends minutes
   choosing its kernel**: the chunked gated delta rule's state step now tries only the tile and warp combinations
   that fit the registers of one thread, read from the device's description. On a V100 the two combinations that
