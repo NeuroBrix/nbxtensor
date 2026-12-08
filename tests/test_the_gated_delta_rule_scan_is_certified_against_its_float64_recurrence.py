@@ -6,7 +6,8 @@ stopped on "no synthesizer for ...gated_delta_rule_scan_kernel", and every model
 - The oracle IS the recurrence of the kernel and of the PyTorch branch (`S' = exp(g) S`, `u = beta (v - S'^T k)`,
   `S = S' + k u^T`, `o = S^T q` read after the write; q and k L2-normalised with eps under the root, then q scaled; value
   head h reads key head h // (Hv / Hk); the state float32 in and out): met by a scalar loop written from the kernel's
-  text, BIT FOR BIT at dk = dv = 1 (no sum), within four ulps wider (numpy's einsum may fuse a multiply into an add).
+  text within four ulps of the magnitude (the oracle is the chunked form, which sums over a chunk); the scalar loop is
+  in turn the token recurrence BIT FOR BIT at dk = dv = 1 (no sum).
 - One key certified end to end on the host: drawn through the op's own wrapper, which forms the census key itself; its
   launch intercepted where the certifier intercepts it (`tuner.run`); host stand-ins of the kernel swept through
   `LaunchUnderTest` against the oracle: the faithful one accepted, a configuration that drops the decay, one that reads
@@ -25,6 +26,7 @@ import math
 import numpy as np
 import pytest
 
+from _delta_rule_witness import recurrence
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import launch_keys as LK
@@ -65,8 +67,10 @@ def _by_hand(q, k, v, g, beta, state, eps, scale):
 @pytest.mark.parametrize("with_state", [True, False])
 @pytest.mark.parametrize("dk, dv", [(1, 1), (3, 2)])
 def test_the_oracle_is_the_recurrence_written_by_hand(dk, dv, with_state):
-    """At dk = dv = 1 every sum has one term: bit for bit. Wider, numpy's einsum may fuse a multiply into its add (one
-    rounding fewer than the scalar loop): met within four float64 ulps of the output's magnitude."""
+    """The scalar loop and the token recurrence (`_delta_rule_witness.recurrence`) are two writings of the same
+    term-for-term sums: at dk = dv = 1 every sum has one term, so they agree bit for bit. The oracle is the chunked form,
+    which sums over the chunk (never term for term): it meets the scalar loop within four float64 ulps of the output's
+    magnitude, at every width (numpy's einsum may also fuse a multiply into its add, one rounding fewer)."""
     rng = np.random.default_rng(11)
     B, L, Hk, Hv = 2, 5, 1, 2
     q, k = rng.standard_normal((B, L, Hk, dk)), rng.standard_normal((B, L, Hk, dk))
@@ -77,7 +81,8 @@ def test_the_oracle_is_the_recurrence_written_by_hand(dk, dv, with_state):
     out, s = F.delta_rule_oracle(q, k, v, g, beta, state, qk_l2norm=True, eps=eps, scale=scale)()
     want_out, want_s = _by_hand(q, k, v, g, beta, state, eps, scale)
     if dk == dv == 1:
-        assert np.array_equal(out, want_out) and np.array_equal(s, want_s)
+        wit_out, wit_s = recurrence(q, k, v, g, beta, state, qk_l2norm=True, eps=eps, scale=scale)
+        assert np.array_equal(wit_out, want_out) and np.array_equal(wit_s, want_s)
     for got, want in ((out, want_out), (s, want_s)):
         assert np.abs(got - want).max() <= 4 * np.finfo(np.float64).eps * np.abs(want).max()
     # and a wrong reference is not met: the decay dropped moves the output far beyond the bound

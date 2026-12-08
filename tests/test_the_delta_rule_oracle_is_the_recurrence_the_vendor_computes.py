@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
+from _delta_rule_witness import recurrence
 from nbxtensor.ops.oracles import fp64 as O
 
 SCALE = 128 ** -0.5
@@ -98,34 +99,14 @@ def test_value_heads_not_a_multiple_of_the_key_heads_are_refused_by_name():
         O.delta_rule_oracle(q, k, v, g, beta, **ATTRS)
 
 
-def _recurrence(q, k, v, g, beta, state, *, qk_l2norm, eps, scale):
-    """The witness: the gated delta rule token by token, in float64 (never the library's code)."""
-    q, k, v, g, beta = (x.astype(np.float64) for x in (q, k, v, g, beta))
-    B, L, Hk, dk = q.shape
-    Hv, dv = v.shape[2], v.shape[3]
-    q, k = np.repeat(q, Hv // Hk, axis=2), np.repeat(k, Hv // Hk, axis=2)
-    if qk_l2norm:
-        q = q / np.sqrt((q * q).sum(-1, keepdims=True) + eps)
-        k = k / np.sqrt((k * k).sum(-1, keepdims=True) + eps)
-    q = q * scale
-    s = np.zeros((B, Hv, dk, dv)) if state is None else state.astype(np.float64).copy()
-    out = np.empty((B, L, Hv, dv))
-    for t in range(L):
-        s *= np.exp(g[:, t])[:, :, None, None]
-        u = (v[:, t] - np.einsum("bhkv,bhk->bhv", s, k[:, t])) * beta[:, t][:, :, None]
-        s += np.einsum("bhk,bhv->bhkv", k[:, t], u)
-        out[:, t] = np.einsum("bhkv,bhk->bhv", s, q[:, t])
-    return out, s
-
-
 WITNESS = [(L, nz) for L in (1, 23, 64, 65, 150) for nz in (False, True)]
 
 
 @pytest.mark.parametrize("L,nonzero", WITNESS, ids=[f"L{L}-{'state' if nz else 'zeros'}" for L, nz in WITNESS])
-def test_the_oracle_is_the_token_recurrence(L, nonzero):
+def test_the_oracle_is_the_tokenrecurrence(L, nonzero):
     q, k, v, g, beta, s = draw(2, L, 2, 6, 32, 16, 21, nonzero, decay_max=0.2)
     out, st = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
-    want_o, want_s = _recurrence(q, k, v, g, beta, s, **ATTRS)
+    want_o, want_s = recurrence(q, k, v, g, beta, s, **ATTRS)
     np.testing.assert_allclose(out, want_o, rtol=1e-9, atol=1e-10)
     np.testing.assert_allclose(st, want_s, rtol=1e-9, atol=1e-10)
 
@@ -141,7 +122,7 @@ def _chained(q, k, v, g, beta, s, chunk):
 def test_the_chained_stages_are_the_recurrence_at_any_chunk(chunk):
     q, k, v, g, beta, s = draw(1, 150, 2, 4, 16, 8, 23, True, decay_max=0.2)
     out, st, _ = _chained(q, k, v, g, beta, s, chunk)
-    want_o, want_s = _recurrence(q, k, v, g, beta, s, **ATTRS)
+    want_o, want_s = recurrence(q, k, v, g, beta, s, **ATTRS)
     np.testing.assert_allclose(out, want_o, rtol=1e-9, atol=1e-10)
     np.testing.assert_allclose(st, want_s, rtol=1e-9, atol=1e-10)
 
