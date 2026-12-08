@@ -2096,7 +2096,19 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     DeviceAllocator.set_device(tensors[0]._device_idx)
     out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
 
-    # Single-launch cat_copy_kernel_4 for both dim == 0 and dim > 0 (groups of 4).
+    if dim == 0 and _rt.gpu_backend() == "metal":
+        offset = 0
+        elem_sz = _DTYPE_SIZES[out._dtype]
+        for t in tensors:
+            tc = t.contiguous()
+            if tc._nbytes > 0:
+                DeviceAllocator.memcpy(
+                    out._data_ptr + offset * elem_sz,
+                    tc.data_ptr(), tc._nbytes)
+            offset += tc._numel
+        return out
+
+    # Single-launch cat_copy_kernel_4 for dim == 0 (non-Metal) and dim > 0 (groups of 4).
     global _CAT_COPY_KERNEL_4
     if _CAT_COPY_KERNEL_4 is None:
         from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as _cck4

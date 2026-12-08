@@ -263,11 +263,12 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
         # rows per program and warps: the certified configuration of this key (workstream 1), the row's bucket from
         # the launcher's own `bucket_of` — the key the derived census forms (`launch_keys.softmax_launches`)
         grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
-        softmax_forward_kernel[grid](
+        softmax_forward_kernel.run(
             x_2d, output_2d,
             batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
             x_2d.stride(0), x_2d.stride(1),
             output_2d.stride(0), output_2d.stride(1),
+            grid=grid,
             log=False,
         )
     return output_2d if fast_2d else output_2d.view_as(x_perm).movedim(-1, dim)

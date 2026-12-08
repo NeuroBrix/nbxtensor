@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Optional, Sequence
 
+from nbxtensor.backend import runtime as _rt
+from nbxtensor.device import Device as _Device
 from nbxtensor.dtype.nbx_dtype import DType as _DType
 from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
 from nbxtensor import tensor as _nt_mod
@@ -68,9 +70,10 @@ def ones(*size, dtype=None, device=None):
 
 def empty(*size, dtype=None, device=None):
     """A tensor of `size` whose values are whatever the memory held, float32 unless `dtype` is given (op `empty`)."""
-    if _op is _ORIG_OP and device is None and (dtype is None or type(dtype) is _DType):
-        shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
-        return _nt_mod.empty(shape, dtype, None)
+    if _op is _ORIG_OP and (dtype is None or type(dtype) is _DType):
+        if device is None or (type(device) is _Device and device.kind == _rt.gpu_backend()):
+            shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
+            return _nt_mod.empty(shape, dtype, device)
     return _op("empty")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.empty"))
 
 
