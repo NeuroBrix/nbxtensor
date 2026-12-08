@@ -44,7 +44,7 @@ CARDLESS = ("cardless: the test's subject is a host without a card (the census s
 
 # Each vendor phrases the absence its own way; torch's reaches the suite through the bridge tests.
 _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found", "No CUDA GPUs are available",
-                 "Found no NVIDIA driver")
+                 "Found no NVIDIA driver", "driver library not found")
 
 
 @functools.lru_cache(maxsize=1)
@@ -52,9 +52,10 @@ def _state() -> tuple:
     """(reason, marks): the skip reason and the texts that name the refusal, or (None, ()) when nothing is armed."""
     from nbxtensor import device
     from nbxtensor.backend import runtime
+    from nbxtensor.errors import DeviceQueryFailed
     try:
         n = device.count()
-    except device.DeviceQueryFailed as exc:
+    except DeviceQueryFailed as exc:
         libs = runtime.backend_table().get("driver_libs") or []
         if not libs or any(_loads(lib) for lib in libs):
             return None, ()                 # a driver answers ctypes and refuses the runtime: broken, a failure
