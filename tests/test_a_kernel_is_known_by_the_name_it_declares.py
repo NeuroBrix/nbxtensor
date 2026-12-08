@@ -1,5 +1,5 @@
-"""A kernel's identity is the stable name it declares, never its module path (card 1959, ORCH 08/12 04:20 and
-04:4x): every autotune key, certificate file and census record about a kernel is built from that name, so moving
+"""A kernel's identity is the stable name it declares, never its module path:
+every autotune key, certificate file and census record about a kernel is built from that name, so moving
 its code or porting it touches no data.
 
 What it would do if the claim were wrong: an undeclared kernel answered with its module path, a name taken twice, a
