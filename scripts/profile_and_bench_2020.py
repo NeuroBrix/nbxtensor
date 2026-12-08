@@ -86,7 +86,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json-out", type=str, default="")
     parser.add_argument("--no-torch", action="store_true")
+    parser.add_argument("--certified-dir", type=str, default="")
+    parser.add_argument("--certified-only", action="store_true")
     args = parser.parse_args()
+
+    import os
+    from nbxtensor import tuning as T
+    if args.certified_dir:
+        T.autotune_settings().set_store(Path(args.certified_dir))
+    if args.certified_only:
+        os.environ["NBX_AUTOTUNE_CERTIFIED_ONLY"] = "1"
 
     dev = D.Device.default()
     D.select(dev.index)
@@ -208,6 +217,8 @@ def main() -> int:
     out = {
         "device": str(dev),
         "active_profile": active_prof,
+        "certified_dir": str(T.autotune_settings().directory()),
+        "certified_only": bool(CERT.certified_only()),
         "bits_epoch": CERT.BITS_EPOCH,
         "replay_cache_path": replay_path,
         "replay_cache_exists": replay_exists,
