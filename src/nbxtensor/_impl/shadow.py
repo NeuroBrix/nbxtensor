@@ -104,22 +104,36 @@ def _host_of(t):
         return None
 
 
-def install_shadow(devices: int = 1) -> None:
-    """Turn this process into a shadow of `devices` devices: no device memory, no launch, no value. Idempotent.
-
-    Refused (`DevicesVisible`) while the driver sees a device. A runtime installed without its driver (it refuses to
-    count, and no driver library of the backend table loads) sees none: the shadow installs. A driver library that
-    loads while the runtime refuses is a broken driver: its `DeviceQueryFailed` stands. Install before the kernels are
-    defined: an autotuned kernel defined earlier keeps its benchmark (its launch observer reaches `shadow_launch` only
-    through the wrapper the library puts on a kernel at its definition)."""
+def install_shadow(
+    devices: int = 1,
+    *,
+    scoped: bool = False,
+    device: int = 0,
+    live_bytes: Optional[Dict[int, int]] = None,
+    cached_bytes: Optional[Dict[int, int]] = None,
+    vmm_chunk_bytes: Optional[int] = None,
+    vmm_range_bytes: int = 1024 << 20,
+):
+    """Turn this process into a shadow of `devices` devices, or return an undo handle when `scoped=True`."""
     if int(devices) < 1:
         raise ValueError(f"install_shadow({devices!r}): a shadow stands for at least one device; name how many the "
                          f"hardware it stands for has")
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
+    if scoped:
+        return _shadow_allocator(
+            DA,
+            1,
+            scoped=True,
+            device=device,
+            live_bytes=live_bytes,
+            cached_bytes=cached_bytes,
+            vmm_chunk_bytes=vmm_chunk_bytes,
+            vmm_range_bytes=vmm_range_bytes,
+        )
     if _INSTALLED[0]:
         return
     devices = int(devices)
     from nbxtensor.errors import DeviceQueryFailed
-    from nbxtensor.memory.allocator import DeviceAllocator as DA
     from nbxtensor.backend import launcher as _launcher
     try:
         visible = DA.device_count()
@@ -153,41 +167,94 @@ def _a_driver_loads() -> bool:
     return False
 
 
-def _shadow_allocator(DA, n_dev: int) -> None:
-    """The direct device operations (an interceptor installed later, a replay recording, still stands in front of
-    them as it does in a real run), and the whole driver surface: syncs, streams, events, peer access, host-pinned
-    memory, device queries. A path not listed here fails LOUDLY (no device) — never silently."""
-    DA.malloc_direct = staticmethod(malloc)
-    for name in ("free_direct", "memset_direct", "memcpy_direct", "memcpy_async", "sync_direct",
-                 "ensure_launch_device", "device_synchronize", "stream_synchronize", "event_synchronize",
-                 "record_event", "stream_wait_event", "destroy_stream", "destroy_event",
-                 "reset_bytes_peak", "print_alloc_stats", "_maybe_init_pool", "free_host_pinned"):
-        if hasattr(DA, name):
-            setattr(DA, name, staticmethod(_noop))
-    DA.device_count = staticmethod(lambda: n_dev)
-    DA.set_device = staticmethod(lambda device_id: _CURRENT.__setitem__(0, int(device_id)))
-    DA.get_device = staticmethod(shadow_device)
-    _handles = [0]
+_MISSING = object()
 
-    def _handle(*_a, **_k):
-        _handles[0] += 1
-        return _handles[0]
-    for name in ("create_stream", "create_event"):
-        if hasattr(DA, name):
-            setattr(DA, name, staticmethod(_handle))
-    for name, value in (("clear_last_error", 0), ("event_elapsed_ms", 0.0),
-                        ("can_access_peer", False), ("ensure_peer_access", False),
-                        ("enable_peer_access", False), ("most_free_device", 0),
-                        ("device_free_bytes", -1), ("device_total_bytes", -1),
-                        ("_mem_get_info", (0, 0)), ("visible_device_memory", []),
-                        ("holds", False), ("release_cached", 0), ("_pool_flush", 0)):
-        if hasattr(DA, name):
-            setattr(DA, name, staticmethod(lambda *a, _v=value, **k: _v))
-    if hasattr(DA, "malloc_host_pinned"):
-        DA.malloc_host_pinned = staticmethod(malloc)
-    if hasattr(DA, "free_memory_mb"):
-        # No room is read: a plan made in a shadow is made against the capacity the application declares.
-        DA.free_memory_mb = staticmethod(lambda index=0: None)
+
+def _shadow_allocator(
+    DA,
+    n_dev: int,
+    *,
+    scoped: bool = False,
+    device: int = 0,
+    live_bytes: Optional[Dict[int, int]] = None,
+    cached_bytes: Optional[Dict[int, int]] = None,
+    vmm_chunk_bytes: Optional[int] = None,
+    vmm_range_bytes: int = 1024 << 20,
+):
+    """Wire `DA` to shadow operations and return `(saved_da, saved_rt_dm, saved_pool_cached, prev_current)`."""
+    from nbxtensor.backend import runtime as _rt
+    from nbxtensor.memory.pool import SegmentPool
+
+    saved: Dict[str, Any] = {}
+    saved_rt_dm = _rt.device_memory
+    saved_pool_cached = _MISSING
+    prev_current = _CURRENT[0]
+
+    def _set(attr: str, val: Any) -> None:
+        if attr not in saved:
+            saved[attr] = vars(DA).get(attr, _MISSING)
+        setattr(DA, attr, val)
+
+    def _set_if_has(attr: str, val: Any) -> None:
+        if hasattr(DA, attr):
+            _set(attr, val)
+
+    install_driver = not scoped or vmm_chunk_bytes is not None
+    if install_driver:
+        if not scoped:
+            _set("malloc_direct", staticmethod(malloc))
+        for name in ("memset_direct", "memcpy_direct", "memcpy_async", "sync_direct",
+                     "ensure_launch_device", "device_synchronize", "stream_synchronize", "event_synchronize",
+                     "record_event", "stream_wait_event", "destroy_stream", "destroy_event",
+                     "reset_bytes_peak", "print_alloc_stats", "_maybe_init_pool", "free_host_pinned"):
+            _set_if_has(name, staticmethod(_noop))
+        if not scoped:
+            _set_if_has("free_direct", staticmethod(_noop))
+        _set("device_count", staticmethod(lambda: n_dev))
+        _set("set_device", staticmethod(lambda device_id: _CURRENT.__setitem__(0, int(device_id))))
+        _set("get_device", staticmethod(shadow_device))
+        _handles = [0]
+
+        def _handle(*_a, **_k):
+            _handles[0] += 1
+            return _handles[0]
+        for name in ("create_stream", "create_event"):
+            _set_if_has(name, staticmethod(_handle))
+        for name, value in (("clear_last_error", 0), ("event_elapsed_ms", 0.0),
+                            ("can_access_peer", False), ("ensure_peer_access", False),
+                            ("enable_peer_access", False), ("most_free_device", 0),
+                            ("device_free_bytes", -1), ("device_total_bytes", -1),
+                            ("_mem_get_info", (0, 0)), ("visible_device_memory", []),
+                            ("holds", False)):
+            _set_if_has(name, staticmethod(lambda *a, _v=value, **k: _v))
+        if not scoped:
+            for name, value in (("release_cached", 0), ("_pool_flush", 0)):
+                _set_if_has(name, staticmethod(lambda *a, _v=value, **k: _v))
+        _set_if_has("malloc_host_pinned", staticmethod(malloc))
+        _set_if_has("free_memory_mb", staticmethod(lambda index=0: None))
+
+    if scoped and vmm_chunk_bytes is not None:
+        _CURRENT[0] = int(device)
+        _rt.device_memory = _shadow_device_memory
+        _set("sync_device", staticmethod(_noop))
+        _set("restore_device", staticmethod(_noop))
+        for name in ("_cuda_live_bytes", "_cuda_peak_bytes", "_cuda_ptr_size", "_cuda_ptr_device",
+                     "_cuda_ptr_epoch", "_range_size", "_windows", "_window_starts"):
+            _set(name, {})
+        _set("_range_bases", [])
+        _set("_VMM", {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)})
+        _set("_POOL", SegmentPool(on_block=DA._block_reported))
+        _set("_pool_enabled", True)
+        _set("_pool_enabled_init", True)
+        _set("_stashed_hardware_profile", staticmethod(lambda: None))
+    if live_bytes is not None:
+        _set("_cuda_live_bytes", dict(live_bytes))
+    if cached_bytes is not None:
+        if getattr(DA, "_POOL", None) is None:
+            _set("_POOL", SegmentPool(on_block=DA._block_reported))
+        saved_pool_cached = DA._POOL.cached
+        DA._POOL.cached = dict(cached_bytes)
+    return saved, saved_rt_dm, saved_pool_cached, prev_current
 
 
 def _shadow_values() -> None:
@@ -286,58 +353,26 @@ def shadowed_card(
     """Temporarily stand the shadow in for allocator counters, pool cache, or a VMM-backed card."""
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.allocator import DeviceAllocator as DA
-    from nbxtensor.memory.pool import SegmentPool
 
-    orig_da_dict = dict(vars(DA))
-    _MISSING = object()
-    saved_rt_dm = _rt.device_memory
-    saved_pool_cached = _MISSING
-    prev_current = _CURRENT[0]
-
+    saved, saved_rt_dm, saved_pool_cached, prev_current = install_shadow(
+        1,
+        scoped=True,
+        device=device,
+        live_bytes=live_bytes,
+        cached_bytes=cached_bytes,
+        vmm_chunk_bytes=vmm_chunk_bytes,
+        vmm_range_bytes=vmm_range_bytes,
+    )
     try:
-        if vmm_chunk_bytes is not None:
-            _CURRENT[0] = int(device)
-            _rt.device_memory = _shadow_device_memory
-            orig_malloc_direct = orig_da_dict.get("malloc_direct", _MISSING)
-            orig_free_direct = orig_da_dict.get("free_direct", _MISSING)
-            orig_release_cached = orig_da_dict.get("release_cached", _MISSING)
-            orig_pool_flush = orig_da_dict.get("_pool_flush", _MISSING)
-            _shadow_allocator(DA, 1)
-            if orig_malloc_direct is not _MISSING:
-                DA.malloc_direct = orig_malloc_direct
-            if orig_free_direct is not _MISSING:
-                DA.free_direct = orig_free_direct
-            if orig_release_cached is not _MISSING:
-                DA.release_cached = orig_release_cached
-            if orig_pool_flush is not _MISSING:
-                DA._pool_flush = orig_pool_flush
-            DA.sync_device = staticmethod(_noop)
-            DA.restore_device = staticmethod(_noop)
-            for name in ("_cuda_live_bytes", "_cuda_peak_bytes", "_cuda_ptr_size", "_cuda_ptr_device",
-                         "_cuda_ptr_epoch", "_range_size", "_windows", "_window_starts"):
-                setattr(DA, name, {})
-            DA._range_bases = []
-            DA._VMM = {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)}
-            DA._POOL = SegmentPool(on_block=DA._block_reported)
-            DA._pool_enabled = True
-            DA._pool_enabled_init = True
-            DA._stashed_hardware_profile = staticmethod(lambda: None)
-        if live_bytes is not None:
-            DA._cuda_live_bytes = dict(live_bytes)
-        if cached_bytes is not None:
-            if getattr(DA, "_POOL", None) is None:
-                DA._POOL = SegmentPool(on_block=DA._block_reported)
-            saved_pool_cached = DA._POOL.cached
-            DA._POOL.cached = dict(cached_bytes)
         yield int(device)
     finally:
         _CURRENT[0] = prev_current
         if saved_pool_cached is not _MISSING and getattr(DA, "_POOL", None) is not None:
             DA._POOL.cached = saved_pool_cached
-        for key in list(vars(DA)):
-            if key not in orig_da_dict:
-                delattr(DA, key)
-        for key, orig in orig_da_dict.items():
-            if vars(DA).get(key, _MISSING) is not orig:
+        for key, orig in saved.items():
+            if orig is _MISSING:
+                if hasattr(DA, key):
+                    delattr(DA, key)
+            else:
                 setattr(DA, key, orig)
         _rt.device_memory = saved_rt_dm
