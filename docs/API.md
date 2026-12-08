@@ -1604,6 +1604,12 @@ def first_vmm_replay(device: int) -> Tuple[float, float]
     # The chunk probe's initial replay timing `(replay_s, child_s)`
 def measure_vmm_chunk(device: int, granularity: int, ks: Sequence[int], reps: int, off_first: Optional[float] = None) -> Tuple[Optional[int], Dict[int, List[float]]]
     # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`
+def without_pool() -> Iterator[None]
+    # Temporarily disable the device allocator block pool for the current scope
+def shadowed_card(*, device: int = 0, live_bytes: Optional[Dict[int, int]] = None, cached_bytes: Optional[Dict[int, int]] = None, vmm_chunk_bytes: Optional[int] = None, vmm_range_bytes: int = 1024 << 20) -> Iterator[int]
+    # Temporarily stand the shadow in for allocator counters, pool cache, or a VMM-backed card
+def allocation_bytes(obj) -> int
+    # Return the recorded device allocation byte span for a `Tensor` or `HostPin`
 ```
 
 `nbxtensor.memory.vmm`

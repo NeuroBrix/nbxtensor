@@ -11,11 +11,14 @@ import nbxtensor.inspect as inspect_mod
 def test_inspect_exports_all_public_doors_with_docstrings() -> None:
     expected = {
         "DevicesVisible",
+        "allocation_bytes",
         "enable_shadow_devices",
         "first_vmm_replay",
         "measure_miss_copy",
         "measure_vmm_chunk",
+        "shadowed_card",
         "vmm_granularity",
+        "without_pool",
     }
     assert set(inspect_mod.__all__) == expected
     assert nbxtensor.inspect is inspect_mod
