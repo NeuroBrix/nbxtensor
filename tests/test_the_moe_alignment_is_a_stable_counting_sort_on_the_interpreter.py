@@ -91,13 +91,23 @@ def results():
     out = {pin: {} for pin in PINS}
     for (pin, i), child in children.items():
         stdout, stderr = child.communicate(timeout=3600)
-        assert child.returncode == 0, \
-            f"the interpreter run at {pin} failed, its cases {shards[i]}:\n{stderr[-3000:]}"
+        assert child.returncode == 0, _failed(pin, shards[i], child.returncode, stderr)
         rows = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
         assert len(rows) == len(shards[i]), \
             f"{pin}: {len(rows)} results for the {len(shards[i])} cases {shards[i]}:\n{stderr[-3000:]}"
         out[pin].update(zip(shards[i], rows))
     return {pin: {n: out[pin][n] for n in names} for pin in PINS}
+
+
+def _failed(pin, cases, code, stderr):
+    """What a failed child says: the device file it ran at, its exit code (a negative one is the signal that ended it),
+    its cases and the end of its error output."""
+    return f"the interpreter run at {pin} failed with exit code {code}, its cases {cases}:\n{stderr[-3000:]}"
+
+
+def test_a_failed_child_names_its_exit_code_and_its_cases():
+    said = _failed("pin_a", ["k1-T1"], -9, "Killed")
+    assert "exit code -9" in said and "['k1-T1']" in said and said.endswith("Killed")
 
 
 @pytest.mark.parametrize("pin", PINS)
