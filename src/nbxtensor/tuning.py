@@ -5,15 +5,20 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 __all__ = [
+    "OperandSpec",
     "active_hardware",
+    "arch_fingerprint",
     "bind_hardware",
     "capture_autotune",
+    "certified",
     "certifying",
     "chunked_math_attention_cost",
     "configs_for",
     "conv3d_cost",
     "launch_key",
+    "launch_keys",
     "math_attention_cost",
+    "matrix_unit",
     "measure_ms",
     "oracles",
     "read_seconds",
@@ -22,6 +27,7 @@ __all__ = [
     "resolve_op",
     "sdpa_route",
     "seed_autotune",
+    "tiling_sizes",
     "unit_flash_takes",
 ]
 
@@ -217,3 +223,39 @@ def capture_autotune() -> int:
     """Capture active autotuner selections into the process replay artifact."""
     from nbxtensor.ops.autotune_cache import capture
     return int(capture())
+
+
+def arch_fingerprint() -> Optional[str]:
+    """Return the active device architecture fingerprint string, or None."""
+    from nbxtensor.ops.autotune_cache import arch_fingerprint as _arch_fingerprint
+    return _arch_fingerprint()
+
+
+def launch_keys():
+    """Return the launch-key policy module."""
+    from nbxtensor.ops import launch_keys as _launch_keys
+    return _launch_keys
+
+
+def tiling_sizes():
+    """Return the declared tiling-size policy module."""
+    from nbxtensor._impl.ops import tiling_sizes as _tiling_sizes
+    return _tiling_sizes
+
+
+def certified():
+    """Return the certified-configuration lookup module."""
+    from nbxtensor.ops import autotune_certified
+    return autotune_certified
+
+
+def matrix_unit(*args, **kwargs):
+    """Return the active device's matrix-unit capabilities."""
+    from nbxtensor._impl.ops.matrix_units import matrix_unit as _matrix_unit
+    return _matrix_unit(*args, **kwargs)
+
+
+def OperandSpec(*args, **kwargs):
+    """Construct a plain operand descriptor for cost estimation."""
+    from nbxtensor._impl.ops.operand import Spec
+    return Spec(*args, **kwargs)

@@ -5,6 +5,9 @@ from nbxtensor._lazy import attach
 
 _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "constant_array": "nbxtensor.io.constants", "archived_storage": "nbxtensor.io.constants",
-          "read_seconds": "nbxtensor.io.read_rate"}
+          "read_seconds": "nbxtensor.io.read_rate",
+          "ShardMaps": "nbxtensor.io.mapped_shards", "can_drop_pages": "nbxtensor.io.mapped_shards",
+          "SF_DTYPE_INFO": "nbxtensor.io.safetensors", "mapped_view": "nbxtensor.io.safetensors",
+          "fp16_range_scan": "nbxtensor.io.safetensors"}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

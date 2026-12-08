@@ -13,6 +13,8 @@ from typing import Mapping, Optional, Tuple, Union
 
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
            "target_name", "declare_target", "unified_memory_limit", "gpu_backend", "set_cpu_threads",
+           "set_fp64_support", "backend_kernels_read_data_ptr", "device_label", "invalidate_device_cache",
+           "is_apple_silicon", "cpu_backend_installed", "prewarm_compiler", "device_facts", "device_files",
            "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
@@ -264,3 +266,57 @@ def set_cpu_threads(threads: int) -> None:
     """Set the worker thread count for the CPU backend pool."""
     from nbxtensor.backend.cpu.pool import set_threads
     set_threads(int(threads))
+
+
+def set_fp64_support(supported: bool) -> None:
+    """Declare whether active device kernels carry float64 support."""
+    from nbxtensor.backend.capabilities import set_backend_has_fp64
+    set_backend_has_fp64(bool(supported))
+
+
+def backend_kernels_read_data_ptr() -> bool:
+    """Return whether compiled kernels read raw device data pointers directly."""
+    from nbxtensor.backend.capabilities import backend_kernels_read_data_ptr as _fn
+    return bool(_fn())
+
+
+def device_label(index: Optional[int] = None) -> str:
+    """Return a human-readable label for device `index`."""
+    from nbxtensor.backend.runtime import device_label as _device_label
+    return _device_label(index)
+
+
+def invalidate_device_cache() -> None:
+    """Clear the cached current device ordinal."""
+    from nbxtensor.backend.runtime import invalidate_current_device_cache
+    invalidate_current_device_cache()
+
+
+def is_apple_silicon() -> bool:
+    """Return whether the active host is Apple Silicon."""
+    from nbxtensor.backend.metal_backend import is_apple_silicon as _is_apple_silicon
+    return bool(_is_apple_silicon())
+
+
+def cpu_backend_installed() -> bool:
+    """Return whether the CPU kernel backend is installed."""
+    from nbxtensor.backend.cpu_backend import triton_cpu_installed
+    return bool(triton_cpu_installed())
+
+
+def prewarm_compiler(*args, **kwargs) -> None:
+    """Prewarm the kernel compiler toolchain for the active target."""
+    from nbxtensor.backend.launcher import prewarm_compiler as _prewarm
+    _prewarm(*args, **kwargs)
+
+
+def device_facts():
+    """Return the device-facts query module."""
+    from nbxtensor.backend import device_facts as _device_facts
+    return _device_facts
+
+
+def device_files():
+    """Return the device-files query module."""
+    from nbxtensor.backend import device_files as _device_files
+    return _device_files

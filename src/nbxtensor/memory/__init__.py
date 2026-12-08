@@ -286,7 +286,7 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "release_flow_memory", "break_aliases", "parse_device_idx", "parse_device_idxs", "needs_move",
            "transfer_tensor", "StepStabilizer", "ExpertSlotStore", "HeldExperts", "HostSpill", "HostPages",
            "DeferredFrees", "arena_layout", "tensor_nbytes", "keys_seq_major", "one_head_per_group",
-           "held_ids", "chunk_rows"]
+           "held_ids", "chunk_rows", "host_memory_state", "oom_advice"]
 
 
 def __getattr__(name):
@@ -320,6 +320,12 @@ def __getattr__(name):
     if name in _EXTRA:
         import importlib as _imp
         return getattr(_imp.import_module(_EXTRA[name]), name)
+    if name == "host_memory_state":
+        from nbxtensor.backend.host_memory import memory_state
+        return memory_state
+    if name == "oom_advice":
+        import importlib as _imp
+        return _imp.import_module("nbxtensor.memory.oom_advice")
     import importlib
     stores = importlib.import_module("nbxtensor.memory.slot_stores")
     if name in stores.__all__:

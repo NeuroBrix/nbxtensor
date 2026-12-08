@@ -4,7 +4,7 @@ from __future__ import annotations
 import inspect
 
 import nbxtensor
-from nbxtensor import device as D, dtype as DT, inspect as I, memory as M, nn, random as R, tuning as T
+from nbxtensor import device as D, dtype as DT, inspect as I, io as IO, memory as M, nn, random as R, tuning as T
 
 
 def test_engine_needed_public_doors_present_and_documented():
@@ -78,3 +78,28 @@ def test_engine_needed_public_doors_present_and_documented():
     assert "set_cpu_threads" in D.__all__
     assert inspect.getdoc(D.gpu_backend)
     assert inspect.getdoc(D.set_cpu_threads)
+    for name in (
+        "set_fp64_support",
+        "backend_kernels_read_data_ptr",
+        "device_label",
+        "invalidate_device_cache",
+        "is_apple_silicon",
+        "cpu_backend_installed",
+        "prewarm_compiler",
+        "device_facts",
+        "device_files",
+    ):
+        assert name in D.__all__
+        assert inspect.getdoc(getattr(D, name))
+
+    for name in ("arch_fingerprint", "launch_keys", "tiling_sizes", "certified", "matrix_unit", "OperandSpec"):
+        assert name in T.__all__
+        assert inspect.getdoc(getattr(T, name))
+
+    for name in ("host_memory_state", "oom_advice"):
+        assert name in M.__all__
+        assert inspect.getdoc(getattr(M, name))
+
+    for name in ("ShardMaps", "can_drop_pages", "SF_DTYPE_INFO", "mapped_view", "fp16_range_scan"):
+        assert name in IO.__all__
+        assert inspect.getdoc(getattr(IO, name))

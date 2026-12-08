@@ -1130,6 +1130,14 @@ itemsize
 release_flow_memory, break_aliases, parse_device_idx, parse_device_idxs, needs_move, transfer_tensor
 StepStabilizer, ExpertSlotStore, HeldExperts, HostSpill, HostPages, DeferredFrees
 arena_layout, tensor_nbytes, keys_seq_major, one_head_per_group, held_ids, chunk_rows
+host_memory_state, oom_advice
+# nbxtensor.tuning (batch 3)
+arch_fingerprint, launch_keys, tiling_sizes, certified, matrix_unit, OperandSpec
+# nbxtensor.device (batch 3)
+set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device_cache
+is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
+# nbxtensor.io (batch 3)
+ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 ```
 
 #### `nbxtensor.errors`
