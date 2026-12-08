@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
 
 [project]
 name = "nbxtensor"
@@ -37,9 +37,9 @@ Changelog = "https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 test = ["pytest"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/nbxtensor"]
-
-# The code taken from other projects, with their licenses, ships inside the package (the sdist carries it at the root).
-[tool.hatch.build.targets.wheel.force-include]
-"THIRD_PARTY_NOTICES.md" = "nbxtensor/THIRD_PARTY_NOTICES.md"
+[tool.maturin]
+python-source = "src"
+module-name = "nbxtensor._nbxtensor_native"
+manifest-path = "native/Cargo.toml"
+features = ["pyo3/extension-module"]
+include = [{ path = "THIRD_PARTY_NOTICES.md", format = ["sdist", "wheel"] }]

@@ -1291,6 +1291,47 @@ def _binder(kernel):
     return entry[1:4]
 
 
+try:
+    from nbxtensor import _nbxtensor_native as _NATIVE
+except Exception:
+    _NATIVE = None
+
+_NATIVE_TAG_MAP = {"i32": 2, "i64": 3, "fp32": 4, "f32": 4, "u1": 5, "i1": 5, "u64": 6}
+
+
+def _build_native_spec(prep, packed_sources, args, drv):
+    """Precompute native FastLauncher descriptor for CUDA/HIP, or None to use Python driver."""
+    backend = getattr(drv, "backend", None)
+    if (
+        _NATIVE is None
+        or backend not in ("cuda", "hip")
+        or getattr(drv, "wants_extents", False)
+        or not hasattr(prep.function, "value")
+    ):
+        return None
+    tags = []
+    sources = []
+    const_vals = []
+    for (_fn, idx, val), (_name, ty), is_ptr in zip(packed_sources, prep.runtime, prep.is_ptr):
+        if is_ptr:
+            tags.append(0 if (idx >= 0 and hasattr(args[idx], "_data_ptr")) else 1)
+        else:
+            tag = _NATIVE_TAG_MAP.get(ty)
+            if tag is None:
+                return None
+            tags.append(tag)
+        sources.append(idx)
+        const_vals.append(val)
+    if getattr(drv, "wants_scratch_params", False):
+        # Triton >= 3.6 ABI appends (global_scratch=0, profile_scratch=0) pointers.
+        tags.extend((1, 1))
+        sources.extend((-1, -1))
+        const_vals.extend((0, 0))
+    bx, by, bz = prep.block
+    return (backend == "cuda", int(prep.function.value), bx, by, bz, prep.shared,
+            tuple(tags), tuple(sources), tuple(const_vals))
+
+
 def _fast_cache(kernel):
     """Fast compiled-launch cache for this kernel, cleared alongside `_binders`."""
     key = id(kernel)
@@ -1557,7 +1598,14 @@ def launch(kernel, grid, *args, **kwargs):
             if fast_cache is not None:
                 hit = fast_cache.get(fast_key)
                 if hit is not None:
-                    prep, packed_sources = hit
+                    prep, packed_sources, native_spec = hit
+                    if native_spec is not None and _profile.SESSION is None:
+                        is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
+                        if is_cuda:
+                            _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                        else:
+                            _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                        return None
                     params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
                     drv = active_driver()
                     if drv.wants_scratch_params:
@@ -1592,7 +1640,8 @@ def launch(kernel, grid, *args, **kwargs):
                 (fn, pos_by_name[name], None) if name in pos_by_name else (fn, -1, bound_args[name])
                 for fn, (name, _ty) in zip(prep.packers, prep.runtime)
             )
-            fc[fast_key] = (prep, packed_sources)
+            native_spec = _build_native_spec(prep, packed_sources, args, active_driver())
+            fc[fast_key] = (prep, packed_sources, native_spec)
     if _BUILD:
         with open(_BUILD, "a", encoding="utf-8") as fh:
             fh.write(f"{kernel.__name__}\t{grid if not grid_callable else 'callable'}\n")

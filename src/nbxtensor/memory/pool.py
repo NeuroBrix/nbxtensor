@@ -28,7 +28,12 @@ from __future__ import annotations
 import bisect
 import os
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+try:
+    from nbxtensor._nbxtensor_native import NativeSegmentPool as _NativePool
+except Exception:
+    _NativePool = None
 
 #: a request is rounded up to this many bytes before it is matched (the allocator's `_POOL_ALIGN`)
 POOL_ALIGN = 512
@@ -92,6 +97,8 @@ class SegmentPool:
         #: device -> its expandable ranges (`Range`), the large class's address space where the device maps chunks
         #: (`memory.vmm`); none: the large class grows by driver segments as the small one does
         self.ranges: Dict[int, List["Range"]] = {}
+        self._native: Dict[int, Any] = {}
+        self._alloc_dev: Dict[int, int] = {}
 
     # -- the classes ---------------------------------------------------------------------------------------------------
 
@@ -144,6 +151,22 @@ class SegmentPool:
         such block, or the only ones would be left with more free than the request pins). The block's size is left in
         `alloc_size[ptr]` for the caller (it may exceed the request by less than the split threshold)."""
         st = self.stats
+        if _NativePool is not None and not self.ranges and self.on_block is _no_report:
+            np = self._native.get(dev)
+            if np is None:
+                st["miss"] += 1
+                return None
+            a = self.align
+            want = ((int(nbytes) + a - 1) // a) * a
+            ptr = np.take(want)
+            if ptr is None:
+                st["miss"] += 1
+                return None
+            self.alloc_size[ptr] = want
+            self._alloc_dev[ptr] = dev
+            self.cached[dev] = self.cached.get(dev, 0) - want
+            st["fit"] += 1
+            return ptr
         cls = SMALL if nbytes <= self.small else LARGE
         by_sz = self._cls_free.get((dev, cls))
         if not by_sz:
@@ -197,6 +220,15 @@ class SegmentPool:
     def add_free_segment(self, dev: int, ptr: int, nbytes: int, request: int) -> None:
         """A driver allocation of `nbytes` grown for `request` (`grow_size`) joins the pool as a one-block FREE segment
         of the request's class, parked; the caller takes the request from it next."""
+        if _NativePool is not None and not self.ranges and self.on_block is _no_report:
+            np = self._native.get(dev)
+            if np is None:
+                np = self._native[dev] = _NativePool()
+            sz = int(nbytes)
+            np.register_segment(ptr, sz)
+            np.release(ptr, sz)
+            self.cached[dev] = self.cached.get(dev, 0) + sz
+            return
         cls = self.cls(request)
         self.blocks[ptr] = [int(nbytes), None, None, True, dev, cls]
         self._index_add(dev, ptr, int(nbytes))
@@ -205,6 +237,11 @@ class SegmentPool:
     def release(self, ptr: int) -> int:
         """`ptr`'s block is free: merged with its free neighbours and indexed; returns the bytes it adds to the pool's
         parked total (`cached` is the caller's to update, with its peak: `park`)."""
+        dev = self._alloc_dev.pop(ptr, None)
+        if dev is not None:
+            sz = self.alloc_size[ptr]
+            self._native[dev].release(ptr, sz)
+            return sz
         blk = self.blocks[ptr]
         dev = blk[4]
         added = blk[0]
@@ -250,6 +287,8 @@ class SegmentPool:
 
     def free_segments(self, dev: int) -> List[Tuple[int, int]]:
         """The wholly free segments on `dev`, largest first: (ptr, bytes)."""
+        if dev in self._native:
+            return self._native[dev].free_segments()
         out = []
         for size, ptrs in self.free.get(dev, {}).items():
             for p in ptrs:
@@ -261,6 +300,9 @@ class SegmentPool:
     def drop_segment(self, dev: int, ptr: int) -> int:
         """A WHOLLY free segment (its one block, free, unchained) leaves the pool; its bytes. The driver's release is
         the caller's."""
+        if dev in self._native:
+            self.alloc_size.pop(ptr, None)
+            return self._native[dev].drop_segment(ptr)
         blk = self.blocks[ptr]
         self._index_remove(dev, ptr, blk[0])
         self.blocks.pop(ptr)
@@ -279,6 +321,10 @@ class SegmentPool:
         for key in [k for k in self._cls_free if k[0] == dev]:
             del self._cls_free[key]
             self._cls_sizes.pop(key, None)
+        self._native.pop(dev, None)
+        for p in [p for p, d in self._alloc_dev.items() if d == dev]:
+            self._alloc_dev.pop(p, None)
+            self.alloc_size.pop(p, None)
         self.cached.pop(dev, None)
         self.ranges.pop(dev, None)
         return gone

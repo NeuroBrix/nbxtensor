@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 dist/
+native/target/
+src/nbxtensor/_nbxtensor_native*.so
+src/nbxtensor/_nbxtensor_native*.dylib
+src/nbxtensor/_nbxtensor_native*.pyd

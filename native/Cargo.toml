@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
+
+[package]
+name = "nbxtensor-native"
+version = "0.1.17"
+edition = "2021"
+license = "Apache-2.0"
+description = "Native PyO3 abi3 micro-core for nbxtensor: SegmentPool and multi-backend FastLauncher."
+
+[lib]
+name = "_nbxtensor_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["abi3-py310"] }
+libloading = "0.8"
