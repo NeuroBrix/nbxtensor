@@ -1578,7 +1578,7 @@ def launch(kernel, grid, *args, **kwargs):
 
     fast_cache = None
     fast_key = None
-    if not grid_callable and _BUILD is None and _RECORDER is None:
+    if _BUILD is None and _RECORDER is None:
         global _DEVICE_ALLOCATOR
         dev = _rt._cached_device_idx()
         if dev is None:
@@ -1588,7 +1588,8 @@ def launch(kernel, grid, *args, **kwargs):
             dev = int(_DEVICE_ALLOCATOR.get_device())
         try:
             kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
-            sig = _fast_arg_sig(args, _param_table(kernel))
+            ptable = _param_table(kernel)
+            sig = _fast_arg_sig(args, ptable)
         except TypeError:
             sig = None
             kw_key = None
@@ -1598,7 +1599,17 @@ def launch(kernel, grid, *args, **kwargs):
             if fast_cache is not None:
                 hit = fast_cache.get(fast_key)
                 if hit is not None:
-                    prep, packed_sources, native_spec = hit
+                    prep, packed_sources, native_spec, arg_names = hit
+                    if grid_callable:
+                        g_env = dict(zip(arg_names, args))
+                        if kwargs:
+                            g_env.update(kwargs)
+                        grid = grid(g_env)
+                        grid = tuple(int(g) for g in grid)
+                        if 0 in grid:
+                            return None
+                        if len(grid) < 3:
+                            grid = grid + (1,) * (3 - len(grid))
                     if native_spec is not None and _profile.SESSION is None:
                         is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
                         if is_cuda:
@@ -1641,7 +1652,8 @@ def launch(kernel, grid, *args, **kwargs):
                 for fn, (name, _ty) in zip(prep.packers, prep.runtime)
             )
             native_spec = _build_native_spec(prep, packed_sources, args, active_driver())
-            fc[fast_key] = (prep, packed_sources, native_spec)
+            arg_names = tuple(p[0] for p in ptable)
+            fc[fast_key] = (prep, packed_sources, native_spec, arg_names)
     if _BUILD:
         with open(_BUILD, "a", encoding="utf-8") as fh:
             fh.write(f"{kernel.__name__}\t{grid if not grid_callable else 'callable'}\n")

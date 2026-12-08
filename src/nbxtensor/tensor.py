@@ -2101,7 +2101,7 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
             continue
         _m = _ew_meta(max_total)                 # the certified tile of the count's class (ops/elementwise_launch.py)
         BLOCK = _m['BLOCK_SIZE']
-        grid = ((max_total + BLOCK - 1) // BLOCK, len(batch))
+        grid = _ew_grid_of(_per_tile(max_total), len(batch))
         _rt.set_device(out)
         cat_copy_kernel_4[grid](
             out,
