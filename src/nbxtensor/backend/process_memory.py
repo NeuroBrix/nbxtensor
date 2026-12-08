@@ -66,6 +66,19 @@ def _nvml(libs):
     return _NVML or None
 
 
+def driver_release() -> Optional[str]:
+    """The installed NVIDIA driver's release as NVML names it (`nvmlSystemGetDriverVersion`, e.g. 535.309.01), read
+    without a CUDA context; None when NVML is absent or does not answer."""
+    from nbxtensor.backend import runtime as _rt
+    lib = _nvml(_rt.backend_table().get("management_libs"))
+    if lib is None:
+        return None
+    buf = ctypes.create_string_buffer(96)
+    if lib.nvmlSystemGetDriverVersion(buf, 96) != 0:
+        return None
+    return buf.value.decode() or None
+
+
 def _nvml_handle(device: int):
     """Return `(nvml_lib, nvml_device_handle)` for the visible `device` via its PCI bus id (which does not open a
     CUDA context), or `(None, None)` when NVML or the runtime's PCI bus query is unavailable."""

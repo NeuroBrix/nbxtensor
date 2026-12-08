@@ -317,6 +317,11 @@ class Driver:
     def load(self, binary: bytes, name: str, shared: int):  # pragma: no cover - interface
         raise NotImplementedError
 
+    def version(self) -> str:
+        """The driver's own version, as the driver reports it: what a fact proven on this device (a guard seen) was
+        proven under. Refused by name where the backend has no reading."""
+        raise NotImplementedError(f"{type(self).__name__}: this driver reports no version")
+
     def launch(self, function, grid, block, shared: int, stream: int, params,
                names=None, types=None, trailing=None) -> None:  # pragma: no cover
         raise NotImplementedError
@@ -554,6 +559,18 @@ class CudaDriver(ModuleDriver):
         # (function handle, argument kinds) -> the C cells and the pointer array reused at every
         # launch of that function: the buffer is written in place, never rebuilt (2026-09-08).
         self._arg_buffers: Dict[Tuple[int, tuple], tuple] = {}
+
+    def version(self) -> str:
+        """The driver's release as NVML names it (`process_memory.driver_release`, e.g. 535.309.01) and its CUDA API
+        level (`cuDriverGetVersion`, 1000 * major + 10 * minor). The API level alone is shared by every release of a
+        branch, so a release NVML cannot name is refused by name."""
+        from nbxtensor.backend.process_memory import driver_release
+        release = driver_release()
+        if release is None:
+            raise NotImplementedError("CudaDriver: NVML names no driver release (nvmlSystemGetDriverVersion)")
+        v = ctypes.c_int()
+        self._check(self.lib.cuDriverGetVersion(ctypes.byref(v)), "cuDriverGetVersion")
+        return f"{release} api {v.value}"
 
     def _check(self, ret: int, what: str) -> None:
         """Raise a driver call's non-zero status by name, as a `faults.DeviceStatusError` carrying the call and the
@@ -844,6 +861,14 @@ class HipDriver(ModuleDriver):
         self._check(self.lib.hipMemGetAllocationGranularity(ctypes.byref(out), ctypes.byref(prop),
                                                             _HIP_GRAN_MINIMUM), "hipMemGetAllocationGranularity")
         return int(out.value)
+
+    def version(self) -> str:
+        """`hipDriverGetVersion`: the HIP driver's version number."""
+        v = ctypes.c_int()
+        ret = self.lib.hipDriverGetVersion(ctypes.byref(v))
+        if ret != 0:
+            raise RuntimeError(f"NeuroBrix launcher: hipDriverGetVersion returned {ret}")
+        return str(v.value)
 
     def load(self, binary: bytes, name: str, shared: int):
         from nbxtensor.memory.allocator import DeviceAllocator
@@ -2839,3 +2864,10 @@ def driver() -> Driver:
     and the contract's client are one object (`CudaDriver` on CUDA; the
     Metal driver registers itself behind the same interface)."""
     return active_driver()
+
+
+def driver_identity() -> str:
+    """The backend and its driver's version (`Driver.version`), as one text: what a fact proven on this device was
+    proven under. Refused by name (NotImplementedError) where the driver reports no version."""
+    d = driver()
+    return f"{getattr(target(), 'backend', '?')} {d.version()}"

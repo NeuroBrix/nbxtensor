@@ -72,8 +72,10 @@ def test_a_card_with_room_gives_nothing_back(monkeypatch):
     assert gave == []
 
 
-def test_a_canary_that_could_not_run_is_asked_again(monkeypatch):
+def test_a_canary_that_could_not_run_is_asked_again(monkeypatch, tmp_path):
     from nbxtensor.ops import ew_synthetic
+    from _proof_table import isolate
+    isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(ew_proof, "_CANARY", {})
     monkeypatch.setattr(ew_proof, "_CANARY_UNRUN", set())
     monkeypatch.setattr(ew_synthetic, "synthesise", lambda kernel, spec, cands: [object()])

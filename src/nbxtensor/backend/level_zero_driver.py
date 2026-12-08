@@ -28,6 +28,10 @@ class LevelZeroDriver(ModuleDriver):
             cls._inst = cls(runtime())
         return cls._inst
 
+    def version(self) -> str:
+        """The Level Zero driver's version (`runtime.driver_version`)."""
+        return self.rt.driver_version()
+
     artifact_kind = "spv"
     backend = "xpu"
     wants_scratch_params = True

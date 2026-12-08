@@ -116,6 +116,12 @@ def guarded(nbytes: int, elem: int, aligned: bool):
     raise RuntimeError("ZERO FALLBACK: no guarded buffer can be made on this device (no VMM, no shader validation): "
                        "an access past an extent cannot be seen here")
 
+#: what the guard is made of: this module and every library module it reaches for a guarded buffer (the device
+#: facts, the unmapped granule on CUDA, the validated buffer on Metal). A verdict a canary gave is a fact of exactly
+#: these files (`ops.ew_proof.guard_identity`); a test holds the list to this file's own imports.
+MADE_OF = ("nbxtensor.memory.guarded", "nbxtensor.backend.runtime", "nbxtensor.memory.allocator",
+           "nbxtensor.memory.vmm", "nbxtensor.memory.metal")
+
 __all__ = [
     "UNIT",
     "place",

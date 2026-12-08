@@ -161,9 +161,17 @@ class _Table:
     def __init__(self):
         """The shipped and kept proofs at this process's stamp, read once."""
         self.key = stamp_key(stamp())
-        self.shipped = self._read(self._shipped_path()).get("variants", {})
+        shipped = self._read(self._shipped_path())
+        self.shipped = shipped.get("variants", {})
         kept = self._read(self._kept_path())
         self.kept = dict(kept.get("variants", {}))
+        # the guards this stamp's canary was SEEN by (`canary`), each under the identity it was seen with
+        # (`guard_identity`: the guard's code and the driver), shipped or kept
+        self.canary_seen: Dict[str, Dict[str, dict]] = {}
+        for src in (shipped.get("canary", {}), kept.get("canary", {})):
+            for guard, by_identity in src.items():
+                self.canary_seen.setdefault(guard, {}).update(by_identity)
+        self.kept_canary: Dict[str, Dict[str, dict]] = {g: dict(v) for g, v in kept.get("canary", {}).items()}
         self.unkept: Dict[str, dict] = {}       # refusals that are no measurement (unguarded, no recipe): this run's
         self.seen_classes: Dict[str, set] = {}
 
@@ -200,6 +208,19 @@ class _Table:
             return None
         return "passed" if list(tile) in rec["passed"] else "failed"
 
+    def canary_was_seen(self, guard: str, identity: dict) -> bool:
+        """Whether the guard's canary was SEEN at this stamp under exactly this identity (`guard_identity`)."""
+        return stamp_key(identity) in self.canary_seen.get(guard, {})
+
+    def keep_canary(self, guard: str, identity: dict) -> None:
+        """Keep that the guard's canary was SEEN at this stamp under `identity` (the guard's code and the driver), and
+        write the kept table: no later run of this stamp with the same identity spawns a canary worker for it. Only a
+        seen guard is kept: a guard not seen, or a canary that could not run, is this run's."""
+        rec = {"seen": True, **identity}
+        self.canary_seen.setdefault(guard, {})[stamp_key(identity)] = rec
+        self.kept_canary.setdefault(guard, {})[stamp_key(identity)] = rec
+        self._write()
+
     def keep(self, vid: str, rec: dict) -> None:
         """Keep a variant's record and write the kept table."""
         self.kept[vid] = rec
@@ -216,6 +237,8 @@ class _Table:
             doc = {"header": HEADER, "stamps": {}}
         block = doc["stamps"].setdefault(self.key, {"stamp": stamp(), "variants": {}})
         block["variants"].update(self.kept)
+        for guard, by_identity in self.kept_canary.items():
+            block.setdefault("canary", {}).setdefault(guard, {}).update(by_identity)
         block.pop("copy_timing", None)                  # the timing the move once read (before C17): no longer a fact
         tmp = f"{path}.{os.getpid()}"
         with open(tmp, "w") as fh:
@@ -415,6 +438,35 @@ def remedy(kernel_name: str, vid) -> str:
             f"proofs with `python -m nbxtensor.ops.ew_proof export <replay cache>/ew_tile_proof.json <that path>`")
 
 
+#: the modules whose code makes and judges the guard: what the guard is made of (`memory.guarded.MADE_OF`, declared
+#: there), the kernel that overruns and the worker that reads its fault. A change to any of them is a guard the
+#: recorded verdict did not see.
+CANARY_JUDGES = ("nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child")
+
+
+def guard_modules() -> tuple:
+    """The modules a canary's verdict is a fact of: the guard's own declaration, then the canary and its judge."""
+    from nbxtensor.memory.guarded import MADE_OF
+    return tuple(MADE_OF) + CANARY_JUDGES
+
+
+def guard_identity() -> Optional[dict]:
+    """What a canary's verdict was proven under, beyond the stamp (device class, compiler, assembler, method): the
+    hash of the guard's code (`guard_modules`) and the driver (`launcher.driver_identity`). None when the driver
+    reports no version: then no verdict is kept or read, and the canary runs."""
+    import importlib.util
+    from nbxtensor.backend.launcher import driver_identity
+    try:
+        drv = driver_identity()
+    except NotImplementedError:
+        return None
+    h = hashlib.sha256()
+    for name in guard_modules():            # read, never imported: another backend's guard module loads nothing here
+        with open(importlib.util.find_spec(name).origin, "rb") as fh:
+            h.update(fh.read())
+    return {"guard_code": h.hexdigest()[:16], "driver": drv}
+
+
 _CANARY: Dict[str, str] = {}
 _CANARY_UNRUN: set = set()          # the guards whose canary could not run (its worker found no room, ...)
 
@@ -426,7 +478,12 @@ def canary(guard: str) -> str:
     Once per process and not per worker: a fault ends the worker that meets it (a CUDA fault is sticky), and what is
     proven is the device's and the library's guard, the same for every worker of the run. A canary that COULD NOT RUN
     (no room for its worker) proves nothing about the guard: it is said and asked again at the next proof, never kept
-    as the run's verdict."""
+    as the run's verdict. A guard SEEN is kept in the proof table at this stamp under the guard's code and the
+    driver (`guard_identity`, `_Table.keep_canary`) and read there by every later run with the same stamp and
+    identity, which spawns no canary for it; another guard code or driver runs the canary again."""
+    identity = guard_identity() if guard not in _CANARY else None
+    if identity is not None and table().canary_was_seen(guard, identity):
+        _CANARY[guard] = ""                             # seen at this stamp and identity before: a fact, no worker
     if guard not in _CANARY:
         from nbxtensor.ops import ew_proof_child, ew_synthetic
         from nbxtensor.ops.ew_canary import CANARY_SPEC, ew_canary_kernel
@@ -439,6 +496,8 @@ def canary(guard: str) -> str:
             _CANARY_UNRUN.discard(guard)
             _CANARY[guard] = "" if seen else ("the canary's overrun one element past its buffer was NOT seen by the "
                                               f"guard ({guard}): it does not guard on this device")
+            if seen and identity is not None:
+                table().keep_canary(guard, identity)
         except ew_proof_child.ProofCouldNotRun as why:
             _CANARY_UNRUN.add(guard)
             unrun = f"the guard's canary could not run ({why})"
@@ -521,6 +580,8 @@ def export(kept_path: str, shipped_path: str) -> str:
     added = 0
     for key, block in kept.get("stamps", {}).items():
         dest = shipped["stamps"].setdefault(key, {"stamp": block["stamp"], "variants": {}})
+        for guard, by_identity in block.get("canary", {}).items():
+            dest.setdefault("canary", {}).setdefault(guard, {}).update(by_identity)
         for vid, rec in block.get("variants", {}).items():
             have = dest["variants"].get(vid)
             if have is not None and sorted(have["passed"]) != sorted(rec["passed"]):
