@@ -409,7 +409,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
         import shutil
         shutil.rmtree(where, ignore_errors=True)        # the job's files: removed on success and on failure (C6-1)
     counts = sorted({ln.count for ln in launches})
-    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=kernel.__name__,
+    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=_name_of(kernel),
                method=ew_synthetic.METHOD, guard=guard, ladder=counts,
                recipe=getattr(ew_synthetic.recipe_of(kernel), "description", "declared"))
     _count(rec["seconds"], nbytes)
@@ -515,7 +515,7 @@ def canary(guard: str) -> str:
 def _unkept(kernel, guard: str, why: str) -> dict:
     """A refusal that measured nothing (`prove`): the record `settle` raises, never written to a table."""
     print(f"[ew-proof] {kernel.__name__}: NOT proven — {why}", file=sys.stderr)
-    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": kernel.__name__,
+    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": _name_of(kernel),
             "guard": guard, "unkept": True}
 
 

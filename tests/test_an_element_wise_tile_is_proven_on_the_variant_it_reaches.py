@@ -131,7 +131,7 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 
     def prove(kernel, specialization, options, tiles, vid):
         proofs.append(vid)
-        return {"kernel": kernel.__name__, "passed": [[4096, 2, 3]], "faults": [], "dissent": []}
+        return {"kernel": ew_proof._name_of(kernel), "passed": [[4096, 2, 3]], "faults": [], "dissent": []}
     monkeypatch.setattr(ew_proof, "prove", prove)
 
     class K:
@@ -210,7 +210,7 @@ def test_the_pixart_multiply_runs_where_the_class_tile_faults(monkeypatch, tmp_p
     assert out.numpy().shape == (64, 1, 1) and (out.numpy() == 0.0).all()
     kept = json.load(open(tmp_path / "ew_tile_proof.json"))
     recs = [r for b in kept["stamps"].values() for r in b["variants"].values()
-            if r["kernel"] == "mul_scalar_strided_nd_kernel"]
+            if r["kernel"] == "binary_strided.mul_scalar_strided_nd"]
     assert recs and [4096, 2, 3] not in recs[0]["passed"]
 
 
@@ -255,7 +255,7 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
             assert np.array_equal(got[r][keep], x[r][keep]) and np.all(np.isneginf(got[r][~keep]))
     check()
     tab = ew_proof.table()
-    (vid, rec), = [(v, r) for v, r in tab.kept.items() if r["kernel"] == "_token_bitmask_kernel"]
+    (vid, rec), = [(v, r) for v, r in tab.kept.items() if r["kernel"] == "token_bitmask"]
     assert rec["refused"] is None and len(rec["passed"]) >= 3
     assert rec["dissent"] == [] and rec["faults"] == []
     struck = [t for t in rec["passed"] if t[:2] == [2048, 8]]
@@ -277,5 +277,5 @@ def test_a_one_d_kernel_far_above_the_largest_tile_agrees_on_every_candidate(mon
     x = np.arange(n, dtype=np.float32)
     out = EW.mul(Tensor.from_numpy(x), 3.0).numpy()
     assert np.array_equal(out, x * 3.0)
-    recs = [r for r in ew_proof.table().kept.values() if r["kernel"] == "mul_scalar_kernel"]
+    recs = [r for r in ew_proof.table().kept.values() if r["kernel"] == "mul.scalar"]
     assert recs and recs[0]["dissent"] == [] and recs[0]["refused"] is None
