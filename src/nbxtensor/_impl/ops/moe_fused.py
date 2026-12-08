@@ -92,7 +92,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     logs then). log_memory: log the device's live bytes around a host promotion."""
     _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights)
     c = _Call(top_k, num_experts, store, layer, dump, label)
-    c.act_dev = hidden_states.device_idx
+    c.act_dev = hidden_states._device_idx
     _use(c.act_dev)
     blended = topk_indices is not None or topk_weights is not None
     if blended:
@@ -357,12 +357,12 @@ def _log_placement(c: _Call, dev: int, hidden, scores, aligned) -> None:
     s, e, n = aligned
     g = c.tables.gate_ptrs[dev]
     _log.debug(f"[MOE_DIAG] {c.label} dev={dev} act_dev={c.act_dev} "
-               f"h=(d{hidden.device_idx},{hidden.shape},{hidden.data_ptr():#x}) "
-               f"scores=(d{scores.device_idx},{scores.shape}) "
-               f"sorted=(d{s.device_idx},{s.shape}) "
-               f"expids=(d{e.device_idx},{e.shape}) "
-               f"npad=(d{n.device_idx}) "
-               f"tbl_gate=(d{g.device_idx},{g.shape},{g.data_ptr():#x}) "
+               f"h=(d{hidden._device_idx},{hidden.shape},{hidden.data_ptr():#x}) "
+               f"scores=(d{scores._device_idx},{scores.shape}) "
+               f"sorted=(d{s._device_idx},{s.shape}) "
+               f"expids=(d{e._device_idx},{e.shape}) "
+               f"npad=(d{n._device_idx}) "
+               f"tbl_gate=(d{g._device_idx},{g.shape},{g.data_ptr():#x}) "
                f"M={c.M} topk={c.top_k}")
 
 

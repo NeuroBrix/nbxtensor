@@ -449,7 +449,7 @@ class FrozenPlan:
                     f"ZERO FALLBACK: replay boundary slot {slot}: {tuple(new.shape)}/{new.nbx_dtype} vs frozen "
                     f"{tuple(frozen.shape)}/{frozen.nbx_dtype} — the bucket signature should have caught this")
             _scan_copied += 1
-            DeviceAllocator.set_device(frozen.device_idx)
+            DeviceAllocator.set_device(frozen._device_idx)
             copy_into(frozen, new)
         return _scan_copied
 

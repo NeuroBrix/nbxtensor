@@ -32,7 +32,7 @@ def card():
 
 
 def _host(t, npd):
-    DA.device_synchronize(t.device_idx)
+    DA.device_synchronize(t.device.index)
     out = np.empty(tuple(t.shape), dtype=npd)
     DA.memcpy(out.ctypes.data, t.data_ptr(), t.nbytes(), 2)
     return out

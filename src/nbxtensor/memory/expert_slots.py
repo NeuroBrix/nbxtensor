@@ -126,7 +126,7 @@ class ExpertSlotStore:
         li = self.layer_index[layer]
         for e in range(self.n_experts):
             for i, t in enumerate(host(e)):
-                if (not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous()
+                if (not isinstance(t, Tensor) or t._device != "cpu" or not t.is_contiguous()
                         or (tuple(t.shape), t.nbx_dtype) != self._shape[i] or not t.is_pinned):
                     raise RuntimeError(
                         f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is not a contiguous page-locked host "
@@ -315,7 +315,7 @@ class ExpertSlotStore:
         """One geometry per component: projection `i` of expert `e` is a contiguous host tensor of the store's shape
         and dtype, or the call is refused by name (`does`: what this store does with a host expert)."""
         if (not isinstance(s, Tensor) or (tuple(s.shape), s.nbx_dtype) != self._shape[i]
-                or not s.is_contiguous() or s.raw_device != "cpu"):
+                or not s.is_contiguous() or s._device != "cpu"):
             raise RuntimeError(
                 f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                 f"{type(s).__name__} {tuple(getattr(s, 'shape', ()))} on "
@@ -439,7 +439,7 @@ class HeldExperts:
         total = 0
         for key, triples in layers.items():
             for t in (t for trip in triples for t in trip):
-                if not isinstance(t, Tensor) or t.raw_device != "cpu" or not t.is_contiguous():
+                if not isinstance(t, Tensor) or t._device != "cpu" or not t.is_contiguous():
                     raise RuntimeError(
                         f"ZERO FALLBACK: an expert of {key!r} held on card {self.device_idx} is "
                         f"{type(t).__name__} on {getattr(t, '_device', '?')}; the card is filled from contiguous "

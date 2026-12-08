@@ -471,8 +471,8 @@ def _prepare_binary(a, b):
     # into launch scalars). The *_scalar_dev kernels load the scalar
     # in-register with bit-exact host-path arithmetic (2026-08-15).
     def _dev_scalar(x):
-        # Tensor.device returns self (its own device context) — the
-        # canonical device string lives in _device ('cuda' / 'cpu').
+        # the allocator's own token lives in _device ('cuda' for any card,
+        # 'cpu' for the host); t.device is the public Device.
         return (isinstance(x, Tensor) and getattr(x, 'ndim', None) == 0
                 and str(getattr(x, '_device', 'cpu')).startswith('cuda'))
 

@@ -28,7 +28,7 @@ def penalize_repeats(logits, seen_ids, penalty: float):
     ids = seen_ids.numpy().reshape(-1) if isinstance(seen_ids, Tensor) else np.asarray(list(seen_ids))
     row = logits.to(DType.float32).numpy().reshape(-1)
     apply_repetition_penalty(row, ids.tolist(), penalty)
-    logits.copy_(Tensor.from_numpy(row.reshape(logits.shape), device=logits.device_idx))
+    logits.copy_(Tensor.from_numpy(row.reshape(logits.shape), device=logits._device_idx))
     return logits
 
 
@@ -40,4 +40,4 @@ def outside_nucleus(cumulative, top_p: float):
     past = E.gt(cumulative, top_p).numpy()
     shifted = np.zeros_like(past)
     shifted[..., 1:] = past[..., :-1]
-    return Tensor.from_numpy(shifted, device=cumulative.device_idx)
+    return Tensor.from_numpy(shifted, device=cumulative._device_idx)

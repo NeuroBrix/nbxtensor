@@ -66,7 +66,7 @@ def release_weights(weights: dict) -> bool:
         return False
     ties = tied.before_release(weights)
     devs = {getattr(a, "device_idx", None) for a in (arenas or {}).values()} - {None}
-    devs |= {t.device_idx for t in weights.values() if isinstance(t, Tensor)}
+    devs |= {t._device_idx for t in weights.values() if isinstance(t, Tensor)}
     for d in sorted(devs):
         DeviceAllocator.device_synchronize(d)
     arenas = None                                   # the dict's references are the last: its clear frees them

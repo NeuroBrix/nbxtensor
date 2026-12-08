@@ -2006,7 +2006,7 @@ def _stream_draw(kind, shape, dtype, device):
     if not rng_stream.active():
         return None
     arr = rng_stream.next_normal(shape) if kind == "normal" else rng_stream.next_uniform(shape)
-    if isinstance(device, Tensor):            # a tensor is its own device context (Tensor.device)
+    if isinstance(device, Tensor):            # a tensor given as the device names its own card
         DeviceAllocator.set_device(int(device._device_idx))
     elif device is not None and ":" in str(device):
         DeviceAllocator.set_device(int(str(device).split(":")[1]))

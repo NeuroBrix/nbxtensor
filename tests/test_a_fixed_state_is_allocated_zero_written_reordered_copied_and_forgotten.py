@@ -200,7 +200,7 @@ def test_a_write_that_is_not_the_declarations_is_refused_by_name(host, kind):
 
 def test_each_op_has_its_buffer_on_the_card_it_is_placed_on(host):
     s = _state("recurrent", devices=[0, 1, 1])
-    assert [s.tensor(op).device_idx for op in OPS] == [0, 1, 1]
+    assert [s.tensor(op).device.index for op in OPS] == [0, 1, 1]
     assert [host[s.tensor(op).data_ptr()][1] for op in OPS] == [0, 1, 1]
     for devices in ([0, 1], [0, 1, -1], "cuda:0", None):
         with pytest.raises(ValueError, match="devices"):

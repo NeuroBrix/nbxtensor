@@ -50,7 +50,7 @@ def test_the_library_s_weights_are_released_after_every_device_holding_them_drai
     w = Tensor.from_numpy(np.zeros(4, np.float32))
     weights = {"w": w, "_arenas": {"3": Freed(3), "3#1": _Arena()}}
     assert memory_pool.release_weights(weights) is True and weights == {}
-    assert driver == [("sync", d) for d in sorted({3, w.device_idx})] + [("freed", 3), ("empty",)], driver
+    assert driver == [("sync", d) for d in sorted({3, w._device_idx})] + [("freed", 3), ("empty",)], driver
 
 
 def test_another_library_s_weights_are_left_alone_and_an_empty_arena_set_drains_nothing(driver):

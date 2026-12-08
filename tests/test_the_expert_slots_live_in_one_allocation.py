@@ -114,7 +114,7 @@ def test_the_slots_carry_the_experts_own_geometry(driver):
         assert [(tuple(t.shape), t.nbx_dtype) for t in slot] == [((INTER, HIDDEN), DType.bfloat16),
                                                               ((INTER, HIDDEN), DType.bfloat16),
                                                               ((HIDDEN, INTER), DType.bfloat16)]
-        assert all(t.raw_device == "cuda" and t.is_contiguous() for t in slot)
+        assert all(t.device.kind != "cpu" and t.is_contiguous() for t in slot)
 
 
 def test_release_lets_the_arena_go(driver):

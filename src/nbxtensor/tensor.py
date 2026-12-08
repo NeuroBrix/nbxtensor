@@ -430,6 +430,13 @@ def _fill_constant(t: 'Tensor', value) -> 'Tensor':
 # Tensor
 # ============================================================================
 
+@functools.lru_cache(maxsize=None)
+def _device_named(kind: str, index: int):
+    """One `nbxtensor.Device` per (kind, index), made and checked once: a tensor's `device` is read on every op."""
+    from nbxtensor.device import Device
+    return Device(kind, index)
+
+
 def _device_index(device, door: str) -> int:
     """The runtime ordinal a copy to a device names: a `nbxtensor.Device` or its text ("metal:0") of the backend in
     force, or the ordinal itself (the device doors' own rule, `nbxtensor.device`). The host, or another backend's
@@ -600,28 +607,12 @@ class Tensor:
         return self._dtype
 
     @property
-    def device(self):
-        """Device descriptor. Returns self (Tensor is its own device context)."""
-        return self
-
-    @property
-    def type(self) -> str:
-        """Device type string for device.type compatibility."""
-        return self._device
-
-    @property
-    def index(self) -> int:
-        """Device index for device.index compatibility."""
-        return 0  # default GPU 0
-
-    @property
-    def device_idx(self) -> int:
-        """The card this tensor's memory is on (the allocator's device index)."""
-        return self._device_idx
-
-    @property
-    def raw_device(self) -> str:
-        return self._device
+    def device(self) -> "Device":
+        """The device this tensor's memory is on, a `nbxtensor.Device`: the host ("cpu:0") or the card of the
+        backend in force at the allocator's index ("metal:0", "cuda:1"). `t.device.kind` and `t.device.index` are
+        the one way to read it."""
+        return _device_named("cpu" if self._device == "cpu" else _rt.gpu_backend(),
+                             0 if self._device == "cpu" else int(self._device_idx))
 
     @property
     def ndim(self) -> int:

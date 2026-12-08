@@ -47,6 +47,6 @@ def test_new_tensor_takes_the_tensor_s_dtype_and_card_and_leaves_the_current_dev
     like = Tensor.zeros((2, 3), dtype=DType.float16, device="cuda:0")
     before = DeviceAllocator.get_device()
     t = like.new_tensor(np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
-    assert t.nbx_dtype == DType.float16 and t.device_idx == like.device_idx
+    assert t.nbx_dtype == DType.float16 and t.device == like.device
     assert DeviceAllocator.get_device() == before
     assert np.array_equal(t.to(DType.float32).numpy(), np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
