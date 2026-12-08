@@ -202,14 +202,28 @@ def main() -> int:
 
     bench_rows: List[Dict[str, Any]] = []
     from triton.runtime.autotuner import Autotuner as _Autotuner
+    from nbxtensor.memory.allocator import DeviceAllocator as _DA
     _orig_at_run = _Autotuner.run
+    _orig_drv_malloc = _DA._driver_malloc
+    _orig_drv_free = _DA._driver_free
     _at_calls = [0]
+    _drv_calls = [0, 0]
 
     def _counted_at_run(self, *a, **kw):
         _at_calls[0] += 1
         return _orig_at_run(self, *a, **kw)
 
+    def _counted_drv_malloc(*a, **kw):
+        _drv_calls[0] += 1
+        return _orig_drv_malloc(*a, **kw)
+
+    def _counted_drv_free(*a, **kw):
+        _drv_calls[1] += 1
+        return _orig_drv_free(*a, **kw)
+
     _Autotuner.run = _counted_at_run
+    _DA._driver_malloc = staticmethod(_counted_drv_malloc)
+    _DA._driver_free = staticmethod(_counted_drv_free)
     try:
         for name, nbx_fn, th_fn in ops:
             obs = _LaunchRecorder()
@@ -223,8 +237,12 @@ def main() -> int:
                 warmup_events = list(obs.events)
                 obs.events.clear()
                 _at_calls[0] = 0
+                _drv_calls[0] = 0
+                _drv_calls[1] = 0
                 nbx_ms, nbx_spread = _bench_ms(nbx_fn, sync_nbx, warmup=10, rep=200, repeats=3)
                 at_timed_calls = _at_calls[0]
+                drv_malloc_timed = _drv_calls[0]
+                drv_free_timed = _drv_calls[1]
                 timed_events = list(obs.events)
             finally:
                 LO.set_launch_observer(None)
@@ -249,10 +267,14 @@ def main() -> int:
                 "swept_or_miss_timed": swept_in_timed,
                 "autotuner_run_calls_warmup": at_warmup_calls,
                 "autotuner_run_calls_timed": at_timed_calls,
+                "driver_malloc_calls_timed": drv_malloc_timed,
+                "driver_free_calls_timed": drv_free_timed,
                 "certified_only": bool(CERT.certified_only()),
             })
     finally:
         _Autotuner.run = _orig_at_run
+        _DA._driver_malloc = staticmethod(_orig_drv_malloc)
+        _DA._driver_free = staticmethod(_orig_drv_free)
 
     profiles: Dict[str, List[Dict[str, Any]]] = {}
     for pname, pfn in [

@@ -267,6 +267,7 @@ class DeviceAllocator:
     # The segments, their blocks and the free index live in ONE `memory.pool.SegmentPool` (`_POOL`, set below the
     # class): the same object Prism's pricing replays (`memory.pool.simulate`).
     _pool_enabled: bool = False                      # set by _maybe_init_pool() from env
+    _pool_enabled_init: bool = False
     #: Callables `(dev) -> bytes released` the engine registers for memory it caches outside the pool (a recorded
     #: replay plan's slab, `triton/replay.release_idle_slabs`), called on a malloc refused after the pool's flush.
     _idle_reclaimers: list = []
@@ -471,7 +472,7 @@ class DeviceAllocator:
     def _maybe_init_pool() -> None:
         """One-shot read of the NBX_ALLOC_POOL env var (default on;
         `0` disables the pool). Cached on the class."""
-        if not hasattr(DeviceAllocator, '_pool_enabled_init'):
+        if not DeviceAllocator._pool_enabled_init:
             DeviceAllocator._pool_enabled = _pool_switch()
             DeviceAllocator._pool_enabled_init = True
             if os.environ.get("NBX_ALLOC_STATS", "0") == "1":
@@ -631,7 +632,7 @@ class DeviceAllocator:
         """Public API: release the pool-cached blocks of device `dev` (None: every device) back to the driver.
         Returns total bytes freed. Safe to call when pool is disabled
         (no-op). Useful between phases to defragment proactively."""
-        if DeviceAllocator._POOL is None:
+        if not DeviceAllocator._pool_enabled_init:
             DeviceAllocator._maybe_init_pool()
         if not DeviceAllocator._pool_enabled:
             return 0
@@ -1049,7 +1050,7 @@ class DeviceAllocator:
         """
         if nbytes == 0:
             return 0
-        if DeviceAllocator._POOL is None:
+        if not DeviceAllocator._pool_enabled_init:
             DeviceAllocator._maybe_init_pool()
         dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
 
@@ -1205,7 +1206,7 @@ class DeviceAllocator:
             return
         if not ptr:
             return
-        if DeviceAllocator._POOL is None:
+        if not DeviceAllocator._pool_enabled_init:
             DeviceAllocator._maybe_init_pool()
 
         # A pointer issued by a runtime that no longer exists.
