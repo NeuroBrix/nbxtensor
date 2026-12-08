@@ -10,7 +10,7 @@ API = (Path(__file__).resolve().parents[1] / "docs" / "API.md").read_text(encodi
 
 NAMES = [("nbxtensor.device", "Device"), ("nbxtensor.errors", "DeviceNotNamed"), ("nbxtensor.device", "available"),
          ("nbxtensor.device", "properties"), ("nbxtensor.device", "DeviceProperties"),
-         ("nbxtensor.memory", "empty_cache"), ("nbxtensor.memory", "stats"), ("nbxtensor.memory", "AllocatorStats"),
+         ("nbxtensor.memory", "release_cached"), ("nbxtensor.memory", "stats"), ("nbxtensor.memory", "AllocatorStats"),
          ("nbxtensor.io.reader", "Reader"), ("nbxtensor.memory.streams", "Stream"),
          ("nbxtensor.memory.streams", "Event"), ("nbxtensor.memory.streams", "copy_async"),
          ("nbxtensor.memory.host_pin", "HostPin"), ("nbxtensor.memory.host_pin", "pin_host_buffer"),

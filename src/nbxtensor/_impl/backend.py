@@ -7,8 +7,32 @@ any public API or engine caller.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import importlib
-from typing import Any, Callable, Optional, Protocol, runtime_checkable
+from typing import Any, Callable, Optional, Protocol, Tuple, runtime_checkable
+
+
+@dataclass(frozen=True)
+class TensorDesc:
+    """Plain-data FFI tensor descriptor mapped one-to-one by a Rust driver backend."""
+
+    ptr: int
+    shape: Tuple[int, ...]
+    strides: Tuple[int, ...]
+    dtype: str
+    device: str
+
+
+def describe_tensor(tensor: Any) -> TensorDesc:
+    """Extract plain FFI data (ptr, shape, strides, dtype, device) from a Tensor-like object."""
+    ptr = int(getattr(tensor, "data_ptr")() if callable(getattr(tensor, "data_ptr", None)) else getattr(tensor, "ptr", 0))
+    shape = tuple(int(s) for s in getattr(tensor, "shape", ()))
+    strides_attr = getattr(tensor, "stride", None)
+    strides = tuple(int(s) for s in (strides_attr() if callable(strides_attr) else getattr(tensor, "strides", ())))
+    dt = getattr(tensor, "nbx_dtype", None) or getattr(tensor, "dtype", "")
+    dtype = getattr(dt, "name", str(dt))
+    device = str(getattr(tensor, "device", ""))
+    return TensorDesc(ptr=ptr, shape=shape, strides=strides, dtype=dtype, device=device)
 
 
 @runtime_checkable

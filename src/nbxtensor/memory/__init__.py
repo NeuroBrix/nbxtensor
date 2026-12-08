@@ -195,19 +195,18 @@ from nbxtensor.memory.streams import Event, Stream, copy_async  # noqa: E402
 from nbxtensor.memory.peak_sampler import PeakSampler  # noqa: E402  (threading only: no device opened)
 
 
-def release_cached() -> int:
-    """Every block the pool keeps parked given back to the driver; the bytes freed (0 with the pool off)."""
-    return _allocator().release_cached()
-
-
-def empty_cache(device=None) -> int:
-    """The blocks the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given
-    back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.release_cached`). Host memory has no
-    device pool: a "cpu" device is refused naming `release_host_pinned`."""
+def release_cached(device=None) -> int:
+    """Every block the pool keeps parked on `device` (`Device` or ordinal; None: every device) given back to the
+    driver; returns bytes freed (0 with the pool off)."""
     if device is None:
         return _allocator().release_cached()
     from nbxtensor.device import _ordinal
-    return _allocator().release_cached(_ordinal(device, "memory.empty_cache", "memory.release_host_pinned()"))
+    return _allocator().release_cached(_ordinal(device, "memory.release_cached", "memory.release_host_pinned()"))
+
+
+def reset_for_test() -> None:
+    """Reset allocator pool state between unit tests without touching private allocator attributes."""
+    _allocator().reset_for_test()
 
 
 @dataclass(frozen=True)
@@ -280,7 +279,7 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "reset_bytes_peak", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
            "device_total_bytes", "free_memory_mb", "driver_bytes_peak", "host_pinned_allocated",
            "release_host_pinned", "host_pinned_pool_stats", "host_pinned_pool", "release_cached",
-           "empty_cache", "AllocatorStats", "stats", "return_to_driver", "open_window", "window_start",
+           "reset_for_test", "PagedKVCache", "AllocatorStats", "stats", "return_to_driver", "open_window", "window_start",
            "close_window", "register_idle_reclaimer", "weight_arenas", "HostPinnedPool",
            "Event", "Stream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",
            "release_store", "store_held_bytes", "store_contents", "StackedSlabPromotion"]
@@ -291,6 +290,9 @@ def __getattr__(name):
     if name == "StackedSlabPromotion":
         from nbxtensor.ops.moe_fused import StackedSlabPromotion
         return StackedSlabPromotion
+    if name == "PagedKVCache":
+        from nbxtensor.memory.paged_kv import PagedKVCache
+        return PagedKVCache
     import importlib
     stores = importlib.import_module("nbxtensor.memory.slot_stores")
     if name in stores.__all__:

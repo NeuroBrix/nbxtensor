@@ -1,6 +1,6 @@
 """Generic async DMA copy stream, event, and tensor copy primitives.
 
-Pure `torch.cuda.Stream` / `torch.cuda.Event` / `copy_async` equivalents over
+Own-nomenclature `Stream`, `Event`, and `copy_async` primitives over
 `DeviceAllocator` stream/event/memcpy_async APIs. Zero serving, scheduling, or
 model logic; 100% Torch-free.
 """
@@ -73,13 +73,13 @@ class Event:
         """Block the host thread until this event completes."""
         self._ops.event_synchronize(self._handle)
 
-    def elapsed_time(self, end_event: "Event") -> float:
-        """Return elapsed milliseconds from ``self`` to ``end_event``."""
-        if not self._enable_timing or not getattr(end_event, "_enable_timing", True):
+    def ms_since(self, start_event: "Event") -> float:
+        """Return elapsed milliseconds from `start_event` to `self`."""
+        if not self._enable_timing or not getattr(start_event, "_enable_timing", True):
             raise RuntimeError(
-                "elapsed_time requires both NBXEvents to be created with enable_timing=True"
+                "ms_since requires both Events to be created with enable_timing=True"
             )
-        return float(self._ops.event_elapsed_ms(self._handle, _event_handle(end_event)))
+        return float(self._ops.event_elapsed_ms(_event_handle(start_event), self._handle))
 
     def close(self) -> None:
         """Destroy the underlying event handle if owned (idempotent)."""
@@ -100,7 +100,7 @@ class Event:
 
 
 class Stream:
-    """Generic GPU execution/copy stream (equivalent to ``torch.cuda.Stream``)."""
+    """Generic GPU execution and copy stream."""
 
     __slots__ = ("_handle", "_device_idx", "_owns", "_ops", "_closed")
 
@@ -146,24 +146,23 @@ class Stream:
         """Block the host thread until all enqueued work on this stream finishes."""
         self._ops.stream_synchronize(self._handle)
 
-    def record_event(self, event: Optional[Event] = None) -> Event:
-        """Record ``event`` (or a newly created ordering event) on this stream."""
+    def mark(self, event: Optional[Event] = None) -> Event:
+        """Record `event` (or a newly created ordering event) on this stream."""
         if event is None:
             event = Event(enable_timing=False, _ops=self._ops)
         event.record(self)
         return event
 
-    def wait_event(self, event: Union[Event, int]) -> None:
-        """Make this stream wait for ``event`` without blocking the host."""
-        self._ops.stream_wait_event(self._handle, _event_handle(event))
-
-    def wait_stream(self, other: "Stream") -> None:
-        """Order all future work on ``self`` after all currently enqueued work on ``other``."""
-        ev = other.record_event()
-        try:
-            self.wait_event(ev)
-        finally:
-            ev.close()
+    def after(self, event_or_stream: Union[Event, "Stream", int]) -> None:
+        """Order future work on this stream after `event_or_stream` without blocking the host."""
+        if isinstance(event_or_stream, Stream):
+            ev = event_or_stream.mark()
+            try:
+                self._ops.stream_wait_event(self._handle, _event_handle(ev))
+            finally:
+                ev.close()
+            return
+        self._ops.stream_wait_event(self._handle, _event_handle(event_or_stream))
 
     def close(self) -> None:
         """Destroy the underlying stream handle if owned (idempotent)."""

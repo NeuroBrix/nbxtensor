@@ -40,3 +40,10 @@ def test_backend_seam_swaps_driver_and_routes_door():
         assert _door._op("zeros")((2, 3)) == ("resolved", "zeros", ((2, 3),), {})
     finally:
         seam.set_backend(prev)
+
+
+def test_tensor_desc_is_plain_ffi_data():
+    from types import SimpleNamespace
+    t = SimpleNamespace(data_ptr=lambda: 0x1234, shape=(2, 3), stride=lambda: (3, 1), dtype="f16", device="cuda:0")
+    desc = seam.describe_tensor(t)
+    assert desc == seam.TensorDesc(ptr=0x1234, shape=(2, 3), strides=(3, 1), dtype="f16", device="cuda:0")
