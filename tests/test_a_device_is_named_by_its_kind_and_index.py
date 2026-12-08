@@ -57,3 +57,35 @@ def test_naming_a_device_opens_no_runtime():
             "'triton'))))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "[]", out
+
+
+def test_device_default_reads_backend_facts_and_handles_no_runtime(monkeypatch):
+    from nbxtensor.backend import runtime
+    from nbxtensor import device as dev_mod
+
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "metal")
+    monkeypatch.setattr(dev_mod, "count", lambda: 1)
+    monkeypatch.setattr(dev_mod, "current", lambda: 0)
+    assert Device.default() == Device("metal", 0)
+
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "hip")
+    monkeypatch.setattr(dev_mod, "count", lambda: 2)
+    monkeypatch.setattr(dev_mod, "current", lambda: 1)
+    assert Device.default() == Device("hip", 1)
+
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(dev_mod, "count", lambda: 0)
+    assert Device.default() == Device("cpu", 0)
+
+    def _query_refused():
+        raise dev_mod.DeviceQueryError("driver refused count")
+
+    monkeypatch.setattr(dev_mod, "count", _query_refused)
+    with pytest.raises(dev_mod.DeviceQueryError, match="driver refused count"):
+        Device.default()
+
+    def _no_runtime():
+        raise runtime.NoGpuRuntime("no GPU runtime")
+
+    monkeypatch.setattr(runtime, "gpu_backend", _no_runtime)
+    assert Device.default() == Device("cpu", 0)
