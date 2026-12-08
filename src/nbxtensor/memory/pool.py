@@ -551,3 +551,21 @@ def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, ali
         else:
             raise ValueError(f"simulate: an event is ('alloc' | 'free', key, nbytes), not {kind!r}")
     return Simulation(peak, peak_live, parked, refusals, maps, unmaps)
+
+__all__ = [
+    "POOL_ALIGN",
+    "POOL_SPLIT_MIN",
+    "POOL_SMALL_BYTES",
+    "POOL_SMALL_SEGMENT_BYTES",
+    "parks_freed_blocks",
+    "parked_cap_bytes",
+    "fit_slack",
+    "SegmentPool",
+    "Range",
+    "range_add",
+    "range_extend",
+    "range_unmapped",
+    "range_reclaimable",
+    "Simulation",
+    "simulate",
+]

@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
 _EXCLUDED_PREFIXES = ("memory/", "ops/", "dtype/", "backend/", "functional/", "nn/", "quant/")
 _EXCLUDED_FILES = {"tensor.py"}
 
-# Ratchet: remaining memory/ modules that do not yet declare __all__ (goes down to 0).
-_MEMORY_MISSING_ALL_CAP = 31
+# Ratchet: remaining memory/ modules that do not yet declare __all__ (reached 0).
+_MEMORY_MISSING_ALL_CAP = 0
 
 
 def _has_all(tree: ast.Module) -> bool:

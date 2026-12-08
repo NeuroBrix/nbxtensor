@@ -245,3 +245,9 @@ def copy_async(
             kind=kind,
         )
     return dst
+
+__all__ = [
+    "NBXEvent",
+    "NBXStream",
+    "copy_async",
+]

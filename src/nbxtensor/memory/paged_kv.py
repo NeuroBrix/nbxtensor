@@ -701,3 +701,14 @@ def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, sta
             lse = np.where(den > 0, safe + np.log(np.where(den > 0, den, 1.0)), -np.inf)
     res = NBXTensor.from_numpy(out.astype(np.float32).reshape(1, nheads, rows, -1), device=dev)
     return res.to(q._dtype) if q._dtype != NBXDtype.float32 else res
+
+__all__ = [
+    "PagedTritonKVCache",
+    "device_length",
+    "device_positions",
+    "keys_seq_major",
+    "one_head_per_group",
+    "chunk_mask",
+    "require_causal_mask",
+    "chunk_attention",
+]

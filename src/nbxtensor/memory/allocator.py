@@ -2171,3 +2171,11 @@ class DeviceAllocator:
 
 #: the pool of every device's segments (memory/pool.py), its block sizes mirrored in the per-pointer tables
 DeviceAllocator._POOL = SegmentPool(on_block=DeviceAllocator._block_reported)
+
+__all__ = [
+    "ImpossibleExtentError",
+    "DeviceOOMError",
+    "DeviceQueryError",
+    "AllocatorInterceptor",
+    "DeviceAllocator",
+]

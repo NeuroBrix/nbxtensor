@@ -105,3 +105,8 @@ class HostSpill:
         self.k = [None] * self.num_layers
         self.v = [None] * self.num_layers
         self.held = [0] * self.num_layers
+
+__all__ = [
+    "spill_bytes_per_position",
+    "HostSpill",
+]

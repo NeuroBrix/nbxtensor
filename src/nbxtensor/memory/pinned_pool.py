@@ -310,3 +310,12 @@ def empty_host_pinned_cache() -> int:
 def host_pinned_pool_stats() -> Dict[str, Optional[int]]:
     """Return ``stats()`` for the default ``CachingHostAllocator``."""
     return get_pinned_host_allocator().stats()
+
+__all__ = [
+    "DEFAULT_MIN_BUCKET_BYTES",
+    "CachingHostAllocator",
+    "get_pinned_host_allocator",
+    "set_pinned_host_allocator",
+    "empty_host_pinned_cache",
+    "host_pinned_pool_stats",
+]

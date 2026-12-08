@@ -461,3 +461,8 @@ class HeldExperts:
     def release(self) -> None:
         self.layers = {}
         self._arena = None
+
+__all__ = [
+    "ExpertSlotStore",
+    "HeldExperts",
+]

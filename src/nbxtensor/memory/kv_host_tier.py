@@ -222,3 +222,10 @@ class PrefixIndex:
         for n in self._nodes():
             c[n.where] += 1
         return c
+
+__all__ = [
+    "HostPagePool",
+    "sequence_pages",
+    "host_tier_pages",
+    "PrefixIndex",
+]

@@ -196,3 +196,13 @@ def chunk_by_replay(device: int, granularity: int, ks: Sequence[int], reps: int,
         if verdict:
             return chunk, times
     return None, times
+
+__all__ = [
+    "TRACES_DIR",
+    "traces",
+    "load_trace",
+    "replay_trace",
+    "vmm_granularity",
+    "first_replay",
+    "chunk_by_replay",
+]
