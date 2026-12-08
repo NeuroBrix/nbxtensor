@@ -1122,24 +1122,40 @@ def specialize_arg(arg, specialize: bool = True, align: bool = True):
     is None when the parameter is not specialised at all."""
     if arg is None:
         return ("constexpr", None)
+    t_arg = type(arg)
+    if t_arg is int:
+        if specialize and arg == 1:
+            return ("constexpr", 1)
+        if _INT32_MIN <= arg < _INT32_MAX:
+            ty = "i32"
+        elif _INT64_MIN <= arg < _INT64_MAX:
+            ty = "i64"
+        elif 0 <= arg < 2 ** 64:
+            ty = "u64"
+        else:
+            raise RuntimeError(f"NeuroBrix launcher: integer argument out of range: {arg}")
+        if not specialize:
+            return (ty, None)
+        return (ty, "D" if (align and (arg & 15) == 0) else "")
+    if t_arg is float:
+        return ("fp32", None)
+    if t_arg is bool:
+        return ("u1", None)
     if hasattr(arg, "data_ptr") and hasattr(arg, "dtype"):
         dt = arg.dtype
-        # The pointee's spelling is a property of the dtype, not of the call: computing it per
-        # launch cost six string operations per pointer argument, and a decode step launches six
-        # hundred kernels of fifteen to twenty arguments each (2026-09-08).
         ty = _PTR_TY.get(dt)
         if ty is None:
             name = getattr(dt, "name", None) or str(dt).split(".")[-1]
             ty = _PTR_TY[dt] = "*" + _POINTEE.get(str(name), str(name))
         if not specialize:
             return (ty, None)
-        return (ty, "D" if (align and int(arg.data_ptr()) % 16 == 0) else "")
+        return (ty, "D" if (align and (int(arg.data_ptr()) & 15) == 0) else "")
     if isinstance(arg, bool):
         return ("u1", None)
     if isinstance(arg, int):
         if specialize and arg == 1:
             return ("constexpr", 1)
-        if type(arg) is not int and getattr(arg, "nbx_int64", False):
+        if getattr(arg, "nbx_int64", False):
             ty = "i64"          # an integer its maker declares 64-bit (`ops/ew_synthetic.Int64`): a small value of a wide binary
         elif _INT32_MIN <= arg < _INT32_MAX:
             ty = "i32"
@@ -1151,7 +1167,7 @@ def specialize_arg(arg, specialize: bool = True, align: bool = True):
             raise RuntimeError(f"NeuroBrix launcher: integer argument out of range: {arg}")
         if not specialize:
             return (ty, None)
-        return (ty, "D" if (align and arg % 16 == 0) else "")
+        return (ty, "D" if (align and (arg & 15) == 0) else "")
     if isinstance(arg, float):
         return ("fp32", None)
     try:
@@ -1182,13 +1198,16 @@ def _param_table(kernel):
 def nbx_binder(kernel, args, kwargs):
     """(bound_args, specialization, options) — the same triple Triton's
     generated binder returns, from the kernel's parameter list."""
+    ptable = _param_table(kernel)
+    n_pos = len(args)
+    if n_pos > len(ptable):
+        raise TypeError(f"NeuroBrix launcher: {kernel.__name__}() takes {len(kernel.params)} arguments, {n_pos} given")
     bound = {}
     spec = []
-    positional = list(args)
     options = dict(kwargs)
-    for i, (name, is_constexpr, has_default, default, specialize_p, align_p, ann) in enumerate(_param_table(kernel)):
-        if i < len(positional):
-            value = positional[i]
+    for i, (name, is_constexpr, has_default, default, specialize_p, align_p, ann) in enumerate(ptable):
+        if i < n_pos:
+            value = args[i]
         elif name in options:
             value = options.pop(name)
         elif has_default:
@@ -1199,19 +1218,15 @@ def nbx_binder(kernel, args, kwargs):
         if is_constexpr:
             spec.append(("constexpr", value))
             continue
-        specialize = specialize_p
-        align = align_p
         if ann:
             if isinstance(ann, str) and (ann == "u1" or ann[:2] in ("fp", "bf")):
-                specialize = False
-            if specialize:
-                spec.append((ann,) + tuple(specialize_arg(value, True, align)[1:]))
+                spec.append((ann, None))
+            elif specialize_p:
+                spec.append((ann,) + tuple(specialize_arg(value, True, align_p)[1:]))
             else:
                 spec.append((ann, None))
             continue
-        spec.append(specialize_arg(value, specialize, align))
-    if len(positional) > len(_param_table(kernel)):
-        raise TypeError(f"NeuroBrix launcher: {kernel.__name__}() takes {len(kernel.params)} arguments, {len(positional)} given")
+        spec.append(specialize_arg(value, specialize_p, align_p))
     return bound, spec, options
 
 

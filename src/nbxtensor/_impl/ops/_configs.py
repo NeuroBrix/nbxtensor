@@ -199,6 +199,19 @@ def _announce_first_sweep(tuned):
             if sweeps:
                 with _slab.unmeasured():
                     result = original(*args, **kwargs)
+            elif (not _census.active()
+                  and getattr(tuned, "pre_hook", None) is None
+                  and getattr(tuned, "post_hook", None) is None
+                  and not getattr(tuned, "reset_to_zero", None)
+                  and "grid" in kwargs):
+                cfg = cache[key]
+                merged = dict(kwargs)
+                merged.update(cfg.kwargs)
+                merged["num_warps"] = cfg.num_warps
+                merged["num_stages"] = cfg.num_stages
+                if getattr(cfg, "num_ctas", 1) != 1:
+                    merged["num_ctas"] = cfg.num_ctas
+                result = tuned.fn.run(*args, **merged)
             else:
                 result = original(*args, **kwargs)
         except Exception as exc:
