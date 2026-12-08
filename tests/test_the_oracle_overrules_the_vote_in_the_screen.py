@@ -69,6 +69,7 @@ class _Tuner:
         self.fn = type("_Fn", (), {"run": staticmethod(lambda *a, **k: None)})()
         self.base_fn = lambda: None
         self.base_fn.__name__ = "fake_kernel"
+        self.__kernel_name__ = "screen_probe.vote"    # its own identity (`kernel_identity`): no oracle is declared for it
 
 
 @pytest.fixture

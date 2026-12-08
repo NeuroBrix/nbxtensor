@@ -61,8 +61,8 @@ def _copy_path(t):
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.dtype.convert import bf16_bits_to_f32
 
-    host = t.to_host()
-    if t.dtype == DType.bfloat16:
+    host = t.to_cpu()
+    if t.nbx_dtype == DType.bfloat16:               # the library's dtype (`.dtype` is Triton's, for kernels)
         return bf16_bits_to_f32(host.numpy().view(np.uint16)).astype(np.float64)
     return np.asarray(host.numpy(), dtype=np.float64)
 
