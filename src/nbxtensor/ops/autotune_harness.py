@@ -1176,7 +1176,7 @@ class LaunchUnderTest:
                 _sync()
                 run_s = time.time() - t_one
                 dev = F.deviation_against(self.out, oracle)
-            except CB.CompileWorkerDied:
+            except (CB.CompileWorkerDied, CB.CompileTargetUnknown):
                 raise                                    # a fault of this library: never certified around
             except Exception as exc:                     # a config that cannot run: counted with its kind, never trusted
                 kind = ("compile did not end" if isinstance(exc, CB.CompileUnbounded) else

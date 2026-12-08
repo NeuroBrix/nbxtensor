@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, Iterable, List
 import logging
+import sys
 
 __all__ = ["reset_announcements", "exclude_refused_configs", "all_refused", "begin_sweep",
            "note_sweep_swap_baseline", "sweep_grew_the_swap", "mark_sweep_unmeasured", "current_budget_ms",
@@ -78,6 +79,24 @@ def _is_backend_refusal(exc: BaseException) -> bool:
     except Exception:                      # the seam is not importable here
         return False
     return is_backend_refusal(exc)
+
+
+def _bounded_bench(original, tuner, args, config, kwargs):
+    """Triton's own timing of one candidate, its compile first under the profile's bound in the run's worker
+    (`compile_bound.precompile`, a cost of nothing when the screen compiled it): every path to the timer is bounded,
+    not only the full screen's (a windowed or unscreened key, a shape whose screen was already run, handed its
+    candidates to the timer, which compiled them in-process with no bound). A candidate whose compile did not end,
+    that the compiler refused or that this card cannot compile now scores `inf`, said once by its text."""
+    from nbxtensor.backend import compile_bound as CB
+    try:
+        CB.precompile(tuner.fn, args, {**kwargs, **(config.all_kwargs() if config is not None else {})})
+    except (CB.CompileUnbounded, CB.CompileRefused, CB.CompileWorkerNoContext) as exc:
+        reason = str(exc).strip().splitlines()[0][:300]
+        if reason not in _ANNOUNCED:
+            _ANNOUNCED.add(reason)
+            print(f"[AUTOTUNE_BENCH] excluded from the timing: {reason}", file=sys.stderr)
+        return list(_INF)
+    return original(tuner, *args, config=config, **kwargs)
 
 
 def exclude_refused_configs(bench: Callable, say: Callable[[str], None] | None = None):
@@ -389,7 +408,7 @@ def install() -> bool:
             _SWEEP["token"] = _token
             note_sweep_swap_baseline()
         _out = exclude_slow_candidates(exclude_refused_configs(
-            lambda: original(self, *args, config=config, **kwargs)),
+            lambda: _bounded_bench(original, self, args, config, kwargs)),
             candidate=f"{getattr(self.base_fn, '__name__', '?')} {config}")()
         _grew = sweep_grew_the_swap()
         if _grew:
