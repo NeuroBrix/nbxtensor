@@ -33,7 +33,7 @@ def _kernel_tl_names():
 def test_the_census_lists_exactly_the_primitives_and_dtypes_of_the_kernel_source():
     calls, dtypes = _kernel_tl_names()
     assert CENSUS["format"] == "nbx-moe-route-census/1"
-    assert CENSUS["kernel"] == "nbxtensor.ops.moe_route.moe_route_kernel"
+    assert CENSUS["kernel"] == "moe_route"                      # the kernel's declared name
     assert set(CENSUS["primitives"]) == calls, f"kernel calls {sorted(calls)}, census {sorted(CENSUS['primitives'])}"
     assert set(CENSUS["dtypes"]) == dtypes
     assert "dot" not in calls and not any(c.startswith("atomic") for c in calls)
@@ -73,4 +73,4 @@ def test_the_certification_harness_registers_the_kernels_synthesis():
     fams = next(n.value for n in tree.body if isinstance(n, ast.Assign) and any(
         isinstance(t, ast.Name) and t.id == "_FAMILIES" for t in n.targets))
     pairs = {k.value: v.id for k, v in zip(fams.keys, fams.values) if isinstance(k, ast.Constant)}
-    assert pairs.get("moe_route_kernel") == "_moe_route"
+    assert pairs.get("moe_route") == "_moe_route"

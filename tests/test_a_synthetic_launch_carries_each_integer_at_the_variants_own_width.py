@@ -295,7 +295,7 @@ CLS = 65536
 class _K:
     """A kernel as `settle` reads it: a name and the module of its function."""
     __name__ = "copy_kernel"
-    fn = type("F", (), {"__module__": "nbxtensor.tensor"})
+    fn = type("F", (), {"__module__": "nbxtensor.tensor", "__kernel_name__": "test.synthetic_copy"})
 
 
 def _home(passed):

@@ -42,7 +42,8 @@ def test_the_launch_is_one_key_of_the_scan_kernel_at_any_length():
     keys = LK.gated_delta_rule_launches(128, 128, F16, F16, F16, F32, F16)
     assert keys == [(LK.GATED_DELTA_RULE, (128, 128, "fp16", "fp16", "fp16", "fp32", "fp16", "fp32", "fp16", "fp32"))]
     assert G.gated_delta_rule_launches is LK.gated_delta_rule_launches
-    assert LK.GATED_DELTA_RULE == f"{G.__name__}.{G.gated_delta_rule_scan_kernel.fn.__name__}"
+    from nbxtensor._impl.kernel_identity import name_of
+    assert LK.GATED_DELTA_RULE == name_of(G.gated_delta_rule_scan_kernel)      # the key names the kernel's declared name
 
 
 @pytest.mark.parametrize("compute", [F16, BF16, "float16", DType.float64])

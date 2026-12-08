@@ -110,7 +110,7 @@ def test_the_moved_launch_keeps_its_grid_function_and_takes_the_new_tile():
 def test_a_class_tile_launch_with_a_fixed_grid_is_refused_by_name():
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(2048, 65536, "tile")}
     with pytest.raises(_errors.TileUnproven, match="grid is fixed by the caller"):
         ew_proof.settle(K(), (2, 16), {}, [], {"num_warps": 8}, tiles)
@@ -137,7 +137,8 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 
     class K:
         __name__ = "mul_scalar_strided_nd_kernel"
-        fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided"})
+        fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided",
+                            "__kernel_name__": "binary_strided.mul_scalar_strided_nd"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
     opts = {"num_warps": tiles["warps"], "num_stages": 3}
@@ -154,7 +155,7 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 def test_the_variant_holds_warps_stages_and_every_constexpr():
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(4096, 65536, "tile")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
     vid, tile = ew_proof.variant_of(K(), spec, {"num_warps": 2, "num_stages": 3}, tiles)
@@ -178,7 +179,7 @@ def test_a_launch_that_states_its_warps_and_stages_asks_no_backend(monkeypatch):
 
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"])]
     assert ew_proof.variant_of(K(), spec, {"num_warps": 2, "num_stages": 3}, tiles)[1] == (4096, 2, 3)

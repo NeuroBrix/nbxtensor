@@ -230,7 +230,10 @@ def test_two_launches_of_different_counts_give_one_proof_and_the_same_record(mon
 def test_a_kernel_its_signature_does_not_determine_is_refused_by_name_until_it_declares_a_recipe(monkeypatch):
     import triton
     import triton.language as tl
+    from nbxtensor._impl import kernel_identity as KI
+    monkeypatch.setattr(KI, "REGISTRY", dict(KI.REGISTRY))   # the test's own name leaves with the test
 
+    @KI.kernel_identity("test.two_counts")
     @triton.jit
     def two_counts_kernel(x_ptr, y_ptr, n, width, BLOCK: tl.constexpr):
         o = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
