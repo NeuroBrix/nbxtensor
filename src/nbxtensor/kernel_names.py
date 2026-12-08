@@ -239,6 +239,22 @@ def _no_kernels(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
     return path.read_text(), 0
 
 
+def _one_key_each(text: str, path: Path) -> None:
+    """Refuse a rewritten record in which a rename made two keys of one object equal (a record kept under its old
+    name and again under its new one): a reader would keep one and drop the other in silence."""
+    def pairs(items):
+        seen = set()
+        for key, _ in items:
+            if key in seen:
+                raise RenameRefused(f"{path}: the rename gives two entries of one object the key {key!r}; both are "
+                                    "kept under their names, the file left as it is")
+            seen.add(key)
+        return dict(items)
+    for part in (text.split("\n") if path.suffix == ".jsonl" else [text]):
+        if part.strip():
+            json.loads(part, object_pairs_hook=pairs)
+
+
 def _format_of(path: Path):
     """The record format a file is, by its name, and the handler that moves its kernel positions; None for a file
     that is no record format of this library (left untouched, listed)."""
@@ -280,8 +296,8 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
     Any other string, even one equal to a recorded name, is never touched; a file of no record format is listed,
     never read for names. Returns {"files": [(old, new)], "rewritten": [(file, positions moved)], "unmatched":
     [certificates named after no kernel of the library], "other": [files of no record format]}. Every target and
-    every position is checked before a single byte is written: a rename onto an existing file, two files onto one, or
-    a kernel token found outside its position is refused by name."""
+    every position is checked before a single byte is written: a rename onto an existing file, two files onto one, a
+    kernel token found outside its position, or two keys of one object made equal is refused by name."""
     table = renames()
     stable = set(table.values()) | set(declared())
     root = Path(directory)
@@ -303,6 +319,7 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
             unmatched.append(str(path))
         new_text, count = handler(path, table)
         if count:
+            _one_key_each(new_text, path)
             rewritten.append((str(path), count))
             plan.append((path, new_text))
     if apply:
