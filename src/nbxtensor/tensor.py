@@ -2015,7 +2015,6 @@ def ones(shape, dtype=None, device=None) -> 'Tensor':
 
 
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
-    elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else dtype_size(nbx_dt)
     if (
         _NATIVE is not None
         and dtype is None

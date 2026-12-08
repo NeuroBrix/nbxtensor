@@ -158,11 +158,17 @@ def test_fast_empty_and_rust_drop_roundtrip():
     np.clear()
 
 
-def test_make_contig_tensor_works_with_native_tensor_base():
-    """_make_contig_tensor must use Tensor.__new__(Tensor), not object.__new__(Tensor)."""
+def test_make_contig_tensor_works_with_native_tensor_base(monkeypatch):
+    """_make_contig_tensor must use Tensor.__new__(Tensor), and nt.empty_like must work without NameError."""
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    t = nt._make_contig_tensor(0, (2, 3), (3, 1), DType.float16, "cuda", 0, 6, 2, 12)
+    t = nt._make_contig_tensor(0x1000, (2, 3), (3, 1), DType.float16, "cuda", 0, 6, 2, 12)
+    t._owns_data = False
     assert isinstance(t, nt.Tensor)
     assert t._shape == (2, 3) and t._nbytes == 12
+
+    monkeypatch.setattr(nt.DeviceAllocator, "_pool_enabled", False)
+    monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: t)
+    t2 = nt.empty_like(t)
+    assert t2 is t
