@@ -61,8 +61,10 @@ def test_the_threshold_is_measured_when_a_probe_is_given():
     x = np.random.default_rng(1).standard_normal(1 << 22).astype(np.float32)
     out = np.empty_like(x)
     probe = lambda n: (lambda a, b: np.exp(x[a:b], out=out[a:b]))
-    t = P.split_threshold("exp", probe)
-    assert 1 << 12 <= t <= 1 << 26 and P.split_threshold("exp") == t
+    t = P.split_threshold("exp", probe, up_to=x.size)
+    assert 1 << 12 <= t <= x.size + 1
+    if t <= x.size:                                  # settled: kept for the process
+        assert P.split_threshold("exp") == t
 
 
 def test_the_blas_of_this_process_is_known_and_a_piece_runs_it_single_threaded():
