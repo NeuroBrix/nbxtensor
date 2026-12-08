@@ -133,7 +133,12 @@ def _bounded_prune(original, tuner, kwargs):
     tuner._nbx_pruned, tuner._nbx_excluded, tuner._nbx_timings = list(pruned), [], []
     if len(pruned) == 1:
         named = getattr(tuner, "nargs", None) or {}
-        args = tuple(named[n] for n in tuner.arg_names if n in named)
+        given = [n in named for n in tuner.arg_names]
+        k = given.index(False) if False in given else len(given)
+        if any(given[k:]):
+            raise ValueError(f"{getattr(tuner.fn, '__name__', '?')}: the launch's arguments skip "
+                             f"{tuner.arg_names[k]!r}, so they cannot be handed to the bounded compile by position")
+        args = tuple(named[n] for n in tuner.arg_names[:k])
         CB.precompile(tuner.fn, args, {**kwargs, **pruned[0].all_kwargs()})
     return pruned
 
@@ -457,10 +462,31 @@ def install() -> bool:
 
     _bench._nbx_excludes_refusals = True
     Autotuner._bench = _bench
-    original_prune = Autotuner.prune_configs
-
-    def prune_configs(self, kwargs):
-        return _bounded_prune(original_prune, self, kwargs)
-
-    Autotuner.prune_configs = prune_configs
+    _wrap_prune(Autotuner)
     return True
+
+
+def _wrap_prune(Autotuner) -> None:
+    """`Autotuner.prune_configs` wrapped once by `_bounded_prune`, in the ONE chain of wrappers every reader walks: the
+    new wrapper carries the markers of the one it wraps (`_nbx_screened`: the launcher's screen is below it) and points
+    `_nbx_upstream` at it, so `autotune_harness.candidate_configs` still reaches Triton's own pruning and a second
+    wiring wraps nothing twice."""
+    original_prune = Autotuner.prune_configs
+    if getattr(original_prune, "_nbx_bounds_prune", False):
+        return
+
+    def prune_configs(self, kwargs, *rest):
+        return _bounded_prune(lambda t, k: original_prune(t, k, *rest), self, kwargs)
+
+    prune_configs._nbx_bounds_prune = True
+    prune_configs._nbx_screened = getattr(original_prune, "_nbx_screened", False)
+    prune_configs._nbx_upstream = original_prune
+    Autotuner.prune_configs = prune_configs
+
+
+def upstream_prune(prune):
+    """Triton's own `prune_configs` below every wrapper of this library (each points at the one it wraps by
+    `_nbx_upstream`)."""
+    while getattr(prune, "_nbx_upstream", None) is not None:
+        prune = prune._nbx_upstream
+    return prune
