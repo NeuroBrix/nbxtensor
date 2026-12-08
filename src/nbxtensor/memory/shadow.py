@@ -195,7 +195,7 @@ def _shadow_values() -> None:
         T.tolist = _tolist_shadow
     # A host copy of a strided view reads its bytes (numpy over the pointer): in a shadow a value parked on the host
     # is a shadow address, never memory to read (a segmentation fault, 2026-10-28). Answered unread, as every value.
-    setattr(T, "_contiguous_cpu", lambda self: T.empty_cpu(self._shape, self._dtype, pinned=self._pinned))
+    setattr(T, "_contiguous_cpu", lambda self: T.empty_host(self._shape, self._dtype, pinned=self._pinned))
 
 
 _FROM_NUMPY: List[Any] = [None]         # the real `from_numpy`, wrapped by the shadow's

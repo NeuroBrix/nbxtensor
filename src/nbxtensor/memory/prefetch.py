@@ -40,7 +40,7 @@ def _on_host(t: Any) -> bool:
 
 def _copy_now(t: Any, device_str: str, device_idx: int) -> Any:
     """A synchronous copy: the library's host-to-device upload for a device target, the host move otherwise."""
-    return t.to("cpu") if device_str == "cpu" else t.to_cuda(device_idx)
+    return t.to("cpu") if device_str == "cpu" else t.to_device(device_idx)
 
 
 class LayerPrefetcher:

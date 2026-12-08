@@ -25,7 +25,7 @@ from nbxtensor.tensor import _get_tl_dtype
 __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFTMAX_LOOPED", "ELEMENTWISE",
            "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "GEMV_VEC", "ADDMV",
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
-           "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "tag",
+           "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
            "declared_decode_rows", "matmul_out_dtype", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
            "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
@@ -83,7 +83,7 @@ _WIDEST_FIRST = (F32, BF16, F16)
 Launch = Tuple[str, tuple]          # (kernel qualified name, key tuple as key_of forms it)
 
 
-def tag(dt: DType) -> str:
+def key_dtype_name(dt: DType) -> str:
     """A dtype as the autotune key spells it (`str` of the Triton dtype the tensor reports)."""
     return str(_get_tl_dtype(dt))
 
@@ -268,7 +268,7 @@ def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool,
     """`mv_wrapper` on a [N, K] matrix and a [K] vector: the SIMT GEMV's key — the N and K buckets, then the dtype
     tags of the matrix, the vector and the output (`matmul_out_dtype` of the matrix at one row)."""
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
-    return [(GEMV_VEC, (bucket_of("N", N), bucket_of("K", K), tag(mat), tag(vec), tag(out)))]
+    return [(GEMV_VEC, (bucket_of("N", N), bucket_of("K", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(out)))]
 
 
 def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_bf16: bool,
@@ -276,7 +276,7 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
     """`addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias: the key — the N and K buckets (K the kernel's
     `M`), then the dtype tags of the matrix, the vector, the bias and the output (`matmul_out_dtype` at one row)."""
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
-    return [(ADDMV, (bucket_of("N", N), bucket_of("M", K), tag(mat), tag(vec), tag(bias), tag(out)))]
+    return [(ADDMV, (bucket_of("N", N), bucket_of("M", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(bias), key_dtype_name(out)))]
 
 
 def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
@@ -293,7 +293,7 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     # (`linalg_wrappers._gemm_route`), and the key's certificate names only which of the unit's tiles
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = (not native_bf16) and out == F32
-    return [(MATMUL, (bucket_of("M", M), N, K, ieee, promote_b, tag(a), tag(b), tag(out)))]
+    return [(MATMUL, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out)))]
 
 
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
@@ -308,7 +308,7 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
         return addmv_launches(N, K, b, a, bias, native_bf16, force_accum, contract_half)
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = (not native_bf16) and out == F32
-    return [(ADDMM, (bucket_of("M", M), N, K, ieee, promote_b, tag(a), tag(b), tag(bias), tag(out)))]
+    return [(ADDMM, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(bias), key_dtype_name(out)))]
 
 
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
@@ -324,7 +324,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
     ieee = (not native_bf16) and out == F32
     return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
-                       ieee, promote_b, False, tag(a), tag(b), tag(out), tag(out)))]
+                       ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 
 
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) -> List[Launch]:
@@ -336,7 +336,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
     if matrix_unit_takes(a, b, M):
         return []
     return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
-                       True, False, True, tag(a), tag(b), tag(a), tag(bias)))]
+                       True, False, True, key_dtype_name(a), key_dtype_name(b), key_dtype_name(a), key_dtype_name(bias)))]
 
 
 def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> DType:
@@ -450,8 +450,8 @@ def gated_delta_rule_launches(dk: int, dv: int, q: DType, k: DType, v: DType, g:
     """`gated_delta_rule_wrapper`: ONE launch of the serial scan at any length and batch (the length is the kernel's
     loop, never its key) — dk and dv, then the dtype tags of q, k, v, g, beta, the state in (float32; the state out
     stands in for it when the op starts from zeros), the output (v's dtype) and the state out (float32)."""
-    return [(GATED_DELTA_RULE, (int(dk), int(dv), tag(q), tag(k), tag(v), tag(g), tag(beta), tag(F32), tag(v),
-                                tag(F32)))]
+    return [(GATED_DELTA_RULE, (int(dk), int(dv), key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(g), key_dtype_name(beta), key_dtype_name(F32), key_dtype_name(v),
+                                key_dtype_name(F32)))]
 
 def gated_delta_rule_chunked_launches(dk: int, dv: int, q: DType, k: DType, v: DType, g: DType,
                                       beta: DType) -> List[Launch]:
@@ -461,10 +461,10 @@ def gated_delta_rule_chunked_launches(dk: int, dv: int, q: DType, k: DType, v: D
     in and the state out, float32: the state out stands in for the state in when the op starts from zeros) and the
     output kernel (q, k, then V', gc and the chunk states float32, then the output at v's dtype)."""
     prepare, state, output = GATED_DELTA_RULE_CHUNKED
-    f = tag(F32)
-    return [(prepare, (int(dk), int(dv), tag(k), tag(v), tag(g), tag(beta), f, f, f)),
-            (state, (int(dk), int(dv), tag(k), f, f, f, f, f, f)),
-            (output, (int(dk), int(dv), tag(q), tag(k), f, f, f, tag(v)))]
+    f = key_dtype_name(F32)
+    return [(prepare, (int(dk), int(dv), key_dtype_name(k), key_dtype_name(v), key_dtype_name(g), key_dtype_name(beta), f, f, f)),
+            (state, (int(dk), int(dv), key_dtype_name(k), f, f, f, f, f, f)),
+            (output, (int(dk), int(dv), key_dtype_name(q), key_dtype_name(k), f, f, f, key_dtype_name(v)))]
 
 
 def gated_delta_rule_op_launches(B: int, L: int, Hk: int, Hv: int, dk: int, dv: int, q: DType, k: DType,
@@ -482,8 +482,8 @@ def moe_route_launches(E: int, H: int, top_k: int, hidden: DType, router_weight:
     grouped and the ungrouped routing of one geometry share one configuration), then the dtype tags of
     the hidden row, the router weight, the choice bias (float32; the weights out stand in for it when the op has no
     bias), the indices out (int64) and the weights out (float32)."""
-    return [(MOE_ROUTE, (int(E), int(H), int(top_k), tag(hidden), tag(router_weight), tag(F32),
-                         tag(DType.int64), tag(F32)))]
+    return [(MOE_ROUTE, (int(E), int(H), int(top_k), key_dtype_name(hidden), key_dtype_name(router_weight), key_dtype_name(F32),
+                         key_dtype_name(DType.int64), key_dtype_name(F32)))]
 
 
 def dft_r2c_launches(M: int, N: int, onesided: bool, native_bf16: bool) -> List[Launch]:
@@ -588,7 +588,7 @@ def flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
     if not flash_tiles_certified():
         return []
     return [(FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D),
-                     tag(q), tag(k), tag(v), tag(bias if bias is not None else q), tag(q), tag(F32), tag(F32)))]
+                     key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), key_dtype_name(q), key_dtype_name(F32), key_dtype_name(F32)))]
 
 
 def square_default_key(kernel: str, key: tuple) -> Optional[tuple]:
@@ -730,7 +730,7 @@ def unit_flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
     if got is None:
         return []
     return [(UNIT_FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D), got[0] == "split",
-                          tag(q), tag(k), tag(v), tag(bias if bias is not None else q), tag(q), tag(F32)))]
+                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), key_dtype_name(q), key_dtype_name(F32)))]
 
 
 def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budget_bytes: int,
@@ -888,7 +888,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     if route == "depthwise":
         iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, 1)
         return [(DEPTHWISE, (in_c, in_h, iw_k, out_h, ow_k, kh, kw, sh, sw, ph, pw, x == F16,
-                             tag(x), tag(w), tag(out)))]
+                             key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
     xb = dtype_size(x)
     if route == "band":
         band_oh = conv2d_band_rows(N, out_c, out_h, out_w, xb, band_bytes)
@@ -908,7 +908,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
         return []
     iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, dw)
     return [(CONV2D, (N, in_c, in_h, iw_k, out_c, out_h, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
-                      x == F16, tag(x), tag(w), tag(out)))]
+                      x == F16, key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
 
 
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int):
@@ -1027,7 +1027,7 @@ def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType) -> L
     if rows < 1:
         return []
     kernel = SOFTMAX_LOOPED if feat > SOFTMAX_FUSED_MAX_FEAT else SOFTMAX
-    return [(kernel, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(log), tag(x), tag(out)))]
+    return [(kernel, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(log), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, x: DType,
@@ -1043,7 +1043,7 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
     wt = w if has_weight else x
     bt = b if bias else x
     return [(LAYER_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,
-                          tag(x), tag(wt), tag(bt), tag(F32), tag(F32), tag(out)))]
+                          key_dtype_name(x), key_dtype_name(wt), key_dtype_name(bt), key_dtype_name(F32), key_dtype_name(F32), key_dtype_name(out)))]
 
 
 def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optional[DType],
@@ -1055,7 +1055,7 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
         return []
     from nbxtensor.tensor import _saturating_cast
     return [(RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
-                        bool(_saturating_cast(F32, out)), tag(x), tag(w if has_weight else x), tag(out)))]
+                        bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(out)))]
 
 
 def elementwise_classes(largest: int) -> List[Launch]:
@@ -1091,8 +1091,8 @@ def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool,
         return []
     hidden = (C // groups) * HxW
     return [(GROUP_NORM, (bucket_of("M", N * groups), softmax_feat_bucket(hidden), bool(has_weight), bool(has_bias),
-                          tag(x), tag(x), tag(w if has_weight else x), tag(b if has_bias else x),
-                          tag(F32), tag(F32)))]
+                          key_dtype_name(x), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(b if has_bias else x),
+                          key_dtype_name(F32), key_dtype_name(F32)))]
 
 
 def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launch]:
@@ -1103,7 +1103,7 @@ def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launc
     if rows < 1 or feat < 1:
         return []
     out = x if kind == "amax" else F32
-    return [(ROW_REDUCE[kind], (bucket_of("M", rows), softmax_feat_bucket(feat), tag(x), tag(out)))]
+    return [(ROW_REDUCE[kind], (bucket_of("M", rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter: int, w: DType) -> List[Launch]:
@@ -1116,7 +1116,7 @@ def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter
     if tokens < 1:
         return []
     nv = bucket_of("M", int(tokens) * int(top_k))
-    t, i64 = tag(w), tag(DType.int64)
+    t, i64 = key_dtype_name(w), key_dtype_name(DType.int64)
     dts = (t, i64, t, t, i64, i64, i64)        # a, expert_ptrs, c, topk_weights, sorted ids, expert ids, padded count
     return [(FUSED_MOE, (int(inter), int(hidden), nv, int(experts), False, True) + dts),
             (FUSED_MOE, (int(hidden), int(inter), nv, int(experts), True, False) + dts)]
@@ -1142,7 +1142,7 @@ def moe_align_launches(tokens: int, top_k: int, experts: int, w: DType) -> List[
     from nbxtensor._impl.ops.moe_wrappers import _MOE_BM
     from nbxtensor._impl.ops.matrix_units import matrix_unit
     be, nb = moe_align_classes(experts, int(tokens) * int(top_k))
-    e, i64 = int(experts), tag(DType.int64)
+    e, i64 = int(experts), key_dtype_name(DType.int64)
     blocks = [_MOE_BM]
     if w == F16:
         blocks += sorted({int(r["block_m"]) for r in ((matrix_unit() or {}).get("mm") or [])} - {_MOE_BM})
@@ -1160,7 +1160,7 @@ def moe_decode_vec_half_launches(top_k: int, hidden: int, inter: int, w: DType) 
     weights in the experts' dtype `w`."""
     if w not in (DType.float16, DType.bfloat16):
         return []
-    t, i64, f32 = tag(w), tag(DType.int64), tag(F32)
+    t, i64, f32 = key_dtype_name(w), key_dtype_name(DType.int64), key_dtype_name(F32)
     bf = w == DType.bfloat16
     return [(MOE_GATEUP_HALF, (int(hidden), int(inter), int(top_k), bf, t, i64, i64, i64, f32)),
             (MOE_DOWN_HALF, (int(inter), int(hidden), int(top_k), bf, f32, i64, t, i64, f32)),
@@ -1170,8 +1170,8 @@ def moe_decode_vec_half_launches(top_k: int, hidden: int, inter: int, w: DType) 
 def decode_reduce_launch(splits: int, Dv: int, out: DType) -> Launch:
     """`attention_wrappers.decode_reduce`'s launch, the fixed-order combine after both split decodes: keyed by the
     splits, one row per program (GROUPS 1) and the value head dim; the partials fp32, the output in `out`."""
-    f32 = tag(F32)
-    return (DECODE_REDUCE, (int(splits), 1, int(Dv), f32, f32, f32, tag(out)))
+    f32 = key_dtype_name(F32)
+    return (DECODE_REDUCE, (int(splits), 1, int(Dv), f32, f32, f32, key_dtype_name(out)))
 
 
 def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType,
@@ -1181,9 +1181,9 @@ def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: 
     load), the partials fp32; then the shared reduce over its splits (`decode_vec_splits`), written in `q_round`, else
     in Q's dtype."""
     from nbxtensor._impl.ops.decode_attn_vec import decode_vec_splits
-    f32 = tag(F32)
+    f32 = key_dtype_name(F32)
     return [(DECODE_VEC, (bucket_of("N", Tk), int(D), int(Dv), int(H) // max(1, int(Hk)), bias is not None,
-                          tag(q), tag(k), tag(v), tag(bias if bias is not None else q), f32, f32, f32)),
+                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), f32, f32, f32)),
             decode_reduce_launch(decode_vec_splits(Tk), Dv, q_round if q_round is not None else q)]
 
 
@@ -1195,9 +1195,9 @@ def paged_decode_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k
     Q as it arrives (rounded to the cache's dtype on load), the pools in the cache's, the tables int32, the partials
     fp32; then the shared reduce over those splits, written in the cache's dtype (the cache's decode rounds Q to it,
     `kv_cache.intercept`)."""
-    f32, i32, c = tag(F32), tag(DType.int32), tag(kv)
+    f32, i32, c = key_dtype_name(F32), key_dtype_name(DType.int32), key_dtype_name(kv)
     from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
     return [(PAGED_DECODE, (paged_decode_splits(Tk), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
-                            tag(q), c, c, i32, i32, f32, f32, f32)),
+                            key_dtype_name(q), c, c, i32, i32, f32, f32, f32)),
             decode_reduce_launch(paged_decode_splits(Tk), Dv, kv)]
 

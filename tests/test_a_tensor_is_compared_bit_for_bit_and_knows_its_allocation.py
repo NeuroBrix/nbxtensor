@@ -66,5 +66,5 @@ def test_views_of_one_allocation_share_it_and_two_allocations_do_not():
     assert inner.storage_address() == root.storage_address() and inner.data_ptr() != root.data_ptr()
     assert inner.shares_storage(root.t()) and root.shares_storage(inner.narrow(1, 2, 3))
     assert not root.shares_storage(root.clone())
-    host = Tensor.empty_cpu((2, 2), DType.float32)       # its base is the numpy array: no device allocation
+    host = Tensor.empty_host((2, 2), DType.float32)       # its base is the numpy array: no device allocation
     assert host.storage_root() is host

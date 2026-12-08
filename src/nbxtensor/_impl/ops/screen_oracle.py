@@ -72,7 +72,7 @@ def _to_f64(t) -> Optional[np.ndarray]:
         # removes the second failure mode `string_at` carries -- it hands its
         # size to `PyBytes_FromStringAndSize` as a C int, so any buffer of
         # 2 GiB or more returns "Negative size", confirmed live on this machine.
-        host = t.to_cpu() if getattr(t, "_device", "cpu") != "cpu" else t
+        host = t.to_host() if getattr(t, "_device", "cpu") != "cpu" else t
         if getattr(t, "_dtype", None) == DType.bfloat16:
             # numpy has no bf16; the bits are the top half of an fp32 and
             # travel in a uint16 container.
@@ -414,7 +414,7 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
                         f"arguments, so it can only be read by raw pointer, "
                         f"which crosses no barrier and caps at 2 GiB")
                 return None
-            host = src.to_cpu() if getattr(src, "_device", "cpu") != "cpu" else src
+            host = src.to_host() if getattr(src, "_device", "cpu") != "cpu" else src
             logical = np.ascontiguousarray(host.numpy())
             raw = _span_bytes(logical, src, int(nbytes))
             if raw is None:

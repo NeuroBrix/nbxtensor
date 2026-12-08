@@ -26,7 +26,7 @@ def test_a_tensor_goes_where_its_name_says_and_a_compound_name_moves_nothing():
     host = Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3))
     assert M.to_named_device(host, "fgp:cuda:0,cuda:1") is host
     on = M.to_named_device(host, "mps:0" if DeviceAllocator.device_count() == 1 else "cuda:0")
-    assert on.is_cuda and on.device_idx == 0
+    assert not on.is_cpu and on.device_idx == 0
     back = M.to_named_device(on, "cpu")
     assert back.is_cpu and back.numpy().tolist() == host.numpy().tolist()
 

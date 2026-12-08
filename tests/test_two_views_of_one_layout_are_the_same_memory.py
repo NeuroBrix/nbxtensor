@@ -16,7 +16,7 @@ from nbxtensor.tensor import Tensor
 
 
 def _host(shape):
-    t = Tensor.empty_cpu(shape, DType.float32)
+    t = Tensor.empty_host(shape, DType.float32)
     t.numpy()[...] = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
     return t
 

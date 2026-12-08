@@ -72,7 +72,7 @@ def test_a_heavier_kernel_ranks_heavier_and_each_launch_is_counted_by_its_name()
     for _ in range(2):                                    # compiled and the GPU's clock up before the session
         _launch(_spin_light, x, 16)
         _launch(_spin_heavy, x, 4096)
-    x.to_cpu()
+    x.to_host()
     with profile.kernel_times() as table:
         for _ in range(3):
             _launch(_spin_light, x, 16)
@@ -89,7 +89,7 @@ def test_a_heavier_kernel_ranks_heavier_and_each_launch_is_counted_by_its_name()
 def _chain(a, b):
     from nbxtensor._impl.ops import attention_wrappers as AW, elementwise_wrappers as EW
     c = AW.softmax(EW.mul(EW.add(a, b), a), dim=-1)
-    return EW.add(c, b).to_cpu().numpy().tobytes()
+    return EW.add(c, b).to_host().numpy().tobytes()
 
 
 def test_a_chain_of_library_ops_gives_the_same_bytes_inside_and_outside_a_session():

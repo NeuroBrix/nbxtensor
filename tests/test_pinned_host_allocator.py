@@ -321,11 +321,11 @@ def _pool_path(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2. Tensor pinned lifecycle integration (empty_cpu + finalization)
+# 2. Tensor pinned lifecycle integration (empty_host + finalization)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
-def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
+def test_tensor_empty_host_pinned_and_finalization_reuses_pool(monkeypatch):
     _pool_path(monkeypatch)
     backend = FakeHostBackend()
     pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
@@ -333,7 +333,7 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
     try:
         assert get_pinned_host_allocator() is pool
 
-        t1 = Tensor.empty_cpu((1024,), DType.float32, pinned=True)
+        t1 = Tensor.empty_host((1024,), DType.float32, pinned=True)
         assert t1.is_pinned
         ptr1 = t1.data_ptr()
         assert host_pinned_pool_stats()["cache_misses"] == 1
@@ -346,8 +346,8 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
         assert host_pinned_pool_stats()["cached_bytes"] == 4096
         assert backend.free_calls == []
 
-        # Re-allocating via pin_memory=True keyword reuses the exact pooled buffer.
-        t2 = Tensor.empty_cpu((1024,), DType.float32, pin_memory=True)
+        # A second pinned allocation of the same size reuses the exact pooled buffer.
+        t2 = Tensor.empty_host((1024,), DType.float32, pinned=True)
         assert t2.is_pinned
         assert t2.data_ptr() == ptr1
         assert host_pinned_pool_stats()["cache_hits"] == 1

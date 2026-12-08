@@ -5166,7 +5166,7 @@ ACCELERATOR_PREFIXES      # cuda, hip, xpu, mps, tt, musa, npu: a device name's 
 def accelerator_index(device) -> int | None
     # the ordinal an accelerator's name carries ("hip:2" -> 2, "mps" -> 0); None for "cpu" or a compound placement
 def to_named_device(tensor, device)
-    # "cpu" -> to_cpu(), an accelerator -> to_cuda(ordinal), any other name -> the tensor itself
+    # "cpu" -> to_host(), an accelerator -> to_device(ordinal), any other name -> the tensor itself
 def synchronize_named(device=None) -> None
     # wait for the named device (the current one when none is named); the current device restored, even on a raise
 ```

@@ -34,11 +34,11 @@ def test_a_view_is_handed_over_with_its_values_in_order():
     want = np.arange(24, dtype=np.float32).reshape(2, 3, 4).transpose(1, 0, 2)
     got = replay.heap_copy(v)
     assert got.data_ptr() != base.data_ptr()
-    assert np.array_equal(got.to_cpu().numpy(), want)
+    assert np.array_equal(got.to_host().numpy(), want)
 
 
 def test_a_view_is_copied_into_a_recorded_buffer_by_its_values():
     _base, v = _view()
     frozen = Tensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
     replay.copy_into(frozen, v)
-    assert np.array_equal(frozen.to_cpu().numpy(), np.arange(24, dtype=np.float32).reshape(2, 3, 4).transpose(1, 0, 2))
+    assert np.array_equal(frozen.to_host().numpy(), np.arange(24, dtype=np.float32).reshape(2, 3, 4).transpose(1, 0, 2))

@@ -124,32 +124,32 @@ class QuantizedTensor:
     # that cannot answer breaks the first time a plan streams or offloads.
     # Measured 2026-09-16 on the vitrine's first LLM request:
     # Qwen3-Coder-30B-A3B-Instruct-int4g128 died at
-    # `'QuantizedTensor' object has no attribute 'to_cuda_async'` — the plan
+    # the encoded handle missing its asynchronous device mover — the plan
     # was right, the encoding was right, the handle was missing three methods.
     # The triplet moves as a triplet; the metadata (logical shape, view flag)
     # is not a property of where the bytes live, so it rides unchanged.
 
-    def to_cuda(self, device_idx: int = 0) -> "QuantizedTensor":
-        """The three parts on the given card, the triplet rebuilt."""
-        return QuantizedTensor(self.qweight.to_cuda(device_idx),
-                               self.scales.to_cuda(device_idx),
-                               self.qmins.to_cuda(device_idx),
+    def to_device(self, device=0) -> "QuantizedTensor":
+        """The three parts on the given device (`Tensor.to_device`'s `device`), the triplet rebuilt."""
+        return QuantizedTensor(self.qweight.to_device(device),
+                               self.scales.to_device(device),
+                               self.qmins.to_device(device),
                                self.logical_shape, self.transposed)
 
-    def to_cuda_async(self, device_idx: int = 0, stream: int = 0) -> "QuantizedTensor":
+    def to_device_async(self, device=0, stream: int = 0) -> "QuantizedTensor":
         """The three parts enqueued on `stream` (the streaming strategies'
         mover). Sequencing is the caller's, exactly as for a dense weight:
         the returned triplet is readable once the stream is waited on."""
-        return QuantizedTensor(self.qweight.to_cuda_async(device_idx, stream=stream),
-                               self.scales.to_cuda_async(device_idx, stream=stream),
-                               self.qmins.to_cuda_async(device_idx, stream=stream),
+        return QuantizedTensor(self.qweight.to_device_async(device, stream=stream),
+                               self.scales.to_device_async(device, stream=stream),
+                               self.qmins.to_device_async(device, stream=stream),
                                self.logical_shape, self.transposed)
 
-    def to_cpu(self, pinned: bool = False) -> "QuantizedTensor":
+    def to_host(self, pinned: bool = False) -> "QuantizedTensor":
         """The three parts back on the host (offload), pinned if asked."""
-        return QuantizedTensor(self.qweight.to_cpu(pinned=pinned),
-                               self.scales.to_cpu(pinned=pinned),
-                               self.qmins.to_cpu(pinned=pinned),
+        return QuantizedTensor(self.qweight.to_host(pinned=pinned),
+                               self.scales.to_host(pinned=pinned),
+                               self.qmins.to_host(pinned=pinned),
                                self.logical_shape, self.transposed)
 
     @property

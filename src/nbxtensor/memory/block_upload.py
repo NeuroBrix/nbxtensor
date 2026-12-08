@@ -31,7 +31,7 @@ def upload_block(host: Dict[str, object], device: int, stream: int = 0) -> Tuple
     for name, t in host.items():
         if not getattr(t, "is_cpu", False):
             continue
-        moved[name] = t.to_cuda_async(device, stream=stream) if stream else t.to_cuda(device)
+        moved[name] = t.to_device_async(device, stream=stream) if stream else t.to_device(device)
     if not stream:
         return moved, None
     # Ordering only: the event never reaches a timing query, and a timing-enabled event costs 9.6 us to record against

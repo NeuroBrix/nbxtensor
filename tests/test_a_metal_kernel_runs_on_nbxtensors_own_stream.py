@@ -128,7 +128,7 @@ def test_a_freed_buffer_is_not_written_after_its_reuse():
 
 def test_a_host_tensor_read_in_place_waits_for_the_kernels_before_it(monkeypatch):
     M, T, D, A = _device()
-    host = T.from_numpy(np.ones(4, dtype=np.float32), device="cuda:0").to_cpu()
+    host = T.from_numpy(np.ones(4, dtype=np.float32), device="cuda:0").to_host()
     _filled(T, D)
     flushed = []
     real = M.runtime().flush

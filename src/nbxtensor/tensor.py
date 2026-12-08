@@ -430,6 +430,27 @@ def _fill_constant(t: 'Tensor', value) -> 'Tensor':
 # Tensor
 # ============================================================================
 
+def _device_index(device, door: str) -> int:
+    """The runtime ordinal a copy to a device names: a `nbxtensor.Device` or its text ("metal:0") of the backend in
+    force, or the ordinal itself (the device doors' own rule, `nbxtensor.device`). The host, or another backend's
+    device, is refused by name: `to_host` copies to the host."""
+    from nbxtensor.device import Device, DeviceNotNamed
+    if isinstance(device, str):
+        device = Device.parse(device)
+    if isinstance(device, Device):
+        if device.kind == "cpu":
+            raise DeviceNotNamed(f"{door}({device}): the host is not a device; to_host copies to it")
+        backend = _rt.gpu_backend()
+        if device.kind != backend:
+            raise DeviceNotNamed(f"{door}({device}): the backend in force is {backend!r}; a {device.kind!r} device "
+                                 f"is not one this process runs on")
+        return device.index
+    if isinstance(device, bool) or not isinstance(device, int) or device < 0:
+        raise DeviceNotNamed(f"{door}({device!r}): a device is a Device, its text or the runtime's ordinal (an "
+                             f"integer 0 or above)")
+    return device
+
+
 def _positional_target(a):
     """What a positional `.to()` argument asks: (the dtype to cast to, or None; True when it names a device or a
     tensor — the call then returns the tensor as it is). A string is a device ("cuda:0", "cpu") or a dtype name; any
@@ -650,10 +671,6 @@ class Tensor:
                 return False
             expected *= sh
         return True
-
-    @property
-    def is_cuda(self) -> bool:
-        return self._device == 'cuda'
 
     @property
     def is_cpu(self) -> bool:
@@ -963,8 +980,7 @@ class Tensor:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def empty_cpu(shape, dtype: 'Optional[DType]' = None,
-                  pinned: bool = False, *, pin_memory: bool = False) -> 'Tensor':
+    def empty_host(shape, dtype: 'Optional[DType]' = None, pinned: bool = False) -> 'Tensor':
         """Allocate a CPU-backed Tensor.
 
         Unpinned (pinned=False, default): backed by a numpy array. Cheap
@@ -989,7 +1005,7 @@ class Tensor:
             return Tensor(0, shape, contiguous_strides(shape), nbx_dt,
                              'cpu', device_idx=0)
 
-        if pinned or pin_memory:
+        if pinned:
             ptr = DeviceAllocator.malloc_host_pinned(nbytes)
             return Tensor(ptr, shape, contiguous_strides(shape), nbx_dt,
                              'cpu', owns_data=True, device_idx=0,
@@ -1013,7 +1029,7 @@ class Tensor:
             }
             # TOTAL, and it REFUSES what it does not know. `.get(nbx_dt,
             # np.float32)` stood here with no complex entry, so the host buffer
-            # was allocated at four bytes an element while `to_cpu` copied
+            # was allocated at four bytes an element while `to_host` copied
             # `self._nbytes`, eight bytes an element, into it. Double the buffer,
             # every complex readback, at every size: `malloc(): corrupted top
             # size`. And not at the copy -- the first small probe printed a
@@ -1026,7 +1042,7 @@ class Tensor:
             # refusal naming itself, not a corrupted heap.
             if nbx_dt not in np_dtype_name:
                 raise RuntimeError(
-                    f"empty_cpu has no numpy backing for {nbx_dt}: add it to the "
+                    f"empty_host has no numpy backing for {nbx_dt}: add it to the "
                     f"map above. Defaulting would size the host buffer for "
                     f"another dtype and the copy that follows would write past it.")
             arr = np.empty(shape, dtype=np_dtype_name[nbx_dt])
@@ -1036,17 +1052,19 @@ class Tensor:
                              base=arr,  # keep numpy alive
                              pinned=False)
 
-    def to_cuda(self, device_idx: int = 0) -> 'Tensor':
-        """Copy this tensor to a CUDA device. Returns a new GPU Tensor.
+    def to_device(self, device=0) -> 'Tensor':
+        """Copy this tensor to a device of the backend in force: `device` is a `nbxtensor.Device`, its text
+        ("metal:0") or the runtime's ordinal, as the device doors take it (`_device_index`). Returns a new device
+        Tensor, or self when it is already there.
 
-        Handles CPU→GPU (kind=1 H2D) and GPU→GPU (kind=3 D2D). If the
-        tensor is already on the requested CUDA device, returns self.
+        Handles host→device (kind=1 H2D) and device→device (kind=3 D2D).
         A view whose elements do not tile one dense span (an expand view's
         stride-0 axis, or a narrow on an inner axis — a stacked expert
         slab's gate half) is materialised first: the copy is ONE memcpy of
         nbytes from data_ptr, which is the view's bytes only when they are
         dense.
         """
+        device_idx = _device_index(device, "to_device")
         if self._device == 'cuda' and self._device_idx == device_idx:
             return self
         src = self if self.spans_densely() else self.contiguous()
@@ -1059,8 +1077,8 @@ class Tensor:
         return Tensor(ptr, src._shape, src._strides, src._dtype,
                          'cuda', owns_data=True, device_idx=device_idx)
 
-    def to_cuda_async(self, device_idx: int = 0, stream=0) -> 'Tensor':
-        """Non-blocking variant of to_cuda for zero3 pipelining.
+    def to_device_async(self, device=0, stream=0) -> 'Tensor':
+        """Non-blocking variant of `to_device` (the same `device`), for zero3 pipelining.
 
         Enqueues the memcpy on `stream` instead of running synchronously.
         Caller is responsible for sequencing — either via stream_wait_event
@@ -1075,6 +1093,7 @@ class Tensor:
         allocation itself is synchronous (cudaMalloc); only the fill is
         asynchronous.
         """
+        device_idx = _device_index(device, "to_device_async")
         if self._device == 'cuda' and self._device_idx == device_idx:
             return self
         src = self if self.spans_densely() else self.contiguous()
@@ -1089,7 +1108,7 @@ class Tensor:
         return Tensor(ptr, src._shape, src._strides, src._dtype,
                          'cuda', owns_data=True, device_idx=device_idx)
 
-    def to_cpu(self, pinned: bool = False) -> 'Tensor':
+    def to_host(self, pinned: bool = False) -> 'Tensor':
         """Copy this tensor to host memory. Returns a new CPU Tensor.
 
         pinned=True allocates via cudaMallocHost for fast future H2D
@@ -1097,7 +1116,7 @@ class Tensor:
         """
         if self._device == 'cpu' and self._pinned == pinned:
             return self
-        dst = Tensor.empty_cpu(self._shape, self._dtype, pinned=pinned)
+        dst = Tensor.empty_host(self._shape, self._dtype, pinned=pinned)
         # The destination is row-major: a source that is not (a transpose, a
         # narrow on an inner axis, an expand) is laid out row-major on its own
         # side first — one memcpy of nbytes from data_ptr is its elements only
@@ -1124,7 +1143,7 @@ class Tensor:
         import ctypes
         f = self.contiguous()
         if f._device != 'cpu':
-            f = f.to_cpu()
+            f = f.to_host()
         else:
             from nbxtensor.backend.metal_device import host_reads
             host_reads()                                # a kernel may still be writing it (a unified alias)
@@ -1156,17 +1175,13 @@ class Tensor:
                 f"applies to CPU-backed Tensors")
         if self._pinned:
             return self
-        return self.to_cpu(pinned=True)
+        return self.to_host(pinned=True)
 
-    def pin_memory(self) -> 'Tensor':
-        """PyTorch-equivalent alias for ``pin_host()``."""
-        return self.pin_host()
-
-    def to_cpu_async(self, *, pinned: bool = True, stream=0) -> 'Tensor':
+    def to_host_async(self, *, pinned: bool = True, stream=0) -> 'Tensor':
         """Non-blocking D2H / H2H copy into a CPU Tensor on ``stream``."""
         if self._device == 'cpu' and self._pinned == pinned:
             return self
-        dst = Tensor.empty_cpu(self._shape, self._dtype, pinned=pinned)
+        dst = Tensor.empty_host(self._shape, self._dtype, pinned=pinned)
         src = self if self.is_contiguous() else self.contiguous()
         if src._nbytes > 0:
             kind = 2 if src._device == 'cuda' else 0
@@ -1420,7 +1435,7 @@ class Tensor:
         element along zero-stride axes.
         """
         import numpy as np
-        dst = Tensor.empty_cpu(self._shape, self._dtype, pinned=self._pinned)
+        dst = Tensor.empty_host(self._shape, self._dtype, pinned=self._pinned)
         if self._numel == 0:
             return dst
         esz = dtype_size(self._dtype)
@@ -1808,12 +1823,11 @@ class Tensor:
             )
             stream_handle = int(stream) if stream is not None else 0
             if dev_str == "cpu":
-                use_pinned = bool(kwargs.get("pinned", kwargs.get("pin_memory", True)))
-                moved = self.to_cpu_async(pinned=use_pinned, stream=stream_handle)
+                moved = self.to_host_async(pinned=bool(kwargs.get("pinned", True)), stream=stream_handle)
             elif dev_str.startswith("cuda"):
                 head, _, tail = dev_str.partition(":")
                 dev_idx = int(tail) if tail.isdigit() else 0
-                moved = self.to_cuda_async(device_idx=dev_idx, stream=stream_handle)
+                moved = self.to_device_async(dev_idx, stream=stream_handle)
             else:
                 moved = self
             if target is not None and target != moved._dtype:

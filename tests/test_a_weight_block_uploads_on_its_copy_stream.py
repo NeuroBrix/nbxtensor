@@ -54,10 +54,10 @@ class _Host:
     def __init__(self, name, on_host=True):
         self.name, self.is_cpu = name, on_host
 
-    def to_cuda(self, d):
+    def to_device(self, d):
         return ("sync", self.name, d)
 
-    def to_cuda_async(self, d, stream=0):
+    def to_device_async(self, d, stream=0):
         return ("async", self.name, d, stream)
 
 
@@ -101,7 +101,7 @@ def test_a_block_uploaded_on_this_hosts_device_reads_back_its_bytes():
         pytest.skip("no device on this host")
     from nbxtensor.tensor import Tensor
     a = np.arange(4096, dtype=np.float32).reshape(64, 64)
-    host = {"w": Tensor.from_numpy(a).to_cpu(pinned=True), "b": Tensor.from_numpy(a[0] * -1).to_cpu()}
+    host = {"w": Tensor.from_numpy(a).to_host(pinned=True), "b": Tensor.from_numpy(a[0] * -1).to_host()}
     stream = BU.open_copy_stream(0)
     try:
         moved, ev = BU.upload_block(host, 0, stream)

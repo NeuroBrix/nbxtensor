@@ -41,7 +41,7 @@ import nbxtensor.memory.pointer_tables as PT
 E, H, F = 4, 6, 3
 
 def host(shape):
-    t = Tensor.empty_cpu(shape, DType.float16)
+    t = Tensor.empty_host(shape, DType.float16)
     a = np.arange(int(np.prod(shape)), dtype=np.float16).reshape(shape)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t

@@ -68,7 +68,7 @@ class _Residency:
 
 
 def _host(a):
-    t = Tensor.empty_cpu(a.shape, DType.float16, pinned=True)
+    t = Tensor.empty_host(a.shape, DType.float16, pinned=True)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
 

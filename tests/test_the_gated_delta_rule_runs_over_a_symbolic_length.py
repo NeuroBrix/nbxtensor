@@ -31,7 +31,7 @@ LENGTHS = (1, 23, 63, 64, 65, 200)
 
 
 def _t(shape, dt=F16):
-    return Tensor.empty_cpu(tuple(shape), dtype=dt)
+    return Tensor.empty_host(tuple(shape), dtype=dt)
 
 
 def _specs(B=2, L=23, Hk=2, Hv=6, dk=128, dv=96, dt="float16", state=True):

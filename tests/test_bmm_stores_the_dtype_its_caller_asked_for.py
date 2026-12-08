@@ -41,7 +41,7 @@ def test_the_census_key_stores_what_the_wrapper_stores():
     if LK.matrix_unit_takes(F16, F16, M):
         pytest.skip("the matrix unit takes this product here")
     (launch,) = LK.bmm_launches(M, K, N, F16, F16, False, contract_half=True)
-    assert launch[1][8] == LK.tag(LK.bmm_out(M, F16, F16, False, contract_half=True)) == LK.tag(F16)
+    assert launch[1][8] == LK.key_dtype_name(LK.bmm_out(M, F16, F16, False, contract_half=True)) == LK.key_dtype_name(F16)
 
 
 @pytest.fixture

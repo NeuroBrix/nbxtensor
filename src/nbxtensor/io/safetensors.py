@@ -355,7 +355,7 @@ def _build_shards(node, out_dtype) -> Tensor:
         raise ShardsRefused(f"the sources of {_shard_label(node)} are stored as {nbx_dtype!r} and out_dtype is "
                             f"{out_dtype!r}: this function never converts a stored weight, load it alike or convert "
                             f"it with the loader")
-    out = Tensor.empty_cpu(shape, nbx_dtype)
+    out = Tensor.empty_host(shape, nbx_dtype)
     if out.numel():
         bits = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}[size]
         dest = np.ctypeslib.as_array((ctypes.c_uint8 * out.nbytes()).from_address(out.data_ptr()))
@@ -511,7 +511,7 @@ def _host_destination(shape: tuple, target_dtype: DType, host_arena: Optional[Ho
         ptr = host_arena.alloc((math.prod(shape) if shape else 1) * _dsize(target_dtype))
         return Tensor(ptr, tuple(shape), contiguous_strides(tuple(shape)), target_dtype, 'cpu',
                          owns_data=False, device_idx=0, base=host_arena, pinned=True)
-    return Tensor.empty_cpu(shape, target_dtype, pinned=True)
+    return Tensor.empty_host(shape, target_dtype, pinned=True)
 
 
 def host_weight_layout(arr: np.ndarray, krsc: bool):

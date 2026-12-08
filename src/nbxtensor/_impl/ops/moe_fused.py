@@ -58,7 +58,7 @@ class StackedSlabPromotion:
         t = self._fetch(tid)
         if t is not None and getattr(t, "_device", "cuda") == "cpu":
             self.per_call = True
-            return t.to_cuda(self._device_idx)
+            return t.to_device(self._device_idx)
         return t
 
 
@@ -165,7 +165,7 @@ def _promote(c: _Call) -> None:
     allocation may reuse their addresses, which a cached table would then serve stale."""
     if c.memory_log:
         _log_memory(c, "pre-promote")
-    c.experts = tuple([w.to_cuda(c.act_dev) if getattr(w, '_device', 'cuda') == 'cpu' else w for w in lst]
+    c.experts = tuple([w.to_device(c.act_dev) if getattr(w, '_device', 'cuda') == 'cpu' else w for w in lst]
                       for lst in c.experts)
     if c.memory_log:
         _log_memory(c, "post-promote")
