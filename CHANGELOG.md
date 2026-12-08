@@ -213,6 +213,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as such and never synced, a mapping is always unmapped, a trial closes every file it opened even when one fails
   to open, and a file shorter than its read pieces ends its read instead of looping.
 
+### Renamed
+Public contract renames, exception consolidation, and internal module moves for the standalone `0.1.17` surface:
+
+| Previous | New | Scope |
+|---|---|---|
+| `NBXTensor` | `Tensor` | `nbxtensor.tensor` |
+| `NBXDtype` | `DType` | `nbxtensor.dtype.nbx_dtype` |
+| `Tensor.to_cuda`, `to_cuda_async` | `Tensor.to_device`, `to_device_async` | `nbxtensor.tensor` |
+| `Tensor.empty_cpu`, `to_cpu`, `to_cpu_async` | `Tensor.empty_host`, `to_host`, `to_host_async` | `nbxtensor.tensor` |
+| `Tensor.pin_memory` | `Tensor.pin_host` | `nbxtensor.tensor` |
+| `Tensor.device_idx`, `raw_device` | `Tensor.device.index` | `nbxtensor.tensor` |
+| `Tensor.nbx_dtype` | `Tensor.dtype` | `nbxtensor.tensor` |
+| `Tensor.is_cuda` | `Tensor.device.kind == "cuda"` | `nbxtensor.tensor` |
+| `DeviceOOMError` | `OutOfDeviceMemory` | `nbxtensor.errors` |
+| `DeviceQueryError` | `DeviceQueryFailed` | `nbxtensor.errors` |
+| `MetalUnavailableError` | `BackendUnavailable` | `nbxtensor.errors` |
+| `TiedWeightError` | `TiedWeightsRefused` | `nbxtensor.errors` |
+| `ImpossibleExtentError` | `ExtentImpossible` | `nbxtensor.errors` |
+| `DeviceNotNamed`, `TargetNotDeclarable`, `NoGpuRuntime`, `ShardsRefused`, `UnusableDistribution` | Re-exported from `nbxtensor.errors` | `nbxtensor.errors` |
+| `DeviceAllocator.malloc_cuda`, `free_cuda`, `memset_cuda` | `alloc_device`, `free_device`, `fill_device_bytes` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.ensure_triton_device` | `ensure_launch_device` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.empty_cache_pool`, `give_back_cached` | `release_cached`, `return_to_driver` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.memory_allocated` | `bytes_in_use` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.peak_memory_allocated`, `peak_device_bytes` | `bytes_peak` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.reset_peak_memory` | `reset_bytes_peak` | `nbxtensor.memory.allocator` |
+| `DeviceAllocator.mem_get_info` | `nbxtensor.device.mem_info` | `nbxtensor.device` |
+| `PagedTritonKVCache` | `PagedKVCache` | `nbxtensor.memory.paged_kv` |
+| `NBXStream`, `NBXEvent` | `Stream`, `Event` | `nbxtensor.memory.streams` |
+| `CachingHostAllocator` | `HostPinnedPool` | `nbxtensor.memory.pinned_pool` |
+| `get_pinned_host_allocator`, `set_pinned_host_allocator`, `empty_host_pinned_cache` | `host_pinned_pool`, `set_host_pinned_pool`, `release_host_pinned` | `nbxtensor.memory.pinned_pool` |
+| `device.apple_gpu_limit` | `device.unified_memory_limit` | `nbxtensor.device` |
+| `device.install_shadow`, `memory.to_device_census`, `backend.trace_replay` | `nbxtensor._impl.*` (internal) | `nbxtensor._impl` |
+| `nbxtensor.ops.<kernel/wrapper modules>` | `nbxtensor._impl.ops.*` (internal; public ops at `nbxtensor.<op>`) | `nbxtensor._impl.ops` |
+| `host.vendors_dir` | Removed from library (caller-owned) | `nbxtensor.host` |
+
 ## [0.1.16] - 2026-12-02
 ### Fixed
 - **Windows WDDM runtime context measurement (`backend/process_memory.py`)**: added `device_memory_info()` and `measure_runtime_context()` so per-process NVML remains primary on Linux/TCC while Windows WDDM (where NVML reports per-process `usedGpuMemory` as `NVML_VALUE_NOT_AVAILABLE`) falls back to the measured device-level NVML used-memory delta around CUDA context creation (clamping non-positive deltas caused by concurrent desktop frees to `0`, and still returning `None` when device-level NVML is absent).
