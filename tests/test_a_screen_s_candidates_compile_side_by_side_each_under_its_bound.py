@@ -29,7 +29,8 @@ MB = 1 << 20
     (24, 100 * MB, 12, 50 * MB, 1),       # not even one child's room: still one, the serial path
     (1, 100 * MB, 12, 64 << 30, 1),
 ])
-def test_the_width_is_the_least_of_the_cores_the_memory_and_the_jobs(jobs, peak, n_cores, free, n):
+def test_the_width_is_the_least_of_the_cores_the_memory_and_the_jobs(jobs, peak, n_cores, free, n, monkeypatch):
+    monkeypatch.setattr(P, "_PEAK", None)        # no compile of this run read yet (an earlier test's compile sets it)
     assert P.width(jobs, peak=peak, n_cores=n_cores, free=free) == n
 
 
