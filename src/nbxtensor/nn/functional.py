@@ -10,10 +10,11 @@ from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
 __all__ = ["adaptive_avg_pool2d", "avg_pool2d", "batch_norm", "celu", "conv1d", "conv2d", "conv3d", "conv_transpose1d",
-           "dropout", "elu", "embedding", "gelu", "glu", "group_norm", "interpolate", "layer_norm", "leaky_relu",
-           "linear", "log_softmax", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss", "pad", "pixel_shuffle",
-           "pixel_unshuffle", "relu", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax",
-           "softplus", "tanh", "threshold", "unfold"]
+           "dropout", "elu", "embedding", "fused_moe", "gelu", "glu", "group_norm", "interpolate", "layer_norm",
+           "leaky_relu", "linear", "log_softmax", "lstm", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
+           "normalize", "pad", "pixel_shuffle", "pixel_unshuffle", "relu", "rms_norm",
+           "scaled_dot_product_attention", "selu", "sigmoid", "silu", "softmax", "softplus", "tanh", "threshold",
+           "tiled_conv2d", "tiled_upsample_conv2d", "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
 
@@ -241,3 +242,55 @@ def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, r
     """The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`)."""
     return _op("nll_loss")(input, target, weight, ignore_index,
                            _reduction("nll_loss", reduction, size_average, reduce))
+
+
+def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None):
+    """Normalize `input` along `dim` with Lp norm clamped below by `eps`."""
+    _refuse("normalize", out=out)
+    return _op("normalize")(input, p=p, dim=dim, eps=eps)
+
+
+def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0,
+         train: bool = False, bidirectional: bool = False, batch_first: bool = False):
+    """Run an LSTM layer sequence through the backend seam."""
+    return _op("lstm")(
+        input,
+        hx,
+        params,
+        has_biases=has_biases,
+        num_layers=num_layers,
+        dropout=dropout,
+        train=train,
+        bidirectional=bidirectional,
+        batch_first=batch_first,
+    )
+
+
+def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, **kwargs):
+    """Run a routed SwiGLU mixture-of-experts layer through the backend seam."""
+    return _op("fused_moe")(
+        gate_scores,
+        hidden_states,
+        gate_weights,
+        up_weights,
+        down_weights,
+        top_k,
+        num_experts,
+        **kwargs,
+    )
+
+
+def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor):
+    """Run band-streaming 2D convolution through the backend seam."""
+    return _op("tiled_conv2d")(
+        input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor
+    )
+
+
+def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilation,
+                          transposed, output_padding, groups, tile_factor):
+    """Run fused band-streaming upsample and 2D convolution through the backend seam."""
+    return _op("tiled_upsample_conv2d")(
+        proxy_or_tensor, weight, bias, stride, padding, dilation,
+        transposed, output_padding, groups, tile_factor,
+    )

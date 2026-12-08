@@ -16,6 +16,8 @@ __all__ = [
     "oracles",
     "read_seconds",
     "registered_kernels",
+    "reset_run_caches",
+    "resolve_op",
 ]
 
 
@@ -161,3 +163,15 @@ def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> float:
     """Measure parallel read throughput and estimate seconds to read `nbytes`."""
     from nbxtensor.io.read_rate import read_seconds as _read_seconds
     return _read_seconds(directory, nbytes, sample=sample)
+
+
+def reset_run_caches() -> None:
+    """Clear per-run op and dtype widening caches at request start."""
+    from nbxtensor._impl.ops.elementwise_wrappers import begin_run
+    begin_run()
+
+
+def resolve_op(op_name: str):
+    """Resolve a canonical or graph operation name through the backend seam."""
+    from nbxtensor._impl.backend import resolve_op as _resolve_op
+    return _resolve_op(op_name)

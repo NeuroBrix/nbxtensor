@@ -8,10 +8,10 @@ from nbxtensor.functional._door import _op, _refuse
 
 __all__ = ["abs", "add", "addcdiv", "addcmul", "angle", "bitwise_and", "bitwise_left_shift", "bitwise_not",
            "bitwise_or", "bitwise_right_shift", "bucketize", "ceil", "clamp", "clip", "complex", "cos", "div", "eq",
-           "erf", "exp", "exp2", "floor", "floor_divide", "ge", "gt", "imag", "isfinite", "isin", "isinf", "isnan",
-           "le", "lerp", "log", "logical_and", "logical_not", "logical_or", "logical_xor", "lt", "maximum", "minimum",
-           "mul", "nan_to_num", "ne", "neg", "pow", "real", "reciprocal", "remainder", "round", "rsqrt", "sigmoid",
-           "sin", "sqrt", "sub", "tan", "tanh", "trunc", "view_as_complex", "view_as_real"]
+           "erf", "exp", "exp2", "fill_where", "floor", "floor_divide", "ge", "gt", "imag", "isfinite", "isin", "isinf",
+           "isnan", "le", "lerp", "log", "logical_and", "logical_not", "logical_or", "logical_xor", "lt", "maximum",
+           "minimum", "mul", "nan_to_num", "ne", "neg", "pow", "real", "reciprocal", "remainder", "round", "rsqrt",
+           "sigmoid", "sin", "sqrt", "sub", "sub_from", "tan", "tanh", "trunc", "view_as_complex", "view_as_real"]
 
 
 # --- one tensor in -------------------------------------------------------------------------------------------------
@@ -376,3 +376,13 @@ def bucketize(input, boundaries, *, out_int32=False, right=False, out=None):
     """The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`)."""
     _refuse("bucketize", out=out)
     return _op("bucketize")(input, boundaries, out_int32, right)
+
+
+def fill_where(input, mask, value):
+    """Return a copy of `input` with `value` written where `mask` is True."""
+    return _op("masked_fill")(input, mask, value)
+
+
+def sub_from(input, other):
+    """Return `other - input` element-wise."""
+    return _op("rsub")(input, other)

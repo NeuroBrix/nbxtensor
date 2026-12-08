@@ -56,17 +56,39 @@ class TritonBackend:
     name = "triton"
 
     def _dispatch_fn(self) -> Callable[[str], Optional[Callable[..., Any]]]:
-        for mod_name in ("nbxtensor._impl.ops.dispatch", "nbxtensor._impl.ops.dispatch"):
-            try:
-                mod = importlib.import_module(mod_name)
-                return mod.dispatch
-            except ModuleNotFoundError:
-                continue
-        raise NotImplementedError("nbxtensor._impl.backend: no ops.dispatch module available")
+        try:
+            mod = importlib.import_module("nbxtensor._impl.ops.dispatch")
+            return mod.dispatch
+        except ModuleNotFoundError as exc:
+            raise NotImplementedError("nbxtensor._impl.backend: no _impl.ops.dispatch module available") from exc
+
+    def _special_op(self, op_name: str) -> Optional[Callable[..., Any]]:
+        if op_name == "fused_moe":
+            return importlib.import_module("nbxtensor._impl.ops.moe_fused").fused_moe
+        if op_name == "tiled_conv2d":
+            return importlib.import_module("nbxtensor._impl.ops.fused_upsample_conv").tiled_conv2d
+        if op_name == "tiled_upsample_conv2d":
+            return importlib.import_module("nbxtensor._impl.ops.fused_upsample_conv").tiled_upsample_conv2d
+        if op_name == "normalize":
+            def _normalize(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
+                import numpy as np
+                if isinstance(x, np.ndarray):
+                    if p == 2.0 and dim == -1:
+                        return importlib.import_module("nbxtensor._impl.ops.embedding_pool").l2_normalize(x)
+                norm = importlib.import_module("nbxtensor._impl.ops.norm_wrappers").vector_norm_wrapper(
+                    x, ord=p, dim=dim, keepdim=True
+                )
+                denom = self.execute("clamp", norm, min=eps)
+                return self.execute("div", x, denom)
+            return _normalize
+        return None
 
     def resolve(self, op_name: str) -> Optional[Callable[..., Any]]:
-        """Resolve `op_name` from the Triton op dispatch table."""
-        return self._dispatch_fn()(op_name)
+        """Resolve `op_name` from the active op dispatch table."""
+        fn = self._dispatch_fn()(op_name)
+        if fn is not None:
+            return fn
+        return self._special_op(op_name)
 
     def execute(self, op_name: str, *args: Any, **kwargs: Any) -> Any:
         """Execute `op_name` through the Triton op dispatch table."""
@@ -100,6 +122,11 @@ def get_op(op_name: str) -> Callable[..., Any]:
         from nbxtensor.errors import NotOnThisBackend
         raise NotOnThisBackend(f"nbxtensor: {op_name!r} is not implemented on backend {_ACTIVE_BACKEND.name!r}")
     return fn
+
+
+def resolve_op(op_name: str) -> Optional[Callable[..., Any]]:
+    """Resolve `op_name` through the active backend seam, returning None if unsupported."""
+    return _ACTIVE_BACKEND.resolve(op_name)
 
 
 def execute(op_name: str, *args: Any, **kwargs: Any) -> Any:

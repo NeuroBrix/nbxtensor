@@ -3,7 +3,7 @@
 from nbxtensor._lazy import attach
 
 _NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("DType", "parse_dtype", "dtype_size")},
-          **{n: "nbxtensor.dtype.itemsize" for n in ("finfo", "FInfo", "kind", "canonical_name",
+          **{n: "nbxtensor.dtype.itemsize" for n in ("finfo", "FInfo", "FloatLimits", "kind", "canonical_name",
                                                      "known_dtypes")},
           **{n: "nbxtensor.dtype.promotion" for n in ("promoted", "binary_result", "scalar_result",
                                                       "float_math_input")},

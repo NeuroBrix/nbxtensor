@@ -59,6 +59,10 @@ def bitwise_right_shift(input, other, *, out=None)
     # input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`).
 def bucketize(input, boundaries, *, out_int32=False, right=False, out=None)
     # The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`).
+def fill_where(input, mask, value)
+    # Return a copy of `input` with `value` written where `mask` is True.
+def sub_from(input, other)
+    # Return `other - input` element-wise.
 def ceil(input, *, out=None)
     # The smallest integer value not below each entry (op `ceil`).
 def clamp(input, min=None, max=None, *, out=None)
@@ -321,6 +325,12 @@ nt.atleast_1d(nt.sum(a))
 ```python
 def addmm(input, mat1, mat2, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * (mat1 @ mat2) (op `addmm`).
+def matmul_add(input, mat1, mat2, *, beta=1, alpha=1, out=None)
+    # Compute `beta * input + alpha * (mat1 @ mat2)` through the backend seam.
+def matmul_batched(input, mat2, *, out_dtype=None, out=None)
+    # Compute batched matrix product `[b, n, m] @ [b, m, p]` through the backend seam.
+def from_bytes(buffer, dtype, count: int = -1, offset: int = 0, device=None)
+    # Create a 1-D tensor of `dtype` from raw bytes in `buffer`.
 def addmv(input, mat, vec, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * (mat @ vec) (op `addmv`).
 def addr(input, vec1, vec2, *, beta=1, alpha=1, out=None)
@@ -387,6 +397,8 @@ def index_add(input, dim, index, source, *, alpha=1, out=None)
     # A copy of `input` with alpha * `source`'s slices added at `index` along `dim` (op `index_add`).
 def index_select(input, dim, index, *, out=None)
     # The slices of `input` along `dim` at the 1-D `index` (op `index_select`).
+def gather_rows(input, dim, index, *, out=None)
+    # Select slices of `input` along `dim` at the 1-D `index`.
 def movedim(input, source, destination)
     # `input` with axis (or axes) `source` moved to `destination`, a view (op `movedim`).
 def narrow(input, dim, start, length)
@@ -585,6 +597,16 @@ def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", we
     # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused.
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean")
     # The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`).
+def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None)
+    # Normalize `input` along `dim` with Lp norm clamped below by `eps`.
+def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0, train: bool = False, bidirectional: bool = False, batch_first: bool = False)
+    # Run an LSTM layer sequence through the backend seam.
+def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, **kwargs)
+    # Run a routed SwiGLU mixture-of-experts layer through the backend seam.
+def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor)
+    # Run band-streaming 2D convolution through the backend seam.
+def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilation, transposed, output_padding, groups, tile_factor)
+    # Run fused band-streaming upsample and 2D convolution through the backend seam.
 def pad(input, pad: "Sequence[int]", mode: "str" = "constant", value: "float" = 0.0)
     # `input` padded by `pad` (before, after pairs from the last dimension backwards), `mode` "constant", "reflect" or "replicate" (op `pad`).
 def pixel_shuffle(input, upscale_factor)
@@ -858,6 +880,7 @@ class FInfo(dtype: "str", bits: "int", eps: "float", max: "float", min: "float",
     # A floating dtype's limits, as torch's `finfo` names them: `bits`, `eps` (2^(1-digits): the gap from 1 to
     # the next value), `max`, `min` (-max), `tiny` (the smallest normal value, 2^min_exp; also
     # `smallest_normal`), `resolution` (10^-floor((digits - 1) log10 2)) and the `dtype`'s name.
+FloatLimits = FInfo
 def kind(dtype: "Any") -> "str"
     # The class of `dtype`: float, int, uint, bool or complex (the table's `kind`).
 def canonical_name(dtype: "Any") -> "str"
@@ -1029,6 +1052,10 @@ def oracles()
     # Return the float64 reference oracle module used for kernel verification.
 def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
+def reset_run_caches() -> "None"
+    # Clear per-run op and dtype widening caches at request start.
+def resolve_op(op_name: str)
+    # Resolve a canonical or graph operation name through the backend seam.
 ```
 
 ```python

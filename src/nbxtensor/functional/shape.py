@@ -5,10 +5,10 @@ from __future__ import annotations
 from nbxtensor.functional._door import _op, _refuse
 
 __all__ = ["atleast_1d", "atleast_2d", "broadcast_tensors", "chunk", "clone", "concat", "flatten", "flip", "gather",
-           "index_add", "index_select", "movedim", "narrow", "permute", "pixel_shuffle", "pixel_unshuffle",
-           "repeat_interleave", "reshape", "roll", "scatter", "scatter_add", "scatter_reduce", "select",
-           "select_scatter", "slice_scatter", "split", "squeeze", "t", "tensor_split", "transpose", "tril", "triu",
-           "unbind", "unsqueeze"]
+           "gather_rows", "index_add", "index_select", "movedim", "narrow", "permute", "pixel_shuffle",
+           "pixel_unshuffle", "repeat_interleave", "reshape", "roll", "scatter", "scatter_add", "scatter_reduce",
+           "select", "select_scatter", "slice_scatter", "split", "squeeze", "t", "tensor_split", "transpose", "tril",
+           "triu", "unbind", "unsqueeze"]
 
 
 def reshape(input, shape):
@@ -162,6 +162,12 @@ def gather(input, dim, index, *, sparse_grad=False, out=None):
 def index_select(input, dim, index, *, out=None):
     """The slices of `input` along `dim` at the 1-D `index` (op `index_select`)."""
     _refuse("index_select", out=out)
+    return _op("index_select")(input, dim, index)
+
+
+def gather_rows(input, dim, index, *, out=None):
+    """Select slices of `input` along `dim` at the 1-D `index`."""
+    _refuse("gather_rows", out=out)
     return _op("index_select")(input, dim, index)
 
 

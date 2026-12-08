@@ -143,6 +143,9 @@ class FInfo:
         return self.tiny
 
 
+FloatLimits = FInfo
+
+
 def finfo(dtype: Any) -> FInfo:
     """The limits of floating `dtype`, every one computed from the table's `bits`, `max`, `digits` and `min_exp`;
     any other kind, or a float the table states no digits or exponent for, is refused by name."""

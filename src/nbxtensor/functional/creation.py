@@ -7,8 +7,8 @@ from typing import Optional, Sequence
 
 from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
 
-__all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "frombuffer",
-           "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
+__all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
+           "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
 
 
 def _scalar_dtype(value):
@@ -124,6 +124,11 @@ def frombuffer(buffer, dtype, count: int = -1, offset: int = 0, device=None):
                          f"elements of {width} bytes")
     bits = raw[: n * width].view(container)
     return Tensor.from_numpy(np.array(bits), dtype=want, device=_placement(device, "nbxtensor.frombuffer"))
+
+
+def from_bytes(buffer, dtype, count: int = -1, offset: int = 0, device=None):
+    """Create a 1-D tensor of `dtype` from raw bytes in `buffer`."""
+    return frombuffer(buffer, dtype, count=count, offset=offset, device=device)
 
 
 def quantile(input, q: float, dim: Optional[int] = None, keepdim: bool = False):
