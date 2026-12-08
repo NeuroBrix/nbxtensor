@@ -98,7 +98,7 @@ class SegmentPool:
         #: (`memory.vmm`); none: the large class grows by driver segments as the small one does
         self.ranges: Dict[int, List["Range"]] = {}
         self._native: Dict[int, Any] = {}
-        self._alloc_dev: Dict[int, int] = {}
+        self._alloc_dev: Dict[int, Tuple[int, int]] = {}
 
     # -- the classes ---------------------------------------------------------------------------------------------------
 
@@ -163,7 +163,7 @@ class SegmentPool:
                 st["miss"] += 1
                 return None
             self.alloc_size[ptr] = want
-            self._alloc_dev[ptr] = dev
+            self._alloc_dev[ptr] = (dev, want)
             self.cached[dev] = self.cached.get(dev, 0) - want
             st["fit"] += 1
             return ptr
@@ -237,9 +237,9 @@ class SegmentPool:
     def release(self, ptr: int) -> int:
         """`ptr`'s block is free: merged with its free neighbours and indexed; returns the bytes it adds to the pool's
         parked total (`cached` is the caller's to update, with its peak: `park`)."""
-        dev = self._alloc_dev.pop(ptr, None)
-        if dev is not None:
-            sz = self.alloc_size[ptr]
+        entry = self._alloc_dev.pop(ptr, None)
+        if entry is not None:
+            dev, sz = entry
             self._native[dev].release(ptr, sz)
             return sz
         blk = self.blocks[ptr]
@@ -322,7 +322,7 @@ class SegmentPool:
             del self._cls_free[key]
             self._cls_sizes.pop(key, None)
         self._native.pop(dev, None)
-        for p in [p for p, d in self._alloc_dev.items() if d == dev]:
+        for p in [p for p, (d, _sz) in self._alloc_dev.items() if d == dev]:
             self._alloc_dev.pop(p, None)
             self.alloc_size.pop(p, None)
         self.cached.pop(dev, None)

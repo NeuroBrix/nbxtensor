@@ -1070,7 +1070,7 @@ class DeviceAllocator:
             if ptr is not None:
                 # alloc size: exact-size hit reuses nbytes; smallest-fit
                 # populated the pool's alloc_size with the bigger size.
-                actual = DeviceAllocator._POOL.alloc_size.pop(ptr, nbytes)
+                actual = DeviceAllocator._POOL.alloc_size.get(ptr, nbytes)
                 DeviceAllocator._cuda_ptr_size[ptr] = actual
                 DeviceAllocator._cuda_ptr_device[ptr] = dev      # its segment's range stays registered
                 DeviceAllocator._cuda_ptr_epoch[ptr] = DeviceAllocator._alloc_epoch
@@ -1237,13 +1237,18 @@ class DeviceAllocator:
         # under the segment's other live blocks (the engine suite's segfault in from_numpy, Mac M4 Pro 2026-11-19).
         # With the pool off, a segment that this free leaves wholly free goes back to the driver at once, as the
         # switch asks.
-        if ptr in DeviceAllocator._POOL.blocks:
-            if DeviceAllocator._POOL.blocks[ptr][3]:
-                _log.error(f"[NBX-ALLOC-ERROR] free of a block already free: {ptr:#x}")
-                return
-            dev = DeviceAllocator._POOL.blocks[ptr][4]
-            nbytes = DeviceAllocator._POOL.blocks[ptr][0]
-            cached = DeviceAllocator._POOL.park(dev, DeviceAllocator._POOL.release(ptr))
+        pool = DeviceAllocator._POOL
+        native_entry = pool._alloc_dev.get(ptr)
+        if native_entry is not None or ptr in pool.blocks:
+            if native_entry is not None:
+                dev, nbytes = native_entry
+            else:
+                if pool.blocks[ptr][3]:
+                    _log.error(f"[NBX-ALLOC-ERROR] free of a block already free: {ptr:#x}")
+                    return
+                dev = pool.blocks[ptr][4]
+                nbytes = pool.blocks[ptr][0]
+            cached = pool.park(dev, pool.release(ptr))
             cap = DeviceAllocator._pool_parked_cap(dev)
             if cap and cached > cap:
                 # a range's free chunks stay mapped (they are the next request's pages): they are unmapped only at a

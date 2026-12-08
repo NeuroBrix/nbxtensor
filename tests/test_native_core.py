@@ -106,3 +106,22 @@ def test_fast_arg_sig_u128_specializations():
     assert s1 == s2
     assert len({s1, s3, s4, s5, s6}) == 5
     assert native.fast_arg_sig_u128((t_f16_aligned, 16), bytes([2, 0])) is None
+
+
+def test_allocator_free_direct_returns_native_block_to_pool_without_driver_free(monkeypatch):
+    """Regression: free_direct must recognize blocks issued by NativeSegmentPool without calling driver free."""
+    from unittest.mock import patch
+    from nbxtensor.memory.allocator import DeviceAllocator
+
+    sp = pool_mod.SegmentPool(on_block=DeviceAllocator._block_reported)
+    sp.add_free_segment(0, 0x500000, 0x200000, 0x100000)
+    p1 = sp.take(0, 0x100000)
+    assert p1 is not None
+
+    monkeypatch.setattr(DeviceAllocator, "_POOL", sp)
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled", True)
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled_init", True)
+    with patch.object(DeviceAllocator, "_pool_parked_cap", return_value=0):
+        with patch("nbxtensor.memory.allocator._rt.device_memory", side_effect=AssertionError("driver free must not run")):
+            DeviceAllocator.free_direct(p1)
+    assert sp.free_segments(0) == [(0x500000, 0x200000)]
