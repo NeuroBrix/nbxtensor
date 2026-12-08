@@ -1151,6 +1151,8 @@ process_memory, device_measure, install_metal, runtime
 shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, pool_simulate
 # nbxtensor.dtype & nbxtensor (batch 4)
 constant_load_dtype, contraction_accumulator_bytes, shape
+# batch 5 (final 8 engine doors)
+cpu_blas, host_measure, frozen_plan, install_launcher, conv3d_chunked, STORAGE_LEAVES, cold_read_gbps, evict
 ```
 
 #### `nbxtensor.errors`

@@ -131,3 +131,14 @@ def test_engine_needed_public_doors_present_and_documented():
         assert inspect.getdoc(getattr(DT, name))
 
     assert "shape" in nbxtensor.__all__
+
+    from nbxtensor import quant as Q
+    assert "STORAGE_LEAVES" in Q.__all__
+    for name in ("cpu_blas", "host_measure", "frozen_plan", "install_launcher"):
+        assert name in D.__all__
+        assert inspect.getdoc(getattr(D, name))
+    assert "conv3d_chunked" in nn.functional.__all__
+    assert inspect.getdoc(nn.functional.conv3d_chunked)
+    for name in ("cold_read_gbps", "evict"):
+        assert name in IO.__all__
+        assert inspect.getdoc(getattr(IO, name))

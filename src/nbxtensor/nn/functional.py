@@ -10,7 +10,8 @@ from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
 __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
-           "conv1d", "conv2d", "conv3d", "conv_transpose1d", "dropout", "elu", "embedding", "fused_moe",
+           "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "dropout", "elu", "embedding",
+           "fused_moe",
            "gated_delta_rule", "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
@@ -370,3 +371,9 @@ def tile_window(*args, **kwargs):
     """Return a tile window slice (no op: tile helper)."""
     from nbxtensor._impl.ops.tiles import tile_window as _fn
     return _fn(*args, **kwargs)
+
+
+def conv3d_chunked(*args, **kwargs):
+    """Run chunked 3D convolution (no op: chunked conv3d wrapper)."""
+    from nbxtensor._impl.ops.conv_wrappers import conv3d_chunked_wrapper
+    return conv3d_chunked_wrapper(*args, **kwargs)

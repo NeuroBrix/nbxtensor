@@ -17,6 +17,7 @@ __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "dr
            "is_apple_silicon", "cpu_backend_installed", "prewarm_compiler", "device_facts", "device_files",
            "install_help", "cpu_backend", "metal_backend", "backend_floor", "level_zero", "device_names",
            "process_memory", "device_measure", "install_metal", "runtime",
+           "cpu_blas", "host_measure", "frozen_plan", "install_launcher",
            "release_device_context", "Device", "available", "properties", "DeviceProperties"]
 
 
@@ -382,3 +383,27 @@ def runtime():
     """Return the active backend runtime module."""
     from nbxtensor.backend import runtime as _mod
     return _mod
+
+
+def cpu_blas():
+    """Return the CPU BLAS backend helper module."""
+    from nbxtensor.backend.cpu import blas as _mod
+    return _mod
+
+
+def host_measure():
+    """Return the host memory/bandwidth measurement module."""
+    from nbxtensor.backend import host_measure as _mod
+    return _mod
+
+
+def frozen_plan():
+    """Return the frozen device-plan replay module."""
+    from nbxtensor.backend import frozen_plan as _mod
+    return _mod
+
+
+def install_launcher(*args, **kwargs):
+    """Install the active backend kernel launcher hooks."""
+    from nbxtensor.backend.launcher import install as _install
+    return _install(*args, **kwargs)
