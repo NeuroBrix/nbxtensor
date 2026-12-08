@@ -16,7 +16,7 @@ import ast
 import inspect
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import moe_fused, moe_multi_device
+from nbxtensor._impl.ops import moe_fused, moe_multi_device
 from nbxtensor.tensor import Tensor
 
 

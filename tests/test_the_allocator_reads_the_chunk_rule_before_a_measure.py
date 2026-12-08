@@ -24,25 +24,25 @@ def _card(monkeypatch):
     # left live blocks, and the room then read as larger than the card's (the reference Apple Silicon host suite, 23/11)
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})
     # the 16 GB class the rule answers reads its runtime context from its device file (volta's measured 306)
-    monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile",
+    monkeypatch.setattr("nbxtensor._impl.ops._configs.active_vendor_profile",
                         lambda: {"architecture": "volta", "memory": {"runtime_context_mb": 306}})
 
 
 def test_the_allocator_reads_the_rule_where_the_profile_states_no_measure(monkeypatch):
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile", lambda: _profile(16160, {}))
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile", lambda: _profile(16160, {}))
     assert DeviceAllocator._vmm_chunk_fact(0) == 32 * MiB       # the 16 GB card's own room bounds it at 59.7 MiB
     # the rule is the answer for its class, over an older sweep's figure
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile",
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile",
                         lambda: _profile(16160, {"vmm_chunk_bytes": 16 * MiB}))
     assert DeviceAllocator._vmm_chunk_fact(0) == 32 * MiB
 
 
 def test_a_class_without_rule_keeps_its_measure_or_is_refused(monkeypatch):
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile",
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile",
                         lambda: _profile(24564, {"vmm_chunk_bytes": 32 * MiB}))
     assert DeviceAllocator._vmm_chunk_fact(0) == 32 * MiB
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile", lambda: _profile(24564, {}))
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile", lambda: _profile(24564, {}))
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         DeviceAllocator._vmm_chunk_fact(0)

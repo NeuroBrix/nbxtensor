@@ -24,7 +24,7 @@ def _accelerator():
 @pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16])
 def test_a_seen_id_is_divided_when_positive_multiplied_otherwise_once_and_in_its_dtype(dt):
     _accelerator()
-    from nbxtensor.ops.token_filters import penalize_repeats
+    from nbxtensor._impl.ops.token_filters import penalize_repeats
     logits = Tensor.from_numpy(np.array([[2.0, -2.0, 4.0, 1.0]], np.float32)).to_cuda(0).to(dt)
     ids = Tensor.from_numpy(np.array([[0, 1, 0, 9, -1]], np.int64)).to_cuda(0)     # a repeat, two out of range
     out = penalize_repeats(logits, ids, 2.0)
@@ -35,7 +35,7 @@ def test_a_seen_id_is_divided_when_positive_multiplied_otherwise_once_and_in_its
 
 def test_the_most_probable_token_is_never_outside_the_nucleus():
     _accelerator()
-    from nbxtensor.ops.token_filters import outside_nucleus
+    from nbxtensor._impl.ops.token_filters import outside_nucleus
     cum = Tensor.from_numpy(np.array([[0.95, 0.97, 1.0], [0.3, 0.6, 1.0]], np.float32)).to_cuda(0)
     assert outside_nucleus(cum, 0.9).numpy().tolist() == [[False, True, True], [False, False, False]]
     assert outside_nucleus(cum, 0.5).numpy().tolist() == [[False, True, True], [False, False, True]]

@@ -5,7 +5,7 @@ an unknown kind or an empty sequence pooled silently (red)."""
 import numpy as np
 import pytest
 
-from nbxtensor.ops.embedding_pool import l2_normalize, pool_hidden
+from nbxtensor._impl.ops.embedding_pool import l2_normalize, pool_hidden
 
 H = np.arange(2 * 4 * 3, dtype=np.float32).reshape(2, 4, 3)
 

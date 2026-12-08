@@ -49,8 +49,8 @@ def _dev(a, name):
 
 def _run(x, w, out_name, scale_by_weight=True):
     """One launch of the kernel at the first candidate of its run-time list; the output read back as fp32 values."""
-    from nbxtensor.ops import rmsnorm as R
-    from nbxtensor.ops._configs import row_program_configs, prune_row_programs
+    from nbxtensor._impl.ops import rmsnorm as R
+    from nbxtensor._impl.ops._configs import row_program_configs, prune_row_programs
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.ops.oracles.fp64 import host_values
     from nbxtensor.tensor import Tensor
@@ -130,7 +130,7 @@ DECLARED_CASES = [("bfloat16", "bfloat16"), ("bfloat16", "float32"), ("float16",
 
 
 def _wrapper(x, w, out_name, weight_dtype):
-    from nbxtensor.ops.norm_wrappers import rms_norm
+    from nbxtensor._impl.ops.norm_wrappers import rms_norm
     from nbxtensor.ops.oracles.fp64 import host_values
     from nbxtensor.dtype.nbx_dtype import DType
     wd = None if weight_dtype is None else DType[weight_dtype]

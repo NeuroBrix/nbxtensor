@@ -13,9 +13,9 @@ import subprocess
 import sys
 
 from nbxtensor.backend import faults
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
-RUN = "import sys; from nbxtensor.ops import ew_proof_child as c; c._child_run(sys.argv[1], 0)"
+RUN = "import sys; from nbxtensor._impl.ops import ew_proof_child as c; c._child_run(sys.argv[1], 0)"
 
 
 def test_a_host_exception_in_the_worker_is_written_unrun_and_exits_unrun(tmp_path):

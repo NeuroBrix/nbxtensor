@@ -17,9 +17,9 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import dispatch as _dispatch
-from nbxtensor.ops import index_select as _isel
-from nbxtensor.ops import index_wrappers as _iw
+from nbxtensor._impl.ops import dispatch as _dispatch
+from nbxtensor._impl.ops import index_select as _isel
+from nbxtensor._impl.ops import index_wrappers as _iw
 from nbxtensor.tensor import Tensor
 
 REPO = Path(__file__).resolve().parents[1]

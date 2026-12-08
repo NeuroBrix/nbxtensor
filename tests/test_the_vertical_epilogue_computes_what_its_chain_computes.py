@@ -18,8 +18,8 @@ def _accelerator():
 @pytest.mark.parametrize("rows,dt", [(81, D.bfloat16), (1, D.float32), (1, D.bfloat16), (81, D.float32)])
 def test_the_matmul_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
     _accelerator()
-    from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 10 + code)
     a = Tensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)
@@ -36,8 +36,8 @@ def test_the_matmul_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
 @pytest.mark.parametrize("rows,dt", [(81, D.bfloat16), (1, D.float32), (81, D.float32)])
 def test_the_addmm_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
     _accelerator()
-    from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows * 7 + code)
     a = Tensor.from_numpy(rng.standard_normal((rows, 256)).astype(np.float32)).to(dt)

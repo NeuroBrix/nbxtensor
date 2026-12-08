@@ -266,14 +266,14 @@ _ABSENT = object()
 def in_force() -> Dict[str, Any]:
     """The description of the device the launch target names (both halves merged), `{}` when no device file matches
     it — what every kernel setting reads, resolved once per process."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     return _configs.active_vendor_profile()
 
 
 def for_arch(arch: str) -> Dict[str, Any]:
     """The description an arch string resolves to, read WITHOUT a launch target (a caller the target depends on, or
     a derivation that binds no device), and recorded as the one in force."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     return _configs.vendor_profile_for_arch(arch)
 
 
@@ -291,6 +291,6 @@ def for_pci_id(vendor: str, device_id: int) -> Optional[Tuple[str, Dict[str, Any
 def forget() -> None:
     """Forget the description in force and the card's facts the picker read: the next reader resolves them again
     (after the launch target is bound)."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     _configs._ACTIVE_PROFILE.clear()
     _configs._DEVICE_FACTS.clear()

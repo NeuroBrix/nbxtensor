@@ -10,8 +10,8 @@ TREE = "/workspace/nbxtensor"
 
 
 def test_a_wrapper_of_the_library_is_a_site():
-    f = TREE + "/nbxtensor/src/nbxtensor/ops/conv_wrappers.py"
-    assert A._is_caller_frame(f) and A._rel_site(f) == "nbxtensor/ops/conv_wrappers.py"
+    f = TREE + "/nbxtensor/src/nbxtensor/_impl/ops/conv_wrappers.py"
+    assert A._is_caller_frame(f) and A._rel_site(f) == "nbxtensor/_impl/ops/conv_wrappers.py"
 
 
 def test_an_engine_frame_is_named_from_its_package_even_in_a_tree_named_nbxtensor():

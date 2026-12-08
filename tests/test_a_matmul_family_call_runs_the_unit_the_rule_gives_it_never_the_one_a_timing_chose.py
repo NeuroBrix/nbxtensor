@@ -16,13 +16,13 @@ import yaml
 
 pytest.importorskip("triton")
 
-from nbxtensor.ops.linalg_wrappers import DType  # noqa: E402
-from nbxtensor.ops import _configs as CF  # noqa: E402
+from nbxtensor._impl.ops.linalg_wrappers import DType  # noqa: E402
+from nbxtensor._impl.ops import _configs as CF  # noqa: E402
 from nbxtensor.ops import autotune_certified as CERT  # noqa: E402
-from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
-from nbxtensor.ops import matmul as MM  # noqa: E402
-from nbxtensor.ops import moe_wrappers as MW  # noqa: E402
-from nbxtensor.ops.fused_moe import fused_moe_kernel  # noqa: E402
+from nbxtensor._impl.ops import linalg_wrappers as LW  # noqa: E402
+from nbxtensor._impl.ops import matmul as MM  # noqa: E402
+from nbxtensor._impl.ops import moe_wrappers as MW  # noqa: E402
+from nbxtensor._impl.ops.fused_moe import fused_moe_kernel  # noqa: E402
 
 DEVICES = Path(CF.__file__).resolve().parents[1] / "backend" / "devices"
 FIELDS = CERT._UNIT_TILE_FIELDS
@@ -47,7 +47,7 @@ def _quiet(monkeypatch):
     forget = getattr(CERT, "reset_refused_unit_entries", lambda: None)
     forget()
     monkeypatch.setattr(CERT, "certifying", lambda on=None: False)
-    from nbxtensor.ops.launch_observer import launch_observer
+    from nbxtensor._impl.ops.launch_observer import launch_observer
     monkeypatch.setattr(launch_observer(), "active", lambda: False, raising=False)
     yield
     forget()

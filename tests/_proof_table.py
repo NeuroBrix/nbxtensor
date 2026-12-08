@@ -1,6 +1,6 @@
 """A test's own proof table: the stamp fixed, the kept and shipped tables under the test's tmp directory, nothing in
 memory. A test that runs the guard's canary uses it, since a seen guard is written to the kept table (`canary`)."""
-from nbxtensor.ops import ew_proof
+from nbxtensor._impl.ops import ew_proof
 
 STAMP = {"vendor": "v", "profile": "p", "generator": "g", "assembler": "a", "method": "m"}
 IDENTITY = {"guard_code": "c0de", "driver": "cuda 12080"}

@@ -98,7 +98,7 @@ def bound_s() -> Optional[float]:
     profile states `null`. With NO device file in force (a library user timing a kernel before binding a profile, a
     unit test) the bound is the library's generic entry (`device_files.unbound`, sourced and uncertified): never a
     refusal, never a value in code."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     from nbxtensor.backend import device_files
     profile = active_vendor_profile()
     if not profile:

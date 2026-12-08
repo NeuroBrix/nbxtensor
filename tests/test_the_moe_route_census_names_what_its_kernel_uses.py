@@ -1,4 +1,4 @@
-"""The routing brick's op census (`src/nbxtensor/ops/moe_route_census.json`) holds against the sources, with no Triton
+"""The routing brick's op census (`src/nbxtensor/_impl/ops/moe_route_census.json`) holds against the sources, with no Triton
 and no device: the Triton primitives and dtypes it lists are exactly those the kernel's source calls (read with `ast`),
 every backend the library runs on (cuda, metal, cpu) has its lowering and its certification status, the certification
 commands of the two host cards name the keys tool, their profile and the certified-only device tests, every cell names

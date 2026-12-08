@@ -17,7 +17,7 @@ import json
 import pytest
 
 from nbxtensor.ops import autotune_certified as C
-from nbxtensor.ops import certified_index as CI
+from nbxtensor._impl.ops import certified_index as CI
 
 GEN = "triton 3.6.0"
 OTHER_GEN = "triton 3.8.0"

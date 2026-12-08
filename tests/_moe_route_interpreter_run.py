@@ -19,7 +19,7 @@ import numpy as np
 import torch
 
 from _moe_route_draw import draw
-from nbxtensor.ops import moe_route as R
+from nbxtensor._impl.ops import moe_route as R
 
 TORCH = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 TUNER = R.moe_route_kernel

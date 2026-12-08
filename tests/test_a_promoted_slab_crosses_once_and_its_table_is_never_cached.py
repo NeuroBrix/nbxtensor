@@ -36,7 +36,7 @@ A.DeviceAllocator.memcpy = staticmethod(memcpy)
 A.DeviceAllocator.set_device = staticmethod(lambda *a, **k: None)
 A.DeviceAllocator.ensure_triton_device = staticmethod(lambda *a, **k: None)
 A.DeviceAllocator.free_cuda = staticmethod(lambda *a, **k: None)
-from nbxtensor.ops.moe_fused import StackedSlabPromotion
+from nbxtensor._impl.ops.moe_fused import StackedSlabPromotion
 import nbxtensor.memory.pointer_tables as PT
 E, H, F = 4, 6, 3
 

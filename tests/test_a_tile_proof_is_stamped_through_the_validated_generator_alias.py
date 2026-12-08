@@ -18,7 +18,7 @@ import json
 import pytest
 
 from nbxtensor.ops import autotune_certified as C
-from nbxtensor.ops import ew_proof
+from nbxtensor._impl.ops import ew_proof
 
 FROM = {"triton": "3.8.0+gitabc.nbx1", "name": "mps", "backend_hash": "content-1111111111111111"}
 TO = {"triton": "3.8.0+gitabc.nbx1", "name": "mps", "backend_hash": "content-2222222222222222"}

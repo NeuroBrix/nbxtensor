@@ -10,8 +10,8 @@ import ctypes
 import pytest
 
 import nbxtensor.backend.launcher as L
-import nbxtensor.ops.linalg_wrappers as W
-from nbxtensor.ops.dequant_gemv import BLOCK_N
+import nbxtensor._impl.ops.linalg_wrappers as W
+from nbxtensor._impl.ops.dequant_gemv import BLOCK_N
 
 
 @pytest.fixture

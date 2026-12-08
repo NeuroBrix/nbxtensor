@@ -18,7 +18,7 @@ from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
 from nbxtensor.ops.autotune_bucket import bucket_of
-from nbxtensor.ops._causal_conv1d import causal_conv1d_contract
+from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
 
@@ -204,7 +204,7 @@ def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict] = None
     leaves the unit idle; the GEMV / batched kernels own those rows, and a row's reduction order then never
     depends on how many rows share its launch). The wrappers' `_gemm_unit_tile` asks this same function. `unit`: a
     matrix unit already read (a planner's, for the device it plans); the profile in force's when None."""
-    from nbxtensor.ops.matrix_units import matrix_unit
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
     from nbxtensor.dtype.operands import matrix_unit_representation   # the library's operand rules
     mu = matrix_unit() if unit is None else unit
     ra, rb = matrix_unit_representation(a.name, mu), matrix_unit_representation(b.name, mu)
@@ -253,7 +253,7 @@ def matrix_unit_conv_operands(x: DType, w: DType, M: int, N: int, kh: int, kw: i
     the GEMM fills (M >= block_m, N >= block_n) — the split was measured faster than the FMA path only there (a 3x3 is
     slower at every tile: volta.yml). Native operands take the `mm` rows (rows None). The wrappers, their cost and the
     census ask this one function."""
-    from nbxtensor.ops.matrix_units import matrix_unit
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
     reps = matrix_unit_operands(x, w, M, unit)
     if reps is None or "split" not in reps:
         return None if reps is None else (reps, None)
@@ -471,7 +471,7 @@ def gated_delta_rule_op_launches(B: int, L: int, Hk: int, Hv: int, dk: int, dv: 
                                  v: DType, g: DType, beta: DType) -> List[Launch]:
     """`gated_delta_rule_op`: the launches of the form `gated_delta_rule_path` answers for the call (refused by name
     where the path refuses: dimensions in no census cell)."""
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_path
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_path
     if gated_delta_rule_path(B, L, Hk, Hv, dk, dv, v) == "serial":
         return gated_delta_rule_launches(dk, dv, q, k, v, g, beta)
     return gated_delta_rule_chunked_launches(dk, dv, q, k, v, g, beta)
@@ -542,7 +542,7 @@ def sdpa_operand_dtypes(q: DType, k: DType, v: DType,
     if qj == k == v:
         return q, k, v, q_round
     if alignment is None:
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor._impl.ops._configs import active_vendor_profile
         alignment = attention_operand_alignment(active_vendor_profile())
     out = attention_operand_dtypes(q.name, k.name, v.name, alignment,
                                    q_round.name if q_round is not None else None)
@@ -568,14 +568,14 @@ def flash_any_head_dim() -> bool:
     to zero on load (`EVEN_HEADDIM` False), so it routes like a power of two — on the device's scores budget — instead
     of on `sdpa.non_pow2_head_scores_bytes` to the math attention, which writes the scores. An arch that has not
     measured it keeps the math route."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     return ((active_vendor_profile().get("flash") or {}).get("any_head_dim_correct")) is True
 
 
 def flash_tiles_certified() -> bool:
     """The tl.dot flash's tile is certified per key (workstream 1) where the profile declares no hand table of tiles
     (`sdpa_thresholds`); a profile that declares one launches its rows as before."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     return not active_vendor_profile().get("sdpa_thresholds")
 
 
@@ -627,7 +627,7 @@ def flash_headdim_detour(D: int) -> int:
     # Volta; Dao-AILab names the class on A100), and on Triton 3.8 the 33-case attention oracle
     # passes with the detour off on a V100 (2026-10-03). Every arch that has not measured it keeps
     # the detour.
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     if ((active_vendor_profile().get("flash") or {}).get("pow2_head_dim_correct")) is True:
         return D
     return D + 1
@@ -642,7 +642,7 @@ def conv_weight_layout() -> str:
     taps of one output read one contiguous channel run; +46-63 % on the M4 Pro, 2026-10-07). A
     profile that does not state it is refused by name; with no profile in force (no device) the
     weights stay in the container's order."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     profile = active_vendor_profile()
     if not profile:
         return "KCRS"
@@ -702,8 +702,8 @@ def unit_flash(D: int, q: DType, k: DType, v: DType,
     `matrix_unit.fp32_split.flash` for the split — holding head dim D. The wrapper launches with this function.
     `unit`: a matrix unit already read (`matrix_units.matrix_unit(vendor_profile)`: Prism, for the device it plans); the
     profile in force's when None."""
-    from nbxtensor.ops.matrix_units import matrix_unit
-    from nbxtensor.ops._configs import matrix_unit_flash_tile
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
+    from nbxtensor._impl.ops._configs import matrix_unit_flash_tile
     from nbxtensor.dtype.operands import matrix_unit_flash_representation   # the library's operand rules
     mu = matrix_unit() if unit is None else unit
     rep = matrix_unit_flash_representation(q.name, k.name, v.name, mu)
@@ -1139,8 +1139,8 @@ def moe_align_launches(tokens: int, top_k: int, experts: int, w: DType) -> List[
     aligns again at the tile its certificate chose, one of these). The count and the scatter name no block."""
     if tokens < 1:
         return []
-    from nbxtensor.ops.moe_wrappers import _MOE_BM
-    from nbxtensor.ops.matrix_units import matrix_unit
+    from nbxtensor._impl.ops.moe_wrappers import _MOE_BM
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
     be, nb = moe_align_classes(experts, int(tokens) * int(top_k))
     e, i64 = int(experts), tag(DType.int64)
     blocks = [_MOE_BM]
@@ -1180,7 +1180,7 @@ def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: 
     head dims, the GQA group and the bias; Q as it arrives (the kernel rounds it to `q_round`, the cache's dtype, on
     load), the partials fp32; then the shared reduce over its splits (`decode_vec_splits`), written in `q_round`, else
     in Q's dtype."""
-    from nbxtensor.ops.decode_attn_vec import decode_vec_splits
+    from nbxtensor._impl.ops.decode_attn_vec import decode_vec_splits
     f32 = tag(F32)
     return [(DECODE_VEC, (bucket_of("N", Tk), int(D), int(Dv), int(H) // max(1, int(Hk)), bias is not None,
                           tag(q), tag(k), tag(v), tag(bias if bias is not None else q), f32, f32, f32)),
@@ -1196,7 +1196,7 @@ def paged_decode_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k
     fp32; then the shared reduce over those splits, written in the cache's dtype (the cache's decode rounds Q to it,
     `kv_cache.intercept`)."""
     f32, i32, c = tag(F32), tag(DType.int32), tag(kv)
-    from nbxtensor.ops.paged_decode_attn import paged_decode_splits
+    from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
     return [(PAGED_DECODE, (paged_decode_splits(Tk), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
                             tag(q), c, c, i32, i32, f32, f32, f32)),
             decode_reduce_launch(paged_decode_splits(Tk), Dv, kv)]

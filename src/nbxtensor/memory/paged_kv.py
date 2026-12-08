@@ -280,8 +280,8 @@ class PagedTritonKVCache:
         """Append a prompt's K / V `[B, H_kv, T, D]` (positions length .. length+T-1). Layer 0 starts the request's
         reservation: the prompt and its decode budget. `real`: the chunk's real rows when its last rows pad a planned
         chunk (the request's length is the real one; the padding rows still get their slots, overwritten later)."""
-        from nbxtensor.ops import wrappers as W
-        from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+        from nbxtensor._impl.ops import wrappers as W
+        from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
         self._ensure(layer_idx, k)
         t = int(k.shape[2])
         if layer_idx == 0:
@@ -303,10 +303,10 @@ class PagedTritonKVCache:
         """One decode step of one layer: append its new K / V `[B, H_kv, 1, D]` at the device length, advance it, and
         attend `q [B, H, 1, D]` over the sequence's pages. Returns `[B, H, 1, D_v]`."""
         import triton
-        from nbxtensor.ops import wrappers as W
-        from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+        from nbxtensor._impl.ops import wrappers as W
+        from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
         from nbxtensor.backend.runtime import set_device
-        from nbxtensor.ops.paged_decode_attn import paged_kv_append_step_kernel
+        from nbxtensor._impl.ops.paged_decode_attn import paged_kv_append_step_kernel
         if int(k.shape[2]) != 1:
             raise RuntimeError(f"PagedTritonKVCache.decode: {int(k.shape[2])} new positions — a decode step brings one")
         new_len = self.length + 1
@@ -373,7 +373,7 @@ class PagedTritonKVCache:
     def _gather(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
         """The card's first `positions` positions of layer `layer_idx` as whole pages (after a spill: the card's own,
         counted from the spill point)."""
-        from nbxtensor.ops import attention_wrappers as _aw
+        from nbxtensor._impl.ops import attention_wrappers as _aw
         if positions > len(self.tables[0].pages) * self.page_tokens:
             raise RuntimeError(f"ZERO FALLBACK: gathering {positions} positions of layer {layer_idx}; the sequence "
                                f"holds {len(self.tables[0].pages)} pages of {self.page_tokens}")
@@ -403,7 +403,7 @@ class PagedTritonKVCache:
         position must lie in a page already reserved (a replayed step runs no host code, so it grants no page). The key
         carries the split count (the read's grid) and the pools' identity (uid, generation): a growth reallocates them
         and retires every plan recorded against the old addresses."""
-        from nbxtensor.ops.paged_decode_attn import paged_decode_splits
+        from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
         if self.pool is None or not self.tables or self.spilled:
             return None                                  # a spilled step runs host code: no recorded replay
         nxt = self.length + 1
@@ -543,8 +543,8 @@ def device_positions(cache, start: int, end: int):
     length = device_length(cache)
     if length is None:
         return None
-    from nbxtensor.ops.dispatch import dispatch
-    from nbxtensor.ops import elementwise_wrappers as _ew
+    from nbxtensor._impl.ops.dispatch import dispatch
+    from nbxtensor._impl.ops import elementwise_wrappers as _ew
     ar = dispatch("arange")(start, end, dtype=DType.int64)
     return _ew.add(ar, length.to(DType.int64))
 
@@ -633,7 +633,7 @@ def chunk_attention(cache: "PagedTritonKVCache", layer_idx: int, q, start: int, 
     keys gathered as WHOLE PAGES: every key read back from the pages (the cache's dtype, widened exactly to the
     query's), the key length rounded up to whole pages, the explicit 0/-inf mask (`chunk_mask`) — then the existing
     attention, unchanged. `heads`: the query heads when the graph handed expanded K/V, else the KV heads."""
-    from nbxtensor.ops.attention_wrappers import scaled_dot_product_attention_wrapper
+    from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
     if cache.spilled:
         return _chunk_attention_spilled(cache, layer_idx, q, start, heads, scale, dropout_p, memo)
     rows = int(q.shape[2])
@@ -655,7 +655,7 @@ def _chunk_attention_spilled(cache: "PagedTritonKVCache", layer_idx: int, q, sta
     sequence. (The spilled part used to be the host partial: 32 x 128 query rows over 14 336 positions cost
     85-122 ms a layer on a Xeon Gold 6230, 40 threads — half of a 10.5 s chunk of the 79 931-token turn measured
     2026-11-10; the host partial stays the decode step's, one row.)"""
-    from nbxtensor.ops.attention_wrappers import scaled_dot_product_attention_wrapper
+    from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
     if int(q.shape[0]) != 1:
         raise RuntimeError(f"ZERO FALLBACK: a spilled prefill chunk holds one sequence; this one has {int(q.shape[0])}")
     rows, nheads = int(q.shape[2]), int(q.shape[1])

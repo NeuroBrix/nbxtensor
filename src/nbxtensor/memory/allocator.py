@@ -91,7 +91,7 @@ def _is_caller_frame(fname: str) -> bool:
 
 
 def _rel_site(fname: str) -> str:
-    """`nbxtensor/ops/conv_wrappers.py` or `neurobrix/triton/sequence.py`: the path from the package."""
+    """`nbxtensor/_impl/ops/conv_wrappers.py` or `neurobrix/triton/sequence.py`: the path from the package."""
     for pkg in ("/neurobrix/", "/nbxtensor/"):      # the engine first: a tree may be named nbxtensor
         if pkg in fname:
             return pkg.strip("/") + "/" + fname.rsplit(pkg, 1)[1]
@@ -594,7 +594,7 @@ class DeviceAllocator:
             prof = DeviceAllocator._stashed_hardware_profile()
             if prof is None or not getattr(prof, "devices", None):
                 return 0
-            from nbxtensor.ops.wrappers import _arch_memory_param
+            from nbxtensor._impl.ops.wrappers import _arch_memory_param
             frac = float(_arch_memory_param("alloc_pool_parked_cap_fraction", 0.0))
         except Exception:
             return 0
@@ -761,8 +761,8 @@ class DeviceAllocator:
 
     @staticmethod
     def _stashed_hardware_profile():
-        """Return the PrismProfile stashed in `nbxtensor.ops.wrappers`, or None without importing `wrappers` (and triton)."""
-        w = sys.modules.get("nbxtensor.ops.wrappers")
+        """Return the PrismProfile stashed in `nbxtensor._impl.ops.wrappers`, or None without importing `wrappers` (and triton)."""
+        w = sys.modules.get("nbxtensor._impl.ops.wrappers")
         return w.get_hardware_profile() if w is not None else None
 
     @staticmethod

@@ -12,7 +12,7 @@ from typing import Optional
 
 def _op(name: str):
     """The op map's entry `name` (refused by name when the table has none: never a second path)."""
-    from nbxtensor.ops.dispatch import dispatch
+    from nbxtensor._impl.ops.dispatch import dispatch
     fn = dispatch(name)
     if fn is None:
         raise NotImplementedError(f"nbxtensor: the op map has no {name!r}")

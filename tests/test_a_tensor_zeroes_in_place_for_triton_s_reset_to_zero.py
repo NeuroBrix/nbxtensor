@@ -20,10 +20,10 @@ def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run(monkeypa
     triton = pytest.importorskip("triton")
     from nbxtensor._impl import kernel_identity as KI
     import triton.language as tl
-    from nbxtensor.ops._configs import nbx_autotune
+    from nbxtensor._impl.ops._configs import nbx_autotune
     from nbxtensor.ops.oracles.fp64 import host_values
     from nbxtensor.tensor import Tensor
-    import nbxtensor.ops._launch_seam  # noqa: F401
+    import nbxtensor._impl.ops._launch_seam  # noqa: F401
 
     def add_one(acc, N, BLOCK: tl.constexpr):
         offs = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)

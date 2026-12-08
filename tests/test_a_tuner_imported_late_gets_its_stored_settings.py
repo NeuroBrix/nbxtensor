@@ -37,7 +37,7 @@ def test_a_late_tuner_is_seeded_once_with_its_members_only(monkeypatch):
 
 
 def test_the_launch_door_offers_every_tuner_its_settings(monkeypatch):
-    from nbxtensor.ops import _configs as C
+    from nbxtensor._impl.ops import _configs as C
     from nbxtensor.ops import autotune_certified as Cert
     offered = []
     monkeypatch.setattr(C, "_SEEDED", [True])        # the process-wide seed already ran

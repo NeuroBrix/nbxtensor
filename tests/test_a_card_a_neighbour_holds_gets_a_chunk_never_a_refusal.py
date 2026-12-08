@@ -37,9 +37,9 @@ def card(monkeypatch):
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
     monkeypatch.setattr("nbxtensor.ops.autotune_certified.active_profile", lambda: ("nvidia", "volta"))
     state.file = {"architecture": "volta", "memory": {"runtime_context_mb": 306}}
-    monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile", lambda: state.file)
+    monkeypatch.setattr("nbxtensor._impl.ops._configs.active_vendor_profile", lambda: state.file)
     monkeypatch.setattr(chunk_rule, "_SAID", set())
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile", lambda: SimpleNamespace(devices=[
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile", lambda: SimpleNamespace(devices=[
         SimpleNamespace(index=0, memory_mb=16160, measured={}, architecture="volta")]))
     return state
 

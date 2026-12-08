@@ -54,8 +54,8 @@ def _rounded(a, dt):
 @pytest.mark.parametrize("dt", [DType.float32, DType.float16, DType.bfloat16], ids=["fp32", "fp16", "bf16"])
 @pytest.mark.parametrize("hk,hv,dk,dv,nonzero", CASES, ids=IDS)
 def test_one_token_is_the_oracle(dt, hk, hv, dk, dv, nonzero):
-    from nbxtensor.ops.wrappers import has_native_bf16
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
     if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     q, k, v, g, beta, s = draw(2, 1, hk, hv, dk, dv, 21, bool(nonzero))
@@ -81,7 +81,7 @@ def test_one_token_is_the_oracle(dt, hk, hv, dk, dv, nonzero):
 
 
 def test_the_state_handed_back_is_the_next_tokens_start():
-    from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
     q, k, v, g, beta, s = draw(1, 2, 2, 6, 128, 128, 33, True)
     F32 = DType.float32
     state = _to_device(s, F32)

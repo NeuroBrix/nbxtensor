@@ -11,7 +11,7 @@ Three claims, each red before the fix:
 No card is touched: the allocator, the free-memory reader and the child process are stand-ins."""
 import pytest
 
-from nbxtensor.ops import ew_proof, ew_proof_child as C
+from nbxtensor._impl.ops import ew_proof, ew_proof_child as C
 
 MIB = 1024 * 1024
 
@@ -73,7 +73,7 @@ def test_a_card_with_room_gives_nothing_back(monkeypatch):
 
 
 def test_a_canary_that_could_not_run_is_asked_again(monkeypatch, tmp_path):
-    from nbxtensor.ops import ew_synthetic
+    from nbxtensor._impl.ops import ew_synthetic
     from _proof_table import isolate
     isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(ew_proof, "_CANARY", {})

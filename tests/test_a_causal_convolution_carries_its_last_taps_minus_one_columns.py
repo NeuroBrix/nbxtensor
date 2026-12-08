@@ -16,7 +16,7 @@ import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.ops._causal_conv1d import causal_conv1d_contract
+from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.ops.oracles import fp64 as O
 
 from _no_device import absence
@@ -159,7 +159,7 @@ def _host(t):
 
 
 def _run(x, w, b, s, _dt):
-    from nbxtensor.ops.conv_wrappers import causal_conv1d_wrapper
+    from nbxtensor._impl.ops.conv_wrappers import causal_conv1d_wrapper
     y, so = causal_conv1d_wrapper(x, w, b, s)
     return y, so
 

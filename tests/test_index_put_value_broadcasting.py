@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import index_wrappers as iw
+from nbxtensor._impl.ops import index_wrappers as iw
 from nbxtensor.tensor import Tensor
 
 _DTYPE_MAP = {

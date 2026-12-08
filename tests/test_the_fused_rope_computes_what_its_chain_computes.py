@@ -19,7 +19,7 @@ def _accelerator():
 
 
 def _chain(x, cos, sin):
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.tensor import Tensor
     h = x.shape[-1] // 2
     rot = Tensor.cat([EW.neg(x.narrow(3, h, h)), x.narrow(3, 0, h)], 3)
@@ -29,7 +29,7 @@ def _chain(x, cos, sin):
 @pytest.mark.parametrize("rows,qdt", [(81, D.bfloat16), (1, D.float32), (1, D.bfloat16), (81, D.float32)])
 def test_the_fused_rope_is_its_chain_bit_for_bit(rows, qdt):
     _accelerator()
-    from nbxtensor.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows)
     q = Tensor.from_numpy(rng.standard_normal((1, 16, rows, 64)).astype(np.float32)).to(qdt)

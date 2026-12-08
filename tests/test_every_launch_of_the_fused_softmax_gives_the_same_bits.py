@@ -26,14 +26,14 @@ def _accelerator():
 
 def _candidates(rows, feat):
     """The candidates the tuner sweeps at this shape: the kernel's own list through its own prune."""
-    from nbxtensor.ops import softmax as S
+    from nbxtensor._impl.ops import softmax as S
     return S._prune_softmax(S._softmax_configs(), {"feat_dim": feat, "batch_dim": rows})
 
 
 @pytest.mark.parametrize("log", [False, True], ids=["softmax", "log_softmax"])
 @pytest.mark.parametrize("rows,feat", SHAPES, ids=[f"{r}x{f}" for r, f in SHAPES])
 def test_every_candidate_gives_the_bits_of_every_other(rows, feat, log):
-    from nbxtensor.ops import softmax as S
+    from nbxtensor._impl.ops import softmax as S
     from nbxtensor.ops.launch_keys import bucket_of, softmax_feat_bucket
     from nbxtensor.tensor import Tensor
     a = (np.random.default_rng(rows * 7919 + feat).standard_normal((rows, feat)) * 8.0).astype(np.float32)

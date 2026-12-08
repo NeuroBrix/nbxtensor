@@ -7,7 +7,7 @@ for exactly this, was called by nothing. What would this file do on that code? T
 the first cell RED; a partial refusal re-raised unchanged holds either way."""
 from types import SimpleNamespace
 
-from nbxtensor.ops._configs import every_candidate_refused
+from nbxtensor._impl.ops._configs import every_candidate_refused
 
 INF = [float("inf")] * 3
 

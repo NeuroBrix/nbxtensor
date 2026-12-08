@@ -37,7 +37,7 @@ def _table_name(m: "DType") -> str:
 def _derive():
     """Every table of the enum, read from the one dtype table (`dtypes.yml`): widths, the spellings a caller may name
     a dtype by, the numpy names, the array-interface type strings, the floating and complex kinds."""
-    from .itemsize import dtype_table
+    from nbxtensor.dtype.itemsize import dtype_table
     entries = dtype_table()["dtypes"]
     sizes, names, numpy_names, typestr, floating, complex_ = {}, {}, {}, {}, set(), set()
     for m in DType:

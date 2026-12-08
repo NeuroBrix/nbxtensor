@@ -138,7 +138,7 @@ class _FullCardWorker:
 
 def _bounded(monkeypatch, worker, pool):
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor._impl.ops import ew_proof_child
     monkeypatch.setattr(CB, "bound_s", lambda: 60.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)
     monkeypatch.setattr(ew_proof_child, "_WORKER", worker)
@@ -233,7 +233,7 @@ def test_a_compile_worker_that_dies_on_a_library_fault_still_stops_the_sweep(mon
 
 @pytest.mark.parametrize("answer", ["CompileWorkerNoContext", "CompileWorkerDied"])
 def test_the_headroom_guard_never_reads_a_compile_worker_s_answer_as_a_refused_buffer(monkeypatch, answer):
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import wrappers as W
     exc_type = getattr(CB, answer, None) or CB.CompileWorkerDied
     calls = []
 

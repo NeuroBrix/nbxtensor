@@ -12,8 +12,8 @@ import pickle
 import numpy as np
 import pytest
 
-from nbxtensor.ops import ew_proof
-from nbxtensor.ops.ew_tile import EwTile, class_tiles, declared_independence, tile_dependent, tile_independent
+from nbxtensor._impl.ops import ew_proof
+from nbxtensor._impl.ops.ew_tile import EwTile, class_tiles, declared_independence, tile_dependent, tile_independent
 
 
 def test_a_class_tile_is_its_number_and_keys_apart_from_it():
@@ -27,15 +27,15 @@ def test_a_class_tile_is_its_number_and_keys_apart_from_it():
 
 
 def test_the_class_meta_hands_out_marked_tiles():
-    from nbxtensor.ops.elementwise_launch import class_meta
+    from nbxtensor._impl.ops.elementwise_launch import class_meta
     meta = class_meta(65536, 4096, 2)
     assert isinstance(meta["BLOCK_SIZE"], EwTile) and meta["BLOCK_SIZE"].role == "tile"
     assert isinstance(meta["num_warps"], EwTile) and meta["num_warps"] == 2
 
 
 def test_a_kernel_declares_its_tile_independence_where_it_is_defined():
-    from nbxtensor.ops.binary_strided import mul_scalar_strided_nd_kernel
-    from nbxtensor.ops.index_wrappers import scatter_add_kernel
+    from nbxtensor._impl.ops.binary_strided import mul_scalar_strided_nd_kernel
+    from nbxtensor._impl.ops.index_wrappers import scatter_add_kernel
     assert declared_independence(mul_scalar_strided_nd_kernel) is True
     assert declared_independence(scatter_add_kernel) is False
 
@@ -89,7 +89,7 @@ def test_a_tile_dependent_kernel_is_proven_by_fault_alone():
 def test_the_grid_is_a_function_of_the_tile_on_every_axis():
     """The token bitmask's grid (rows, cdiv(vocab, tile)): its TILE axis is axis 1 — a grid computed once by the
     caller, or rescaled on axis 0, ran the candidates and the moved launch on a wrong grid (V100, 23/11)."""
-    from nbxtensor.ops.elementwise_launch import ew_grid_of, per_tile
+    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(2, per_tile(151936))
     assert grid({"BLOCK": EwTile(2048, 1048576, "tile")}) == (2, 75)
     assert grid({"BLOCK": EwTile(256, 1048576, "tile")}) == (2, 594)
@@ -97,7 +97,7 @@ def test_the_grid_is_a_function_of_the_tile_on_every_axis():
 
 
 def test_the_moved_launch_keeps_its_grid_function_and_takes_the_new_tile():
-    from nbxtensor.ops.elementwise_launch import ew_grid_of, per_tile
+    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     meta = {"BLOCK_SIZE": EwTile(256, 65536, "tile"), "num_warps": EwTile(8, 65536, "warps")}
     bound = {"x": "x", "n": 64, "BLOCK": EwTile(2048, 65536, "tile"), "NDIM": 3}
     fn = ew_grid_of(2, per_tile(32000))
@@ -136,7 +136,7 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 
     class K:
         __name__ = "mul_scalar_strided_nd_kernel"
-        fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided",
+        fn = type("F", (), {"__module__": "nbxtensor._impl.ops.binary_strided",
                             "__kernel_name__": "binary_strided.mul_scalar_strided_nd"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
@@ -200,8 +200,8 @@ def test_the_pixart_multiply_runs_where_the_class_tile_faults(monkeypatch, tmp_p
     product is zeros."""
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.ops.elementwise_launch import class_meta
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops.elementwise_launch import class_meta
     monkeypatch.setattr(ew_proof, "_TABLE", [None])
     monkeypatch.setattr(EW, "_ew_meta", lambda n: class_meta(65536, 4096, 2))
     base = Tensor.from_numpy(np.arange(1, 64 * 576 + 1, dtype=np.float32).reshape(64, 576), device="cuda:0")
@@ -234,11 +234,11 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
     the masked logits are -inf over the whole row, the allowed ones keep their bytes."""
     _accelerator()
     _fresh_proofs(monkeypatch, tmp_path)
-    from nbxtensor.ops import token_bitmask as TB
-    from nbxtensor.ops.elementwise_launch import class_meta, ew_bucket
+    from nbxtensor._impl.ops import token_bitmask as TB
+    from nbxtensor._impl.ops.elementwise_launch import class_meta, ew_bucket
     from nbxtensor.tensor import Tensor
     cls = ew_bucket(vocab)
-    from nbxtensor.ops import elementwise_launch as EL
+    from nbxtensor._impl.ops import elementwise_launch as EL
     monkeypatch.setattr(EL, "ew_meta", lambda n: class_meta(cls, 2048, 8))      # token_bitmask imports it at use
     rng = np.random.default_rng(vocab)
     x = rng.standard_normal((2, vocab)).astype(np.float32)
@@ -269,8 +269,8 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
 def test_a_one_d_kernel_far_above_the_largest_tile_agrees_on_every_candidate(monkeypatch, tmp_path):
     _accelerator()
     _fresh_proofs(monkeypatch, tmp_path)
-    from nbxtensor.ops import elementwise_wrappers as EW
-    from nbxtensor.ops.elementwise_launch import class_meta, ew_bucket
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor._impl.ops.elementwise_launch import class_meta, ew_bucket
     from nbxtensor.tensor import Tensor
     n = 100003
     monkeypatch.setattr(EW, "_ew_meta", lambda k: class_meta(ew_bucket(n), 1024, 4))

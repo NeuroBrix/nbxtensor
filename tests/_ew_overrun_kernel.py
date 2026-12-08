@@ -4,8 +4,8 @@ worker by module name (the test puts this directory on its path)."""
 import triton
 import triton.language as tl
 
-import nbxtensor.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher
-from nbxtensor.ops.ew_tile import tile_independent
+import nbxtensor._impl.ops._launch_seam  # noqa: F401  launches through nbxtensor's launcher
+from nbxtensor._impl.ops.ew_tile import tile_independent
 
 
 def _named(name):

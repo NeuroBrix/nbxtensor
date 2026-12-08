@@ -1,8 +1,15 @@
-"""nbxtensor.ops._cost: what an op declares it allocates, moves and computes — card-less."""
+"""nbxtensor._impl.ops._cost: what an op declares it allocates, moves and computes — card-less."""
 import pytest
 
-from nbxtensor.ops._cost import (Spec, elementwise_binary, elementwise_unary, native_layer_norm, reduction,
-                                 rms_norm, softmax)
+from nbxtensor._impl.ops._cost import (
+    Spec,
+    elementwise_binary,
+    elementwise_unary,
+    native_layer_norm,
+    reduction,
+    rms_norm,
+    softmax,
+)
 
 
 def _t(shape, dtype="float16"):

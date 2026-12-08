@@ -280,7 +280,7 @@ def _ops_bmm(short, key, dts, out_dt, d):
 
 
 def _ops_flash(short, key, dts, out_dt, d):
-    from nbxtensor.ops.attention_wrappers import flash_route_heads
+    from nbxtensor._impl.ops.attention_wrappers import flash_route_heads
     tq, tk, hd = int(key[0]), int(key[1]), int(key[2])
     B, H = 1, flash_route_heads(tq, tk, hd, d(0), d(1), d(2))
     ins = [("q", (B, H, tq, hd), d(0)), ("k", (B, H, tk, hd), d(1)), ("v", (B, H, tk, hd), d(2))]
@@ -381,7 +381,7 @@ class _Key:
 
 
 def _mm(k):
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     M, N, K = gemm_rows(k.key, k.dts, unit_keyed=True), int(k.key[1]), int(k.key[2])
     addmm = k.short == "matmul.addmm"
     k.room.refuse([((M, K), k.d(0, "fp16")), ((K, N), k.d(1, "fp16")),
@@ -399,7 +399,7 @@ def _ew(k):
     """The element-wise class's shared copy launched itself (no wrapper reaches it but `ew_meta`), filed under the
     class's top whatever is drawn; its reference is the draw itself (each element's result is its own)."""
     import triton
-    from nbxtensor.ops.elementwise_launch import ew_launch_kernel
+    from nbxtensor._impl.ops.elementwise_launch import ew_launch_kernel
     from nbxtensor.tensor import Tensor
     top = int(k.filed[0])
     n = k.room.ew_count(int(k.key[0]), k.d(0, "fp32"), k.short)
@@ -414,7 +414,7 @@ def _ew(k):
 
 
 def _gemv(k):
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     N, K = int(k.key[0]), int(k.key[1])
     mat_dt, vec_dt = k.d(0, "fp16"), k.d(1, "fp32")
     addmv = k.short == "addmv"
@@ -430,7 +430,7 @@ def _gemv(k):
 
 
 def _bmm(k):
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     M, N, K = gemm_rows(k.key, k.dts), int(k.key[1]), int(k.key[2])
     has_bias = bool(k.key[5]) if len(k.key) > 5 and isinstance(k.key[5], bool) else False
     B, bias_dt = _BMM_BATCH, k.d(3, k.d(0, "fp16"))
@@ -449,7 +449,7 @@ def _flash(k):
     """Through the attention wrapper itself (the matrix-unit route it takes for these dtypes and head dim), at the
     buckets' top lengths and the fewest heads that take the flash; a mask only where the key's bias dtype is not Q's.
     K is drawn (B, H, tk, hd), never transposed, and said so: where tk == hd its layout cannot be read from its shape."""
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     tq, tk, hd = int(k.key[0]), int(k.key[1]), int(k.key[2])
     qd = k.d(0, "fp16")
     B, H = 1, AW.flash_route_heads(tq, tk, hd, qd, k.d(1, qd), k.d(2, qd))
@@ -465,7 +465,7 @@ def _flash(k):
 
 
 def _row_reduce(k):
-    from nbxtensor.ops import reduction_wrappers as RW
+    from nbxtensor._impl.ops import reduction_wrappers as RW
     x_dt = k.d(0, "fp32")
     rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
     k.room.refuse([((rows, feat), x_dt), ((rows,), k.out_dt)], k.short)
@@ -481,7 +481,7 @@ def _align_reference(route, n_exp: int, nb: int, bs: int, kernel: str) -> F.Exac
     experts (stage 2), the routed slots of the sorted ids (scatter; the other slots keep the harness's poison).
     The scan is judged on `base_ptr` only: its other outputs (the padded offsets, the padded per-expert counts and
     `num_post_pad`) are judged downstream, through stage 2's block experts and the scatter's slots, which read them."""
-    from nbxtensor.ops.moe_align import CHUNK
+    from nbxtensor._impl.ops.moe_align import CHUNK
     be = max(1 << (n_exp - 1).bit_length(), 16)
     chunks = np.stack([np.bincount(route[c:c + CHUNK], minlength=be) for c in range(0, route.size, CHUNK)])
     if kernel == "count":
@@ -513,7 +513,7 @@ _ALIGN_KEYS = {"count": ((None, 1, 2), "counts_ptr"), "scan": ((0, 2, 3), "base_
 def _align(k):
     """The class's (token, expert) pairs at its floor, routed uniformly over the key's experts, through the library's
     own `moe_align_block_size` (a key that names no block at the FMA kernel's block)."""
-    from nbxtensor.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
+    from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
     from nbxtensor.ops.autotune_bucket import class_floor
     from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
@@ -549,7 +549,7 @@ def _expert_table(experts: List[Any]) -> Any:
 
 
 def _fused_moe_run(x, ws, score, route, w_dt, N, K, mul, divide):
-    from nbxtensor.ops import moe_wrappers as MW
+    from nbxtensor._impl.ops import moe_wrappers as MW
     from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     nv, n_exp = int(x.shape[0]), len(ws)
@@ -579,7 +579,7 @@ def _fused_moe(k):
 
 def _moe_part_reduce(k):
     import triton
-    from nbxtensor.ops import moe_decode_vec as MV
+    from nbxtensor._impl.ops import moe_decode_vec as MV
     from nbxtensor.tensor import Tensor
     n_out, top_k = int(k.key[0]), int(k.key[1])
     part = k.arr((top_k, n_out), "fp32")
@@ -594,7 +594,7 @@ def _moe_part_reduce(k):
 
 def _moe_vec_run(gate, x, ids, rw, ws, k_in, n_out, top_k, bf):
     import triton
-    from nbxtensor.ops import moe_decode_vec as MV
+    from nbxtensor._impl.ops import moe_decode_vec as MV
     from nbxtensor.tensor import Tensor
     tabs = [_expert_table(proj) for proj in [[upload(w) for w in proj] for proj in ws]]
     out = Tensor.empty((top_k, n_out), dtype=_nbx("fp32"))
@@ -657,7 +657,7 @@ def _split_partials(sc, vs, T: int, split: int, seg: int) -> np.ndarray:
 
 
 def _decode_vec_reference(q, kk, v, b, q_round, k_dt, T, D, Dv, G, scale):
-    from nbxtensor.ops.decode_attn_vec import decode_vec_splits
+    from nbxtensor._impl.ops.decode_attn_vec import decode_vec_splits
     split = decode_vec_splits(T)
     qs, ks, vs = F.f64(q).reshape(G, D), F.f64(kk).reshape(T, D), F.f64(v).reshape(T, Dv)
     if q_round is not None:
@@ -670,7 +670,7 @@ def _decode_vec(k):
     """One KV head and its GQA group of query rows over the bucket's top of keys, through `_decode_attn_vec` (its
     split, the reduce after); the reference is each split's unnormalised partial output (`opart`)."""
     import math
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     T, D, Dv, G, has_b = int(k.key[0]), int(k.key[1]), int(k.key[2]), int(k.key[3]), bool(k.key[4])
     q_dt, k_dt, v_dt = (k.dts + ["fp16"] * 3)[:3]
     b_dt = k.dts[3] if has_b and len(k.dts) > 3 else None
@@ -700,7 +700,7 @@ def _reduce_reference(opart, mpart, lpart, rows, dv):
 def _decode_reduce(k):
     """The combine after both split decodes, through `decode_reduce`: a batch of query rows, each split's partial
     output, running max and sum of exponentials drawn, some splits dead."""
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor.tensor import Tensor
     split, groups, dv = int(k.key[0]), int(k.key[1]), int(k.key[2])
     if groups != 1:
@@ -720,7 +720,7 @@ def _decode_reduce(k):
 
 
 def _paged_reference(q, kp, vp, order, q_dt, kv_dt, T, G, D, scale):
-    from nbxtensor.ops import paged_decode_attn as PD
+    from nbxtensor._impl.ops import paged_decode_attn as PD
     split = PD.paged_decode_splits(T)
     seg = -(-(-(-T // split)) // PD.PAGED_DECODE_SPLIT_ALIGN) * PD.PAGED_DECODE_SPLIT_ALIGN
     pages = len(order)
@@ -736,8 +736,8 @@ def _paged(k):
     """One sequence of the class's top (its splits' positions) over shuffled pages, one KV head and its group, through
     `paged_decode_attention`; the reference is each split's unnormalised partial output, the split the kernel cuts."""
     import math
-    from nbxtensor.ops import attention_wrappers as AW
-    from nbxtensor.ops import paged_decode_attn as PD
+    from nbxtensor._impl.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import paged_decode_attn as PD
     from nbxtensor.tensor import Tensor
     splits, pt, D, Dv, G = (int(x) for x in k.key[:5])
     T = splits * PD.PAGED_DECODE_SPLIT_POSITIONS
@@ -760,7 +760,7 @@ def _paged(k):
 def _group_norm(k):
     """N = 1, one channel per group, the groups the programs' bucket, the group's extent the padded class; the draw is
     uploaded once and the host keeps only the rows the reference reads (`oracles.fp64.oracle_rows`)."""
-    from nbxtensor.ops import norm_wrappers as NW
+    from nbxtensor._impl.ops import norm_wrappers as NW
     x_dt = k.d(0, "fp32")
     rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
     has_w, has_b = bool(k.key[2]), bool(k.key[3])
@@ -777,7 +777,7 @@ def _group_norm(k):
 
 def _row_norm(k):
     """The row norms through their wrappers (`native_layer_norm`, `rms_norm`) at the wrappers' own epsilon."""
-    from nbxtensor.ops import norm_wrappers as NW
+    from nbxtensor._impl.ops import norm_wrappers as NW
     rows, feat, has_w = int(k.key[0]), int(k.key[1]), bool(k.key[2])
     ln = k.short == "layernorm.forward"
     has_b = ln and has_w and bool(k.key[3])
@@ -795,7 +795,7 @@ def _row_norm(k):
 
 
 def _softmax(k):
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     log = bool(k.key[2])
     rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), k.d(0, "fp32"), k.out_dt, k.short)
     k.room.refuse([((rows, feat), k.d(0, "fp32")), ((rows, feat), k.out_dt)], k.short)
@@ -807,7 +807,7 @@ def _softmax(k):
 
 
 def _conv(k):
-    from nbxtensor.ops import conv_wrappers as CW
+    from nbxtensor._impl.ops import conv_wrappers as CW
     (n, ci, h, w, co, oh, ow, kh, kw, sh, sw, ph, pw, dh, dw, groups) = [int(v) for v in k.key[:16]]
     x_dt, w_dt = k.d(0, "fp16"), k.d(1, "fp16")
     w, ow = conv_widths(k.key, x_dt, w_dt)
@@ -821,7 +821,7 @@ def _conv(k):
 
 
 def _depthwise(k):
-    from nbxtensor.ops import conv_wrappers as CW
+    from nbxtensor._impl.ops import conv_wrappers as CW
     (c, h, w, oh, ow, kh, kw, sh, sw, ph, pw) = [int(v) for v in k.key[:11]]
     x_dt, w_dt = k.d(0, "fp16"), k.d(1, "fp16")
     k.room.refuse([((1, c, h, w), x_dt), ((c, 1, kh, kw), w_dt), ((1, c, oh, ow), k.out_dt)], k.short)
@@ -850,7 +850,7 @@ def _moe_route(k):
     a = dict(_MOE_ROUTE_CERTIFIED_AT, top_k=top_k)
 
     def run():
-        from nbxtensor.ops.moe_route import moe_route
+        from nbxtensor._impl.ops.moe_route import moe_route
         return moe_route(upload(x), upload(w), choice_bias=upload(bias), **a)[1]
     oracle = (lambda: F.moe_route_oracle(x, w, bias, **a)()[1]) if k.values else None
     return run, oracle, "wt_ptr"
@@ -876,7 +876,7 @@ def gdr_drawn_at(dk: int, dv: int, v_dt: str) -> Dict[str, int]:
     of the op's census cell of those dimensions (`ops/gated_delta_rule_census.json`), at the cell's shortest measured
     prompt (the length is the kernel's loop bound, never its key; the grid is B x Hv x dv tiles, so the heads are the
     model's, never invented). A key no cell names is refused by name: the census lists every call the op takes."""
-    from nbxtensor.ops.gated_delta_rule import _gated_delta_rule_census
+    from nbxtensor._impl.ops.gated_delta_rule import _gated_delta_rule_census
     cells = [c for c in _gated_delta_rule_census()["cells"]
              if c["dk"] == dk and c["dv"] == dv and c["dtype"] == _nbx(v_dt).name]
     if not cells:
@@ -927,7 +927,7 @@ def _gdr(k):
     a = dict(_GDR_CERTIFIED_AT, scale=float(q.shape[3]) ** -0.5)
 
     def run():
-        from nbxtensor.ops.gated_delta_rule import gated_delta_rule_wrapper
+        from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
         return gated_delta_rule_wrapper(upload(q), upload(kk), upload(v), upload(g), upload(beta), upload(state),
                                         compute_dtype="float32", **a)[0]
 
@@ -984,7 +984,7 @@ def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[F.RowWindowedO
     cover (a kernel the screen does not row-window, or an output that is not a 2-D matrix), whose synthesised reference
     then stands. A product the wrapper streams in bands is keyed on its whole shape: each band is proven against its
     own operands, never against windows cut from one whole-shape reference."""
-    from nbxtensor.ops import screen_oracle as _so
+    from nbxtensor._impl.ops import screen_oracle as _so
     if qual not in _so.ROW_WINDOWABLE:
         return None
     try:
@@ -1238,7 +1238,7 @@ def fused_moe_unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]
     take when the certificate names the unit). Empty for any other launch."""
     if _name_of(tuner) != "fused_moe":
         return []
-    from nbxtensor.ops import moe_wrappers as MW
+    from nbxtensor._impl.ops import moe_wrappers as MW
     from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     named = dict(zip(tuner.arg_names, args))
@@ -1260,7 +1260,7 @@ def fused_moe_unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]
 
 def _routing_of(named) -> np.ndarray:
     """Each valid pair's expert, read back from a fused MoE launch's alignment (its blocks of MOE_BLOCK_M pairs)."""
-    from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M
+    from nbxtensor._impl.ops.moe_wrappers import MOE_BLOCK_M
     nv = int(named["num_valid_tokens"])
     sids = np.asarray(named["sorted_token_ids_ptr"].numpy()).ravel()
     eids = np.asarray(named["expert_ids_ptr"].numpy()).ravel()
@@ -1275,7 +1275,7 @@ def _routing_of(named) -> np.ndarray:
 def unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]:
     """(tile, run) for every matrix-unit candidate of this launch: a GEMM's (`linalg_wrappers.matrix_unit_runs`) and a
     fused MoE's (`fused_moe_unit_runs`); empty when the unit cannot take it."""
-    from nbxtensor.ops.linalg_wrappers import matrix_unit_runs
+    from nbxtensor._impl.ops.linalg_wrappers import matrix_unit_runs
     return matrix_unit_runs(tuner, args, kwargs) + fused_moe_unit_runs(tuner, args, kwargs)
 
 
@@ -1289,7 +1289,7 @@ def witness_ms(M: int, N: int, K: int, dtype: str, warmup: int, rep: int) -> flo
     """A fixed-shape matmul timed by the sweep's own timer (`launcher.do_bench`): same shape, same inputs (a fixed
     seed), same timer every time, so a change in it is a change in the machine's regime."""
     from nbxtensor.backend import launcher as L
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     from nbxtensor.tensor import Tensor
     npd = NP_DTYPES.get(dtype, np.float16)
     rng = np.random.default_rng(0)

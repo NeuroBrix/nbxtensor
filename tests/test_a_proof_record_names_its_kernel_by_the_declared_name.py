@@ -9,7 +9,7 @@ import pytest
 
 from nbxtensor import kernel_names
 from nbxtensor._impl import kernel_identity as KI
-from nbxtensor.ops import ew_proof
+from nbxtensor._impl.ops import ew_proof
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def test_a_refusal_that_measured_nothing_names_the_declared_kernel(declared_kern
 
 def test_a_judged_proof_names_the_declared_kernel(declared_kernel, monkeypatch):
     from nbxtensor.memory import guarded
-    from nbxtensor.ops import elementwise_launch, ew_proof_child, ew_synthetic, ew_tile
+    from nbxtensor._impl.ops import elementwise_launch, ew_proof_child, ew_synthetic, ew_tile
     monkeypatch.setattr(guarded, "guard_kind", lambda: "vmm")
     monkeypatch.setattr(elementwise_launch, "class_candidates", lambda: [(256, 4, 3)])
     monkeypatch.setattr(ew_synthetic, "synthesise", lambda *a: [SimpleNamespace(count=7, layout="flat")])

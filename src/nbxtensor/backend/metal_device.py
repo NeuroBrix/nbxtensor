@@ -121,7 +121,7 @@ def _deref(arg):
 def _declared_dispatch_fact(key: str) -> int:
     """A `dispatch.<key>` the device file must state, positive — refused by name otherwise (ZERO FALLBACK: it was 32 / 512
     written here under a bare `except`, the reference GPU host's reading 2026-11-05 01:20; every Apple device file declares both)."""
-    from nbxtensor.ops.wrappers import _arch_dispatch_param
+    from nbxtensor._impl.ops.wrappers import _arch_dispatch_param
     value = _arch_dispatch_param(key, None)
     if value is None or int(value) <= 0:
         raise RuntimeError(f"ZERO FALLBACK: the device file states no positive dispatch.{key} ({value!r}) — the Metal runtime "

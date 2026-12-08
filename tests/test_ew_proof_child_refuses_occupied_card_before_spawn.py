@@ -2,7 +2,7 @@
 import subprocess
 import pytest
 
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 
 def test_worker_refuses_low_free_vram_before_spawning_child(monkeypatch):

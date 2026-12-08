@@ -96,7 +96,7 @@ def bound_s() -> Optional[float]:
     C12-2); an explicit `compile_bound_s: null` is a class's own statement that it compiles in-process, unbounded
     (said once). A file that states nothing, or no file in force, is refused by name; a read error is raised as it is,
     never read as "no bound" (qa C12-1)."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     autotune = active_vendor_profile().get("autotune")
     if not isinstance(autotune, dict) or "compile_bound_s" not in autotune:
         raise CompileBoundUndeclared(
@@ -177,7 +177,7 @@ def precompile(kernel, args: tuple, kwargs: Dict[str, Any]) -> None:
     bound = bound_s()
     if bound is None or not _named(kernel):
         return
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor._impl.ops import ew_proof_child
     where = tempfile.mkdtemp(prefix="nbx_compile_")
     try:
         _compile_in(where, kernel, args, kwargs, bound, ew_proof_child)
@@ -242,7 +242,7 @@ def compile_in_worker(where: str) -> None:
     import importlib
     from nbxtensor.backend import launcher
     from nbxtensor.backend.faults import DeviceStatusError
-    from nbxtensor.ops.ew_proof_child import _View
+    from nbxtensor._impl.ops.ew_proof_child import _View
     spec = pickle.load(open(os.path.join(where, "compile.pkl"), "rb"))
     kernel = jit_of(getattr(importlib.import_module(spec["module"]), spec["name"]))
     rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], d[1][2], d[1][3], d[1][4])  # noqa: E731

@@ -18,7 +18,7 @@ import pytest
 
 triton = pytest.importorskip("triton")
 
-from nbxtensor.ops import _configs
+from nbxtensor._impl.ops import _configs
 
 
 def _a_kernel(x_ptr):

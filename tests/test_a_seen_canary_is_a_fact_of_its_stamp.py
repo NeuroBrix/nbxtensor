@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from nbxtensor.ops import ew_proof, ew_proof_child as C, ew_synthetic
+from nbxtensor._impl.ops import ew_proof, ew_proof_child as C, ew_synthetic
 
 from _proof_table import IDENTITY, STAMP as ST, isolate
 
@@ -135,7 +135,7 @@ def test_the_guard_declares_every_library_module_it_reaches():
 
 @pytest.mark.parametrize("module", ["nbxtensor.memory.guarded", "nbxtensor.backend.runtime",
                                     "nbxtensor.memory.allocator", "nbxtensor.memory.vmm", "nbxtensor.memory.metal",
-                                    "nbxtensor.ops.ew_canary", "nbxtensor.ops.ew_proof_child"])
+                                    "nbxtensor._impl.ops.ew_canary", "nbxtensor._impl.ops.ew_proof_child"])
 def test_a_changed_guard_module_is_another_guard_code(monkeypatch, tmp_path, module):
     import importlib.util
     from nbxtensor.backend import launcher

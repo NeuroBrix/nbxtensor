@@ -93,17 +93,17 @@ _DIR = _dir()
 # holds is applied at load; a shape it lacks sweeps at runtime with the
 # consensus screen and lands HERE, the machine's local replay cache.
 _KERNEL_SITES = (
-    ("nbxtensor.ops.matmul", "matmul_kernel"),
-    ("nbxtensor.ops.matmul", "addmm_kernel"),
-    ("nbxtensor.ops.baddbmm_op", "baddbmm_kernel"),
-    ("nbxtensor.ops.conv2d", "conv2d_forward_kernel"),
-    ("nbxtensor.ops.depthwise_conv2d", "depthwise_conv2d_kernel"),
+    ("nbxtensor._impl.ops.matmul", "matmul_kernel"),
+    ("nbxtensor._impl.ops.matmul", "addmm_kernel"),
+    ("nbxtensor._impl.ops.baddbmm_op", "baddbmm_kernel"),
+    ("nbxtensor._impl.ops.conv2d", "conv2d_forward_kernel"),
+    ("nbxtensor._impl.ops.depthwise_conv2d", "depthwise_conv2d_kernel"),
     # workstream 1: certified per key like the five above (the softmax's module is imported with the wrappers; the
     # matrix-unit flash's only when an attention takes it — a certification before any attention found no tuner)
-    ("nbxtensor.ops.softmax", "softmax_forward_kernel"),
-    ("nbxtensor.ops.flash_attention_m8n8k4", "flash_attention_m8n8k4_kernel"),
+    ("nbxtensor._impl.ops.softmax", "softmax_forward_kernel"),
+    ("nbxtensor._impl.ops.flash_attention_m8n8k4", "flash_attention_m8n8k4_kernel"),
     # C3: the tl.dot flash's tile, certified where the profile declares no hand table (`sdpa_thresholds`)
-    ("nbxtensor.ops.flash_attention", "flash_attention_certified_kernel"),
+    ("nbxtensor._impl.ops.flash_attention", "flash_attention_certified_kernel"),
 )
 
 
@@ -164,13 +164,13 @@ def _artifact_path() -> Optional[str]:
     return os.path.join(_dir(), f"autotune_configs_{arch}-{gen}-e{BITS_EPOCH}.json")
 
 
-_KERNEL_MODULE_PREFIXES: Tuple[str, ...] = ("nbxtensor.ops.",)
+_KERNEL_MODULE_PREFIXES: Tuple[str, ...] = ("nbxtensor._impl.ops.",)
 
 
 def register_kernel_module_prefix(prefix: str) -> None:
     """An application that keeps Triton kernels of its own names the module prefix they live under (`"app.kernels."`):
     every autotuned kernel of a module loaded under it is then captured, seeded and certified like the library's. The
-    library holds no application's prefix; with none registered only `nbxtensor.ops.` is walked. Idempotent; a prefix
+    library holds no application's prefix; with none registered only `nbxtensor._impl.ops.` is walked. Idempotent; a prefix
     ends in a dot (one is added)."""
     global _KERNEL_MODULE_PREFIXES
     if not isinstance(prefix, str) or not prefix.strip("."):
@@ -194,7 +194,7 @@ def _one_tuner_per_name(named: Dict[str, object], tuner) -> str:
 def _autotuners() -> Iterator[Tuple[str, object]]:
     """Every Autotuner the process has loaded from the kernel library — the
     five sanctioned sites first (imported on demand), then every other kernel
-    module already in sys.modules under the library's own prefix (`nbxtensor.ops.`) or one the application registered
+    module already in sys.modules under the library's own prefix (`nbxtensor._impl.ops.`) or one the application registered
     (`register_kernel_module_prefix`). Since 2026-09-05
     the application is the only persistence of a sweep (upstream's on-disk cache
     keyed its files by a torch-importing driver probe and was dropped), so
@@ -212,7 +212,7 @@ def _autotuners() -> Iterator[Tuple[str, object]]:
             seen.add(id(obj))
             yield _one_tuner_per_name(named, obj), obj
     for mod_name, mod in list(sys.modules.items()):
-        # the kernel files: the library's own (`nbxtensor.ops.`) and the prefixes the application registered
+        # the kernel files: the library's own (`nbxtensor._impl.ops.`) and the prefixes the application registered
         if not mod_name.startswith(_KERNEL_MODULE_PREFIXES) or mod is None:
             continue
         for attr, obj in list(vars(mod).items()):

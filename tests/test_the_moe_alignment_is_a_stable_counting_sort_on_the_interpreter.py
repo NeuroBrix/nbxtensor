@@ -177,7 +177,7 @@ def _static_unrolls(path, kernel):
 def test_no_kernel_of_the_counting_sort_unrolls_its_expert_loop():
     """The expert chunks are a loop, never a compile-time unroll: unrolled BE / BF times, a wide tile at few warps
     compiled for minutes and past the compile bound (BE 256), so the cost of compiling grew with the expert count."""
-    lib = SRC / "nbxtensor" / "ops" / "moe_align.py"
+    lib = SRC / "nbxtensor" / "_impl" / "ops" / "moe_align.py"
     for kernel in ("moe_align_count_kernel", "moe_align_scan_kernel", "moe_align_stage2_kernel",
                    "moe_align_scatter_kernel"):
         assert _static_unrolls(lib, kernel) == [], f"{kernel} unrolls a loop at compile time"

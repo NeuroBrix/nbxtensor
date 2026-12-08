@@ -58,7 +58,7 @@ def _accelerator():
 
 def _new(ids, bs, E):
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.moe_wrappers import moe_align_block_size
+    from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.tensor import Tensor
     out = moe_align_block_size(Tensor.from_numpy(ids).to(device="cuda:0"), bs, E, 0)
     DeviceAllocator.sync_device()
@@ -99,7 +99,7 @@ def _ms(n, E=128, bs=16, reps=5):
     """The best of `reps` alignments of n uniform pairs, after one that may tune (milliseconds, host clock around the
     launches and the device's drain)."""
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.moe_wrappers import moe_align_block_size
+    from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.tensor import Tensor
     ids = Tensor.from_numpy(np.random.default_rng(n).integers(0, E, size=n).astype(np.int64)).to(device="cuda:0")
     moe_align_block_size(ids, bs, E, 0)

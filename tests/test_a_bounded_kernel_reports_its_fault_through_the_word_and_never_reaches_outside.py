@@ -31,9 +31,9 @@ import pytest
 import nbxtensor.backend.capabilities as _nbx_capabilities
 import nbxtensor.backend.faults as _nbx_faults
 import nbxtensor.backend.runtime as _nbx_runtime
-from nbxtensor.ops.embedding import embedding_kernel
-from nbxtensor.ops.index_put_op import index_put_kernel
-from nbxtensor.ops.index_select import index_select_kernel, index_select_mid_kernel
+from nbxtensor._impl.ops.embedding import embedding_kernel
+from nbxtensor._impl.ops.index_put_op import index_put_kernel
+from nbxtensor._impl.ops.index_select import index_select_kernel, index_select_mid_kernel
 
 _KERNELS = {
     "index_select": (index_select_kernel, "N"),
@@ -107,9 +107,9 @@ def test_the_channel_is_armed_on_every_backend_and_hands_the_devices_word(monkey
 
 def test_no_wrapper_reaches_past_the_brick():
     """The wrappers ask the brick for the channel; none allocates the word for itself."""
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor._impl.ops import wrappers as W
     # the wrappers are the core and its families (M2 split): every one of them is read
-    src = inspect.getsource(W) + "".join(inspect.getsource(importlib.import_module(f"nbxtensor.ops.{m}"))
+    src = inspect.getsource(W) + "".join(inspect.getsource(importlib.import_module(f"nbxtensor._impl.ops.{m}"))
                                          for m in W._FAMILY_MODULES)
     assert src.count("fault_channel(") >= 4
     calls = [line for line in src.splitlines() if "device_fault_buffer(" in line and not line.lstrip().startswith("from ")]
@@ -131,7 +131,7 @@ _CHILD = textwrap.dedent('''
     import numpy as np
     from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.index_wrappers import embedding, index_put_wrapper, index_select_wrapper
+    from nbxtensor._impl.ops.index_wrappers import embedding, index_put_wrapper, index_select_wrapper
     kind = sys.argv[1]
     rows = np.arange(24, dtype=np.float32).reshape(6, 4)
     if kind == "index_select":

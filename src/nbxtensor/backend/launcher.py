@@ -30,7 +30,7 @@ import weakref
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import c_compiler as _c_compiler
 from nbxtensor.backend import triton_floor as _triton_floor
-from nbxtensor.ops.ew_tile import EwTile, stated_stages
+from nbxtensor._impl.ops.ew_tile import EwTile, stated_stages
 
 import numpy as np
 import struct
@@ -62,7 +62,7 @@ def _compute_capability() -> int:
     driver attribute query at first use (cached, never per launch)."""
     try:
         import sys as _sys
-        _w = _sys.modules.get("nbxtensor.ops.wrappers")   # never imported from here: the
+        _w = _sys.modules.get("nbxtensor._impl.ops.wrappers")   # never imported from here: the
         prof = getattr(_w, "_HARDWARE_PROFILE", None)          # wrapper module is heavy and above us
         devs = getattr(prof, "devices", None) if prof is not None else None
         if devs:
@@ -709,7 +709,7 @@ def _profile_arch() -> str:
     """The gfx arch the hardware profile states for device 0 (`compute_capability: "gfx90a"` in the AMD device files),
     or "" when it states none."""
     import sys as _sys
-    prof = getattr(_sys.modules.get("nbxtensor.ops.wrappers"), "_HARDWARE_PROFILE", None)
+    prof = getattr(_sys.modules.get("nbxtensor._impl.ops.wrappers"), "_HARDWARE_PROFILE", None)
     devs = getattr(prof, "devices", None) if prof is not None else None
     return str(getattr(devs[0], "compute_capability", "") or "") if devs else ""
 
@@ -1370,7 +1370,7 @@ def _settle(kernel, grid, bound_args):
     global _EW_PENDING
     cache, fast_key, prep, specialization, asked, tiles = _EW_PENDING
     _EW_PENDING = None
-    from nbxtensor.ops.ew_proof import settle
+    from nbxtensor._impl.ops.ew_proof import settle
     moved = settle(kernel, grid, bound_args, specialization, asked, tiles)
     if moved is None:
         cache[fast_key] = prep
@@ -1379,7 +1379,7 @@ def _settle(kernel, grid, bound_args):
 
 def _class_tiles(bound_args, options) -> dict:
     """{role: EwTile} of a launch resolving its binary (`ops/ew_tile.py`); read once per compiled variant."""
-    from nbxtensor.ops.ew_tile import class_tiles
+    from nbxtensor._impl.ops.ew_tile import class_tiles
     return class_tiles(list(bound_args.values()) + list(options.values()))
 
 
@@ -1572,7 +1572,7 @@ def _no_oracle_reason(oracle) -> str:
                 "(the GEMM class and, since 2026-09-13, the convolution family "
                 "are covered; anything else is decided by the bare vote)")
     try:
-        from nbxtensor.ops.screen_oracle import last_refusal
+        from nbxtensor._impl.ops.screen_oracle import last_refusal
         why = last_refusal()
     except Exception:                                  # noqa: BLE001
         why = None
@@ -1592,7 +1592,7 @@ def _needs_windowing(buffers, budget: int) -> Optional[str]:
     is taken only when its float64 footprint fits the budget too; otherwise the windowed
     screen, whose cost is set by the windows and not by the shape. On a 32 MiB budget this
     moves nearly every convolution whose input exceeds 4 MiB to the windowed screen."""
-    from nbxtensor.ops import screen_oracle as _so_
+    from nbxtensor._impl.ops import screen_oracle as _so_
     total = sum(nbytes for _a, nbytes, _d in buffers)
     if total > budget:
         return f"the arguments total {total} bytes, over the screening budget {budget}"
@@ -1610,7 +1610,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     same rows of the same tensor. Only the OUTPUT is windowed and compared; the inputs are not
     re-read, which is the one thing this screen checks less than the full one — said in the
     seat line rather than left to be discovered."""
-    from nbxtensor.ops import screen_oracle as _so
+    from nbxtensor._impl.ops import screen_oracle as _so
     out_name = None
     entry = _so.ORACLES.get(_name_of(tuner))
     if entry is not None:
@@ -1763,7 +1763,7 @@ def _seat_unscreened(kernel: str, key, configs, candidates: int, reason: str):
 
 def _screen_rtol(dtype_name: str):
     """The tolerance for one dtype, from the hardware profile. None = exact."""
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
 
     table = active_vendor_profile().get("autotune_screen_rtol")
     if table is None:
@@ -2292,7 +2292,7 @@ def _screen_max_bytes() -> int:
     """The bytes of buffer above which the screen compares on row windows: the hardware profile in force, resolved in
     the library's one order (`device_files.merged`): stated in its device file, else the library's policy."""
     from nbxtensor.backend import device_files
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
 
     key = "autotune_screen_max_bytes"
     profile = device_files.merged(active_vendor_profile(), where="the hardware profile in force", required=(key,))
@@ -2454,7 +2454,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         # A mechanism that is complete and switched off is the most expensive
         # form of a vacuous guard: it costs the price of writing it and returns
         # nothing. The only thing worse is one that is silent about being off.
-        from nbxtensor.ops.screen_oracle import announce_no_oracle
+        from nbxtensor._impl.ops.screen_oracle import announce_no_oracle
         announce_no_oracle(kernel_name, key,
                            why="no oracle provider is installed at all")
     if _SCREEN_ORACLE is not None:
@@ -2469,7 +2469,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # A refusal recorded for a PREVIOUS key is never read as this key's: the record is
             # per call, cleared before the provider speaks (a stale one surfaced as the reason
             # of an unrelated key, 2026-09-26 — a pre-existing pollution).
-            from nbxtensor.ops.screen_oracle import set_last_refusal as _clear_refusal
+            from nbxtensor._impl.ops.screen_oracle import set_last_refusal as _clear_refusal
             _clear_refusal(None)
             oracle = _call_screen_oracle(_SCREEN_ORACLE, tuner, key, buffers, meta)
         except Exception as exc:      # an oracle that fails is not a launch failure
@@ -2556,7 +2556,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
 def _compile_stamp():
     """The proofs' stamp key (device class, compiler identity, assembler build) a compile timeout is kept under, or
     None when no vendor profile is in force (nothing is kept then, nothing skipped)."""
-    from nbxtensor.ops import ew_proof
+    from nbxtensor._impl.ops import ew_proof
     try:
         return ew_proof.stamp_key(ew_proof.stamp())
     except ew_proof.TileUnproven:
@@ -2694,7 +2694,7 @@ def install(force: Optional[bool] = None) -> bool:
     # differential arm.
     if os.environ.get("NBX_SCREEN_ORACLE", "on").lower() != "off":
         try:
-            from nbxtensor.ops.screen_oracle import install as _install_oracle
+            from nbxtensor._impl.ops.screen_oracle import install as _install_oracle
             _install_oracle()
         except Exception as exc:                       # never block a launch
             _log.debug(f"[AUTOTUNE_ORACLE] the oracle provider could not be "

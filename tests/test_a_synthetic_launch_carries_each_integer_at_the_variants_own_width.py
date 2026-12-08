@@ -31,8 +31,8 @@ import pytest
 
 from nbxtensor.backend.launcher import _param_table, nbx_binder
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import ew_proof, ew_synthetic as E
-from nbxtensor.ops.ew_tile import EwTile
+from nbxtensor._impl.ops import ew_proof, ew_synthetic as E
+from nbxtensor._impl.ops.ew_tile import EwTile
 
 CANDS = [(b, w, 3) for b in (256, 512, 1024, 2048, 4096) for w in (2, 4, 8)]
 TILE = EwTile(1024, 65536, "tile")
@@ -46,7 +46,7 @@ def _ptr(i):
 
 def _shuffle_bcast(h, w, c_pre, b, c):
     """The broadcast-view pixel shuffle's arguments at a (h, w) image of c_pre channels expanded b times (r = 2)."""
-    from nbxtensor.ops.pixel_shuffle import pixel_shuffle_broadcast_aware_kernel as k
+    from nbxtensor._impl.ops.pixel_shuffle import pixel_shuffle_broadcast_aware_kernel as k
     oh, ow = 2 * h, 2 * w
     return k, (_ptr(0), _ptr(1), c * oh * ow, c, oh, ow, 2, b, c_pre * h * w, h * w, 0, w, 1,
                c * oh * ow, oh * ow, ow, 1), {"BLOCK_SIZE": TILE}
@@ -54,7 +54,7 @@ def _shuffle_bcast(h, w, c_pre, b, c):
 
 def _shuffle(h, w, c_in):
     """The plain pixel shuffle's arguments: a contiguous [1, c_in, h, w] to [1, c_in / 4, 2h, 2w]."""
-    from nbxtensor.ops.pixel_shuffle import pixel_shuffle_kernel as k
+    from nbxtensor._impl.ops.pixel_shuffle import pixel_shuffle_kernel as k
     c, oh, ow = c_in // 4, 2 * h, 2 * w
     return k, (_ptr(0), _ptr(1), c * oh * ow, c, h, w, 2, oh, ow, c_in * h * w, h * w, w, 1,
                c * oh * ow, oh * ow, ow, 1), {"BLOCK_SIZE": TILE}
@@ -62,7 +62,7 @@ def _shuffle(h, w, c_in):
 
 def _unshuffle(ih, iw, c):
     """The pixel unshuffle's arguments: a contiguous [1, c, ih, iw] to [1, 4c, ih / 2, iw / 2]."""
-    from nbxtensor.ops.pixel_unshuffle import pixel_unshuffle_kernel as k
+    from nbxtensor._impl.ops.pixel_unshuffle import pixel_unshuffle_kernel as k
     h, w, co = ih // 2, iw // 2, 4 * c
     return k, (_ptr(0), _ptr(1), co * h * w, c, ih, iw, 2, co, h, w, c * ih * iw, ih * iw, iw, 1,
                co * h * w, h * w, w, 1), {"BLOCK_SIZE": TILE}
@@ -70,7 +70,7 @@ def _unshuffle(ih, iw, c):
 
 def _pad_nd(t, h, w, which="constant"):
     """A causal pad of a [2, 128, t, h, w] video by two frames in front, as `constant_pad_nd_wrapper` launches it."""
-    from nbxtensor.ops import pad_op
+    from nbxtensor._impl.ops import pad_op
     k = pad_op.constant_pad_nd_kernel if which == "constant" else pad_op.replication_pad_nd_kernel
     din, dout = [2, 128, t, h, w], [2, 128, t + 2, h, w]
     st = [128 * t * h * w, t * h * w, h * w, w, 1]
@@ -81,7 +81,7 @@ def _pad_nd(t, h, w, which="constant"):
 
 def _cat(t, h, w):
     """A cat of a [2, 256, 1, h, w] and a [2, 256, t, h, w] on dim 2, as `Tensor.cat` launches it."""
-    from nbxtensor.ops.cat_op import cat_copy_kernel_4 as k
+    from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as k
     post = h * w
     return k, (_ptr(0), _ptr(1), _ptr(2), _ptr(0), _ptr(0), 1, t, 0, 0, t + 1, post, 0, 1, t + 1, t + 1,
                2 * 256 * post, 2 * 256 * t * post, 0, 0), {"BLOCK_X": TILE}
@@ -309,8 +309,8 @@ def _home(passed):
 
 def _launch(meta, n=4096):
     """The arguments `settle` receives for a launch handed `meta` by `**ew_meta(n)`."""
-    from nbxtensor.ops import elementwise_launch as EL
-    from nbxtensor.ops.ew_tile import class_tiles
+    from nbxtensor._impl.ops import elementwise_launch as EL
+    from nbxtensor._impl.ops.ew_tile import class_tiles
     options = {k: v for k, v in meta.items() if k != "BLOCK_SIZE"}
     bound = {"x": 0, "n": n, "BLOCK_SIZE": meta["BLOCK_SIZE"]}
     spec = [("*fp32", "D"), ("i32", ""), ("constexpr", meta["BLOCK_SIZE"])]
@@ -320,7 +320,7 @@ def _launch(meta, n=4096):
 def test_a_class_move_is_said_once_naming_its_new_tile_the_tile_it_left_and_the_failing_variant(monkeypatch, capsys):
     """Twenty launches of a class whose tile faults on a variant: ONE line, naming the tile the class now runs on,
     the tile it left, the variant (kernel and id) and its fault."""
-    from nbxtensor.ops import elementwise_launch as EL
+    from nbxtensor._impl.ops import elementwise_launch as EL
     monkeypatch.setattr(EL, "class_candidates", lambda: list(LADDER))
     monkeypatch.setattr(EL, "_MEMO", {})
     monkeypatch.setattr(ew_proof, "_SAID", set())

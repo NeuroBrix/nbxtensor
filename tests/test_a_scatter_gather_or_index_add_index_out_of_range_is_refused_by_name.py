@@ -39,9 +39,9 @@ _CHILD = textwrap.dedent('''
     import sys
     import numpy as np
     from nbxtensor.tensor import Tensor
-    from nbxtensor.ops.index_wrappers import (scatter_wrapper, scatter_add_wrapper, gather_wrapper, index_add_wrapper,
+    from nbxtensor._impl.ops.index_wrappers import (scatter_wrapper, scatter_add_wrapper, gather_wrapper, index_add_wrapper,
                                               embedding, index_select_wrapper, index_put_wrapper)
-    from nbxtensor.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     op, bad = sys.argv[1], int(sys.argv[2])
     size = 6
     x = Tensor.from_numpy(np.arange(4 * size, dtype=np.float32).reshape(4, size))
@@ -94,7 +94,7 @@ def test_an_index_out_of_range_is_refused_by_name(op, bad):
 def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():
     # debug=True keeps tl.device_assert but also arms Triton's integer-overflow sanitizer over the index
     # arithmetic; the refusal goes through the library's fault word instead, armed on every backend
-    from nbxtensor.ops import embedding, gather_op, index_add, index_put_op, index_select, scatter_op
+    from nbxtensor._impl.ops import embedding, gather_op, index_add, index_put_op, index_select, scatter_op
     kernels = [scatter_op.scatter_kernel, scatter_op.scatter_add_kernel, scatter_op.scatter_reduce_amax_kernel,
                scatter_op.scatter_reduce_amin_kernel, gather_op.gather_kernel, index_add.index_add_gather_kernel,
                embedding.embedding_kernel, index_put_op.index_put_kernel, index_select.index_select_kernel,
@@ -109,9 +109,9 @@ def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():
 
 def test_each_wrapper_arms_the_word_with_its_ops_contract():
     from nbxtensor.backend import faults
-    from nbxtensor.ops import gather_op, index_add, scatter_op
-    src = inspect.getsource(__import__("nbxtensor.ops.index_wrappers", fromlist=["x"]))
-    src += inspect.getsource(__import__("nbxtensor.ops.reduction_wrappers", fromlist=["x"]))
+    from nbxtensor._impl.ops import gather_op, index_add, scatter_op
+    src = inspect.getsource(__import__("nbxtensor._impl.ops.index_wrappers", fromlist=["x"]))
+    src += inspect.getsource(__import__("nbxtensor._impl.ops.reduction_wrappers", fromlist=["x"]))
     for const in ("GATHER_OOB", "SCATTER_OOB", "SCATTER_ADD_OOB", "SCATTER_REDUCE_OOB", "INDEX_ADD_OOB",
                   "EMBEDDING_OOB", "INDEX_SELECT_OOB", "INDEX_PUT_OOB"):
         assert f"fault_channel({const}," in src, const

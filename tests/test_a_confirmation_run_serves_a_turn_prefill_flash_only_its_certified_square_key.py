@@ -31,7 +31,8 @@ class _FlashTuner:
 def _confirmation_launch(monkeypatch, held):
     """One q < Tk flash launch (20 query rows, 128 keys, head dim 64) through the launch site in a confirmation run
     whose directory holds `held`; returns the tuner and the launch thunk."""
-    from nbxtensor.ops import _configs, autotune_cache, autotune_certified as C, launch_keys as L
+    from nbxtensor.ops import autotune_cache, autotune_certified as C, launch_keys as L
+    from nbxtensor._impl.ops import _configs
     monkeypatch.setenv("NBX_AUTOTUNE_CERTIFIED_ONLY", "1")
     monkeypatch.delenv("NBX_AUTOTUNE_CERTIFIED", raising=False)
     monkeypatch.delenv("NBX_KEY_RECORD", raising=False)

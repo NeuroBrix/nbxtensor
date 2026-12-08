@@ -118,7 +118,7 @@ def test_the_queue_takes_every_slot_value_the_hot_loop_drops_lazy_proxies_includ
     """The hot loop drops whatever a slot held: a Tensor, a QuantizedTensor or a fused op's lazy proxy (a broadcast
     clone, a residual chain). The queue sizes each by `nbytes()`; a broadcast-clone proxy had only `_nbytes` and the run
     failed on CUDA (Sana 512 --triton, 2026-11-12). Every one now answers `nbytes()`."""
-    from nbxtensor.ops import fused_upsample_conv as F, residual_chain as R
+    from nbxtensor._impl.ops import fused_upsample_conv as F, residual_chain as R
     from nbxtensor.quant.quantized_tensor import QuantizedTensor
     lazy = [c for m in (F, R) for c in vars(m).values() if isinstance(c, type) and "_nbytes" in vars(c)]
     for cls in lazy + [QuantizedTensor]:

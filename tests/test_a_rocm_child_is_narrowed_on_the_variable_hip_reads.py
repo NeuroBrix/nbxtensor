@@ -10,7 +10,7 @@ import pytest
 
 from nbxtensor.backend import runtime as R
 from nbxtensor.backend.install_help import one_device_env
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 HIP = R._GPU_BACKENDS["hip"]
 

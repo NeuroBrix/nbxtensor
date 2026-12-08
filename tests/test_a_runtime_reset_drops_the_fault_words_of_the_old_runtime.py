@@ -28,7 +28,7 @@ pytest.importorskip("triton")
 from nbxtensor.backend import faults  # noqa: E402
 from nbxtensor.backend import metal_device  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
-from nbxtensor.ops import index_wrappers as IW  # noqa: E402
+from nbxtensor._impl.ops import index_wrappers as IW  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 
 

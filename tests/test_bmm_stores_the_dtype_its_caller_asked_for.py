@@ -53,7 +53,7 @@ def no_native_bf16_under_the_contract():
 
 
 def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
-    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor._impl.ops import linalg_wrappers as W
     from nbxtensor.tensor import Tensor
     B, M, K, N = 2, 5, 32, 48
     if LK.matrix_unit_takes(F16, F16, M):

@@ -1,6 +1,6 @@
 """The expert slot store's miss copy launches as this machine measured it (the copy is 75-93 % of a mixture-of-experts
 decode's GPU time on a V100): the profile's `measured.expert_copy` (block, warps), measured by
-`nbxtensor.ops.moe_device_residency.measure_miss_copy` — the fixed 4096 x 4 the store once launched gave 3.35 GB/s where
+`nbxtensor._impl.ops.moe_device_residency.measure_miss_copy` — the fixed 4096 x 4 the store once launched gave 3.35 GB/s where
 the grid's best gave 3.98-4.09 on a quiet V100 (2026-11-03). What this test would do if the code were wrong: a launch
 that ignores the profile (a constant in the store) — RED; a profile without the fact served anyway — RED (no refusal);
 a launch carried from another card — RED. No card."""
@@ -19,7 +19,7 @@ def _store(idx=0):
 
 def _profile(monkeypatch, measured, idx=0):
     prof = types.SimpleNamespace(id="default-x", devices=[types.SimpleNamespace(index=idx, measured=measured)])
-    monkeypatch.setattr("nbxtensor.ops.wrappers.get_hardware_profile", lambda: prof)
+    monkeypatch.setattr("nbxtensor._impl.ops.wrappers.get_hardware_profile", lambda: prof)
 
 
 def test_the_store_launches_the_measured_copy(monkeypatch):

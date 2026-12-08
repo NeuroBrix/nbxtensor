@@ -19,8 +19,8 @@ import sys
 
 import pytest
 
-from nbxtensor.ops import elementwise_launch as EL
-from nbxtensor.ops import ew_proof
+from nbxtensor._impl.ops import elementwise_launch as EL
+from nbxtensor._impl.ops import ew_proof
 
 LADDER = [(256, 2, 3), (512, 4, 3), (1024, 4, 3), (1024, 8, 3), (2048, 8, 3)]
 CLS = 65536
@@ -52,7 +52,7 @@ def _backend_default_differs(monkeypatch):
 
 def _launch(meta):
     """The arguments `settle` receives for a launch handed `meta` by `**ew_meta(n)` and naming no num_stages."""
-    from nbxtensor.ops.ew_tile import class_tiles
+    from nbxtensor._impl.ops.ew_tile import class_tiles
     options = {k: v for k, v in meta.items() if k != "BLOCK_SIZE"}
     bound = {"x": 0, "n": 4096, "BLOCK_SIZE": meta["BLOCK_SIZE"]}
     spec = [("*fp32", "D"), ("i32", ""), ("constexpr", meta["BLOCK_SIZE"])]

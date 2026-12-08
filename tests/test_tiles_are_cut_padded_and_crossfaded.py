@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.backend.runtime import gpu_backend
-from nbxtensor.ops.tiles import TileBlend, crossfade_ramp, tile_window
+from nbxtensor._impl.ops.tiles import TileBlend, crossfade_ramp, tile_window
 from nbxtensor.tensor import Tensor
 
 needs_device = pytest.mark.skipif(gpu_backend() is None, reason="no device")

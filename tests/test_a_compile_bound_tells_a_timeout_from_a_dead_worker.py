@@ -20,7 +20,7 @@ import sys
 import pytest
 
 from nbxtensor.backend import compile_bound as CB
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 
 class _Fn:
@@ -30,7 +30,7 @@ class _Fn:
 
 
 def test_the_worker_finds_the_jit_function_inside_an_autotuned_kernel():
-    from nbxtensor.ops.moe_route import moe_route_kernel
+    from nbxtensor._impl.ops.moe_route import moe_route_kernel
     found = CB.jit_of(moe_route_kernel)
     assert hasattr(found, "params") and not hasattr(moe_route_kernel, "params")
     assert CB.jit_of(found) is found
@@ -69,7 +69,7 @@ def test_on_a_card_an_autotuned_candidate_compiles_through_the_bound():
     import triton
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.moe_route import moe_route_kernel
+    from nbxtensor._impl.ops.moe_route import moe_route_kernel
     from nbxtensor.tensor import Tensor
     try:
         DeviceAllocator.set_device(0)
@@ -104,5 +104,5 @@ def test_a_kernel_no_module_names_is_compiled_in_process_and_said(monkeypatch, c
     CB.precompile(Inline(), (), {})
     assert asked == []
     assert capsys.readouterr().err.count("inline_kernel: its module 'nbxtensor.tests' does not name it") == 1
-    from nbxtensor.ops.moe_route import moe_route_kernel
+    from nbxtensor._impl.ops.moe_route import moe_route_kernel
     assert CB._named(CB.jit_of(moe_route_kernel))            # a library kernel is named: it goes to the worker

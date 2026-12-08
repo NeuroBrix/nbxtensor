@@ -48,8 +48,8 @@ def _to_device(a, dt):
 @pytest.mark.parametrize("shape", list(SHAPES))
 @pytest.mark.parametrize("name", list(CASES))
 def test_one_launch_over_the_prefill_is_each_token_alone_and_the_oracle(dt, shape, name):
-    from nbxtensor.ops.moe_route import moe_route
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor._impl.ops.moe_route import moe_route
+    from nbxtensor._impl.ops.wrappers import has_native_bf16
     if dt == DType.bfloat16 and not has_native_bf16():
         pytest.skip("bfloat16: this device has no native bfloat16")
     E, H, bias_mean, a = CASES[name]

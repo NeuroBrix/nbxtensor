@@ -79,7 +79,7 @@ def _device():
     from nbxtensor.backend import metal_device as M
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
-    import nbxtensor.ops.elementwise_wrappers  # noqa: F401  the launcher's seam, as every op module installs it
+    import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam, as every op module installs it
     try:
         DeviceAllocator.set_device(0)
         Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
@@ -96,7 +96,7 @@ def _filled(T, D):
 
 
 def test_the_next_kernel_reads_what_the_last_one_wrote():
-    from nbxtensor.ops import elementwise_wrappers as E
+    from nbxtensor._impl.ops import elementwise_wrappers as E
     M, T, D, A = _device()
     for _ in range(5):
         assert np.all(E.add(_filled(T, D), _filled(T, D)).numpy() == 6.0)

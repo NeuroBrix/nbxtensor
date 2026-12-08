@@ -15,7 +15,7 @@ def _volta(monkeypatch):
     import pathlib
     import yaml
     import nbxtensor
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     path = pathlib.Path(nbxtensor.__file__).parent / "backend" / "devices" / "nvidia" / "volta.yml"
     profile = yaml.safe_load(path.read_text())
     monkeypatch.setattr(_configs, "active_vendor_profile", lambda: profile)

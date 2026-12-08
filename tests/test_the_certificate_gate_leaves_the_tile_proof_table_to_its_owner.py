@@ -6,7 +6,7 @@ once. Card-less: no kernel runs."""
 import json
 
 from nbxtensor.ops import autotune_certified as C
-from nbxtensor.ops import ew_proof
+from nbxtensor._impl.ops import ew_proof
 
 
 def test_the_tile_proof_table_is_named_once_by_its_owner():

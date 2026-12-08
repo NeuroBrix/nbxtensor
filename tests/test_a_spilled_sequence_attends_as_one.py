@@ -6,7 +6,7 @@ wrong order or past the spilled length, an empty host part not neutral, a layout
 import numpy as np
 import pytest
 
-from nbxtensor.ops.host_decode_partial import host_decode_partial, merge_partials
+from nbxtensor._impl.ops.host_decode_partial import host_decode_partial, merge_partials
 
 
 def _host(kv, cap):
@@ -80,7 +80,7 @@ def test_the_card_s_paged_decode_takes_the_host_partial_as_its_last_split(total,
     partial from the host as the reduce's last split — equal to one piece."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.ops.attention_wrappers import paged_decode_attention
+    from nbxtensor._impl.ops.attention_wrappers import paged_decode_attention
     from nbxtensor.tensor import Tensor
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")

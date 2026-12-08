@@ -8,9 +8,12 @@ refuses - red."""
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import _cost as C
-from nbxtensor.ops.gated_delta_rule_chunked import (GATED_DELTA_RULE_CHUNK, gated_delta_rule_chunked_tuning_copies,
-                                                    gated_delta_rule_chunked_workspace)
+from nbxtensor._impl.ops import _cost as C
+from nbxtensor._impl.ops.gated_delta_rule_chunked import (
+    GATED_DELTA_RULE_CHUNK,
+    gated_delta_rule_chunked_tuning_copies,
+    gated_delta_rule_chunked_workspace,
+)
 
 F32 = DType.float32
 
@@ -91,7 +94,7 @@ def test_the_cost_names_the_copy_every_restored_argument_of_the_state_kernel_tak
     L=8192, Hv=32, dv=128 that the cost did not name (qa, 2026-11-19). A restored argument with no copy in
     `gated_delta_rule_chunked_tuning_copies`, or a copy of an argument it does not restore - red."""
     pytest.importorskip("triton")
-    from nbxtensor.ops import gated_delta_rule_chunked as CH
+    from nbxtensor._impl.ops import gated_delta_rule_chunked as CH
     assert set(gated_delta_rule_chunked_tuning_copies(1, 8192, 32, 128, 128)) == set(
         CH.gated_delta_rule_chunk_state_kernel.restore_value)
     c = C.gated_delta_rule_chunked(*_specs(B=1, L=8192, Hk=16, Hv=32, dk=128, dv=128, dt="bfloat16"),
@@ -103,7 +106,7 @@ def test_the_tuning_copy_of_u_has_the_shape_of_the_workspace_entry_for_u(monkeyp
     """The copy's shape is read from the workspace's entry for U, not repeated beside it: were the workspace to hold U
     at another shape, the copy follows (a copy typed beside the workspace stays at the old shape - red; qa on 1212)."""
     pytest.importorskip("triton")
-    from nbxtensor.ops import gated_delta_rule_chunked as CH
+    from nbxtensor._impl.ops import gated_delta_rule_chunked as CH
     real = CH.gated_delta_rule_chunked_workspace
     assert gated_delta_rule_chunked_tuning_copies(2, 100, 6, 32, 48)["u_ptr"] == real(2, 100, 6, 32, 48)["u"]
 

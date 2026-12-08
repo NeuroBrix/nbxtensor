@@ -103,4 +103,3 @@ def kernel(name: str):
 def names() -> Tuple[str, ...]:
     """Every name declared in this process, sorted."""
     return tuple(sorted(REGISTRY))
-

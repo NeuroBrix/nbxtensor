@@ -14,8 +14,8 @@ import json
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops import gated_delta_rule as G
-from nbxtensor.ops import gated_delta_rule_chunked as CH
+from nbxtensor._impl.ops import gated_delta_rule as G
+from nbxtensor._impl.ops import gated_delta_rule_chunked as CH
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.tensor import Tensor
 

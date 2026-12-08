@@ -28,7 +28,7 @@ pytest.importorskip("triton")
 
 from nbxtensor.backend import launcher as L  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
-from nbxtensor.ops import linalg_wrappers as LW  # noqa: E402
+from nbxtensor._impl.ops import linalg_wrappers as LW  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 
 

@@ -233,7 +233,7 @@ class _MetalAnswers:
 
     def integrated(self):
         if self.index is None:
-            from . import runtime as _rt
+            from nbxtensor.backend import runtime as _rt
             return bool(_rt.gpu_runtime().has_unified_memory)
         answer = self.device_answers()["has_unified_memory"]
         if isinstance(answer, Exception):
@@ -334,7 +334,7 @@ def read(device_index: "int | None" = 0) -> dict:
     """The facts of device `device_index` (None: the current device) of the backend in force, read from its driver
     now (no cache: an application reads them once, at the card's first launch, and keeps them). Refused whole
     (`DeviceFactUnreadable`, fact "*") only when no backend is in force or the library has no reader for it."""
-    from . import runtime as _rt
+    from nbxtensor.backend import runtime as _rt
     try:
         backend = _rt.gpu_backend()
     except Exception as exc:                                        # no runtime to read from: said by name
@@ -355,7 +355,7 @@ def launch_facts(backend: "str | None" = None) -> dict:
     """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"}}."""
     from nbxtensor.backend import backend_constants as table
     if backend is None:
-        from . import runtime as _rt
+        from nbxtensor.backend import runtime as _rt
         backend = _rt.gpu_backend()
     if backend not in table.LAUNCH:
         raise DeviceFactUnreadable("async_release", backend, "the library states no launch fact for this backend")
@@ -364,7 +364,7 @@ def launch_facts(backend: "str | None" = None) -> dict:
 
 def host_shares_memory_with_device() -> bool:
     """Does the current device draw from the host's memory pool? (`unified_memory`, through the one reader)"""
-    from . import runtime as _rt
+    from nbxtensor.backend import runtime as _rt
     backend = _rt.gpu_backend()
     if backend not in _ANSWERS:
         raise DeviceFactUnreadable("unified_memory", backend,
@@ -377,7 +377,7 @@ def host_shares_memory_with_device() -> bool:
 def kernels_carry_fp64(profile=None) -> bool:
     """Do the backend's kernels compute float64? (`profile`: an application's hardware profile, which an application's
     own answer reads; the library's answer is the backend's.)"""
-    from . import runtime as _rt
+    from nbxtensor.backend import runtime as _rt
     name = _rt.gpu_backend()
     if name not in _FP64:
         raise RuntimeError(f"ZERO FALLBACK: nbxtensor does not know whether {name!r} kernels compute float64")

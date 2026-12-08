@@ -133,7 +133,7 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     gran = vmm_granularity(device)
     if not gran:
         return None
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor._impl.ops._configs import active_vendor_profile
     profile = active_vendor_profile()
     architecture = str(profile.get("architecture") or "")
     entry = _classes().get(_class_of(card_bytes))

@@ -19,7 +19,7 @@ def test_an_uncertified_key_is_refused_by_name_and_never_swept(monkeypatch):
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() == 0:
         pytest.skip("no accelerator on this machine")
-    from nbxtensor.ops import moe_route as R
+    from nbxtensor._impl.ops import moe_route as R
     from nbxtensor.ops.autotune_certified import KeyNotCertified
     from nbxtensor.tensor import Tensor
     monkeypatch.setenv("NBX_AUTOTUNE_CERTIFIED_ONLY", "1")

@@ -17,7 +17,7 @@ def _accelerator():
 @pytest.mark.parametrize("rows,dt", [(81, D.bfloat16), (1, D.float32), (1, D.bfloat16), (81, D.float32)])
 def test_each_band_of_the_wider_matmul_is_its_own_matmul_bit_for_bit(rows, dt):
     _accelerator()
-    from nbxtensor.ops import linalg_wrappers as LW
+    from nbxtensor._impl.ops import linalg_wrappers as LW
     from nbxtensor.tensor import Tensor
     rng = np.random.default_rng(rows)
     a = Tensor.from_numpy(rng.standard_normal((rows, 1024)).astype(np.float32)).to(dt)

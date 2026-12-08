@@ -8,14 +8,14 @@ from nbxtensor.backend import metal_device as M
 
 @pytest.mark.parametrize("key", ["max_command_buffers_in_flight", "max_dispatches_per_command_buffer"])
 def test_an_undeclared_dispatch_fact_is_refused_by_name(monkeypatch, key):
-    import nbxtensor.ops.wrappers as W
+    import nbxtensor._impl.ops.wrappers as W
     monkeypatch.setattr(W, "_arch_dispatch_param", lambda k, d: None)
     with pytest.raises(RuntimeError, match=f"dispatch.{key}"):
         M._declared_dispatch_fact(key)
 
 
 def test_a_declared_dispatch_fact_is_read_as_stated(monkeypatch):
-    import nbxtensor.ops.wrappers as W
+    import nbxtensor._impl.ops.wrappers as W
     monkeypatch.setattr(W, "_arch_dispatch_param", lambda k, d: 48)
     assert M._declared_dispatch_fact("max_command_buffers_in_flight") == 48
 

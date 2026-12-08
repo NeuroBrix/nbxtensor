@@ -1,0 +1,41 @@
+# Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from attorch (MIT), original notice kept
+# Change: rewritten as a pure Triton kernel with no PyTorch import.
+# Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
+"""Shared activation element functions — pure @triton.jit, no pointers.
+
+These operate on already-loaded values and compose naturally.
+Ported from attorch (MIT license).
+"""
+
+import triton
+import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
+import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
+
+
+@kernel_identity("common.sigmoid")
+@triton.jit
+def sigmoid(x):
+    """Sigmoid: 1 / (1 + exp(-x))"""
+    return 1.0 / (1.0 + tl.exp(-x))
+
+
+@kernel_identity("common.tanh")
+@triton.jit
+def tanh_fn(x):
+    """Tanh via sigmoid: 2 * sigmoid(2x) - 1"""
+    return 2.0 * sigmoid(2.0 * x) - 1.0
+
+
+@kernel_identity("common.relu")
+@triton.jit
+def relu_fn(x):
+    """ReLU: max(0, x)"""
+    return tl.maximum(0, x)
+
+
+@kernel_identity("common.relu6")
+@triton.jit
+def relu6_fn(x):
+    """ReLU6: min(max(0, x), 6)"""
+    return tl.minimum(relu_fn(x), 6)

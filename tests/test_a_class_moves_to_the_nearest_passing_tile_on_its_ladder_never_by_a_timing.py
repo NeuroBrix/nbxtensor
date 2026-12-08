@@ -12,8 +12,8 @@ Run: python -m pytest tests/test_a_class_moves_to_the_nearest_passing_tile_on_it
 """
 import pytest
 
-from nbxtensor.ops import elementwise_launch as EL
-from nbxtensor.ops import ew_proof, ew_proof_child
+from nbxtensor._impl.ops import elementwise_launch as EL
+from nbxtensor._impl.ops import ew_proof, ew_proof_child
 
 LADDER = [(256, 2, 3), (512, 4, 3), (1024, 4, 3), (2048, 8, 3), (4096, 8, 3), (4096, 16, 3)]
 

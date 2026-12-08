@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 _REAL_POPEN = subprocess.Popen
 

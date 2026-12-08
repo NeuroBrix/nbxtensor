@@ -19,7 +19,7 @@ import pytest
 
 from nbxtensor.backend import compile_bound as CB
 from nbxtensor.ops import autotune_harness as H
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 
 class _Cfg:
@@ -58,13 +58,13 @@ def test_a_dead_worker_is_raised_and_the_other_two_keep_their_kind(monkeypatch):
 
 
 def test_an_undeclared_bound_and_a_read_error_are_errors(monkeypatch):
-    monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile", lambda: {"autotune": {}})
+    monkeypatch.setattr("nbxtensor._impl.ops._configs.active_vendor_profile", lambda: {"autotune": {}})
     with pytest.raises(CB.CompileBoundUndeclared, match="states no autotune.compile_bound_s"):
         CB.bound_s()
 
     def broken():
         raise OSError("the device file cannot be read")
-    monkeypatch.setattr("nbxtensor.ops._configs.active_vendor_profile", broken)
+    monkeypatch.setattr("nbxtensor._impl.ops._configs.active_vendor_profile", broken)
     with pytest.raises(OSError, match="cannot be read"):
         CB.bound_s()
 
@@ -82,7 +82,7 @@ def test_every_device_file_states_its_compile_bound():
 class _K:
     __name__ = "k"
     params = ()
-    fn = type("F", (), {"__module__": "nbxtensor.ops.moe_route"})
+    fn = type("F", (), {"__module__": "nbxtensor._impl.ops.moe_route"})
 
 
 def _left(tmp):
@@ -104,9 +104,9 @@ def test_no_compile_spec_directory_is_left_behind(tmp_path, monkeypatch, code):
 
 def test_no_proof_job_is_left_behind_when_the_proof_fails(tmp_path, monkeypatch):
     import tempfile
-    from nbxtensor.ops import ew_proof, ew_synthetic
+    from nbxtensor._impl.ops import ew_proof, ew_synthetic
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    monkeypatch.setattr("nbxtensor.ops.elementwise_launch.class_candidates", lambda: [(64, 2, 3)])
+    monkeypatch.setattr("nbxtensor._impl.ops.elementwise_launch.class_candidates", lambda: [(64, 2, 3)])
     monkeypatch.setattr("nbxtensor.memory.guarded.guard_kind", lambda: "vmm")
     monkeypatch.setattr(ew_proof, "canary", lambda guard: "")
     monkeypatch.setattr(ew_synthetic, "synthesise", lambda *a: [])

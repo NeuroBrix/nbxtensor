@@ -91,7 +91,7 @@ def test_do_bench_bounds_the_first_launch_by_the_device_file(monkeypatch):
 def test_a_device_file_without_the_bound_takes_its_family_profile_s(monkeypatch):
     """A card's own file that states no bound is not refused: its family profile (the covering prefix, as the
     resolver serves an unknown card) gives it; `null` is an explicit unbounded; nothing on the chain is refused."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     from nbxtensor.backend import device_files
     m4 = device_files.describe("apple", "apple_m4_pro")
     m4["autotune"].pop("completion_bound_s")
@@ -118,7 +118,7 @@ def test_every_device_file_states_its_completion_bound():
 def test_an_unbound_do_bench_runs_and_is_bounded_by_the_library_generic_entry(monkeypatch):
     """With no device file in force, nothing is refused: the bound is the library's ONE generic entry (sourced,
     marked uncertified), and do_bench's first launch is bounded by it."""
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     from nbxtensor.backend import device_files
     generic = device_files.unbound()
     assert generic.get("uncertified") is True

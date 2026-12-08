@@ -1,10 +1,10 @@
-"""nbxtensor.ops.token_bitmask: every logit whose bit is clear becomes -inf, the allowed ones keep their bytes, on the
+"""nbxtensor._impl.ops.token_bitmask: every logit whose bit is clear becomes -inf, the allowed ones keep their bytes, on the
 machine's accelerator; the layout is llguidance's / XGrammar's (bit v % 32 of int32 word v // 32)."""
 import numpy as np
 import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.token_bitmask import apply_token_bitmask, bitmask_words, token_bitmask
+from nbxtensor._impl.ops.token_bitmask import apply_token_bitmask, bitmask_words, token_bitmask
 from nbxtensor.tensor import Tensor
 
 
@@ -53,7 +53,7 @@ def test_the_mask_kernel_launches_first_in_a_fresh_process():
     import subprocess, sys, textwrap
     code = textwrap.dedent('''
         import sys, numpy as np
-        from nbxtensor.ops.token_bitmask import apply_token_bitmask, token_bitmask
+        from nbxtensor._impl.ops.token_bitmask import apply_token_bitmask, token_bitmask
         from nbxtensor.tensor import Tensor
         t = Tensor.from_numpy(np.ones((1, 70), np.float32))
         apply_token_bitmask(t, token_bitmask([3, 69], 70))

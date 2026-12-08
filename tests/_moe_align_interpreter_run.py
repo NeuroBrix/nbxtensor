@@ -26,8 +26,8 @@ import torch
 
 import _moe_align_before as B
 from nbxtensor.backend import device_files
-from nbxtensor.ops import _configs
-from nbxtensor.ops import moe_align as MA
+from nbxtensor._impl.ops import _configs
+from nbxtensor._impl.ops import moe_align as MA
 
 VENDOR, ARCH = sys.argv[2].split("/")
 PROFILE = device_files.describe(VENDOR, ARCH)

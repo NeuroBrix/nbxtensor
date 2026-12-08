@@ -16,7 +16,7 @@ import pytest
 
 from nbxtensor.backend import compile_bound as CB
 from nbxtensor.ops import autotune_cache as AC
-from nbxtensor.ops import ew_proof_child
+from nbxtensor._impl.ops import ew_proof_child
 
 
 class _Param:
@@ -27,7 +27,7 @@ class _Param:
 class _Kernel:
     __name__ = "moe_route_kernel"
     params = (_Param("x_ptr", False), _Param("T", False), _Param("BLOCK_H", True))
-    fn = type("F", (), {"__module__": "nbxtensor.ops.moe_route"})
+    fn = type("F", (), {"__module__": "nbxtensor._impl.ops.moe_route"})
 
 
 def test_the_timeout_line_names_the_candidate(monkeypatch):

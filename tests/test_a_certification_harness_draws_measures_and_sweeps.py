@@ -39,7 +39,7 @@ def _volta_profile(monkeypatch):
     names it instead of reading whichever card the host has. Returns the file's `autotune.buckets.elements` rows."""
     import pathlib
     import yaml
-    from nbxtensor.ops import _configs
+    from nbxtensor._impl.ops import _configs
     import nbxtensor
     path = pathlib.Path(nbxtensor.__file__).parent / "backend" / "devices" / "nvidia" / "volta.yml"
     profile = yaml.safe_load(path.read_text())
@@ -193,7 +193,7 @@ def test_a_product_above_the_cap_is_referenced_on_its_first_middle_and_last_rows
 
 
 def test_a_flash_key_is_drawn_at_the_fewest_heads_that_take_the_flash(monkeypatch):
-    from nbxtensor.ops import attention_wrappers as AW
+    from nbxtensor._impl.ops import attention_wrappers as AW
     from nbxtensor.ops import launch_keys as LK
     calls = []
 
