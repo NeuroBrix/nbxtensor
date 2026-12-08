@@ -845,7 +845,7 @@ def flash_tile_within_bound(candidates, compiled_shared, budget: Optional[int], 
     def cost(tile):
         try:
             read[tuple(tile)] = int(compiled_shared(tile))
-        except (CB.CompileUnbounded, CB.CompileRefused, CB.CompileWorkerNoContext):
+        except (CB.CompileUnbounded, CB.CompileRefused):
             read[tuple(tile)] = None
             over.add(tuple(tile))
             return budget + 1

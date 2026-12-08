@@ -97,7 +97,7 @@ def _autotune_headroom_guard(launch):
     "out of memory" and was retried here as one (the V100-32GB certify
     run of 2026-12-04); the sweep answers it itself."""
     from nbxtensor.backend import compile_bound as _cb
-    _worker_answers = (_cb.CompileWorkerDied, _cb.CompileWorkerNoContext, _cb.CompileRefused, _cb.CompileUnbounded)
+    _worker_answers = (_cb.CompileWorkerDied, _cb.CompileRefused, _cb.CompileUnbounded)
 
     def _run(*args, **kwargs):
         try:

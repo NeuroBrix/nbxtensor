@@ -619,6 +619,8 @@ def _serve(idle: float = IDLE_SECONDS) -> None:
     """The worker: one job per line on stdin, one reply line on the protocol stream when it finished; the device
     released after each job (`_release_device`); an exit (IDLE_EXIT) once no job came for `idle` seconds."""
     import select
+    from nbxtensor.backend import compile_bound
+    compile_bound.IN_WORKER = True             # this process's own launches never ask another worker
     proto = os.fdopen(os.dup(1), "w")
     sys.stdout = sys.stderr                    # a kernel's or the library's print never reaches the protocol
     while True:
@@ -634,7 +636,7 @@ def _serve(idle: float = IDLE_SECONDS) -> None:
             _child_run(job["where"], job["start"])
         elif job["mode"] == "compile":
             from nbxtensor.backend.compile_bound import compile_in_worker
-            compile_in_worker(job["where"])
+            compile_in_worker(job["where"], job.get("target"))
         else:
             raise SystemExit(f"unknown job {job['mode']!r}")
         held = _release_device()

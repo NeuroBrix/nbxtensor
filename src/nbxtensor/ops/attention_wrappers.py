@@ -1568,13 +1568,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _heur.update(_inner.values)
             _inner = _inner.fn
 
-        def _compiled_shared(_t):   # a candidate tile's first compile, under the bound (`prepare(..., bounded=True)`)
+        def _compiled_shared(_t):   # a candidate tile's first compile, under the bound (every `prepare` miss is)
             _kw = dict(_probe_kw, BLOCK_M=_t[0], BLOCK_N=_t[1])
             if _heur:
                 _named = dict(zip(_inner.arg_names, _probe_args))
                 for _v, _h in _heur.items():
                     _kw[_v] = _h({**_named, **_kw})
-            _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw, bounded=True)
+            _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw)
             return _prep.shared
 
         # The shrink stops at the backend's floor, not at 16: a candidate the
