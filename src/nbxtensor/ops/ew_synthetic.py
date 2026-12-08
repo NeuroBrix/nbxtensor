@@ -50,6 +50,7 @@ import random
 import struct
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from nbxtensor.errors import NotSynthesisable, WideNotProvable
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 #: the proof method: part of the proof table's stamp (`ew_proof.stamp`), so a table made by another method is not read
 METHOD = "synthetic-guarded-2"
@@ -215,7 +216,7 @@ class Synth:
         self.names = [p[0] for p in table]
         self.declared_constexpr = {p[0] for p in table if p[1]}
         self.spec = dict(zip(self.names, specialization))
-        self._qual = f"{getattr(kernel.fn, '__module__', '?')}.{kernel.__name__}"
+        self._qual = _name_of(kernel)
 
     # -- reading the variant --------------------------------------------------
     def ty(self, name: str) -> str:

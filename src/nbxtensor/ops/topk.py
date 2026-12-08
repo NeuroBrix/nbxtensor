@@ -18,6 +18,7 @@ import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 import triton.language.core as core
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 try:
     from triton.language.standard import _log2, zeros_like
@@ -37,6 +38,7 @@ _MIN_INT32_VAL = tl.constexpr(-2147483648)
 _MAX_INT32_VAL = tl.constexpr(2147483647)
 
 
+@kernel_identity("topk.get_finfo_val")
 @triton.jit
 def _get_finfo_val(
     dtype,
@@ -79,6 +81,7 @@ def _get_finfo_val(
 # --- Stage 1: per-chunk top-k ---
 
 
+@kernel_identity("topk.stage1")
 @triton.jit
 def topk_stage1_kernel(
     y_ptr,
@@ -125,6 +128,7 @@ def topk_stage1_kernel(
 # --- Bitonic sort helpers ---
 
 
+@kernel_identity("topk.compare_and_swap")
 @triton.jit
 def _compare_and_swap(x, ids, flip, i: core.constexpr, n_dims: core.constexpr):
     n_outer: core.constexpr = x.numel >> n_dims
@@ -200,6 +204,7 @@ def _compare_and_swap(x, ids, flip, i: core.constexpr, n_dims: core.constexpr):
     return ret.to(x.dtype, bitcast=True), ret_idx.to(ids.dtype, bitcast=True)
 
 
+@kernel_identity("topk.bitonic_merge")
 @triton.jit
 def _bitonic_merge(
     x, ids, stage: core.constexpr, order: core.constexpr, n_dims: core.constexpr
@@ -223,6 +228,7 @@ def _bitonic_merge(
     return x, ids
 
 
+@kernel_identity("topk.argsort")
 @triton.jit
 def argsort(x, ids, dim: tl.constexpr, descending: core.constexpr):
     _dim: core.constexpr = dim
@@ -235,6 +241,7 @@ def argsort(x, ids, dim: tl.constexpr, descending: core.constexpr):
 # --- Stage 2: merge chunks via bitonic sort ---
 
 
+@kernel_identity("topk.stage2")
 @triton.jit
 def topk_stage2_kernel(
     y_ptr,

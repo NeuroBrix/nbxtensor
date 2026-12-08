@@ -10,8 +10,10 @@ triu_batch_kernel: batched version, handles N-D tensors flattened to (batch, M*N
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("triu")
 @triton.jit(do_not_specialize=["diagonal"])
 def triu_kernel(
     X,
@@ -38,6 +40,7 @@ def triu_kernel(
         tl.store(Y + cols, y, mask=mask)
 
 
+@kernel_identity("triu.batch")
 @triton.jit(do_not_specialize=["diagonal"])
 def triu_batch_kernel(
     X,

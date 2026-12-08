@@ -20,8 +20,10 @@ Each program handles one (batch, position) across ALL heads.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("rope.chain")
 @triton.jit
 def _chain(x, other, cf, sf, dt: tl.constexpr, sign: tl.constexpr):
     """round(round(x * cos) + round(sign * other * sin)) in `dt`: the traced chain's mul, mul, add."""
@@ -30,6 +32,7 @@ def _chain(x, other, cf, sf, dt: tl.constexpr, sign: tl.constexpr):
     return (p1 + p2).to(dt)
 
 
+@kernel_identity("rope.forward")
 @triton.jit
 def rope_forward_kernel(
     q_ptr,

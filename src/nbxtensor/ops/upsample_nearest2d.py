@@ -13,6 +13,7 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _nearest_index(out_extent, in_extent):
@@ -58,6 +59,7 @@ _upsample_nearest2d_recipe.description = "upsample nearest 2d: plane OH*OW ~ lad
 
 @synthetic(_upsample_nearest2d_recipe)
 @tile_independent
+@kernel_identity("upsample_nearest2d")
 @triton.jit
 def upsample_nearest2d_kernel(
     ptr_o,

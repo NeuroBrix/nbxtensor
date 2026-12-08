@@ -11,8 +11,10 @@ microseconds there and keeps the op bit-reproducible across runs.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("nonzero.rank1")
 @triton.jit
 def nonzero_1d_kernel(
     mask_ptr, out_ptr, count_ptr,

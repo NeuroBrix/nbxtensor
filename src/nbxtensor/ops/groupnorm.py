@@ -25,6 +25,7 @@ import triton.language as tl
 from triton import next_power_of_2
 
 from nbxtensor.ops._configs import nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _group_norm_configs():
@@ -46,6 +47,7 @@ def _prune_group_norm(configs, named_args, **kwargs):
 
 @nbx_autotune(configs=_group_norm_configs(), key=['PROG_BUCKET', 'HIDDEN_BUCKET', 'scale_by_weight', 'add_bias'],
               prune_configs_by={'early_config_prune': _prune_group_norm}, cache_results=True)
+@kernel_identity("groupnorm.forward", padded_row=True)
 @triton.jit
 def group_norm_forward_kernel(
     X,                              # input pointer, shape (N, C, HW)

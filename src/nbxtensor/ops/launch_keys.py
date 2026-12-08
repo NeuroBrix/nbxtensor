@@ -44,36 +44,36 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "row_reduce_launches", "fused_moe_launches", "moe_align_classes", "moe_align_launches",
            "moe_decode_vec_half_launches", "decode_reduce_launch", "decode_vec_launches", "paged_decode_launches"]
 
-MATMUL = "nbxtensor.ops.matmul.matmul_kernel"
-ADDMM = "nbxtensor.ops.matmul.addmm_kernel"
-BADDBMM = "nbxtensor.ops.baddbmm_op.baddbmm_kernel"
-CONV2D = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
-DEPTHWISE = "nbxtensor.ops.depthwise_conv2d.depthwise_conv2d_kernel"
-SOFTMAX = "nbxtensor.ops.softmax.softmax_forward_kernel"
-SOFTMAX_LOOPED = "nbxtensor.ops.softmax.softmax_forward_looped_kernel"
-ELEMENTWISE = "nbxtensor.ops.elementwise_launch.ew_launch_kernel"
-GROUP_NORM = "nbxtensor.ops.groupnorm.group_norm_forward_kernel"
-ROW_REDUCE = {"mean": "nbxtensor.ops.mean.mean_forward_kernel",
-              "sum": "nbxtensor.ops.sum.sum_forward_kernel",
-              "amax": "nbxtensor.ops.amax.amax_forward_kernel"}
-UNIT_FLASH = "nbxtensor.ops.flash_attention_m8n8k4.flash_attention_m8n8k4_kernel"
-FLASH = "nbxtensor.ops.flash_attention.flash_attention_certified_kernel"
-LAYER_NORM = "nbxtensor.ops.layernorm.layer_norm_forward_kernel"
-RMS_NORM = "nbxtensor.ops.rmsnorm.rms_norm_forward_kernel"
-GEMV_VEC = "nbxtensor.ops.gemv_vec.gemv_vec_kernel"
-ADDMV = "nbxtensor.ops.addmv_op.addmv_kernel"
-FUSED_MOE = "nbxtensor.ops.fused_moe.fused_moe_kernel"
-MOE_GATEUP_HALF = "nbxtensor.ops.moe_decode_vec.moe_gateup_vec_half_kernel"
-MOE_DOWN_HALF = "nbxtensor.ops.moe_decode_vec.moe_down_split_vec_half_kernel"
-MOE_PART_REDUCE = "nbxtensor.ops.moe_decode_vec.moe_part_reduce_kernel"
-DECODE_VEC = "nbxtensor.ops.decode_attn_vec.decode_attn_vec_split_kernel"
-PAGED_DECODE = "nbxtensor.ops.paged_decode_attn.paged_decode_attn_split_kernel"
-DECODE_REDUCE = "nbxtensor.ops.flash_decode.flash_decode_reduce_kernel"
-GATED_DELTA_RULE = "nbxtensor.ops.gated_delta_rule.gated_delta_rule_scan_kernel"
-GATED_DELTA_RULE_CHUNKED = tuple(f"nbxtensor.ops.gated_delta_rule_chunked.gated_delta_rule_chunk_{part}_kernel"
+MATMUL = "matmul"
+ADDMM = "matmul.addmm"
+BADDBMM = "baddbmm"
+CONV2D = "conv2d.forward"
+DEPTHWISE = "depthwise_conv2d"
+SOFTMAX = "softmax.forward"
+SOFTMAX_LOOPED = "softmax.forward_looped"
+ELEMENTWISE = "elementwise.launch"
+GROUP_NORM = "groupnorm.forward"
+ROW_REDUCE = {"mean": "mean.forward",
+              "sum": "sum.forward",
+              "amax": "amax.forward"}
+UNIT_FLASH = "attention.flash_m8n8k4"
+FLASH = "attention.flash.forward"
+LAYER_NORM = "layernorm.forward"
+RMS_NORM = "rmsnorm.forward"
+GEMV_VEC = "gemv_vec"
+ADDMV = "addmv"
+FUSED_MOE = "fused_moe"
+MOE_GATEUP_HALF = "moe_decode_vec.gateup_vec_half"
+MOE_DOWN_HALF = "moe_decode_vec.down_split_vec_half"
+MOE_PART_REDUCE = "moe_decode_vec.part_reduce"
+DECODE_VEC = "decode_attn_vec.split"
+PAGED_DECODE = "paged_decode_attn.split"
+DECODE_REDUCE = "flash_decode.reduce"
+GATED_DELTA_RULE = "gated_delta_rule.scan"
+GATED_DELTA_RULE_CHUNKED = tuple(f"gated_delta_rule_chunked.{part}"
                                  for part in ("prepare", "state", "output"))
-MOE_ROUTE = "nbxtensor.ops.moe_route.moe_route_kernel"
-MOE_ALIGN = tuple(f"nbxtensor.ops.moe_align.moe_align_{part}_kernel"     # in launch order
+MOE_ROUTE = "moe_route"
+MOE_ALIGN = tuple(f"moe_align.{part}"     # in launch order
                   for part in ("count", "scan", "stage2", "scatter"))
 
 F32, BF16, F16 = DType.float32, DType.bfloat16, DType.float16

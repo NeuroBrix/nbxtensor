@@ -17,6 +17,7 @@ from typing import Optional, Sequence
 import numpy as np
 
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 _H2D, _D2H = 1, 2
 
@@ -176,6 +177,7 @@ if triton is not None:
 
     _BITS = {1: tl.int8, 2: tl.int16, 4: tl.int32}        # the element's bits, copied as an integer of its size
 
+    @kernel_identity("kv_host_pages.page_rows")
     @triton.jit
     def _kv_page_rows_kernel(table_ptr, pages_ptr, stage_ptr, page_elems, row_len, stage_page_elems, layer_elems, base,
                              TO_STAGE: tl.constexpr, ELEM: tl.constexpr, BLOCK: tl.constexpr):

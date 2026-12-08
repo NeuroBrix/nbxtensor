@@ -10,8 +10,10 @@ Extracted from FlagGems (Apache-2.0).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("prod.reduce_mul")
 @triton.jit
 def reduce_mul(a, b):
     return a * b
@@ -21,6 +23,7 @@ def reduce_mul(a, b):
 # Global reduction: two-pass partial products
 # ---------------------------------------------------------------------------
 
+@kernel_identity("prod.mid")
 @triton.jit
 def prod_kernel_mid(
     inp,
@@ -39,6 +42,7 @@ def prod_kernel_mid(
     tl.store(mid_ptr, mid_value.to(inp_val.dtype))
 
 
+@kernel_identity("prod.result")
 @triton.jit
 def prod_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     """Pass 2: reduce all partial products into a single scalar."""
@@ -54,6 +58,7 @@ def prod_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
 # Dim-specific reduction: product along one axis
 # ---------------------------------------------------------------------------
 
+@kernel_identity("prod")
 @triton.jit
 def prod_kernel(
     inp,

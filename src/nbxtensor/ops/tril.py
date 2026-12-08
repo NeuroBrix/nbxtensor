@@ -12,8 +12,10 @@ The only difference from triu: condition is >= (keep below diagonal) vs <= (keep
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("tril")
 @triton.jit(do_not_specialize=["diagonal"])
 def tril_kernel(
     X,
@@ -40,6 +42,7 @@ def tril_kernel(
         tl.store(Y + cols, y, mask=mask)
 
 
+@kernel_identity("tril.batch")
 @triton.jit(do_not_specialize=["diagonal"])
 def tril_batch_kernel(
     X,

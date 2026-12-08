@@ -17,6 +17,7 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 
 from nbxtensor.backend.launcher import install as _install_launcher
 from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # every kernel[grid] of this module goes through the library's launcher, as ops/wrappers.py: on Metal a first launch
 # without it reaches the backend's own driver and refuses the Tensor arguments (the gathered KV copies, 2026-11-09)
@@ -37,6 +38,7 @@ _bitmask_recipe.count = "vocab"
 
 @synthetic(_bitmask_recipe)
 @tile_independent
+@kernel_identity("token_bitmask")
 @triton.jit
 def _token_bitmask_kernel(logits_ptr, mask_ptr, vocab, words, BLOCK: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)

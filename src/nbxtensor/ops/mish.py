@@ -5,7 +5,9 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from ._common import tanh_fn
+from nbxtensor._impl.kernel_identity import kernel_identity
 
+@kernel_identity("mish.forward")
 @triton.jit
 def mish_forward_kernel(
     input_ptr, output_ptr,

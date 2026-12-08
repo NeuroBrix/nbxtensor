@@ -17,12 +17,14 @@ Extracted from FlagGems reference (vector_norm.py).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
 # Row-wise kernels: input [M, N] -> output [M]
 # ---------------------------------------------------------------------------
 
+@kernel_identity("vector_norm.l2_norm")
 @triton.jit
 def l2_norm_kernel(
     X, Out,
@@ -49,6 +51,7 @@ def l2_norm_kernel(
     tl.store(Out, out, mask=row_mask)
 
 
+@kernel_identity("vector_norm.l1_norm")
 @triton.jit
 def l1_norm_kernel(
     X, Out,
@@ -75,6 +78,7 @@ def l1_norm_kernel(
     tl.store(Out, out, mask=row_mask)
 
 
+@kernel_identity("vector_norm.linf_norm")
 @triton.jit
 def linf_norm_kernel(
     X, Out,
@@ -101,6 +105,7 @@ def linf_norm_kernel(
     tl.store(Out, out, mask=row_mask)
 
 
+@kernel_identity("vector_norm.l0_norm")
 @triton.jit
 def l0_norm_kernel(
     X, Out,
@@ -127,6 +132,7 @@ def l0_norm_kernel(
     tl.store(Out, out, mask=row_mask)
 
 
+@kernel_identity("vector_norm.lp_norm")
 @triton.jit(do_not_specialize=['ord'])
 def lp_norm_kernel(
     X, Out,
@@ -160,6 +166,7 @@ def lp_norm_kernel(
 # Flat two-pass kernels: input [M] -> scalar
 # ---------------------------------------------------------------------------
 
+@kernel_identity("vector_norm.l2_norm_pass1")
 @triton.jit
 def l2_norm_pass1_kernel(
     X, Mid,
@@ -176,6 +183,7 @@ def l2_norm_pass1_kernel(
     tl.store(Mid + pid, mid)
 
 
+@kernel_identity("vector_norm.l2_norm_pass2")
 @triton.jit
 def l2_norm_pass2_kernel(
     Mid, Out,
@@ -190,6 +198,7 @@ def l2_norm_pass2_kernel(
     tl.store(Out, out)
 
 
+@kernel_identity("vector_norm.linf_norm_pass1")
 @triton.jit
 def linf_norm_pass1_kernel(
     X, Mid,
@@ -206,6 +215,7 @@ def linf_norm_pass1_kernel(
     tl.store(Mid + pid, mid)
 
 
+@kernel_identity("vector_norm.linf_norm_pass2")
 @triton.jit
 def linf_norm_pass2_kernel(
     Mid, Out,

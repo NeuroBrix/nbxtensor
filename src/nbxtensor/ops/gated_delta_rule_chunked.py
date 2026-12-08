@@ -51,6 +51,7 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops._configs import fits_thread_registers, nbx_autotune
 from nbxtensor.ops.gated_delta_rule import gated_delta_rule_dtypes, gated_delta_rule_shapes
 from nbxtensor.tensor import Tensor
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: The tokens solved together, and the sub-block of the fused triangular solve: the solve is written for exactly four
 #: sub-blocks (fla's fused path), so the chunk is four times the sub-block.
@@ -87,6 +88,7 @@ def prune_state_configs(configs, named_args, **kwargs):
     return keep or [min(configs, key=per_thread)]
 
 
+@kernel_identity("gated_delta_rule_chunked.forward_substitution")
 @triton.jit
 def _forward_substitution(a, t_left, o_i, BC: tl.constexpr):
     """(I + a)^-1 of a strictly-lower [BC, BC] block, its first `t_left` rows real (fla's in-register solve).
@@ -104,12 +106,14 @@ def _forward_substitution(a, t_left, o_i, BC: tl.constexpr):
     return ai + (o_i[:, None] == o_i[None, :]).to(tl.float32)
 
 
+@kernel_identity("gated_delta_rule_chunked.ieee")
 @triton.jit
 def _ieee(a, b):
     return tl.dot(a, b, input_precision="ieee")
 
 
 @nbx_autotune(configs=_PREPARE_CONFIGS, key=['DK', 'DV'], cache_results=True)
+@kernel_identity("gated_delta_rule_chunked.prepare")
 @triton.jit
 def gated_delta_rule_chunk_prepare_kernel(
     k_ptr, v_ptr, g_ptr, beta_ptr,            # [B, T, Hk, DK], [B, T, Hv, DV], [B, T, Hv] x2: own strides
@@ -288,6 +292,7 @@ def gated_delta_rule_chunk_prepare_kernel(
 # sum: 2.96e+02 against a 4e-06 bound, Mac M4 Pro 2026-11-19).
 @nbx_autotune(configs=_STATE_CONFIGS, key=['DK', 'DV'], cache_results=True, restore_value=['u_ptr'],
               prune_configs_by={'early_config_prune': prune_state_configs})
+@kernel_identity("gated_delta_rule_chunked.state")
 @triton.jit
 def gated_delta_rule_chunk_state_kernel(
     k_ptr,                                    # [B, T, Hk, DK]: own strides
@@ -346,6 +351,7 @@ def gated_delta_rule_chunk_state_kernel(
 
 
 @nbx_autotune(configs=_OUTPUT_CONFIGS, key=['DK', 'DV'], cache_results=True)
+@kernel_identity("gated_delta_rule_chunked.output")
 @triton.jit
 def gated_delta_rule_chunk_output_kernel(
     q_ptr, k_ptr,                             # [B, T, Hk, DK] x2: own strides

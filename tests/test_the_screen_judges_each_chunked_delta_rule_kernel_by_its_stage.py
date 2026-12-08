@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 
 from _delta_rule_draw import draw
+from nbxtensor._impl.kernel_identity import name_of
+from nbxtensor.ops import gated_delta_rule_chunked as G
 from nbxtensor.ops import screen_oracle as S
 from nbxtensor.ops.oracles import fp64 as O
 
@@ -31,7 +33,8 @@ class _Live:
 
 
 def _tuner(kernel, named):
-    return SimpleNamespace(base_fn=SimpleNamespace(__name__=kernel), nargs=named)
+    """A tuner around the op's real kernel: the screen finds the oracle by the identity that kernel declares."""
+    return SimpleNamespace(fn=getattr(G, kernel), nargs=named)
 
 
 def _buffers(named, args):
@@ -93,4 +96,4 @@ def test_a_written_argument_missing_from_the_launch_is_refused_by_name(monkeypat
 @pytest.mark.parametrize("kernel", ["gated_delta_rule_chunk_prepare_kernel", "gated_delta_rule_chunk_state_kernel",
                                     "gated_delta_rule_chunk_output_kernel"])
 def test_each_kernel_has_its_oracle(kernel):
-    assert kernel in S.ORACLES
+    assert name_of(getattr(G, kernel)) in S.ORACLES

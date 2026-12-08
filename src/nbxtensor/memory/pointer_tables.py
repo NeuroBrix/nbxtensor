@@ -16,6 +16,7 @@ import triton.language as tl
 from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import gpu_backend
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ============================================================================
@@ -177,6 +178,7 @@ class PtrTables:
         self.pins = []
 
 
+@kernel_identity("pointer_tables.addr_capture")
 @triton.jit
 def _addr_capture_kernel(src_ptr, table_ptr, idx):
     """Store the DEVICE address of src_ptr into table[idx].

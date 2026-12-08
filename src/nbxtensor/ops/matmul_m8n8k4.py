@@ -35,18 +35,22 @@ from triton.experimental.gluon import language as gl
 
 from .mma_m8n8k4 import (acc_layout, acc_rows_cols, bcast_rows, frag_a_layout, frag_b_layout, mma_k4,
                          stage_k_inner, stage_k_outer)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("matmul_m8n8k4.sigmoid")
 @gluon.jit
 def _sigmoid(x):
     return 1.0 / (1.0 + gl.exp(-x))
 
 
+@kernel_identity("matmul_m8n8k4.tanh")
 @gluon.jit
 def _tanh(x):
     return 2.0 * _sigmoid(2.0 * x) - 1.0
 
 
+@kernel_identity("matmul_m8n8k4")
 @gluon.jit
 def matmul_m8n8k4_kernel(
     A, B, Bias, C,
@@ -166,12 +170,14 @@ def matmul_m8n8k4_kernel(
     gl.store(C + rows.to(gl.int64) * stride_cm + cols.to(gl.int64) * stride_cn, c, mask=(rows < M) & (cols < N))
 
 
+@kernel_identity("matmul_m8n8k4.pow2")
 @gluon.jit
 def _pow2(e):
     """2^e as fp32 for an integer exponent in [-126, 127], built from its bits (exact)."""
     return ((e + 127) << 23).to(gl.float32, bitcast=True)
 
 
+@kernel_identity("matmul_m8n8k4.split_exponent")
 @gluon.jit
 def split_exponent(m, HI_EXP: gl.constexpr):
     """The exponent s of the power-of-two scale 2^s that brings a largest magnitude m (fp32) into
@@ -181,6 +187,7 @@ def split_exponent(m, HI_EXP: gl.constexpr):
     return gl.minimum(gl.maximum(s, -126), 126)
 
 
+@kernel_identity("matmul_m8n8k4.hi_lo")
 @gluon.jit
 def hi_lo(x, LO_SHIFT: gl.constexpr):
     """fp32 x (already scaled) as hi = fp16(x) and lo = fp16((x - hi) 2^LO_SHIFT); lo is 0 where hi holds x whole
@@ -190,6 +197,7 @@ def hi_lo(x, LO_SHIFT: gl.constexpr):
     return hi, gl.where(h32 == x, 0.0, (x - h32) * (1 << LO_SHIFT)).to(gl.float16)
 
 
+@kernel_identity("matmul_m8n8k4.stage_split")
 @gluon.jit
 def _stage_split(s_hi, s_lo, tile, K_INNER: gl.constexpr, R: gl.constexpr, KK: gl.constexpr,
                  HI_EXP: gl.constexpr, LO_SHIFT: gl.constexpr):
@@ -209,6 +217,7 @@ def _stage_split(s_hi, s_lo, tile, K_INNER: gl.constexpr, R: gl.constexpr, KK: g
     return _pow2(-s)
 
 
+@kernel_identity("matmul_m8n8k4.bcast_rows")
 @gluon.jit
 def _bcast_rows(r, L: gl.constexpr):
     """A [MB, 2, 8] row statistic in any layout -> broadcastable over L."""
@@ -216,6 +225,7 @@ def _bcast_rows(r, L: gl.constexpr):
     return bcast_rows(gl.convert_layout(r, RL), L)
 
 
+@kernel_identity("matmul_m8n8k4.bcast_cols")
 @gluon.jit
 def _bcast_cols(c, L: gl.constexpr):
     """A [NB, 2, 2, 4] column statistic (column = 16 o3 + 8 o4 + 4 o5 + o6, acc_rows_cols) -> broadcastable over L."""
