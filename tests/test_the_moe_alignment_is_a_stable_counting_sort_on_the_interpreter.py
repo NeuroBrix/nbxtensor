@@ -4,8 +4,8 @@ chunk's base per expert and the padded offsets, the sentinel fill (stage 2) is u
 its tokens in order. Its three outputs (sorted ids, block experts, padded total) must be BYTE-IDENTICAL to the kernels
 it replaced (`_moe_align_before`: stage 3 ranked each token among ALL earlier ones, n^2 compares) and to the plain
 reference (numpy's stable argsort, `_moe_align_before.reference`), on any host: Triton's interpreter runs both on torch
-CPU buffers in a child process (`_moe_align_interpreter_run.py`), each tuned kernel pinned to a configuration its
-pruning keeps, the configuration changing from case to case.
+CPU buffers in child processes (`_moe_align_interpreter_run.py`, the cases dealt over the host's cores), each tuned
+kernel pinned to a configuration its pruning keeps, the configuration changing from case to case.
 
 The prune reads `memory.max_shared_memory_per_block` of the profile in force, and a host with no device has none (the
 library refuses by name): each child PINS a named device file's budget, never the host's, so the proof is the same on
@@ -66,6 +66,8 @@ CASES["all-to-one-expert-k1"] = dict(tokens=900, top_k=1, E=32, BS=16, mode="hot
 
 #: the device files whose shared-memory budgets prune the kernels in the two runs: Metal 32 KB, a CUDA class 96 KB
 PINS = ("apple/apple_m4_pro", "nvidia/volta")
+#: children per device file: the host's cores shared by the two runs (at least one each, at most eight)
+SHARDS = max(1, min(8, (os.cpu_count() or 2) // len(PINS)))
 
 
 @pytest.fixture(scope="module")
@@ -76,18 +78,23 @@ def results():
         pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
     env = dict(os.environ, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join([str(SRC), str(HERE), os.environ.get("PYTHONPATH", "")]))
-    cases = json.dumps(list(CASES.values()))
-    children = {pin: subprocess.Popen([sys.executable, str(HERE / "_moe_align_interpreter_run.py"), cases, pin],
-                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                for pin in PINS}
-    out = {}
-    for pin, child in children.items():
+    # the interpreter is one core's work per child: the cases are dealt round-robin over SHARDS children per device
+    # file, every case run once, the rows put back in case order
+    names = list(CASES)
+    shards = [names[i::SHARDS] for i in range(SHARDS)]
+    children = {(pin, i): subprocess.Popen([sys.executable, str(HERE / "_moe_align_interpreter_run.py"),
+                                            json.dumps([CASES[n] for n in part]), pin],
+                                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for pin in PINS for i, part in enumerate(shards) if part}
+    out = {pin: {} for pin in PINS}
+    for (pin, i), child in children.items():
         stdout, stderr = child.communicate(timeout=3600)
-        assert child.returncode == 0, f"the interpreter run at {pin} failed:\n{stderr[-3000:]}"
+        assert child.returncode == 0, f"the interpreter run at {pin} (shard {i}) failed:\n{stderr[-3000:]}"
         rows = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
-        assert len(rows) == len(CASES), f"{pin}: {len(rows)} results for {len(CASES)} cases:\n{stderr[-3000:]}"
-        out[pin] = dict(zip(CASES, rows))
-    return out
+        assert len(rows) == len(shards[i]), \
+            f"{pin} shard {i}: {len(rows)} results for {len(shards[i])} cases:\n{stderr[-3000:]}"
+        out[pin].update(zip(shards[i], rows))
+    return {pin: {n: out[pin][n] for n in names} for pin in PINS}
 
 
 @pytest.mark.parametrize("pin", PINS)
