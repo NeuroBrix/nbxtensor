@@ -95,8 +95,47 @@ def _bounded_bench(original, tuner, args, config, kwargs):
         if reason not in _ANNOUNCED:
             _ANNOUNCED.add(reason)
             print(f"[AUTOTUNE_BENCH] excluded from the timing: {reason}", file=sys.stderr)
+        if getattr(tuner, "_nbx_pruned", None) is not None:
+            tuner._nbx_excluded.append(config)    # never launched: `_refuse_an_excluded_choice` reads it
         return list(_INF)
     return original(tuner, *args, config=config, **kwargs)
+
+
+def _refuse_an_excluded_choice(tuner, config, timing) -> None:
+    """Each timing of a sweep noted; once the last candidate the prune left is timed, Triton's own choice is replayed
+    (`builtins.min` over the timings, in the prune's order) and when it lands on a candidate the bound excluded, the
+    kernel is refused by name HERE, before Triton launches it and compiles it in-process with no bound: every candidate
+    excluded (qa probe, 2026-12-08: both excluded, then BLOCK=32 launched anyway), or the rest scored `inf` for another
+    reason and the tie falls on an excluded one."""
+    from nbxtensor.backend import compile_bound as CB
+    pruned = getattr(tuner, "_nbx_pruned", None)
+    if pruned is None:
+        return                                    # timed outside a run of the tuner (a harness's own call): no sweep
+    tuner._nbx_timings.append((config, timing))
+    if len(tuner._nbx_timings) < len(pruned):
+        return
+    timings = dict(tuner._nbx_timings)
+    choice = min(timings, key=timings.get)
+    if any(choice is e for e in tuner._nbx_excluded):
+        raise CB.CompileUnbounded(
+            f"{getattr(tuner.base_fn, '__name__', tuner)}: no candidate the timer can launch compiles within the bound "
+            f"(autotune.compile_bound_s): {len(tuner._nbx_excluded)} of the {len(pruned)} were excluded and Triton's "
+            f"choice over the timings falls on one of them, so none is launched")
+
+
+def _bounded_prune(original, tuner, kwargs):
+    """Triton's prune, and what it leaves noted for the sweep (`_refuse_an_excluded_choice`). When it leaves ONE config,
+    Triton launches it with no timing, so with no `_bench` and no bounded compile: that one compiles under the bound
+    here first, and a candidate that overruns, that the compiler refuses or that this card cannot compile now is
+    refused by name, never launched."""
+    from nbxtensor.backend import compile_bound as CB
+    pruned = original(tuner, kwargs)
+    tuner._nbx_pruned, tuner._nbx_excluded, tuner._nbx_timings = list(pruned), [], []
+    if len(pruned) == 1:
+        named = getattr(tuner, "nargs", None) or {}
+        args = tuple(named[n] for n in tuner.arg_names if n in named)
+        CB.precompile(tuner.fn, args, {**kwargs, **pruned[0].all_kwargs()})
+    return pruned
 
 
 def exclude_refused_configs(bench: Callable, say: Callable[[str], None] | None = None):
@@ -410,6 +449,7 @@ def install() -> bool:
         _out = exclude_slow_candidates(exclude_refused_configs(
             lambda: _bounded_bench(original, self, args, config, kwargs)),
             candidate=f"{getattr(self.base_fn, '__name__', '?')} {config}")()
+        _refuse_an_excluded_choice(self, config, _out)
         _grew = sweep_grew_the_swap()
         if _grew:
             mark_sweep_unmeasured(self, _key_for_cache(self, args, kwargs), _grew)
@@ -417,4 +457,10 @@ def install() -> bool:
 
     _bench._nbx_excludes_refusals = True
     Autotuner._bench = _bench
+    original_prune = Autotuner.prune_configs
+
+    def prune_configs(self, kwargs):
+        return _bounded_prune(original_prune, self, kwargs)
+
+    Autotuner.prune_configs = prune_configs
     return True

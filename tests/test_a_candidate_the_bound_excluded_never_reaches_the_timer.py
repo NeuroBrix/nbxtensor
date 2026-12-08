@@ -2,34 +2,38 @@
 screen hands Triton's timer, on every return. Before, when fewer than two candidates ran, the screen handed back the
 whole list, the excluded ones included, and the timer compiled one in-process with no bound, inside the compiler where
 no alarm reaches (a suite's routing-kernel sweep hung there, its stack dumped, 2026-12-08). When no candidate compiles
-within the bound the kernel is refused by name. A card test: tiny device buffers, the compile stubbed per candidate."""
+within the bound the kernel is refused by name. Host only: the screen reads and restores host buffers (its device
+copies stood in by host ones), the compile stubbed per candidate."""
+import ctypes
+
 import numpy as np
 import pytest
 import triton
+
 
 from nbxtensor.backend import compile_bound as CB
 from nbxtensor.backend import launcher as L
 
 
 @pytest.fixture(autouse=True)
-def _accelerator():
-    from nbxtensor.memory.allocator import DeviceAllocator
-    if DeviceAllocator.device_count() == 0:
-        pytest.skip("no accelerator on this machine")
+def _host_buffers(monkeypatch):
+    """The screen's buffers are host arrays: what it snapshots and restores between candidates is copied on the host."""
+    monkeypatch.setattr(L, "_writable_buffers", lambda values: [(v.ctypes.data, v.nbytes, "fp32") for v in values[1:]])
+    monkeypatch.setattr(L, "_snapshot", lambda bufs: [ctypes.string_at(a, n) for a, n, _ in bufs])
+    monkeypatch.setattr(L, "_restore", lambda bufs, shots: [ctypes.memmove(a, b, n) for (a, n, _), b in zip(bufs, shots)])
 
 
 class _Kernel:
-    compiles_nothing = True                      # writes on the device from the host: no Triton kernel to compile
+    compiles_nothing = True                      # writes host buffers: no Triton kernel to compile
     __name__ = "bound_probe_kernel"
 
     def run(self, x, out, B=1, **kw):
-        out.copy_(x)
+        np.copyto(out, x)
 
 
 def _tuner():
-    from nbxtensor.tensor import Tensor
-    x = Tensor.from_numpy(np.arange(64, dtype=np.float32)).to(device="cuda:0")
-    out = Tensor.from_numpy(np.zeros(64, dtype=np.float32)).to(device="cuda:0")
+    x = np.arange(64, dtype=np.float32)
+    out = np.zeros(64, dtype=np.float32)
     t = type("Tuner", (), {})()
     t.base_fn, t.fn, t.arg_names, t.nargs = _Kernel(), _Kernel(), ["x", "out"], {"x": x, "out": out}
     return t
