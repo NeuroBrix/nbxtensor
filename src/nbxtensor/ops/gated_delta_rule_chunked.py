@@ -48,7 +48,7 @@ import triton.language as tl
 
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops._configs import nbx_autotune
+from nbxtensor.ops._configs import fits_thread_registers, nbx_autotune
 from nbxtensor.ops.gated_delta_rule import gated_delta_rule_dtypes, gated_delta_rule_shapes
 from nbxtensor.tensor import Tensor
 from nbxtensor._impl.kernel_identity import kernel_identity
@@ -64,6 +64,28 @@ _STATE_CONFIGS = [triton.Config({'BV': bv}, num_warps=w, num_stages=s)
                   for bv in (16, 32, 64) for w in (2, 4, 8) for s in (1, 2)]
 _OUTPUT_CONFIGS = [triton.Config({'BK': bk, 'BV': bv}, num_warps=w, num_stages=s)
                    for bk in (32, 64) for bv in (32, 64) for w in (4, 8) for s in (1, 2)]
+
+
+def state_loop_elements(BT: int, BLOCK_K: int, BV: int) -> int:
+    """The values one program of the state kernel holds live in its loop over chunks: the carried state s
+    [BLOCK_K, BV], the chunk's W [BT, BLOCK_K] and K^T [BLOCK_K, BT], and V' [BT, BV] (one fp32 value a register)."""
+    return BLOCK_K * BV + 2 * BT * BLOCK_K + BT * BV
+
+
+def prune_state_configs(configs, named_args, **kwargs):
+    """The state kernel's candidates whose loop fits the registers of a thread (`fits_thread_registers`: the
+    profile's `memory.max_registers_per_thread`). A candidate past them spills, and its compile alone cost minutes:
+    truly cold on a V100 (2026-12-08), BV 64 over 2 warps (448 values a thread) compiled in 76 s and 78 s, against
+    2 to 9 s for every candidate that fits; the run's winner (BV 16, 8 warps, 76 values a thread) fits. A profile
+    that declares no per-thread bound prunes nothing; a key at which no candidate fits (a key axis too wide for any
+    tile) runs the candidate holding the fewest values a thread, slow but run."""
+    def per_thread(c):
+        return state_loop_elements(kwargs["BT"], kwargs["BLOCK_K"], c.kwargs["BV"]) / c.num_warps
+
+    keep = [c for c in configs
+            if fits_thread_registers(state_loop_elements(kwargs["BT"], kwargs["BLOCK_K"], c.kwargs["BV"]),
+                                     c.num_warps)]
+    return keep or [min(configs, key=per_thread)]
 
 
 @kernel_identity("gated_delta_rule_chunked.forward_substitution")
@@ -268,7 +290,8 @@ def gated_delta_rule_chunk_prepare_kernel(
 # The state kernel writes V' over U, its own input: tuning benchmarks every config on the same buffers, so U is restored
 # before each one (without it every config after the first read a V' as its U, and the cold first call returned another
 # sum: 2.96e+02 against a 4e-06 bound, Mac M4 Pro 2026-11-19).
-@nbx_autotune(configs=_STATE_CONFIGS, key=['DK', 'DV'], cache_results=True, restore_value=['u_ptr'])
+@nbx_autotune(configs=_STATE_CONFIGS, key=['DK', 'DV'], cache_results=True, restore_value=['u_ptr'],
+              prune_configs_by={'early_config_prune': prune_state_configs})
 @kernel_identity("gated_delta_rule_chunked.state")
 @triton.jit
 def gated_delta_rule_chunk_state_kernel(
