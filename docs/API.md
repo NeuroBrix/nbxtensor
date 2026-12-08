@@ -1066,6 +1066,73 @@ with tuning.bind_hardware(hardware):
     kernels = tuning.registered_kernels()
 ```
 
+#### `nbxtensor.errors`
+
+```python
+class OutOfDeviceMemory(RuntimeError)       # Device allocator could not honor a request after drain and retry.
+class DeviceQueryFailed(RuntimeError)       # A device query the runtime refused.
+class DeviceUnreadable(DeviceQueryFailed)   # Driver memory read returned 0/0 (no context), never an OOM.
+class BackendUnavailable(RuntimeError)      # Requested backend or its bindings are not usable on this host.
+class TiedWeightsRefused(ValueError)        # A tied-weight binding or restore cannot be made.
+class ExtentImpossible(RuntimeError)        # An op would produce a tensor with an impossible extent.
+class DeviceNotNamed(ValueError)            # Argument names no valid library device.
+class TargetNotDeclarable(ValueError)       # `declare_target` received an unsupported maker or capability string.
+class NoGpuRuntime(RuntimeError)            # No GPU runtime library loads and no device probe answers.
+class ShardsRefused(ValueError)             # A shard declaration the library refuses to build.
+class UnusableDistribution(ValueError)      # Logits cannot be sampled (NaN, +inf, or all -inf).
+class KeyTooLargeForClass(RuntimeError)     # Key operands and output exceed the certified capacity class.
+class UnreadableKey(ValueError)             # A certificate key could not be parsed.
+class KeyNotCertified(RuntimeError)         # No certified entry serves this key.
+class TileUnproven(RuntimeError)            # Candidate tile failed numerical or runtime verification.
+class NotSynthesisable(RuntimeError)        # Kernel inputs cannot be synthesized for screening.
+class WideNotProvable(RuntimeError)         # Reference float64 verification could not be proved.
+class ProofCouldNotRun(RuntimeError)        # Verification harness could not execute the candidate.
+class DeviceFault(RuntimeError)             # Kernel or device execution raised a hardware fault.
+class ShapeRefused(ValueError)              # Tensor shape violates an op's contract.
+class DTypeRefused(TypeError)               # Tensor dtype violates an op's contract.
+class DeviceRefused(ValueError)             # Tensor device violates an op's contract.
+class NotOnThisBackend(NotImplementedError) # Operation is not implemented on the active backend.
+```
+
+#### Backend FFI op-name list (283 fixed ops)
+
+Every public operation reaches its implementation through `nbxtensor._impl.backend.execute(op_name, ...)` using plain-data `TensorDesc(ptr, shape, strides, dtype, device)` descriptors and scalar/tuple parameters so a Rust driver backend maps 1-to-1 without changing any public signature. Fixed op names:
+
+```text
+_fft_c2c, _fft_c2r, _fft_r2c, _local_scalar_dense, _log_softmax, _pack_padded_sequence, _safe_softmax,
+_scaled_dot_product_attention, _scaled_dot_product_cudnn_attention, _scaled_dot_product_efficient_attention,
+_scaled_dot_product_flash_attention, _scaled_dot_product_flash_attention_for_cpu, _softmax, _to_copy,
+_unsafe_view, _upsample_nearest_exact1d, _upsample_nearest_exact2d, _weight_norm, _weight_norm_interface,
+abs, adaptive_avg_pool2d, add, addcdiv, addcmul, addmm, addmm_epilogue, addmv, addr, alias, all, amax,
+angle, any, arange, argmax, argmin, as_strided, atleast_1d, atleast_2d, avg_pool2d, baddbmm, batch_norm,
+bernoulli, bfloat16, bincount, bitwise_and, bitwise_left_shift, bitwise_not, bitwise_or,
+bitwise_right_shift, bmm, broadcast_tensors, bucketize, cat, ceil, celu, chunk, clamp, clamp_min, clip,
+clone, complex, concat, constant_pad_nd, contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d,
+conv_transpose2d, convolution, copy, copy_, cos, cross_entropy_loss, cudnn_batch_norm, cumsum,
+depthwise_conv2d, detach, dim, div, dot, dropout, elu, embedding, empty, empty_like, eq, equal, erf,
+exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, float, floor,
+floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu,
+grid_sampler_2d, group_norm, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
+index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf,
+isnan, istft, item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_vector_norm, linear, linspace,
+log, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt,
+masked_fill, masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d,
+max_pool3d_with_indices, maximum, mean, min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul,
+multinomial, mv, nan_to_num, narrow, native_batch_norm, native_dropout, native_group_norm,
+native_layer_norm, ne, neg, new_empty, new_ones, new_zeros, nll_loss, norm, normal, normalize, numel,
+ones, ones_like, pad, permute, pixel_shuffle, pixel_unshuffle, pow, prod, rand, rand_like, randn,
+randn_like, real, reciprocal, reflection_pad1d, reflection_pad2d, reflection_pad3d, relu, remainder,
+repeat, repeat_interleave, replication_pad1d, replication_pad2d, replication_pad3d, reshape, reshape_as,
+rms_norm, roll, rope_fused, round, rsqrt, rsub, scalar_tensor, scaled_dot_product_attention, scatter,
+scatter_add, scatter_reduce, select, select_scatter, selu, set, sigmoid, silu, sin, size, slice,
+slice_scatter, softmax, softplus, sort, split, split_with_sizes, sqrt, squeeze, stack, std, stft,
+stride, sub, sum, swiglu_fused, t, tan, tanh, tensor_split, threshold, tiled_conv2d,
+tiled_upsample_conv2d, to, topk, trace, transpose, tril, triu, trunc, type_as, unbind, unfold,
+unfold_backward, uniform, unsqueeze, upsample_bilinear2d, upsample_linear1d, upsample_nearest1d,
+upsample_nearest2d, upsample_nearest3d, var, view, view_as, view_as_complex, view_as_real, where, zeros,
+zeros_like
+```
+
 #### `nbxtensor.shape` and `nbxtensor.Device`
 
 Integers in, integers out (section 3 lists each function):
