@@ -7,7 +7,6 @@ emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 from __future__ import annotations
 
 
-import contextlib
 import inspect
 from typing import Dict, List, Optional
 
@@ -133,23 +132,13 @@ def _announce_first_sweep(tuned):
     if cache is None:                 # not an Autotuner — nothing to watch
         return tuned
     launch = tuned.run
-    # A dry run (an application's launch observer, active: NeuroBrix's census shadow) keeps this wrapper — it is the
-    # one door where the key is formed and recorded — and drops what stands behind it: no bench, no launch, no
-    # device. The observer is read at every call, so one installed after this kernel was defined is the one consulted.
     from nbxtensor.ops.launch_observer import launch_observer
+    from nbxtensor.ops import autotune_cache as _atc
+    from nbxtensor.ops import autotune_certified as _cert_mode
 
     def run_with_notice(*args, **kwargs):
         _census = launch_observer()             # the application's launch observer (dry run), if any
         original = _census.shadow_run if _census.active() else launch
-        # The engine's artifact is the ONLY persistence of a sweep since
-        # 2026-09-05 (upstream's on-disk cache was dropped: its key was a
-        # torch-importing driver probe): seed once, capture every growth.
-        from nbxtensor.ops import autotune_cache as _atc
-        from nbxtensor.ops import autotune_certified as _cert_mode
-        # A CONFIRMATION run (--certified-only) serves the certified directory and nothing else:
-        # the local replay cache holds earlier SWEEPS, so it is never seeded here (a gate that
-        # read it looked "served" while 39 % of its key uses were replayed sweeps — the reference Apple Silicon host,
-        # 2026-09-28). A census shadow is not a confirmation run and keeps its own rules.
         _confirm = _cert_mode.certified_only() and not _census.active()
         if not _confirm:
             _seed(tuned)
@@ -207,14 +196,17 @@ def _announce_first_sweep(tuned):
         # watermark a replay slab is sized from (`memory.slab.unmeasured`), else the slab holds it for the plan's life.
         sweeps = key is None or key not in cache
         try:
-            with (_slab.unmeasured() if sweeps else contextlib.nullcontext()):
+            if sweeps:
+                with _slab.unmeasured():
+                    result = original(*args, **kwargs)
+            else:
                 result = original(*args, **kwargs)
         except Exception as exc:
             refused = every_candidate_refused(tuned, key, exc)
             if refused is not None:
                 raise refused from exc
             raise
-        if len(cache) > before:
+        if sweeps and len(cache) > before:
             if _census.active():
                 # THE DOOR: a shadow benches nothing, so a grown tuner cache here means a
                 # kernel was defined before the census installed and ran a bench on events

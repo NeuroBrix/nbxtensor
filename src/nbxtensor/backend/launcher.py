@@ -27,10 +27,15 @@ import os
 import sys
 import weakref
 
+from nbxtensor.backend import cuda_launch as _CL
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import c_compiler as _c_compiler
+from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend import triton_floor as _triton_floor
 from nbxtensor._impl.ops.ew_tile import EwTile, stated_stages
+
+_COMPUTE_CACHE_KEY = None
+_DEVICE_ALLOCATOR = None
 
 import numpy as np
 import struct
@@ -678,14 +683,13 @@ class CudaDriver(ModuleDriver):
         # afterwards: a decode step launches six hundred kernels, and allocating one ctypes object per parameter plus a
         # pointer array per launch was a fifth of the launcher's cost (2026-09-08); a launch is synchronous from
         # Python's side (cuLaunchKernel reads the values before it returns), so one buffer is enough.
-        from nbxtensor.backend import cuda_launch as CL
-        CL.refuse(lambda: self._param_counts, function, params, names, trailing)
-        launch_dims = CL.dims(grid, block)
+        _CL.refuse(lambda: self._param_counts, function, params, names, trailing)
+        launch_dims = _CL.dims(grid, block)
         if launch_dims is None:
             return
         cache_key = (int(function.value), tuple(k for k, _ in params))
         if cache_key not in self._arg_buffers:
-            self._arg_buffers[cache_key] = CL.cells(cache_key[1])
+            self._arg_buffers[cache_key] = _CL.cells(cache_key[1])
         storage, arr = self._arg_buffers[cache_key]
         for cell, (_kind, v) in zip(storage, params):
             cell.value = v
@@ -1326,22 +1330,26 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     (`compile_bound.precompile`): one that does not end is refused by name, never a hang of the main process, and this
     compile is then a hit of Triton's disk cache. A hit costs nothing more.
     """
+    global _COMPUTE_CACHE_KEY, _DEVICE_ALLOCATOR
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
-    from triton.runtime.jit import compute_cache_key
+    if _COMPUTE_CACHE_KEY is None:
+        from triton.runtime.jit import compute_cache_key as _cck
+        _COMPUTE_CACHE_KEY = _cck
     kernel_cache, key_cache, backend = _binder(kernel)
     asked_args, asked_kwargs = args, kwargs
     kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
-    from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.backend.runtime import _cached_device_idx
-    dev = _cached_device_idx()
+    dev = _rt._cached_device_idx()
     if dev is None:
-        dev = int(DeviceAllocator.get_device())
+        if _DEVICE_ALLOCATOR is None:
+            from nbxtensor.memory.allocator import DeviceAllocator as _DA
+            _DEVICE_ALLOCATOR = _DA
+        dev = int(_DEVICE_ALLOCATOR.get_device())
     fast_key = (tuple(specialization), tuple(options.items()) if options else (), dev)
     prep = kernel_cache.get(fast_key)
     if prep is not None:
         return prep, bound_args
     asked = dict(options)                 # the launch's own options: `_pack_args` below replaces `options`
-    key = (compute_cache_key(key_cache, specialization, options), dev)
+    key = (_COMPUTE_CACHE_KEY(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
         from nbxtensor.backend.compile_bound import precompile
