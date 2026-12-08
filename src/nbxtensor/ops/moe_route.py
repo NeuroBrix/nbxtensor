@@ -81,6 +81,7 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops.launch_keys import moe_route_launches  # noqa: F401  the op's launches, beside it
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.tensor import Tensor
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: The dtypes the hidden row and the router weight may arrive in; the choice bias is float32 by the op's contract.
 MOE_ROUTE_INPUT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
@@ -96,6 +97,7 @@ _MOE_ROUTE_CONFIGS = [triton.Config({'BLOCK_H': bh}, num_warps=w, num_stages=1)
 
 
 @nbx_autotune(configs=_MOE_ROUTE_CONFIGS, key=['E', 'H', 'TOP_K'], cache_results=True)
+@kernel_identity("moe_route")
 @triton.jit
 def moe_route_kernel(
     x_ptr,                                    # [B, T, H] at the model's dtype, own strides (B = 1 for [T, H])

@@ -34,6 +34,7 @@ from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.errors import KeyTooLargeForClass
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 __all__ = ["NP_DTYPES", "INTEGRAL", "Synth", "ArgSpec", "draw", "spec", "upload", "KeyTooLargeForClass", "Room",
            "shortest_row", "gemm_rows", "key_operands", "synthesize", "launch_oracle", "LaunchUnderTest",
@@ -254,7 +255,7 @@ def conv_widths(key: tuple, x_dt: str, w_dt: str) -> Tuple[int, int]:
 # ---------------------------------------------------------------------------------------------------------------------
 def _ops_mm(short, key, dts, out_dt, d):
     M, N, K = gemm_rows(key, dts, unit_keyed=True), int(key[1]), int(key[2])
-    ins = [("a", (M, K), d(0)), ("b", (K, N), d(1))] + ([("bias", (N,), d(2))] if short == "addmm_kernel" else [])
+    ins = [("a", (M, K), d(0)), ("b", (K, N), d(1))] + ([("bias", (N,), d(2))] if short == "matmul.addmm" else [])
     return {"family": "mm", "inputs": ins, "out": ((M, N), out_dt), "mnk": (M, N, K), "batch": 1,
             "row_windowed_launch": True}
 
@@ -284,13 +285,13 @@ def _ops_rows(short, key, dts, out_dt, d):
     """softmax, row reductions, row norms and group norm: rows of the padded row."""
     rows, feat = int(key[0]), int(key[1])
     ins = [("x", (rows, feat), d(0))]
-    if short in ("layer_norm_forward_kernel", "rms_norm_forward_kernel"):
+    if short in ("layernorm.forward", "rmsnorm.forward"):
         ins += [("w", (feat,), d(1))] if bool(key[2]) else []
-        ins += [("b", (feat,), d(2))] if short == "layer_norm_forward_kernel" and bool(key[2]) and bool(key[3]) else []
-    if short == "group_norm_forward_kernel":
+        ins += [("b", (feat,), d(2))] if short == "layernorm.forward" and bool(key[2]) and bool(key[3]) else []
+    if short == "groupnorm.forward":
         ins += ([("w", (rows,), d(2))] if bool(key[2]) else []) + ([("b", (rows,), d(3))] if bool(key[3]) else [])
     family = "rownorm" if "norm" in short else "softmax"
-    out = (rows,) if short in ("mean_forward_kernel", "sum_forward_kernel", "amax_forward_kernel") else (rows, feat)
+    out = (rows,) if short in ("mean.forward", "sum.forward", "amax.forward") else (rows, feat)
     return {"family": family, "inputs": ins, "out": (out, out_dt), "mnk": (rows, feat, 1), "batch": 1,
             "row_windowed_launch": True}
 
@@ -303,7 +304,7 @@ def _ops_ew(short, key, dts, out_dt, d):
 
 def _ops_gemv(short, key, dts, out_dt, d):
     N, K = int(key[0]), int(key[1])
-    ins = [("mat", (N, K), d(0)), ("vec", (K,), d(1))] + ([("bias", (N,), d(2))] if short == "addmv_kernel" else [])
+    ins = [("mat", (N, K), d(0)), ("vec", (K,), d(1))] + ([("bias", (N,), d(2))] if short == "addmv" else [])
     return {"family": "gemv", "inputs": ins, "out": ((N,), out_dt), "mnk": (1, N, K), "batch": 1,
             "row_windowed_launch": False}
 
@@ -328,14 +329,14 @@ def _ops_depthwise(short, key, dts, out_dt, d):
             "out": ((1, c, oh, ow), out_dt), "geometry": (1, c, h, w, c, oh, ow, 1, kh, kw, ph, pw)}
 
 
-_ROWS = ("softmax_forward_kernel", "softmax_forward_looped_kernel", "layer_norm_forward_kernel",
-         "rms_norm_forward_kernel", "mean_forward_kernel", "sum_forward_kernel", "amax_forward_kernel",
-         "group_norm_forward_kernel")
-_KEY_OPERANDS = {"matmul_kernel": _ops_mm, "addmm_kernel": _ops_mm, "baddbmm_kernel": _ops_bmm,
-                 "flash_attention_m8n8k4_kernel": _ops_flash, "flash_attention_certified_kernel": _ops_flash,
-                 "ew_launch_kernel": _ops_ew, "gemv_vec_kernel": _ops_gemv, "addmv_kernel": _ops_gemv,
-                 "fused_moe_kernel": _ops_moe, "conv2d_forward_kernel": _ops_conv,
-                 "depthwise_conv2d_kernel": _ops_depthwise, **{k: _ops_rows for k in _ROWS}}
+_ROWS = ("softmax.forward", "softmax.forward_looped", "layernorm.forward",
+         "rmsnorm.forward", "mean.forward", "sum.forward", "amax.forward",
+         "groupnorm.forward")
+_KEY_OPERANDS = {"matmul": _ops_mm, "matmul.addmm": _ops_mm, "baddbmm": _ops_bmm,
+                 "attention.flash_m8n8k4": _ops_flash, "attention.flash.forward": _ops_flash,
+                 "elementwise.launch": _ops_ew, "gemv_vec": _ops_gemv, "addmv": _ops_gemv,
+                 "fused_moe": _ops_moe, "conv2d.forward": _ops_conv,
+                 "depthwise_conv2d": _ops_depthwise, **{k: _ops_rows for k in _ROWS}}
 
 
 def key_operands(qual: str, tuner, key: tuple) -> Optional[Dict[str, Any]]:
@@ -343,7 +344,7 @@ def key_operands(qual: str, tuner, key: tuple) -> Optional[Dict[str, Any]]:
     and the geometry its reference is windowed on ("mnk", "batch", "row_windowed_launch"; "experts"; "geometry")}, read
     from the same key fields as the synthesis, so a price and the synthesis cannot disagree. None for a kernel this
     module does not price."""
-    short = C.kernel_short(qual)
+    short = qual
     ops = _KEY_OPERANDS.get(short)
     if ops is None:
         return None
@@ -361,7 +362,7 @@ class _Key:
     def __init__(self, qual, key, rng, room, values, filed, out_dt):
         self.key, self.rng, self.room, self.values = key, rng, room, values
         self.filed, self.out_dt = filed, out_dt
-        self.dts, self.short = C.key_dtypes(key), C.kernel_short(qual)
+        self.dts, self.short = C.key_dtypes(key), qual
 
     def d(self, i: int, default):
         return self.dts[i] if len(self.dts) > i else default
@@ -373,7 +374,7 @@ class _Key:
 def _mm(k):
     from nbxtensor.ops import linalg_wrappers as LW
     M, N, K = gemm_rows(k.key, k.dts, unit_keyed=True), int(k.key[1]), int(k.key[2])
-    addmm = k.short == "addmm_kernel"
+    addmm = k.short == "matmul.addmm"
     k.room.refuse([((M, K), k.d(0, "fp16")), ((K, N), k.d(1, "fp16")),
                    ((N,), k.dts[2] if len(k.dts) > 2 and addmm else k.out_dt), ((M, N), k.out_dt)], k.short)
     a = k.arr((M, K), k.d(0, "fp16"))
@@ -407,7 +408,7 @@ def _gemv(k):
     from nbxtensor.ops import linalg_wrappers as LW
     N, K = int(k.key[0]), int(k.key[1])
     mat_dt, vec_dt = k.d(0, "fp16"), k.d(1, "fp32")
-    addmv = k.short == "addmv_kernel"
+    addmv = k.short == "addmv"
     k.room.refuse([((N, K), mat_dt), ((K,), vec_dt), ((N,), k.out_dt)]
                   + ([((N,), k.d(2, k.out_dt))] if addmv else []), k.short)
     mat = k.arr((N, K), mat_dt)
@@ -614,7 +615,7 @@ def _moe_vec_half(k):
     permutation of as many) of [N, K] half weights, the routed rows fp32."""
     k_in, n_out, top_k, bf = int(k.key[0]), int(k.key[1]), int(k.key[2]), bool(k.key[3])
     w_dt = "bf16" if bf else "fp16"
-    gate = k.short == "moe_gateup_vec_half_kernel"
+    gate = k.short == "moe_decode_vec.gateup_vec_half"
     k.room.refuse([((top_k * (2 if gate else 1) * n_out, k_in), w_dt), ((top_k, n_out), "fp32")], k.short)
     ids = k.rng.permutation(top_k).astype(np.int64)
     x = k.arr((k_in,) if gate else (top_k, k_in), w_dt if gate else "fp32")
@@ -769,7 +770,7 @@ def _row_norm(k):
     """The row norms through their wrappers (`native_layer_norm`, `rms_norm`) at the wrappers' own epsilon."""
     from nbxtensor.ops import norm_wrappers as NW
     rows, feat, has_w = int(k.key[0]), int(k.key[1]), bool(k.key[2])
-    ln = k.short == "layer_norm_forward_kernel"
+    ln = k.short == "layernorm.forward"
     has_b = ln and has_w and bool(k.key[3])
     x_dt = k.d(0, "fp32")
     k.room.refuse([((rows, feat), x_dt), ((rows, feat), k.out_dt)], k.short)
@@ -931,20 +932,20 @@ def _gdr(k):
     return run, (oracle if k.values else None), "o_ptr"
 
 
-_FAMILIES = {"matmul_kernel": _mm, "addmm_kernel": _mm, "ew_launch_kernel": _ew, "gemv_vec_kernel": _gemv,
-             "addmv_kernel": _gemv, "baddbmm_kernel": _bmm, "flash_attention_m8n8k4_kernel": _flash,
-             "flash_attention_certified_kernel": _flash, "mean_forward_kernel": _row_reduce,
-             "sum_forward_kernel": _row_reduce, "amax_forward_kernel": _row_reduce,
-             "moe_align_count_kernel": _align, "moe_align_scan_kernel": _align, "moe_align_stage2_kernel": _align,
-             "moe_align_scatter_kernel": _align,
-             "fused_moe_kernel": _fused_moe, "moe_part_reduce_kernel": _moe_part_reduce,
-             "moe_gateup_vec_half_kernel": _moe_vec_half, "moe_down_split_vec_half_kernel": _moe_vec_half,
-             "decode_attn_vec_split_kernel": _decode_vec, "flash_decode_reduce_kernel": _decode_reduce,
-             "paged_decode_attn_split_kernel": _paged, "group_norm_forward_kernel": _group_norm,
-             "layer_norm_forward_kernel": _row_norm, "rms_norm_forward_kernel": _row_norm,
-             "softmax_forward_kernel": _softmax, "softmax_forward_looped_kernel": _softmax,
-             "conv2d_forward_kernel": _conv, "depthwise_conv2d_kernel": _depthwise, "moe_route_kernel": _moe_route,
-             "gated_delta_rule_scan_kernel": _gdr}
+_FAMILIES = {"matmul": _mm, "matmul.addmm": _mm, "elementwise.launch": _ew, "gemv_vec": _gemv,
+             "addmv": _gemv, "baddbmm": _bmm, "attention.flash_m8n8k4": _flash,
+             "attention.flash.forward": _flash, "mean.forward": _row_reduce,
+             "sum.forward": _row_reduce, "amax.forward": _row_reduce,
+             "moe_align.count": _align, "moe_align.scan": _align, "moe_align.stage2": _align,
+             "moe_align.scatter": _align,
+             "fused_moe": _fused_moe, "moe_decode_vec.part_reduce": _moe_part_reduce,
+             "moe_decode_vec.gateup_vec_half": _moe_vec_half, "moe_decode_vec.down_split_vec_half": _moe_vec_half,
+             "decode_attn_vec.split": _decode_vec, "flash_decode.reduce": _decode_reduce,
+             "paged_decode_attn.split": _paged, "groupnorm.forward": _group_norm,
+             "layernorm.forward": _row_norm, "rmsnorm.forward": _row_norm,
+             "softmax.forward": _softmax, "softmax.forward_looped": _softmax,
+             "conv2d.forward": _conv, "depthwise_conv2d": _depthwise, "moe_route": _moe_route,
+             "gated_delta_rule.scan": _gdr}
 
 
 def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, values: bool = True,
@@ -959,7 +960,7 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
     the output's dtype where the caller sizes the key (`autotune_certified.output_dtype`). `values=False`: the
     arguments only — each operand allocated on the device with the key's shape and dtype (so its strides, alignment and
     integer specialisation are the real key's), nothing drawn on the host, no reference (None)."""
-    family = _FAMILIES.get(C.kernel_short(qual))
+    family = _FAMILIES.get(qual)
     if family is None:
         return None
     return family(_Key(qual, key, rng, room or Room(), values, filed_key or key, out_dt))
@@ -975,7 +976,7 @@ def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[F.RowWindowedO
     then stands. A product the wrapper streams in bands is keyed on its whole shape: each band is proven against its
     own operands, never against windows cut from one whole-shape reference."""
     from nbxtensor.ops import screen_oracle as _so
-    if C.kernel_short(qual) not in _so.ROW_WINDOWABLE:
+    if qual not in _so.ROW_WINDOWABLE:
         return None
     try:
         shape = tuple(int(x) for x in out_tensor.shape)
@@ -1226,7 +1227,7 @@ def fused_moe_unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]
     unit's operand dtype: the routing the launch's alignment holds, read back and aligned again at the tile's rows,
     each run writing the launch's output through `invoke_fused_moe_m8n8k4` (the route `ops.moe_fused`'s grouped passes
     take when the certificate names the unit). Empty for any other launch."""
-    if getattr(getattr(tuner, "base_fn", None), "__name__", None) != "fused_moe_kernel":
+    if _name_of(tuner) != "fused_moe":
         return []
     from nbxtensor.ops import moe_wrappers as MW
     from nbxtensor.tensor import Tensor

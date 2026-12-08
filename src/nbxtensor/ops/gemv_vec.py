@@ -42,12 +42,14 @@ import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune, gemv_vec_configs, prune_gemv_vec
 from nbxtensor.ops.fixed_order import row_dot_fixed_order
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # rows per program, K chunk, warps, stages: the certified configuration of the key (workstream 1, small-M GEMM), the
 # key the derived census forms (`launch_keys.mv_launches`)
 @nbx_autotune(configs=gemv_vec_configs(), key=['N_BUCKET', 'K_BUCKET'],
               prune_configs_by={'early_config_prune': prune_gemv_vec}, cache_results=True)
+@kernel_identity("gemv_vec")
 @triton.jit
 def gemv_vec_kernel(
     A_ptr,          # [N, K] weights, row-major (pre-transposed), fp16

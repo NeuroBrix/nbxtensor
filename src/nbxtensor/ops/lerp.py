@@ -17,9 +17,11 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @tile_independent
+@kernel_identity("lerp.tensor_forward")
 @triton.jit
 def lerp_tensor_forward_kernel(
     input_ptr,
@@ -47,6 +49,7 @@ def lerp_tensor_forward_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("lerp.scalar_head")
 @triton.jit
 def lerp_scalar_head_kernel(
     input_ptr,
@@ -69,6 +72,7 @@ def lerp_scalar_head_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("lerp.scalar_tail")
 @triton.jit
 def lerp_scalar_tail_kernel(
     input_ptr,

@@ -6,7 +6,9 @@
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
+@kernel_identity("log_sigmoid.forward")
 @triton.jit
 def log_sigmoid_forward_kernel(
     input_ptr, output_ptr,

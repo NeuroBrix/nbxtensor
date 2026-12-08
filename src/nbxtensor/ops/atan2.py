@@ -13,6 +13,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # Triton only lets a @jit kernel read a global that is a constexpr.
@@ -20,6 +21,7 @@ _PI = tl.constexpr(3.14159265358979323846)
 _PI_2 = tl.constexpr(1.57079632679489661923)
 
 
+@kernel_identity("atan2.unit")
 @triton.jit
 def _atan_unit(z):
     """atan(z) for |z| <= 1, odd minimax polynomial in z^2.
@@ -42,6 +44,7 @@ def _atan_unit(z):
     return z + z * z2 * p
 
 
+@kernel_identity("atan2.atan")
 @triton.jit
 def _atan(z):
     """atan(z) over the whole line: fold |z| > 1 onto the unit interval."""
@@ -55,6 +58,7 @@ def _atan(z):
 
 
 @tile_independent
+@kernel_identity("atan2")
 @triton.jit
 def atan2_kernel(y_ptr, x_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)

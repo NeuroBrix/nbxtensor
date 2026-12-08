@@ -13,8 +13,10 @@ For output position i: out[i] = Σ_{f} grad[f, j] where j = i - f*step and
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("unfold.backward_1d")
 @triton.jit
 def unfold_backward_1d_kernel(
     grad_ptr,        # (B, N_frames, size) contiguous

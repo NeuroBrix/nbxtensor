@@ -28,6 +28,7 @@ import triton.language as tl
 
 from nbxtensor.ops._autotune_policy import maybe_pin_single, is_matmul_pinned
 from nbxtensor.ops._common import sigmoid, tanh_fn
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # Vertical-fusion epilogue codes (fusion_vertical pass, EXACT gate).
 # 0 = none, 1 = silu, 2 = gelu exact, 3 = gelu tanh. The epilogue is a
@@ -164,6 +165,7 @@ _MATMUL_AUTOTUNE_CONFIGS = maybe_pin_single(
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
                  key=['M_BUCKET', 'N', 'K', 'IEEE_PRECISION', 'PROMOTE_B'],
                  cache_results=True)
+@kernel_identity("matmul")
 @triton.jit
 def matmul_kernel(
     a_ptr, b_ptr, c_ptr,
@@ -279,6 +281,7 @@ def matmul_kernel(
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
                  key=['M_BUCKET', 'N', 'K', 'IEEE_PRECISION', 'PROMOTE_B'],
                  cache_results=True)
+@kernel_identity("matmul.addmm")
 @triton.jit
 def addmm_kernel(
     a_ptr, b_ptr, bias_ptr, c_ptr,

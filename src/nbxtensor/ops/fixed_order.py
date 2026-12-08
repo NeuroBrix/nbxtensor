@@ -16,8 +16,10 @@ length) changes the association of the sum across chunks, whatever order each ch
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("fixed_order.row_sum_fixed_order")
 @triton.jit
 def row_sum_fixed_order(x, ROWS: tl.constexpr, WIDTH: tl.constexpr):
     """Each row of x [ROWS, WIDTH] summed in one fixed pairwise order: a [ROWS] vector."""
@@ -26,6 +28,7 @@ def row_sum_fixed_order(x, ROWS: tl.constexpr, WIDTH: tl.constexpr):
     return tl.reshape(x, (ROWS,))
 
 
+@kernel_identity("fixed_order.col_sum_fixed_order")
 @triton.jit
 def col_sum_fixed_order(x, HEIGHT: tl.constexpr, COLS: tl.constexpr):
     """Each column of x [HEIGHT, COLS] summed in one fixed pairwise order: a [COLS] vector."""
@@ -34,6 +37,7 @@ def col_sum_fixed_order(x, HEIGHT: tl.constexpr, COLS: tl.constexpr):
     return tl.reshape(x, (COLS,))
 
 
+@kernel_identity("fixed_order.row_dot_fixed_order")
 @triton.jit
 def row_dot_fixed_order(a, b, ROWS: tl.constexpr, WIDTH: tl.constexpr):
     """Each row of a * b [ROWS, WIDTH] summed in one fixed order, the products included. A product summed by
@@ -51,6 +55,7 @@ def row_dot_fixed_order(a, b, ROWS: tl.constexpr, WIDTH: tl.constexpr):
         return row_sum_fixed_order(tl.fma(a0, b0, a1 * b1), ROWS, WIDTH // 2)
 
 
+@kernel_identity("fixed_order.col_dot_fixed_order")
 @triton.jit
 def col_dot_fixed_order(a, b, HEIGHT: tl.constexpr, COLS: tl.constexpr):
     """Each column of a * b [HEIGHT, COLS] summed in one fixed order, the products included (`row_dot_fixed_order`)."""

@@ -43,6 +43,7 @@ from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.ops.launch_keys import gated_delta_rule_launches  # noqa: F401  the op's launches, beside it
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.tensor import Tensor
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: The dtypes q, k, v and beta may arrive in (the model's); g and the state are float32 by the op's contract.
 GATED_DELTA_RULE_INPUT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
@@ -57,6 +58,7 @@ _GATED_DELTA_RULE_CONFIGS = [triton.Config({'BV': bv}, num_warps=w, num_stages=1
 
 
 @nbx_autotune(configs=_GATED_DELTA_RULE_CONFIGS, key=['DK', 'DV'], cache_results=True)
+@kernel_identity("gated_delta_rule.scan")
 @triton.jit
 def gated_delta_rule_scan_kernel(
     q_ptr, k_ptr, v_ptr, g_ptr, beta_ptr,     # [B, T, Hk, DK] x2, [B, T, Hv, DV], [B, T, Hv] x2: own strides

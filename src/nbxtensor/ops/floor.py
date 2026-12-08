@@ -6,8 +6,10 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("floor.round_half_even")
 @triton.jit
 def _round_half_even(x):
     """Round to nearest, ties to even — what torch.round and libm nearbyint do.
@@ -51,6 +53,7 @@ def _round_half_even(x):
 # the integer result is representable — and stored back in its own dtype;
 # fp32 inputs take the same path unchanged.
 @tile_independent
+@kernel_identity("floor.forward")
 @triton.jit
 def floor_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
@@ -61,6 +64,7 @@ def floor_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.const
 
 
 @tile_independent
+@kernel_identity("floor.ceil_forward")
 @triton.jit
 def ceil_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
@@ -71,6 +75,7 @@ def ceil_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.conste
 
 
 @tile_independent
+@kernel_identity("floor.round_forward")
 @triton.jit
 def round_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
@@ -86,6 +91,7 @@ def round_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.const
 
 
 @tile_independent
+@kernel_identity("floor.trunc_forward")
 @triton.jit
 def trunc_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)

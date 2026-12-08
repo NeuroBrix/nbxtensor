@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import logging
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
 #: Keys already announced as running without an oracle. Once per process: a
@@ -153,9 +154,9 @@ def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
 #: turns a silent wrong into a loud stop on healthy work, and it would have
 #: been believed because a refusal reads as vigilance. Matched by ADDRESS now.
 ORACLES = {
-    "matmul_kernel": (_mm, "c_ptr"),
-    "addmm_kernel": (_mm, "c_ptr"),
-    "baddbmm_kernel": (_baddbmm, "out_ptr"),}
+    "matmul": (_mm, "c_ptr"),
+    "matmul.addmm": (_mm, "c_ptr"),
+    "baddbmm": (_baddbmm, "out_ptr"),}
 
 # The convolution family — the 11.5 % the table above did not cover (owed-proofs
 # item 3: 822 of 7 158 keys on this rack). Its reference lives in its own module
@@ -179,7 +180,7 @@ ORACLES.update({
 #: CONSENSUS or to no screen at all, while an under-budget one read its WHOLE input in float64
 #: (a 128-channel 2048x1024 input: 2.1 GB, the reference Apple Silicon host's 27.5 GB footprint). A kernel absent from
 #: this set falls back to windowed consensus, announced, rather than to nothing.
-ROW_WINDOWABLE = {"matmul_kernel", "addmm_kernel"} | set(_conv.ROW_ORACLES)
+ROW_WINDOWABLE = {"matmul", "matmul.addmm"} | set(_conv.ROW_ORACLES)
 
 
 def _slab_reader(tensor, shape):
@@ -199,7 +200,7 @@ def oracle_row_bytes(tuner, meta) -> Optional[int]:
     Raises `ValueError` for a kernel the table windows whose cost cannot be formed — the
     launcher then seats the key unscreened and says why, rather than sizing the window to the
     output row."""
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     return _conv.oracle_row_bytes(name, named)
 
@@ -233,7 +234,7 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
     rows and compares, so both sides are the same rows of the same tensor. A refusal by a
     row oracle is recorded through `set_last_refusal`, so the launcher's seat line can say
     "the oracle refused, and why" instead of "no oracle covers this kernel"."""
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     if name not in ROW_WINDOWABLE:
         return None
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
@@ -293,7 +294,7 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     Returning the oracle for all of them compares an input to an output.
     """
 
-    name = getattr(getattr(tuner, "base_fn", None), "__name__", "") or ""
+    name = _name_of(tuner)
     entry = ORACLES.get(name)
     if entry is None:
         announce_no_oracle(name or str(tuner), key)

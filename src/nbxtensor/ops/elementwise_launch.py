@@ -19,6 +19,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _ew_configs():
@@ -28,6 +29,7 @@ def _ew_configs():
 
 
 @nbx_autotune(configs=_ew_configs(), key=['N_BUCKET'], cache_results=True)
+@kernel_identity("elementwise.launch")
 @triton.jit
 def ew_launch_kernel(x_ptr, y_ptr, n_elements, N_BUCKET, BLOCK_SIZE: tl.constexpr):
     """y = x over n_elements: the element-wise class's representative."""

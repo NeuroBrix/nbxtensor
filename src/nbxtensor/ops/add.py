@@ -7,10 +7,12 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("add.forward")
 @triton.jit
 def add_forward_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -29,6 +31,7 @@ def add_forward_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("add.scalar")
 @triton.jit
 def add_scalar_kernel(
     x_ptr, output_ptr,
@@ -47,6 +50,7 @@ def add_scalar_kernel(
 
 @synthetic(flat("n_elements", s_ptr=1))
 @tile_independent
+@kernel_identity("add.scalar_dev")
 @triton.jit
 def add_scalar_dev_kernel(
     x_ptr, s_ptr, output_ptr,
@@ -92,6 +96,7 @@ _bias_recipe.description = "flat(n_elements, bias_ptr=feat_dim)"
 
 @synthetic(_bias_recipe)
 @tile_independent
+@kernel_identity("add.bias_broadcast")
 @triton.jit
 def add_bias_broadcast_kernel(
     x_ptr, bias_ptr, output_ptr,

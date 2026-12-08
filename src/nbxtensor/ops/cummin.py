@@ -16,8 +16,10 @@ Three kernels:
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("cummin.combine")
 @triton.jit
 def _cummin_combine(val_a, idx_a, val_b, idx_b):
     """Associative combiner: keep (value, index) of the minimum."""
@@ -29,6 +31,7 @@ def _cummin_combine(val_a, idx_a, val_b, idx_b):
     return val_out, idx_out
 
 
+@kernel_identity("cummin.scan_part_min")
 @triton.jit
 def scan_part_min_kernel(
     inp,
@@ -73,6 +76,7 @@ def scan_part_min_kernel(
             tl.store(partial_min_indices + pid, min_idx)
 
 
+@kernel_identity("cummin.add_base_min")
 @triton.jit
 def add_base_min_kernel(
     out,

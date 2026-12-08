@@ -10,8 +10,10 @@ Extracted from FlagGems avg_pool2d.py. Forward only (inference).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("avg_pool2d.forward")
 @triton.jit
 def avg_pool2d_forward_kernel(
     input_ptr,

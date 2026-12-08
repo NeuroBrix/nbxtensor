@@ -16,6 +16,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 #: The contracts these kernels enforce: aten's 0 <= index < size along `dim` (an index outside is refused, never
 #: wrapped, never written past the output), each the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
@@ -106,6 +107,7 @@ _scatter_recipe.description = "scatter(N over (outer, dim_size, inner_size), ind
 
 @synthetic(_scatter_recipe)
 @tile_dependent("duplicate indices write one address: the last writer wins, an order")
+@kernel_identity("scatter")
 @triton.jit
 def scatter_kernel(
     src, index, out,
@@ -152,6 +154,7 @@ def scatter_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may add into one address (an atomic accumulate)")
+@kernel_identity("scatter.add")
 @triton.jit
 def scatter_add_kernel(
     src, index, out,
@@ -199,6 +202,7 @@ def scatter_add_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may reduce into one address (an atomic max)")
+@kernel_identity("scatter.reduce_amax")
 @triton.jit
 def scatter_reduce_amax_kernel(
     src, index, out,
@@ -242,6 +246,7 @@ def scatter_reduce_amax_kernel(
 
 @synthetic(_scatter_recipe)
 @tile_dependent("two lanes may reduce into one address (an atomic min)")
+@kernel_identity("scatter.reduce_amin")
 @triton.jit
 def scatter_reduce_amin_kernel(
     src, index, out,
@@ -337,6 +342,7 @@ _scatter_owner_recipe.description = "scatter_owner(inner_size, outer 2 x index_b
 
 @synthetic(_scatter_owner_recipe)
 @tile_independent
+@kernel_identity("scatter.owner")
 @triton.jit
 def scatter_owner_kernel(
     src, index, out,

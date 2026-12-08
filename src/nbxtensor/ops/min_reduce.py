@@ -14,12 +14,14 @@ For the dim kernel, bf16 accumulation is promoted to fp32.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
 # Global reduction: two-pass min
 # ---------------------------------------------------------------------------
 
+@kernel_identity("min_reduce.mid")
 @triton.jit
 def min_kernel_mid(
     inp,
@@ -38,6 +40,7 @@ def min_kernel_mid(
     tl.store(mid_ptr, min_val)
 
 
+@kernel_identity("min_reduce.result")
 @triton.jit
 def min_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     """Pass 2: reduce partial mins into scalar."""
@@ -53,6 +56,7 @@ def min_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
 # Dim-specific: min along one axis (returns value + argmin index)
 # ---------------------------------------------------------------------------
 
+@kernel_identity("min_reduce")
 @triton.jit
 def min_kernel(
     inp,
