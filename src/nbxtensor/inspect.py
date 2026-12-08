@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Dict, Optional, Sequence
+from typing import Optional, Sequence
 
 __all__ = [
     "DevicesVisible",
@@ -78,26 +78,6 @@ def without_pool():
             DA._pool_enabled_init = prev_init
 
 
-def shadowed_card(
-    *,
-    device: int = 0,
-    live_bytes: Optional[Dict[int, int]] = None,
-    cached_bytes: Optional[Dict[int, int]] = None,
-    vmm_chunk_bytes: Optional[int] = None,
-    vmm_range_bytes: int = 1024 << 20,
-):
-    """Temporarily stand the shadow in for allocator counters, pool cache, or a VMM-backed card."""
-    from nbxtensor._impl.shadow import shadowed_card as _shadowed_card
-
-    return _shadowed_card(
-        device=device,
-        live_bytes=live_bytes,
-        cached_bytes=cached_bytes,
-        vmm_chunk_bytes=vmm_chunk_bytes,
-        vmm_range_bytes=vmm_range_bytes,
-    )
-
-
 def allocation_bytes(obj) -> int:
     """Return the recorded device allocation byte span for a `Tensor` or `HostPin`."""
     if isinstance(obj, int):
@@ -123,9 +103,11 @@ def allocation_bytes(obj) -> int:
 
 
 def __getattr__(name: str):
-    """Lazily expose `DevicesVisible` without opening any backend runtime at import."""
-    if name == "DevicesVisible":
-        from nbxtensor._impl.shadow import DevicesVisible
-        globals()[name] = DevicesVisible
-        return DevicesVisible
+    """Lazily expose `DevicesVisible` and `shadowed_card` without opening any backend runtime at import."""
+    if name in ("DevicesVisible", "shadowed_card"):
+        import nbxtensor._impl.shadow as _shadow
+
+        val = getattr(_shadow, name)
+        globals()[name] = val
+        return val
     raise AttributeError(f"module 'nbxtensor.inspect' has no attribute {name!r}")

@@ -1,8 +1,7 @@
-"""Scoped memory inspection hooks (`without_pool`, `shadow_device`, `allocation_bytes`) restore allocator state."""
+"""Scoped memory inspection hooks (`without_pool`, `shadowed_card`, `allocation_bytes`) restore allocator state."""
 import pytest
 
 
-@pytest.mark.cardless
 def test_without_pool_disables_pooling_and_restores_on_exit():
     import nbxtensor.inspect as inspect
     from nbxtensor.memory.allocator import DeviceAllocator as DA
@@ -28,9 +27,13 @@ def test_without_pool_disables_pooling_and_restores_on_exit():
 
 @pytest.mark.cardless
 def test_shadowed_card_scopes_counters_and_vmm_and_restores():
+    import nbxtensor.backend.runtime as _rt
     import nbxtensor.inspect as inspect
     import nbxtensor.memory as mem
     from nbxtensor.memory.allocator import DeviceAllocator as DA
+
+    orig_dm = _rt.device_memory
+    orig_vars = {k: (type(v), v) for k, v in vars(DA).items()}
 
     MB = 1 << 20
     with inspect.shadowed_card(live_bytes={2: 3 << 30}, cached_bytes={2: 1 << 30}):
@@ -39,6 +42,7 @@ def test_shadowed_card_scopes_counters_and_vmm_and_restores():
 
     with inspect.shadowed_card(device=0, vmm_chunk_bytes=2 * MB) as dev:
         assert dev == 0
+        assert _rt.device_memory is not orig_dm
         before = mem.bytes_in_use(0)
         ptr = DA.malloc_direct(64 * MB, 0)
         assert mem.bytes_in_use(0) == before + 64 * MB
@@ -48,8 +52,11 @@ def test_shadowed_card_scopes_counters_and_vmm_and_restores():
         mem.return_to_driver(0)
         assert mem.bytes_in_use(0) == before
 
+    assert _rt.device_memory is orig_dm
+    after_vars = {k: (type(v), v) for k, v in vars(DA).items()}
+    assert after_vars == orig_vars
 
-@pytest.mark.cardless
+
 def test_allocation_bytes_accepts_documented_types_and_rejects_raw_int():
     import nbxtensor.inspect as inspect
     from nbxtensor._impl.shadow import shadow_range

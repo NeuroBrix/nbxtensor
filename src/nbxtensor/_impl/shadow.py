@@ -283,40 +283,25 @@ def shadowed_card(
     vmm_chunk_bytes: Optional[int] = None,
     vmm_range_bytes: int = 1024 << 20,
 ):
-    """Temporarily bind the shadow allocator's counters, pool cache, or VMM range on `device` and restore on exit."""
+    """Temporarily stand the shadow in for allocator counters, pool cache, or a VMM-backed card."""
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     from nbxtensor.memory.pool import SegmentPool
 
-    saved_da = {}
+    orig_da_dict = dict(vars(DA))
     _MISSING = object()
     saved_rt_dm = _rt.device_memory
     saved_pool_cached = _MISSING
     prev_current = _CURRENT[0]
 
-    def _save_and_set(attr: str, val: Any) -> None:
-        if attr not in saved_da:
-            saved_da[attr] = getattr(DA, attr, _MISSING)
-        setattr(DA, attr, val)
-
     try:
         if vmm_chunk_bytes is not None:
             _CURRENT[0] = int(device)
             _rt.device_memory = _shadow_device_memory
-            for attr in ("malloc_direct", "free_direct", "memset_direct", "memcpy_direct", "memcpy_async",
-                         "sync_direct", "ensure_launch_device", "device_synchronize", "stream_synchronize",
-                         "event_synchronize", "record_event", "stream_wait_event", "destroy_stream",
-                         "destroy_event", "reset_bytes_peak", "print_alloc_stats", "_maybe_init_pool",
-                         "free_host_pinned", "device_count", "set_device", "get_device", "create_stream",
-                         "create_event", "clear_last_error", "event_elapsed_ms", "can_access_peer",
-                         "ensure_peer_access", "enable_peer_access", "most_free_device", "device_free_bytes",
-                         "device_total_bytes", "_mem_get_info", "visible_device_memory", "holds",
-                         "malloc_host_pinned", "free_memory_mb", "sync_device", "restore_device"):
-                saved_da[attr] = getattr(DA, attr, _MISSING)
-            orig_malloc_direct = getattr(DA, "malloc_direct", _MISSING)
-            orig_free_direct = getattr(DA, "free_direct", _MISSING)
-            orig_release_cached = getattr(DA, "release_cached", _MISSING)
-            orig_pool_flush = getattr(DA, "_pool_flush", _MISSING)
+            orig_malloc_direct = orig_da_dict.get("malloc_direct", _MISSING)
+            orig_free_direct = orig_da_dict.get("free_direct", _MISSING)
+            orig_release_cached = orig_da_dict.get("release_cached", _MISSING)
+            orig_pool_flush = orig_da_dict.get("_pool_flush", _MISSING)
             _shadow_allocator(DA, 1)
             if orig_malloc_direct is not _MISSING:
                 DA.malloc_direct = orig_malloc_direct
@@ -330,18 +315,18 @@ def shadowed_card(
             DA.restore_device = staticmethod(_noop)
             for name in ("_cuda_live_bytes", "_cuda_peak_bytes", "_cuda_ptr_size", "_cuda_ptr_device",
                          "_cuda_ptr_epoch", "_range_size", "_windows", "_window_starts"):
-                _save_and_set(name, {})
-            _save_and_set("_range_bases", [])
-            _save_and_set("_VMM", {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)})
-            _save_and_set("_POOL", SegmentPool(on_block=DA._block_reported))
-            _save_and_set("_pool_enabled", True)
-            _save_and_set("_pool_enabled_init", True)
-            _save_and_set("_stashed_hardware_profile", staticmethod(lambda: None))
+                setattr(DA, name, {})
+            DA._range_bases = []
+            DA._VMM = {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)}
+            DA._POOL = SegmentPool(on_block=DA._block_reported)
+            DA._pool_enabled = True
+            DA._pool_enabled_init = True
+            DA._stashed_hardware_profile = staticmethod(lambda: None)
         if live_bytes is not None:
-            _save_and_set("_cuda_live_bytes", dict(live_bytes))
+            DA._cuda_live_bytes = dict(live_bytes)
         if cached_bytes is not None:
             if getattr(DA, "_POOL", None) is None:
-                _save_and_set("_POOL", SegmentPool(on_block=DA._block_reported))
+                DA._POOL = SegmentPool(on_block=DA._block_reported)
             saved_pool_cached = DA._POOL.cached
             DA._POOL.cached = dict(cached_bytes)
         yield int(device)
@@ -349,10 +334,10 @@ def shadowed_card(
         _CURRENT[0] = prev_current
         if saved_pool_cached is not _MISSING and getattr(DA, "_POOL", None) is not None:
             DA._POOL.cached = saved_pool_cached
-        for attr, orig in saved_da.items():
-            if orig is _MISSING:
-                if hasattr(DA, attr):
-                    delattr(DA, attr)
-            else:
-                setattr(DA, attr, orig)
+        for key in list(vars(DA)):
+            if key not in orig_da_dict:
+                delattr(DA, key)
+        for key, orig in orig_da_dict.items():
+            if vars(DA).get(key, _MISSING) is not orig:
+                setattr(DA, key, orig)
         _rt.device_memory = saved_rt_dm
