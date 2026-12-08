@@ -66,3 +66,18 @@ def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
     assert c.nbx_dtype == F16, c.nbx_dtype
     ref = np.matmul(a_np.astype(np.float64), b_np.astype(np.float64))
     np.testing.assert_allclose(c.numpy().astype(np.float64), ref, rtol=2e-3, atol=2e-2)
+
+
+def test_the_matrix_unit_stores_the_caller_product_as_the_batched_kernel_does(no_native_bf16_under_the_contract,
+                                                                             monkeypatch):
+    """On the matrix unit the store is the same `bmm_out` as off it: an fp16 activation over an fp32 operand stores
+    the widest, fp32, never the first operand's half (the unit took the product; the batched kernel would store fp32)."""
+    from nbxtensor.ops import linalg_wrappers as W
+    from nbxtensor.tensor import NBXTensor
+    stored = []
+    monkeypatch.setattr(W, "_gemm_unit_tile", lambda a, b, m, n: (64, 64, 32))
+    monkeypatch.setattr(W, "_gemm_m8n8k4", lambda a, b, bias, c, *rest: stored.append(c.nbx_dtype))
+    a = NBXTensor.from_numpy(np.zeros((2, 64, 32), np.float16))
+    b = NBXTensor.from_numpy(np.zeros((2, 32, 48), np.float32))
+    W.bmm(a, b)
+    assert stored == [LK.bmm_out(64, F16, F32, False, contract_half=True)] == [F32]

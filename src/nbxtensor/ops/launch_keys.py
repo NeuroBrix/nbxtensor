@@ -315,8 +315,8 @@ def bmm_out(M: int, a: NBXDtype, b: NBXDtype, native_bf16: bool, force_accum: bo
     """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave — never from the copies
     `bmm_dtypes` widens for the launch (an fp16 activation widened in memory on hardware without native bf16 is how
     the kernel computes, not what the caller's product is). The caller's product is its operands' dtype, the widest
-    of the two when they differ; on the matrix unit and off it alike (card 1963: under the fp16 contract the
-    off-unit store was fp32 on hardware without native bf16, where the compiled branch stores fp16)."""
+    of the two when they differ; on the matrix unit and off it alike (under the fp16 contract the off-unit store
+    was fp32 on hardware without native bf16, where the reference stores fp16)."""
     product = a if a == b else _widest(a, b)
     return matmul_out_dtype(product, M, True, native_bf16, force_accum, contract_half)
 
@@ -729,9 +729,9 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
     """`_math_attention`: scores = bmm(q as [B*Hk, groups*Tq, D], k^T) — q in its (possibly
     rounded) dtype, k in its own; then p = softmax(scores) cast to v's dtype and bmm(p, v)."""
     M = (H // Hk) * Tq
-    # the scores are the first product's output (`bmm_out`: on the matrix unit the operands as they are in memory,
-    # elsewhere widened — fp32 for any half input without the fp16 contract, fp16 on the unit under it): the route's
-    # softmax runs on B * H * Tq rows of Tk columns at that dtype (`wrappers.softmax`, workstream 1)
+    # the scores are the first product's output (`bmm_out`: the caller's product, q's and k's dtype or the widest of
+    # the two, on the matrix unit and off it alike): the route's softmax runs on B * H * Tq rows of Tk columns at that
+    # dtype (`wrappers.softmax`)
     scores = bmm_out(M, q, k, native_bf16, force_accum, contract_half)
     return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, contract_half)
             + softmax_launches(B * H * Tq, Tk, False, scores, scores)
