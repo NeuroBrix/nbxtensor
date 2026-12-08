@@ -334,3 +334,11 @@ def restore_scattered(k_pools: Sequence, v_pools: Sequence, host: HostPages, hos
     into the pools in place (one kernel per K and V), inside `fence` when the cache has one."""
     _gathered(k_pools, v_pools, host, pages, host_pages, to_host=False, fence=fence, owner=owner)
 
+
+__all__ = [
+    "HostPages",
+    "offload",
+    "restore",
+    "offload_gathered",
+    "restore_scattered",
+]

@@ -87,3 +87,8 @@ class StepStabilizer:
                        f"{a[max(0, i - 2):i + 3]} vs {b[max(0, i - 2):i + 3]}")
         else:
             _log.debug(f"[StepSlab] {self.label}: carve size sequence IDENTICAL ({len(a)} allocs)")
+
+__all__ = [
+    "SAY_AT_RUN",
+    "StepStabilizer",
+]

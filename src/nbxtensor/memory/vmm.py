@@ -222,3 +222,8 @@ class GuardedRange:
         self.vmm.unmap(self.base, self.mapped)
         self.vmm.release(self.handle)
         self.vmm.unreserve(self.base, self.reserved)
+
+__all__ = [
+    "Vmm",
+    "GuardedRange",
+]

@@ -71,3 +71,11 @@ def append_counts(path: str) -> None:
 if PATH:
     import atexit
     atexit.register(append_counts, PATH)
+
+__all__ = [
+    "ENV",
+    "PATH",
+    "device_named",
+    "count_device_naming",
+    "append_counts",
+]

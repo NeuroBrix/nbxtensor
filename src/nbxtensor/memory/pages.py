@@ -207,3 +207,11 @@ def block_table(tables: Sequence[PageTable]) -> Tuple[array, int]:
         out.extend(t.pages)
         out.extend([-1] * (width - len(t.pages)))
     return out, width
+
+__all__ = [
+    "StateExhausted",
+    "PagePool",
+    "MetalStateFence",
+    "PageTable",
+    "block_table",
+]

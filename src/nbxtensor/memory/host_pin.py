@@ -149,3 +149,17 @@ def unpin_host_buffer(pin: HostPin) -> HostPin:
     return HostPin(REFUSED, pin.backend, pin.address, pin.nbytes, code=rc,
                    reason=f"{pin.backend}: the runtime refused to give back the page-locking (status {rc}"
                           f"{', ' + name if name else ''}); the account released it")
+
+__all__ = [
+    "PINNED",
+    "UNIFIED",
+    "EMPTY",
+    "REFUSED",
+    "UNSUPPORTED",
+    "NO_BACKEND",
+    "UNPINNED",
+    "NOT_PINNED",
+    "HostPin",
+    "pin_host_buffer",
+    "unpin_host_buffer",
+]

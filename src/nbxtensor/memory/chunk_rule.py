@@ -162,3 +162,13 @@ def _context_bytes(profile: dict) -> int:
                            "measured memory.runtime_context_mb (" + ("null" if "runtime_context_mb" in memory else
                            "absent") + "): the figure is added at its source, measured on a card of the class")
     return int(stated) * MiB
+
+__all__ = [
+    "RULE_FILE",
+    "MiB",
+    "ThisRunOnly",
+    "RoomTooSmall",
+    "bound_bytes",
+    "rule_chunk_bytes",
+    "vmm_chunk_bytes",
+]

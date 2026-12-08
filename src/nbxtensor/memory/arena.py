@@ -120,3 +120,7 @@ class Arena:
             self._slots[i] = None
         self.views.clear()
         self.epoch += 1
+
+__all__ = [
+    "Arena",
+]

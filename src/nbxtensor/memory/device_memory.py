@@ -174,3 +174,9 @@ class AbiMemory(DeviceMemory):
 
     def unmap_host(self, start):
         self._rt.unbind_mapped(start)
+
+__all__ = [
+    "SELECTED",
+    "DeviceMemory",
+    "AbiMemory",
+]

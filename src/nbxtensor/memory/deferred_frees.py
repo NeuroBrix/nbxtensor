@@ -115,3 +115,9 @@ class DeferredFrees:
         freed, self.nbytes = self.nbytes, 0
         self._held.clear()
         return freed
+
+__all__ = [
+    "sync_devices_of",
+    "Drain",
+    "DeferredFrees",
+]

@@ -365,3 +365,12 @@ def tables_for_call(gate_weights, up_weights, down_weights, num_experts: int,
         DeviceAllocator.set_device(act_dev)
         DeviceAllocator.ensure_triton_device(act_dev)
     return tables
+
+__all__ = [
+    "release_pinned_tables",
+    "TablePins",
+    "end_call_pins",
+    "PtrTables",
+    "build_ptr_tables",
+    "tables_for_call",
+]

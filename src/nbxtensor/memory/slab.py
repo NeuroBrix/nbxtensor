@@ -314,3 +314,14 @@ def unmeasured():
         yield
     finally:
         i.unmeasured -= 1
+
+__all__ = [
+    "ALIGN",
+    "ACTIVE_SLABS",
+    "forget_device",
+    "first_fit_extent",
+    "SlabAllocator",
+    "StepSlab",
+    "SlabInterceptor",
+    "unmeasured",
+]

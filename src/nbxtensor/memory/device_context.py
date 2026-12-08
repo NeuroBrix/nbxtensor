@@ -153,3 +153,11 @@ def release_device_context(device: int) -> ContextRelease:
     _forget_the_device(device)
     _rt.invalidate_current_device_cache()
     return ContextRelease(RELEASED, backend, device)
+
+__all__ = [
+    "RELEASED",
+    "NOTHING_HELD",
+    "REFUSED",
+    "ContextRelease",
+    "release_device_context",
+]

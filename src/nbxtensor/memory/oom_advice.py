@@ -189,3 +189,9 @@ def held_memory_report(named: Iterable = (), big: int = 1 << 30, bucket: int = 1
                    f"address={t.storage_address()} refcount={sys.getrefcount(t)} gc_tracked={gc.is_tracked(t)} "
                    f"referrers: {_holders(t, 3 if name.startswith('ORPHAN') else 1, {id(tensors)})}")
     return out + _autotuner_lines()
+
+__all__ = [
+    "what_would_have_fit",
+    "annotate",
+    "held_memory_report",
+]
