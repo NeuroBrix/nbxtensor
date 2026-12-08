@@ -29,7 +29,7 @@ def _ew_configs():
 
 
 @nbx_autotune(configs=_ew_configs(), key=['N_BUCKET'], cache_results=True)
-@kernel_identity("elementwise.launch")
+@kernel_identity("elementwise.launch", element_count_key=True)
 @triton.jit
 def ew_launch_kernel(x_ptr, y_ptr, n_elements, N_BUCKET, BLOCK_SIZE: tl.constexpr):
     """y = x over n_elements: the element-wise class's representative."""

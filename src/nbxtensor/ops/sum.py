@@ -10,7 +10,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 
 @nbx_autotune(configs=row_reduce_configs(), key=['BATCH_BUCKET', 'FEAT_BUCKET'],
               prune_configs_by={'early_config_prune': prune_row_reduce}, cache_results=True)
-@kernel_identity("sum.forward")
+@kernel_identity("sum.forward", padded_row=True)
 @triton.jit
 def sum_forward_kernel(
     input_ptr, output_ptr,

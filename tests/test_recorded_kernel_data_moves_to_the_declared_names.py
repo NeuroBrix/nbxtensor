@@ -39,3 +39,31 @@ def test_a_rename_onto_an_existing_file_is_refused_before_anything_is_written(tm
     with pytest.raises(kernel_names.RenameRefused, match="exists"):
         kernel_names.rename_records(tmp_path, apply=True)
     assert json.loads((d / "refused.16g.jsonl").read_text().splitlines()[0])["kernel"] == "matmul_kernel"
+
+
+#: the kernels whose declaration a certifier reads each trait on, and only those
+CONSUMED = {
+    "padded_row": {"softmax.forward", "softmax.forward_looped", "mean.forward", "sum.forward", "amax.forward",
+                   "groupnorm.forward"},
+    "element_count_key": {"elementwise.launch"},
+    "matrix_unit_candidate": {"matmul", "matmul.addmm"},
+}
+
+
+def test_each_trait_is_declared_on_exactly_its_kernels():
+    names = kernel_names.declared()
+    for field, want in CONSUMED.items():
+        have = {n for n in names if getattr(kernel_names.traits(n), field)}
+        assert have == want, f"{field}: declared on {sorted(have)}, read on {sorted(want)}"
+
+
+def test_traits_are_a_typed_record_and_an_unknown_name_is_refused():
+    from nbxtensor._impl.kernel_identity import KernelNameMissing
+    t = kernel_names.traits("matmul")
+    assert t == kernel_names.KernelTraits(matrix_unit_candidate=True)
+    with pytest.raises(AttributeError):
+        t.padded_rows                                           # a misspelt trait fails, never reads False
+    with pytest.raises(Exception):
+        t.padded_row = True                                     # frozen
+    with pytest.raises(KernelNameMissing):
+        kernel_names.traits("no.such_kernel")

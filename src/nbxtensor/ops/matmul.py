@@ -165,7 +165,7 @@ _MATMUL_AUTOTUNE_CONFIGS = maybe_pin_single(
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
                  key=['M_BUCKET', 'N', 'K', 'IEEE_PRECISION', 'PROMOTE_B'],
                  cache_results=True)
-@kernel_identity("matmul")
+@kernel_identity("matmul", matrix_unit_candidate=True)
 @triton.jit
 def matmul_kernel(
     a_ptr, b_ptr, c_ptr,
@@ -281,7 +281,7 @@ def matmul_kernel(
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
                  key=['M_BUCKET', 'N', 'K', 'IEEE_PRECISION', 'PROMOTE_B'],
                  cache_results=True)
-@kernel_identity("matmul.addmm")
+@kernel_identity("matmul.addmm", matrix_unit_candidate=True)
 @triton.jit
 def addmm_kernel(
     a_ptr, b_ptr, bias_ptr, c_ptr,
