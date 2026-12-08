@@ -40,3 +40,11 @@ def needs_device():
         n = 0
     if n < 1:
         pytest.skip("needs a GPU device: none visible on this host")
+
+
+def owned_cache_env(root) -> dict:
+    """Return environment overrides isolating Triton and replay caches under `root`."""
+    from pathlib import Path
+    root = Path(root)
+    return {"TRITON_CACHE_DIR": str(root / "triton"),
+            "NBX_REPLAY_CACHE": str(root / "replay")}
