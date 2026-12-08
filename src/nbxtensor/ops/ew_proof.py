@@ -71,6 +71,9 @@ import os
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from nbxtensor.errors import TileUnproven
+from nbxtensor import errors as _errors
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no fault, and for a tile-independent "
           "kernel the same bits as the agreeing candidates on the same inputs. A defect every candidate shares passes "
@@ -79,9 +82,6 @@ HEADER = ("A proof of the TILE on each compiled variant, not of the kernel: no f
 TABLE = "ew_tile_proof.json"
 FLOOR = 3                   # the agreeing set holds at least this many candidates (ruling 13:1x, condition 2)
 
-
-class TileUnproven(RuntimeError):
-    """A variant of the element-wise class whose tile cannot be proven."""
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +131,7 @@ def variant_of(kernel, specialization, options, tiles) -> Tuple[str, Tuple[int, 
     and the tile is (block, warps, stages)."""
     spec = [("tile", v.role) if _is_tile(v) else (str(t), repr(v)) for t, v in specialization]
     rest = sorted((k, repr(v)) for k, v in options.items() if k not in ("num_warps", "num_stages"))
-    qual = f"{getattr(kernel.fn, '__module__', '?')}.{kernel.__name__}"
+    qual = _name_of(kernel)
     vid = json.dumps([qual, spec, rest])
     from nbxtensor.ops.ew_tile import stated_stages
     warps, stages = options.get("num_warps"), stated_stages(options)
@@ -390,7 +390,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
                        "says proven for a tail no run met")
     try:
         launches = ew_synthetic.synthesise(kernel, specialization, cands)
-    except ew_synthetic.NotSynthesisable as why:
+    except _errors.NotSynthesisable as why:
         return _unkept(kernel, guard, str(why))
     unseen = canary(guard)
     if unseen:
@@ -401,14 +401,14 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
     try:
         results, differ = ew_proof_child.run_candidates(where, cands)
         rec = judge(independent, cands, results, differ)
-    except ew_proof_child.ProofCouldNotRun as why:
+    except _errors.ProofCouldNotRun as why:
         return _unkept(kernel, guard, f"ZERO FALLBACK: the proof of {kernel.__name__} (variant "
                        f"{stamp_key({'v': vid})}) could not run: {why}. {remedy(kernel.__name__, vid)}")
     finally:
         import shutil
         shutil.rmtree(where, ignore_errors=True)        # the job's files: removed on success and on failure (C6-1)
     counts = sorted({ln.count for ln in launches})
-    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=kernel.__name__,
+    rec.update(seconds=round(time.time() - t0, 2), synthetic_bytes=nbytes, kernel=_name_of(kernel),
                method=ew_synthetic.METHOD, guard=guard, ladder=counts,
                recipe=getattr(ew_synthetic.recipe_of(kernel), "description", "declared"))
     _count(rec["seconds"], nbytes)
@@ -498,7 +498,7 @@ def canary(guard: str) -> str:
                                               f"guard ({guard}): it does not guard on this device")
             if seen and identity is not None:
                 table().keep_canary(guard, identity)
-        except ew_proof_child.ProofCouldNotRun as why:
+        except _errors.ProofCouldNotRun as why:
             _CANARY_UNRUN.add(guard)
             unrun = f"the guard's canary could not run ({why})"
             print(f"[ew-proof] the guard's canary ({guard}): {unrun}", file=sys.stderr)
@@ -514,7 +514,7 @@ def canary(guard: str) -> str:
 def _unkept(kernel, guard: str, why: str) -> dict:
     """A refusal that measured nothing (`prove`): the record `settle` raises, never written to a table."""
     print(f"[ew-proof] {kernel.__name__}: NOT proven — {why}", file=sys.stderr)
-    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": kernel.__name__,
+    return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": _name_of(kernel),
             "guard": guard, "unkept": True}
 
 

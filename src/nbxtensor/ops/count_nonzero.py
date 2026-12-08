@@ -13,7 +13,9 @@ Grid: (ceil(numel / BLOCK_SIZE),)
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
+@kernel_identity("count_nonzero")
 @triton.jit
 def count_nonzero_kernel(
     x_ptr,
@@ -37,6 +39,7 @@ def count_nonzero_kernel(
 
     tl.atomic_add(out_ptr, nonzero_count)
 
+@kernel_identity("count_nonzero.dim")
 @triton.jit
 def count_nonzero_dim_kernel(
     x_ptr,

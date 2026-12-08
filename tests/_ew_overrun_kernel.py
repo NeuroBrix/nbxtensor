@@ -8,7 +8,17 @@ import nbxtensor.ops._launch_seam  # noqa: F401  launches through nbxtensor's la
 from nbxtensor.ops.ew_tile import tile_independent
 
 
+def _named(name):
+    """Give a test kernel its stable name as `kernel_identity` would, outside the library's registry: the identity gate
+    holds the registry to the library's own kernels, and this module is the test's."""
+    def declare(fn):
+        fn.__kernel_name__ = name
+        return fn
+    return declare
+
+
 @tile_independent
+@_named("test.ew_overrun.at_4096")
 @triton.jit
 def overrun_at_4096_kernel(x_ptr, y_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     """y = x; at BLOCK_SIZE 4096 the store also writes element n (one past y's extent)."""
@@ -20,6 +30,7 @@ def overrun_at_4096_kernel(x_ptr, y_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
 
 
 @tile_independent
+@_named("test.ew_overrun.masked_copy")
 @triton.jit
 def masked_copy_kernel(x_ptr, y_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     """y = x over n_elements, masked."""

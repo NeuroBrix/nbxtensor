@@ -14,6 +14,7 @@ import pytest
 
 from nbxtensor.ops import ew_proof
 from nbxtensor.ops.ew_tile import EwTile, class_tiles, declared_independence, tile_dependent, tile_independent
+from nbxtensor import errors as _errors
 
 
 def test_a_class_tile_is_its_number_and_keys_apart_from_it():
@@ -109,9 +110,9 @@ def test_the_moved_launch_keeps_its_grid_function_and_takes_the_new_tile():
 def test_a_class_tile_launch_with_a_fixed_grid_is_refused_by_name():
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(2048, 65536, "tile")}
-    with pytest.raises(ew_proof.TileUnproven, match="grid is fixed by the caller"):
+    with pytest.raises(_errors.TileUnproven, match="grid is fixed by the caller"):
         ew_proof.settle(K(), (2, 16), {}, [], {"num_warps": 8}, tiles)
 
 
@@ -131,12 +132,13 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 
     def prove(kernel, specialization, options, tiles, vid):
         proofs.append(vid)
-        return {"kernel": kernel.__name__, "passed": [[4096, 2, 3]], "faults": [], "dissent": []}
+        return {"kernel": ew_proof._name_of(kernel), "passed": [[4096, 2, 3]], "faults": [], "dissent": []}
     monkeypatch.setattr(ew_proof, "prove", prove)
 
     class K:
         __name__ = "mul_scalar_strided_nd_kernel"
-        fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided"})
+        fn = type("F", (), {"__module__": "nbxtensor.ops.binary_strided",
+                            "__kernel_name__": "binary_strided.mul_scalar_strided_nd"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
     opts = {"num_warps": tiles["warps"], "num_stages": 3}
@@ -153,7 +155,7 @@ def test_a_confirmation_run_proves_an_unproven_variant_once_keeps_it_and_never_p
 def test_the_variant_holds_warps_stages_and_every_constexpr():
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(4096, 65536, "tile")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"]), ("constexpr", 3)]
     vid, tile = ew_proof.variant_of(K(), spec, {"num_warps": 2, "num_stages": 3}, tiles)
@@ -177,7 +179,7 @@ def test_a_launch_that_states_its_warps_and_stages_asks_no_backend(monkeypatch):
 
     class K:
         __name__ = "k"
-        fn = type("F", (), {"__module__": "m"})
+        fn = type("F", (), {"__module__": "m", "__kernel_name__": "test.k"})
     tiles = {"tile": EwTile(4096, 65536, "tile"), "warps": EwTile(2, 65536, "warps")}
     spec = [("*fp32", "D"), ("constexpr", tiles["tile"])]
     assert ew_proof.variant_of(K(), spec, {"num_warps": 2, "num_stages": 3}, tiles)[1] == (4096, 2, 3)
@@ -209,7 +211,7 @@ def test_the_pixart_multiply_runs_where_the_class_tile_faults(monkeypatch, tmp_p
     assert out.numpy().shape == (64, 1, 1) and (out.numpy() == 0.0).all()
     kept = json.load(open(tmp_path / "ew_tile_proof.json"))
     recs = [r for b in kept["stamps"].values() for r in b["variants"].values()
-            if r["kernel"] == "mul_scalar_strided_nd_kernel"]
+            if r["kernel"] == "binary_strided.mul_scalar_strided_nd"]
     assert recs and [4096, 2, 3] not in recs[0]["passed"]
 
 
@@ -254,7 +256,7 @@ def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeyp
             assert np.array_equal(got[r][keep], x[r][keep]) and np.all(np.isneginf(got[r][~keep]))
     check()
     tab = ew_proof.table()
-    (vid, rec), = [(v, r) for v, r in tab.kept.items() if r["kernel"] == "_token_bitmask_kernel"]
+    (vid, rec), = [(v, r) for v, r in tab.kept.items() if r["kernel"] == "token_bitmask"]
     assert rec["refused"] is None and len(rec["passed"]) >= 3
     assert rec["dissent"] == [] and rec["faults"] == []
     struck = [t for t in rec["passed"] if t[:2] == [2048, 8]]
@@ -276,5 +278,5 @@ def test_a_one_d_kernel_far_above_the_largest_tile_agrees_on_every_candidate(mon
     x = np.arange(n, dtype=np.float32)
     out = EW.mul(Tensor.from_numpy(x), 3.0).numpy()
     assert np.array_equal(out, x * 3.0)
-    recs = [r for r in ew_proof.table().kept.values() if r["kernel"] == "mul_scalar_kernel"]
+    recs = [r for r in ew_proof.table().kept.values() if r["kernel"] == "mul.scalar"]
     assert recs and recs[0]["dissent"] == [] and recs[0]["refused"] is None

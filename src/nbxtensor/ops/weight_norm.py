@@ -12,10 +12,12 @@ Ported from FlagGems weightnorm.py. Stripped FlagGems decorators.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---- Forward: dim = 0 (norm along first dimension, one gain per row) ----
 
+@kernel_identity("weight_norm.first")
 @triton.jit
 def weight_norm_kernel_first(
     output_ptr,
@@ -63,6 +65,7 @@ def weight_norm_kernel_first(
 
 # ---- Forward: dim = last (norm along last dimension, one gain per column) ----
 
+@kernel_identity("weight_norm.last")
 @triton.jit
 def weight_norm_kernel_last(
     output_ptr,

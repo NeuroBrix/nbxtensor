@@ -27,6 +27,8 @@ def _restore():
 
 def _module_with_a_tuner(monkeypatch, name):
     tuner = object.__new__(Autotuner)           # no kernel needed: the walk only asks what an object is
+    # a tuner, like every kernel, declares its stable name (the walk files it under that name, never its module path)
+    tuner.__kernel_name__ = "test.walk." + name.replace(".", "_")
     mod = types.ModuleType(name)
     mod.some_kernel = tuner
     monkeypatch.setitem(sys.modules, name, mod)

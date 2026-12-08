@@ -18,8 +18,10 @@ The kernel handles ignore_index to skip certain targets.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("nllloss.forward")
 @triton.jit
 def nll_loss_forward_kernel(
     inp_ptr,
@@ -84,6 +86,7 @@ def nll_loss_forward_kernel(
         tl.atomic_add(out_ptr, total_out, sem="relaxed")
 
 
+@kernel_identity("nllloss.backward")
 @triton.jit
 def nll_loss_backward_kernel(
     out_grad_ptr,

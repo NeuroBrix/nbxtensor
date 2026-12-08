@@ -14,6 +14,7 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _cat_recipe(S):
@@ -58,6 +59,7 @@ _cat_recipe.description = "cat4(total_elements_a, four live inputs over (pre, di
 
 @synthetic(_cat_recipe)
 @tile_independent
+@kernel_identity("cat.copy_4")
 @triton.jit
 def cat_copy_kernel_4(
     out_ptr,

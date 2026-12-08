@@ -7,10 +7,12 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor.ops.ew_synthetic import flat  # noqa: E402
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("sub.forward")
 @triton.jit
 def sub_forward_kernel(
     x_ptr, y_ptr, output_ptr,
@@ -29,6 +31,7 @@ def sub_forward_kernel(
 
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("sub.rsub_forward")
 @triton.jit
 def rsub_forward_kernel(
     x_ptr, output_ptr,

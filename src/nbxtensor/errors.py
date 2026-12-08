@@ -20,6 +20,14 @@ __all__ = [
     "NoGpuRuntime",
     "ShardsRefused",
     "UnusableDistribution",
+    "KeyTooLargeForClass",
+    "UnreadableKey",
+    "KeyNotCertified",
+    "TileUnproven",
+    "NotSynthesisable",
+    "WideNotProvable",
+    "ProofCouldNotRun",
+    "DeviceFault",
 ]
 
 
@@ -100,3 +108,48 @@ class ShardsRefused(ValueError):
 
 class UnusableDistribution(ValueError):
     """A draw was asked of logits it cannot sample (NaN, +inf, or all -inf); no draw is consumed."""
+
+
+# The refusals of certification and of the element-wise proof (`nbxtensor.ops`): defined here once, raised there.
+class KeyTooLargeForClass(RuntimeError):
+    """The key's operands and output exceed the capacity the caller certifies against: refused BEFORE a value is
+    drawn. `usable` is that capacity (the card's whole bytes when not given)."""
+
+    def __init__(self, asked: int, card: int, what: str, usable: Optional[int] = None):
+        self.asked, self.card = int(asked), int(card)
+        self.usable = int(usable) if usable is not None else self.card
+        super().__init__(f"the key's operands and output ask {self.asked} bytes of the {self.usable} bytes a "
+                         f"{self.card}-byte card plans against ({what})")
+
+
+class UnreadableKey(RuntimeError):
+    """A key carrying a string that is no dtype this library knows: the directory cannot be read at it."""
+
+
+class KeyNotCertified(RuntimeError):
+    """A key a confirmation run met that the certified directory does not serve."""
+
+
+class TileUnproven(RuntimeError):
+    """A variant of the element-wise class whose tile cannot be proven."""
+
+
+class NotSynthesisable(RuntimeError):
+    """A variant no synthetic launch can be made for (by name): no recipe, a 64-bit count, a recipe that does not
+    specialise as the variant."""
+
+
+class WideNotProvable(NotSynthesisable):
+    """A variant whose i64 scalar (a value past 2^31) the kernel dereferences: its wide form cannot be proven on small
+    synthetic buffers, refused by name (`synthesise`)."""
+
+
+class ProofCouldNotRun(RuntimeError):
+    """The proof's worker did not reach a verdict on a candidate: an exception that is no device fault (a refusal of
+    the launcher, a recipe error, anything raised before the launch), a signal, a timeout, an unexplained exit. The
+    variant is refused by name; nothing is recorded of the candidate."""
+
+
+class DeviceFault(RuntimeError):
+    """In the worker: a device fault of the candidate running (a kernel fault status at its launch or at the
+    synchronize after it, or a shader-validation report on Metal) — the one outcome recorded as a tile's fault."""

@@ -13,8 +13,10 @@ Grid: (ceil(max_elements / BLOCK_X), num_tensors_in_batch)
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("stack.copy")
 @triton.jit
 def stack_copy_kernel(
     out_ptr,

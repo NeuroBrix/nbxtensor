@@ -20,8 +20,10 @@ Extracted from FlagGems (Apache 2.0).
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("unique.simple_unique_flat")
 @triton.jit
 def simple_unique_flat_kernel(
     sorted_data_ptr,
@@ -72,6 +74,7 @@ def simple_unique_flat_kernel(
         tl.store(idx_ptr + cumsum, i0, mask=idx_mask)
 
 
+@kernel_identity("unique.output_counts")
 @triton.jit
 def output_counts_kernel(
     idx_ptr,

@@ -14,12 +14,14 @@ For the dim kernel, bf16 accumulation is promoted to fp32.
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ---------------------------------------------------------------------------
 # Global reduction: two-pass max
 # ---------------------------------------------------------------------------
 
+@kernel_identity("max_reduce.mid")
 @triton.jit
 def max_kernel_mid(
     inp,
@@ -38,6 +40,7 @@ def max_kernel_mid(
     tl.store(mid_ptr, max_val)
 
 
+@kernel_identity("max_reduce.result")
 @triton.jit
 def max_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     """Pass 2: reduce partial maxes into scalar."""
@@ -53,6 +56,7 @@ def max_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
 # Dim-specific: max along one axis (returns value + argmax index)
 # ---------------------------------------------------------------------------
 
+@kernel_identity("max_reduce")
 @triton.jit
 def max_kernel(
     inp,

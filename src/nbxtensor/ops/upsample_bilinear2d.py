@@ -10,8 +10,10 @@ Supports align_corners=True (maps corner-to-corner) and align_corners=False
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("upsample_bilinear2d")
 @triton.jit
 def upsample_bilinear2d_kernel(
     input_ptr,

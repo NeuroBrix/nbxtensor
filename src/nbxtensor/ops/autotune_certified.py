@@ -33,8 +33,9 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 import logging
+from nbxtensor.errors import UnreadableKey, KeyNotCertified
 
-__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_profile", "kernel_short", "file_for",
+__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_profile", "file_for",
            "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
            "parse_key", "describe_key", "proof_memory_gb", "refused_path", "read_refused", "size_refused",
            "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",
@@ -164,22 +165,14 @@ def active_profile() -> Optional[Tuple[str, str]]:
     return str(vendor), str(profile)
 
 
-def kernel_short(qual: str) -> str:
-    """A kernel's qualified name without its module path."""
-    return qual.rsplit(".", 1)[-1]
-
-
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path:
     """The certificate file of one kernel and dtype on one profile."""
-    return (root or directory()) / vendor / profile / f"{kernel_short(kernel_qual)}.{dtype}.json"
+    return (root or directory()) / vendor / profile / f"{kernel_qual}.{dtype}.json"
 
 
 # ---------------------------------------------------------------------------
 # the key and its dtype
 # ---------------------------------------------------------------------------
-class UnreadableKey(RuntimeError):
-    """A key carrying a string that is no dtype this library knows: the directory cannot be read at it."""
-
 
 def key_dtypes(key: tuple) -> List[str]:
     """The dtype names the launcher appended to the key, in argument order.
@@ -235,15 +228,15 @@ def output_dtype(tuner, key: tuple) -> str:
 #: one already (`conv2d_forward_kernel.fp32`, batch_dim 0) from a census that recorded a
 #: shadow's degenerate arithmetic (2026-09-22).
 EXTENT_POSITIONS: Dict[str, tuple] = {
-    "matmul_kernel": (0, 1, 2),                       # M_BUCKET, N, K
-    "addmm_kernel": (0, 1, 2),
-    "baddbmm_kernel": (0, 1, 2),                      # M_BUCKET, N_BUCKET, K_BUCKET
+    "matmul": (0, 1, 2),                       # M_BUCKET, N, K
+    "matmul.addmm": (0, 1, 2),
+    "baddbmm": (0, 1, 2),                      # M_BUCKET, N_BUCKET, K_BUCKET
     # batch, in_feat, in_h, in_w, out_feat, out_h, out_w, kh, kw, stride_h, stride_w,
     # (padding_h, padding_w may be 0), dilation_h, dilation_w, groups
-    "conv2d_forward_kernel": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15),
+    "conv2d.forward": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15),
     # C, H_in, W_in, H_out, W_out, kh, kw, stride_h, stride_w, (pad_h, pad_w may be 0)
-    "depthwise_conv2d_kernel": (0, 1, 2, 3, 4, 5, 6, 7, 8),
-    "fused_moe_kernel": (0, 1, 2, 3),                 # N, K, NV_BUCKET, NUM_EXPERTS
+    "depthwise_conv2d": (0, 1, 2, 3, 4, 5, 6, 7, 8),
+    "fused_moe": (0, 1, 2, 3),                 # N, K, NV_BUCKET, NUM_EXPERTS
 }
 
 
@@ -253,8 +246,7 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]:
     A key is refused ONLY on a position this table names: a kernel not listed is answered
     None rather than guessed at, because refusing a legitimate key would shrink a census in
     silence — the failure mode this whole register exists to stop."""
-    short = qual.rsplit(".", 1)[-1]
-    positions = EXTENT_POSITIONS.get(short)
+    positions = EXTENT_POSITIONS.get(qual)
     if not positions:
         return None
     for i in positions:
@@ -1033,7 +1025,7 @@ def ruled_unit_tile(tuner, args, kwargs, rule_tile: Dict[str, int], rows: List[D
                else f"names a matrix-unit tile the profile does not declare ({tile})")
         _REFUSED_UNIT_ENTRIES[(qual, key)] = why
         _log.warning("[autotune] certificate entry %s %s REFUSED: it %s, and the rule gives this launch to the matrix "
-                     "unit; the entry is ignored for the unit (re-certify it)", kernel_short(qual), key, why)
+                     "unit; the entry is ignored for the unit (re-certify it)", qual, key, why)
     return dict(rule_tile)
 
 
@@ -1180,7 +1172,7 @@ def validate(doc: Any, path: Path, tuner=None) -> List[str]:
     stem_kernel, stem_dtype = path.stem.rsplit(".", 1) if "." in path.stem else (path.stem, "")
     if doc.get("vendor") != vendor or doc.get("profile") != profile:
         problems.append(f"vendor/profile inside ({doc.get('vendor')}/{doc.get('profile')}) differ from the path ({vendor}/{profile})")
-    if kernel_short(str(doc.get("kernel", ""))) != stem_kernel:
+    if str(doc.get("kernel", "")) != stem_kernel:
         problems.append(f"kernel inside ({doc.get('kernel')}) differs from the file name ({stem_kernel})")
     if str(doc.get("dtype")) != stem_dtype:
         problems.append(f"dtype inside ({doc.get('dtype')}) differs from the file name ({stem_dtype})")
@@ -1617,7 +1609,7 @@ def _seeded_entry(qual: str, tuner, key: tuple) -> Tuple[Optional[Dict[str, Any]
         if (qual, key) not in _UNREADABLE_SEEDS:
             _UNREADABLE_SEEDS.add((qual, key))
             _log.warning("%s", f"[autotune] the certified directory is not read for the seeded key {key} of "
-                               f"{kernel_short(qual)}: its local setting stays ({str(exc).splitlines()[0]})")
+                               f"{qual}: its local setting stays ({str(exc).splitlines()[0]})")
     return None, None
 
 
@@ -1702,9 +1694,6 @@ def certified_only() -> bool:
     return os.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-class KeyNotCertified(RuntimeError):
-    """A key a confirmation run met that the certified directory does not serve."""
-
 
 def _explain_miss(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str:
     explain = miss_explainer()
@@ -1764,7 +1753,7 @@ def refuse_missing(kernel_qual: str, tuner, key: tuple) -> None:
     except Exception as exc:  # noqa: BLE001 — the reason failed to compute: said, the refusal stands
         why = f"; (could not read what the directory holds for it: {exc})"
     raise KeyNotCertified(
-        f"CERTIFIED-ONLY: no certified setting for {kernel_short(kernel_qual)} {output_dtype(tuner, key)} "
+        f"CERTIFIED-ONLY: no certified setting for {kernel_qual} {output_dtype(tuner, key)} "
         f"({describe_key(tuner, key)}) on {where}{why}.{_explain_miss(kernel_qual, key, here)} A confirmation run "
         f"never sweeps.")
 
@@ -1792,7 +1781,7 @@ def announce_missing(kernel_qual: str, tuner, key: tuple) -> None:
             why = f" — {_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}"
     except Exception as exc:                # the reason failed to compute: say that, never an empty reason
         why = f" — (could not read what the directory holds for it: {exc})"
-    _log.debug(f"[autotune] no certified setting for {kernel_short(kernel_qual)} {output_dtype(tuner, key)} "
+    _log.debug(f"[autotune] no certified setting for {kernel_qual} {output_dtype(tuner, key)} "
                f"({describe_key(tuner, key)}) on {where}{why}: sweeping at runtime with the consensus screen; the result is "
                f"kept in {_local}, never in the engine's directory — `neurobrix autotune certify --profile "
                f"{prof[1] if prof else '<profile>'}` certifies it")
@@ -1885,7 +1874,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
         if raw is not None and mcls is None:
             # a certification exists and this card's class is unknown: neither a
             # contradiction nor a clean pass — said, never dropped
-            _log.debug(f"[AUTOTUNE_SCREEN] UNADJUDICATED — {kernel_short(qual)} {output_dtype(tuner, key)} "
+            _log.debug(f"[AUTOTUNE_SCREEN] UNADJUDICATED — {qual} {output_dtype(tuner, key)} "
                        f"({describe_key(tuner, key)}): the directory certifies this shape for "
                        f"{', '.join(f'{c} GB' for c in sorted(covered_memory_gbs(raw))) or 'no known memory class'} and the "
                        f"executing card's memory class is unknown, so the runtime exclusion cannot be read against it.")
@@ -1902,7 +1891,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
                "contradiction": True}
         found.append(rec)
         _CONTRADICTIONS.append(rec)
-        _log.warning(f"[AUTOTUNE_SCREEN] CONTRADICTION — {kernel_short(qual)} {rec['dtype']} ({describe_key(tuner, key)}): the "
+        _log.warning(f"[AUTOTUNE_SCREEN] CONTRADICTION — {qual} {rec['dtype']} ({describe_key(tuner, key)}): the "
                    f"setting certified on {proof.get('date')} (deviation {proof.get('deviation')} vs the fp64 oracle, tolerance "
                    f"{proof.get('tolerance')}) is excluded by the runtime consensus (deviation {rec['runtime']['deviation']}). "
                    f"A finding to report: the certification and this run disagree.")

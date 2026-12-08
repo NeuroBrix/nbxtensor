@@ -19,8 +19,10 @@ kernels). Every launch is the same at every token — pointers to persistent tab
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("moe_device_residency.expert_slot_assign")
 @triton.jit
 def expert_slot_assign_kernel(
     ids_ptr,          # [TOP_K] int64 — the routed experts of this token, the router's order
@@ -65,6 +67,7 @@ def expert_slot_assign_kernel(
     tl.store(clock_ptr, clock + 1)
 
 
+@kernel_identity("moe_device_residency.expert_miss_copy")
 @triton.jit
 def expert_miss_copy_kernel(
     miss_ptr,         # [TOP_K] int64 — expert to copy, -1 for a hit
