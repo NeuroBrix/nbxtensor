@@ -39,6 +39,9 @@ from nbxtensor.memory import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
 from nbxtensor.backend import runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging
+
+__all__ = ["NBXTensor"]
+
 _log = logging.getLogger(__name__)
 
 

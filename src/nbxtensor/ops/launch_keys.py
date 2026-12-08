@@ -22,6 +22,28 @@ from nbxtensor.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.tensor import _get_tl_dtype
 
+__all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFTMAX_LOOPED", "ELEMENTWISE",
+           "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "GEMV_VEC", "ADDMV",
+           "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
+           "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "tag",
+           "declared_decode_rows", "matmul_out_dtype", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
+           "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemm_row_representative",
+           "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
+           "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
+           "matmul_launches", "lstm_launches", "gated_delta_rule_launches", "gated_delta_rule_chunked_launches",
+           "gated_delta_rule_op_launches", "moe_route_launches", "dft_r2c_launches", "dft_c2r_launches",
+           "stft_launches", "istft_launches", "sdpa_operand_dtypes", "decode_vec_takes", "flash_any_head_dim",
+           "flash_tiles_certified", "flash_launches", "square_default_key", "sdpa_chunk_rows",
+           "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
+           "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
+           "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key",
+           "conv_width_representative", "conv_dtypes", "conv_out_hw", "conv2d_route", "ConvRowOverBand",
+           "conv2d_band_rows", "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
+           "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
+           "layer_norm_launches", "rms_norm_launches", "elementwise_classes", "group_norm_launches",
+           "row_reduce_launches", "fused_moe_launches", "moe_align_classes", "moe_align_launches",
+           "moe_decode_vec_half_launches", "decode_reduce_launch", "decode_vec_launches", "paged_decode_launches"]
+
 MATMUL = "nbxtensor.ops.matmul.matmul_kernel"
 ADDMM = "nbxtensor.ops.matmul.addmm_kernel"
 BADDBMM = "nbxtensor.ops.baddbmm_op.baddbmm_kernel"
@@ -810,6 +832,7 @@ def conv_dtypes(x: NBXDtype, w: NBXDtype) -> Tuple[NBXDtype, NBXDtype]:
 
 
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw) -> Tuple[int, int]:
+    """The output height and width of a 2-D convolution with these sizes."""
     return ((in_h + 2 * ph - dh * (kh - 1) - 1) // sh + 1,
             (in_w + 2 * pw - dw * (kw - 1) - 1) // sw + 1)
 

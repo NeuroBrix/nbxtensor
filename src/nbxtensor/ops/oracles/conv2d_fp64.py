@@ -48,6 +48,10 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 import numpy as np
 
+__all__ = ["conv2d_reference", "receptive_slab", "conv2d_reference_window", "conv2d_rows", "depthwise_rows",
+           "RowOracle", "oracle_row_bytes", "depthwise_reference", "conv2d_from_args", "depthwise_from_args",
+           "ORACLES", "ROW_ORACLES"]
+
 
 def _out_extent(size: int, pad: int, dilation: int, kernel: int, stride: int) -> int:
     """The spatial extent a convolution produces, by the standard formula."""

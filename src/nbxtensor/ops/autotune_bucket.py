@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+__all__ = ["NO_DEFAULT", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of"]
+
 #: A ladder is a list of [upper_bound, step] rows in ascending bound order: a value v takes
 #: the smallest multiple of `step` >= v within the first row whose bound is >= v. A step of
 #: 1 is "exact". The last row's bound may be null (open).
@@ -134,4 +136,5 @@ def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) ->
 
 
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int:
+    """The bucket a dimension's value falls in, on that dimension's ladder (the profile's, else the active one)."""
     return bucket(value, ladder_for(dim, profile))

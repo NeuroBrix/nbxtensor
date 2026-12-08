@@ -33,6 +33,22 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 import logging
+
+__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_profile", "kernel_short", "file_for",
+           "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
+           "parse_key", "describe_key", "proof_memory_gb", "refused_path", "read_refused", "size_refused",
+           "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",
+           "entry_certifications", "entry_proofs", "entry_epochs", "epoch_refusal", "certification_for_generator",
+           "class_proven_since", "reproof_source", "proof_backends", "covered_memory_gbs", "generator_aliased",
+           "running_generator", "say_once", "generator_identity", "entry_for_generator", "generator_refusals",
+           "serving_heads", "entry_for_memory_gb", "served_for_memory_gb", "proof_records_regime", "entry_covers",
+           "coverage_asked", "file_certification", "certifying", "unit_choice", "refused_unit_entries",
+           "reset_refused_unit_entries", "ruled_unit_tile", "executing_memory_gb", "validate", "not_certificates",
+           "files", "GENERATOR_ALIASES", "say_aliased", "generator_aliases", "aliased_identity",
+           "through_generator_alias", "validate_generator_aliases", "lookup", "served_certification", "computed_key",
+           "lookup_keys", "apply", "override_seeded", "served_evicted", "reseed_evicted", "certified_only",
+           "KeyNotCertified", "refuse_missing", "announce_missing", "served", "note_local", "reset",
+           "certified_config_for", "contradictions", "report_contradictions"]
 _log = logging.getLogger(__name__)
 
 FORMAT = "nbx-autotune-certified/2"
@@ -149,10 +165,12 @@ def active_profile() -> Optional[Tuple[str, str]]:
 
 
 def kernel_short(qual: str) -> str:
+    """A kernel's qualified name without its module path."""
     return qual.rsplit(".", 1)[-1]
 
 
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path:
+    """The certificate file of one kernel and dtype on one profile."""
     return (root or directory()) / vendor / profile / f"{kernel_short(kernel_qual)}.{dtype}.json"
 
 
@@ -248,10 +266,12 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]:
 
 
 def key_repr(key: tuple) -> str:
+    """A key as a certificate file writes it."""
     return repr(tuple(key))
 
 
 def parse_key(text: str) -> Optional[tuple]:
+    """A key read back from a certificate file; None when the text is not a key."""
     try:
         value = ast.literal_eval(text)
     except (ValueError, SyntaxError):
@@ -534,6 +554,7 @@ _SAID: set = set()
 
 
 def say_once(msg: str) -> None:
+    """Log a message once per process."""
     if msg not in _SAID:
         _SAID.add(msg)
         _log.debug("%s", msg)
@@ -1224,6 +1245,7 @@ def not_certificates() -> Tuple[str, ...]:
 
 
 def files(root: Optional[Path] = None) -> Iterator[Path]:
+    """Every certificate file under the directory, in a stable order."""
     base = root or directory()
     if not base.exists():
         return iter(())
@@ -1787,6 +1809,7 @@ def note_local(n: int) -> None:
 
 
 def reset() -> None:
+    """Forget every certificate this process loaded, refused or served."""
     _LOADED.clear(); _LOADED_CLASS.clear(); _REFUSED.clear(); _ANNOUNCED.clear(); _EVICTED.clear(); _UNIT_CHOICES.clear()
     _ALIASES.clear(); _GEN_ALIASED.clear()
     _SERVED.update({"certified": 0, "swept": 0, "local": 0})
