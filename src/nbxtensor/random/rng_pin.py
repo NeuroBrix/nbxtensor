@@ -57,3 +57,6 @@ def pinned_normal(shape):
 def pinned_uniform(shape):
     """Uniform [0,1) float32 array of the given shape."""
     return _state().random_sample(size=_shape(shape)).astype(np.float32)
+
+
+__all__ = ["pinned_normal", "pinned_seed", "pinned_uniform"]
