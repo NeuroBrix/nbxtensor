@@ -5,7 +5,7 @@ spatial padding, a dilated and a strided case."""
 import numpy as np
 import pytest
 
-from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
+from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 from nbxtensor.ops.oracles.conv2d_fp64 import conv2d_reference
