@@ -112,7 +112,7 @@ class GuardedMetalBuffer:
     or a store past the extent is past the bound buffer's length, so Metal does not make it and reports it on the
     command buffer (`MetalRuntime.take_validation_reports`) — the Metal side of `memory.guarded`.
 
-    The MTLBuffer is allocated through the one account (`DeviceAllocator.malloc_cuda`, unpooled: never a pool block
+    The MTLBuffer is allocated through the one account (`DeviceAllocator.alloc_device`, unpooled: never a pool block
     shared with another tensor) at a page-multiple length — the runtime's own rounding, so its length is exactly
     what was asked (checked) — and the buffer is placed at its end (`memory.guarded.place`). A launch binds it as
     (that MTLBuffer, the buffer's offset in it): the length validation checks is the guard. Refused by name in a
@@ -131,14 +131,14 @@ class GuardedMetalBuffer:
         page = int(rt._page_size)
         self.nbytes = int(nbytes)
         self.length = -(-(self.nbytes + UNIT) // page) * page
-        # the device and its generation the buffer is made in, for its free (`DeviceAllocator.free_cuda`); an Apple GPU
+        # the device and its generation the buffer is made in, for its free (`DeviceAllocator.free_device`); an Apple GPU
         # holds no per-process context to give back, so the generation never moves there
         self.device = DeviceAllocator.get_device()
         self.generation = DeviceAllocator.generation(self.device)
-        self.base = int(DeviceAllocator.malloc_cuda(self.length, self.device, pooled=False))
+        self.base = int(DeviceAllocator.alloc_device(self.length, self.device, pooled=False))
         buffer, offset = rt.buffer_for_pointer(self.base)
         if buffer is None or offset != 0 or int(buffer.length()) != self.length:
-            DeviceAllocator.free_cuda(self.base, self.device, self.generation)
+            DeviceAllocator.free_device(self.base, self.device, self.generation)
             raise RuntimeError(f"ZERO FALLBACK: a guarded Metal buffer of {self.length} bytes was not a dedicated "
                                f"MTLBuffer of that length (offset {offset}); its end is no guard")
         self.address = place(self.base + self.length, self.nbytes, int(elem), bool(aligned))
@@ -151,7 +151,7 @@ class GuardedMetalBuffer:
     def free(self) -> None:
         """Give the dedicated MTLBuffer back through the account."""
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.free_cuda(self.base, self.device, self.generation)
+        DeviceAllocator.free_device(self.base, self.device, self.generation)
 
 __all__ = [
     "ALLOC_REFUSED",

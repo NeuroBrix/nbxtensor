@@ -159,7 +159,7 @@ class CapturedPlan:
         self.gexec = ctypes.c_void_p()
         if dev_idx is not None:
             DeviceAllocator.set_device(dev_idx)
-            DeviceAllocator.ensure_triton_device(dev_idx)
+            DeviceAllocator.ensure_launch_device(dev_idx)
         stream = ctypes.c_void_p()
         _ck(api.stream_create(ctypes.byref(stream),
                               _CU_STREAM_NON_BLOCKING), "cuStreamCreate")
@@ -261,7 +261,7 @@ class CapturedPlan:
         for i, (tag, rec) in enumerate(records):
             if tag == "h":
                 dst, snap = rec
-                stage = DeviceAllocator.malloc_cuda(len(snap), dev_idx)
+                stage = DeviceAllocator.alloc_device(len(snap), dev_idx)
                 buf = (ctypes.c_char * len(snap)).from_buffer_copy(snap)
                 DeviceAllocator.memcpy(stage, ctypes.addressof(buf),
                                        len(snap), 1)
@@ -309,7 +309,7 @@ class CapturedPlan:
         for p in self.staging:
             if p:
                 # device staging buffers (see the "h" action handler)
-                DeviceAllocator.free_cuda(p, *self.staging_owner)
+                DeviceAllocator.free_device(p, *self.staging_owner)
         self.staging = []
         if self.post_event.value:
             api.event_destroy(self.post_event)
@@ -374,11 +374,11 @@ class SegmentedPlan:
                 dev, plan = val
                 if dev is not None:
                     DeviceAllocator.set_device(dev)
-                    DeviceAllocator.ensure_triton_device(dev)
+                    DeviceAllocator.ensure_launch_device(dev)
                 plan.launch()
             elif tag == "d":
                 DeviceAllocator.set_device(val)
-                DeviceAllocator.ensure_triton_device(val)
+                DeviceAllocator.ensure_launch_device(val)
             else:
                 cur = DeviceAllocator.get_device()
                 if cur != val:

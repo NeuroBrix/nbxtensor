@@ -375,8 +375,8 @@ class _Worker:
         if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
             # what this process keeps parked on the card is room it does not use: given back to the driver before the
             # worker is refused (a run that filled the card holds its freed blocks in its pool)
-            from nbxtensor.memory import give_back_cached
-            give_back_cached(self.device[0])
+            from nbxtensor.memory import return_to_driver
+            return_to_driver(self.device[0])
             self.device = proof_device()
         if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
             free_mib = self.device[1] // (1024 * 1024)

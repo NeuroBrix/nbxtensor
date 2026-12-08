@@ -41,7 +41,7 @@ def test_a_kind_the_library_has_no_backend_for_is_refused():
 
 
 def test_empty_cache_of_every_device_is_the_pool_flush(monkeypatch):
-    monkeypatch.setattr(A, "empty_cache_pool", staticmethod(lambda: 4096))
+    monkeypatch.setattr(A, "release_cached", staticmethod(lambda: 4096))
     assert M.empty_cache() == 4096
 
 
@@ -62,13 +62,13 @@ def test_empty_cache_with_the_pool_off_frees_nothing(monkeypatch):
 
 
 def test_host_memory_has_no_device_pool_to_empty():
-    with pytest.raises(DeviceNotNamed, match="empty_host_pinned_cache"):
+    with pytest.raises(DeviceNotNamed, match="release_host_pinned"):
         M.empty_cache(Device("cpu", 0))
 
 
 def test_stats_are_the_existing_counters_in_one_record(monkeypatch):
-    monkeypatch.setattr(A, "memory_allocated", staticmethod(lambda d=None: {1: 100}[d]))
-    monkeypatch.setattr(A, "peak_memory_allocated", staticmethod(lambda d=None: {1: 300}[d]))
+    monkeypatch.setattr(A, "bytes_in_use", staticmethod(lambda d=None: {1: 100}[d]))
+    monkeypatch.setattr(A, "bytes_peak", staticmethod(lambda d=None: {1: 300}[d]))
     monkeypatch.setattr(A, "pool_cached_bytes", classmethod(lambda cls, d=None: {1: 40}[d]))
     monkeypatch.setattr(A, "host_pinned_allocated", staticmethod(lambda: 7))
     monkeypatch.setattr(A, "host_pinned_peak", staticmethod(lambda: 9))

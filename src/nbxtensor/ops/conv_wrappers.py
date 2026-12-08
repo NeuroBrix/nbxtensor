@@ -190,7 +190,7 @@ _POOL_BH, _POOL_BW = 4, 16                # avg_pool2d / max_pool2d
 # live simultaneously → 26-30 GB → single-GPU OOM at aten.convolution. When a
 # per-slice intermediate is at least this many bytes, it is dropped the moment
 # it is consumed so the live set falls to input + accumulator + one transient.
-# free_cuda is cudaFree, which blocks until the device is idle for the relevant
+# free_device is cudaFree, which blocks until the device is idle for the relevant
 # stream, so dropping a tensor whose producing/consuming kernel just ran is
 # async-safe (no UAF). GATED so small convs (Wan/Mochi/SANA at their validated
 # configs) keep the EXACT prior code path — no relocated free, byte- and

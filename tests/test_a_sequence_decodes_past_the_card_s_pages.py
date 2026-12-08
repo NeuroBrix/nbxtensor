@@ -9,7 +9,7 @@ import pytest
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.host_spill import HostSpill
-from nbxtensor.memory.paged_kv import PagedTritonKVCache
+from nbxtensor.memory.paged_kv import PagedKVCache
 from nbxtensor.tensor import Tensor
 
 LAYERS, HK, H, D, PT = 2, 2, 8, 64, 64
@@ -21,7 +21,7 @@ def _dev(a):
 
 def _cache(card_pages, budget=1 << 30):
     spill = HostSpill(LAYERS, HK, D, D, budget) if card_pages else None
-    return PagedTritonKVCache(LAYERS, HK, D, D, max_cache_len=PT, dtype=DType.float16, page_tokens=PT,
+    return PagedKVCache(LAYERS, HK, D, D, max_cache_len=PT, dtype=DType.float16, page_tokens=PT,
                               async_release=False, card_pages=card_pages, host_spill=spill)
 
 
@@ -175,7 +175,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda d: (log.append(("set", int(d))), real_set(d))[1]))
     spilled_uploads = []
 
-    real_malloc = DeviceAllocator.malloc_cuda
+    real_malloc = DeviceAllocator.alloc_device
 
     def malloc(nbytes, *a, **kw):                                          # where an upload's memory is taken
         if recording[0] and uploading[0]:
@@ -189,7 +189,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
         finally:
             uploading[0] = False
     recording, uploading = [False], [False]
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda", staticmethod(malloc))
+    monkeypatch.setattr(DeviceAllocator, "alloc_device", staticmethod(malloc))
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(from_numpy))
     real_spilled = paged_kv._chunk_attention_spilled
 

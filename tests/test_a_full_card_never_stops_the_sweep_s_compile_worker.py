@@ -117,7 +117,7 @@ class _Pool:
     def __init__(self, parked):
         self.parked, self.flushes = parked, 0
 
-    def empty_cache_pool(self):
+    def release_cached(self):
         self.flushes += 1
         freed, self.parked = self.parked, 0
         return freed
@@ -142,7 +142,7 @@ def _bounded(monkeypatch, worker, pool):
     monkeypatch.setattr(CB, "bound_s", lambda: 60.0)
     monkeypatch.setattr(CB, "_named", lambda k: True)
     monkeypatch.setattr(ew_proof_child, "_WORKER", worker)
-    monkeypatch.setattr(DeviceAllocator, "empty_cache_pool", staticmethod(pool.empty_cache_pool))
+    monkeypatch.setattr(DeviceAllocator, "release_cached", staticmethod(pool.release_cached))
 
 
 class _Named:

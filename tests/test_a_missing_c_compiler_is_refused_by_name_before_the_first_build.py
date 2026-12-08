@@ -144,7 +144,7 @@ def test_the_differential_arm_asks_before_it_reaches_tritons_driver(tmp_path, mo
     monkeypatch.setattr(C, "builds_with_a_c_compiler", lambda target=None: True)
     monkeypatch.setenv("CC", str(tmp_path / "gone"))
     with pytest.raises(C.NoCCompiler):
-        DeviceAllocator.ensure_triton_device(0)
+        DeviceAllocator.ensure_launch_device(0)
 
 
 def test_a_triton_cache_that_holds_the_helper_needs_no_compiler(tmp_path, monkeypatch):

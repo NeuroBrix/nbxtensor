@@ -1,6 +1,6 @@
-"""Reusable pinned host memory caching allocator (`CachingHostAllocator`).
+"""Reusable pinned host memory caching allocator (`HostPinnedPool`).
 
-Pure generic tensor/memory primitive (PyTorch `CachingHostAllocator` equivalent):
+Pure generic tensor/memory primitive (PyTorch `HostPinnedPool` equivalent):
 pools page-locked host allocations (`cudaMallocHost` / `hipHostMalloc`, or any
 injected `alloc_fn` / `free_fn` backend) by rounded size bucket so repeated
 pinned host allocations and frees avoid repeated OS page-locking syscalls.
@@ -32,7 +32,7 @@ def _default_free(ptr: int) -> None:
     DeviceAllocator._raw_free_host_pinned(ptr)
 
 
-class CachingHostAllocator:
+class HostPinnedPool:
     """Thread-safe bucketed cache for page-locked host memory allocations.
 
     Parameters
@@ -264,7 +264,7 @@ class CachingHostAllocator:
 # ---------------------------------------------------------------------------
 
 _DEFAULT_LOCK = threading.Lock()
-_DEFAULT_ALLOCATOR: Optional[CachingHostAllocator] = None
+_DEFAULT_ALLOCATOR: Optional[HostPinnedPool] = None
 
 
 def _env_max_pool_bytes() -> Optional[int]:
@@ -275,20 +275,20 @@ def _env_max_pool_bytes() -> Optional[int]:
     return val if val >= 0 else None
 
 
-def get_pinned_host_allocator() -> CachingHostAllocator:
-    """Return the process-wide default ``CachingHostAllocator``."""
+def host_pinned_pool() -> HostPinnedPool:
+    """Return the process-wide default ``HostPinnedPool``."""
     global _DEFAULT_ALLOCATOR
     if _DEFAULT_ALLOCATOR is None:
         with _DEFAULT_LOCK:
             if _DEFAULT_ALLOCATOR is None:
-                _DEFAULT_ALLOCATOR = CachingHostAllocator(
+                _DEFAULT_ALLOCATOR = HostPinnedPool(
                     max_pool_bytes=_env_max_pool_bytes(),
                 )
     return _DEFAULT_ALLOCATOR
 
 
-def set_pinned_host_allocator(allocator: Optional[CachingHostAllocator]) -> Optional[CachingHostAllocator]:
-    """Install a custom process-wide ``CachingHostAllocator`` (or ``None`` to reset).
+def set_host_pinned_pool(allocator: Optional[HostPinnedPool]) -> Optional[HostPinnedPool]:
+    """Install a custom process-wide ``HostPinnedPool`` (or ``None`` to reset).
 
     Returns the previously installed allocator. Primarily useful for tests and
     custom memory-capped environments.
@@ -300,22 +300,22 @@ def set_pinned_host_allocator(allocator: Optional[CachingHostAllocator]) -> Opti
         return prev
 
 
-def empty_host_pinned_cache() -> int:
-    """Release all cached buffers held by the default ``CachingHostAllocator``."""
+def release_host_pinned() -> int:
+    """Release all cached buffers held by the default ``HostPinnedPool``."""
     if _DEFAULT_ALLOCATOR is None:
         return 0
     return _DEFAULT_ALLOCATOR.empty_cache()
 
 
 def host_pinned_pool_stats() -> Dict[str, Optional[int]]:
-    """Return ``stats()`` for the default ``CachingHostAllocator``."""
-    return get_pinned_host_allocator().stats()
+    """Return ``stats()`` for the default ``HostPinnedPool``."""
+    return host_pinned_pool().stats()
 
 __all__ = [
     "DEFAULT_MIN_BUCKET_BYTES",
-    "CachingHostAllocator",
-    "get_pinned_host_allocator",
-    "set_pinned_host_allocator",
-    "empty_host_pinned_cache",
+    "HostPinnedPool",
+    "host_pinned_pool",
+    "set_host_pinned_pool",
+    "release_host_pinned",
     "host_pinned_pool_stats",
 ]

@@ -98,7 +98,7 @@ def _runtime_context() -> None:
     allocation): one unpooled byte allocated and freed, once per process."""
     if not _CONTEXT:
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.free_cuda(DeviceAllocator.malloc_cuda(1, pooled=False))
+        DeviceAllocator.free_device(DeviceAllocator.alloc_device(1, pooled=False))
         _CONTEXT.append(True)
 
 

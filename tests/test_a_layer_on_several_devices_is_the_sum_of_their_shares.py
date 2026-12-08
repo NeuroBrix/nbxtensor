@@ -79,7 +79,7 @@ def test_the_layer_is_the_sum_of_each_devices_share(held):
     tables = build_ptr_tables(*lists)
     assert len(tables.device_experts) == (1 if held == "one_device" else 2)
     DeviceAllocator.set_device(here)
-    DeviceAllocator.ensure_triton_device(here)
+    DeviceAllocator.ensure_launch_device(here)
     out = fused_moe_across_devices(
         Tensor.from_numpy(h, device=here), Tensor.from_numpy(idx.reshape(-1).astype(np.int64), device=here),
         Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, MOE_BLOCK_M, here)
@@ -100,7 +100,7 @@ def test_one_devices_pairs_keep_their_positions_in_the_layers_routing():
     if DeviceAllocator.device_count() == 0:
         pytest.skip("no accelerator on this machine")
     DeviceAllocator.set_device(0)
-    DeviceAllocator.ensure_triton_device(0)
+    DeviceAllocator.ensure_launch_device(0)
     flat_ids = np.random.default_rng(5).integers(0, E, size=T * K_ * 4).astype(np.int64)
     positions = np.where(np.isin(flat_ids, [1, 3]))[0]                  # this device holds experts 1 and 3
     assert 0 < len(positions) < flat_ids.size

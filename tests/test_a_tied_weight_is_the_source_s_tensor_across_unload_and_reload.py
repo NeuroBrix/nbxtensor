@@ -113,9 +113,9 @@ def _reads_the_shard(alias):
 def test_the_param_becomes_the_source_s_tensor_with_no_copy_and_no_allocation(tmp_path):
     """The bind puts the source's tensor itself at the param: same object and address, nothing allocated."""
     lm, head = _lm(tmp_path), _head(tmp_path)
-    before = memory.memory_allocated()
+    before = memory.bytes_in_use()
     assert memory.bind_tied(head, "lm_head.weight", lm, "embed_tokens.weight") is lm["embed_tokens.weight"]
-    assert memory.memory_allocated() == before, "the bind allocated"
+    assert memory.bytes_in_use() == before, "the bind allocated"
     assert head["lm_head.weight"] is lm["embed_tokens.weight"]
     assert memory.tied_params(head) == frozenset({"lm_head.weight"})
     np.testing.assert_array_equal(head["lm_head.weight"].numpy(), EMBED)

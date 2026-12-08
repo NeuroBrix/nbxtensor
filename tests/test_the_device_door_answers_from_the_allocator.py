@@ -1,7 +1,7 @@
 """`nbxtensor.device` is the application's door to the devices: each name answers from the allocator that holds the
 mechanism, with the same arguments, and a refusal of the runtime reaches the caller unchanged.
 
-Before (2026-11-13): the engine called `DeviceAllocator.set_device`, `get_device`, `ensure_triton_device`,
+Before (2026-11-13): the engine called `DeviceAllocator.set_device`, `get_device`, `ensure_launch_device`,
 `sync_device`, `device_synchronize`, `mem_get_info`, `device_count` and `most_free_device` itself, 64 times in 25
 files: the library's allocator class used as the engine's device API (the red line: the engine keeps policy and asks
 the library through its public names).
@@ -28,10 +28,10 @@ def calls(monkeypatch):
     record("device_count", 3)
     record("get_device", 2)
     record("set_device")
-    record("ensure_triton_device")
+    record("ensure_launch_device")
     record("sync_device")
     record("device_synchronize")
-    record("mem_get_info", (5, 9))
+    record("_mem_get_info", (5, 9))
     record("most_free_device", 1)
     return seen
 
@@ -45,8 +45,8 @@ def test_each_name_answers_from_its_mechanism(calls):
     device.synchronize()
     device.drain(0)
     device.drain()
-    assert calls == [("device_count", ()), ("get_device", ()), ("most_free_device", ()), ("mem_get_info", (1,)),
-                     ("mem_get_info", (None,)), ("set_device", (1,)), ("ensure_triton_device", (1,)),
+    assert calls == [("device_count", ()), ("get_device", ()), ("most_free_device", ()), ("_mem_get_info", (1,)),
+                     ("_mem_get_info", (None,)), ("set_device", (1,)), ("ensure_launch_device", (1,)),
                      ("sync_device", ()), ("device_synchronize", (0,)), ("device_synchronize", (None,))]
 
 
@@ -66,6 +66,6 @@ def test_the_door_exports_exactly_its_names():
     assert sorted(device.__all__) == sorted(["count", "current", "select", "select_for_launch", "synchronize",
                                              "drain", "mem_info", "most_free", "target_name",
                                              "install_shadow", "DevicesVisible", "declare_target",
-                                             "apple_gpu_limit", "release_device_context", "Device",
+                                             "unified_memory_limit", "release_device_context", "Device",
                                              "available", "properties", "DeviceProperties"])
     assert all(callable(getattr(device, n)) for n in device.__all__)

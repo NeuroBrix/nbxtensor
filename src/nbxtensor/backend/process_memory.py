@@ -10,7 +10,7 @@ the visible ones). A backend without such an accounting (HIP, Metal) or a driver
 For the one-time hardware-profile context measurement (`measure_runtime_context`), per-process NVML is primary whenever
 it reports a real figure (Linux, Windows TCC). On Windows WDDM, where NVML reports per-process `usedGpuMemory` as
 `NVML_VALUE_NOT_AVAILABLE` (`None`), `measure_runtime_context` measures the device-level NVML used-memory delta
-(`nvmlDeviceGetMemoryInfo`) around CUDA context initialization (`DeviceAllocator.mem_get_info`) inside a fresh child
+(`nvmlDeviceGetMemoryInfo`) around CUDA context initialization (`device.mem_info`) inside a fresh child
 Python process that has not yet opened a CUDA context on that device, retrying up to 3 attempts if transient desktop
 activity produces a non-positive delta. A non-positive delta is never clamped to 0: if all attempts yield `delta <= 0`
 or device-level NVML is unavailable, `measure_runtime_context` returns `None` so the caller refuses by name.
@@ -31,10 +31,10 @@ _NVML = None
 _WDDM_CHILD_PROBE = (
     "import json, sys; "
     "from nbxtensor.backend.process_memory import device_memory_info; "
-    "from nbxtensor.memory.allocator import DeviceAllocator; "
+    "from nbxtensor import device as _device; "
     "d = int(sys.argv[1]); "
     "before = device_memory_info(d); "
-    "_, total = DeviceAllocator.mem_get_info(d); "
+    "_, total = _device.mem_info(d); "
     "after = device_memory_info(d); "
     "out = None if (before is None or after is None or total is None or int(total) <= 0) "
     "else [int(total), int(after[2]) - int(before[2])]; "
@@ -166,16 +166,16 @@ def _measure_wddm_delta_in_child(device: int) -> Optional[Tuple[int, int]]:
 def measure_runtime_context(device: int, *, _wddm_attempts: int = 3) -> Optional[Tuple[int, int]]:
     """Measure `(runtime_total_bytes, runtime_context_bytes)` for the visible `device`.
 
-    Primary (Linux / Windows TCC): exact per-process NVML `usedGpuMemory` after `DeviceAllocator.mem_get_info(device)`
+    Primary (Linux / Windows TCC): exact per-process NVML `usedGpuMemory` after `device.mem_info(device)`
     opens the runtime's context and reports its addressable total.
     Fallback (Windows WDDM, where per-process NVML returns `None` / `NVML_VALUE_NOT_AVAILABLE`): device-level NVML
     `used` delta (`after - before`) measured in a fresh child Python process with no pre-existing CUDA context on
     `device`, retried up to `_wddm_attempts` times if transient desktop activity yields `delta <= 0`.
     Never clamps `delta <= 0` to 0: returns `None` if all attempts yield `delta <= 0` or NVML is unavailable.
     """
-    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor import device as _device
 
-    _, total = DeviceAllocator.mem_get_info(device)
+    _, total = _device.mem_info(device)
     if total is None or int(total) <= 0:
         return None
     total_b = int(total)

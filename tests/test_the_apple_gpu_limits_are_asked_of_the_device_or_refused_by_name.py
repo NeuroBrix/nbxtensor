@@ -73,7 +73,7 @@ def test_the_device_door_answers_with_the_one_reading_on_any_host():
     """An application asks the device door (`nbxtensor.device`), which answers from `device_limit` itself: the same
     value on a Mac, the same refusal by name on a host without Metal (review 1277-1: the test had no macOS gate)."""
     for key in ("working_set_bytes", "max_buffer_bytes"):
-        assert _answer(lambda: _device.apple_gpu_limit(key)) == _answer(lambda: metal_device.device_limit(key))
+        assert _answer(lambda: _device.unified_memory_limit(key)) == _answer(lambda: metal_device.device_limit(key))
 
 
 def test_a_limit_that_reads_zero_takes_only_itself(monkeypatch):

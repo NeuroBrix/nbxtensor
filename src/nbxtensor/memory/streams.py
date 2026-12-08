@@ -17,17 +17,17 @@ def _default_ops():
     return DeviceAllocator
 
 
-def _stream_handle(stream: Optional[Union["NBXStream", int]]) -> int:
+def _stream_handle(stream: Optional[Union["Stream", int]]) -> int:
     if stream is None:
         return 0
     return int(stream)
 
 
-def _event_handle(event: Union["NBXEvent", int]) -> int:
+def _event_handle(event: Union["Event", int]) -> int:
     return int(event)
 
 
-class NBXEvent:
+class Event:
     """Generic GPU ordering/timing event (equivalent to ``torch.cuda.Event``).
 
     Defaults to ``enable_timing=False`` to avoid timing-event overhead when only
@@ -65,7 +65,7 @@ class NBXEvent:
     def __int__(self) -> int:
         return self._handle
 
-    def record(self, stream: Optional[Union["NBXStream", int]] = None) -> None:
+    def record(self, stream: Optional[Union["Stream", int]] = None) -> None:
         """Record this event on ``stream`` (default stream 0 if omitted)."""
         self._ops.record_event(self._handle, _stream_handle(stream))
 
@@ -73,7 +73,7 @@ class NBXEvent:
         """Block the host thread until this event completes."""
         self._ops.event_synchronize(self._handle)
 
-    def elapsed_time(self, end_event: "NBXEvent") -> float:
+    def elapsed_time(self, end_event: "Event") -> float:
         """Return elapsed milliseconds from ``self`` to ``end_event``."""
         if not self._enable_timing or not getattr(end_event, "_enable_timing", True):
             raise RuntimeError(
@@ -99,7 +99,7 @@ class NBXEvent:
             pass
 
 
-class NBXStream:
+class Stream:
     """Generic GPU execution/copy stream (equivalent to ``torch.cuda.Stream``)."""
 
     __slots__ = ("_handle", "_device_idx", "_owns", "_ops", "_closed")
@@ -146,18 +146,18 @@ class NBXStream:
         """Block the host thread until all enqueued work on this stream finishes."""
         self._ops.stream_synchronize(self._handle)
 
-    def record_event(self, event: Optional[NBXEvent] = None) -> NBXEvent:
+    def record_event(self, event: Optional[Event] = None) -> Event:
         """Record ``event`` (or a newly created ordering event) on this stream."""
         if event is None:
-            event = NBXEvent(enable_timing=False, _ops=self._ops)
+            event = Event(enable_timing=False, _ops=self._ops)
         event.record(self)
         return event
 
-    def wait_event(self, event: Union[NBXEvent, int]) -> None:
+    def wait_event(self, event: Union[Event, int]) -> None:
         """Make this stream wait for ``event`` without blocking the host."""
         self._ops.stream_wait_event(self._handle, _event_handle(event))
 
-    def wait_stream(self, other: "NBXStream") -> None:
+    def wait_stream(self, other: "Stream") -> None:
         """Order all future work on ``self`` after all currently enqueued work on ``other``."""
         ev = other.record_event()
         try:
@@ -174,7 +174,7 @@ class NBXStream:
             self._ops.destroy_stream(self._handle)
             self._handle = 0
 
-    def __enter__(self) -> "NBXStream":
+    def __enter__(self) -> "Stream":
         return self
 
     def __exit__(self, exc_type, exc, tb) -> bool:
@@ -193,7 +193,7 @@ def copy_async(
     src,
     dst,
     *,
-    stream: Optional[Union[NBXStream, int]] = None,
+    stream: Optional[Union[Stream, int]] = None,
     non_blocking: bool = True,
     _ops: Any = None,
 ):
@@ -247,7 +247,7 @@ def copy_async(
     return dst
 
 __all__ = [
-    "NBXEvent",
-    "NBXStream",
+    "Event",
+    "Stream",
     "copy_async",
 ]

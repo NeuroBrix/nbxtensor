@@ -177,7 +177,7 @@ def _upload_int64_array(values, device_idx: int) -> 'Tensor':
     strided_copy / strided_scatter kernels.
 
     Zero-torch: goes through `Tensor.from_numpy`, which internally
-    uses `DeviceAllocator.malloc_cuda` + `DeviceAllocator.memcpy` (via
+    uses `DeviceAllocator.alloc_device` + `DeviceAllocator.memcpy` (via
     `_GPU_BACKENDS`).
 
     MEMOISED by value. The original form allocated, uploaded and freed a
@@ -457,7 +457,7 @@ class Tensor:
                  '_base',     # reference to parent tensor (prevents GC of underlying memory);
                               # also holds the numpy buffer for unpinned CPU tensors
                  '_pinned',   # True for pinned host memory (cudaMallocHost); used by __del__
-                              # to dispatch to free_host_pinned instead of free_cuda
+                              # to dispatch to free_host_pinned instead of free_device
                  '_elem_size',  # C6b: dtype_size(_dtype) cached at construction
                  '_contig',     # C6a: contiguity flag cached at construction
                  '_generation',  # the generation of its device's context its owned storage was made in
@@ -543,7 +543,7 @@ class Tensor:
             if _finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
                 return
             if self._device == 'cuda':
-                DeviceAllocator.free_cuda(ptr, self._device_idx, gen)
+                DeviceAllocator.free_device(ptr, self._device_idx, gen)
             elif self._device == 'cpu' and self._pinned:
                 # Pinned host memory allocated via cudaMallocHost.
                 DeviceAllocator.free_host_pinned(ptr)
@@ -798,14 +798,14 @@ class Tensor:
         if dev_idx is None:
             # No explicit device: allocate on the current one. Single
             # query, no switch, and the resolved idx is threaded into
-            # malloc_cuda so it does not re-query.
+            # alloc_device so it does not re-query.
             dev_idx = DeviceAllocator.get_device()
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+            ptr = DeviceAllocator.alloc_device(nbytes, dev_idx=dev_idx)
         elif dev_idx == _rt._cached_device_idx():
             # Explicit device already fully current (C2 cache invariant
             # guarantees the runtime device equals the cached idx): no
             # driver query, no switch.
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+            ptr = DeviceAllocator.alloc_device(nbytes, dev_idx=dev_idx)
         else:
             # Multi-GPU: allocate on the requested device, restore the
             # previous one after. The restore target comes from a real
@@ -814,7 +814,7 @@ class Tensor:
             cur = DeviceAllocator.get_device()
             if cur != dev_idx:
                 DeviceAllocator.set_device(dev_idx)
-            ptr = DeviceAllocator.malloc_cuda(nbytes, dev_idx=dev_idx)
+            ptr = DeviceAllocator.alloc_device(nbytes, dev_idx=dev_idx)
             if cur != dev_idx:
                 DeviceAllocator.set_device(cur)
 
@@ -825,7 +825,7 @@ class Tensor:
     def zeros(shape, dtype=None, device='cuda') -> 'Tensor':
         t = Tensor.empty(shape, dtype, device)
         if t._nbytes > 0:
-            DeviceAllocator.memset_cuda(t._data_ptr, 0, t._nbytes)
+            DeviceAllocator.fill_device_bytes(t._data_ptr, 0, t._nbytes)
         return t
 
     @staticmethod
@@ -905,7 +905,7 @@ class Tensor:
                                  f"never read as device 0")
             DeviceAllocator.set_device(int(named.group(1)) if named else device)
         dev_idx = DeviceAllocator.get_device()
-        ptr = DeviceAllocator.malloc_cuda(nbytes)
+        ptr = DeviceAllocator.alloc_device(nbytes)
         # H2D copy
         DeviceAllocator.memcpy(ptr, arr_c.ctypes.data, nbytes, kind=1)
         return Tensor(ptr, shape, contiguous_strides(shape), nbx_dt, 'cuda',
@@ -1045,7 +1045,7 @@ class Tensor:
             return self
         src = self if self.spans_densely() else self.contiguous()
         DeviceAllocator.set_device(device_idx)
-        ptr = DeviceAllocator.malloc_cuda(src._nbytes)
+        ptr = DeviceAllocator.alloc_device(src._nbytes)
         if src._nbytes > 0:
             # kind: 1 = H2D if source is CPU, 3 = D2D if source is GPU.
             kind = 1 if src._device == 'cpu' else 3
@@ -1073,7 +1073,7 @@ class Tensor:
             return self
         src = self if self.spans_densely() else self.contiguous()
         DeviceAllocator.set_device(device_idx)
-        ptr = DeviceAllocator.malloc_cuda(src._nbytes)
+        ptr = DeviceAllocator.alloc_device(src._nbytes)
         if src._nbytes > 0:
             kind = 1 if src._device == 'cpu' else 3
             stream_handle = int(stream) if stream is not None else 0
@@ -1593,7 +1593,7 @@ class Tensor:
         if value == 0 and self.is_contiguous():
             # Bytes zero only over a contiguous span: on a strided view the span from data_ptr() is not the view's
             # elements (it zeroes ones outside the view and misses ones inside), so a view goes to the kernel.
-            DeviceAllocator.memset_cuda(self.data_ptr(), 0, self._nbytes)
+            DeviceAllocator.fill_device_bytes(self.data_ptr(), 0, self._nbytes)
             return self
         # Non-zero fill, or a strided view, via the pure-Triton fill_kernel.
         return _fill_constant(self, value)

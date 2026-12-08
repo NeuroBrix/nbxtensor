@@ -140,7 +140,7 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     if not entry or str(entry.get("architecture")) != architecture:
         return None                                  # no rule for this class: nothing is read, the caller measures
     from nbxtensor.memory.allocator import DeviceAllocator
-    free_b, total_b = DeviceAllocator.mem_get_info(device)
+    free_b, total_b = DeviceAllocator._mem_get_info(device)
     context = _context_bytes(profile)
     others = max(0, int(total_b) - int(free_b) - DeviceAllocator._cuda_live_bytes.get(device, 0) - context)
     if others and ("others", device) not in _SAID:

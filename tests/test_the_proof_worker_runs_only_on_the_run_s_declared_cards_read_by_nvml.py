@@ -101,7 +101,7 @@ def host(monkeypatch):
         raise AssertionError("set_device/mem_get_info: a context was opened on a card to read its free memory")
 
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(_no_context))
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(_no_context))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(_no_context))
     drv = CudaDriver.__new__(CudaDriver)
     drv.lib = _FakeCuda(visible)
     monkeypatch.setattr(CudaDriver, "instance", classmethod(lambda cls: drv))
@@ -140,7 +140,7 @@ def test_the_candidates_are_only_the_cards_the_run_declared(host, monkeypatch):
     # that card is the full one (341 MiB free): what the process keeps parked there is given back first (here none, so
     # it stays full), then the worker is refused there by name, never moved to the emptier board 3
     import nbxtensor.memory as _memory
-    monkeypatch.setattr(_memory, "give_back_cached", lambda dev: None)
+    monkeypatch.setattr(_memory, "return_to_driver", lambda dev: None)
     with pytest.raises(ew_proof_child.ProofCouldNotRun, match="proof card 0"):
         _started_env(monkeypatch)
     ew_proof_child.declare_proof_cards([2])

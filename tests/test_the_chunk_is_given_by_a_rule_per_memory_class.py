@@ -91,7 +91,7 @@ def test_the_engine_s_two_argument_call_reads_the_architecture_from_the_profile_
     from nbxtensor.memory import trace_replay
     from nbxtensor.memory.allocator import DeviceAllocator
     monkeypatch.setattr(trace_replay, "vmm_granularity", lambda dev: 2 * MiB)
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", staticmethod(lambda dev: (V100_16 - CONTEXT, V100_16)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda dev: (V100_16 - CONTEXT, V100_16)))
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})
     files = iter([{"architecture": "volta", "memory": {"runtime_context_mb": 306}},
                   {"architecture": "turing", "memory": {"runtime_context_mb": None}}, {}])

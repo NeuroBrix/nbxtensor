@@ -1,4 +1,4 @@
-"""Cardless unit tests for CachingHostAllocator and async DMA stream/event primitives.
+"""Cardless unit tests for HostPinnedPool and async DMA stream/event primitives.
 
 100% CPU-only (no CUDA driver required): uses injected mock backend alloc/free
 and stream/event/memcpy_async ops. Also enforces the zero-torch AST invariant
@@ -16,16 +16,16 @@ import pytest
 
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import (
-    CachingHostAllocator,
-    NBXEvent,
-    NBXStream,
+    HostPinnedPool,
+    Event,
+    Stream,
     copy_async,
-    empty_host_pinned_cache,
-    get_pinned_host_allocator,
+    release_host_pinned,
+    host_pinned_pool,
     host_pinned_pool_stats,
 )
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.memory.pinned_pool import set_pinned_host_allocator
+from nbxtensor.memory.pinned_pool import set_host_pinned_pool
 from nbxtensor.tensor import Tensor
 
 
@@ -126,13 +126,13 @@ class FakeStreamOps:
 
 
 # ---------------------------------------------------------------------------
-# 1. CachingHostAllocator tests
+# 1. HostPinnedPool tests
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
 def test_bucket_rounding():
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
 
     assert pool.bucket_size(0) == 0
     assert pool.bucket_size(1) == 4096
@@ -149,7 +149,7 @@ def test_bucket_rounding():
 @pytest.mark.cardless
 def test_bucket_reuse_and_stats():
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
 
     assert pool.alloc(0) == 0
     p1 = pool.alloc(1024)  # bucket 4096 -> miss
@@ -187,7 +187,7 @@ def test_bucket_reuse_and_stats():
 @pytest.mark.cardless
 def test_max_pool_bytes_lru_eviction():
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(
+    pool = HostPinnedPool(
         alloc_fn=backend.alloc,
         free_fn=backend.free,
         max_pool_bytes=8192,
@@ -229,7 +229,7 @@ def test_max_pool_bytes_lru_eviction():
 @pytest.mark.cardless
 def test_empty_cache_frees_all_cached_and_preserves_live():
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
 
     p_live = pool.alloc(4096)
     p_cached_a = pool.alloc(4096)
@@ -259,7 +259,7 @@ def test_empty_cache_frees_all_cached_and_preserves_live():
 def test_oom_flushes_cache_and_retries():
     # Fail on the 2nd backend alloc call; cache flush allows retry (3rd call) to succeed.
     backend = FakeHostBackend(fail_on_call=2)
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
 
     p1 = pool.alloc(4096)
     pool.free(p1, 4096)
@@ -275,7 +275,7 @@ def test_oom_flushes_cache_and_retries():
 @pytest.mark.cardless
 def test_thread_safety_concurrent_alloc_free():
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(
+    pool = HostPinnedPool(
         alloc_fn=backend.alloc,
         free_fn=backend.free,
         max_pool_bytes=64 * 1024,
@@ -328,10 +328,10 @@ def _pool_path(monkeypatch):
 def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
     _pool_path(monkeypatch)
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
-    prev = set_pinned_host_allocator(pool)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
+    prev = set_host_pinned_pool(pool)
     try:
-        assert get_pinned_host_allocator() is pool
+        assert host_pinned_pool() is pool
 
         t1 = Tensor.empty_cpu((1024,), DType.float32, pinned=True)
         assert t1.is_pinned
@@ -339,7 +339,7 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
         assert host_pinned_pool_stats()["cache_misses"] == 1
         assert DeviceAllocator.host_pinned_allocated() == 4096
 
-        # Finalizing t1 returns its pinned buffer back into CachingHostAllocator.
+        # Finalizing t1 returns its pinned buffer back into HostPinnedPool.
         del t1
         gc.collect()
         assert DeviceAllocator.host_pinned_allocated() == 0
@@ -354,28 +354,28 @@ def test_tensor_empty_cpu_pinned_and_finalization_reuses_pool(monkeypatch):
 
         del t2
         gc.collect()
-        freed = empty_host_pinned_cache()
+        freed = release_host_pinned()
         assert freed == 4096
         assert backend.live == {}
     finally:
-        set_pinned_host_allocator(prev)
+        set_host_pinned_pool(prev)
 
 
 # ---------------------------------------------------------------------------
-# 3. NBXStream, NBXEvent, copy_async, and Tensor.to(non_blocking=True)
+# 3. Stream, Event, copy_async, and Tensor.to(non_blocking=True)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.cardless
 def test_stream_and_event_primitives():
     ops = FakeStreamOps()
-    s1 = NBXStream(device_idx=1, _ops=ops)
-    s2 = NBXStream(device_idx=0, _ops=ops)
+    s1 = Stream(device_idx=1, _ops=ops)
+    s2 = Stream(device_idx=0, _ops=ops)
     assert s1.device_idx == 1
     assert int(s1) == s1.handle
     assert ops.current_device == 0  # restored after creating s1 on device 1
 
     ev = s1.record_event()
-    assert isinstance(ev, NBXEvent)
+    assert isinstance(ev, Event)
     assert ev.enable_timing is False
     assert ("record_event", ev.handle, s1.handle) in ops.log
 
@@ -390,8 +390,8 @@ def test_stream_and_event_primitives():
     with pytest.raises(RuntimeError):
         ev.elapsed_time(ev)
 
-    t_start = NBXEvent(enable_timing=True, _ops=ops)
-    t_end = NBXEvent(enable_timing=True, _ops=ops)
+    t_start = Event(enable_timing=True, _ops=ops)
+    t_end = Event(enable_timing=True, _ops=ops)
     t_start.record(s1)
     t_end.record(s1)
     t_end.synchronize()
@@ -413,7 +413,7 @@ def test_stream_and_event_primitives():
 @pytest.mark.cardless
 def test_copy_async_h2d_d2h_d2d_and_validation():
     ops = FakeStreamOps()
-    s = NBXStream(handle=777, _ops=ops)
+    s = Stream(handle=777, _ops=ops)
 
     cpu_t = Tensor(0x2000, (16,), (1,), DType.float32, "cpu", owns_data=False, pinned=True)
     gpu_a = Tensor(0x3000, (16,), (1,), DType.float32, "cuda", owns_data=False, device_idx=0)
@@ -450,11 +450,11 @@ def test_copy_async_h2d_d2h_d2d_and_validation():
 def test_tensor_to_non_blocking_with_stream(monkeypatch):
     _pool_path(monkeypatch)
     ops = FakeStreamOps()
-    s = NBXStream(handle=888, _ops=ops)
+    s = Stream(handle=888, _ops=ops)
 
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(ops.set_device))
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda", staticmethod(lambda n: 0x9000))
-    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda p, *owner: None))
+    monkeypatch.setattr(DeviceAllocator, "alloc_device", staticmethod(lambda n: 0x9000))
+    monkeypatch.setattr(DeviceAllocator, "free_device", staticmethod(lambda p, *owner: None))
     monkeypatch.setattr(DeviceAllocator, "memcpy_async", staticmethod(ops.memcpy_async))
 
     cpu_t = Tensor(0x2000, (8,), (1,), DType.float32, "cpu", owns_data=False, pinned=True)
@@ -471,8 +471,8 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
 
     # Explicit D2H via `.to("cpu", non_blocking=True, stream=s)` uses pinned host pool + async memcpy.
     backend = FakeHostBackend()
-    pool = CachingHostAllocator(alloc_fn=backend.alloc, free_fn=backend.free)
-    prev = set_pinned_host_allocator(pool)
+    pool = HostPinnedPool(alloc_fn=backend.alloc, free_fn=backend.free)
+    prev = set_host_pinned_pool(pool)
     try:
         back = gpu_t.to("cpu", non_blocking=True, stream=s)
         assert back._device == "cpu"
@@ -482,7 +482,7 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
         gc.collect()
         assert pool.empty_cache() == 4096
     finally:
-        set_pinned_host_allocator(prev)
+        set_host_pinned_pool(prev)
 
 
 # ---------------------------------------------------------------------------

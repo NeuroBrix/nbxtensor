@@ -188,7 +188,7 @@ _DEVICE_PROBES = (("metal", "nbxtensor.backend.metal_device.metal_device_availab
 # CURRENT-DEVICE CACHE (P-KERNEL-LAUNCH-HYGIENE C2)
 # ============================================================================
 #
-# `ensure_triton_device` is called before every Triton kernel launch
+# `ensure_launch_device` is called before every Triton kernel launch
 # (via `set_device`). The cudaSetDevice + triton set_current_device
 # pair is pure overhead when the device is already current, so we cache
 # the last device index that was fully synchronised (runtime device AND
@@ -197,7 +197,7 @@ _DEVICE_PROBES = (("metal", "nbxtensor.backend.metal_device.metal_device_availab
 # Cache invariant: `_cached_device_idx() == idx` (per-thread) implies the CUDA/HIP
 # runtime current device is `idx` AND Triton's active driver device is
 # `idx`. Every NeuroBrix-side device change maintains the invariant:
-#   - `ensure_triton_device` refreshes the cache after a full sync;
+#   - `ensure_launch_device` refreshes the cache after a full sync;
 #   - `DeviceAllocator.set_device` (the single choke point for runtime-
 #     only switches) invalidates the cache when it switches to a device
 #     that differs from the cached one (it does not touch Triton's
@@ -225,11 +225,11 @@ def _cached_device_idx() -> Optional[int]:
 
 
 def invalidate_current_device_cache() -> None:
-    """Drop the ensure_triton_device fast-path cache (this thread).
+    """Drop the ensure_launch_device fast-path cache (this thread).
 
     Call after any device switch that does not go through
-    `DeviceAllocator.set_device` / `ensure_triton_device`, so the next
-    `ensure_triton_device` performs the full runtime + Triton sync.
+    `DeviceAllocator.set_device` / `ensure_launch_device`, so the next
+    `ensure_launch_device` performs the full runtime + Triton sync.
     """
     _DEVICE_CACHE.idx = None
 
@@ -246,7 +246,7 @@ def set_device(t):
     the contract.
     """
     if hasattr(t, '_device_idx'):
-        _alloc.DeviceAllocator.ensure_triton_device(t._device_idx)
+        _alloc.DeviceAllocator.ensure_launch_device(t._device_idx)
 
 
 #: This engine names its backends for the vendor RUNTIME it loads (`cuda`, `hip`,
