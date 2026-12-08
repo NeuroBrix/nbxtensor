@@ -155,3 +155,6 @@ def from_dlpack(obj: Any, device: Optional[Any] = None):
     view = NBXTensor(address, shape, strides, getattr(NBXDtype, dtype), "cuda", owns_data=False, device_idx=card,
                      base=owner)
     return view.contiguous()                            # the library's own strided copy, on the card
+
+
+__all__ = ["from_dlpack"]

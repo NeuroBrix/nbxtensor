@@ -69,3 +69,6 @@ class ShardMaps:
             raise RuntimeError("ZERO FALLBACK: a copied host tensor is no view of a mapped weight file — nothing to "
                                "give back, and nothing should have been copied from it")
         return drop_pages(*span)
+
+
+__all__ = ["ShardMaps", "can_drop_pages", "drop_pages"]

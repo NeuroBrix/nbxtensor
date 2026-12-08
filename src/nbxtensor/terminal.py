@@ -88,3 +88,6 @@ def set_level(level: int, roots: Sequence[str], tracebacks: Optional[bool] = Non
 def tracebacks() -> bool:
     """True when an error's traceback is printed (`-vv`, `NBX_LOG=debug`)."""
     return _TRACEBACKS[0]
+
+
+__all__ = ["LogLevelRefused", "configure", "env_level", "resolve", "set_level", "tracebacks", "verbosity"]

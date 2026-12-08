@@ -127,3 +127,6 @@ def _session_of_this_backend():
         return cuda_profile.open_session(), cuda_profile.close_session
     raise RuntimeError(f"ZERO FALLBACK: per-kernel GPU time is measured on Metal and on CUDA; this backend is "
                        f"{backend!r}")
+
+
+__all__ = ["KernelTimes", "kernel_times", "ranked_call"]

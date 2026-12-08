@@ -25,6 +25,8 @@ SAY_AT_RUN = 6
 
 
 class StepStabilizer:
+    """Sizes and serves the step slab (runs 1-2 pass, run 3 measures, runs 4+ carve from the recycled StepSlab)."""
+
     def __init__(self, state, label: str):
         self.state = state
         self.label = label                       # how the debug lines name the sequence
