@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **A kernel compile or proof stopped from outside no longer answers the next one**: when a run stops waiting for
+  its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
+  job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
+  is now said by its meaning.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and
