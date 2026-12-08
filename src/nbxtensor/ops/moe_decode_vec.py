@@ -67,6 +67,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import fits_shared_memory, nbx_autotune
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The half-precision band's tiles, candidates the certification measures per key: the ladder the band was first
 # measured over (BLOCK_N {16, 32, 64} x BLOCK_K {64, 128, 256} x warps {2, 4, 8}, Qwen3-30B-A3B's experts on a V100,
@@ -82,6 +83,7 @@ def _prune_half_vec(configs, named_args, **kwargs):
     return [c for c in configs if fits_shared_memory(4 * c.kwargs['BLOCK_K'] * c.kwargs['BLOCK_N'])]
 
 
+@kernel_identity("moe_decode_vec.gateup_vec")
 @triton.jit
 def moe_gateup_vec_kernel(
     x_ptr,            # [K] activation (fp16/fp32)
@@ -158,6 +160,7 @@ def moe_gateup_vec_kernel(
     tl.store(h_ptr + pid_e * N + offs_n, h, mask=mask_n)
 
 
+@kernel_identity("moe_decode_vec.down_combine_vec")
 @triton.jit
 def moe_down_combine_vec_kernel(
     h_ptr,            # [TOP_K, Kd] fp32 — kernel 1's output
@@ -217,6 +220,7 @@ def moe_down_combine_vec_kernel(
     tl.store(out_ptr + offs_n, acc, mask=mask_n)
 
 
+@kernel_identity("moe_decode_vec.down_split_vec")
 @triton.jit
 def moe_down_split_vec_kernel(
     h_ptr, topk_ids_ptr, topk_w_ptr,
@@ -270,6 +274,7 @@ def moe_down_split_vec_kernel(
 
 
 @nbx_autotune(configs=_PART_REDUCE_CONFIGS, key=['N', 'TOP_K'], cache_results=True)
+@kernel_identity("moe_decode_vec.part_reduce")
 @triton.jit
 def moe_part_reduce_kernel(
     part_ptr, out_ptr, N,
@@ -303,6 +308,7 @@ def moe_part_reduce_kernel(
 
 @nbx_autotune(configs=_HALF_VEC_CONFIGS, key=['K', 'N', 'TOP_K', 'W_BF16'],
               prune_configs_by={'early_config_prune': _prune_half_vec}, cache_results=True)
+@kernel_identity("moe_decode_vec.gateup_vec_half")
 @triton.jit
 def moe_gateup_vec_half_kernel(
     x_ptr,            # [K] activation
@@ -342,6 +348,7 @@ def moe_gateup_vec_half_kernel(
 
 @nbx_autotune(configs=_HALF_VEC_CONFIGS, key=['Kd', 'N', 'TOP_K', 'W_BF16'],
               prune_configs_by={'early_config_prune': _prune_half_vec}, cache_results=True)
+@kernel_identity("moe_decode_vec.down_split_vec_half")
 @triton.jit
 def moe_down_split_vec_half_kernel(
     h_ptr,            # [TOP_K, Kd] fp32 — the gateup output

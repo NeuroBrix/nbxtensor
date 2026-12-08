@@ -15,8 +15,10 @@ from nbxtensor.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401
 
 
 from ._common import sigmoid
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 @tile_independent
+@kernel_identity("glu.forward")
 @triton.jit
 def glu_forward_kernel(
     input1_ptr, input2_ptr, output_ptr,

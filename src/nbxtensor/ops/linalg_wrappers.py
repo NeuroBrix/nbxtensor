@@ -176,6 +176,7 @@ import math
 from nbxtensor.ops import elementwise_wrappers as _ew
 from nbxtensor.ops import wrappers as _core
 import logging
+from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
 # gridDim.z architectural bound — 65535 on both CUDA and HIP (an API
@@ -429,7 +430,7 @@ def matrix_unit_runs(tuner, args, kwargs):
     oracle and time it (the certificate then names the unit's fastest tile; the unit itself is the rule's, never the
     faster of the two routes). Empty where the rule gives the GEMM to the FMA kernel."""
     from nbxtensor.ops import autotune_certified as _cert
-    if getattr(getattr(tuner, "base_fn", None), "__name__", None) not in ("matmul_kernel", "addmm_kernel"):
+    if _name_of(tuner) not in ("matmul", "matmul.addmm"):
         return []
     named = dict(zip(tuner.arg_names, args))
     a, b, c = named["a_ptr"], named["b_ptr"], named["c_ptr"]

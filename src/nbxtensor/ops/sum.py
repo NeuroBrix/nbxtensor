@@ -5,10 +5,12 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops._configs import nbx_autotune, row_reduce_configs, prune_row_reduce
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 @nbx_autotune(configs=row_reduce_configs(), key=['BATCH_BUCKET', 'FEAT_BUCKET'],
               prune_configs_by={'early_config_prune': prune_row_reduce}, cache_results=True)
+@kernel_identity("sum.forward")
 @triton.jit
 def sum_forward_kernel(
     input_ptr, output_ptr,

@@ -11,8 +11,10 @@ Grid: (ceil(num_output_elements / BLOCK_SIZE),)
 import triton
 import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("repeat.rank1")
 @triton.jit
 def repeat_1d_kernel(
     in_ptr, out_ptr,
@@ -38,6 +40,7 @@ def repeat_1d_kernel(
     tl.store(out_ptr + out_offset, val, mask=mask)
 
 
+@kernel_identity("repeat.rank2")
 @triton.jit
 def repeat_2d_kernel(
     in_ptr, out_ptr,
@@ -65,6 +68,7 @@ def repeat_2d_kernel(
     tl.store(out_ptr + out_offset, val, mask=mask)
 
 
+@kernel_identity("repeat.rank3")
 @triton.jit
 def repeat_3d_kernel(
     in_ptr, out_ptr,
@@ -96,6 +100,7 @@ def repeat_3d_kernel(
     tl.store(out_ptr + out_offset, val, mask=mask)
 
 
+@kernel_identity("repeat.rank4")
 @triton.jit
 def repeat_4d_kernel(
     in_ptr, out_ptr,

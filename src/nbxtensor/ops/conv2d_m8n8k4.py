@@ -30,8 +30,10 @@ from triton.experimental.gluon import language as gl
 
 from .mma_m8n8k4 import acc_rows_cols, mma_k4, stage_k_inner
 from .matmul_m8n8k4 import _bcast_cols, _bcast_rows, _stage_split, mm_layouts
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("conv2d_m8n8k4")
 @gluon.jit
 def conv2d_m8n8k4_kernel(
     X, Wt, Bias, C,
@@ -144,6 +146,7 @@ def conv2d_m8n8k4_kernel(
              acc.to(C.dtype.element_ty), mask=mask)
 
 
+@kernel_identity("conv2d_m8n8k4.gather")
 @gluon.jit
 def _gather(X, xrow, ih0, iw0, ma, ka1, k0, K, IH, IW, stride_xc, stride_xh, stride_xw,
             KHW: gl.constexpr, KW: gl.constexpr, DH: gl.constexpr, DW: gl.constexpr):

@@ -23,6 +23,7 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 #: The contract this kernel enforces: the message the wrapper registers as the kernel's fault code (`backend/faults.fault_channel`).
@@ -51,6 +52,7 @@ _index_put_recipe.description = "index_put(N values into R rows of T, in-range r
 
 @synthetic(_index_put_recipe)
 @tile_dependent("duplicate indices write one address (an accumulate, or the last writer)")
+@kernel_identity("index_put")
 @triton.jit
 def index_put_kernel(
     out_ptr, idx_ptr, val_ptr,

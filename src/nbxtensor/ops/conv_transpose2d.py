@@ -21,8 +21,10 @@ import triton.language as tl
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import holds  # noqa: E402  helpers of the synthetic recipes
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("conv_transpose2d")
 @triton.jit
 def conv_transpose2d_kernel(
     input_ptr,       # (N, C_in, IH, IW) contiguous
@@ -188,6 +190,7 @@ _col2im1d_recipe.description = ("col2im1d: L_out nearest the count by the transp
 
 @synthetic(_col2im1d_recipe)
 @tile_independent
+@kernel_identity("conv_transpose2d.col2im1d")
 @triton.jit
 def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad,
                     BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr):

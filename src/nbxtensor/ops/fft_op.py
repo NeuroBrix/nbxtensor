@@ -23,6 +23,7 @@ import triton.language as tl
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor.ops.ew_synthetic import fit, holds  # noqa: E402  helpers of the synthetic recipes
 from nbxtensor.ops.ew_synthetic import flat
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _as_int(S, name, v):
@@ -82,6 +83,7 @@ _bit_reverse_recipe.description = "fft rows: total = rows x N (N a power of 2), 
 
 @synthetic(_bit_reverse_recipe)
 @tile_independent
+@kernel_identity("fft.bit_reverse_rows")
 @triton.jit
 def bit_reverse_rows_kernel(
     real_in, imag_in, real_out, imag_out,
@@ -140,6 +142,7 @@ _fft_stage_recipe.description = "fft stage: pairs = rows x N/2 (N a power of two
 
 @synthetic(_fft_stage_recipe)
 @tile_independent
+@kernel_identity("fft.stage_rows")
 @triton.jit
 def fft_stage_rows_kernel(
     real_ptr, imag_ptr,
@@ -199,6 +202,7 @@ def fft_stage_rows_kernel(
 # `scale` a drawn float, grid cdiv(n_elements, tile) as the call site's `_1d_grid(total)`.
 @synthetic(flat("n_elements"))
 @tile_independent
+@kernel_identity("fft.scale")
 @triton.jit
 def scale_kernel(
     real_ptr, imag_ptr,

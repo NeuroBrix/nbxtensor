@@ -165,7 +165,7 @@ def _announce_first_sweep(tuned):
             # never the autotuner's sweep behind a skipped lookup (the certified-only door, 2026-11-03)
             if _confirm:
                 from nbxtensor.ops import autotune_certified as _cert
-                qual = _atc.qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", "?")
+                qual = _atc.qual_of(tuned)
                 raise _cert.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
                                             f"({type(exc).__name__}: {exc}) — nothing to look up, never a sweep") from exc
             key = None
@@ -176,7 +176,7 @@ def _announce_first_sweep(tuned):
             _census.record(tuned, key)     # every launch offers its key; the observer of this call
         if key is not None and key not in cache:
             from nbxtensor.ops import autotune_certified as _cert
-            qual = _atc.qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", "?")
+            qual = _atc.qual_of(tuned)
             try:
                 # the card this launch executes on: its tensor's device, read in
                 # the Prism profile — its memory class's own proof is served

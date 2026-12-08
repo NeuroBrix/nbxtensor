@@ -16,6 +16,7 @@ import triton.language as tl
 
 
 from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 def _basis_launch(S):
@@ -59,6 +60,7 @@ _idft_basis_launch.description = "idft basis: as dft basis, n_even 0 / 1 as the 
 
 @synthetic(_basis_launch)
 @tile_independent
+@kernel_identity("dft.rfft_matrix")
 @triton.jit
 def dft_rfft_matrix_kernel(
     cos_ptr,      # (N_bins, N) — cos(2π k n / N)
@@ -85,6 +87,7 @@ def dft_rfft_matrix_kernel(
 
 @synthetic(_idft_basis_launch)
 @tile_independent
+@kernel_identity("dft.idft_c2r_matrix")
 @triton.jit
 def idft_c2r_matrix_kernel(
     cos_ptr,      # (N_bins, N) — weight_k cos(2π k n / N) / N

@@ -18,8 +18,10 @@ import nbxtensor.ops._launch_seam  # noqa: F401  this module's launches go throu
 from triton.experimental.gluon import language as gl
 
 from .mma_m8n8k4 import acc_rows_cols, mma_k4, stage_k_inner, stage_k_outer
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("fused_moe_m8n8k4")
 @gluon.jit
 def fused_moe_m8n8k4_kernel(
     A, expert_ptrs, C, topk_w, sorted_ids, expert_ids, num_post_padded,

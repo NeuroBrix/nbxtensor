@@ -16,6 +16,7 @@ from nbxtensor.ops.ew_tile import synthetic, tile_dependent, tile_independent  #
 
 from nbxtensor.ops._configs import nbx_autotune
 from nbxtensor.ops._common import sigmoid
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The tile of a fused MoE launch beyond its row block: BLOCK_SIZE_M is the alignment's block (`moe_align_block_size`,
 # the caller's), every other parameter a candidate the certification measures per key — the former fixed tile
@@ -32,6 +33,7 @@ _FUSED_MOE_KEY = ['N', 'K', 'NV_BUCKET', 'NUM_EXPERTS', 'MUL_ROUTED_WEIGHT', 'TO
 
 
 @nbx_autotune(configs=_FUSED_MOE_CONFIGS, key=_FUSED_MOE_KEY, cache_results=True)
+@kernel_identity("fused_moe")
 @triton.jit
 def fused_moe_kernel(
     # Pointers to matrices
@@ -143,6 +145,7 @@ def fused_moe_kernel(
     tl.store(c_ptrs, accumulator, mask=c_mask)
 
 
+@kernel_identity("fused_moe.wna16")
 @triton.jit
 def fused_moe_wna16_kernel(
     a_ptr,                          # activations [M, K]
@@ -263,6 +266,7 @@ def fused_moe_wna16_kernel(
     tl.store(c_ptrs, accumulator, mask=c_mask)
 
 
+@kernel_identity("fused_moe.fp32b")
 @triton.jit
 def fused_moe_fp32b_kernel(
     a_ptr,
@@ -359,6 +363,7 @@ def fused_moe_fp32b_kernel(
     tl.store(c_ptrs, accumulator, mask=c_mask)
 
 
+@kernel_identity("fused_moe.silu_and_mul")
 @triton.jit
 def silu_and_mul_kernel(
     input_ptr, output_ptr,
@@ -416,6 +421,7 @@ _silu_mul_split_recipe.description = "silu*up split: [M, N], N = count, M 1/2/16
 
 @synthetic(_silu_mul_split_recipe)
 @tile_independent
+@kernel_identity("fused_moe.silu_mul_split")
 @triton.jit
 def silu_mul_split_kernel(
     gate_ptr, up_ptr, output_ptr,
