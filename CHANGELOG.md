@@ -116,6 +116,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The three kernels of the long-sequence linear-attention path can now be certified on a card**, as the serial
+  scan can: each is drawn at the calls the op is known to take and every candidate is judged against its own exact
+  stage, read from the very buffers the kernels before it wrote, on every buffer it writes and on the call without a
+  state too. Before, certification stopped on these three kernels with no way to draw them. A long call of these
+  kernels is now checked against the same exact stages on a few row windows when it is too large to check whole;
+  before, it was decided by agreement between candidates, and the step that writes over its own input gave each
+  candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
+  scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
+  both interpreters and the memory the reference found free.
 - **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
   (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
   read its output length past the end of an empty buffer.

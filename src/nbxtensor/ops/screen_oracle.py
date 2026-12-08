@@ -224,7 +224,18 @@ ORACLES.update({
 #: CONSENSUS or to no screen at all, while an under-budget one read its WHOLE input in float64
 #: (a 128-channel 2048x1024 input: 2.1 GB, the reference Apple Silicon host's 27.5 GB footprint). A kernel absent from
 #: this set falls back to windowed consensus, announced, rather than to nothing.
-ROW_WINDOWABLE = {"matmul", "matmul.addmm"} | set(_conv.ROW_ORACLES)
+from nbxtensor.ops.oracles import delta_rule_rows as _gdr_rows  # noqa: E402
+
+ROW_WINDOWABLE = {"matmul", "matmul.addmm"} | set(_conv.ROW_ORACLES) | set(_gdr_rows.ROWS)
+
+
+def _slice_reader(tensor, index) -> np.ndarray:
+    """`tensor[index]` in float64, cut where the tensor lives: only that slice crosses to the host. An operand that
+    cannot be read is a refusal by name (`ValueError`), never a missing reference."""
+    piece = _to_f64(tensor[index].contiguous())
+    if piece is None:
+        raise ValueError(f"a live operand of shape {tuple(int(x) for x in tensor.shape)} could not be read here")
+    return piece
 
 
 def _slab_reader(tensor, shape):
@@ -246,6 +257,11 @@ def oracle_row_bytes(tuner, meta) -> Optional[int]:
     output row."""
     name = _name_of(tuner)
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
+    if name in _gdr_rows.ROWS:
+        try:
+            return _gdr_rows.row_bytes(name, named)
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"{name}: the row cost cannot be formed ({type(exc).__name__}: {exc})") from exc
     return _conv.oracle_row_bytes(name, named)
 
 
@@ -284,6 +300,12 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     if not named:
         return None
+    if name in _gdr_rows.ROWS:
+        try:
+            return _gdr_rows.ROWS[name](named, rows, _slice_reader)
+        except (KeyError, TypeError, ValueError) as exc:
+            set_last_refusal(f"{name}: the row-windowed oracle refused — {exc}")
+            return None
     entry = _conv.ROW_ORACLES.get(name)
     if entry is None:
         try:

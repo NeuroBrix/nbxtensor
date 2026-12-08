@@ -9,32 +9,38 @@ from itertools import islice
 import numpy as np
 import pytest
 
+from _no_device import fake_tensor, forbid_the_device
 from nbxtensor.tensor import Tensor
 
+# The bounds and the views are offsets: they are checked on a fake pointer with every device door shut, so the
+# card-less gate runs them. Only the reading of the rows' values needs a device.
 
-def _t(shape=(3, 2)):
-    return Tensor.from_numpy(np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape))
+
+@pytest.fixture
+def t(monkeypatch):
+    forbid_the_device(monkeypatch)
+    return fake_tensor((3, 2))
 
 
 @pytest.mark.parametrize("i", [3, 7, -4, -9])
-def test_an_index_past_the_axis_is_an_index_error(i):
+def test_an_index_past_the_axis_is_an_index_error(t, i):
     with pytest.raises(IndexError, match="out of range"):
-        _t()[i]
+        t[i]
 
 
 @pytest.mark.parametrize("dim, i", [(1, 2), (1, -3), (0, 3), (-1, 2)])
-def test_select_past_the_axis_is_an_index_error(dim, i):
+def test_select_past_the_axis_is_an_index_error(t, dim, i):
     with pytest.raises(IndexError, match="out of range"):
-        _t().select(dim, i)
+        t.select(dim, i)
+
+
+def test_iterating_a_tensor_ends_at_its_length(t):
+    rows = list(islice(iter(t), 10))                    # capped: before the fix the iteration never ended
+    assert len(rows) == 3
+    assert [r._offset for r in rows] == [0, 2, 4] and all(tuple(r.shape) == (2,) for r in rows)
 
 
 @pytest.mark.parametrize("i", [0, 2, -1, -3])
 def test_every_index_inside_the_axis_still_selects_its_row(i):
-    t = _t()
-    assert np.array_equal(t[i].numpy(), np.arange(6, dtype=np.float32).reshape(3, 2)[i])
-
-
-def test_iterating_a_tensor_ends_at_its_length():
-    rows = list(islice(iter(_t()), 10))                 # capped: before the fix the iteration never ended
-    assert len(rows) == 3
-    assert [r.numpy().tolist() for r in rows] == [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]]
+    data = np.arange(6, dtype=np.float32).reshape(3, 2)
+    assert np.array_equal(Tensor.from_numpy(data)[i].numpy(), data[i])
