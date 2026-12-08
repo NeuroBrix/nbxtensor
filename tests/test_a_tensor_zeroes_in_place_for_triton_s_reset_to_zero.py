@@ -32,6 +32,7 @@ def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run(monkeypa
 
     add_one.__module__ = "nbxtensor.tests"           # the launcher takes only the library's own kernels (`_is_ours`)
     monkeypatch.setattr(KI, "REGISTRY", dict(KI.REGISTRY))   # the test's own name leaves with the test
+    monkeypatch.setattr(KI, "TRAITS", dict(KI.TRAITS))       # and its traits
     add_one = nbx_autotune(configs=[triton.Config({"BLOCK": 64}), triton.Config({"BLOCK": 128})], key=["N"],
                            reset_to_zero=["acc"])(KI.kernel_identity("test.reset_to_zero_add_one")(triton.jit(add_one)))
 

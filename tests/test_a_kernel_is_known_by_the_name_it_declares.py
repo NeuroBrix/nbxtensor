@@ -31,6 +31,7 @@ class _Wrapper:
 @pytest.fixture
 def clean_registry(monkeypatch):
     monkeypatch.setattr(K, "REGISTRY", {})
+    monkeypatch.setattr(K, "TRAITS", {})            # a test declaration never overwrites a real kernel's traits
     return K.REGISTRY
 
 

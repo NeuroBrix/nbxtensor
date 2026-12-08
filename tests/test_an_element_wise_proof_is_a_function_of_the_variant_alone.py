@@ -231,6 +231,7 @@ def test_a_kernel_its_signature_does_not_determine_is_refused_by_name_until_it_d
     import triton.language as tl
     from nbxtensor._impl import kernel_identity as KI
     monkeypatch.setattr(KI, "REGISTRY", dict(KI.REGISTRY))   # the test's own name leaves with the test
+    monkeypatch.setattr(KI, "TRAITS", dict(KI.TRAITS))       # and its traits
 
     @KI.kernel_identity("test.two_counts")
     @triton.jit
