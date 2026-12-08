@@ -33,16 +33,33 @@ def test_a_record_tree_moves_to_the_declared_names_byte_for_byte(tmp_path):
     assert again["files"] == [] and again["rewritten"] == []        # once done, nothing left to move
 
 
-def test_only_tuned_kernels_are_renamed_and_a_helper_s_name_in_a_record_is_kept(tmp_path):
-    table = kernel_names.renames()
-    for helper in ("sigmoid", "argsort", "relu_fn", "row_max"):       # jit helpers no tuner holds: they key nothing
-        assert helper not in table
+def test_only_the_kernel_positions_move_and_any_other_string_is_kept(tmp_path):
     d = tmp_path / "nvidia" / "volta"
     d.mkdir(parents=True)
-    rec = '{"kernel": "matmul_kernel", "op": "sigmoid", "note": "argsort"}\n'
-    (d / "refused.16g.jsonl").write_text(rec)
+    # a tuned kernel's old name in fields that are not its format's kernel position: never ours to rewrite
+    (d / "refused.16g.jsonl").write_text('{"kernel": "matmul_kernel", "op": "matmul_kernel", "note": "addmm_kernel"}\n')
+    (d / "addmm_kernel.fp16.json").write_text('{"kernel": "addmm_kernel", "entries": {"k": {"by": "matmul_kernel"}}}\n')
+    (d / "notes.json").write_text('{"kernel": "matmul_kernel"}\n')                # no record format of the library
+    plan = kernel_names.rename_records(tmp_path, apply=True)
+    assert (d / "refused.16g.jsonl").read_text() == '{"kernel": "matmul", "op": "matmul_kernel", "note": "addmm_kernel"}\n'
+    assert (d / "matmul.addmm.fp16.json").read_text() == \
+        '{"kernel": "matmul.addmm", "entries": {"k": {"by": "matmul_kernel"}}}\n'
+    assert (d / "notes.json").read_text() == '{"kernel": "matmul_kernel"}\n' and plan["other"] == [str(d / "notes.json")]
+
+
+def test_a_replay_cache_and_the_proof_table_move_their_kernel_keys(tmp_path):
+    rc = tmp_path / "replay_cache"
+    rc.mkdir()
+    key = "nbxtensor.ops.matmul.matmul_kernel::(64, 64)"
+    (rc / "autotune_configs_x.json").write_text(json.dumps({key: {"note": "nbxtensor.ops.matmul.matmul_kernel::"}}))
+    vid = json.dumps(["nbxtensor.ops.matmul.matmul_kernel", [], []])
+    (rc / "ew_tile_proof.json").write_text(json.dumps({"stamps": {"s": {"variants": {vid: {"kernel": "matmul_kernel"}}}}}))
     kernel_names.rename_records(tmp_path, apply=True)
-    assert (d / "refused.16g.jsonl").read_text() == '{"kernel": "matmul", "op": "sigmoid", "note": "argsort"}\n'
+    replay = json.loads((rc / "autotune_configs_x.json").read_text())
+    assert list(replay) == ["matmul::(64, 64)"]
+    proofs = json.loads((rc / "ew_tile_proof.json").read_text())["stamps"]["s"]["variants"]
+    assert [json.loads(v)[0] for v in proofs] == ["matmul"]
+    assert list(proofs.values()) == [{"kernel": "matmul_kernel"}]            # the variant's own field: not a key
 
 
 def test_a_rename_onto_an_existing_file_is_refused_before_anything_is_written(tmp_path):
