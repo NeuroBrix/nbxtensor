@@ -13,6 +13,7 @@ def test_inspect_exports_all_public_doors_with_docstrings() -> None:
         "DevicesVisible",
         "enable_shadow_devices",
         "first_vmm_replay",
+        "measure_miss_copy",
         "measure_vmm_chunk",
         "vmm_granularity",
     }
