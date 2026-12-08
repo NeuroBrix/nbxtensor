@@ -50,8 +50,9 @@ class _FakeTensor:
 
 
 def _conv_kernel_stub():
-    def conv2d_forward_kernel():  # name is what the provider dispatches on
+    def conv2d_forward_kernel():
         raise AssertionError("not meant to run")
+    conv2d_forward_kernel.__kernel_name__ = "conv2d.forward"   # the identity the provider dispatches on
     return conv2d_forward_kernel
 
 
@@ -76,7 +77,7 @@ def test_bf16_conv_output_gets_a_matching_width_reference():
     )
 
     class _Tuner:
-        base_fn = _conv_kernel_stub()
+        base_fn = fn = _conv_kernel_stub()           # `fn`: where the screen reads the kernel's identity
         nargs = named
 
     buffers = [(0x3000, out_bits.nbytes, "bf16")]     # the output, bf16 width
@@ -118,7 +119,7 @@ def test_fp32_output_still_matches():
     )
 
     class _Tuner:
-        base_fn = _conv_kernel_stub()
+        base_fn = fn = _conv_kernel_stub()           # `fn`: where the screen reads the kernel's identity
         nargs = named
 
     ref = S.provider(_Tuner(), ("conv-fp32-key",), [(0x3000, out.nbytes, "fp32")], meta=named)

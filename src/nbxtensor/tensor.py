@@ -1370,8 +1370,14 @@ class Tensor:
         # and raised "Pointer argument (at 0) cannot be accessed from
         # Triton (cpu tensor?)" (PixArt T5 encoder aten.select+aten.add
         # chain at position_ids build).
+        size = self._shape[dim]
+        if not -size <= index < size:
+            # torch's refusal. Without it the view's pointer lay outside the tensor, and Python's iteration (which
+            # indexes until IndexError) never ended: `tuple(t)` grew the process until the host swapped.
+            raise IndexError(f"select(): index {index} out of range for tensor of size {list(self._shape)} at "
+                             f"dimension {dim}")
         if index < 0:
-            index = self._shape[dim] + index
+            index = size + index
         new_off = self._offset + index * self._strides[dim]
         s = list(self._shape)
         st = list(self._strides)

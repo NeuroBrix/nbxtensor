@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.backend import launcher
-import nbxtensor.dtype.nbx_dtype as _nbx_dtype  # the module the moved names live in (M2 cut of tensor.py)
+import nbxtensor.dtype.nbx_dtype as _nbx_dtype
 
 
 def _has_gpu():
@@ -130,6 +130,8 @@ def test_a_deliberately_wrong_config_is_excluded_and_recorded():
             return self.name
 
     class _Fn:
+        compiles_nothing = True                  # writes host buffers: no Triton kernel to compile under the bound
+
         def run(self, *args, **kwargs):
             # Three configs agree on the truth; one writes zeros, which is
             # what "wrote half the output" looks like from outside.
@@ -152,6 +154,9 @@ def test_a_deliberately_wrong_config_is_excluded_and_recorded():
         fn = _Fn()
         nargs = {"out": out}
 
+        def __init__(self):
+            self.__kernel_name__ = "screen_probe.screened"     # its own identity (`kernel_identity`): the screen finds kernels by it
+
     configs = [_Config("good_a", True), _Config("bad", False),
                _Config("good_b", True), _Config("good_c", True)]
     kept = launcher.screen_configs(_Tuner(), configs, ("probe",), {})
@@ -161,7 +166,7 @@ def test_a_deliberately_wrong_config_is_excluded_and_recorded():
     recorded = launcher.screened_out()
     assert len(recorded) == 1 and recorded[0].config == "bad"
     assert recorded[0].deviation > recorded[0].tolerance
-    assert recorded[0].kernel == "screened_probe"
+    assert recorded[0].kernel == "screen_probe.screened"          # the identity the kernel declares
 
 
 def test_no_consensus_is_refused_rather_than_timed():
@@ -183,6 +188,8 @@ def test_no_consensus_is_refused_rather_than_timed():
             return f"v{self.v}"
 
     class _Fn:
+        compiles_nothing = True                  # writes host buffers: no Triton kernel to compile under the bound
+
         def run(self, *args, **kwargs):
             import ctypes
 
@@ -197,6 +204,9 @@ def test_no_consensus_is_refused_rather_than_timed():
         base_fn = type("f", (), {"__name__": "split_probe"})()
         fn = _Fn()
         nargs = {"out": out}
+
+        def __init__(self):
+            self.__kernel_name__ = "screen_probe.split"     # its own identity (`kernel_identity`): the screen finds kernels by it
 
     with pytest.raises(RuntimeError, match="no majority"):
         launcher.screen_configs(_Tuner(), [_Config(1.0), _Config(2.0)],
@@ -221,7 +231,7 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     """
     from nbxtensor.tensor import Tensor
     from nbxtensor.ops import wrappers
-    import nbxtensor as _nbx  # the family the moved names live in (M2 split)
+    import nbxtensor as _nbx
 
     launcher.install()
     launcher.clear_screened()

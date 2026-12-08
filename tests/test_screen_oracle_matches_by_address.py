@@ -50,6 +50,7 @@ class _Tuner:
         # provider then read "fn" and found no oracle, and three tests failed
         # on the fixture rather than on the code.
         self.base_fn = type(name, (), {})
+        self.__kernel_name__ = name                   # the identity the screen finds a kernel by (`kernel_identity`)
         self.nargs = nargs
 
 
@@ -64,7 +65,7 @@ def test_the_oracle_lands_on_the_output_not_on_a_same_sized_input():
     c = _Tensor(np.zeros((19, 2048)))
     assert a._nbytes == c._nbytes, "the premise of the defect"
 
-    tuner = _Tuner("matmul_kernel", {"a_ptr": a, "b_ptr": b, "c_ptr": c})
+    tuner = _Tuner("matmul", {"a_ptr": a, "b_ptr": b, "c_ptr": c})
     out = SO.provider(tuner, ("k",), _buffers(a, b, c))
     assert out is not None
 
@@ -101,7 +102,7 @@ def test_a_size_disagreement_refuses_instead_of_guessing(library_log):
     a = _Tensor(np.zeros((4, 8)))
     b = _Tensor(np.zeros((8, 8)))
     c = _Tensor(np.zeros((4, 8)))
-    tuner = _Tuner("matmul_kernel", {"a_ptr": a, "b_ptr": b, "c_ptr": c})
+    tuner = _Tuner("matmul", {"a_ptr": a, "b_ptr": b, "c_ptr": c})
     # a buffer claiming c's address but the wrong length
     bad = [(c.data_ptr(), c._nbytes + 4, "fp32")]
     assert SO.provider(tuner, ("k",), bad) is None

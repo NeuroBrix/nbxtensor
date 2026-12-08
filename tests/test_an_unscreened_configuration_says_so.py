@@ -87,7 +87,7 @@ def test_the_reason_names_the_provider_state():
         launcher.set_screen_oracle(None)
 
 
-def test_the_certified_directory_is_a_different_path_entirely():
+def test_the_certified_directory_is_a_different_path_entirely(monkeypatch):
     """Structural, not a promise: the runtime cache writes under the machine's
     replay cache and the directory lives in the installed package."""
     from nbxtensor.ops import autotune_cache
@@ -95,6 +95,10 @@ def test_the_certified_directory_is_a_different_path_entirely():
     # test earlier in the process that redirects NEUROBRIX_REPLAY_CACHE to a tmp
     # path froze that value for everyone. Where the cache actually goes is what
     # this test is about, and that is read live.
+    # The machine's own place: no directory given by an application, none by the environment (a test runner that
+    # isolates the cache sets it, and the path it gives is not what this test is about).
+    monkeypatch.setattr(autotune_cache, "_REPLAY_DIR", [None])
+    monkeypatch.delenv("NEUROBRIX_REPLAY_CACHE", raising=False)
     where = autotune_cache._dir()
     assert "replay_cache" in where, where
     assert "config/autotune" not in where, where
@@ -141,15 +145,16 @@ def test_the_provider_sees_the_launch_kwargs_not_only_the_positional_arguments()
     # through meta reaches the reference (which then refuses on the fake
     # operands — the point is that it got past the KeyError)
     calls = []
-    orig = S.ORACLES["conv2d_forward_kernel"]
-    S.ORACLES["conv2d_forward_kernel"] = ((lambda named: calls.append(sorted(named)) or None), orig[1])
+    orig = S.ORACLES["conv2d.forward"]
+    S.ORACLES["conv2d.forward"] = ((lambda named: calls.append(sorted(named)) or None), orig[1])
     try:
         tuner = types.SimpleNamespace(base_fn=types.SimpleNamespace(__name__="conv2d_forward_kernel"),
+                                      __kernel_name__="conv2d.forward",
                                       nargs={"input_pointer": types.SimpleNamespace(data_ptr=lambda: 1),
                                              "output_pointer": types.SimpleNamespace(data_ptr=lambda: 2)})
         S.provider(tuner, ("k",), [], {"kernel_height": 3, "groups": 1})
     finally:
-        S.ORACLES["conv2d_forward_kernel"] = orig
+        S.ORACLES["conv2d.forward"] = orig
     assert calls and "kernel_height" in calls[0] and "input_pointer" in calls[0]
 
 

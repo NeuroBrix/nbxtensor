@@ -15,7 +15,7 @@ Runnable two ways:
   - script:  PYTHONPATH=src python3 tests/unit/kernels/test_a_first_frame_upsample_reads_its_strides.py
 """
 from __future__ import annotations
-import nbxtensor.backend.runtime as _nbx_runtime  # the module the moved names live in (M2 cut of tensor.py)
+import nbxtensor.backend.runtime as _nbx_runtime
 
 try:
     import pytest
