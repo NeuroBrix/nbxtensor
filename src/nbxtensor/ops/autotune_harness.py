@@ -33,6 +33,7 @@ from nbxtensor.dtype import itemsize as _isz
 from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops.oracles import fp64 as F
+from nbxtensor.errors import KeyTooLargeForClass
 
 __all__ = ["NP_DTYPES", "INTEGRAL", "Synth", "ArgSpec", "draw", "spec", "upload", "KeyTooLargeForClass", "Room",
            "shortest_row", "gemm_rows", "key_operands", "synthesize", "launch_oracle", "LaunchUnderTest",
@@ -159,16 +160,6 @@ def _upload_conv_weight(a, groups):
 # ---------------------------------------------------------------------------------------------------------------------
 # the size a key is drawn at
 # ---------------------------------------------------------------------------------------------------------------------
-class KeyTooLargeForClass(RuntimeError):
-    """The key's operands and output exceed the capacity the caller certifies against: refused BEFORE a value is
-    drawn. `usable` is that capacity (the card's whole bytes when not given)."""
-
-    def __init__(self, asked: int, card: int, what: str, usable: Optional[int] = None):
-        self.asked, self.card = int(asked), int(card)
-        self.usable = int(usable) if usable is not None else self.card
-        super().__init__(f"the key's operands and output ask {self.asked} bytes of the {self.usable} bytes a "
-                         f"{self.card}-byte card plans against ({what})")
-
 
 def shortest_row(feat: int) -> Optional[int]:
     """The shortest row length that forms the padded-row class `feat` (`launch_keys.softmax_feat_bucket`: every length

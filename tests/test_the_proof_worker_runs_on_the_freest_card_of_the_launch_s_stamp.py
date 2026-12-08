@@ -16,6 +16,7 @@ import pytest
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import ew_proof, ew_proof_child
+from nbxtensor import errors as _errors
 
 MIB = 1024 * 1024
 TOTAL = 32510 * MIB
@@ -111,7 +112,7 @@ def test_the_worker_environment_names_the_card_in_the_process_s_own_numbering(mo
     monkeypatch.setattr(_rt, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",)})
     assert ew_proof_child.worker_env(1, {"CUDA_VISIBLE_DEVICES": "GPU-aa, GPU-bb"})["CUDA_VISIBLE_DEVICES"] == "GPU-bb"
     assert ew_proof_child.worker_env(3, {})["CUDA_VISIBLE_DEVICES"] == "3"
-    with pytest.raises(ew_proof_child.ProofCouldNotRun, match="not among the 2 card"):
+    with pytest.raises(_errors.ProofCouldNotRun, match="not among the 2 card"):
         ew_proof_child.worker_env(2, {"CUDA_VISIBLE_DEVICES": "2,3"})
     monkeypatch.setattr(_rt, "backend_table", lambda: {"visible_env": ()})
     assert ew_proof_child.worker_env(1, {"X": "1"}) == {"X": "1"}
