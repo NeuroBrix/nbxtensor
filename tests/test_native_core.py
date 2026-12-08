@@ -125,3 +125,34 @@ def test_allocator_free_direct_returns_native_block_to_pool_without_driver_free(
         with patch("nbxtensor.memory.allocator._rt.device_memory", side_effect=AssertionError("driver free must not run")):
             DeviceAllocator.free_direct(p1)
     assert sp.free_segments(0) == [(0x500000, 0x200000)]
+
+
+def test_fast_empty_and_rust_drop_roundtrip():
+    """fast_empty creates a Tensor(NativeTensorBase) whose Rust Drop returns the block to NativeSegmentPool."""
+    import gc
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    np = native.NativeSegmentPool(77)
+    np.clear()
+    np.register_segment(0x900000, 0x200000)
+    np.release(0x900000, 0x200000)
+
+    t = native.fast_empty(nt.Tensor, (256, 256), DType.float16, "cuda", 77, 2, 0)
+    assert t is not None
+    assert isinstance(t, nt.Tensor)
+    assert t._data_ptr == 0x900000
+    assert np.free_bytes == 0x200000 - 256 * 256 * 2
+
+    t2 = native.fast_empty_like(nt.Tensor, t, 0)
+    assert t2 is not None
+    assert t2._data_ptr == 0x920000
+
+    del t, t2
+    gc.collect()
+    assert np.free_bytes == 0x200000
+    assert np.block_count() == 1
+    np.clear()

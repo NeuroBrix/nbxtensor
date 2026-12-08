@@ -3,6 +3,12 @@ map. The scalars `beta` and `alpha` are keyword arguments, as torch's: result = 
 from __future__ import annotations
 
 from nbxtensor.functional._door import _op, _refuse
+from nbxtensor import tensor as _nt_mod
+from nbxtensor.backend import launcher as _launcher
+from nbxtensor.memory import allocator as _alloc
+
+_ORIG_LIN_OP = _op
+_NATIVE = _nt_mod._NATIVE
 
 __all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv_transpose1d", "dot", "matmul",
            "matmul_add", "matmul_batched", "mm", "mv"]
@@ -11,6 +17,33 @@ __all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv
 def matmul(input, other, *, out=None):
     """The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`)."""
     _refuse("matmul", out=out)
+    if (
+        _NATIVE is not None
+        and _op is _ORIG_LIN_OP
+        and isinstance(input, _NATIVE.NativeTensorBase)
+        and isinstance(other, _NATIVE.NativeTensorBase)
+        and _alloc.DeviceAllocator._interceptor is None
+        and _alloc.DeviceAllocator._pool_enabled
+        and _alloc.DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not _alloc.DeviceAllocator._POOL.ranges
+        and _launcher._BUILD is None
+        and _launcher._RECORDER is None
+        and input._contig
+        and input.ndim == 2
+        and other.ndim == 2
+        and input._device_idx == other._device_idx
+    ):
+        gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
+        res = _NATIVE.op_matmul_fast(_nt_mod.Tensor, input, other, _launcher._stream(), gen)
+        if res is not None:
+            return res
+        dt_key = (int(input._dtype) << 8) | (int(other._dtype) & 0xff)
+        shape_extra = (input._shape[0], input._shape[1], other._shape[1], other._strides[0], other._strides[1])
+        return _launcher.record_op_plan(
+            3, input._device_idx, dt_key, shape_extra,
+            [input, other], lambda: _op("matmul")(input, other),
+        )
     return _op("matmul")(input, other)
 
 

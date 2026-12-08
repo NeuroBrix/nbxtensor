@@ -223,7 +223,7 @@ class SegmentPool:
         if _NativePool is not None and not self.ranges:
             np = self._native.get(dev)
             if np is None:
-                np = self._native[dev] = _NativePool()
+                np = self._native[dev] = _NativePool(dev)
             sz = int(nbytes)
             np.register_segment(ptr, sz)
             np.release(ptr, sz)
@@ -321,7 +321,9 @@ class SegmentPool:
         for key in [k for k in self._cls_free if k[0] == dev]:
             del self._cls_free[key]
             self._cls_sizes.pop(key, None)
-        self._native.pop(dev, None)
+        np = self._native.pop(dev, None)
+        if np is not None:
+            np.clear()
         for p in [p for p, (d, _sz) in self._alloc_dev.items() if d == dev]:
             self._alloc_dev.pop(p, None)
             self.alloc_size.pop(p, None)

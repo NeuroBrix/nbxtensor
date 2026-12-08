@@ -5,13 +5,16 @@ from __future__ import annotations
 import math
 from typing import Optional, Sequence
 
+from nbxtensor.backend import launcher as _launcher
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.device import Device as _Device
 from nbxtensor.dtype.nbx_dtype import DType as _DType
 from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
+from nbxtensor.memory import allocator as _alloc
 from nbxtensor import tensor as _nt_mod
 
 _ORIG_OP = _op
+_NATIVE = _nt_mod._NATIVE
 
 __all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
            "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
@@ -92,7 +95,34 @@ def arange(start, end=None, step=1, dtype=None, device=None):
 
 def cat(tensors: Sequence, dim: int = 0):
     """The tensors joined along their existing dimension `dim` (op `cat`)."""
-    return _op("cat")(list(tensors), dim)
+    ts = list(tensors)
+    if (
+        _NATIVE is not None
+        and _op is _ORIG_OP
+        and 2 <= len(ts) <= 4
+        and _alloc.DeviceAllocator._interceptor is None
+        and _alloc.DeviceAllocator._pool_enabled
+        and _alloc.DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not _alloc.DeviceAllocator._POOL.ranges
+        and _launcher._BUILD is None
+        and _launcher._RECORDER is None
+        and all(isinstance(t, _NATIVE.NativeTensorBase) and t._contig and t._numel > 0 for t in ts)
+        and all(t._device_idx == ts[0]._device_idx and t._dtype == ts[0]._dtype for t in ts[1:])
+    ):
+        gen = _alloc.DeviceAllocator._device_generation.get(ts[0]._device_idx, 0)
+        res = _NATIVE.op_cat_fast(_nt_mod.Tensor, ts, int(dim), _launcher._stream(), gen)
+        if res is not None:
+            return res
+        shape_extra = [int(dim), len(ts)]
+        for t in ts:
+            shape_extra.append(len(t._shape))
+            shape_extra.extend(t._shape)
+        return _launcher.record_op_plan(
+            2, ts[0]._device_idx, int(ts[0]._dtype), tuple(shape_extra),
+            ts, lambda: _op("cat")(ts, dim),
+        )
+    return _op("cat")(ts, dim)
 
 
 def stack(tensors: Sequence, dim: int = 0):

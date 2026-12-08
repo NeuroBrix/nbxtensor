@@ -1,13 +1,20 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
 pub mod backends;
+pub mod metal_native;
+pub mod op_cache;
 pub mod pool;
+pub mod tensor_base;
 
 use pyo3::prelude::*;
 
 #[pymodule]
 fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<pool::NativeSegmentPool>()?;
+    m.add_class::<tensor_base::NativeTensorBase>()?;
+    m.add_function(wrap_pyfunction!(tensor_base::register_fallback_free, m)?)?;
+    m.add_function(wrap_pyfunction!(tensor_base::fast_empty, m)?)?;
+    m.add_function(wrap_pyfunction!(tensor_base::fast_empty_like, m)?)?;
     m.add_function(wrap_pyfunction!(backends::cuda_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::hip_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::ze_launch, m)?)?;
@@ -16,5 +23,12 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(backends::ze_available, m)?)?;
     m.add_function(wrap_pyfunction!(backends::metal_available, m)?)?;
     m.add_function(wrap_pyfunction!(backends::fast_arg_sig_u128, m)?)?;
+    m.add_function(wrap_pyfunction!(metal_native::metal_dispatch_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(metal_native::metal_cat_blit_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::register_op_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::clear_op_cache, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_softmax_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_cat_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_matmul_fast, m)?)?;
     Ok(())
 }

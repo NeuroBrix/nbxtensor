@@ -433,3 +433,145 @@ pub fn fast_arg_sig_u128(
 pub fn ze_available() -> bool {
     get_ze_syms().is_ok()
 }
+
+pub fn launch_prebound_cuda(
+    fn_handle: u64,
+    gx: u32,
+    gy: u32,
+    gz: u32,
+    bx: u32,
+    by: u32,
+    bz: u32,
+    shared: u32,
+    stream: u64,
+    storage: &mut [u64],
+) -> PyResult<()> {
+    let f = get_cuda_launch()?;
+    let n = storage.len();
+    let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
+    if n <= INLINE_CAP {
+        for i in 0..n {
+            ptrs[i] = &mut storage[i] as *mut u64 as *mut c_void;
+        }
+        let rc = unsafe {
+            f(
+                fn_handle as *mut c_void,
+                gx, gy, gz, bx, by, bz, shared,
+                stream as *mut c_void,
+                ptrs.as_mut_ptr(),
+                null_mut(),
+            )
+        };
+        if rc != 0 {
+            return Err(PyRuntimeError::new_err(format!("CUDA cuLaunchKernel failed: {rc}")));
+        }
+        return Ok(());
+    }
+    let mut heap_ptrs: Vec<*mut c_void> = storage
+        .iter_mut()
+        .map(|s| s as *mut u64 as *mut c_void)
+        .collect();
+    let rc = unsafe {
+        f(
+            fn_handle as *mut c_void,
+            gx, gy, gz, bx, by, bz, shared,
+            stream as *mut c_void,
+            heap_ptrs.as_mut_ptr(),
+            null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(PyRuntimeError::new_err(format!("CUDA cuLaunchKernel failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn launch_prebound_hip(
+    fn_handle: u64,
+    gx: u32,
+    gy: u32,
+    gz: u32,
+    bx: u32,
+    by: u32,
+    bz: u32,
+    shared: u32,
+    stream: u64,
+    storage: &mut [u64],
+) -> PyResult<()> {
+    let f = get_hip_launch()?;
+    let n = storage.len();
+    let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
+    if n <= INLINE_CAP {
+        for i in 0..n {
+            ptrs[i] = &mut storage[i] as *mut u64 as *mut c_void;
+        }
+        let rc = unsafe {
+            f(
+                fn_handle as *mut c_void,
+                gx, gy, gz, bx, by, bz, shared,
+                stream as *mut c_void,
+                ptrs.as_mut_ptr(),
+                null_mut(),
+            )
+        };
+        if rc != 0 {
+            return Err(PyRuntimeError::new_err(format!("ROCm hipModuleLaunchKernel failed: {rc}")));
+        }
+        return Ok(());
+    }
+    let mut heap_ptrs: Vec<*mut c_void> = storage
+        .iter_mut()
+        .map(|s| s as *mut u64 as *mut c_void)
+        .collect();
+    let rc = unsafe {
+        f(
+            fn_handle as *mut c_void,
+            gx, gy, gz, bx, by, bz, shared,
+            stream as *mut c_void,
+            heap_ptrs.as_mut_ptr(),
+            null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(PyRuntimeError::new_err(format!("ROCm hipModuleLaunchKernel failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn launch_prebound_ze(
+    cmd_list: u64,
+    kernel_handle: u64,
+    gx: u32,
+    gy: u32,
+    gz: u32,
+    bx: u32,
+    by: u32,
+    bz: u32,
+    storage: &[u64],
+    tags: &[u8],
+) -> PyResult<()> {
+    let ze = get_ze_syms()?;
+    let k = kernel_handle as *mut c_void;
+    let rc_gs = unsafe { (ze.set_group_size)(k, bx, by, bz) };
+    if rc_gs != 0 {
+        return Err(PyRuntimeError::new_err(format!("zeKernelSetGroupSize failed: {rc_gs}")));
+    }
+    for (i, val) in storage.iter().enumerate() {
+        let tag = tags.get(i).copied().unwrap_or(TAG_RAW_PTR);
+        let sz = match tag {
+            TAG_I32 | TAG_F32 => 4usize,
+            TAG_U1 => 1usize,
+            _ => 8usize,
+        };
+        let rc_arg = unsafe { (ze.set_arg_value)(k, i as u32, sz, val as *const u64 as *const c_void) };
+        if rc_arg != 0 {
+            return Err(PyRuntimeError::new_err(format!("zeKernelSetArgumentValue({i}) failed: {rc_arg}")));
+        }
+    }
+    let gc = ZeGroupCount { group_count_x: gx, group_count_y: gy, group_count_z: gz };
+    let rc_l = unsafe { (ze.append_launch)(cmd_list as *mut c_void, k, &gc, null_mut(), 0, null_mut()) };
+    if rc_l != 0 {
+        return Err(PyRuntimeError::new_err(format!("zeCommandListAppendLaunchKernel failed: {rc_l}")));
+    }
+    Ok(())
+}

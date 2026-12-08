@@ -1,20 +1,22 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
 use pyo3::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub const POOL_ALIGN: u64 = 512;
 
 /// O(log N) free-block pool with LIFO exact-size buckets and segment-safe
 /// address-adjacent coalescing.
-#[pyclass]
-pub struct NativeSegmentPool {
+pub struct PoolState {
     by_size: BTreeMap<u64, Vec<u64>>,
     by_addr: BTreeMap<u64, u64>,
     segments: Vec<(u64, u64)>,
-    free_bytes: u64,
+    pub free_bytes: u64,
 }
 
-impl NativeSegmentPool {
-    pub fn new_empty() -> Self {
+impl PoolState {
+    pub fn new() -> Self {
         Self {
             by_size: BTreeMap::new(),
             by_addr: BTreeMap::new(),
@@ -44,6 +46,12 @@ impl NativeSegmentPool {
         }
     }
 
+    pub fn register_segment(&mut self, base: u64, size: u64) {
+        if size > 0 {
+            self.segments.push((base, base + size));
+        }
+    }
+
     pub fn take_raw(&mut self, size: u64) -> Option<u64> {
         if size == 0 {
             return None;
@@ -70,7 +78,6 @@ impl NativeSegmentPool {
         }
         let orig_size = size;
 
-        // Coalesce with left neighbor if contiguous within the same segment.
         if let Some((&prev_ptr, &prev_size)) = self.by_addr.range(..ptr).next_back() {
             if prev_ptr + prev_size == ptr && self.same_segment(prev_ptr, ptr + size) {
                 self.remove_block(prev_ptr, prev_size);
@@ -79,7 +86,6 @@ impl NativeSegmentPool {
             }
         }
 
-        // Coalesce with right neighbor if contiguous within the same segment.
         if let Some((&next_ptr, &next_size)) = self.by_addr.range(ptr..).next() {
             if ptr + size == next_ptr && self.same_segment(ptr, next_ptr + next_size) {
                 self.remove_block(next_ptr, next_size);
@@ -89,33 +95,6 @@ impl NativeSegmentPool {
 
         self.insert_block(ptr, size);
         self.free_bytes += orig_size;
-    }
-}
-
-#[pymethods]
-impl NativeSegmentPool {
-    #[new]
-    pub fn py_new() -> Self {
-        Self::new_empty()
-    }
-
-    pub fn register_segment(&mut self, base: u64, size: u64) {
-        if size > 0 {
-            self.segments.push((base, base + size));
-        }
-    }
-
-    pub fn take(&mut self, size: u64) -> Option<u64> {
-        self.take_raw(size)
-    }
-
-    pub fn release(&mut self, ptr: u64, size: u64) {
-        self.release_raw(ptr, size);
-    }
-
-    #[getter]
-    pub fn free_bytes(&self) -> u64 {
-        self.free_bytes
     }
 
     pub fn block_count(&self) -> usize {
@@ -158,6 +137,123 @@ impl NativeSegmentPool {
     }
 }
 
+static DEVICE_POOLS: OnceLock<Mutex<HashMap<i32, Arc<Mutex<PoolState>>>>> = OnceLock::new();
+
+pub fn get_device_pool(dev: i32) -> Arc<Mutex<PoolState>> {
+    let map = DEVICE_POOLS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap();
+    guard
+        .entry(dev)
+        .or_insert_with(|| Arc::new(Mutex::new(PoolState::new())))
+        .clone()
+}
+
+pub fn reset_device_pool(dev: i32) {
+    let pool = get_device_pool(dev);
+    pool.lock().unwrap().clear();
+}
+
+#[inline]
+pub fn align_size(nbytes: u64) -> u64 {
+    ((nbytes + POOL_ALIGN - 1) / POOL_ALIGN) * POOL_ALIGN
+}
+
+#[inline]
+pub fn pool_take_aligned(dev: i32, nbytes: u64) -> Option<(Arc<Mutex<PoolState>>, u64, u64)> {
+    let want = align_size(nbytes);
+    let pool = get_device_pool(dev);
+    let ptr = pool.lock().unwrap().take_raw(want)?;
+    Some((pool, ptr, want))
+}
+
+#[inline]
+pub fn pool_release_aligned(pool: &Arc<Mutex<PoolState>>, ptr: u64, size: u64) {
+    pool.lock().unwrap().release_raw(ptr, size);
+}
+
+#[pyclass]
+pub struct NativeSegmentPool {
+    dev: i32,
+    state: Arc<Mutex<PoolState>>,
+}
+
+impl NativeSegmentPool {
+    pub fn new_empty() -> Self {
+        Self {
+            dev: -1,
+            state: Arc::new(Mutex::new(PoolState::new())),
+        }
+    }
+
+    pub fn take_raw(&mut self, size: u64) -> Option<u64> {
+        self.state.lock().unwrap().take_raw(size)
+    }
+
+    pub fn release_raw(&mut self, ptr: u64, size: u64) {
+        self.state.lock().unwrap().release_raw(ptr, size);
+    }
+
+    pub fn block_count_raw(&self) -> usize {
+        self.state.lock().unwrap().block_count()
+    }
+
+    pub fn free_bytes_raw(&self) -> u64 {
+        self.state.lock().unwrap().free_bytes
+    }
+}
+
+#[pymethods]
+impl NativeSegmentPool {
+    #[new]
+    #[pyo3(signature = (dev = -1))]
+    pub fn py_new(dev: i32) -> Self {
+        let state = if dev >= 0 {
+            get_device_pool(dev)
+        } else {
+            Arc::new(Mutex::new(PoolState::new()))
+        };
+        Self { dev, state }
+    }
+
+    pub fn register_segment(&self, base: u64, size: u64) {
+        self.state.lock().unwrap().register_segment(base, size);
+    }
+
+    pub fn take(&self, size: u64) -> Option<u64> {
+        self.state.lock().unwrap().take_raw(size)
+    }
+
+    pub fn release(&self, ptr: u64, size: u64) {
+        self.state.lock().unwrap().release_raw(ptr, size);
+    }
+
+    #[getter]
+    pub fn free_bytes(&self) -> u64 {
+        self.state.lock().unwrap().free_bytes
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.state.lock().unwrap().block_count()
+    }
+
+    pub fn free_segments(&self) -> Vec<(u64, u64)> {
+        self.state.lock().unwrap().free_segments()
+    }
+
+    pub fn drop_segment(&self, ptr: u64) -> u64 {
+        self.state.lock().unwrap().drop_segment(ptr)
+    }
+
+    pub fn clear(&self) {
+        self.state.lock().unwrap().clear();
+    }
+
+    #[getter]
+    pub fn dev(&self) -> i32 {
+        self.dev
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,21 +263,20 @@ mod tests {
         let mut pool = NativeSegmentPool::new_empty();
         pool.register_segment(0x1000, 0x1000);
         pool.release_raw(0x1000, 0x1000);
-        assert_eq!(pool.free_bytes, 0x1000);
-        assert_eq!(pool.block_count(), 1);
+        assert_eq!(pool.free_bytes_raw(), 0x1000);
+        assert_eq!(pool.block_count_raw(), 1);
 
         let a = pool.take_raw(0x400).unwrap();
         let b = pool.take_raw(0x400).unwrap();
         assert_eq!(a, 0x1000);
         assert_eq!(b, 0x1400);
-        assert_eq!(pool.free_bytes, 0x800);
+        assert_eq!(pool.free_bytes_raw(), 0x800);
 
         pool.release_raw(a, 0x400);
-        assert_eq!(pool.block_count(), 2);
+        assert_eq!(pool.block_count_raw(), 2);
         pool.release_raw(b, 0x400);
-        // Both neighbors coalesce back into a single 0x1000 block.
-        assert_eq!(pool.block_count(), 1);
-        assert_eq!(pool.free_bytes, 0x1000);
+        assert_eq!(pool.block_count_raw(), 1);
+        assert_eq!(pool.free_bytes_raw(), 0x1000);
     }
 
     #[test]
@@ -191,7 +286,7 @@ mod tests {
         pool.register_segment(0x1400, 0x400);
         pool.release_raw(0x1000, 0x400);
         pool.release_raw(0x1400, 0x400);
-        assert_eq!(pool.block_count(), 2);
-        assert_eq!(pool.free_bytes, 0x800);
+        assert_eq!(pool.block_count_raw(), 2);
+        assert_eq!(pool.free_bytes_raw(), 0x800);
     }
 }

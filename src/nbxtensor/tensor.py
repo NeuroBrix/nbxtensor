@@ -507,32 +507,54 @@ def _positional_target(a):
     return parse_dtype(s), False
 
 
-class Tensor:
-    """Tensor descriptor for --triton mode.
+try:
+    from nbxtensor import _nbxtensor_native as _NATIVE
+except Exception:
+    _NATIVE = None
 
-    Properties for Triton kernel compatibility:
-      .data_ptr() → raw CUDA pointer (int) — Triton reads this
-      .dtype      → triton.language dtype (tl.float16 etc.) — Triton JIT uses this
-      .nbx_dtype  → DType enum — internal, zero dependency
-      .shape      → tuple of ints
-      .stride()   → tuple of ints (element strides)
+if _NATIVE is not None:
+    def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> None:
+        if getattr(_alloc, "DeviceAllocator", None) is None:
+            return
+        if pinned:
+            DeviceAllocator.free_host_pinned(ptr)
+        else:
+            DeviceAllocator.free_device(ptr, dev_idx, gen)
+    _NATIVE.register_fallback_free(_native_fallback_free)
 
-    All metadata ops (view, reshape, permute...) are pure Python.
-    Allocation via raw cudaMalloc.
-    """
+    class _TensorBase(_NATIVE.NativeTensorBase):
+        __slots__ = ()
+else:
+    class _TensorBase:
+        __slots__ = ('_data_ptr', '_shape', '_strides', '_dtype', '_device',
+                     '_nbytes', '_numel', '_offset', '_owns_data', '_device_idx',
+                     '_base', '_pinned', '_elem_size', '_contig', '_generation')
 
-    __slots__ = ('_data_ptr', '_shape', '_strides', '_dtype', '_device',
-                 '_nbytes', '_numel', '_offset', '_owns_data', '_device_idx',
-                 '_base',     # reference to parent tensor (prevents GC of underlying memory);
-                              # also holds the numpy buffer for unpinned CPU tensors
-                 '_pinned',   # True for pinned host memory (cudaMallocHost); used by __del__
-                              # to dispatch to free_host_pinned instead of free_device
-                 '_elem_size',  # C6b: dtype_size(_dtype) cached at construction
-                 '_contig',     # C6a: contiguity flag cached at construction
-                 '_generation',  # the generation of its device's context its owned storage was made in
-                                 # (`DeviceAllocator.generation`); __del__ frees with it, a no-op once the device
-                                 # was given back (`release_device_context`), whoever holds the address since
-                 )
+        def __del__(self, _finalizing=sys.is_finalizing):
+            try:
+                if (_TRACE_DEL_BIG_THRESH is not None and self._owns_data
+                        and self._data_ptr
+                        and self._nbytes >= _TRACE_DEL_BIG_THRESH):
+                    _log.debug(f"[NBX_DEL data_ptr={self._data_ptr} "
+                               f"shape={self._shape} nbytes={self._nbytes/1024/1024:.0f}MB]")
+            except Exception:
+                pass
+            try:
+                owns, ptr, gen = self._owns_data, self._data_ptr, self._generation
+            except AttributeError:
+                return
+            if owns and ptr:
+                if _finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
+                    return
+                if self._device == 'cuda':
+                    DeviceAllocator.free_device(ptr, self._device_idx, gen)
+                elif self._device == 'cpu' and self._pinned:
+                    DeviceAllocator.free_host_pinned(ptr)
+
+
+class Tensor(_TensorBase):
+    """Tensor descriptor for --triton mode."""
+    __slots__ = ()
 
     def __init__(self, data_ptr: int, shape: Tuple[int, ...],
                  strides: Tuple[int, ...], dtype: DType,
@@ -566,58 +588,6 @@ class Tensor:
         # strides — compute the flag once instead of per is_contiguous()
         # call in the hot loops.
         self._contig = is_contiguous(self._shape, self._strides)
-
-    def __del__(self, _finalizing=sys.is_finalizing):
-        # Targeted lifecycle trace: NBX_TRACE_DEL_BIG_MB=N (default off)
-        # logs every __del__ on owns=True Tensors >= N MB. Lets us
-        # tell whether a leaked Tensor is actually freed and when.
-        # Gate is the module-level constant read once at import (C4) —
-        # zero env lookup on the per-tensor free path. The try/except
-        # keeps the free below unconditional (same as before), including
-        # at interpreter shutdown when module globals may be gone.
-        try:
-            if (_TRACE_DEL_BIG_THRESH is not None and self._owns_data
-                    and self._data_ptr
-                    and self._nbytes >= _TRACE_DEL_BIG_THRESH):
-                _log.debug(f"[NBX_DEL data_ptr={self._data_ptr} "
-                           f"shape={self._shape} nbytes={self._nbytes/1024/1024:.0f}MB]")
-        except Exception:
-            pass
-
-        # A tensor built by `Tensor.__new__` without `__init__` has NO
-        # slot set at all — `copy`, `pickle`, the routing-contract test in
-        # test_prefill_determinism, and any `__init__` that raises part-way
-        # all leave one. Reading `_owns_data` there raises AttributeError, and
-        # Python does not propagate an exception out of `__del__`: it prints an
-        # unraisable exception and ABANDONS THE REST OF THIS METHOD — which is
-        # the free below. So the one case the old line could not survive is the
-        # one where failing silently would leak a device buffer.
-        #
-        # Returning early is correct and not a papered-over free: `__init__` is
-        # pure assignment and allocates nothing, so a tensor that did not finish
-        # it cannot own device memory. Ownership is recorded FROM the
-        # `owns_data` argument, never established inside the tensor.
-        try:
-            owns, ptr, gen = self._owns_data, self._data_ptr, self._generation
-        except AttributeError:
-            return
-
-        if owns and ptr:
-            # While the interpreter finalizes, any module a free goes through may already be cleared: the allocator's
-            # (imported while this one was importing; modules are cleared in reverse order of import), or the slab
-            # interceptor's, whose `ACTIVE_SLABS` is then None (Mac M4 Pro, 2026-11-19: "TypeError: 'NoneType' object
-            # is not iterable" after the library suite). The process is exiting and hands every device buffer back to
-            # the driver as it does, so nothing is freed then. `_finalizing` is bound at definition, so this check does
-            # not depend on this module's globals still being there.
-            if _finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
-                return
-            if self._device == 'cuda':
-                DeviceAllocator.free_device(ptr, self._device_idx, gen)
-            elif self._device == 'cpu' and self._pinned:
-                # Pinned host memory allocated via cudaMallocHost.
-                DeviceAllocator.free_host_pinned(ptr)
-            # Unpinned CPU: backed by self._base (numpy array) — Python
-            # GC drops it automatically when self goes out of scope.
 
     # ========================================================================
     # PROPERTIES
@@ -1961,8 +1931,23 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
         elif hasattr(device, 'index') and device.index is not None:
             dev_idx = device.index
 
-    numel = math.prod(shape) if shape else 1
     elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else dtype_size(nbx_dt)
+    if (
+        _NATIVE is not None
+        and (dev_idx is None or dev_idx == _rt._cached_device_idx())
+        and DeviceAllocator._interceptor is None
+        and DeviceAllocator._pool_enabled
+        and DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not DeviceAllocator._POOL.ranges
+    ):
+        resolved_dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+        gen = DeviceAllocator._device_generation.get(resolved_dev, 0)
+        res = _NATIVE.fast_empty(Tensor, shape, nbx_dt, dev_str, resolved_dev, elem_size, gen)
+        if res is not None:
+            return res
+
+    numel = math.prod(shape) if shape else 1
     nbytes = numel * elem_size
     if nbytes == 0:
         if dev_idx is None:
@@ -2030,6 +2015,21 @@ def ones(shape, dtype=None, device=None) -> 'Tensor':
 
 
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else dtype_size(nbx_dt)
+    if (
+        _NATIVE is not None
+        and dtype is None
+        and device is None
+        and DeviceAllocator._interceptor is None
+        and DeviceAllocator._pool_enabled
+        and DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not DeviceAllocator._POOL.ranges
+    ):
+        gen = DeviceAllocator._device_generation.get(other._device_idx, 0)
+        res = _NATIVE.fast_empty_like(Tensor, other, gen)
+        if res is not None:
+            return res
     dev = device if device else other.device
     return empty(other._shape,
                            dtype if dtype is not None else other._dtype,
@@ -2097,6 +2097,31 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
 
     if dim == 0 and _rt.gpu_backend() == "metal":
+        if _NATIVE is not None:
+            from nbxtensor.backend.metal_device import runtime as _metal_rt
+            import objc as _objc
+            rt = _metal_rt()
+            dst_buf_off = rt.buffer_for_pointer(out._data_ptr)
+            if dst_buf_off is not None and dst_buf_off[0] is not None:
+                srcs = []
+                ok = True
+                for t in tensors:
+                    bo = rt.buffer_for_pointer(t._data_ptr)
+                    if bo is None or bo[0] is None:
+                        ok = False
+                        break
+                    srcs.append((_objc.pyobjc_id(bo[0]), int(bo[1]), int(t._nbytes)))
+                if ok:
+                    _cb, encoder = rt.encoder_for(0, kind="blit")
+                    if encoder is not None:
+                        _NATIVE.metal_cat_blit_fast(
+                            _objc.pyobjc_id(encoder),
+                            _objc.pyobjc_id(dst_buf_off[0]),
+                            int(dst_buf_off[1]),
+                            srcs,
+                        )
+                        rt.note_dispatch(0)
+                        return out
         offset = 0
         elem_sz = _DTYPE_SIZES[out._dtype]
         for t in tensors:

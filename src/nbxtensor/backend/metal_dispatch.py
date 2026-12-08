@@ -19,6 +19,11 @@ threadgroups. An argument this runtime cannot bind fails by name; there is no ot
 """
 from __future__ import annotations
 
+try:
+    from nbxtensor import _nbxtensor_native as _NATIVE
+except Exception:
+    _NATIVE = None
+
 from nbxtensor.backend import metal_profile as _profile
 import hashlib
 import os
@@ -208,6 +213,36 @@ def dispatch(pipe: Pipeline, stream: int, pointers: Sequence[int], scalars: Opti
         raise RuntimeError(f"no Metal compute encoder for stream {stream} to launch {pipe.name!r}")
     if _profile.SESSION is not None:
         _profile.SESSION.name(_cb, pipe.name)        # the launch's row in the kernel-time table
+    if (
+        _NATIVE is not None
+        and not exposes
+        and not reads
+    ):
+        import objc as _objc
+        bufs = []
+        for i, a in enumerate(pointers):
+            bo = rt.buffer_for_pointer(a)
+            if bo is None or bo[0] is None:
+                bind_pointer(rt, encoder, i, a, pipe.name)  # raises ZERO FALLBACK
+            bufs.append((_objc.pyobjc_id(bo[0]), int(bo[1])))
+        t_bufs = []
+        for j, address in enumerate(trailing):
+            bo = rt.buffer_for_pointer(address)
+            if bo is None or bo[0] is None:
+                bind_pointer(rt, encoder, len(pointers) + (1 if scalars else 0) + j, address, pipe.name)
+            t_bufs.append((_objc.pyobjc_id(bo[0]), int(bo[1])))
+        _NATIVE.metal_dispatch_fast(
+            _objc.pyobjc_id(encoder),
+            _objc.pyobjc_id(pipe.pso),
+            int(shared),
+            bufs,
+            bytes(scalars) if scalars else None,
+            t_bufs,
+            int(grid[0]), int(grid[1]), int(grid[2]),
+            int(block[0]), int(block[1]), int(block[2]),
+        )
+        rt.note_dispatch(stream)
+        return
     encoder.setComputePipelineState_(pipe.pso)
     if shared:
         encoder.setThreadgroupMemoryLength_atIndex_(int(shared), 0)

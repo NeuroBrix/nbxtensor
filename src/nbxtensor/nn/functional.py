@@ -5,6 +5,12 @@ top level with the same arguments (`conv2d`, `pad`, `pixel_shuffle`, ...) are th
 from __future__ import annotations
 
 from nbxtensor.functional._door import _dtype, _op, _refuse
+from nbxtensor import tensor as _nt_mod
+from nbxtensor.backend import launcher as _launcher
+from nbxtensor.memory import allocator as _alloc
+
+_ORIG_NN_OP = _op
+_NATIVE = _nt_mod._NATIVE
 from nbxtensor.functional.creation import conv3d, pad
 from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
@@ -112,6 +118,27 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
         raise TypeError("nbxtensor.nn.functional.softmax: name the dim")
     if dtype is not None:
         input = input.to(_dtype(dtype))
+    if (
+        _NATIVE is not None
+        and _op is _ORIG_NN_OP
+        and isinstance(input, _NATIVE.NativeTensorBase)
+        and _alloc.DeviceAllocator._interceptor is None
+        and _alloc.DeviceAllocator._pool_enabled
+        and _alloc.DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not _alloc.DeviceAllocator._POOL.ranges
+        and _launcher._BUILD is None
+        and _launcher._RECORDER is None
+    ):
+        gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
+        res = _NATIVE.op_softmax_fast(_nt_mod.Tensor, input, int(dim), _launcher._stream(), gen)
+        if res is not None:
+            return res
+        norm_dim = dim + input.ndim if dim < 0 else dim
+        return _launcher.record_op_plan(
+            1, input._device_idx, int(input._dtype), tuple(input._shape) + (norm_dim,),
+            [input], lambda: _op("softmax")(input, dim),
+        )
     return _op("softmax")(input, dim)
 
 

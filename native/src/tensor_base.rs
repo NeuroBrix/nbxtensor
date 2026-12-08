@@ -1,0 +1,243 @@
+// Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
+
+use crate::pool::{pool_release_aligned, pool_take_aligned, PoolState};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyString, PyTuple};
+use std::sync::{Arc, Mutex, OnceLock};
+
+static FALLBACK_FREE_CB: OnceLock<Mutex<Option<Py<PyAny>>>> = OnceLock::new();
+static TENSOR_NEW: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn get_tensor_new<'py>(py: Python<'py>, tensor_cls: &Bound<'py, PyAny>) -> PyResult<&'py Bound<'py, PyAny>> {
+    if let Some(obj) = TENSOR_NEW.get() {
+        return Ok(obj.bind(py));
+    }
+    let new_fn = tensor_cls.getattr(intern!(py, "__new__"))?;
+    let _ = TENSOR_NEW.set(new_fn.unbind());
+    Ok(TENSOR_NEW.get().unwrap().bind(py))
+}
+
+#[pyfunction]
+pub fn register_fallback_free(cb: Py<PyAny>) {
+    let lock = FALLBACK_FREE_CB.get_or_init(|| Mutex::new(None));
+    *lock.lock().unwrap() = Some(cb);
+}
+
+#[pyclass(subclass)]
+pub struct NativeTensorBase {
+    #[pyo3(get, set)]
+    pub _data_ptr: u64,
+    #[pyo3(get, set)]
+    pub _shape: Py<PyTuple>,
+    #[pyo3(get, set)]
+    pub _strides: Py<PyTuple>,
+    #[pyo3(get, set)]
+    pub _dtype: Py<PyAny>,
+    #[pyo3(get, set)]
+    pub _device: Py<PyString>,
+    #[pyo3(get, set)]
+    pub _offset: i64,
+    #[pyo3(get, set)]
+    pub _owns_data: bool,
+    #[pyo3(get, set)]
+    pub _device_idx: i32,
+    #[pyo3(get, set)]
+    pub _generation: u64,
+    #[pyo3(get, set)]
+    pub _base: Py<PyAny>,
+    #[pyo3(get, set)]
+    pub _pinned: bool,
+    #[pyo3(get, set)]
+    pub _numel: i64,
+    #[pyo3(get, set)]
+    pub _elem_size: i64,
+    #[pyo3(get, set)]
+    pub _nbytes: i64,
+    #[pyo3(get, set)]
+    pub _contig: bool,
+    pub pool_owner: Option<(Arc<Mutex<PoolState>>, u64)>,
+}
+
+#[pymethods]
+impl NativeTensorBase {
+    #[new]
+    #[pyo3(signature = (*_args, **_kwargs))]
+    pub fn py_new(
+        py: Python<'_>,
+        _args: &Bound<'_, PyTuple>,
+        _kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> Self {
+        Self {
+            _data_ptr: 0,
+            _shape: PyTuple::empty(py).unbind(),
+            _strides: PyTuple::empty(py).unbind(),
+            _dtype: py.None(),
+            _device: PyString::new(py, "cuda").unbind(),
+            _offset: 0,
+            _owns_data: false,
+            _device_idx: 0,
+            _generation: 0,
+            _base: py.None(),
+            _pinned: false,
+            _numel: 0,
+            _elem_size: 0,
+            _nbytes: 0,
+            _contig: true,
+            pool_owner: None,
+        }
+    }
+}
+
+impl Drop for NativeTensorBase {
+    fn drop(&mut self) {
+        if !self._owns_data || self._data_ptr == 0 {
+            return;
+        }
+        if let Some((pool, alloc_sz)) = self.pool_owner.take() {
+            pool_release_aligned(&pool, self._data_ptr, alloc_sz);
+            return;
+        }
+        if let Some(lock) = FALLBACK_FREE_CB.get() {
+            if let Some(cb) = lock.lock().unwrap().as_ref() {
+                let ptr = self._data_ptr;
+                let dev_idx = self._device_idx;
+                let gen = self._generation;
+                let pinned = self._pinned;
+                let _ = Python::with_gil(|py| {
+                    if !unsafe { pyo3::ffi::Py_IsInitialized() != 0 } {
+                        return;
+                    }
+                    let _ = cb.call1(py, (ptr, dev_idx, gen, pinned));
+                });
+            }
+        }
+    }
+}
+
+pub fn contiguous_strides_tuple(py: Python<'_>, shape: &Bound<'_, PyTuple>) -> PyResult<(Py<PyTuple>, i64)> {
+    let n = shape.len();
+    if n == 0 {
+        return Ok((PyTuple::empty(py).unbind(), 1));
+    }
+    let mut dims = Vec::with_capacity(n);
+    for i in 0..n {
+        dims.push(shape.get_item(i)?.extract::<i64>()?);
+    }
+    let mut strides = vec![1i64; n];
+    let mut acc = 1i64;
+    for i in (0..n).rev() {
+        strides[i] = acc;
+        acc = acc.saturating_mul(dims[i]);
+    }
+    Ok((PyTuple::new(py, strides)?.unbind(), acc))
+}
+
+pub fn spawn_fast_tensor<'py>(
+    py: Python<'py>,
+    tensor_cls: &Bound<'py, PyAny>,
+    ptr: u64,
+    pool_owner: Option<(Arc<Mutex<PoolState>>, u64)>,
+    shape: Py<PyTuple>,
+    strides: Py<PyTuple>,
+    dtype: Py<PyAny>,
+    device: Py<PyString>,
+    dev_idx: i32,
+    gen: u64,
+    numel: i64,
+    elem_size: i64,
+    nbytes: i64,
+) -> PyResult<Py<PyAny>> {
+    let new_fn = get_tensor_new(py, tensor_cls)?;
+    let obj = new_fn.call1((tensor_cls,))?;
+    {
+        let mut b = obj.downcast::<NativeTensorBase>()?.borrow_mut();
+        b._data_ptr = ptr;
+        b._shape = shape;
+        b._strides = strides;
+        b._dtype = dtype;
+        b._device = device;
+        b._offset = 0;
+        b._owns_data = ptr != 0;
+        b._device_idx = dev_idx;
+        b._generation = gen;
+        b._base = py.None();
+        b._pinned = false;
+        b._numel = numel;
+        b._elem_size = elem_size;
+        b._nbytes = nbytes;
+        b._contig = true;
+        b.pool_owner = pool_owner;
+    }
+    Ok(obj.unbind())
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn fast_empty(
+    py: Python<'_>,
+    tensor_cls: &Bound<'_, PyAny>,
+    shape: &Bound<'_, PyTuple>,
+    dtype: Py<PyAny>,
+    dev_str: Py<PyString>,
+    dev_idx: i32,
+    elem_size: i64,
+    gen: u64,
+) -> PyResult<Option<Py<PyAny>>> {
+    let (strides, numel) = contiguous_strides_tuple(py, shape)?;
+    let nbytes = numel * elem_size;
+    if nbytes == 0 {
+        let obj = spawn_fast_tensor(
+            py, tensor_cls, 0, None, shape.clone().unbind(), strides, dtype, dev_str, dev_idx, gen,
+            numel, elem_size, 0,
+        )?;
+        return Ok(Some(obj));
+    }
+    let Some((pool, ptr, want)) = pool_take_aligned(dev_idx, nbytes as u64) else {
+        return Ok(None);
+    };
+    let obj = spawn_fast_tensor(
+        py, tensor_cls, ptr, Some((pool, want)), shape.clone().unbind(), strides, dtype, dev_str,
+        dev_idx, gen, numel, elem_size, nbytes,
+    )?;
+    Ok(Some(obj))
+}
+
+#[pyfunction]
+pub fn fast_empty_like(
+    py: Python<'_>,
+    tensor_cls: &Bound<'_, PyAny>,
+    src: &Bound<'_, NativeTensorBase>,
+    gen: u64,
+) -> PyResult<Option<Py<PyAny>>> {
+    let sb = src.borrow();
+    let nbytes = sb._nbytes;
+    let dev_idx = sb._device_idx;
+    let elem_size = sb._elem_size;
+    let numel = sb._numel;
+    let shape = sb._shape.clone_ref(py);
+    let dtype = sb._dtype.clone_ref(py);
+    let dev_str = sb._device.clone_ref(py);
+    let strides = if sb._contig {
+        sb._strides.clone_ref(py)
+    } else {
+        contiguous_strides_tuple(py, shape.bind(py))?.0
+    };
+    drop(sb);
+
+    if nbytes == 0 {
+        let obj = spawn_fast_tensor(
+            py, tensor_cls, 0, None, shape, strides, dtype, dev_str, dev_idx, gen, numel,
+            elem_size, 0,
+        )?;
+        return Ok(Some(obj));
+    }
+    let Some((pool, ptr, want)) = pool_take_aligned(dev_idx, nbytes as u64) else {
+        return Ok(None);
+    };
+    let obj = spawn_fast_tensor(
+        py, tensor_cls, ptr, Some((pool, want)), shape, strides, dtype, dev_str, dev_idx, gen,
+        numel, elem_size, nbytes,
+    )?;
+    Ok(Some(obj))
+}

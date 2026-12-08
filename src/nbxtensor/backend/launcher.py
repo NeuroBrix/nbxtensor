@@ -1276,6 +1276,8 @@ def reset_caches() -> None:
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
+    if _NATIVE is not None:
+        _NATIVE.clear_op_cache()
 
 
 def _source(kernel, signature, constexprs, attrs):
@@ -1559,6 +1561,63 @@ _BUILD = os.environ.get("NBX_LAUNCH_TRACE")     # a file: one line per launch, "
 # needs a seam HERE or it records a step with no kernel in it. Armed for the window of
 # one recorded step and cleared after: the hot path pays one global read and a None test.
 _RECORDER = None
+_OP_PLAN_RECORDER = None
+
+
+def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_tensors: list, fn):
+    """Run `fn()` once; if it issues a single native-capable kernel launch, register it in _NATIVE OP_CACHE."""
+    global _OP_PLAN_RECORDER
+    if _NATIVE is None or _OP_PLAN_RECORDER is not None:
+        return fn()
+    captured = []
+    _OP_PLAN_RECORDER = captured
+    try:
+        out = fn()
+    finally:
+        _OP_PLAN_RECORDER = None
+    if (
+        len(captured) == 1
+        and isinstance(out, _NATIVE.NativeTensorBase)
+        and out._owns_data
+        and out._data_ptr != 0
+    ):
+        prep, grid, args, packed_sources, native_spec = captured[0]
+        if native_spec is not None:
+            is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
+            in_id_to_idx = {id(t): k for k, t in enumerate(in_tensors)}
+            in_ptr_slots = [-1] * len(in_tensors)
+            out_ptr_slot = -1
+            storage = []
+            for slot_i, (tag, src_idx, cval) in enumerate(zip(tags, srcs, cvals)):
+                val = args[src_idx] if src_idx >= 0 else cval
+                if tag == 0:
+                    if val is out:
+                        out_ptr_slot = slot_i
+                    elif id(val) in in_id_to_idx:
+                        in_ptr_slots[in_id_to_idx[id(val)]] = slot_i
+                    storage.append(int(val._data_ptr))
+                elif tag in (1, 6):
+                    storage.append(int(val))
+                elif tag == 2:
+                    storage.append(int(val) & 0xffffffff)
+                elif tag == 3:
+                    storage.append(int(val) & 0xffffffffffffffff)
+                elif tag == 4:
+                    import struct
+                    storage.append(struct.unpack("<I", struct.pack("<f", float(val)))[0])
+                elif tag == 5:
+                    storage.append(1 if val else 0)
+            if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
+                _NATIVE.register_op_plan(
+                    op_id, dev_idx, dt_id, list(shape_extra),
+                    list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
+                    int(out._nbytes), out._dtype, str(out._device),
+                    0 if is_cuda else 1, fn_h,
+                    int(grid[0]), int(grid[1]), int(grid[2]),
+                    int(bx), int(by), int(bz), int(sh),
+                    storage, list(tags), in_ptr_slots, out_ptr_slot,
+                )
+    return out
 
 
 def set_launch_recorder(fn) -> None:
@@ -1626,6 +1685,8 @@ def launch(kernel, grid, *args, **kwargs):
                             return None
                         if len(grid) < 3:
                             grid = grid + (1,) * (3 - len(grid))
+                    if _OP_PLAN_RECORDER is not None and native_spec is not None:
+                        _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
                         is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
                         if is_cuda:
@@ -1678,6 +1739,10 @@ def launch(kernel, grid, *args, **kwargs):
         grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
         if 0 in grid:
             return None
+    if _OP_PLAN_RECORDER is not None and fast_key is not None:
+        fc_entry = fc.get(fast_key)
+        if fc_entry is not None and fc_entry[2] is not None:
+            _OP_PLAN_RECORDER.append((prep, grid, args, fc_entry[1], fc_entry[2]))
     params = [fn(bound_args[name]) for fn, (name, _ty) in zip(prep.packers, prep.runtime)]
     names = prep.names
     drv = active_driver()
