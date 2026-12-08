@@ -432,6 +432,13 @@ def _gemm_unit_tile(a, b, M: int, N: int):
     return tile
 
 
+_CERT_MOD = None
+_LAUNCH_OBSERVER_FN = None
+_M8N8K4_IMPORTS = None
+_MM_LAYOUTS_CACHE: dict[tuple, dict] = {}
+_NBX_MM_SHAPES = os.environ.get("NBX_MM_SHAPES") == "1"
+
+
 def _gemm_route(tuner, args, kwargs, unit_tile):
     """The tile a GEMM the matrix unit can take (`unit_tile`, `_gemm_unit_tile`) runs at on the unit, or None for its
     FMA kernel. THE RULE decides, never a timing: a GEMM whose operands the profile's unit carries and whose rows fill
@@ -442,15 +449,19 @@ def _gemm_route(tuner, args, kwargs, unit_tile):
     recorded, its configurations measured, the unit's tiles beside them); their output is not an answer."""
     if unit_tile is None:
         return None
-    from nbxtensor.ops import autotune_certified as _cert
-    from nbxtensor.ops.launch_observer import launch_observer
-    if launch_observer().active() or _cert.certifying():
+    global _CERT_MOD, _LAUNCH_OBSERVER_FN
+    if _CERT_MOD is None:
+        from nbxtensor.ops import autotune_certified as _cert
+        from nbxtensor.ops.launch_observer import launch_observer
+        _CERT_MOD = _cert
+        _LAUNCH_OBSERVER_FN = launch_observer
+    if _LAUNCH_OBSERVER_FN().active() or _CERT_MOD.certifying():
         return None
     mu = _matrix_unit()
     split = unit_tile["split_a"] or unit_tile["split_b"]
     rows = (mu["fp32_split"] if split else mu)["mm"]
-    rule_tile = {f: int(unit_tile[f]) for f in _cert._UNIT_TILE_FIELDS}
-    tile = _cert.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows)
+    rule_tile = {f: int(unit_tile[f]) for f in _CERT_MOD._UNIT_TILE_FIELDS}
+    tile = _CERT_MOD.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows)
     return {**tile, "split_a": unit_tile["split_a"], "split_b": unit_tile["split_b"]}
 
 
@@ -485,7 +496,12 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
     """C = A @ B (+ beta * bias, alpha scaling) on the m8n8k4 matrix unit (ops/matmul_m8n8k4.py). 2-D or batched
     3-D operands: `a` row-major per batch, `b` walked by its strides, `bias` None or broadcast by `bias_strides`
     (batch, row, column; default a [N] / [1, N] row). The batch runs on grid axis 1, chunked at _GRID_Z_MAX."""
-    from nbxtensor._impl.ops.matmul_m8n8k4 import matmul_m8n8k4_kernel, mm_layouts
+    global _M8N8K4_IMPORTS
+    if _M8N8K4_IMPORTS is None:
+        from nbxtensor._impl.ops.matmul_m8n8k4 import matmul_m8n8k4_kernel, mm_layouts
+        from nbxtensor.dtype.operands import matrix_unit_split_scale
+        _M8N8K4_IMPORTS = (matmul_m8n8k4_kernel, mm_layouts, matrix_unit_split_scale)
+    matmul_m8n8k4_kernel, mm_layouts, matrix_unit_split_scale = _M8N8K4_IMPORTS
     batched = a.ndim == 3
     Z = a.shape[0] if batched else 1
     M, K = a.shape[-2:]
@@ -496,8 +512,10 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
     sx = (0, 0, bias.stride(-1)) if bias is not None and bias_strides is None else (bias_strides or (0, 0, 0))
     MB, NB = tile["block_m"] // 16, tile["block_n"] // 16
     b_k_contig = sb[1] == 1 and N > 1
-    lay = mm_layouts(MB, NB, tile["warps_m"], tile["warps_n"], tile["block_k"], b_k_contig)
-    from nbxtensor.dtype.operands import matrix_unit_split_scale   # the library's operand rules
+    lay_key = (MB, NB, tile["warps_m"], tile["warps_n"], tile["block_k"], b_k_contig)
+    lay = _MM_LAYOUTS_CACHE.get(lay_key)
+    if lay is None:
+        lay = _MM_LAYOUTS_CACHE[lay_key] = mm_layouts(*lay_key)
     hi_exp, lo_shift = matrix_unit_split_scale(_matrix_unit())
     set_device(a)
     for z0 in range(0, Z, _GRID_Z_MAX):
@@ -606,8 +624,7 @@ def mm(a, b, _epilogue: int = 0) :
     assert K == K2, f"Incompatible dimensions: {K} vs {K2}"
 
     # === TEMP DIAGNOSTIC: record M,N,K per call ===
-    import os as _os
-    if _os.environ.get("NBX_MM_SHAPES") == "1":
+    if _NBX_MM_SHAPES:
         import collections, atexit
         if "_rec" not in mm.__dict__:
             mm.__dict__["_rec"] = collections.Counter()
@@ -633,9 +650,7 @@ def mm(a, b, _epilogue: int = 0) :
         a = a.contiguous()
         bt = b.t()  # (N, K); contiguous if b came from pre-transpose
         dtype_out = _matmul_out_dtype(a, M)
-        dev_str = (f"cuda:{a._device_idx}" if hasattr(a, '_device_idx')
-                   else 'cuda')
-        c = _nt.empty((M, N), device=dev_str, dtype=dtype_out)
+        c = _nt.empty((M, N), device=a.device, dtype=dtype_out)
         _gemv_rows(bt, a, c, M)
         return _apply_matmul_epilogue(c, _epilogue)
 
@@ -649,8 +664,7 @@ def mm(a, b, _epilogue: int = 0) :
     if any(st == 0 for st in b.stride()):
         b = b.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
-    c = _nt.empty((M, N), device=f"cuda:{a._device_idx}" if hasattr(a, '_device_idx') else 'cuda',
-                        dtype=out_dtype)
+    c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
     # inputs to fp32 for overflow protection. Otherwise tl.dot silently
     # casts fp32 → fp16 HMMA → saturates at ±65504 → NaN/Inf cascade.

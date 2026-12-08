@@ -1287,8 +1287,62 @@ def _binder(kernel):
         from triton.compiler import make_backend
         ref = weakref.ref(kernel, lambda dead, key=key: _binders.pop(key, None) if _binders.get(key, (None,))[0] is dead
                           else None)
-        entry = _binders[key] = (ref, {}, {}, make_backend(target()))
-    return entry[1:]
+        entry = _binders[key] = (ref, {}, {}, make_backend(target()), {})
+    return entry[1:4]
+
+
+def _fast_cache(kernel):
+    """Fast compiled-launch cache for this kernel, cleared alongside `_binders`."""
+    key = id(kernel)
+    entry = _binders.get(key)
+    if entry is not None and entry[0]() is kernel:
+        return entry[4]
+    return None
+
+
+def _fast_arg_sig(args, ptable):
+    """Exact specialization signature for positional `args` matching `nbx_binder` + `specialize_arg`,
+    or None to fall back to `prepare()`."""
+    n_pos = len(args)
+    if n_pos > len(ptable):
+        return None
+    sig = []
+    for i in range(n_pos):
+        arg = args[i]
+        _name, is_constexpr, _hd, _df, specialize_p, align_p, ann = ptable[i]
+        if is_constexpr:
+            sig.append(("C", arg))
+            continue
+        if ann:
+            if isinstance(ann, str) and (ann == "u1" or ann[:2] in ("fp", "bf")):
+                sig.append(ann)
+                continue
+            if not specialize_p:
+                sig.append(ann)
+                continue
+        t_arg = type(arg)
+        if t_arg is int:
+            if specialize_p and arg == 1:
+                sig.append(1)
+            elif _INT32_MIN <= arg < _INT32_MAX:
+                sig.append(("i32", (align_p and (arg & 15) == 0) if specialize_p else None))
+            elif _INT64_MIN <= arg < _INT64_MAX:
+                sig.append(("i64", (align_p and (arg & 15) == 0) if specialize_p else None))
+            elif 0 <= arg < (1 << 64):
+                sig.append(("u64", (align_p and (arg & 15) == 0) if specialize_p else None))
+            else:
+                return None
+        elif t_arg is float:
+            sig.append("f")
+        elif t_arg is bool:
+            sig.append("b")
+        elif arg is None:
+            sig.append(None)
+        elif hasattr(arg, "data_ptr") and hasattr(arg, "dtype"):
+            sig.append((arg.dtype, (align_p and (int(arg.data_ptr()) & 15) == 0) if specialize_p else None))
+        else:
+            return None
+    return tuple(sig)
 
 
 def _forward_debug(kernel, options: Dict[str, Any]) -> None:
@@ -1473,21 +1527,75 @@ def launch(kernel, grid, *args, **kwargs):
     element-wise op on an empty tensor (numel 0 -> cdiv(0, BLOCK) = 0 programs) computes nothing, and its tensors may
     hold no buffer at all — a backend whose driver refuses a null pointer (triton-ext on Metal) refused the whole run
     for it (Qwen3-VL-30B-A3B-Thinking triton, an add over a (0, 2048) tensor, Mac 2026-10-23)."""
-    if not callable(grid) and 0 in tuple(int(g) for g in grid):
-        return None
+    grid_callable = callable(grid)
+    if not grid_callable:
+        grid = tuple(int(g) for g in grid)
+        if 0 in grid:
+            return None
+        if len(grid) < 3:
+            grid = grid + (1,) * (3 - len(grid))
+
+    fast_cache = None
+    fast_key = None
+    if not grid_callable and _BUILD is None and _RECORDER is None:
+        dev = _rt._cached_device_idx()
+        if dev is not None:
+            try:
+                kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
+                sig = _fast_arg_sig(args, _param_table(kernel))
+            except TypeError:
+                sig = None
+                kw_key = None
+            if sig is not None and kw_key is not None:
+                fast_cache = _fast_cache(kernel)
+                fast_key = (dev, len(args), kw_key, sig)
+                if fast_cache is not None:
+                    hit = fast_cache.get(fast_key)
+                    if hit is not None:
+                        prep, packed_sources = hit
+                        params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
+                        drv = active_driver()
+                        if drv.wants_scratch_params:
+                            params.append(("ptr", 0))
+                            params.append(("ptr", 0))
+                        if getattr(drv, "wants_extents", False):
+                            extents = [
+                                _addressable_extent(args[idx] if idx >= 0 else val) if is_ptr else None
+                                for (_fn, idx, val), is_ptr in zip(packed_sources, prep.is_ptr)
+                            ]
+                            extents.extend([None] * (len(params) - len(extents)))
+                            drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
+                                       names=prep.names, types=prep.types,
+                                       trailing=prep.trailing, extents=extents)
+                        else:
+                            drv.launch(prep.function, grid, prep.block, prep.shared, _stream(), params,
+                                       names=prep.names, types=prep.types,
+                                       trailing=prep.trailing)
+                        return None
+
     prep, bound_args = prepare(kernel, args, kwargs)
     if _EW_PENDING is not None:
         moved = _settle(kernel, grid, bound_args)
         if moved is not None:
             return launch(kernel, moved[0], **moved[1])
+    if fast_key is not None:
+        fc = fast_cache if fast_cache is not None else _fast_cache(kernel)
+        if fc is not None:
+            ptable = _param_table(kernel)
+            pos_by_name = {ptable[i][0]: i for i in range(len(args))}
+            packed_sources = tuple(
+                (fn, pos_by_name[name], None) if name in pos_by_name else (fn, -1, bound_args[name])
+                for fn, (name, _ty) in zip(prep.packers, prep.runtime)
+            )
+            fc[fast_key] = (prep, packed_sources)
     if _BUILD:
         with open(_BUILD, "a", encoding="utf-8") as fh:
-            fh.write(f"{kernel.__name__}\t{grid if not callable(grid) else 'callable'}\n")
-    if callable(grid):
+            fh.write(f"{kernel.__name__}\t{grid if not grid_callable else 'callable'}\n")
+    if grid_callable:
         grid = grid(bound_args)
-    grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
-    if 0 in grid:
-        return None
+        grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
+        if 0 in grid:
+            return None
     params = [fn(bound_args[name]) for fn, (name, _ty) in zip(prep.packers, prep.runtime)]
     names = prep.names
     drv = active_driver()

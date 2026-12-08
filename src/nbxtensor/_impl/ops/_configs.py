@@ -216,7 +216,17 @@ def _announce_first_sweep(tuned):
                 merged["num_stages"] = cfg.num_stages
                 if getattr(cfg, "num_ctas", 1) != 1:
                     merged["num_ctas"] = cfg.num_ctas
-                result = tuned.fn.run(*args, **merged)
+                inner = tuned.fn
+                if hasattr(inner, "values") and hasattr(inner, "fn"):
+                    named = dict(zip(inner.arg_names, args))
+                    named.update(merged)
+                    for k, heur in inner.values.items():
+                        val = heur(named)
+                        merged[k] = val
+                        named[k] = val
+                    result = inner.fn.run(*args, **merged)
+                else:
+                    result = inner.run(*args, **merged)
             else:
                 result = original(*args, **kwargs)
         except Exception as exc:
