@@ -27,7 +27,7 @@ def test_an_uncertified_key_is_refused_by_name_and_never_swept(monkeypatch):
     dev = lambda a: Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0")
     cache = R.moe_route_kernel.cache
     before = len(cache)
-    with pytest.raises(KeyNotCertified, match=r"CERTIFIED-ONLY: no certified setting for moe_route_kernel.*never sweeps"):
+    with pytest.raises(KeyNotCertified, match=r"CERTIFIED-ONLY: no certified setting for moe_route .*never sweeps"):
         R.moe_route(dev(x), dev(w), choice_bias=dev(b), score_fn="sigmoid", top_k=3, n_group=1, topk_group=1,
                     group_score="top2_sum", fill=-math.inf, renorm_eps=1e-20, scale=1.0)
     assert len(cache) == before, "the refused launch left an entry in the tuner's cache: it swept"

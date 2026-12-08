@@ -25,7 +25,7 @@ def _proof(epoch):
 
 
 def _doc(epoch):
-    return {"format": C.FORMAT, "vendor": "testvendor", "profile": "testprofile", "kernel": "nbxtensor.ops.k.mm_kernel",
+    return {"format": C.FORMAT, "vendor": "testvendor", "profile": "testprofile", "kernel": "matmul",
             "dtype": "fp32", "entries": {KEY: {"config": {"kwargs": {"BLOCK_M": 32}, "num_warps": 4, "num_stages": 2},
                                               "proof": _proof(epoch), "excluded": []}}}
 
@@ -35,14 +35,14 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROBRIX_AUTOTUNE_CERTIFIED_DIR", str(tmp_path))
     monkeypatch.setattr(C, "_LOADED", {})
     monkeypatch.setattr(C, "_REFUSED", {})
-    path = tmp_path / "testvendor" / "testprofile" / "mm_kernel.fp32.json"
+    path = tmp_path / "testvendor" / "testprofile" / "matmul.fp32.json"
     path.parent.mkdir(parents=True)
     return path
 
 
 def _served(path, doc):
     path.write_text(json.dumps(doc), encoding="utf-8")
-    return C._load("testvendor", "testprofile", "nbxtensor.ops.k.mm_kernel", "fp32")
+    return C._load("testvendor", "testprofile", "matmul", "fp32")
 
 
 def test_a_certificate_of_the_library_s_epoch_is_served(store):

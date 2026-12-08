@@ -154,6 +154,12 @@ def test_the_launch_keys_are_those_of_the_form_that_runs(census, L, want):
 
 
 def test_the_chunked_kernels_are_named_where_the_launch_keys_name_them():
-    for qualified in LK.GATED_DELTA_RULE_CHUNKED:
-        module, name = qualified.rsplit(".", 1)
-        assert module == CH.__name__ and hasattr(CH, name)
+    """Each name the launch keys give is the name a kernel of the chunked module declares."""
+    from nbxtensor._impl.kernel_identity import KernelNameMissing, name_of
+    declared = set()
+    for obj in vars(CH).values():
+        try:
+            declared.add(name_of(obj))
+        except KernelNameMissing:
+            pass
+    assert set(LK.GATED_DELTA_RULE_CHUNKED) <= declared, f"{LK.GATED_DELTA_RULE_CHUNKED} vs {sorted(declared)}"
