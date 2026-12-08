@@ -184,9 +184,11 @@ def child():
 def settle(kernel, args: tuple, kwargs_list: Sequence[Dict[str, Any]], child: Callable[[], Any] = _CompileChild) -> int:
     """Every candidate (`kwargs_list`, one per candidate) of `kernel` at these arguments compiled and settled, N at a
     time; answers N (1 = nothing done here: the serial path asks each candidate itself)."""
-    if cores() <= 1:
-        return 1                                  # one core: the serial path as it is, nothing measured
-    kernel_jit, _ = CB.through_heuristics(kernel, args, {})
+    if not kwargs_list or cores() <= 1:
+        return 1                                  # one core or no candidates: the serial path as it is
+    kernel_jit = kernel
+    while not hasattr(kernel_jit, "params") and hasattr(kernel_jit, "values") and hasattr(kernel_jit, "fn"):
+        kernel_jit = kernel_jit.fn
     if not hasattr(kernel_jit, "params"):
         # no Triton kernel (a host stand-in): nothing to compile here, so no bound is read; each candidate's own ask
         # (`precompile`) passes a stand-in that says it compiles nothing and refuses any other, in the serial order

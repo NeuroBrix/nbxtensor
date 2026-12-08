@@ -835,11 +835,7 @@ class Tensor:
         nbytes = arr_c.nbytes
         shape = arr_c.shape
         if device is not None:
-            named = re.fullmatch(r"cuda:(\d+)", device) if isinstance(device, str) else None
-            if not (named or (isinstance(device, int) and not isinstance(device, bool) and device >= 0)):
-                raise ValueError(f"from_numpy: device {device!r} names no device index (an index, or \"cuda:N\") — "
-                                 f"never read as device 0")
-            DeviceAllocator.set_device(int(named.group(1)) if named else device)
+            DeviceAllocator.set_device(_device_index(device, "from_numpy"))
         dev_idx = DeviceAllocator.get_device()
         ptr = DeviceAllocator.alloc_device(nbytes)
         # H2D copy

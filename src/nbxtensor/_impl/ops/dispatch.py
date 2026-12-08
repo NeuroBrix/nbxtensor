@@ -823,7 +823,7 @@ def _normalize_op(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
         return l2_normalize(x)
     from nbxtensor._impl.ops.norm_wrappers import vector_norm_wrapper
     norm = vector_norm_wrapper(x, ord=p, dim=dim, keepdim=True)
-    return dispatch("div")(x, dispatch("clamp")(norm, min=eps))
+    return dispatch("div")(x, dispatch("clamp")(norm, min_val=eps))
 
 
 def _build_recurrent_ops():

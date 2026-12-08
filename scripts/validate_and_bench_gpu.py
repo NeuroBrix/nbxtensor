@@ -32,7 +32,7 @@ def _bench_ms(fn: Callable[[], Any], sync_fn: Callable[[], None], warmup: int = 
 
 
 def _assert_close(got, want_np: np.ndarray, name: str, rtol: float = 1e-2, atol: float = 1e-2) -> None:
-    got_np = I.host_values(got)
+    got_np = I.host_values(got).reshape(tuple(got.shape))
     if got_np.shape != want_np.shape:
         raise AssertionError(f"{name}: shape {got_np.shape} != {want_np.shape}")
     if want_np.dtype == bool:
@@ -47,10 +47,14 @@ def _assert_close(got, want_np: np.ndarray, name: str, rtol: float = 1e-2, atol:
 def run_validation(dev: D.Device) -> Dict[str, Any]:
     D.select(dev.index)
     passed: List[str] = []
+    failed: List[Dict[str, str]] = []
 
     def check(name: str, fn: Callable[[], None]) -> None:
-        fn()
-        passed.append(name)
+        try:
+            fn()
+            passed.append(name)
+        except Exception as exc:
+            failed.append({"group": name, "error": f"{type(exc).__name__}: {exc}"})
 
     # 1. Device & Memory
     def _dev_mem():
@@ -168,7 +172,13 @@ def run_validation(dev: D.Device) -> Dict[str, Any]:
         assert E.ShapeRefused is not None
 
     check("random_io_interop_tuning_dtype_shape_errors", _ecosystem_doors)
-    return {"device": str(dev), "passed_groups": passed, "count": len(passed), "ok": True}
+    return {
+        "device": str(dev),
+        "passed_groups": passed,
+        "failed_groups": failed,
+        "count": len(passed),
+        "ok": len(failed) == 0,
+    }
 
 
 def run_benchmark(dev: D.Device) -> List[Dict[str, Any]]:
@@ -188,10 +198,13 @@ def run_benchmark(dev: D.Device) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
 
     def add_bench(name: str, nbx_fn: Callable[[], Any], torch_fn: Callable[[], Any]) -> None:
-        nbx_ms = _bench_ms(nbx_fn, sync_nbx)
-        th_ms = _bench_ms(torch_fn, sync_torch)
-        ratio = round(nbx_ms / th_ms, 3) if th_ms > 0 else None
-        rows.append({"op": name, "nbxtensor_ms": nbx_ms, "pytorch_ms": th_ms, "ratio_nbx_over_torch": ratio})
+        try:
+            nbx_ms = _bench_ms(nbx_fn, sync_nbx)
+            th_ms = _bench_ms(torch_fn, sync_torch)
+            ratio = round(nbx_ms / th_ms, 3) if th_ms > 0 else None
+            rows.append({"op": name, "nbxtensor_ms": nbx_ms, "pytorch_ms": th_ms, "ratio_nbx_over_torch": ratio})
+        except Exception as exc:
+            rows.append({"op": name, "error": f"{type(exc).__name__}: {exc}"})
 
     host_np = np.random.default_rng(0).normal(size=(1024, 1024)).astype(np.float16)
     host_th = torch.from_numpy(host_np)
@@ -233,7 +246,7 @@ def main() -> int:
     print(json.dumps(out, indent=2))
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(out, indent=2), encoding="utf-8")
-    return 0
+    return 0 if val["ok"] else 1
 
 
 if __name__ == "__main__":
