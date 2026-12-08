@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **The first long linear-attention call on a card with a per-thread register limit no longer spends minutes
+  choosing its kernel**: the chunked gated delta rule's state step now tries only the tile and warp combinations
+  that fit the registers of one thread, read from the device's description. On a V100 the two combinations that
+  spilled cost 154 s of compilation; the step it picks is the same.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and
