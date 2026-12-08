@@ -44,17 +44,20 @@ class _LaunchRecorder:
         raise RuntimeError("passive observer")
 
 
-def _bench_ms(fn: Callable[[], Any], sync_fn: Callable[[], None], warmup: int = 10, rep: int = 50) -> float:
+def _bench_ms(fn: Callable[[], Any], sync_fn: Callable[[], None], warmup: int = 10, rep: int = 200, repeats: int = 3) -> Tuple[float, float]:
     for _ in range(warmup):
         fn()
     sync_fn()
-    samples: List[float] = []
-    for _ in range(rep):
-        t0 = time.perf_counter()
-        fn()
-        sync_fn()
-        samples.append((time.perf_counter() - t0) * 1000.0)
-    return round(statistics.median(samples), 4)
+    meds: List[float] = []
+    for _ in range(repeats):
+        samples: List[float] = []
+        for _ in range(rep):
+            t0 = time.perf_counter()
+            fn()
+            sync_fn()
+            samples.append((time.perf_counter() - t0) * 1000.0)
+        meds.append(round(statistics.median(samples), 4))
+    return round(statistics.median(meds), 4), round(max(meds) - min(meds), 4)
 
 
 def _profile_op(name: str, fn: Callable[[], Any], sync_fn: Callable[[], None], n: int = 100) -> List[Dict[str, Any]]:
@@ -198,35 +201,58 @@ def main() -> int:
     ]
 
     bench_rows: List[Dict[str, Any]] = []
-    for name, nbx_fn, th_fn in ops:
-        obs = _LaunchRecorder()
-        LO.set_launch_observer(obs)
-        try:
-            # First call to observe cold/warmup launch cache state
-            nbx_fn()
-            sync_nbx()
-            warmup_events = list(obs.events)
-            obs.events.clear()
-            nbx_ms = _bench_ms(nbx_fn, sync_nbx, warmup=10, rep=50)
-            timed_events = list(obs.events)
-        finally:
-            LO.set_launch_observer(None)
+    from triton.runtime.autotuner import Autotuner as _Autotuner
+    _orig_at_run = _Autotuner.run
+    _at_calls = [0]
 
-        th_ms = _bench_ms(th_fn, sync_torch, warmup=10, rep=50) if th_fn is not None else None
-        ratio = round(nbx_ms / th_ms, 3) if (th_ms and th_ms > 0) else None
-        kernels = sorted({e["kernel"] for e in (warmup_events + timed_events)})
-        swept_in_warmup = any(e["in_cache"] is False for e in warmup_events)
-        swept_in_timed = any(e["in_cache"] is False for e in timed_events)
-        bench_rows.append({
-            "op": name,
-            "nbxtensor_ms": nbx_ms,
-            "pytorch_ms": th_ms,
-            "ratio_nbx_over_torch": ratio,
-            "kernels": kernels,
-            "swept_or_miss_warmup": swept_in_warmup,
-            "swept_or_miss_timed": swept_in_timed,
-            "certified_only": bool(CERT.certified_only()),
-        })
+    def _counted_at_run(self, *a, **kw):
+        _at_calls[0] += 1
+        return _orig_at_run(self, *a, **kw)
+
+    _Autotuner.run = _counted_at_run
+    try:
+        for name, nbx_fn, th_fn in ops:
+            obs = _LaunchRecorder()
+            LO.set_launch_observer(obs)
+            try:
+                # First call to observe cold/warmup launch cache state
+                _at_calls[0] = 0
+                nbx_fn()
+                sync_nbx()
+                at_warmup_calls = _at_calls[0]
+                warmup_events = list(obs.events)
+                obs.events.clear()
+                _at_calls[0] = 0
+                nbx_ms, nbx_spread = _bench_ms(nbx_fn, sync_nbx, warmup=10, rep=200, repeats=3)
+                at_timed_calls = _at_calls[0]
+                timed_events = list(obs.events)
+            finally:
+                LO.set_launch_observer(None)
+
+            if th_fn is not None:
+                th_ms, th_spread = _bench_ms(th_fn, sync_torch, warmup=10, rep=200, repeats=3)
+            else:
+                th_ms, th_spread = None, None
+            ratio = round(nbx_ms / th_ms, 3) if (th_ms and th_ms > 0) else None
+            kernels = sorted({e["kernel"] for e in (warmup_events + timed_events)})
+            swept_in_warmup = any(e["in_cache"] is False for e in warmup_events)
+            swept_in_timed = any(e["in_cache"] is False for e in timed_events)
+            bench_rows.append({
+                "op": name,
+                "nbxtensor_ms": nbx_ms,
+                "nbx_spread_ms": nbx_spread,
+                "pytorch_ms": th_ms,
+                "th_spread_ms": th_spread,
+                "ratio_nbx_over_torch": ratio,
+                "kernels": kernels,
+                "swept_or_miss_warmup": swept_in_warmup,
+                "swept_or_miss_timed": swept_in_timed,
+                "autotuner_run_calls_warmup": at_warmup_calls,
+                "autotuner_run_calls_timed": at_timed_calls,
+                "certified_only": bool(CERT.certified_only()),
+            })
+    finally:
+        _Autotuner.run = _orig_at_run
 
     profiles: Dict[str, List[Dict[str, Any]]] = {}
     for pname, pfn in [
@@ -248,7 +274,8 @@ def main() -> int:
         "replay_cache_exists": replay_exists,
         "replay_cache_entries": stored_count,
         "warmup": 10,
-        "rep": 50,
+        "rep": 200,
+        "repeats": 3,
         "benchmark": bench_rows,
         "cprofile_top15": profiles,
     }

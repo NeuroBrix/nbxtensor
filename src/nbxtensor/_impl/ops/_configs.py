@@ -76,7 +76,14 @@ def nbx_autotune(*args, **kwargs):
             raise TypeError(f"{_kernel_name(fn)}: triton.autotune of Triton {getattr(triton, '__version__', '?')} "
                             f"does not take {unsupported}: a kernel's tuning keyword is never dropped (it can "
                             f"change what each configuration is measured from)")
-        return _announce_first_sweep(decorator(fn))
+        tuner = decorator(fn)
+        tuner._nbx_no_hooks = (
+            kwargs.get("pre_hook") is None
+            and kwargs.get("post_hook") is None
+            and not kwargs.get("reset_to_zero")
+            and not kwargs.get("restore_value")
+        )
+        return _announce_first_sweep(tuner)
 
     return announce_then_decorate
 
@@ -200,9 +207,7 @@ def _announce_first_sweep(tuned):
                 with _slab.unmeasured():
                     result = original(*args, **kwargs)
             elif (not _census.active()
-                  and getattr(tuned, "pre_hook", None) is None
-                  and getattr(tuned, "post_hook", None) is None
-                  and not getattr(tuned, "reset_to_zero", None)
+                  and getattr(tuned, "_nbx_no_hooks", False)
                   and "grid" in kwargs):
                 cfg = cache[key]
                 merged = dict(kwargs)
