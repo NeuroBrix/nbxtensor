@@ -77,6 +77,29 @@ def test_a_census_moves_its_rows_and_chunk_launches_and_keeps_the_rest(tmp_path)
     assert json.loads((d / "16g.inputs.jsonl").read_text()) == {"model": k} and plan["other"] == []
 
 
+def test_a_census_row_of_a_kernel_the_library_no_longer_has_is_listed_and_left(tmp_path):
+    d = tmp_path / "census"
+    d.mkdir()
+    rows = [{"kernel": "gone_stage_kernel"}, {"kernel": "gone_stage_kernel"}, {"kernel": "matmul_kernel"}]
+    (d / "16g.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (d / "16g.chunks.jsonl").write_text(json.dumps({"candidates": [{"graph": [["gone_stage_kernel", "(1,)", "fp32", 1]]}]}))
+    plan = kernel_names.rename_records(tmp_path, apply=True)
+    assert plan["unmatched"] == [f"{d / '16g.chunks.jsonl'}: 1 rows of gone_stage_kernel",
+                                 f"{d / '16g.jsonl'}: 2 rows of gone_stage_kernel"]
+    assert [json.loads(r)["kernel"] for r in (d / "16g.jsonl").read_text().splitlines()] == \
+        ["gone_stage_kernel", "gone_stage_kernel", "matmul"]
+
+
+def test_a_proof_variant_kernel_field_not_written_as_the_format_writes_it_is_refused(tmp_path):
+    rc = tmp_path / "replay_cache"
+    rc.mkdir()
+    body = '{"stamps": {"s": {"variants": {"[\\"matmul\\", [], []]": {"kernel" : "matmul_kernel"}}}}}'
+    (rc / "ew_tile_proof.json").write_text(body)
+    with pytest.raises(kernel_names.RenameRefused, match="not written as the format writes it"):
+        kernel_names.rename_records(tmp_path, apply=True)
+    assert (rc / "ew_tile_proof.json").read_text() == body
+
+
 def test_a_kernel_token_outside_a_chunk_position_refuses_the_line(tmp_path):
     d = tmp_path / "census"
     d.mkdir()

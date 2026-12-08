@@ -212,6 +212,29 @@ def _proofs(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
     return text, count
 
 
+def _row_kernels(path: Path, handler) -> Dict[str, int]:
+    """The kernels a census or a refusal register names at its positions, with how many times: a row's `kernel`
+    field, a chunk candidate's graph and attention launches."""
+    seen: Dict[str, int] = {}
+
+    def one(name):
+        if isinstance(name, str):
+            seen[name] = seen.get(name, 0) + 1
+    for line in path.read_text().split("\n"):
+        if not line.strip():
+            continue
+        doc = json.loads(line)
+        if handler is _kernel_lines:
+            one(doc.get("kernel") if isinstance(doc, dict) else None)
+        else:
+            for cand in doc.get("candidates", []):
+                for launch in cand.get("graph", []):
+                    one(launch[0] if launch else None)
+                for launch in cand.get("attention", []):
+                    one(launch[1] if len(launch) > 1 else None)
+    return seen
+
+
 def _chunks(path: Path, table: Dict[str, str]) -> Tuple[str, int]:
     """A census's prefill-chunk candidates, one model per line: each candidate's `graph` launches are tuples
     (kernel, key, dtype, count) and its `attention` launches (chunk, kernel, key, dtype, count). In a line, every
@@ -295,7 +318,9 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
 
     Any other string, even one equal to a recorded name, is never touched; a file of no record format is listed,
     never read for names. Returns {"files": [(old, new)], "rewritten": [(file, positions moved)], "unmatched":
-    [certificates named after no kernel of the library], "other": [files of no record format]}. Every target and
+    [certificates named after no kernel of the library, and `<file>: <n> rows of <kernel>` for the rows and chunk
+    launches of a census or register that name no kernel of the library — left under their old names, listed so the
+    data that retires them has the list], "other": [files of no record format]}. Every target and
     every position is checked before a single byte is written: a rename onto an existing file, two files onto one, a
     kernel token found outside its position, or two keys of one object made equal is refused by name."""
     table = renames()
@@ -317,6 +342,9 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
             files.append((str(path), str(new)))
         elif handler is _certificate and path.name[:-len(".json")].rsplit(".", 1)[0] not in stable:
             unmatched.append(str(path))
+        if handler in (_kernel_lines, _chunks):
+            unmatched += [f"{path}: {n} rows of {kernel}" for kernel, n in sorted(_row_kernels(path, handler).items())
+                          if kernel not in table and kernel not in stable]
         new_text, count = handler(path, table)
         if count:
             _one_key_each(new_text, path)
