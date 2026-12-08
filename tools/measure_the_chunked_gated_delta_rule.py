@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-CENSUS = ROOT / "src" / "nbxtensor" / "ops" / "gated_delta_rule_census.json"
+CENSUS = ROOT / "src" / "nbxtensor" / "_impl" / "ops" / "gated_delta_rule_census.json"
 OUT_BOUND, STATE_BOUND = 4e-6, 4e-6
 ROUNDING = {"float32": 0.0, "float16": 2.0 ** -11, "bfloat16": 2.0 ** -8}
 EPS = 1e-6

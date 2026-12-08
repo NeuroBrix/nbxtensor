@@ -120,7 +120,7 @@ def cpu_index_select(monkeypatch):
 
 @pytest.mark.cardless
 def test_zero_torch_ast():
-    p = REPO / "src" / "nbxtensor" / "ops" / "index_wrappers.py"
+    p = REPO / "src" / "nbxtensor" / "_impl" / "ops" / "index_wrappers.py"
     tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

@@ -156,7 +156,7 @@ def _loops_over_the_whole_routing(path: Path, kernel: str):
 
 
 def test_no_program_of_the_counting_sort_walks_the_whole_routing():
-    lib = SRC / "nbxtensor" / "ops" / "moe_align.py"
+    lib = SRC / "nbxtensor" / "_impl" / "ops" / "moe_align.py"
     for kernel in ("moe_align_count_kernel", "moe_align_scatter_kernel"):
         assert _loops_over_the_whole_routing(lib, kernel) == [], f"{kernel} loops over all n in one program"
     # the instrument goes red on what it guards against: the replaced rank walked every n in every program

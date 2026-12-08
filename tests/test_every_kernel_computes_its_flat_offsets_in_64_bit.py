@@ -25,7 +25,7 @@ import re
 from pathlib import Path
 
 #: the library's kernel files
-OPS_DIRS = (Path(importlib.util.find_spec("nbxtensor").origin).parent / "ops",)
+OPS_DIRS = (Path(importlib.util.find_spec("nbxtensor").origin).parent / "_impl" / "ops",)
 
 
 def _ops_files(pattern="*.py"):

@@ -12,7 +12,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OPS = ROOT / "src" / "nbxtensor" / "ops"
+OPS = ROOT / "src" / "nbxtensor" / "_impl" / "ops"
+TUNING = ROOT / "src" / "nbxtensor" / "ops"
 CENSUS = json.loads((OPS / "moe_route_census.json").read_text())
 DTYPES = ("float32", "float16", "bfloat16")
 
@@ -69,7 +70,7 @@ def test_every_cell_is_a_geometry_at_model_dtypes_with_no_proof_yet():
 
 
 def test_the_certification_harness_registers_the_kernels_synthesis():
-    tree = ast.parse((OPS / "autotune_harness.py").read_text())
+    tree = ast.parse((TUNING / "autotune_harness.py").read_text())
     fams = next(n.value for n in tree.body if isinstance(n, ast.Assign) and any(
         isinstance(t, ast.Name) and t.id == "_FAMILIES" for t in n.targets))
     pairs = {k.value: v.id for k, v in zip(fams.keys, fams.values) if isinstance(k, ast.Constant)}

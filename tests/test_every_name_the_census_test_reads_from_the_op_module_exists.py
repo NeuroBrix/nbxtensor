@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = ROOT / "tests" / "test_the_gated_delta_rule_op_runs_the_form_its_census_certifies.py"
-MODULE = ROOT / "src" / "nbxtensor" / "ops" / "gated_delta_rule.py"
+MODULE = ROOT / "src" / "nbxtensor" / "_impl" / "ops" / "gated_delta_rule.py"
 
 
 def test_every_name_the_census_test_reads_from_the_op_module_exists():

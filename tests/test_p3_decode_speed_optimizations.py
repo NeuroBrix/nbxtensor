@@ -314,7 +314,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
 
 
 def test_f1_rmsnorm_kernel_rounds_to_the_declared_weight_dtype_then_multiplies_in_fp32_and_stores_at_pointer_dtype():
-    src = (_SRC / "ops" / "rmsnorm.py").read_text()
+    src = (_SRC / "_impl" / "ops" / "rmsnorm.py").read_text()
     # the reference's two roundings (bit equality proven on a device in
     # test_rms_norm_rounds_to_the_weight_dtype_before_the_weight_as_the_reference_does.py)
     assert "weight = tl.load(weight_ptr + feat_offset, mask=feat_mask).to(tl.float32)" in src
@@ -336,7 +336,7 @@ def test_f1_rmsnorm_kernel_rounds_to_the_declared_weight_dtype_then_multiplies_i
 
 def test_f3_f4_paged_decode_signatures_and_cpu_reference():
     # Parse AST of paged_decode_attn.py (works without triton installed)
-    tree = ast.parse((_SRC / "ops" / "paged_decode_attn.py").read_text())
+    tree = ast.parse((_SRC / "_impl" / "ops" / "paged_decode_attn.py").read_text())
     fns = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
     # F4: paged_kv_append_step_kernel has ADVANCE_LENS=False, NUM_KV_HEADS=1
@@ -356,7 +356,7 @@ def test_f3_f4_paged_decode_signatures_and_cpu_reference():
     assert split_defaults["HAS_Q_SCALE"] is False
 
     # Check wrappers in attention_wrappers.py (AST check so triton is not required on CPU)
-    aw_tree = ast.parse((_SRC / "ops" / "attention_wrappers.py").read_text())
+    aw_tree = ast.parse((_SRC / "_impl" / "ops" / "attention_wrappers.py").read_text())
     aw_fns = {n.name: n for n in aw_tree.body if isinstance(n, ast.FunctionDef)}
     step_args = [a.arg for a in aw_fns["paged_kv_append_step"].args.args]
     assert "advance_lens" in step_args

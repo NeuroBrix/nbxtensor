@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CENSUS = ROOT / "src" / "nbxtensor" / "ops" / "moe_route_census.json"
+CENSUS = ROOT / "src" / "nbxtensor" / "_impl" / "ops" / "moe_route_census.json"
 FORMAT = "nbx-moe-route-census/1"
 
 
