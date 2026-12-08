@@ -67,6 +67,8 @@ class _HostStage:
     "other_one" one element of ANOTHER buffer it writes moved by 1e-3 of its magnitude (beyond float32's tolerance);
     "always_read" (state kernel) reading s_in_ptr even without a state, where it holds no state."""
 
+    compiles_nothing = True                  # writes host buffers: no Triton kernel to compile under the bound
+
     def __init__(self, short):
         self.short, self.arg_names = short, list(_tuner(short).arg_names)
 
