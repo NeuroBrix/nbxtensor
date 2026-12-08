@@ -217,6 +217,10 @@ class DeviceQueryError(RuntimeError):
     instead of a default, so a broken driver never reads as "no device" or as a smaller machine."""
 
 
+class DeviceUnreadable(DeviceQueryError):
+    """A failed allocation whose driver memory read returned 0/0 (device unreadable / no context), never an OOM."""
+
+
 class AllocatorInterceptor:
     """What stands in front of the allocator's five device operations (allocate, free, copy, set, synchronise) while
     it is installed (`DeviceAllocator.install_interceptor`): each method receives the DIRECT operation it stands in
@@ -968,9 +972,9 @@ class DeviceAllocator:
         return out + DeviceAllocator._pool_flush(dev)
 
     @staticmethod
-    def _oom(dev: int, nbytes: int, ret: int, dm) -> "DeviceOOMError":
+    def _oom(dev: int, nbytes: int, ret: int, dm) -> "DeviceOOMError | DeviceUnreadable":
         """The named refusal of `nbytes` on `dev` (the driver's code `ret`): what was live, what the pool held, what the
-        driver had free — the text every log reader keys on."""
+        driver had free — or `DeviceUnreadable` when the driver read is 0/0 (device unreadable / no context)."""
         DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
         # Diagnostic: how much live + how big the pool was at OOM time.
         live_now = DeviceAllocator._cuda_live_bytes.get(dev, 0)
@@ -980,10 +984,17 @@ class DeviceAllocator:
         for sz, ptrs in per_dev.items():
             pool_total += sz * len(ptrs)
             pool_count += len(ptrs)
+        read_ok = True
         try:
             _rc, driver_free, driver_total = dm.mem_get_info()   # a runtime without the symbol raises: 0 below
         except Exception:
+            read_ok = False
             driver_free = driver_total = 0
+        if read_ok and driver_free == 0 and driver_total == 0:
+            return DeviceUnreadable(
+                f"device {dev}: device unreadable / no context (malloc error {ret} for {nbytes} bytes; "
+                f"driver mem_get_info returned rc={_rc}, free=0, total=0)"
+            )
         # The message is unchanged to the byte: the queue runner's error
         # extractor and every log-reading tool key on this text.
         return DeviceOOMError(
@@ -2176,6 +2187,7 @@ __all__ = [
     "ImpossibleExtentError",
     "DeviceOOMError",
     "DeviceQueryError",
+    "DeviceUnreadable",
     "AllocatorInterceptor",
     "DeviceAllocator",
 ]
