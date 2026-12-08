@@ -2030,6 +2030,8 @@ def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
 def values_at(t, positions) -> list[float]
     # the values at row-major flat positions, each element read alone after a device synchronisation
 def label(t) -> str
+    # a tensor as a diagnostic line names it: shape, dtype, device and object id ("-" when None)
+def label(t) -> str
     # shape, dtype, device and the object's id, for a diagnostic line ("-" for None): never the tensor's address
 ```
 

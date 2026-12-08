@@ -1507,6 +1507,7 @@ class Tensor:
     # ========================================================================
 
     def clone(self) -> 'Tensor':
+        """Return a newly allocated contiguous copy of this tensor on the same device."""
         new = empty(self._shape, self._dtype, f"cuda:{self._device_idx}")
         n = self._numel
         if n > 0:

@@ -16,7 +16,7 @@ import numpy as np
 
 from nbxtensor.dtype.nbx_dtype import DType
 
-__all__ = ["host_values", "non_finite", "value_stats", "last_position_row", "digest", "values_at"]
+__all__ = ["host_values", "non_finite", "value_stats", "last_position_row", "digest", "values_at", "label"]
 
 
 def _real(t):
