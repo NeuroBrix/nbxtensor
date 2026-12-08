@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
+  `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
+  loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
 - **A cold first run can no longer hang while choosing a kernel setting.** Every candidate setting is now compiled
   under the device's compile time limit, including the kernels whose block size follows from the input (softmax,
   layer and RMS normalization), and a setting whose compile went over the limit is never timed. Before, those
