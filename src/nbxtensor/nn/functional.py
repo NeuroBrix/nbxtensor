@@ -165,7 +165,7 @@ def batch_norm(input, running_mean, running_var, weight=None, bias=None, trainin
     return _op("batch_norm")(input, weight, bias, running_mean, running_var, training, momentum, eps)
 
 
-def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None):
+def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None):
     """`input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is
     the input dtype's machine epsilon, as torch's. Normalising over more than the last axis is refused by name."""
     shape = (normalized_shape,) if isinstance(normalized_shape, int) else tuple(normalized_shape)
@@ -173,13 +173,18 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None):
         raise NotImplementedError(f"nbxtensor.nn.functional.rms_norm: normalized_shape={tuple(shape)}; the library "
                                   f"normalises over the last axis only ({input.shape[-1]})")
     if eps is None:
+        eps = epsilon
+    if eps is None:
         from nbxtensor.dtype.itemsize import finfo
         eps = finfo(input.nbx_dtype).eps
     if weight is None:
         weight = _op("ones")(shape, dtype=input.nbx_dtype, device=input._device)
+    kw = {}
     if weight_dtype is not None:
-        return _op("rms_norm")(input, weight, eps, weight_dtype=weight_dtype)
-    return _op("rms_norm")(input, weight, eps)
+        kw["weight_dtype"] = weight_dtype
+    if out_dtype is not None:
+        kw["out_dtype"] = out_dtype
+    return _op("rms_norm")(input, weight, eps, **kw)
 
 
 # --- pooling, resampling, patches ----------------------------------------------------------------------------------

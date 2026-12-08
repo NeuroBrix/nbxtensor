@@ -201,10 +201,10 @@ def measure_ms(fn, warmup: int = 25, rep: int = 100) -> float:
     return float(time_launch(fn, warmup=warmup, rep=rep))
 
 
-def unit_flash_takes(q_dtype, k_dtype, head_dim: int, unit=None) -> bool:
-    """Return whether the matrix unit accepts flash attention for these operand dtypes and head dim."""
+def unit_flash_takes(*args, **kwargs) -> bool:
+    """Return whether the matrix unit accepts flash attention for these operand specs."""
     from nbxtensor.ops.launch_keys import unit_flash_takes as _unit_flash_takes
-    return _unit_flash_takes(q_dtype, k_dtype, head_dim, unit=unit)
+    return _unit_flash_takes(*args, **kwargs)
 
 
 def sdpa_route(*args, **kwargs):
