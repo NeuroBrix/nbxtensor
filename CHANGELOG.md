@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
   scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
   both interpreters and the memory the reference found free.
+- **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
+  (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
+  read its output length past the end of an empty buffer.
 - **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
   `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
   loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
