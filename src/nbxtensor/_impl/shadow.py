@@ -16,9 +16,12 @@ out. Torch-free.
 from __future__ import annotations
 
 import bisect
+import itertools
+from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-__all__ = ["malloc", "shadow_range", "install_shadow", "shadow_device", "shadow_launch", "DevicesVisible"]
+__all__ = ["malloc", "shadow_range", "install_shadow", "shadow_device", "shadow_launch", "shadowed_card", "DevicesVisible"]
 
 _NEXT = [1 << 40]                       # addresses that address nothing, distinct and aligned
 _RANGES: Dict[int, int] = {}
@@ -243,3 +246,113 @@ def _tolist_shadow(self):
     if h is not None and h.size == np.prod(self._shape):
         return h.reshape(tuple(self._shape)).tolist()
     return np.ones(tuple(self._shape), dtype=np.int64).tolist()
+
+
+def _shadow_vmm(chunk_bytes: int, range_bytes: int) -> SimpleNamespace:
+    va = itertools.count(1 << 40, 1 << 32)
+    handles = itertools.count(1)
+    return SimpleNamespace(
+        chunk=int(chunk_bytes),
+        range_bytes=int(range_bytes),
+        supported=lambda: True,
+        reserve=lambda _nbytes: (0, next(va)),
+        create=lambda _nbytes: (0, next(handles)),
+        map=lambda _va, _nbytes, _h: 0,
+        unmap=lambda _va, _nbytes: 0,
+        release=lambda _h: 0,
+    )
+
+
+def _shadow_device_memory() -> SimpleNamespace:
+    return SimpleNamespace(
+        supports=lambda _what: False,
+        set_device=lambda idx: (_CURRENT.__setitem__(0, int(idx)), 0)[1],
+        get_device=lambda: (0, shadow_device()),
+        malloc=lambda nbytes: (0, malloc(nbytes, shadow_device())),
+        free=lambda _ptr: 0,
+        mem_get_info=lambda: (0, 0, 0),
+    )
+
+
+@contextmanager
+def shadowed_card(
+    *,
+    device: int = 0,
+    live_bytes: Optional[Dict[int, int]] = None,
+    cached_bytes: Optional[Dict[int, int]] = None,
+    vmm_chunk_bytes: Optional[int] = None,
+    vmm_range_bytes: int = 1024 << 20,
+):
+    """Temporarily bind the shadow allocator's counters, pool cache, or VMM range on `device` and restore on exit."""
+    from nbxtensor.backend import runtime as _rt
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
+    from nbxtensor.memory.pool import SegmentPool
+
+    saved_da = {}
+    _MISSING = object()
+    saved_rt_dm = _rt.device_memory
+    saved_pool_cached = _MISSING
+    prev_current = _CURRENT[0]
+
+    def _save_and_set(attr: str, val: Any) -> None:
+        if attr not in saved_da:
+            saved_da[attr] = getattr(DA, attr, _MISSING)
+        setattr(DA, attr, val)
+
+    try:
+        if vmm_chunk_bytes is not None:
+            _CURRENT[0] = int(device)
+            _rt.device_memory = _shadow_device_memory
+            for attr in ("malloc_direct", "free_direct", "memset_direct", "memcpy_direct", "memcpy_async",
+                         "sync_direct", "ensure_launch_device", "device_synchronize", "stream_synchronize",
+                         "event_synchronize", "record_event", "stream_wait_event", "destroy_stream",
+                         "destroy_event", "reset_bytes_peak", "print_alloc_stats", "_maybe_init_pool",
+                         "free_host_pinned", "device_count", "set_device", "get_device", "create_stream",
+                         "create_event", "clear_last_error", "event_elapsed_ms", "can_access_peer",
+                         "ensure_peer_access", "enable_peer_access", "most_free_device", "device_free_bytes",
+                         "device_total_bytes", "_mem_get_info", "visible_device_memory", "holds",
+                         "malloc_host_pinned", "free_memory_mb", "sync_device", "restore_device"):
+                saved_da[attr] = getattr(DA, attr, _MISSING)
+            orig_malloc_direct = getattr(DA, "malloc_direct", _MISSING)
+            orig_free_direct = getattr(DA, "free_direct", _MISSING)
+            orig_release_cached = getattr(DA, "release_cached", _MISSING)
+            orig_pool_flush = getattr(DA, "_pool_flush", _MISSING)
+            _shadow_allocator(DA, 1)
+            if orig_malloc_direct is not _MISSING:
+                DA.malloc_direct = orig_malloc_direct
+            if orig_free_direct is not _MISSING:
+                DA.free_direct = orig_free_direct
+            if orig_release_cached is not _MISSING:
+                DA.release_cached = orig_release_cached
+            if orig_pool_flush is not _MISSING:
+                DA._pool_flush = orig_pool_flush
+            DA.sync_device = staticmethod(_noop)
+            DA.restore_device = staticmethod(_noop)
+            for name in ("_cuda_live_bytes", "_cuda_peak_bytes", "_cuda_ptr_size", "_cuda_ptr_device",
+                         "_cuda_ptr_epoch", "_range_size", "_windows", "_window_starts"):
+                _save_and_set(name, {})
+            _save_and_set("_range_bases", [])
+            _save_and_set("_VMM", {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)})
+            _save_and_set("_POOL", SegmentPool(on_block=DA._block_reported))
+            _save_and_set("_pool_enabled", True)
+            _save_and_set("_pool_enabled_init", True)
+            _save_and_set("_stashed_hardware_profile", staticmethod(lambda: None))
+        if live_bytes is not None:
+            _save_and_set("_cuda_live_bytes", dict(live_bytes))
+        if cached_bytes is not None:
+            if getattr(DA, "_POOL", None) is None:
+                _save_and_set("_POOL", SegmentPool(on_block=DA._block_reported))
+            saved_pool_cached = DA._POOL.cached
+            DA._POOL.cached = dict(cached_bytes)
+        yield int(device)
+    finally:
+        _CURRENT[0] = prev_current
+        if saved_pool_cached is not _MISSING and getattr(DA, "_POOL", None) is not None:
+            DA._POOL.cached = saved_pool_cached
+        for attr, orig in saved_da.items():
+            if orig is _MISSING:
+                if hasattr(DA, attr):
+                    delattr(DA, attr)
+            else:
+                setattr(DA, attr, orig)
+        _rt.device_memory = saved_rt_dm
