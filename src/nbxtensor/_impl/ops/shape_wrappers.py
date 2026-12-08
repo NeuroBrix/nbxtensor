@@ -1,5 +1,4 @@
 """Shape and copy wrappers: concatenation, stacking, padding, flips, rolls, repeats, triangles, pixel (un)shuffle, upsampling, broadcasting. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
-
 from __future__ import annotations
 
 import nbxtensor.tensor as _nt
@@ -15,7 +14,6 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
@@ -685,6 +683,10 @@ def repeat_interleave_tensor_wrapper(
     repeats=[2,3,1] -> [0,0,1,1,1,2]
     """
     assert repeats.ndim == 1, "repeats must be a 1D tensor"
+    if repeats.size(0) == 0:
+        # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
+        # to launch.
+        return _nt.empty((0,), dtype=repeats.dtype, device=repeats.device)
     # Tensor has no .cumsum()/[-1] — use the cumsum wrapper + select/item
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)

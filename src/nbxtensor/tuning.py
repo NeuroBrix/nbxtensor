@@ -1,0 +1,163 @@
+"""Public tuning, cost-model, certification, and hardware-profile doors."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+__all__ = [
+    "active_hardware",
+    "bind_hardware",
+    "certifying",
+    "chunked_math_attention_cost",
+    "configs_for",
+    "conv3d_cost",
+    "launch_key",
+    "math_attention_cost",
+    "oracles",
+    "read_seconds",
+    "registered_kernels",
+]
+
+
+def math_attention_cost(
+    q,
+    k,
+    v,
+    mask=None,
+    is_causal: bool = False,
+    native_bf16=None,
+    force_accum=None,
+    head_dim_ok: bool = True,
+):
+    """Estimate memory and compute cost for unfused math attention."""
+    from nbxtensor._impl.ops.attention_wrappers import math_attention_cost as _cost
+    return _cost(
+        q,
+        k,
+        v,
+        mask=mask,
+        is_causal=is_causal,
+        native_bf16=native_bf16,
+        force_accum=force_accum,
+        head_dim_ok=head_dim_ok,
+    )
+
+
+def chunked_math_attention_cost(
+    q,
+    k,
+    v,
+    chunk_rows: int,
+    mask=None,
+    is_causal: bool = False,
+    native_bf16=None,
+    force_accum=None,
+):
+    """Estimate memory and compute cost for row-chunked math attention."""
+    from nbxtensor._impl.ops.attention_wrappers import chunked_math_attention_cost as _cost
+    return _cost(
+        q,
+        k,
+        v,
+        chunk_rows,
+        mask=mask,
+        is_causal=is_causal,
+        native_bf16=native_bf16,
+        force_accum=force_accum,
+    )
+
+
+def conv3d_cost(
+    x,
+    w,
+    stride=1,
+    padding=0,
+    dilation=1,
+    groups: int = 1,
+    bias: bool = False,
+    out_dtype=None,
+    unit=None,
+):
+    """Estimate workspace and output cost for a 3D convolution."""
+    from nbxtensor._impl.ops.conv_wrappers import conv3d_cost as _cost
+    return _cost(
+        x,
+        w,
+        stride=stride,
+        padding=padding,
+        dilation=dilation,
+        groups=groups,
+        bias=bias,
+        out_dtype=out_dtype,
+        unit=unit,
+    )
+
+
+def registered_kernels() -> List[str]:
+    """Return sorted names of all autotuned kernels loaded in the process."""
+    from nbxtensor.ops.autotune_cache import _autotuners
+    return sorted(name for name, _tuner in _autotuners())
+
+
+def configs_for(kernel_name: str) -> List[Dict[str, Any]]:
+    """Return candidate configuration dictionaries for a registered kernel."""
+    from nbxtensor.ops.autotune_cache import _autotuners, config_to_dict
+    for name, tuner in _autotuners():
+        if name == kernel_name:
+            return [config_to_dict(cfg) for cfg in getattr(tuner, "configs", ())]
+    raise KeyError(f"Unknown registered kernel: {kernel_name!r}")
+
+
+def launch_key(key: tuple) -> str:
+    """Format a tuning launch key tuple into its canonical certificate string."""
+    from nbxtensor.ops.autotune_certified import key_repr
+    return key_repr(key)
+
+
+def active_hardware() -> Optional[Tuple[str, str]]:
+    """Return `(vendor, name)` for the active hardware description, or None."""
+    from nbxtensor.ops.autotune_certified import active_profile as _active_profile
+    return _active_profile()
+
+
+@contextmanager
+def bind_hardware(hardware: Any) -> Iterator[Any]:
+    """Bind `hardware` as the active hardware description for the current scope."""
+    from nbxtensor.backend.capabilities import backend_has_fp64, set_backend_has_fp64
+    from nbxtensor.dtype.policy import compute as _compute, set_compute as _set_compute
+    from nbxtensor._impl.ops.wrappers import set_hardware_profile
+
+    prev = _compute()
+    try:
+        prev_fp64 = backend_has_fp64()
+        has_prev_fp64 = True
+    except Exception:
+        prev_fp64 = None
+        has_prev_fp64 = False
+
+    if hardware is not None:
+        set_hardware_profile(hardware)
+    try:
+        yield hardware
+    finally:
+        _set_compute(hardware_profile=prev.hardware_profile, native_bf16=prev.native_bf16)
+        if has_prev_fp64 and prev_fp64 is not None:
+            set_backend_has_fp64(prev_fp64)
+
+
+def certifying(on: Optional[bool] = None) -> bool:
+    """Query or toggle certification sweep mode."""
+    from nbxtensor.ops.autotune_certified import certifying as _certifying
+    return _certifying(on)
+
+
+def oracles():
+    """Return the float64 reference oracle module used for kernel verification."""
+    from nbxtensor.ops.oracles import fp64
+    return fp64
+
+
+def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> float:
+    """Measure parallel read throughput and estimate seconds to read `nbytes`."""
+    from nbxtensor.io.read_rate import read_seconds as _read_seconds
+    return _read_seconds(directory, nbytes, sample=sample)

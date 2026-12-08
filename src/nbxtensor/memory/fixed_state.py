@@ -149,7 +149,7 @@ class FixedState:
         with _Fenced(self):
             for t in self._live().values():
                 DeviceAllocator.set_device(t._device_idx)
-                DeviceAllocator.memset_cuda(t.data_ptr(), 0, t.nbytes())
+                DeviceAllocator.fill_device_bytes(t.data_ptr(), 0, t.nbytes())
 
     def reorder(self, index: Sequence[int]) -> None:
         """Every buffer's batch rows gathered by `index` in place: row i becomes what row index[i] held (a row may be

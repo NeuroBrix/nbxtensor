@@ -18,7 +18,7 @@ device is visible). Moved from the engine's census with the shadow.
 """
 from __future__ import annotations
 
-from nbxtensor.memory.shadow import _item_value as _shadow_item_value
+from nbxtensor._impl.shadow import _item_value as _shadow_item_value
 from nbxtensor.dtype.nbx_dtype import DType
 
 

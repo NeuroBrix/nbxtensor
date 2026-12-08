@@ -34,18 +34,8 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 from triton.experimental.gluon import language as gl
 
 from nbxtensor._impl.ops.matmul_m8n8k4 import _bcast_cols, _bcast_rows, _pow2, hi_lo, split_exponent
-from nbxtensor._impl.ops.mma_m8n8k4 import (
-    MMA_ASM,
-    MMA_CONSTRAINTS,
-    acc_rows_cols,
-    bcast_rows,
-    mma_k4,
-    row_layout_rows,
-    row_max,
-    row_sum,
-    stage_k_inner,
-    stage_k_outer,
-)
+from nbxtensor._impl.ops.mma_m8n8k4 import (MMA_ASM, MMA_CONSTRAINTS, acc_rows_cols, bcast_rows, mma_k4, row_layout_rows, row_max,
+                         row_sum, stage_k_inner, stage_k_outer)
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 LOG2E: gl.constexpr = gl.constexpr(1.4426950408889634)

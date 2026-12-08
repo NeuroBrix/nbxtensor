@@ -16,6 +16,7 @@ import pytest
 
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops import launch_keys as L
+from nbxtensor import errors as _errors
 
 T = ("fp32",) * 7
 SQUARE, TURN, OWN = (128, 128, 64) + T, (20, 128, 64) + T, (32, 160, 64) + T
@@ -76,7 +77,7 @@ def test_a_seeded_key_the_directory_cannot_read_keeps_its_local_setting(monkeypa
     monkeypatch.setattr(C, "executing_memory_gb", lambda *a: 18)
     t, stale = _Tuner(), (20, 128, 64, "not-a-dtype")
     t.cache[stale] = local = triton.Config({"BLOCK_M": 64, "BLOCK_N": 64}, num_warps=8, num_stages=2)
-    with pytest.raises(C.UnreadableKey):
+    with pytest.raises(_errors.UnreadableKey):
         C.lookup(L.FLASH, t, stale, any_class=True)                             # the named refusal the seed reads past
     with caplog.at_level("WARNING"):
         assert C.override_seeded([(L.FLASH, t)]) == 0

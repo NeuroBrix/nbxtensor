@@ -5,7 +5,7 @@ or is refused, as before."""
 import pytest
 from types import SimpleNamespace
 
-from nbxtensor.memory import trace_replay
+from nbxtensor._impl import trace_replay
 from nbxtensor.memory.allocator import DeviceAllocator
 
 MiB = 1 << 20
@@ -19,7 +19,7 @@ def _profile(mb, measured, architecture="volta"):
 @pytest.fixture(autouse=True)
 def _card(monkeypatch):
     """The driver's (free, total) of a 16 GB card holding a 306 MiB context: the rule's room (review 1232-1)."""
-    monkeypatch.setattr(DeviceAllocator, "mem_get_info", staticmethod(lambda dev: ((16160 - 306) * MiB, 16160 * MiB)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda dev: ((16160 - 306) * MiB, 16160 * MiB)))
     # what the process's own blocks hold is no part of the runtime's context: a suite that allocated before this test
     # left live blocks, and the room then read as larger than the card's (the reference Apple Silicon host suite, 23/11)
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", {})

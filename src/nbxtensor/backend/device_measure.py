@@ -69,7 +69,7 @@ def copies(nbytes: int = 1 << 30, reps: int = 10) -> dict:
     """{"memory_gbps", "h2d_gbps", "d2h_gbps", "h2d_pageable_gbps"} for copies of `nbytes` on the current device."""
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     n = int(nbytes)
-    d0, d1 = DA.malloc_cuda(n), DA.malloc_cuda(n)
+    d0, d1 = DA.alloc_device(n), DA.alloc_device(n)
     h = DA.malloc_host_pinned(n)
     pageable = np.ones(n, dtype=np.uint8)
     try:
@@ -78,8 +78,8 @@ def copies(nbytes: int = 1 << 30, reps: int = 10) -> dict:
         t_dh = _timed_copies(h, d0, n, 2, reps)
         t_pd = _timed_copies(d0, pageable.ctypes.data, n, 1, max(1, reps // 2))
     finally:
-        DA.free_cuda(d0)
-        DA.free_cuda(d1)
+        DA.free_device(d0)
+        DA.free_device(d1)
         DA.free_host_pinned(h)
     return {"memory_gbps": 2 * n / t_dd / 1e9, "h2d_gbps": n / t_hd / 1e9, "d2h_gbps": n / t_dh / 1e9,
             "h2d_pageable_gbps": n / t_pd / 1e9}

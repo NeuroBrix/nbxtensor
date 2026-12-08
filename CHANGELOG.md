@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.1.17] - 2026-12-06
+### Renamed
+- **Public API nomenclature & internal separation**:
+  - Consolidated public exceptions in `nbxtensor.errors` without the `Error` suffix (`OutOfDeviceMemory`, `DeviceQueryFailed`, `DeviceUnreadable`, `BackendUnavailable`, `TiedWeightsRefused`, `ExtentImpossible`, `DeviceNotNamed`, `TargetNotDeclarable`, `NoGpuRuntime`, `ShardsRefused`, `UnusableDistribution`).
+  - Renamed device/memory/allocator contracts to device-neutral names: `DeviceAllocator.alloc_device` (was `malloc_cuda`), `free_device` (`free_cuda`), `fill_device_bytes` (`memset_cuda`), `ensure_launch_device` (`ensure_triton_device`), `release_cached` (`empty_cache_pool`), `return_to_driver` (`give_back_cached`), `bytes_in_use` (`memory_allocated`), `bytes_peak` (`peak_memory_allocated`), `driver_bytes_peak` (`peak_device_bytes`), `reset_bytes_peak` (`reset_peak_memory`), `_mem_get_info` (`mem_get_info`); `nbxtensor.memory.bytes_in_use`, `bytes_peak`, `driver_bytes_peak`, `reset_bytes_peak`, `release_cached`, `return_to_driver`; `PagedKVCache` (`PagedTritonKVCache`); `Stream` (`NBXStream`); `Event` (`NBXEvent`); `HostPinnedPool`, `host_pinned_pool`, `set_host_pinned_pool`, `release_host_pinned` (`CachingHostAllocator`, `get_pinned_host_allocator`, `set_pinned_host_allocator`, `empty_host_pinned_cache`); `unified_memory_limit` and `DeviceProperties.unified_memory_limit` (`apple_gpu_limit`).
+  - Moved internal shadow, census, and trace-replay modules (`shadow`, `to_device_census`, `trace_replay`) to `nbxtensor._impl`, moved `device.install_shadow` and `device.DevicesVisible` to `nbxtensor.inspect.enable_shadow_devices` and `nbxtensor.inspect.DevicesVisible`, made `SAY_AT_RUN`, `RULE_FILE`, and `MiB` internal, and removed `nbxtensor.host` `vendors_dir`.
+
 ### Added
 - **The common tensor functions by name, as in PyTorch**: `nbxtensor.tensor`, `zeros`, `ones`, `empty`, `full`,
   `arange`, `cat`, `stack`, `where`, `topk`, `pad`, `frombuffer`, `quantile`, `conv3d`, `finfo` and
@@ -110,6 +116,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is also proven on the call without a state, a prompt's first: a setting wrong on either call is refused, naming it.
 
 ### Fixed
+- **Long-sequence linear attention in float32 is now faster than the serial scan** on a card without a float32
+  matrix unit, where it was about five times slower. The step that carries the state from chunk to chunk now sums its
+  two products in slices, so no thread holds a whole axis of their operands; summed whole, every setting of that step
+  spilled its registers to memory. On a V100 that step takes 2.1 ms at 4 096 tokens and 8.3 ms at 16 384 (it took
+  29.3 and 119.4) and spills nothing; the whole operation takes 6.5 and 24.9 ms against the serial scan's 7.2 and
+  28.4 (it took 34.6 and 139.4). The slice width is a setting the tuner chooses; the result stays within the same
+  exact-reference bound.
+- **The three kernels of the long-sequence linear-attention path can now be certified on a card**, as the serial
+  scan can: each is drawn at the calls the op is known to take and every candidate is judged against its own exact
+  stage, read from the very buffers the kernels before it wrote, on every buffer it writes and on the call without a
+  state too. Before, certification stopped on these three kernels with no way to draw them. A long call of these
+  kernels is now checked against the same exact stages on a few row windows when it is too large to check whole;
+  before, it was decided by agreement between candidates, and the step that writes over its own input gave each
+  candidate the previous one's result as input. The measurement that chooses between the chunked form and the serial
+  scan can now run its outside reference under its own Python, gives the card back to it first, and its result names
+  both interpreters and the memory the reference found free.
+- **`repeat_interleave` with no repeats returns an empty tensor**, as torch does, and so does the running sum
+  (`cumsum`) of an empty tensor. Before, the running sum divided by the empty axis's length, and `repeat_interleave`
+  read its output length past the end of an empty buffer.
+- **Indexing a tensor past either end of an axis now raises `IndexError`**, as torch does. Before, `t[i]` and
+  `select` returned a view that pointed outside the tensor's memory, and iterating a tensor (`tuple(t)`, a `for`
+  loop) never ended: passing a tensor where a shape was expected grew the process until the host ran out of memory.
+- **A cold first run can no longer hang while choosing a kernel setting.** Every candidate setting is now compiled
+  under the device's compile time limit, including the kernels whose block size follows from the input (softmax,
+  layer and RMS normalization), and a setting whose compile went over the limit is never timed. Before, those
+  kernels and some timing paths compiled their candidates with no limit at all, and an over-long compile could stall
+  the run.
+- **The three kernels of the long-sequence linear-attention path are now checked against an exact reference when
+  their setting is chosen**, as the matrix and convolution kernels are: the gated delta rule's float64 reference is
+  its three stages, each the reference of its kernel, and a kernel that writes several buffers is judged on every one
+  of them. Before, their setting was chosen by agreement between candidates alone, and it could not be certified.
+- **The first long linear-attention call on a card with a per-thread register limit no longer spends minutes
+  choosing its kernel**: the chunked gated delta rule's state step now tries only the tile and warp combinations
+  that fit the registers of one thread, read from the device's description. On a V100 the two combinations that
+  spilled cost 154 s of compilation; the step it picks is the same.
+- **A kernel compile or proof stopped from outside no longer answers the next one**: when a run stops waiting for
+  its background compile worker (a timeout, a signal, Ctrl-C), the worker is ended with the abandoned job. Before, the
+  job's late end was read as the answer to the next compile, which failed with an unexplained exit. A worker's exit
+  is now said by its meaning.
+- **The first call of a mixture-of-experts router with 256 experts no longer spends six minutes choosing its kernel**
+  on a card with a per-thread register limit: the routing kernel now tries only the tile and warp combinations that
+  fit the registers of one thread, read from the device's description. On a V100 three combinations never finished
+  compiling and each waited for the 120 s bound; every certified choice stays.
 - **Seven operations now give torch's answer where they gave another or stopped.** `tensor_split` returned its input
   unsplit and now cuts it into the near-equal parts or at the indices asked. `atleast_1d` and `atleast_2d` returned
   their input unchanged and now add the missing axes. `angle` of a real tensor answered 0 for negative entries and

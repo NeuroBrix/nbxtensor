@@ -144,7 +144,7 @@ def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
                 DeviceAllocator.sync_device()
     DeviceAllocator.set_device(target_dev)
     if tensor._nbytes > 0:
-        dst_raw_ptr = DeviceAllocator.malloc_cuda(tensor._nbytes)
+        dst_raw_ptr = DeviceAllocator.alloc_device(tensor._nbytes)
         DeviceAllocator.memcpy(dst_raw_ptr, tensor.data_ptr(),
                                tensor._nbytes, kind=kind)
     else:

@@ -36,6 +36,7 @@ import numpy as np
 import struct
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import logging
+from nbxtensor import errors as _errors
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
@@ -1319,10 +1320,16 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     comes from the allocator's own cache — `get_device` asks the runtime, and a
     runtime round trip per launch is what a launcher must not do (2026-09-08:
     the launcher held ten times the decode rate of the engine).
+
+    Every miss (the first compile of a specialisation, any kernel: a sweep candidate, a probe's candidate, a setting
+    already chosen, a kernel with one setting) is compiled first in the run's compile child under the profile's bound
+    (`compile_bound.precompile`): one that does not end is refused by name, never a hang of the main process, and this
+    compile is then a hit of Triton's disk cache. A hit costs nothing more.
     """
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
     from triton.runtime.jit import compute_cache_key
     kernel_cache, key_cache, backend = _binder(kernel)
+    asked_args, asked_kwargs = args, kwargs
     kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend.runtime import _cached_device_idx
@@ -1337,6 +1344,8 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
+        from nbxtensor.backend.compile_bound import precompile
+        precompile(kernel, asked_args, asked_kwargs)
         compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
         md = compiled.metadata
         drv = active_driver()
@@ -1639,13 +1648,26 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     ranges = _rows_to_bytes(wins, row_bytes)
     where = _describe_windows(wins, M)
 
+    # A kernel that writes over an input it reads (the tuner's `restore_value`: the chunked delta rule's state kernel
+    # writes V' over U) is given that input back before every candidate and before the oracle reads the operands, as
+    # Triton's own sweep does: a device copy of those arguments alone, never the whole call (the budget forbids it).
+    # Before, every candidate after the first read its predecessor's output as its input, and so did the oracle.
+    inputs_written = {n: named[n].clone() for n in (getattr(tuner, "restore_value", None) or [])
+                      if named.get(n) is not None}
+
+    def _given_back():
+        for n, copy in inputs_written.items():
+            named[n].copy_(copy)
+
     shots = []
     for config in configs:
         try:
+            _given_back()
             tuner.fn.run(*args, **{**dict(meta or {}), **config.all_kwargs()})
             shots.append((config, _snapshot_ranges(out_addr, ranges)))
         except Exception:                               # noqa: BLE001
             pass
+    _given_back()
     if len(shots) < 2:
         return _seat_unscreened(kernel_name, _rk, configs, len(shots),
                                 f"over the screening budget ({total} bytes) and fewer than "
@@ -2205,7 +2227,7 @@ def bench_would_swap(total_bytes: int):
         _acct = ""
         try:
             from nbxtensor.memory.allocator import DeviceAllocator as _DA
-            _live = _DA.memory_allocated() / 1e6
+            _live = _DA.bytes_in_use() / 1e6
             _cached = sum(_DA._POOL.cached.values()) / 1e6
             _n = len(_DA._cuda_ptr_size)
             _acct = (f" | allocator: live {_live:.0f} MB, pooled {_cached:.0f} MB, "
@@ -2280,12 +2302,16 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
     a key's sweep finishes is what makes each door's view of "available" true.
     """
     try:
-        return _screen_configs(tuner, configs, key, meta=meta,
-                               record_key=record_key)
+        kept = _screen_configs(tuner, configs, key, meta=meta, record_key=record_key)
+        # the set handed to the timer, sorted so two runs compare line for line (the compile pool's proof: the same
+        # set at one compile child as at N)
+        _log.debug(f"[AUTOTUNE_SCREEN_SET] {_name_of(tuner)} at key {key}: to the timer "
+                   f"{sorted(str(c) for c in kept)}")
+        return kept
     finally:
         with contextlib.suppress(Exception):                # a sweep must not fail on cleanup
             from nbxtensor.memory.allocator import DeviceAllocator
-            DeviceAllocator.empty_cache_pool()
+            DeviceAllocator.release_cached()
 
 
 def _screen_max_bytes() -> int:
@@ -2403,14 +2429,19 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     meta = dict(meta or {})
 
     # -- run each candidate once, from the same starting state --------------
-    results, unrun = [], []
-    from nbxtensor.backend.compile_bound import CompileUnbounded, CompileWorkerDied, precompile
+    results, unrun, excluded = [], [], []
+    from nbxtensor.backend.compile_bound import CompileTargetUnknown, CompileUnbounded, CompileWorkerDied, precompile
     from nbxtensor.ops import autotune_cache as _ac
     stamp = _compile_stamp()
+    from nbxtensor.backend import compile_pool
+    n_at_once = compile_pool.settle(tuner.fn, args, [{**meta, **c.all_kwargs()} for c in configs if stamp is None or
+                                                     not _ac.compile_timed_out(kernel_name, key, str(c), stamp)])
+    _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name} at key {key}: {len(configs)} candidates, compiled {n_at_once} at a time")
     for config in configs:
         if stamp is not None and _ac.compile_timed_out(kernel_name, key, str(config), stamp):
             print(f"[AUTOTUNE_SCREEN] {kernel_name} {config}: skipped — its compile was recorded as not ending within "
                   f"the bound under this compiler and card class", file=sys.stderr)
+            excluded.append(config)
             continue
         try:
             precompile(tuner.fn, args, {**meta, **config.all_kwargs()})     # under the profile's bound, in the worker
@@ -2421,10 +2452,13 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # excluded for good: it goes neither to the vote nor to the timer, which would compile it again; kept
             # under the stamp so a later sweep in this home does not pay the bound again
             print(f"[AUTOTUNE_SCREEN] {kernel_name}: {exc}", file=sys.stderr)
+            excluded.append(config)
             if stamp is not None:
                 _ac.record_compile_timeout(kernel_name, key, str(config), stamp)
         except CompileWorkerDied:
             raise                       # a fault of this library: an error with its text, never a lost candidate
+        except CompileTargetUnknown:
+            raise                       # the same: what was handed holds no kernel
         except Exception:
             # A config the backend refuses is not a screen failure — the
             # autotuner already handles one that will not compile. Counted,
@@ -2432,13 +2466,24 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # run is a screen that checked nothing.
             unrun.append(config)
     _restore(buffers, before)
+    # each candidate's compile verdict, sorted (the compile pool's proof compares them at one child and at N)
+    verdict = {**{str(c): "ran" for c, _ in results}, **{str(c): "excluded by the bound" for c in excluded},
+               **{str(c): "refused" for c in unrun}}
+    _log.debug(f"[AUTOTUNE_SCREEN_VERDICTS] {kernel_name} at key {key}: {sorted(verdict.items())}")
 
     if unrun:
         _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name}: {len(unrun)} of "
                    f"{len(configs)} configs could not be run for screening at key "
                    f"{key}; they go to the timer unchecked")
+    # A candidate excluded above (its compile did not end within the bound, now or by its stamp) never reaches the
+    # timer, on ANY return: handed back with the rest, the timer compiled it in-process with no bound, inside the
+    # compiler where no alarm reaches (a sweep hung on the routing kernel's candidate, 2026-12-08).
+    survivors = [c for c in configs if c not in excluded]
+    if not survivors:
+        raise CompileUnbounded(f"{kernel_name} at key {key}: no candidate's compile ends within the bound "
+                               f"(autotune.compile_bound_s): every one of the {len(configs)} was excluded")
     if len(results) < 2:
-        return _seat_unscreened(kernel_name, _rk, configs, len(results),
+        return _seat_unscreened(kernel_name, _rk, survivors, len(results),
                                 "fewer than two candidates ran, so there is "
                                 "nothing to compare them against")
 
@@ -2559,7 +2604,7 @@ def _compile_stamp():
     from nbxtensor._impl.ops import ew_proof
     try:
         return ew_proof.stamp_key(ew_proof.stamp())
-    except ew_proof.TileUnproven:
+    except _errors.TileUnproven:
         return None
 
 
@@ -2752,7 +2797,7 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()
-    times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.memset_cuda(flush.data_ptr(), 0, flush._nbytes),
+    times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.fill_device_bytes(flush.data_ptr(), 0, flush._nbytes),
                                           rep, t_est, size_repetitions_by), dtype=np.float64)
     if quantiles is not None:
         return [float(q) for q in np.quantile(times, quantiles)]

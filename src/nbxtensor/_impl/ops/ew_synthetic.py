@@ -49,6 +49,7 @@ import hashlib
 import random
 import struct
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from nbxtensor.errors import NotSynthesisable, WideNotProvable
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 
 #: the proof method: part of the proof table's stamp (`ew_proof.stamp`), so a table made by another method is not read
@@ -80,15 +81,6 @@ def width(ty: str, v):
     """`v` as the parameter of type `ty` must carry it: an `Int64` for an i64 parameter, else as it is."""
     return Int64(v) if ty == "i64" and isinstance(v, int) and not isinstance(v, bool) else v
 
-
-class NotSynthesisable(RuntimeError):
-    """A variant no synthetic launch can be made for (by name): no recipe, a 64-bit count, a recipe that does not
-    specialise as the variant."""
-
-
-class WideNotProvable(NotSynthesisable):
-    """A variant whose i64 scalar (a value past 2^31) the kernel dereferences: its wide form cannot be proven on small
-    synthetic buffers, refused by name (`synthesise`)."""
 
 
 def wide(v: int) -> int:

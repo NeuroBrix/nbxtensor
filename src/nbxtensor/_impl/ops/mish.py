@@ -4,7 +4,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 
-from nbxtensor._impl.ops._common import tanh_fn
+from ._common import tanh_fn
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @kernel_identity("mish.forward")

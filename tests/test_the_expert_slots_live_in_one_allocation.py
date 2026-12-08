@@ -33,28 +33,28 @@ HIDDEN, INTER, N_SLOTS = 2048, 768, 7
 
 
 class _Driver:
-    """A device allocator seen from the outside: every malloc_cuda recorded, pointers fake, nothing freed."""
+    """A device allocator seen from the outside: every alloc_device recorded, pointers fake, nothing freed."""
 
     def __init__(self):
         self.mallocs = []
         self.frees = []
         self._next = 1 << 40
 
-    def malloc_cuda(self, nbytes, dev_idx=None):
+    def alloc_device(self, nbytes, dev_idx=None):
         ptr = self._next
         self._next += int(nbytes) + (1 << 21)   # far apart: an overlap is a bug, never a coincidence
         self.mallocs.append((ptr, int(nbytes)))
         return ptr
 
-    def free_cuda(self, ptr, *owner):
+    def free_device(self, ptr, *owner):
         self.frees.append(ptr)
 
 
 @pytest.fixture
 def driver(monkeypatch):
     d = _Driver()
-    monkeypatch.setattr(DA, "malloc_cuda", staticmethod(d.malloc_cuda))
-    monkeypatch.setattr(DA, "free_cuda", staticmethod(d.free_cuda))
+    monkeypatch.setattr(DA, "alloc_device", staticmethod(d.alloc_device))
+    monkeypatch.setattr(DA, "free_device", staticmethod(d.free_device))
     monkeypatch.setattr(DA, "set_device", staticmethod(lambda i: None))
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DA, "create_stream", staticmethod(lambda *a, **k: 7))

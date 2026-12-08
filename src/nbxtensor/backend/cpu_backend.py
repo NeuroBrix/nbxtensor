@@ -29,8 +29,8 @@ R34 (model-agnostic) preserved — nothing in this module is keyed on
 model name. R33 (zero-torch in triton) preserved — this module does
 not import torch, even at boundary.
 """
-
 from __future__ import annotations
+
 
 import os
 

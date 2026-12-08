@@ -21,7 +21,7 @@ from nbxtensor.memory.slab import StepSlab
 _log = logging.getLogger(__name__)
 
 #: the run whose step's carve sequence is compared with the previous one, once (a diagnosis at debug level)
-SAY_AT_RUN = 6
+_SAY_AT_RUN = 6
 
 
 class StepStabilizer:
@@ -50,7 +50,7 @@ class StepStabilizer:
             self.total = None
             _log.debug(f"[StepSlab] {self.label}: stabilizing decode allocations ({self.slab.size / 1e6:.0f} MB slab)")
         if self.slab is not None:
-            if not self._said and self.runs == SAY_AT_RUN:
+            if not self._said and self.runs == _SAY_AT_RUN:
                 self._say_served(self.slab)
                 self._said = True
             self.slab.reset()
@@ -89,6 +89,5 @@ class StepStabilizer:
             _log.debug(f"[StepSlab] {self.label}: carve size sequence IDENTICAL ({len(a)} allocs)")
 
 __all__ = [
-    "SAY_AT_RUN",
     "StepStabilizer",
 ]

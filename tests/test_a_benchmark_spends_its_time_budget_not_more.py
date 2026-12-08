@@ -25,7 +25,7 @@ def test_a_fast_kernel_behind_a_slow_flush_runs_within_the_budget(monkeypatch):
     monkeypatch.setattr(L, "_time_ms", lambda fn, n: 0.01)                     # a 0.01 ms kernel
     monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
     clears = []
-    monkeypatch.setattr(DeviceAllocator, "memset_cuda",
+    monkeypatch.setattr(DeviceAllocator, "fill_device_bytes",
                         staticmethod(lambda *a: (clears.append(1), time.sleep(0.002))))   # a 2 ms clear
     import nbxtensor.tensor as T
     monkeypatch.setattr(T, "empty", lambda *a, **k: Flush())
@@ -53,7 +53,7 @@ def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
     clears = []
     monkeypatch.setattr(L, "_time_ms", lambda fn, n: 0.5)                      # a 0.5 ms kernel
     monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
-    monkeypatch.setattr(DeviceAllocator, "memset_cuda", staticmethod(lambda *a: (clears.append(1), time.sleep(0.002))))
+    monkeypatch.setattr(DeviceAllocator, "fill_device_bytes", staticmethod(lambda *a: (clears.append(1), time.sleep(0.002))))
     import nbxtensor.tensor as T
     monkeypatch.setattr(T, "empty", lambda *a, **k: Flush())
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9, size_repetitions_by="kernel")

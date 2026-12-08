@@ -14,7 +14,7 @@ would refuse (red), the uncapped replay would reclaim (red)."""
 import pytest
 
 from nbxtensor.memory.pool import simulate
-from nbxtensor.memory.trace_replay import load_trace, traces
+from nbxtensor._impl.trace_replay import load_trace, traces
 
 MB = 1 << 20
 KIND = {"M": "alloc", "A": "arena", "F": "free"}

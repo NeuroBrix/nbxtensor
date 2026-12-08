@@ -1,7 +1,7 @@
 """The device-fault channel: a kernel on a backend that does not honour `tl.device_assert` reports a contract violation
 through a device word, read at the sync points. Cut out of tensor.py (M2, 2026-10-29), unchanged."""
-
 from __future__ import annotations
+
 
 import ctypes
 import functools

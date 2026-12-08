@@ -61,7 +61,7 @@ def test_a_memory_window_reads_what_the_process_held():
     assert start is None or peak is None or peak >= start
     assert memory.window_start(10 ** 9) is None
     del held
-    assert memory.peak_device_bytes() is None or memory.peak_device_bytes() >= 0
+    assert memory.bytes_peak() is None or memory.bytes_peak() >= 0
 
 
 def test_an_idle_reclaimer_is_registered_once(monkeypatch):

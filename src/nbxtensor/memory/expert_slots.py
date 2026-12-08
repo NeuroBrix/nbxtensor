@@ -212,7 +212,7 @@ class ExpertSlotStore:
             self._sync_device_from_host()
         dev = self.device_idx
         DA.set_device(dev)
-        DA.ensure_triton_device(dev)
+        DA.ensure_launch_device(dev)
         S = self.residency.n_slots
         base = self.layer_index[layer] * self.n_experts
         slot_ids = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
@@ -422,7 +422,7 @@ class HeldExperts:
         DA.set_device(self.device_idx)
         # one allocation per card, outside the pool (a long-lived block a pool would let activations split once
         # freed): it lives as long as the component's store
-        self._arena = Tensor.from_raw(DA.malloc_cuda(total, pooled=False), (total,), DType.uint8, "cuda",
+        self._arena = Tensor.from_raw(DA.alloc_device(total, pooled=False), (total,), DType.uint8, "cuda",
                                          owns_data=True, device_idx=self.device_idx)
         off = self._arena.data_ptr()
         for key, triples in layers.items():

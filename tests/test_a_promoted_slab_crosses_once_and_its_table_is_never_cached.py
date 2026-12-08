@@ -33,11 +33,11 @@ def malloc(nbytes, dev_idx=None):
     b = ctypes.create_string_buffer(max(nbytes, 1)); keep.append(b); return ctypes.addressof(b)
 def memcpy(dst, src, nbytes, kind=3):
     calls.append(nbytes); ctypes.memmove(dst, src, nbytes)
-A.DeviceAllocator.malloc_cuda = staticmethod(malloc)
+A.DeviceAllocator.alloc_device = staticmethod(malloc)
 A.DeviceAllocator.memcpy = staticmethod(memcpy)
 A.DeviceAllocator.set_device = staticmethod(lambda *a, **k: None)
-A.DeviceAllocator.ensure_triton_device = staticmethod(lambda *a, **k: None)
-A.DeviceAllocator.free_cuda = staticmethod(lambda *a, **k: None)
+A.DeviceAllocator.ensure_launch_device = staticmethod(lambda *a, **k: None)
+A.DeviceAllocator.free_device = staticmethod(lambda *a, **k: None)
 from nbxtensor._impl.ops.moe_fused import StackedSlabPromotion
 import nbxtensor.memory.pointer_tables as PT
 E, H, F = 4, 6, 3

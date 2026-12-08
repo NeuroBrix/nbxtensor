@@ -29,7 +29,7 @@ def test_a_plan_that_crosses_cards_or_syncs_one_is_refused_by_name_before_any_ca
 def test_a_plan_carrying_its_own_card_record_is_captured_and_replays_its_copies():
     dev = DeviceAllocator.get_device()
     n = 64
-    a, b, c = (DeviceAllocator.malloc_cuda(n) for _ in range(3))
+    a, b, c = (DeviceAllocator.alloc_device(n) for _ in range(3))
     snap = bytes(range(n))
     plan = RG.CapturedPlan([("d", (dev,)), ("h", (a, snap)), ("y", (dev,)), ("m", (b, a, n, 3)), ("s", (c, 7, n))],
                            None)                          # TinyLlama's decode plan carries a sync on its own card
@@ -43,4 +43,4 @@ def test_a_plan_carrying_its_own_card_record_is_captured_and_replays_its_copies(
     finally:
         plan.destroy()
         for p in (a, b, c):
-            DeviceAllocator.free_cuda(p)
+            DeviceAllocator.free_device(p)

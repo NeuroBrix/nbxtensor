@@ -28,8 +28,8 @@ from triton.experimental import gluon
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from triton.experimental.gluon import language as gl
 
-from nbxtensor._impl.ops.mma_m8n8k4 import acc_rows_cols, mma_k4, stage_k_inner
-from nbxtensor._impl.ops.matmul_m8n8k4 import _bcast_cols, _bcast_rows, _stage_split, mm_layouts
+from .mma_m8n8k4 import acc_rows_cols, mma_k4, stage_k_inner
+from .matmul_m8n8k4 import _bcast_cols, _bcast_rows, _stage_split, mm_layouts
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 

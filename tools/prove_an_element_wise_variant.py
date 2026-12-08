@@ -38,6 +38,7 @@ AT <tiles>", "LAYOUT CLEAN <n>/<n>" or "COULD NOT RUN"; exit 0 always. No proof 
 import argparse
 import json
 import sys
+from nbxtensor import errors as _errors
 
 CASES = {
     "mul_scalar_strided_nd": ("mul_scalar_strided_nd_kernel",
@@ -213,7 +214,7 @@ def prove_layout(path: str) -> str:
             text = str(res[1]).strip().splitlines()[-1][:300] if res[0] == "fault" else ""
             if res[0] == "ran":
                 digests.setdefault(tuple(res[1]), []).append(tuple(c))
-        except ew_proof_child.ProofCouldNotRun as why:
+        except _errors.ProofCouldNotRun as why:
             outcomes[tuple(c)] = "could not run"
             text = str(why)[:300]
         finally:

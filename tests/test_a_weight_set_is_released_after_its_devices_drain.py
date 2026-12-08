@@ -32,7 +32,7 @@ class _Arena:
 def driver(monkeypatch):
     calls = []
     monkeypatch.setattr(DA, "device_synchronize", staticmethod(lambda d=None: calls.append(("sync", d))))
-    monkeypatch.setattr(DA, "empty_cache_pool", staticmethod(lambda: calls.append(("empty",)) or 0))
+    monkeypatch.setattr(DA, "release_cached", staticmethod(lambda: calls.append(("empty",)) or 0))
     return calls
 
 

@@ -33,16 +33,8 @@ from triton.experimental import gluon
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from triton.experimental.gluon import language as gl
 
-from nbxtensor._impl.ops.mma_m8n8k4 import (
-    acc_layout,
-    acc_rows_cols,
-    bcast_rows,
-    frag_a_layout,
-    frag_b_layout,
-    mma_k4,
-    stage_k_inner,
-    stage_k_outer,
-)
+from .mma_m8n8k4 import (acc_layout, acc_rows_cols, bcast_rows, frag_a_layout, frag_b_layout, mma_k4,
+                         stage_k_inner, stage_k_outer)
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 

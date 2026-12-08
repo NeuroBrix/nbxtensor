@@ -4,6 +4,7 @@ runtime."""
 from nbxtensor._lazy import attach
 
 _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
-          "constant_array": "nbxtensor.io.constants", "archived_storage": "nbxtensor.io.constants"}
+          "constant_array": "nbxtensor.io.constants", "archived_storage": "nbxtensor.io.constants",
+          "read_seconds": "nbxtensor.io.read_rate"}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

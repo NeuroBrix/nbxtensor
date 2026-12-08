@@ -18,9 +18,7 @@ from __future__ import annotations
 from typing import Callable, Dict
 
 #: the services this library reads, and what each one answers — the contract an application fulfils
-SERVICES: Dict[str, str] = {
-    "vendors_dir": "() -> the directory of the application's own vendor files (pathlib.Path); optional: absent, the library's device files alone",
-}
+SERVICES: Dict[str, str] = {}
 
 #: hooks an application MAY provide; absent, the library runs as the value here describes (never a guessed fact)
 _ABSENT: dict = {}

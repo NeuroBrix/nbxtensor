@@ -357,7 +357,7 @@ def tables_for_call(gate_weights, up_weights, down_weights, num_experts: int,
     if per_call:
         tables = build_ptr_tables(gate_weights, up_weights, down_weights)
         DeviceAllocator.set_device(act_dev)
-        DeviceAllocator.ensure_triton_device(act_dev)
+        DeviceAllocator.ensure_launch_device(act_dev)
         return tables
     fp = _ptr_cache_fingerprint(gate_weights, up_weights, down_weights, num_experts)
     tables = _ptr_cache_get(fp)
@@ -365,7 +365,7 @@ def tables_for_call(gate_weights, up_weights, down_weights, num_experts: int,
         tables = build_ptr_tables(gate_weights, up_weights, down_weights)
         _ptr_cache_put(fp, tables)
         DeviceAllocator.set_device(act_dev)
-        DeviceAllocator.ensure_triton_device(act_dev)
+        DeviceAllocator.ensure_launch_device(act_dev)
     return tables
 
 __all__ = [

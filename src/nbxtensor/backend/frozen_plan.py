@@ -623,7 +623,7 @@ def _run_action(tag, rec) -> None:
         # Triton keeps its OWN current device, so setting the
         # runtime's alone would still launch on the wrong card.
         DeviceAllocator.set_device(rec[0])
-        DeviceAllocator.ensure_triton_device(rec[0])
+        DeviceAllocator.ensure_launch_device(rec[0])
     elif tag == KERNEL:
         kernel, g0, g1, g2, stream, flat = rec
         kernel.run(g0, g1, g2, stream, kernel.function,
@@ -645,7 +645,7 @@ def _run_action(tag, rec) -> None:
         DeviceAllocator.memcpy(dst, ctypes.addressof(buf),
                                len(snap), 1)
     else:
-        DeviceAllocator.memset_cuda(*rec)
+        DeviceAllocator.fill_device_bytes(*rec)
 
 
 # ---------------------------------------------------------------------------
@@ -715,8 +715,8 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
 def room_for(dev: int, slab_bytes: int, verify_bytes: int) -> Tuple[bool, int]:
     """Give the card's cached blocks back to the driver (the pool's and the expandable range's free chunks), then
     whether a slab of `slab_bytes` and a verify pass of `verify_bytes` beside it fit what it has free: (fits, free)."""
-    DeviceAllocator.give_back_cached(dev)
-    free, _ = DeviceAllocator.mem_get_info(dev)
+    DeviceAllocator.return_to_driver(dev)
+    free = DeviceAllocator.device_free_bytes(dev)
     return slab_bytes + verify_bytes <= free, free
 
 

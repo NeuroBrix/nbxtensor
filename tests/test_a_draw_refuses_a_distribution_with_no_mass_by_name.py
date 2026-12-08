@@ -7,7 +7,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.random.seeded_draw import SeededDrawStream, UnusableDistribution
+from nbxtensor.errors import UnusableDistribution
+from nbxtensor.random.seeded_draw import SeededDrawStream
 
 NEG = -np.inf
 

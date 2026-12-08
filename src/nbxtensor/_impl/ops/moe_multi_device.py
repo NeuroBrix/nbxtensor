@@ -58,7 +58,7 @@ def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, t
 
 def _use(dev: int) -> None:
     DeviceAllocator.set_device(dev)
-    DeviceAllocator.ensure_triton_device(dev)
+    DeviceAllocator.ensure_launch_device(dev)
 
 
 def on_device(tensor, dev: int):

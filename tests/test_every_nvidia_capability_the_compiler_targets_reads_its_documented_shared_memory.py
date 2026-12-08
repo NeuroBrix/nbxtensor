@@ -43,9 +43,6 @@ DOCUMENTED = {
 
 @pytest.fixture(autouse=True)
 def _library_files_alone():
-    from nbxtensor.backend import device_files
-    if device_files._application_dir() is not None:
-        pytest.skip("an application gave its own device files: this test reads the library's alone")
     saved = dict(_configs._ACTIVE_PROFILE)
     yield
     _configs._ACTIVE_PROFILE.clear()

@@ -1,4 +1,4 @@
-"""A device question the runtime refuses is raised by name (`DeviceQueryError`, the call, the device, the runtime's
+"""A device question the runtime refuses is raised by name (`DeviceQueryFailed`, the call, the device, the runtime's
 code); only the absence of a GPU runtime, or the runtime's own "no device" code, reads as no device.
 
 Before (2026-11-13, found moving `nbxtensor.device`): `DeviceAllocator.device_count` answered 0 for ANY failure, so a
@@ -20,7 +20,8 @@ import pytest
 
 from nbxtensor.backend import runtime as R
 from nbxtensor.memory import allocator as A
-from nbxtensor.memory.allocator import DeviceAllocator, DeviceQueryError
+from nbxtensor.errors import DeviceQueryFailed
+from nbxtensor.memory.allocator import DeviceAllocator
 
 TABLE = {"device_count": "cudaGetDeviceCount", "set_device": "cudaSetDevice", "mem_get_info": "cudaMemGetInfo",
          "no_device_rc": 100}
@@ -87,7 +88,7 @@ def test_the_runtimes_own_no_device_code_is_no_device(runtime):
 
 def test_any_other_refusal_to_count_is_raised_with_its_code(runtime):
     runtime([1, 2], refuse={"count": 35})
-    with pytest.raises(DeviceQueryError, match=r"cudaGetDeviceCount failed with error 35 on cuda"):
+    with pytest.raises(DeviceQueryFailed, match=r"cudaGetDeviceCount failed with error 35 on cuda"):
         DeviceAllocator.device_count()
 
 
@@ -99,27 +100,27 @@ def test_the_most_free_device_is_chosen_the_lowest_on_a_tie(runtime):
 
 def test_a_device_that_cannot_be_selected_is_named_never_skipped(runtime):
     fake = runtime([5, 9, 7], refuse={("select", 1): 101})
-    with pytest.raises(DeviceQueryError, match=r"cudaSetDevice\(1\) failed with error 101"):
+    with pytest.raises(DeviceQueryFailed, match=r"cudaSetDevice\(1\) failed with error 101"):
         DeviceAllocator.most_free_device()
     assert runtime.restored == [0] and fake.current == 0          # back where it was, the walk failed or not
 
 
 def test_a_device_whose_memory_cannot_be_read_is_named_never_skipped(runtime):
     fake = runtime([5, 9, 7], refuse={("info", 2): 2})
-    with pytest.raises(DeviceQueryError, match=r"cudaMemGetInfo failed with error 2 on device 2"):
+    with pytest.raises(DeviceQueryFailed, match=r"cudaMemGetInfo failed with error 2 on device 2"):
         DeviceAllocator.visible_device_memory()
     assert set(runtime.restored) == {0} and fake.current == 0
 
 
 def test_a_failed_restore_is_raised(runtime):
     runtime([5, 9], restore_fails=True)
-    with pytest.raises(DeviceQueryError, match=r"the current device 0 could not be restored after reading device 1"):
+    with pytest.raises(DeviceQueryFailed, match=r"the current device 0 could not be restored after reading device 1"):
         DeviceAllocator.most_free_device()
 
 
 def test_a_failed_restore_after_a_failed_walk_is_said_on_the_walks_error(runtime):
     runtime([5, 9], refuse={("info", 1): 2}, restore_fails=True)
-    with pytest.raises(DeviceQueryError, match=r"on device 1; and the current device 0 could not be restored after it: "
+    with pytest.raises(DeviceQueryFailed, match=r"on device 1; and the current device 0 could not be restored after it: "
                                                r"cudaSetDevice\(0\) failed with error 46"):
         DeviceAllocator.most_free_device()
 
@@ -141,20 +142,20 @@ BROKEN = {("info", 0): 700, ("info", 1): 700}          # cudaErrorIllegalAddress
 
 
 @pytest.mark.parametrize("read", [lambda: DeviceAllocator.free_memory_mb(1), lambda: DeviceAllocator.device_total_bytes(1),
-                                  lambda: DeviceAllocator.device_free_bytes(1), lambda: DeviceAllocator.mem_get_info(1),
+                                  lambda: DeviceAllocator.device_free_bytes(1), lambda: DeviceAllocator._mem_get_info(1),
                                   lambda: DeviceAllocator.device_total_bytes(), lambda: DeviceAllocator.device_free_bytes()],
                          ids=["free_memory_mb", "device_total_bytes", "device_free_bytes", "mem_get_info",
                               "total of the current", "free of the current"])
 def test_a_runtime_answering_700_is_raised_never_read_as_zero(runtime, read):
     fake = runtime([5, 9], refuse=BROKEN)
-    with pytest.raises(DeviceQueryError, match=r"cudaMemGetInfo failed with error 700 on device"):
+    with pytest.raises(DeviceQueryFailed, match=r"cudaMemGetInfo failed with error 700 on device"):
         read()
     assert fake.current == 0
 
 
 def test_a_device_the_process_does_not_see_is_refused_never_none(runtime):
     runtime([5, 9])
-    with pytest.raises(DeviceQueryError, match=r"device 7: the process sees 2 device"):
+    with pytest.raises(DeviceQueryFailed, match=r"device 7: the process sees 2 device"):
         DeviceAllocator.free_memory_mb(7)
 
 

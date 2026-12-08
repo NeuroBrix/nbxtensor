@@ -3,7 +3,7 @@ device: the library's own caches and handles there first, then the device's prim
 `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`). A process that waits on a child taking the device next
 keeps nothing on it.
 
-Before: the library had no such call. A process could give back its cached blocks (`give_back_cached`) but the
+Before: the library had no such call. A process could give back its cached blocks (`return_to_driver`) but the
 context itself (some hundreds of MB on a card) stayed with the process until it exited.
 
 What this test does if the code is wrong: the reset is called before the library dropped its own blocks and module
@@ -123,10 +123,10 @@ def test_a_backend_without_a_reset_is_refused_by_name(monkeypatch):
 
 def test_the_library_gives_its_caches_back_then_forgets_the_device_and_its_modules(monkeypatch):
     seen = []
-    monkeypatch.setattr(DA, "give_back_cached", classmethod(lambda cls, dev: seen.append(("give_back_cached", dev))))
+    monkeypatch.setattr(DA, "return_to_driver", classmethod(lambda cls, dev: seen.append(("return_to_driver", dev))))
     monkeypatch.setattr(DA, "retire_device", classmethod(lambda cls, dev: seen.append(("retire_device", dev))))
     import nbxtensor.memory.pinned_pool as pp
-    monkeypatch.setattr(pp, "empty_host_pinned_cache", lambda: seen.append(("pinned", None)) or 0)
+    monkeypatch.setattr(pp, "release_host_pinned", lambda: seen.append(("pinned", None)) or 0)
     from nbxtensor.backend import launcher
 
     class _Drv:
@@ -135,7 +135,7 @@ def test_the_library_gives_its_caches_back_then_forgets_the_device_and_its_modul
     monkeypatch.setattr(launcher, "_DRIVER", _Drv())
     monkeypatch.setattr(launcher, "reset_caches", lambda: seen.append(("reset_caches", None)))
     dc._give_back_the_caches(1)
-    assert seen == [("give_back_cached", 1), ("pinned", None)]                 # driver calls, before the reset
+    assert seen == [("return_to_driver", 1), ("pinned", None)]                 # driver calls, before the reset
     dc._forget_the_device(1)
     assert seen[2:] == [("retire_device", 1), ("forget_device", 1), ("reset_caches", None)]   # tables, after it
 
@@ -209,7 +209,7 @@ def test_an_address_reused_after_the_release_is_never_freed_by_its_dead_owner(tw
     DA.free_direct(x, 1, g)                              # the old tensor dropped after the reuse
     assert not pool.blocks[x][3] and DA.holds(x)         # the new block: still allocated, not parked
     assert DA._cuda_ptr_device[x] == 1 and DA._cuda_live_bytes[1] == 4 << 20
-    DA.free_cuda(x, 1, g)                                # the same through the interceptor seam
+    DA.free_device(x, 1, g)                                # the same through the interceptor seam
     assert not pool.blocks[x][3] and DA._cuda_live_bytes[1] == 4 << 20
     DA.free_direct(x, 1, DA.generation(1))               # the new owner's free works as ever: parked in its segment
     assert pool.blocks[x][3] and DA._cuda_live_bytes[1] == 4 << 20
@@ -228,13 +228,13 @@ def test_a_dead_generation_s_free_never_reaches_an_interceptor(two_devices, monk
     pool, held = two_devices
     g = DA.generation(1)
     DA.retire_device(1)
-    DA.free_cuda(held[1], 1, g)
+    DA.free_device(held[1], 1, g)
     assert seen == []                                    # a slab keyed by address never sees it either
-    DA.free_cuda(held[0], 0, DA.generation(0))
+    DA.free_device(held[0], 0, DA.generation(0))
     assert seen == [held[0]]
 
 
-@pytest.mark.parametrize("free", ["free_direct", "free_cuda"])
+@pytest.mark.parametrize("free", ["free_direct", "free_device"])
 def test_a_legacy_free_of_a_dead_pointer_never_reaches_the_driver(two_devices, free):
     # an owner that carries no generation: the retired address has no record left, and the free of an address the
     # library has no record of would go to the driver; the retired addresses are what stops it
@@ -251,7 +251,7 @@ def test_an_owned_tensor_records_its_generation_and_frees_with_it(monkeypatch):
     gc.collect()                                         # tensors earlier tests left are freed before the patch
     freed = []
     monkeypatch.setattr(DA, "_device_generation", {1: 3})
-    monkeypatch.setattr(DA, "free_cuda", staticmethod(lambda *a: freed.append(a)))
+    monkeypatch.setattr(DA, "free_device", staticmethod(lambda *a: freed.append(a)))
     mine = lambda: [f for f in freed if f[0] == 0x7000]  # noqa: E731  only this test's address is judged
     t = Tensor(0x7000, (4,), (1,), DType.float32, "cuda", owns_data=True, device_idx=1)
     v = Tensor(0x7000, (4,), (1,), DType.float32, "cuda", owns_data=False, device_idx=1, base=t)

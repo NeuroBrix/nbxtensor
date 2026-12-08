@@ -17,6 +17,15 @@ def _named(name):
     return declare
 
 
+def _named(name):
+    """Give a test kernel its stable name as `kernel_identity` would, outside the library's registry: the identity gate
+    holds the registry to the library's own kernels, and this module is the test's."""
+    def declare(fn):
+        fn.__kernel_name__ = name
+        return fn
+    return declare
+
+
 @tile_independent
 @_named("test.ew_overrun.at_4096")
 @triton.jit

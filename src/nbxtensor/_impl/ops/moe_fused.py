@@ -140,7 +140,7 @@ def _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weigh
 
 def _use(dev: int) -> None:
     DeviceAllocator.set_device(dev)
-    DeviceAllocator.ensure_triton_device(dev)
+    DeviceAllocator.ensure_launch_device(dev)
 
 
 def _onto(c: _Call, dev: int, *tensors):
@@ -157,7 +157,7 @@ def _dump(c: _Call, label: str, tensor) -> None:
 
 
 def _log_memory(c: _Call, stage: str) -> None:
-    _log.debug(f"[Z3_MOE] {c.label} {stage} cuda_live={DeviceAllocator.memory_allocated(c.act_dev)/1e6:.1f}MB")
+    _log.debug(f"[Z3_MOE] {c.label} {stage} cuda_live={DeviceAllocator.bytes_in_use(c.act_dev)/1e6:.1f}MB")
 
 
 def _promote(c: _Call) -> None:

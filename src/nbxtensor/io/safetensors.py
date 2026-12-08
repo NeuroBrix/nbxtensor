@@ -8,6 +8,7 @@ the application's pool (its size is a fact of the machine the application owns).
 Torch-free.
 """
 from __future__ import annotations
+from nbxtensor.errors import ShardsRefused
 
 import ctypes
 import json
@@ -266,11 +267,6 @@ class ShardStack(NamedTuple):
 ShardSource = Union[ShardRef, ShardConcat, ShardStack]
 
 
-class ShardsRefused(ValueError):
-    """A declaration the library will not build (a missing tensor, shapes or dtypes that disagree, a bad axis, a
-    conversion it does not do); the message names the sources involved."""
-
-
 def _shard_label(node) -> str:
     while not isinstance(node, ShardRef):
         node = node.sources[0]
@@ -385,7 +381,7 @@ def half_in_place(ptr: int, count: int, device_idx: int):
     from nbxtensor._impl.ops.elementwise_wrappers import bf16_to_fp16_gpu
 
     DeviceAllocator.set_device(device_idx)
-    DeviceAllocator.ensure_triton_device(device_idx)
+    DeviceAllocator.ensure_launch_device(device_idx)
     flat = (count,)
     strides = contiguous_strides(flat)
     bits = Tensor(ptr, flat, strides, DType.int16, 'cuda', owns_data=False, device_idx=device_idx)
@@ -679,7 +675,6 @@ __all__ = [
     "ShardRef",
     "ShardSource",
     "ShardStack",
-    "ShardsRefused",
     "bf16_abs_maxima",
     "cast",
     "concat_shards",

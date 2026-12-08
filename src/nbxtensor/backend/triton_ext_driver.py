@@ -391,7 +391,7 @@ def _recorded(addr: int):
     pinned as nothing). Any other address is refused by name, in a shadow and in a real run alike: a path that let an
     unrecorded address through would one day pass a real one in silence (the census of 2026-09-24)."""
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.memory.shadow import shadow_range
+    from nbxtensor._impl.shadow import shadow_range
     if shadow_range(addr) is not None:
         return None
     size = DeviceAllocator._cuda_ptr_size.get(addr)

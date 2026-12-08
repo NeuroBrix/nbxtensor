@@ -1,7 +1,7 @@
 """What the backend in force can do, as declared or measured: float64, the flash and reduction tiles, pointers loaded
 from memory, device-side asserts. Cut out of tensor.py (M2, 2026-10-29), unchanged."""
-
 from __future__ import annotations
+
 
 from typing import Dict, Optional
 

@@ -21,7 +21,6 @@ NEUROBRIX_NAMES = re.compile(r"vendor|rung|census|neurobrix|memory_class|profile
 
 # What is left (API.md section 11 names each row's fate and owner). Shrinks only.
 OFFENDERS = {
-    "nbxtensor.host:vendors_dir",
     "nbxtensor.ops.autotune_certified.active_profile",
 }
 

@@ -20,15 +20,11 @@ error, e.g. out of resources) is reported as the in-process compile reports it (
 candidate that could not run); a worker that DIES on anything else is an ERROR of this library, raised with the
 worker's own text (`CompileWorkerDied`), never an exclusion.
 
-A fourth answer (the V100-32GB certify run of 2026-12-04): a worker the DEVICE refuses for lack of memory
-(`CompileWorkerNoContext`). The worker compiles without loading (`launcher.compile_only`: Triton's compile writes its
-on-disk cache and needs device attributes only, never a context), so a full card no longer reaches it through a
-module load; a device call that still answers out of memory is written for the parent, never a death. The parent
-then releases what it holds parked (`memory_pool.release_flow_memory`: the pool a finished key left behind), restarts
-the worker and asks ONCE more; a second refusal is `CompileWorkerNoContext`, recoverable: the sweep records the
-candidate as unable to compile for lack of device memory and goes on with the next candidate and the next key.
-Before, the worker died on `cuDevicePrimaryCtxRetain failed (2: out of memory)` and every later key of the campaign,
-the smallest included, failed the same way.
+The compile runs in a compile child of the run (`compile_pool`): a process that sees NO device and binds the
+profile's compile target, so a full card never refuses it (before, the run's proof worker compiled, and on a nearly
+full card its context was refused: the V100-32GB certify run of 2026-12-04). Every first compile of a specialisation
+goes through it (`launcher.prepare`), a sweep candidate's as a kernel's first launch; a process that is itself a worker
+never asks another (`IN_WORKER`).
 """
 from __future__ import annotations
 
@@ -49,10 +45,10 @@ class CompileRefused(RuntimeError):
     cannot run, as an in-process compile that raises."""
 
 
-class CompileWorkerNoContext(RuntimeError):
-    """The device refused the worker the memory its compile needs (a context, an out-of-memory status), even after the
-    parent released what it held parked: the candidate cannot be compiled on this card now. Recoverable: the sweep
-    records it and goes on; never read as a fault of the candidate nor of this library."""
+class CompileTargetUnknown(TypeError):
+    """What a sweep handed to be compiled holds no Triton kernel, even past its `triton.heuristics` wrappers, and does
+    not declare `compiles_nothing` (a host stand-in's own word): a fault of this library, refused by the object's type,
+    never a candidate left to compile in-process with no bound."""
 
 
 class CompileWorkerDied(RuntimeError):
@@ -63,24 +59,8 @@ class CompileWorkerDied(RuntimeError):
 #: the file the worker writes when Triton's compiler refuses the candidate
 _REFUSED = "refused.txt"
 
-#: the file the worker writes when the device refuses it memory (`answer_no_context`)
-_NO_CONTEXT = "no_context.txt"
-
-#: the driver status of a refusal for lack of device memory (CUDA_ERROR_OUT_OF_MEMORY)
-_OUT_OF_MEMORY = 2
-
-
-def answer_no_context(where: str, text: str) -> None:
-    """The worker's answer when the device refuses it memory: written for the parent, read as `CompileWorkerNoContext`."""
-    with open(os.path.join(where, _NO_CONTEXT), "w") as fh:
-        fh.write(text[:2000])
-
-
-def _release_parked() -> None:
-    """What this process holds parked given back to the driver before the worker is asked again: the pool a finished
-    key left behind (`memory_pool.release_flow_memory`)."""
-    from nbxtensor.memory.memory_pool import release_flow_memory
-    release_flow_memory()
+#: True in a process that is itself a worker (a compile child, a proof child): its launches never ask another
+IN_WORKER = False
 
 
 _SAID = [False]
@@ -169,52 +149,108 @@ def candidate_text(kernel, kwargs: Dict[str, Any]) -> str:
     return " ".join(shown) or "(no setting)"
 
 
+def through_heuristics(kernel, args: tuple, kwargs: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
+    """The function a launch of `kernel` compiles and the keywords it compiles with: each `triton.heuristics` wrapper on
+    the way adds its constexprs exactly as its own `run` does (from the positional arguments by name and the keywords),
+    then hands on to what it wraps. An autotuned kernel under `@triton.heuristics` reaches the screen as the wrapper:
+    read as a stand-in, its candidates compiled in-process with no bound and nothing said (softmax, 2026-12-08)."""
+    kwargs = dict(kwargs)
+    while not hasattr(kernel, "params") and hasattr(kernel, "values") and hasattr(kernel, "fn"):
+        for name, rule in kernel.values.items():
+            kwargs[name] = rule({**dict(zip(kernel.arg_names, args)), **kwargs})
+        kernel = kernel.fn
+    return kernel, kwargs
+
+
 def precompile(kernel, args: tuple, kwargs: Dict[str, Any]) -> None:
     """Compile `kernel` for this launch in the run's worker, under the profile's bound; raise CompileUnbounded when it
-    does not end in time. A no-op where the profile declares no bound."""
-    if not hasattr(kernel, "params"):       # not a Triton kernel (a test's stand-in): nothing is compiled to bound
-        return
+    does not end in time. A no-op where the profile declares no bound. A `triton.heuristics` wrapper is followed to
+    the kernel it wraps, its constexprs added (`through_heuristics`)."""
+    if IN_WORKER:
+        return                              # a worker's own launches: the process is itself bounded by its asker
+    kernel, kwargs = through_heuristics(kernel, args, kwargs)
+    if not hasattr(kernel, "params") and getattr(kernel, "compiles_nothing", False):
+        return                              # a host stand-in that SAYS it compiles nothing (a test's): nothing to bound
+    if not hasattr(kernel, "params"):
+        raise CompileTargetUnknown(
+            f"a sweep candidate's compile was asked of a {type(kernel).__name__}, which holds no Triton kernel (not a "
+            f"@triton.jit function, nor a triton.heuristics wrapper around one): it cannot be compiled under the bound")
     bound = bound_s()
     if bound is None or not _named(kernel):
         return
-    from nbxtensor._impl.ops import ew_proof_child
     where = tempfile.mkdtemp(prefix="nbx_compile_")
     try:
-        _compile_in(where, kernel, args, kwargs, bound, ew_proof_child)
+        _compile_in(where, kernel, args, kwargs, bound)
     finally:
         shutil.rmtree(where, ignore_errors=True)        # the spec directory is removed on success and on failure (C6-1)
 
 
-def _compile_in(where, kernel, args: tuple, kwargs: Dict[str, Any], bound: float, ew_proof_child) -> None:
-    """`precompile`'s work inside its spec directory `where`: the spec written, the worker asked, its answer read."""
+def spec_of(kernel, args: tuple, kwargs: Dict[str, Any]) -> Tuple[bytes, tuple]:
+    """The compile spec a worker rebuilds the launch from (pickled) and the key its outcome is settled under: an outcome
+    holds for the on-disk cache the compile filled, nothing wider."""
     launch_only = _launch_only(kernel)
     spec = {"module": kernel.fn.__module__, "name": kernel.__name__, "args": [_describe(a) for a in args],
             "kwargs": {k: _describe(v) for k, v in kwargs.items() if k not in launch_only}}
-    with open(os.path.join(where, "compile.pkl"), "wb") as fh:      # read back only by the worker this process starts
-        pickle.dump(spec, fh)
+    blob = pickle.dumps(spec)
+    return blob, (blob, os.environ.get("TRITON_CACHE_DIR"))
+
+
+def settled(key: tuple) -> Any:
+    """What this process settled for the spec key (`spec_of`): True, the candidate's exclusion, or None (not asked)."""
+    return _SETTLED.get(key)
+
+
+def ask_and_settle(where, kernel, kwargs: Dict[str, Any], spec: bytes, key: tuple, bound: float, worker) -> None:
+    """The spec written in `where`, `worker` asked under `bound`, the outcome settled under `key`; raises the
+    candidate's exclusion (settled) or the worker's death (never settled: a fault of this library)."""
+    with open(os.path.join(where, "compile.pkl"), "wb") as fh:      # read back only by the worker asked
+        fh.write(spec)
+    try:
+        _ask_worker(where, kernel, kwargs, bound, worker)
+    except (CompileUnbounded, CompileRefused) as exc:
+        _SETTLED[key] = exc                 # the candidate's own outcome: never waited on twice
+        raise
+    _SETTLED[key] = True
+
+
+def compile_worker():
+    """The run's compile child every bounded compile asks (`compile_pool.child`): no device, the profile's target."""
+    from nbxtensor.backend import compile_pool
+    return compile_pool.child()
+
+
+def _compile_in(where, kernel, args: tuple, kwargs: Dict[str, Any], bound: float) -> None:
+    """`precompile`'s work inside its spec directory `where`: the spec written, the run's compile child asked, its
+    answer read; a candidate already settled in this process (the screen's own pool, `compile_pool`, or an earlier ask)
+    answers from the memo."""
+    spec, blob = spec_of(kernel, args, kwargs)
+    settled = _SETTLED.get(blob)
+    if settled is not None:                 # this very compile was asked already in this process: its outcome again
+        if isinstance(settled, BaseException):
+            raise settled
+        return
+    ask_and_settle(where, kernel, kwargs, spec, blob, bound, compile_worker())
+
+
+#: (compile spec, Triton cache directory) this process has already settled -> True (compiled) or the candidate's
+#: exclusion: the screen and the timer ask the same candidate one after the other (`precompile` in both), and the
+#: second asking must cost nothing.
+_SETTLED: Dict[tuple, Any] = {}
+
+
+def _ask_worker(where, kernel, kwargs: Dict[str, Any], bound: float, worker) -> None:
+    """`worker` asked to compile the spec written in `where`, its answer read; raises the candidate's exclusion."""
+    from nbxtensor._impl.ops import ew_proof_child
     job = {"mode": "compile", "where": where, "start": 0}
-    code, text = ew_proof_child._WORKER.ask(job, timeout=bound)
-    no_context = os.path.join(where, _NO_CONTEXT)
-    if code == 0 and os.path.exists(no_context):
-        # the card is full: release what this process holds parked, a fresh worker, asked once more
-        os.remove(no_context)
-        _release_parked()
-        reap = getattr(ew_proof_child._WORKER, "_reap", None)
-        if reap is not None:
-            reap()
-        code, text = ew_proof_child._WORKER.ask(job, timeout=bound)
-        if code == 0 and os.path.exists(no_context):
-            raise CompileWorkerNoContext(
-                f"{kernel.__name__} {candidate_text(kernel, kwargs)}: no device memory for the compile worker, even "
-                f"after the pool was released ({open(no_context).read().strip()[-300:]}) — the candidate could not "
-                f"be compiled on this card now")
+    code, text = worker.ask(job, timeout=bound)
     if code == ew_proof_child.TIMED_OUT:
         raise CompileUnbounded(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the candidate's compile did not end "
                                f"within {bound:g} s (autotune.compile_bound_s) — excluded")
     if code != 0:
+        said = text.strip()[-1500:] or "the worker wrote nothing on its stderr for this job"
         raise CompileWorkerDied(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the compile worker died (exit "
-                                f"{code}) — not a timeout, not an "
-                                f"exclusion: {text.strip()[-1500:]}")
+                                f"{code}: {ew_proof_child.exit_meaning(code)}) — not a timeout, not an "
+                                f"exclusion: {said}")
     refused = os.path.join(where, _REFUSED)
     if os.path.exists(refused):
         raise CompileRefused(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: Triton's compiler refused the "
@@ -233,16 +269,27 @@ def jit_of(obj):
     return obj
 
 
-def compile_in_worker(where: str) -> None:
+#: what a compile child (`compile_pool`) writes after its compile: its own peak resident bytes, for the pool's width
+PEAK = "peak.txt"
+#: the environment flag of a compile child: it sees no device, binds the target it is handed, and asserts it opened none
+COMPILE_CHILD = "NBX_COMPILE_CHILD"
+
+
+class CompileChildOpenedADevice(RuntimeError):
+    """A compile child (no visible device) resolved a device driver: its compile asked the card, which it must never."""
+
+
+def compile_in_worker(where: str, target=None) -> None:
     """The worker's side: rebuild the arguments (pointers at an address of the same alignment) and compile; a refusal
     by Triton's compiler (an exception of a `triton` module) is written for the parent, anything else kills the
     worker with its traceback. The compile only fills Triton's on-disk cache (`launcher.compile_only`): nothing is
-    loaded, no context is opened; a device call that answers out of memory is written for the parent
-    (`answer_no_context`), never a death."""
+    loaded, no device is seen (`COMPILE_CHILD`: resolving a driver is refused by name)."""
     import importlib
     from nbxtensor.backend import launcher
-    from nbxtensor.backend.faults import DeviceStatusError
     from nbxtensor._impl.ops.ew_proof_child import _View
+    if target is not None:
+        from triton.backends.compiler import GPUTarget
+        launcher.bind_target(GPUTarget(target[0], target[1], int(target[2])))
     spec = pickle.load(open(os.path.join(where, "compile.pkl"), "rb"))
     kernel = jit_of(getattr(importlib.import_module(spec["module"]), spec["name"]))
     rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], d[1][2], d[1][3], d[1][4])  # noqa: E731
@@ -250,12 +297,17 @@ def compile_in_worker(where: str) -> None:
     try:
         launcher.compile_only(kernel, tuple(rebuild(d) for d in spec["args"]),
                               {k: rebuild(d) for k, d in spec["kwargs"].items()})
-    except DeviceStatusError as exc:
-        if exc.status != _OUT_OF_MEMORY:
-            raise
-        answer_no_context(where, str(exc))
     except Exception as exc:
         if not type(exc).__module__.startswith("triton"):
             raise
         with open(os.path.join(where, _REFUSED), "w") as fh:
             fh.write(f"{type(exc).__name__}: {exc}"[:2000])
+    if os.environ.get(COMPILE_CHILD):
+        if launcher._DRIVER is not None:
+            raise CompileChildOpenedADevice(
+                f"{spec['name']}: the compile child resolved the {type(launcher._DRIVER).__name__}: a compile with its "
+                f"target handed in must never ask the card")
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        with open(os.path.join(where, PEAK), "w") as fh:     # bytes on macOS, KiB on Linux (getrusage(2))
+            fh.write(str(peak if sys.platform == "darwin" else peak * 1024))

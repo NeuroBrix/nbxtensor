@@ -14,7 +14,7 @@ import triton.language as tl
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 
-from nbxtensor._impl.ops._common import sigmoid
+from ._common import sigmoid
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @tile_independent

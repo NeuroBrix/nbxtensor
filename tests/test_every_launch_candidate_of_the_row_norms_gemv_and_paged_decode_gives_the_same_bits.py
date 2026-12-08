@@ -136,8 +136,9 @@ def test_gemv_vec_every_candidate_gives_the_same_bits(n, k):
                          ids=["below-K_SUB", "not-a-multiple"])
 def test_gemv_vec_refuses_a_chunk_that_is_not_whole_sub_chunks(bk, says):
     """A chunk narrower than the fixed sub-chunk ran zero sub-chunks and stored 0 for every row, without a word; a
-    chunk of 1.5 sub-chunks dropped the half. Such a candidate must be refused when it is compiled."""
-    from triton.compiler.errors import CompilationError
+    chunk of 1.5 sub-chunks dropped the half. Such a candidate must be refused when it is compiled: every first launch
+    is compiled under the bound in a compile child, which answers Triton's refusal by its own words."""
+    from nbxtensor.backend.compile_bound import CompileRefused
     from nbxtensor._impl.ops import gemv_vec as G
     from nbxtensor.ops.launch_keys import bucket_of
     from nbxtensor.tensor import Tensor
@@ -145,7 +146,7 @@ def test_gemv_vec_refuses_a_chunk_that_is_not_whole_sub_chunks(bk, says):
     a = _dev(np.ones((n, k), np.float16))
     b = _dev(np.ones(k, np.float32))
     c = Tensor.from_numpy(np.full(n, -1.0, np.float32)).to(device="cuda:0")
-    with pytest.raises(CompilationError, match=says):
+    with pytest.raises(CompileRefused, match=f"(?s)CompileTimeAssertionFailure.*{says}"):
         G.gemv_vec_kernel.fn[(triton.cdiv(n, 8),)](a, b, c, n, k, bucket_of("N", n), bucket_of("K", k),
                                                    a.stride(0), a.stride(1), b.stride(0), c.stride(0),
                                                    BLOCK_N=8, BLOCK_K=bk, num_warps=4, num_stages=1)

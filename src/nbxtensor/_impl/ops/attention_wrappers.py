@@ -1,5 +1,4 @@
 """Attention wrappers: softmax, scaled dot-product attention (math, chunked, flash, the matrix-unit flash), paged and split-KV decode. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
-
 from __future__ import annotations
 
 import nbxtensor.tensor as _nt
@@ -16,7 +15,7 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
+from nbxtensor.errors import OutOfDeviceMemory
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
@@ -25,7 +24,7 @@ from nbxtensor._impl.ops._configs import sdpa_block_ceiling as _sdpa_block_ceili
 from nbxtensor._impl.ops._configs import sdpa_launch_meta as _sdpa_launch_meta
 from nbxtensor._impl.ops.matrix_units import matrix_unit as _matrix_unit
 from nbxtensor._impl.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
-from nbxtensor._impl.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
+from nbxtensor._impl.ops._configs import flash_tile_within_bound as _flash_tile_within_bound
 from nbxtensor.backend import launcher as _nbx_launcher
 from nbxtensor.backend.launcher import install as _install_launcher
 from nbxtensor._impl.ops.relu import relu_forward_kernel
@@ -663,9 +662,9 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
         try:
             o = _math_attention(q_c, k, v, attn_mask=mask_c,
                                 is_causal=False, scale=scale, return_lse=return_lse)
-        except DeviceOOMError as _oom:
+        except OutOfDeviceMemory as _oom:
             _asked = _ts.sdpa_scores_bytes(B, H, c, T_k)
-            raise DeviceOOMError(
+            raise OutOfDeviceMemory(
                 f"chunked SDPA: q [{B}, {H}, {T_q}, {_D}] k/v [{B}, {k.shape[1]}, {T_k}, {D_v}], "
                 f"{chunk_rows} rows a chunk (tiling_sizes.sdpa_chunk_rows), chunk at row {q0}: "
                 f"{_asked} bytes of fp32 scores asked on cuda:{device_idx}, refused by the "
@@ -1600,14 +1599,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _heur.update(_inner.values)
             _inner = _inner.fn
 
-        def _tile_cost(_t):
+        def _compiled_shared(_t):   # a candidate tile's first compile, under the bound (every `prepare` miss is)
             _kw = dict(_probe_kw, BLOCK_M=_t[0], BLOCK_N=_t[1])
             if _heur:
                 _named = dict(zip(_inner.arg_names, _probe_args))
                 for _v, _h in _heur.items():
                     _kw[_v] = _h({**_named, **_kw})
             _prep, _ = _nbx_launcher.prepare(_inner, _probe_args, _kw)
-            return int(_prep.shared)
+            return _prep.shared
 
         # The shrink stops at the backend's floor, not at 16: a candidate the
         # backend refuses is not a candidate.
@@ -1615,18 +1614,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         while _m > max(16, _fa_min_tile()):
             _m //= 2
             _cands.append((_m, BLOCK_N))
-        try:
-            _sel = _largest_tile_within_smem(_cands, _tile_cost, _smem_budget)
-        except Exception as _e:
-            # A probe that cannot run changes nothing — but it SAYS SO. A guard
-            # that degrades in silence is the defect this whole change is about.
-            _log.debug(f"[flash] shared-memory probe unavailable ({type(_e).__name__}: "
-                       f"{_e}); the tile is not checked against the device")
-            _sel = (BLOCK_M, BLOCK_N)
+        _sel, _read = _flash_tile_within_bound(_cands, _compiled_shared, _smem_budget)
         if _sel != (BLOCK_M, BLOCK_N):
-            _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} needs "
-                       f"{_tile_cost((BLOCK_M, BLOCK_N))} bytes of shared memory and this "
-                       f"device declares {_smem_budget} — using {_sel}")
+            _need = _read.get((BLOCK_M, BLOCK_N))
+            _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} "
+                       + (f"needs {_need} bytes of shared memory and this device declares {_smem_budget}"
+                          if _need is not None else "did not compile within the bound")
+                       + f" — using {_sel}")
             BLOCK_M, BLOCK_N = _sel
             # Everything downstream that was derived from the proposed tile.
             seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M

@@ -1,5 +1,4 @@
 """Convolution and pooling wrappers: conv1d/2d/3d (strided, depthwise, transposed, chunked), im2col, pooling. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
-
 from __future__ import annotations
 
 import nbxtensor.tensor as _nt
@@ -17,7 +16,6 @@ from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_lin
 from nbxtensor.dtype.itemsize import canonical_name
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
-from nbxtensor.memory.allocator import DeviceOOMError
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
@@ -219,7 +217,7 @@ _POOL_BH, _POOL_BW = 4, 16                # avg_pool2d / max_pool2d
 # live simultaneously → 26-30 GB → single-GPU OOM at aten.convolution. When a
 # per-slice intermediate is at least this many bytes, it is dropped the moment
 # it is consumed so the live set falls to input + accumulator + one transient.
-# free_cuda is cudaFree, which blocks until the device is idle for the relevant
+# free_device is cudaFree, which blocks until the device is idle for the relevant
 # stream, so dropping a tensor whose producing/consuming kernel just ran is
 # async-safe (no UAF). GATED so small convs (Wan/Mochi/SANA at their validated
 # configs) keep the EXACT prior code path — no relocated free, byte- and
@@ -403,8 +401,8 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
     Cout, Cin_g, kt, kh, kw = weight.shape
     _t_out = (T + 2 * pt - dt * (kt - 1) - 1) // st + 1
     if _t_out <= 0:
-        from nbxtensor.memory.allocator import ImpossibleExtentError
-        raise ImpossibleExtentError(
+        from nbxtensor.errors import ExtentImpossible
+        raise ExtentImpossible(
             f"convolution produces no frame: input {tuple(x.shape)}, weight "
             f"{tuple(weight.shape)}, temporal stride {st}, padding {pt}, dilation {dt} -> "
             f"T_out={_t_out}")
@@ -670,8 +668,8 @@ def conv2d_wrapper(
     out_h = (in_h + 2 * pad_h - dil_h * (kh - 1) - 1) // stride_h + 1
     out_w = (in_w + 2 * pad_w - dil_w * (kw - 1) - 1) // stride_w + 1
     if out_h <= 0 or out_w <= 0:
-        from nbxtensor.memory.allocator import ImpossibleExtentError
-        raise ImpossibleExtentError(
+        from nbxtensor.errors import ExtentImpossible
+        raise ExtentImpossible(
             f"convolution produces no output: input {tuple(x.shape)}, weight "
             f"{tuple(weight.shape)}, stride ({stride_h}, {stride_w}), padding ({pad_h}, "
             f"{pad_w}), dilation ({dil_h}, {dil_w}) -> out_h={out_h}, out_w={out_w}")

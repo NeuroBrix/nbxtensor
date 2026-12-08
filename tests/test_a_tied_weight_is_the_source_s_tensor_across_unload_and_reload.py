@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 
 from nbxtensor import memory
+from nbxtensor.errors import TiedWeightsRefused
 from nbxtensor.io import safetensors as sf
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.tensor import Tensor
@@ -112,9 +113,9 @@ def _reads_the_shard(alias):
 def test_the_param_becomes_the_source_s_tensor_with_no_copy_and_no_allocation(tmp_path):
     """The bind puts the source's tensor itself at the param: same object and address, nothing allocated."""
     lm, head = _lm(tmp_path), _head(tmp_path)
-    before = memory.memory_allocated()
+    before = memory.bytes_in_use()
     assert memory.bind_tied(head, "lm_head.weight", lm, "embed_tokens.weight") is lm["embed_tokens.weight"]
-    assert memory.memory_allocated() == before, "the bind allocated"
+    assert memory.bytes_in_use() == before, "the bind allocated"
     assert head["lm_head.weight"] is lm["embed_tokens.weight"]
     assert memory.tied_params(head) == frozenset({"lm_head.weight"})
     np.testing.assert_array_equal(head["lm_head.weight"].numpy(), EMBED)
@@ -210,7 +211,7 @@ def test_a_source_that_can_never_come_back_is_refused_by_name_at_the_consumer_s_
     memory.release_weights(head)
     del lm
     gc.collect()
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*never come back"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*never come back"):
         memory.join_weights(head, _head(tmp_path, stored_copy=False, tag="head2"))
 
 
@@ -275,15 +276,15 @@ def test_a_shape_dtype_or_key_that_differs_is_refused_by_name(tmp_path):
     other = {"wide": Tensor.from_numpy(np.zeros((4, 8), np.float32)),
              "half": Tensor.from_numpy(np.zeros((8, 4), np.float16)),
              "host": np.zeros((8, 4), np.float32)}
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*shape"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*shape"):
         memory.bind_tied(head, "lm_head.weight", other, "wide")
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*dtype"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*dtype"):
         memory.bind_tied(head, "lm_head.weight", other, "half")
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*not a library tensor"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*not a library tensor"):
         memory.bind_tied(head, "lm_head.weight", other, "host")
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*'missing'"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*'missing'"):
         memory.bind_tied(head, "lm_head.weight", lm, "missing")
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*shape"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*shape"):
         memory.bind_tied({}, "lm_head.weight", lm, "embed_tokens.weight", shape=(4, 8))
     assert head["lm_head.weight"] is stored and memory.tied_params(head) == frozenset()
 
@@ -295,7 +296,7 @@ def test_a_source_whose_memory_no_arena_of_its_table_holds_is_refused_by_name_un
     lm = _lm(tmp_path)
     stripped = {"embed_tokens.weight": lm["embed_tokens.weight"]}          # the loader's tensor, its arena not here
     head = _head(tmp_path)
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*no arena"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*no arena"):
         memory.bind_tied(head, "lm_head.weight", stripped, "embed_tokens.weight")
     assert memory.tied_params(head) == frozenset()
     owning = Tensor.from_numpy(EMBED)
@@ -316,7 +317,7 @@ def test_a_refused_rejoin_leaves_the_parked_record_for_a_corrected_reload(tmp_pa
     assert rec is not None and len(rec.sourced) == 1
     lm2 = _lm(tmp_path, tag="lm2")
     stripped = {"embed_tokens.weight": lm2["embed_tokens.weight"]}         # the loader's tensor, its arena not here
-    with pytest.raises(memory.TiedWeightError, match=r"lm_head\.weight.*no arena"):
+    with pytest.raises(TiedWeightsRefused, match=r"lm_head\.weight.*no arena"):
         memory.join_weights(lm, stripped)
     assert tied._parked_record(lm) is rec, "a refused rejoin deleted the released table's parked record"
     assert len(rec.sourced) == 1
