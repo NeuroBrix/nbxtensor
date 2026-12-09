@@ -12,6 +12,7 @@ inference. Found a bug on your hardware? [Open an issue](https://github.com/Neur
 [![Python](https://img.shields.io/pypi/pyversions/nbxtensor)](https://pypi.org/project/nbxtensor/)
 ![torch-free](https://img.shields.io/badge/torch-free-success)
 ![Triton](https://img.shields.io/badge/kernels-Triton-orange)
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/NeuroBrix)
 
 ```
 pip install nbxtensor
