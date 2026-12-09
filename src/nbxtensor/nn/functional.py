@@ -31,7 +31,8 @@ from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
            "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "dropout", "elu", "embedding",
            "fused_moe",
-           "gated_delta_rule", "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
+           "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
+           "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
            "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "relu",
@@ -442,6 +443,47 @@ def pool_hidden(hidden, mask, kind: str):
 def gated_delta_rule(*args, **kwargs):
     """Run gated delta rule recurrence (op `gated_delta_rule`)."""
     return _op("gated_delta_rule")(*args, **kwargs)
+
+
+def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> tuple:
+    """Validate and return `(B, L, Hk, Hv, dk, dv)` for the serial scan (op `gated_delta_rule`)."""
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_shapes as _shapes
+    return _shapes(q, k, v, g, beta, state)
+
+
+def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype):
+    """Validate and return the resolved compute `DType` for the serial scan (op `gated_delta_rule`)."""
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_dtypes as _dtypes
+    return _dtypes(q, k, v, g, beta, state, compute_dtype)
+
+
+def gated_delta_rule_scan(
+    q,
+    k,
+    v,
+    g,
+    beta,
+    state=None,
+    *,
+    qk_l2norm: bool,
+    eps: float,
+    scale: float,
+    compute_dtype,
+):
+    """Run the serial gated-delta-rule scan directly and return `(o, state_out)` (op `gated_delta_rule`)."""
+    from nbxtensor._impl.ops.gated_delta_rule import gated_delta_rule_wrapper
+    return gated_delta_rule_wrapper(
+        q,
+        k,
+        v,
+        g,
+        beta,
+        state,
+        qk_l2norm=qk_l2norm,
+        eps=eps,
+        scale=scale,
+        compute_dtype=compute_dtype,
+    )
 
 
 def group_norm_statistics(x, num_groups: int, eps: float):

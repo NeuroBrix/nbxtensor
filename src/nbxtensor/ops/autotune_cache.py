@@ -32,7 +32,7 @@ from nbxtensor._impl.kernel_identity import name_of as _name_of
 __all__ = ["set_replay_cache_dir", "arch_fingerprint", "register_kernel_module_prefix", "config_to_dict",
            "config_from_dict", "COMPILE_DID_NOT_END", "record_compile_timeout", "compile_timed_out",
            "record_screen_exclusions", "screen_exclusions", "mark_unmeasured", "is_unmeasured", "capture",
-           "seed_late", "seed", "key_of", "qual_of", "note_timings"]
+           "seed_late", "seed", "key_of", "qual_of", "note_timings", "artifact_path"]
 _log = logging.getLogger(__name__)
 
 # The machine's replay cache (the producer's accumulation across models, and
@@ -141,6 +141,13 @@ def _generator_tag() -> Optional[str]:
     m = _re.search(r"msl-v[\d.]+-([0-9a-f]{3,})", gen)   # the proof records the short id (`msl-v0.1-42e`)
     tag = m.group(1) if m else _re.sub(r"[^0-9A-Za-z.]+", "_", gen).strip("_")
     return tag[:40] or None
+
+
+def artifact_path():
+    """Return the `Path` of the process replay artifact that `seed()` and `capture()` read and write, or `None`."""
+    from pathlib import Path
+    p = _artifact_path()
+    return None if p is None else Path(p)
 
 
 def _artifact_path() -> Optional[str]:

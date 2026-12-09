@@ -1153,6 +1153,10 @@ shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, 
 constant_load_dtype, contraction_accumulator_bytes, shape
 # batch 5 (final 8 engine doors)
 cpu_blas, host_measure, frozen_plan, install_launcher, conv3d_chunked, STORAGE_LEAVES, cold_read_gbps, evict
+# Phase A public tool doors
+autotuner, autotuners, hardware_file, bind_hardware_file, sdpa_math_budget, SdpaMathBudget
+certified.entries, certified.variant_slot, autotune_cache.artifact_path
+gated_delta_rule_scan, gated_delta_rule_shapes, gated_delta_rule_dtypes
 # top-level & memory submodules
 device, kernel_names, chunk_rule, paged_kv, policy, safetensors
 ```

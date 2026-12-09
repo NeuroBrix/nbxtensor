@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 __all__ = [
     "BroadcastClonePyroxy",
     "ChainSentinel",
     "FusionUpsampleProxy",
     "OperandSpec",
+    "SdpaMathBudget",
     "TileBlend",
     "active_hardware",
     "arch_fingerprint",
@@ -16,8 +17,11 @@ __all__ = [
     "autotune_cache",
     "autotune_harness",
     "autotune_settings",
+    "autotuner",
+    "autotuners",
     "axis_slices",
     "bind_hardware",
+    "bind_hardware_file",
     "capture_autotune",
     "certified",
     "certifying",
@@ -25,6 +29,7 @@ __all__ = [
     "configs_for",
     "conv3d_cost",
     "declare_proof_cards",
+    "hardware_file",
     "kernel_qual",
     "launch_key",
     "launch_keys",
@@ -37,6 +42,7 @@ __all__ = [
     "registered_kernels",
     "reset_run_caches",
     "resolve_op",
+    "sdpa_math_budget",
     "sdpa_route",
     "seed_autotune",
     "tiling_sizes",
@@ -313,6 +319,74 @@ def kernel_qual(tuner) -> str:
     """Return the qualified name of an autotuned kernel."""
     from nbxtensor.ops.autotune_cache import _qual_of
     return _qual_of(tuner)
+
+
+def autotuners() -> Dict[str, Any]:
+    """Return `{kernel_qual: Autotuner}` for every registered autotuned kernel currently loaded."""
+    from nbxtensor.ops.autotune_cache import _autotuners
+    return dict(_autotuners())
+
+
+def autotuner(kernel_qual_name: str) -> Any:
+    """Return the registered `Autotuner` object for `kernel_qual_name`; raises `KeyError` if not loaded."""
+    tuners = autotuners()
+    if kernel_qual_name not in tuners:
+        raise KeyError(f"nbxtensor.tuning.autotuner: kernel {kernel_qual_name!r} is not registered")
+    return tuners[kernel_qual_name]
+
+
+def hardware_file() -> Dict[str, Any]:
+    """Return the active device-file dictionary (`{}` when none matched)."""
+    from nbxtensor._impl.ops._configs import active_vendor_profile
+    return active_vendor_profile()
+
+
+@contextmanager
+def bind_hardware_file(file_or_dict, *, exact: bool = True) -> Iterator[Dict[str, Any]]:
+    """Temporarily bind a device-file YAML path or dict for autotune ladders, restoring on exit."""
+    from pathlib import Path
+    import yaml
+    from nbxtensor._impl.ops import _configs
+
+    prev = dict(_configs._ACTIVE_PROFILE)
+    try:
+        if isinstance(file_or_dict, dict):
+            cfg = dict(file_or_dict)
+        else:
+            p = Path(file_or_dict)
+            cfg = dict(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+            cfg.setdefault("_vendor", p.parent.name)
+            cfg.setdefault("_profile", p.stem)
+        if exact:
+            cfg["_exact"] = True
+        _configs._ACTIVE_PROFILE.clear()
+        _configs._ACTIVE_PROFILE.update(cfg)
+        yield dict(_configs._ACTIVE_PROFILE)
+    finally:
+        _configs._ACTIVE_PROFILE.clear()
+        _configs._ACTIVE_PROFILE.update(prev)
+
+
+class SdpaMathBudget(NamedTuple):
+    """Chunked math-attention budget applied by the SDPA wrapper on a device."""
+    scores_budget_bytes: int
+    min_chunk_rows: int
+    max_chunks: int
+
+
+def sdpa_math_budget(device_idx: Optional[int] = None) -> SdpaMathBudget:
+    """Return the `(scores_budget_bytes, min_chunk_rows, max_chunks)` budget for `device_idx` under the bound profile."""
+    from nbxtensor._impl.ops.attention_wrappers import (
+        _sdpa_math_max_chunks,
+        _sdpa_math_min_chunk_rows,
+        _sdpa_math_scores_budget_bytes_for,
+    )
+    idx = 0 if device_idx is None else int(device_idx)
+    return SdpaMathBudget(
+        scores_budget_bytes=int(_sdpa_math_scores_budget_bytes_for(idx)),
+        min_chunk_rows=int(_sdpa_math_min_chunk_rows()),
+        max_chunks=int(_sdpa_math_max_chunks()),
+    )
 
 
 def __getattr__(name: str):

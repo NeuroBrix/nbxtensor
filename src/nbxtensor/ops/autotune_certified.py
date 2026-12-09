@@ -49,7 +49,7 @@ __all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_p
            "through_generator_alias", "validate_generator_aliases", "lookup", "served_certification", "computed_key",
            "lookup_keys", "apply", "override_seeded", "served_evicted", "reseed_evicted", "certified_only",
            "KeyNotCertified", "refuse_missing", "announce_missing", "served", "note_local", "reset",
-           "certified_config_for", "contradictions", "report_contradictions"]
+           "certified_config_for", "contradictions", "report_contradictions", "entries", "variant_slot"]
 _log = logging.getLogger(__name__)
 
 FORMAT = "nbx-autotune-certified/2"
@@ -1348,6 +1348,16 @@ def validate_generator_aliases(doc: Any, profile_dir: Path) -> List[str]:
 # ---------------------------------------------------------------------------
 # lookup at load
 # ---------------------------------------------------------------------------
+def variant_slot(memory_class: int) -> str:
+    """Return the certified entry slot name (e.g. `'16g'`) for `memory_class`."""
+    return _variant_slot(memory_class)
+
+
+def entries(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -> Optional[Dict[str, Dict]]:
+    """Return the certified entries dict for `(vendor, profile, kernel_qual, dtype)`, or `None` when absent."""
+    return _load(vendor, profile, kernel_qual, dtype, tuner=tuner)
+
+
 def _load(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -> Optional[Dict[str, Dict]]:
     ident = (vendor, profile, kernel_qual, dtype)
     if ident in _LOADED:

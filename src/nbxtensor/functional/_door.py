@@ -8,7 +8,6 @@ caller gives it, never ignored (`_refuse`)."""
 from __future__ import annotations
 
 from nbxtensor._impl import backend as _backend
-from nbxtensor.backend import runtime as _rt
 from nbxtensor.device import Device as _Device
 from nbxtensor.dtype.nbx_dtype import DType as _DType, parse_dtype as _parse_dtype
 from nbxtensor.errors import DeviceNotNamed as _DeviceNotNamed
@@ -28,6 +27,7 @@ def _placement(device, door: str):
         return None
     if isinstance(device, bool):
         raise _DeviceNotNamed(f"{door}(device={device!r}): a device is a Device, its text or an ordinal")
+    from nbxtensor.backend import runtime as _rt
     backend = _rt.gpu_backend()
     d = _Device(backend, device) if isinstance(device, int) else device if isinstance(device, _Device) \
         else _Device.parse(device)

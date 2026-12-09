@@ -7,6 +7,7 @@ and read as its own — a wrong result with no error."""
 import numpy as np
 import pytest
 
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 
@@ -39,7 +40,7 @@ def test_without_a_device_nothing_is_selected(order):
 
 @pytest.mark.parametrize("device", ["cuda", "cpu", "cuda:x", -1, True, 2.0])
 def test_a_device_that_names_no_index_is_refused_never_read_as_device_0(order, device):
-    with pytest.raises(ValueError, match="names no device index"):
+    with pytest.raises(DeviceNotNamed):
         Tensor.from_numpy(np.zeros(4, np.float32), device=device)
     assert order == []
 

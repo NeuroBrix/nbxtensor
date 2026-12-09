@@ -63,9 +63,14 @@ def test_a_refusal_reaches_the_caller_unchanged(monkeypatch):
 
 def test_the_door_exports_exactly_its_names():
     from nbxtensor import device
-    assert sorted(device.__all__) == sorted(["count", "current", "select", "select_for_launch", "synchronize",
-                                             "drain", "mem_info", "most_free", "target_name",
-                                             "declare_target",
-                                             "unified_memory_limit", "release_device_context", "Device",
-                                             "available", "properties", "DeviceProperties"])
+    assert sorted(device.__all__) == sorted([
+        "count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
+        "target_name", "declare_target", "unified_memory_limit", "gpu_backend", "set_cpu_threads",
+        "set_fp64_support", "backend_kernels_read_data_ptr", "device_label", "invalidate_device_cache",
+        "is_apple_silicon", "cpu_backend_installed", "prewarm_compiler", "device_facts", "device_files",
+        "install_help", "cpu_backend", "metal_backend", "backend_floor", "level_zero", "device_names",
+        "process_memory", "device_measure", "install_metal", "runtime",
+        "cpu_blas", "host_measure", "frozen_plan", "install_launcher",
+        "release_device_context", "Device", "available", "properties", "DeviceProperties",
+    ])
     assert all(callable(getattr(device, n)) for n in device.__all__)
