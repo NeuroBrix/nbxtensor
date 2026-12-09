@@ -66,6 +66,34 @@ def _linux_physical_cores() -> Optional[int]:
     return len(cores) or None
 
 
+def _windows_physical_cores() -> Optional[int]:
+    """Count physical processor cores via Win32 GetLogicalProcessorInformationEx(RelationProcessorCore)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    buf_len = wintypes.DWORD(0)
+    # RelationProcessorCore == 0; first call gets required buffer size (ERROR_INSUFFICIENT_BUFFER = 122).
+    kernel32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(buf_len))
+    if buf_len.value == 0:
+        return None
+    buf = (ctypes.c_ubyte * buf_len.value)()
+    if not kernel32.GetLogicalProcessorInformationEx(0, ctypes.byref(buf), ctypes.byref(buf_len)):
+        return None
+    raw = bytes(buf[: buf_len.value])
+    cores = 0
+    off = 0
+    while off + 8 <= len(raw):
+        rel = int.from_bytes(raw[off : off + 4], "little")
+        sz = int.from_bytes(raw[off + 4 : off + 8], "little")
+        if sz < 8 or off + sz > len(raw):
+            break
+        if rel == 0:
+            cores += 1
+        off += sz
+    return cores or None
+
+
 def measured_threads() -> int:
     """The compute cores this machine gives this process, as the library reads them (see the module's docstring).
     Refused by name where no reading exists: the count is never guessed."""
@@ -74,6 +102,8 @@ def measured_threads() -> int:
         n = _sysctl_int("hw.perflevel0.physicalcpu") or _sysctl_int("hw.physicalcpu")
     elif system == "Linux":
         n = _linux_physical_cores()
+    elif system == "Windows":
+        n = _windows_physical_cores()
     else:
         n = None
     if not n:

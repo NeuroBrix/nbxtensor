@@ -1343,11 +1343,18 @@ def _build_native_spec(prep, packed_sources, args, drv):
         _NATIVE is None
         or type(drv).__name__ not in _NATIVE_DRV_CLASSES
         or backend not in _NATIVE_BACKEND_CODE
-        or not _native_backend_ready(backend)
         or getattr(drv, "wants_extents", False)
         or not hasattr(prep.function, "value")
     ):
         return None
+    if not _native_backend_ready(backend):
+        import ctypes
+        drv_lib = getattr(drv, "lib", None) if backend in ("cuda", "hip") else getattr(getattr(drv, "rt", None), "lib", None)
+        if not isinstance(drv_lib, ctypes.CDLL):
+            return None
+        raise RuntimeError(
+            f"ZERO FALLBACK: native driver library for {backend!r} is not available"
+        )
     tags = []
     sources = []
     const_vals = []
