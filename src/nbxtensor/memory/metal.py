@@ -22,7 +22,7 @@ from __future__ import annotations
 import ctypes
 from typing import Tuple
 
-from nbxtensor.memory.device_memory import DeviceMemory
+from nbxtensor.memory.device_memory import DeviceMemory, normalize_device_index
 
 #: this backend's status for an allocation refused (the runtime's `_ERR_ALLOC`): the account returns it when the budget
 #: refuses, so a refusal reads the same whichever of the two said no
@@ -77,7 +77,7 @@ class MetalMemory(DeviceMemory):
         return self._rt.free_host(ctypes.c_void_p(int(ptr)))
 
     def set_device(self, index):
-        return self._rt.set_device(int(index))
+        return self._rt.set_device(normalize_device_index(index, expected_kind="metal"))
 
     def get_device(self):
         d = ctypes.c_int()

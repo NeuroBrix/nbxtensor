@@ -115,17 +115,19 @@ def current() -> int:
     return _allocator().get_device()
 
 
-def select(index: int) -> None:
-    """Make `index` the runtime's current device for what follows: allocations, copies, synchronizations. An ordinal
-    the process cannot see is refused by name (`DeviceAllocator.set_device`). The kernel launcher's own context is
-    not touched: `select_for_launch` does that."""
+def select(index: Union[int, str, "Device"]) -> None:
+    """Make `index` (ordinal, specifier like `"mps:0"` / `"cuda:1"`, or `Device`) the runtime's current device for
+    what follows: allocations, copies, synchronizations. An ordinal the process cannot see or a mismatched backend is
+    refused by name (`DeviceAllocator.set_device`). The kernel launcher's own context is not touched:
+    `select_for_launch` does that."""
     _allocator().set_device(index)
 
 
-def select_for_launch(index: int) -> None:
+def select_for_launch(index: Union[int, str, "Device"]) -> None:
     """Make `index` current for the next kernel launch too (the runtime and the launcher's context; a no-op when it
     already is: `DeviceAllocator.ensure_launch_device`)."""
-    _allocator().ensure_launch_device(index)
+    from nbxtensor.memory.device_memory import normalize_device_index
+    _allocator().ensure_launch_device(normalize_device_index(index))
 
 
 def synchronize() -> None:

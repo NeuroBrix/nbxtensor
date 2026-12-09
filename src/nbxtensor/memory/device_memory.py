@@ -13,7 +13,7 @@ runtime or its table is read at once. Torch-free, numpy-free.
 from __future__ import annotations
 
 import ctypes
-from typing import Tuple
+from typing import Optional, Tuple
 
 
 #: The devices this process has selected through the runtime (`set_device`). Selecting a device makes the runtime create
@@ -21,6 +21,53 @@ from typing import Tuple
 #: when none was ever selected creates a context on device 0 — a card the plan may not name. A restore reads this set
 #: (`DeviceAllocator.restore_device`).
 SELECTED: set = set()
+
+
+_DEVICE_ALIASES = {"mps": "metal", "rocm": "hip"}
+_GPU_KINDS = frozenset({"cuda", "hip", "metal", "xpu"})
+
+
+def normalize_device_index(device, *, expected_kind: Optional[str] = None) -> int:
+    """Normalize a device specifier (`int`, `"mps:0"`, `"mps"`, `"cuda:1"`, `"rocm:0"`, `Device`) to an ordinal.
+
+    Raises `ValueError` on malformed strings, negative ordinals, `"cpu"`, or a backend kind that
+    disagrees with `expected_kind`.
+    """
+    expected = _DEVICE_ALIASES.get(expected_kind, expected_kind) if expected_kind is not None else None
+    if isinstance(device, bool):
+        raise ValueError(f"invalid device specifier: {device!r}")
+    if isinstance(device, int):
+        if device < 0:
+            raise ValueError(f"invalid device index: {device!r}")
+        return int(device)
+    if hasattr(device, "kind") and hasattr(device, "index"):
+        kind = _DEVICE_ALIASES.get(device.kind, device.kind)
+        if kind not in _GPU_KINDS:
+            raise ValueError(f"unsupported device kind in {device!r}")
+        if expected is not None and kind != expected:
+            raise ValueError(f"device {device!r} does not match backend {expected!r}")
+        idx = int(device.index)
+        if idx < 0:
+            raise ValueError(f"invalid device index in {device!r}")
+        return idx
+    if isinstance(device, str):
+        s = device.strip().lower()
+        if not s or "," in s:
+            raise ValueError(f"invalid device specifier: {device!r}")
+        if s.isdigit():
+            return int(s)
+        prefix, sep, idx_str = s.partition(":")
+        kind = _DEVICE_ALIASES.get(prefix, prefix)
+        if kind not in _GPU_KINDS:
+            raise ValueError(f"unsupported or invalid device specifier: {device!r}")
+        if expected is not None and kind != expected:
+            raise ValueError(f"device specifier {device!r} does not match backend {expected!r}")
+        if not sep:
+            return 0
+        if not idx_str.isdigit():
+            raise ValueError(f"invalid device ordinal in {device!r}")
+        return int(idx_str)
+    raise ValueError(f"invalid device specifier: {device!r}")
 
 
 class DeviceMemory:
@@ -148,9 +195,12 @@ class AbiMemory(DeviceMemory):
         return name.decode() if isinstance(name, bytes) else str(name or "")
 
     def set_device(self, index):
-        rc = self._fn("set_device")(ctypes.c_int(int(index)))
+        fn_name = self._table.get("set_device", "")
+        expected = "cuda" if fn_name.startswith("cuda") else ("hip" if fn_name.startswith("hip") else None)
+        idx = normalize_device_index(index, expected_kind=expected)
+        rc = self._fn("set_device")(ctypes.c_int(idx))
         if rc == 0:
-            SELECTED.add(int(index))       # the runtime creates the device's context when it is selected
+            SELECTED.add(idx)       # the runtime creates the device's context when it is selected
         return rc
 
     def get_device(self):
