@@ -1597,12 +1597,11 @@ _OP_PLAN_RECORDER = None
 
 _IS_METAL_CACHE = None
 _METAL_RT = None
-_PYOBJC_ID = None
 
 
 def _fast_op_stream():
     """Return `(stream_or_encoder_ptr, metal_runtime_or_none)` for native op fast paths."""
-    global _IS_METAL_CACHE, _METAL_RT, _PYOBJC_ID
+    global _IS_METAL_CACHE, _METAL_RT
     is_metal = _IS_METAL_CACHE
     if is_metal is None:
         is_metal = (_rt.gpu_backend() == "metal")

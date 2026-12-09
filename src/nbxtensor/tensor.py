@@ -51,21 +51,6 @@ __all__ = ["Tensor"]
 _log = logging.getLogger(__name__)
 
 
-# NBX_TRACE_DEL_BIG_MB=N (default off): Tensor.__del__ logs every
-# free of an owns_data tensor >= N MB. Read ONCE at import
-# (P-KERNEL-LAUNCH-HYGIENE C4) — __del__ fires per tensor, and an
-# environ.get there is pure overhead on the free path. Consequence:
-# changing the env var mid-process no longer applies; acceptable for a
-# diagnostic that is set before launch. None == build disabled.
-try:
-    _TRACE_DEL_BIG_ENV = os.environ.get("NBX_TRACE_DEL_BIG_MB", "0")
-    _TRACE_DEL_BIG_THRESH: Optional[int] = (
-        int(_TRACE_DEL_BIG_ENV) * 1024 * 1024
-        if _TRACE_DEL_BIG_ENV != "0" else None)
-except Exception:
-    _TRACE_DEL_BIG_THRESH = None
-
-
 # ============================================================================
 # TRITON DTYPE MAPPING (lazy import)
 # ============================================================================
