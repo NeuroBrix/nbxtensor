@@ -115,10 +115,10 @@ impl Drop for NativeTensorBase {
                 let dev_idx = self._device_idx;
                 let gen = self._generation;
                 let pinned = self._pinned;
+                if unsafe { pyo3::ffi::Py_IsInitialized() == 0 } {
+                    return;
+                }
                 Python::with_gil(|py| {
-                    if !unsafe { pyo3::ffi::Py_IsInitialized() != 0 } {
-                        return;
-                    }
                     let saved_err = PyErr::take(py);
                     if let Err(e) = cb.call1(py, (ptr, dev_idx, gen, pinned)) {
                         e.write_unraisable(py, None);

@@ -245,13 +245,11 @@ pub fn register_metal_op_plan(
 fn bind_storage_slice(plan: &CachedOpPlan, in_ptrs: &[u64], out_ptr: u64, buf: &mut [u64]) {
     buf.copy_from_slice(&plan.storage);
     for (k, &slot) in plan.in_ptr_slots.iter().enumerate() {
-        if slot < buf.len() && k < in_ptrs.len() {
+        if k < in_ptrs.len() {
             buf[slot] = in_ptrs[k];
         }
     }
-    if plan.out_ptr_slot < buf.len() {
-        buf[plan.out_ptr_slot] = out_ptr;
-    }
+    buf[plan.out_ptr_slot] = out_ptr;
 }
 
 #[inline]

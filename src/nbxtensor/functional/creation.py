@@ -212,8 +212,9 @@ def cat(tensors: Sequence, dim: int = 0):
                         rt.note_dispatch(0)
                         return res
             elif _CAT_BACKEND_CODE >= 0:
+                cat_stream = _launcher._ze_cmd_list(_launcher._stream()) if _CAT_BACKEND_CODE == 2 else _launcher._stream()
                 res = _NATIVE.op_cat_dim0_memcpy_fast(
-                    _TENSOR_CLS, ts, _CAT_BACKEND_CODE, _launcher._stream(), str(ts[0]._device), gen
+                    _TENSOR_CLS, ts, _CAT_BACKEND_CODE, cat_stream, str(ts[0]._device), gen
                 )
                 if res is not None:
                     return res

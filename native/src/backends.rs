@@ -3,7 +3,7 @@
 use crate::pool::{pool_release_aligned, pool_take_aligned};
 use crate::tensor_base::{spawn_fast_tensor, NativeTensorBase};
 use libloading::Library;
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PySequence, PyString, PyTuple};
@@ -50,14 +50,16 @@ fn extract_tensor_effective_ptr(
         return Ok(tb.borrow().effective_data_ptr());
     }
     let ptr: u64 = obj.getattr(ptr_attr)?.extract()?;
-    let off: i64 = obj
-        .getattr(off_attr)
-        .and_then(|v| v.extract::<i64>())
-        .unwrap_or(0);
-    let es: i64 = obj
-        .getattr(es_attr)
-        .and_then(|v| v.extract::<i64>())
-        .unwrap_or(0);
+    let off: i64 = if obj.hasattr(off_attr)? {
+        obj.getattr(off_attr)?.extract()?
+    } else {
+        0
+    };
+    let es: i64 = if obj.hasattr(es_attr)? {
+        obj.getattr(es_attr)?.extract()?
+    } else {
+        0
+    };
     Ok(compute_effective_ptr(ptr, off, es))
 }
 
@@ -336,6 +338,81 @@ fn get_ze_syms() -> PyResult<&'static ZeSymbols> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn ze_execute_with_fns(
+    set_group_size: ZeSetGroupSizeFn,
+    set_arg_value: ZeSetArgValueFn,
+    append_launch: ZeAppendLaunchFn,
+    cmd_list: u64,
+    kernel_handle: u64,
+    dims: LaunchDims,
+    arg_ptrs: &[*const c_void],
+    tags: &[u8],
+) -> PyResult<()> {
+    if cmd_list == 0 {
+        return Err(PyValueError::new_err(
+            "Level Zero command list handle is null (0)",
+        ));
+    }
+    let k = kernel_handle as *mut c_void;
+    let rc_gs = unsafe { set_group_size(k, dims.bx, dims.by, dims.bz) };
+    if rc_gs != 0 {
+        return Err(PyRuntimeError::new_err(format!(
+            "zeKernelSetGroupSize failed: {rc_gs}"
+        )));
+    }
+    for (i, &arg_ptr) in arg_ptrs.iter().enumerate() {
+        let tag = tags.get(i).copied().unwrap_or(TAG_RAW_PTR);
+        let sz = match tag {
+            TAG_I32 | TAG_F32 => 4usize,
+            TAG_U1 => 1usize,
+            _ => 8usize,
+        };
+        let rc_arg = unsafe { set_arg_value(k, i as u32, sz, arg_ptr) };
+        if rc_arg != 0 {
+            return Err(PyRuntimeError::new_err(format!(
+                "zeKernelSetArgumentValue({i}) failed: {rc_arg}"
+            )));
+        }
+    }
+    if dims.shared > 0 {
+        let rc_slm = unsafe {
+            set_arg_value(
+                k,
+                arg_ptrs.len() as u32,
+                dims.shared as usize,
+                std::ptr::null(),
+            )
+        };
+        if rc_slm != 0 {
+            return Err(PyRuntimeError::new_err(format!(
+                "zeKernelSetArgumentValue(shared local memory) failed: {rc_slm}"
+            )));
+        }
+    }
+    let gc = ZeGroupCount {
+        group_count_x: dims.gx,
+        group_count_y: dims.gy,
+        group_count_z: dims.gz,
+    };
+    let rc_l = unsafe {
+        append_launch(
+            cmd_list as *mut c_void,
+            k,
+            &gc,
+            null_mut(),
+            0,
+            null_mut(),
+        )
+    };
+    if rc_l != 0 {
+        return Err(PyRuntimeError::new_err(format!(
+            "zeCommandListAppendLaunchKernel failed: {rc_l}"
+        )));
+    }
+    Ok(())
+}
+
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub fn ze_launch(
@@ -348,23 +425,35 @@ pub fn ze_launch(
     bx: u32,
     by: u32,
     bz: u32,
+    shared: u32,
     tags: &Bound<'_, PyTuple>,
     sources: &Bound<'_, PyTuple>,
     const_vals: &Bound<'_, PyTuple>,
     args: &Bound<'_, PyTuple>,
 ) -> PyResult<()> {
+    if cmd_list == 0 {
+        return Err(PyValueError::new_err(
+            "Level Zero command list handle is null (0)",
+        ));
+    }
     let ze = get_ze_syms()?;
     let n = tags.len();
-    let k = kernel_handle as *mut c_void;
-    let rc_gs = unsafe { (ze.set_group_size)(k, bx, by, bz) };
-    if rc_gs != 0 {
-        return Err(PyRuntimeError::new_err(format!("zeKernelSetGroupSize failed: {rc_gs}")));
-    }
+    let dims = LaunchDims {
+        gx,
+        gy,
+        gz,
+        bx,
+        by,
+        bz,
+        shared,
+    };
     let mut inline_storage = [0u64; INLINE_CAP];
     let mut inline_ptrs = [null_mut::<c_void>(); INLINE_CAP];
+    let mut inline_tags = [0u8; INLINE_CAP];
     let mut heap_storage: Vec<u64> = Vec::new();
     let mut heap_ptrs: Vec<*mut c_void> = Vec::new();
-    let ptr_slice: &[*mut c_void] = if n <= INLINE_CAP {
+    let mut heap_tags: Vec<u8> = Vec::new();
+    if n <= INLINE_CAP {
         pack_into(
             py,
             tags,
@@ -374,31 +463,44 @@ pub fn ze_launch(
             &mut inline_storage[..n],
             &mut inline_ptrs[..n],
         )?;
-        &inline_ptrs[..n]
+        for (i, dst) in inline_tags[..n].iter_mut().enumerate() {
+            *dst = tags.get_item(i)?.extract()?;
+        }
+        let const_ptrs: &[*const c_void] = unsafe {
+            std::slice::from_raw_parts(inline_ptrs.as_ptr() as *const *const c_void, n)
+        };
+        ze_execute_with_fns(
+            ze.set_group_size,
+            ze.set_arg_value,
+            ze.append_launch,
+            cmd_list,
+            kernel_handle,
+            dims,
+            const_ptrs,
+            &inline_tags[..n],
+        )
     } else {
         heap_storage.resize(n, 0);
         heap_ptrs.resize(n, null_mut());
+        heap_tags.resize(n, 0);
         pack_into(py, tags, sources, const_vals, args, &mut heap_storage, &mut heap_ptrs)?;
-        &heap_ptrs[..n]
-    };
-    for (i, &arg_ptr) in ptr_slice.iter().enumerate() {
-        let tag: u8 = tags.get_item(i)?.extract()?;
-        let sz = match tag {
-            TAG_I32 | TAG_F32 => 4usize,
-            TAG_U1 => 1usize,
-            _ => 8usize,
-        };
-        let rc_arg = unsafe { (ze.set_arg_value)(k, i as u32, sz, arg_ptr) };
-        if rc_arg != 0 {
-            return Err(PyRuntimeError::new_err(format!("zeKernelSetArgumentValue({i}) failed: {rc_arg}")));
+        for (i, dst) in heap_tags.iter_mut().enumerate() {
+            *dst = tags.get_item(i)?.extract()?;
         }
+        let const_ptrs: &[*const c_void] = unsafe {
+            std::slice::from_raw_parts(heap_ptrs.as_ptr() as *const *const c_void, n)
+        };
+        ze_execute_with_fns(
+            ze.set_group_size,
+            ze.set_arg_value,
+            ze.append_launch,
+            cmd_list,
+            kernel_handle,
+            dims,
+            const_ptrs,
+            &heap_tags,
+        )
     }
-    let gc = ZeGroupCount { group_count_x: gx, group_count_y: gy, group_count_z: gz };
-    let rc_l = unsafe { (ze.append_launch)(cmd_list as *mut c_void, k, &gc, null_mut(), 0, null_mut()) };
-    if rc_l != 0 {
-        return Err(PyRuntimeError::new_err(format!("zeCommandListAppendLaunchKernel failed: {rc_l}")));
-    }
-    Ok(())
 }
 
 type CudaMemcpyDtoDFn = unsafe extern "C" fn(dst: u64, src: u64, nbytes: usize, stream: *mut c_void) -> i32;
@@ -496,6 +598,11 @@ pub fn op_cat_dim0_memcpy_fast(
     dev_str: String,
     gen: u64,
 ) -> PyResult<Option<Py<PyAny>>> {
+    if backend == 2 && stream == 0 {
+        return Err(PyValueError::new_err(
+            "Level Zero command list handle is null (0)",
+        ));
+    }
     let count = tensors.len()?;
     if !(2..=8).contains(&count) {
         return Ok(None);
@@ -753,14 +860,16 @@ pub fn fast_arg_sig_u128(
                 tensor_sig_code(dt_id, eff_ptr, align_p)
             } else if let (Ok(ptr_obj), Ok(dt_obj)) = (obj.getattr(ptr_attr), obj.getattr(dtype_attr)) {
                 let ptr: u64 = ptr_obj.extract()?;
-                let off: i64 = obj
-                    .getattr(off_attr)
-                    .and_then(|v| v.extract::<i64>())
-                    .unwrap_or(0);
-                let es: i64 = obj
-                    .getattr(es_attr)
-                    .and_then(|v| v.extract::<i64>())
-                    .unwrap_or(0);
+                let off: i64 = if obj.hasattr(off_attr)? {
+                    obj.getattr(off_attr)?.extract()?
+                } else {
+                    0
+                };
+                let es: i64 = if obj.hasattr(es_attr)? {
+                    obj.getattr(es_attr)?.extract()?
+                } else {
+                    0
+                };
                 let eff_ptr = compute_effective_ptr(ptr, off, es);
                 let dt_id: u8 = dt_obj
                     .extract::<u8>()
@@ -782,13 +891,14 @@ pub fn ze_available() -> bool {
     get_ze_syms().is_ok()
 }
 
-pub fn launch_prebound_cuda(
+pub(crate) fn launch_prebound_module_with_fn(
+    f: LaunchKernelFn,
+    backend_name: &str,
     fn_handle: u64,
     dims: LaunchDims,
     stream: u64,
     storage: &mut [u64],
 ) -> PyResult<()> {
-    let f = get_cuda_launch()?;
     let n = storage.len();
     let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
     if n <= INLINE_CAP {
@@ -805,7 +915,7 @@ pub fn launch_prebound_cuda(
             )
         };
         if rc != 0 {
-            return Err(PyRuntimeError::new_err(format!("CUDA cuLaunchKernel failed: {rc}")));
+            return Err(PyRuntimeError::new_err(format!("{backend_name} failed: {rc}")));
         }
         return Ok(());
     }
@@ -823,9 +933,19 @@ pub fn launch_prebound_cuda(
         )
     };
     if rc != 0 {
-        return Err(PyRuntimeError::new_err(format!("CUDA cuLaunchKernel failed: {rc}")));
+        return Err(PyRuntimeError::new_err(format!("{backend_name} failed: {rc}")));
     }
     Ok(())
+}
+
+pub fn launch_prebound_cuda(
+    fn_handle: u64,
+    dims: LaunchDims,
+    stream: u64,
+    storage: &mut [u64],
+) -> PyResult<()> {
+    let f = get_cuda_launch()?;
+    launch_prebound_module_with_fn(f, "CUDA cuLaunchKernel", fn_handle, dims, stream, storage)
 }
 
 pub fn launch_prebound_hip(
@@ -835,43 +955,7 @@ pub fn launch_prebound_hip(
     storage: &mut [u64],
 ) -> PyResult<()> {
     let f = get_hip_launch()?;
-    let n = storage.len();
-    let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
-    if n <= INLINE_CAP {
-        for (dst, src) in ptrs[..n].iter_mut().zip(storage.iter_mut()) {
-            *dst = src as *mut u64 as *mut c_void;
-        }
-        let rc = unsafe {
-            f(
-                fn_handle as *mut c_void,
-                dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
-                stream as *mut c_void,
-                ptrs.as_mut_ptr(),
-                null_mut(),
-            )
-        };
-        if rc != 0 {
-            return Err(PyRuntimeError::new_err(format!("ROCm hipModuleLaunchKernel failed: {rc}")));
-        }
-        return Ok(());
-    }
-    let mut heap_ptrs: Vec<*mut c_void> = storage
-        .iter_mut()
-        .map(|s| s as *mut u64 as *mut c_void)
-        .collect();
-    let rc = unsafe {
-        f(
-            fn_handle as *mut c_void,
-            dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
-            stream as *mut c_void,
-            heap_ptrs.as_mut_ptr(),
-            null_mut(),
-        )
-    };
-    if rc != 0 {
-        return Err(PyRuntimeError::new_err(format!("ROCm hipModuleLaunchKernel failed: {rc}")));
-    }
-    Ok(())
+    launch_prebound_module_with_fn(f, "ROCm hipModuleLaunchKernel", fn_handle, dims, stream, storage)
 }
 
 pub fn launch_prebound_ze(
@@ -881,39 +965,43 @@ pub fn launch_prebound_ze(
     storage: &[u64],
     tags: &[u8],
 ) -> PyResult<()> {
+    if cmd_list == 0 {
+        return Err(PyValueError::new_err(
+            "Level Zero command list handle is null (0)",
+        ));
+    }
     let ze = get_ze_syms()?;
-    let k = kernel_handle as *mut c_void;
-    let rc_gs = unsafe { (ze.set_group_size)(k, dims.bx, dims.by, dims.bz) };
-    if rc_gs != 0 {
-        return Err(PyRuntimeError::new_err(format!("zeKernelSetGroupSize failed: {rc_gs}")));
-    }
-    for (i, val) in storage.iter().enumerate() {
-        let tag = tags.get(i).copied().unwrap_or(TAG_RAW_PTR);
-        let sz = match tag {
-            TAG_I32 | TAG_F32 => 4usize,
-            TAG_U1 => 1usize,
-            _ => 8usize,
-        };
-        let rc_arg = unsafe { (ze.set_arg_value)(k, i as u32, sz, val as *const u64 as *const c_void) };
-        if rc_arg != 0 {
-            return Err(PyRuntimeError::new_err(format!("zeKernelSetArgumentValue({i}) failed: {rc_arg}")));
+    let n = storage.len();
+    let mut inline_ptrs = [std::ptr::null::<c_void>(); INLINE_CAP];
+    let heap_ptrs: Vec<*const c_void>;
+    let ptr_slice: &[*const c_void] = if n <= INLINE_CAP {
+        for (dst, val) in inline_ptrs[..n].iter_mut().zip(storage.iter()) {
+            *dst = val as *const u64 as *const c_void;
         }
-    }
-    let gc = ZeGroupCount {
-        group_count_x: dims.gx,
-        group_count_y: dims.gy,
-        group_count_z: dims.gz,
+        &inline_ptrs[..n]
+    } else {
+        heap_ptrs = storage
+            .iter()
+            .map(|val| val as *const u64 as *const c_void)
+            .collect();
+        &heap_ptrs
     };
-    let rc_l = unsafe { (ze.append_launch)(cmd_list as *mut c_void, k, &gc, null_mut(), 0, null_mut()) };
-    if rc_l != 0 {
-        return Err(PyRuntimeError::new_err(format!("zeCommandListAppendLaunchKernel failed: {rc_l}")));
-    }
-    Ok(())
+    ze_execute_with_fns(
+        ze.set_group_size,
+        ze.set_arg_value,
+        ze.append_launch,
+        cmd_list,
+        kernel_handle,
+        dims,
+        ptr_slice,
+        tags,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn effective_ptr_and_alignment_signature() {
@@ -927,5 +1015,96 @@ mod tests {
         let realigned = tensor_sig_code(1, compute_effective_ptr(base, 8, 2), true);
         assert_ne!(aligned, misaligned);
         assert_eq!(aligned, realigned);
+    }
+
+    #[test]
+    fn module_launch_kernel_params_pointer_table() {
+        static CAPTURED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+        unsafe extern "C" fn mock_launch(
+            _f: *mut c_void,
+            _gx: u32,
+            _gy: u32,
+            _gz: u32,
+            _bx: u32,
+            _by: u32,
+            _bz: u32,
+            _shared: u32,
+            _stream: *mut c_void,
+            kernel_params: *mut *mut c_void,
+            _extra: *mut *mut c_void,
+        ) -> i32 {
+            let mut out = CAPTURED.lock().unwrap();
+            out.clear();
+            for i in 0..4 {
+                let p = *kernel_params.add(i) as *const u64;
+                out.push(*p);
+            }
+            0
+        }
+        let mut storage = [0x1122_3344_5566_7788u64, 42u64, 0x3F80_0000u64, 1u64];
+        let dims = LaunchDims { gx: 2, gy: 1, gz: 1, bx: 64, by: 1, bz: 1, shared: 0 };
+        launch_prebound_module_with_fn(mock_launch, "mock", 0xCAFE, dims, 0xBEEF, &mut storage).unwrap();
+        assert_eq!(*CAPTURED.lock().unwrap(), storage);
+    }
+
+    #[test]
+    fn ze_launch_argument_sizes_shared_slm_and_null_cmd_list_guard() {
+        #[derive(Default)]
+        struct ZeLog {
+            group: (u32, u32, u32),
+            args: Vec<(u32, usize, u64)>,
+            launch_cmd_list: u64,
+            grid: (u32, u32, u32),
+        }
+        static ZE_LOG: Mutex<Option<ZeLog>> = Mutex::new(None);
+        unsafe extern "C" fn mock_gs(_k: *mut c_void, bx: u32, by: u32, bz: u32) -> i32 {
+            let mut g = ZE_LOG.lock().unwrap();
+            g.get_or_insert_with(ZeLog::default).group = (bx, by, bz);
+            0
+        }
+        unsafe extern "C" fn mock_arg(_k: *mut c_void, idx: u32, sz: usize, val: *const c_void) -> i32 {
+            let v = if val.is_null() { 0 } else { *(val as *const u64) };
+            let mut g = ZE_LOG.lock().unwrap();
+            g.get_or_insert_with(ZeLog::default).args.push((idx, sz, v));
+            0
+        }
+        unsafe extern "C" fn mock_launch(
+            cmd_list: *mut c_void,
+            _k: *mut c_void,
+            gc: *const ZeGroupCount,
+            _ev: *mut c_void,
+            _nw: u32,
+            _we: *mut *mut c_void,
+        ) -> i32 {
+            let mut g = ZE_LOG.lock().unwrap();
+            let log = g.get_or_insert_with(ZeLog::default);
+            log.launch_cmd_list = cmd_list as u64;
+            log.grid = ((*gc).group_count_x, (*gc).group_count_y, (*gc).group_count_z);
+            0
+        }
+
+        let dims = LaunchDims { gx: 4, gy: 2, gz: 1, bx: 32, by: 1, bz: 1, shared: 4096 };
+        let storage = [0xDEAD_0000u64, 128u64, 1u64];
+        let tags = [TAG_TENSOR_PTR, TAG_I32, TAG_U1];
+        let ptrs: Vec<*const c_void> = storage.iter().map(|v| v as *const u64 as *const c_void).collect();
+
+        // Null command list must be refused before driver calls
+        assert!(ze_execute_with_fns(mock_gs, mock_arg, mock_launch, 0, 0x1234, dims, &ptrs, &tags).is_err());
+
+        *ZE_LOG.lock().unwrap() = Some(ZeLog::default());
+        ze_execute_with_fns(mock_gs, mock_arg, mock_launch, 0xABCD, 0x1234, dims, &ptrs, &tags).unwrap();
+        let log = ZE_LOG.lock().unwrap().take().unwrap();
+        assert_eq!(log.launch_cmd_list, 0xABCD);
+        assert_eq!(log.group, (32, 1, 1));
+        assert_eq!(log.grid, (4, 2, 1));
+        assert_eq!(
+            log.args,
+            vec![
+                (0, 8, 0xDEAD_0000u64),
+                (1, 4, 128u64),
+                (2, 1, 1u64),
+                (3, 4096, 0u64), // shared local memory trailing argument with NULL ptr
+            ]
+        );
     }
 }

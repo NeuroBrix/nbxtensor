@@ -27,7 +27,7 @@ def _norm(license_name: str) -> str:
 
 
 def _derived():
-    text = NOTICE.read_text()
+    text = NOTICE.read_text(encoding="utf-8")
     section = text.split("## Code derived from third-party projects", 1)[1].split("\n## ", 1)[0]
     rows = {}
     for line in section.splitlines():
@@ -43,7 +43,7 @@ def test_every_file_naming_a_derived_source_is_listed_under_it():
     _, rows = _derived()
     for repo, (_, listed) in rows.items():
         name = repo.split("/")[-1]
-        citing = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if name in p.read_text()}
+        citing = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if name in p.read_text(encoding="utf-8")}
         missing = citing - listed
         assert not missing, f"{repo}: named in {sorted(missing)} but not listed in THIRD_PARTY_NOTICES.md"
 
@@ -60,7 +60,7 @@ def test_a_file_citing_its_source_cites_the_notices_license():
     for repo, (license_name, listed) in rows.items():
         name = re.escape(repo.split("/")[-1])
         for f in listed:
-            for cited in re.findall(name + r"[^()\n]{0,40}\(([^)]*)\)", (SRC / f).read_text()):
+            for cited in re.findall(name + r"[^()\n]{0,40}\(([^)]*)\)", (SRC / f).read_text(encoding="utf-8")):
                 head = cited.split(";")[0].replace("license", "").strip()
                 if re.search(r"apache|mit|bsd", head, re.I):
                     assert _norm(head) == _norm(license_name), (
@@ -75,7 +75,7 @@ def test_every_derived_project_carries_its_license_text():
 
 
 def test_the_wheel_ships_the_notice():
-    conf = tomllib.loads((PKG / "pyproject.toml").read_text())
+    conf = tomllib.loads((PKG / "pyproject.toml").read_text(encoding="utf-8"))
     tool = conf.get("tool", {})
     includes = tool["maturin"].get("include", [])
     assert any(

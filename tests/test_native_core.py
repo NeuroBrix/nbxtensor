@@ -304,27 +304,30 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
         ))
         return out
 
-    res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
-    assert res1 is out
-    assert len(recorded) == 1 and recorded[0][0] == "cuda"
-    assert recorded[0][1][23] == [0, 1]
-    assert recorded[0][1][24] == 2
+    try:
+        res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
+        assert res1 is out
+        assert len(recorded) == 1 and recorded[0][0] == "cuda"
+        assert recorded[0][1][23] == [0, 1]
+        assert recorded[0][1][24] == 2
 
-    def _metal_fn():
-        launcher._OP_PLAN_RECORDER.append((
-            "metal", object(), 0xCAFE, 0,
-            [a._data_ptr, a._data_ptr, a._data_ptr, out._data_ptr],
-            b"\x01\x02", (1, 1, 1), (32, 1, 1),
-        ))
-        return out
+        def _metal_fn():
+            launcher._OP_PLAN_RECORDER.append((
+                "metal", object(), 0xCAFE, 0,
+                [a._data_ptr, a._data_ptr, a._data_ptr, out._data_ptr],
+                b"\x01\x02", (1, 1, 1), (32, 1, 1),
+            ))
+            return out
 
-    res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
-    assert res2 is out
-    assert len(recorded) == 2 and recorded[1][0] == "metal"
-    assert recorded[1][1][23] == [0, 1, 2]
-    assert recorded[1][1][24] == 3
+        res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
+        assert res2 is out
+        assert len(recorded) == 2 and recorded[1][0] == "metal"
+        assert recorded[1][1][23] == [0, 1, 2]
+        assert recorded[1][1][24] == 3
 
-    assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None
+        assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None
+    finally:
+        out._owns_data = False
 
 
 def test_offset_view_effective_ptr_and_alignment_signature():
@@ -419,3 +422,46 @@ def test_wheel_hygiene_flags_binary_host_path(tmp_path):
     proc = subprocess.run([sys.executable, str(gate), str(bad_so)], capture_output=True, text=True)
     assert proc.returncode == 1
     assert "bin_home_path" in proc.stderr
+
+
+def test_ze_launch_resolves_cmd_list_and_passes_shared_arg(monkeypatch):
+    """2075-1, 2075-3, 2075-4: Level Zero native launch resolves non-null cmd_list and binds shared local memory."""
+    from types import SimpleNamespace
+    import nbxtensor.backend.launcher as launcher
+    import nbxtensor.backend.level_zero as lz
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    # Null command list must be refused loudly by native.ze_launch
+    with pytest.raises(ValueError, match="null"):
+        native.ze_launch(0, 0x1234, 1, 1, 1, 32, 1, 1, 0, (1,), (-1,), (0,), ())
+
+    # _ze_cmd_list(0) resolves the runtime's default immediate command list
+    fake_rt = SimpleNamespace(command_list=lambda s=0: SimpleNamespace(value=0xABCDEF))
+    monkeypatch.setattr(lz, "runtime", lambda: fake_rt)
+    assert launcher._ze_cmd_list(0) == 0xABCDEF
+    assert launcher._ze_cmd_list(0x4242) == 0x4242
+
+    # Fast-cache hit on LevelZeroDriver forwards resolved cmd_list and shared=2048 to ze_launch
+    calls = []
+    monkeypatch.setattr(native, "ze_launch", lambda *a: calls.append(a))
+    monkeypatch.setattr(launcher, "_stream", lambda: 0)
+    monkeypatch.setattr(launcher, "_BUILD", None)
+    monkeypatch.setattr(launcher, "_RECORDER", None)
+    monkeypatch.setattr(launcher, "_OP_PLAN_RECORDER", None)
+    monkeypatch.setattr(launcher._profile, "SESSION", None)
+    monkeypatch.setattr(launcher._rt, "_cached_device_idx", lambda: 0)
+    monkeypatch.setattr(launcher, "_fast_arg_sig", lambda args, ptable: ("xpu_sig",))
+    monkeypatch.setattr(launcher, "_param_table", lambda k: (("x", False, None, None, False, False, None),))
+
+    kernel = SimpleNamespace(__name__="ze_k", _nbx_param_modes=b"\x01")
+    spec = (2, 0xCAFE, 64, 1, 1, 2048, (0,), (0,), (None,))
+    monkeypatch.setattr(launcher, "_fast_cache", lambda k: {(0, 1, (), 1): (None, (), spec, ("x",))})
+
+    launcher.launch(kernel, (4, 1, 1), SimpleNamespace(_data_ptr=0x1000))
+    assert len(calls) == 1
+    cmd_list, fn_h, gx, gy, gz, bx, by, bz, shared, tags, srcs, cvals, args = calls[0]
+    assert cmd_list == 0xABCDEF
+    assert fn_h == 0xCAFE
+    assert (gx, gy, gz, bx, by, bz, shared) == (4, 1, 1, 64, 1, 1, 2048)

@@ -198,7 +198,9 @@ pub fn pool_take_aligned(dev: i32, nbytes: u64) -> Option<(Arc<Mutex<PoolState>>
 
 #[inline]
 pub fn pool_release_aligned(pool: &Arc<Mutex<PoolState>>, ptr: u64, size: u64) {
-    let _ = pool.lock().unwrap().release_raw(ptr, size);
+    if let Err(msg) = pool.lock().unwrap().release_raw(ptr, size) {
+        eprintln!("nbxtensor_native: pool_release_aligned refused: {msg}");
+    }
 }
 
 #[pyclass]

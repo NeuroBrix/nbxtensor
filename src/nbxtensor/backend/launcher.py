@@ -1325,6 +1325,17 @@ def _native_backend_ready(backend: str) -> bool:
     return False
 
 
+def _ze_cmd_list(stream: int = 0) -> int:
+    """Resolve non-null Level Zero immediate command list handle for `stream` (0 -> device default)."""
+    if stream:
+        return int(stream)
+    from nbxtensor.backend import level_zero as _lz
+    lst = int(_lz.runtime().command_list(0).value or 0)
+    if lst == 0:
+        raise RuntimeError("ZERO FALLBACK: Level Zero default command list is null")
+    return lst
+
+
 def _build_native_spec(prep, packed_sources, args, drv):
     """Precompute native FastLauncher descriptor for CUDA/HIP/LevelZero, or None to use Python driver."""
     backend = getattr(drv, "backend", None)
@@ -1355,6 +1366,12 @@ def _build_native_spec(prep, packed_sources, args, drv):
         tags.extend((1, 1))
         sources.extend((-1, -1))
         const_vals.extend((0, 0))
+    if backend == "xpu":
+        info = getattr(drv, "_kernels", {}).get(int(prep.function.value))
+        if info is not None:
+            expected = info["args"] - (1 if int(prep.shared) > 0 else 0)
+            if len(tags) != expected:
+                return None
     bx, by, bz = prep.block
     return (_NATIVE_BACKEND_CODE[backend], int(prep.function.value), bx, by, bz, prep.shared,
             tuple(tags), tuple(sources), tuple(const_vals))
@@ -1598,6 +1615,8 @@ def _fast_op_stream():
             rt = _metal_rt()
             _METAL_RT = rt
         return rt.fast_encoder_ptr("compute"), rt
+    if _rt.gpu_backend() == "xpu":
+        return _ze_cmd_list(_stream()), None
     return _stream(), None
 
 
@@ -1774,7 +1793,7 @@ def launch(kernel, grid, *args, **kwargs):
                         elif backend_code == 1:
                             _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
                         else:
-                            _NATIVE.ze_launch(_stream(), fn_h, grid[0], grid[1], grid[2], bx, by, bz, tags, srcs, cvals, args)
+                            _NATIVE.ze_launch(_ze_cmd_list(_stream()), fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, tags, srcs, cvals, args)
                         return None
                     params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
                     drv = active_driver()
