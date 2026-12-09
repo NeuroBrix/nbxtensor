@@ -43,7 +43,7 @@ def test_every_file_naming_a_derived_source_is_listed_under_it():
     _, rows = _derived()
     for repo, (_, listed) in rows.items():
         name = repo.split("/")[-1]
-        citing = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if name in p.read_text(encoding="utf-8")}
+        citing = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py") if name in p.read_text(encoding="utf-8")}
         missing = citing - listed
         assert not missing, f"{repo}: named in {sorted(missing)} but not listed in THIRD_PARTY_NOTICES.md"
 
