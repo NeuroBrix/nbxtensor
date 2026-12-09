@@ -88,7 +88,12 @@ def bucket(value: int, ladder: Ladder) -> int:
     return -(-v // step) * step
 
 
-_LADDER_CACHE: Dict[Tuple[str, int, int], Ladder] = {}
+_LADDER_CACHE: Dict[Tuple[str, int, int], Tuple[Dict[str, Any], Ladder]] = {}
+
+
+def clear_ladder_cache() -> None:
+    """Clear the cached profile bucket ladders."""
+    _LADDER_CACHE.clear()
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
@@ -102,8 +107,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     if is_active and isinstance(spec, dict) and spec:
         ckey = (dim, id(spec), len(spec))
         cached = _LADDER_CACHE.get(ckey)
-        if cached is not None:
-            return cached
+        if cached is not None and cached[0] is spec:
+            return cached[1]
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
@@ -118,7 +123,7 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     if rows:
         lad = parse_ladder(rows)
         if ckey is not None:
-            _LADDER_CACHE[ckey] = lad
+            _LADDER_CACHE[ckey] = (spec, lad)
         return lad
     if bound:
         # ZERO FALLBACK: a real profile that forgot the ladder is a defect in the profile,

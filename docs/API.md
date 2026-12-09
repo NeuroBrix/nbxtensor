@@ -1141,9 +1141,21 @@ ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, kernel_qual
+def autotuners() -> "Dict[str, Any]"                                 # Return {kernel_qual: Autotuner} for every registered autotuned kernel loaded.
+def autotuner(kernel_qual_name: str) -> "Any"                         # Return the registered Autotuner for kernel_qual_name; raises KeyError if not loaded.
+def hardware_file() -> "Dict[str, Any]"                               # Return the active device-file dictionary ({} when none matched).
+def bind_hardware_file(file_or_dict, *, exact: bool = True)           # Context manager binding a device-file YAML path or dict for autotune ladders.
+class SdpaMathBudget(NamedTuple)                                      # Chunked math-attention budget: (scores_budget_bytes, min_chunk_rows, max_chunks).
+def sdpa_math_budget(device_idx: Optional[int] = None) -> "SdpaMathBudget"  # Return the SDPA math-attention budget for device_idx (or current device).
+def certified.entries(kernel_qual=None, op_name=None, arch=None) -> "List[Dict[str, Any]]"  # List certified kernel entries filtered by kernel_qual, op_name, or arch.
+def certified.variant_slot(memory_class: int) -> "str"                # Return the certified variant slot name for a VRAM memory class.
+def autotune_cache.artifact_path() -> "Path"                          # Return the process autotune replay artifact file path.
 # nbxtensor.nn.functional (batch 4)
 TileBlend, tile_window, add_inplace, make_upsample_proxy_interceptor, BroadcastClonePyroxy, FusionUpsampleProxy
 pair, ChainSentinel, resolve_chain_weights, band_streamed_chain, l2_normalize, axis_slices
+def gated_delta_rule_shapes(q, k, v, g, beta) -> "Tuple[int, ...]"    # Validate and return (B, H, T, K, Dk, Dv) for gated_delta_rule.
+def gated_delta_rule_dtypes(q_dt, k_dt, v_dt, g_dt, beta_dt, state_dt=None, out_dt=None) -> "DType"  # Validate and resolve output DType for gated_delta_rule.
+def gated_delta_rule_scan(q, k, v, g, beta, *, scale=None, initial_state=None, out_dtype=None)  # Run the serial-scan gated_delta_rule over inputs.
 # nbxtensor.device (batch 4)
 install_help, cpu_backend, metal_backend, backend_floor, level_zero, device_names
 process_memory, device_measure, install_metal, runtime
@@ -1153,10 +1165,6 @@ shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, 
 constant_load_dtype, contraction_accumulator_bytes, shape
 # batch 5 (final 8 engine doors)
 cpu_blas, host_measure, frozen_plan, install_launcher, conv3d_chunked, STORAGE_LEAVES, cold_read_gbps, evict
-# Phase A public tool doors
-autotuner, autotuners, hardware_file, bind_hardware_file, sdpa_math_budget, SdpaMathBudget
-certified.entries, certified.variant_slot, autotune_cache.artifact_path
-gated_delta_rule_scan, gated_delta_rule_shapes, gated_delta_rule_dtypes
 # top-level & memory submodules
 device, kernel_names, chunk_rule, paged_kv, policy, safetensors
 ```

@@ -120,7 +120,14 @@ impl Drop for NativeTensorBase {
                 }
                 Python::with_gil(|py| {
                     let dev_str = self._device.bind(py).to_str().unwrap_or("");
-                    if dev_str.is_empty() || (dev_str == "cpu" && !pinned) {
+                    if dev_str.is_empty() {
+                        eprintln!(
+                            "[NBX-NATIVE-ERROR] NativeTensorBase::drop skipped owning tensor with empty _device (ptr={:#x}, dev_idx={}, pinned={})",
+                            ptr, dev_idx, pinned
+                        );
+                        return;
+                    }
+                    if dev_str == "cpu" && !pinned {
                         return;
                     }
                     let saved_err = PyErr::take(py);

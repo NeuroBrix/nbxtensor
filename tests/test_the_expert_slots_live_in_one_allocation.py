@@ -32,13 +32,18 @@ from nbxtensor.tensor import Tensor
 HIDDEN, INTER, N_SLOTS = 2048, 768, 7
 
 
+_DRIVER_BASE = 1 << 40
+
+
 class _Driver:
     """A device allocator seen from the outside: every alloc_device recorded, pointers fake, nothing freed."""
 
     def __init__(self):
+        global _DRIVER_BASE
         self.mallocs = []
         self.frees = []
-        self._next = 1 << 40
+        self._next = _DRIVER_BASE
+        _DRIVER_BASE += 1 << 36
 
     def alloc_device(self, nbytes, dev_idx=None):
         ptr = self._next
@@ -52,6 +57,7 @@ class _Driver:
 
 @pytest.fixture
 def driver(monkeypatch):
+    gc.collect()
     d = _Driver()
     monkeypatch.setattr(DA, "alloc_device", staticmethod(d.alloc_device))
     monkeypatch.setattr(DA, "free_device", staticmethod(d.free_device))

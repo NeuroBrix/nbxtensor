@@ -1,4 +1,4 @@
-"""Unit tests for Phase A public API doors (`tools_library_gaps.tsv` + `mt_randn` callable module)."""
+"""Unit tests for public tuning, gated_delta_rule, allocator drop, and random doors."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,13 +9,6 @@ import pytest
 import nbxtensor
 from nbxtensor import device, nn, tuning
 from nbxtensor.dtype.nbx_dtype import DType
-
-
-def test_mt_randn_remains_callable_after_submodule_import():
-    """Importing `nbxtensor.random.mt_randn` must never shadow `nbxtensor.random.mt_randn(...)`."""
-    import nbxtensor.random.mt_randn  # noqa: F401
-    arr = nbxtensor.random.mt_randn(7, (2, 3), dtype="float32")
-    assert arr.shape == (2, 3)
 
 
 def test_tuning_autotuner_and_profile_doors(tmp_path):
@@ -107,3 +100,42 @@ def test_unpinned_cpu_tensor_drop_never_calls_device_free(monkeypatch):
 
     assert device_frees == []
     assert pinned_frees == []
+
+
+def test_random_mt_randn_remains_callable_after_generator_and_rng_stream():
+    import nbxtensor.random as R
+
+    _ = R.Generator(42)
+    R.set_run_seed(7)
+    assert callable(R.mt_randn)
+    out = R.mt_randn(42, (2, 4))
+    assert out.shape == (2, 4)
+
+
+def test_bind_hardware_file_clears_ladder_cache_and_avoids_id_aliasing():
+    from nbxtensor import tuning
+    from nbxtensor.ops import autotune_bucket
+
+    p1 = {"architecture": "test1", "autotune": {"buckets": {"M": [[64, 1], [128, 1]]}}}
+    p2 = {"architecture": "test2", "autotune": {"buckets": {"M": [[256, 1], [512, 1]]}}}
+    with tuning.bind_hardware_file(p1):
+        l1 = autotune_bucket.ladder_for("M")
+        assert l1[0] == (64, 1)
+    with tuning.bind_hardware_file(p2):
+        l2 = autotune_bucket.ladder_for("M")
+        assert l2[0] == (256, 1)
+
+
+def test_sdpa_math_budget_uses_current_device(monkeypatch):
+    from nbxtensor import device, tuning
+    from nbxtensor._impl.ops import attention_wrappers
+
+    seen = []
+    monkeypatch.setattr(device, "current", lambda: 3)
+    monkeypatch.setattr(attention_wrappers, "_sdpa_math_scores_budget_bytes_for", lambda idx: (seen.append(idx) or 1024))
+    monkeypatch.setattr(attention_wrappers, "_sdpa_math_min_chunk_rows", lambda: 16)
+    monkeypatch.setattr(attention_wrappers, "_sdpa_math_max_chunks", lambda: 8)
+
+    b = tuning.sdpa_math_budget(None)
+    assert seen == [3]
+    assert b == tuning.SdpaMathBudget(1024, 16, 8)

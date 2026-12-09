@@ -165,6 +165,8 @@ def bind_hardware(hardware: Any) -> Iterator[Any]:
     from nbxtensor.dtype.policy import compute as _compute, set_compute as _set_compute
     from nbxtensor._impl.ops.wrappers import set_hardware_profile
 
+    from nbxtensor.ops.autotune_bucket import clear_ladder_cache
+
     prev = _compute()
     try:
         prev_fp64 = backend_has_fp64()
@@ -175,9 +177,11 @@ def bind_hardware(hardware: Any) -> Iterator[Any]:
 
     if hardware is not None:
         set_hardware_profile(hardware)
+    clear_ladder_cache()
     try:
         yield hardware
     finally:
+        clear_ladder_cache()
         _set_compute(hardware_profile=prev.hardware_profile, native_bf16=prev.native_bf16)
         if has_prev_fp64 and prev_fp64 is not None:
             set_backend_has_fp64(prev_fp64)
@@ -347,6 +351,7 @@ def bind_hardware_file(file_or_dict, *, exact: bool = True) -> Iterator[Dict[str
     from pathlib import Path
     import yaml
     from nbxtensor._impl.ops import _configs
+    from nbxtensor.ops.autotune_bucket import clear_ladder_cache
 
     prev = dict(_configs._ACTIVE_PROFILE)
     try:
@@ -361,10 +366,12 @@ def bind_hardware_file(file_or_dict, *, exact: bool = True) -> Iterator[Dict[str
             cfg["_exact"] = True
         _configs._ACTIVE_PROFILE.clear()
         _configs._ACTIVE_PROFILE.update(cfg)
+        clear_ladder_cache()
         yield dict(_configs._ACTIVE_PROFILE)
     finally:
         _configs._ACTIVE_PROFILE.clear()
         _configs._ACTIVE_PROFILE.update(prev)
+        clear_ladder_cache()
 
 
 class SdpaMathBudget(NamedTuple):
@@ -381,7 +388,11 @@ def sdpa_math_budget(device_idx: Optional[int] = None) -> SdpaMathBudget:
         _sdpa_math_min_chunk_rows,
         _sdpa_math_scores_budget_bytes_for,
     )
-    idx = 0 if device_idx is None else int(device_idx)
+    if device_idx is None:
+        from nbxtensor.device import current as _current_device
+        idx = int(_current_device())
+    else:
+        idx = int(device_idx)
     return SdpaMathBudget(
         scores_budget_bytes=int(_sdpa_math_scores_budget_bytes_for(idx)),
         min_chunk_rows=int(_sdpa_math_min_chunk_rows()),

@@ -1,5 +1,5 @@
 """`nbxtensor.random.Generator`: one seeded host generator object, the library's equivalent of torch's CPU
-`Generator`. Its algorithm is MT19937 as torch's CPU generator runs it (`random.mt_randn.MT19937`), so the same seed
+`Generator`. Its algorithm is MT19937 as torch's CPU generator runs it (`random.mt19937.MT19937`), so the same seed
 gives the same draws as `torch.Generator().manual_seed(seed)` on every backend: `normal` as torch's `randn`, `uniform`
 as its `rand`, `integers` as its `randint`, each continuing the one stream in call order. Draws are NumPy arrays on
 the host; a caller places them (`nbxtensor.tensor`)."""
@@ -30,7 +30,7 @@ class Generator:
     algorithm = "mt19937"
 
     def __init__(self, seed: int) -> None:
-        from nbxtensor.random.mt_randn import MT19937
+        from nbxtensor.random.mt19937 import MT19937
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise TypeError(f"Generator: seed {seed!r} is not an int")
         self._seed = seed

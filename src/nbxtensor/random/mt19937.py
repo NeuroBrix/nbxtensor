@@ -334,17 +334,3 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 
 
 __all__ = ["MT19937", "mt_randn"]
-
-
-import sys as _sys
-import types as _types
-
-
-class _CallableMtRandnModule(_types.ModuleType):
-    """Callable module so `import nbxtensor.random.mt_randn` never shadows `nbxtensor.random.mt_randn(...)`."""
-
-    def __call__(self, seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray:
-        return mt_randn(seed, shape, dtype=dtype)
-
-
-_sys.modules[__name__].__class__ = _CallableMtRandnModule
