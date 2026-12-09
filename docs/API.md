@@ -987,7 +987,7 @@ def next_uniform(shape)
     # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def init_draw(shape)
     # The run's next initial-noise draw as a float32 numpy array of `shape` — the vendor's CPU draw for the
-    # run's seed (`nbxtensor/random/mt_randn.MT19937`), the same bytes in both engines.
+    # run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines.
 ```
 
 ```python
@@ -1147,15 +1147,15 @@ def hardware_file() -> "Dict[str, Any]"                               # Return t
 def bind_hardware_file(file_or_dict, *, exact: bool = True)           # Context manager binding a device-file YAML path or dict for autotune ladders.
 class SdpaMathBudget(NamedTuple)                                      # Chunked math-attention budget: (scores_budget_bytes, min_chunk_rows, max_chunks).
 def sdpa_math_budget(device_idx: Optional[int] = None) -> "SdpaMathBudget"  # Return the SDPA math-attention budget for device_idx (or current device).
-def certified.entries(kernel_qual=None, op_name=None, arch=None) -> "List[Dict[str, Any]]"  # List certified kernel entries filtered by kernel_qual, op_name, or arch.
+def certified.entries(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -> "Optional[Dict[str, Dict]]"  # Return the certified entries dict for (vendor, profile, kernel_qual, dtype), or None when absent.
 def certified.variant_slot(memory_class: int) -> "str"                # Return the certified variant slot name for a VRAM memory class.
-def autotune_cache.artifact_path() -> "Path"                          # Return the process autotune replay artifact file path.
+def autotune_cache.artifact_path() -> "Optional[Path]"                # Return the Path of the process replay artifact, or None when unavailable.
 # nbxtensor.nn.functional (batch 4)
 TileBlend, tile_window, add_inplace, make_upsample_proxy_interceptor, BroadcastClonePyroxy, FusionUpsampleProxy
 pair, ChainSentinel, resolve_chain_weights, band_streamed_chain, l2_normalize, axis_slices
-def gated_delta_rule_shapes(q, k, v, g, beta) -> "Tuple[int, ...]"    # Validate and return (B, H, T, K, Dk, Dv) for gated_delta_rule.
-def gated_delta_rule_dtypes(q_dt, k_dt, v_dt, g_dt, beta_dt, state_dt=None, out_dt=None) -> "DType"  # Validate and resolve output DType for gated_delta_rule.
-def gated_delta_rule_scan(q, k, v, g, beta, *, scale=None, initial_state=None, out_dtype=None)  # Run the serial-scan gated_delta_rule over inputs.
+def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> "tuple"  # Validate and return (B, L, Hk, Hv, dk, dv) for the serial scan.
+def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype)  # Validate and return the resolved compute DType for the serial scan.
+def gated_delta_rule_scan(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)  # Run the serial gated-delta-rule scan directly and return (o, state_out).
 # nbxtensor.device (batch 4)
 install_help, cpu_backend, metal_backend, backend_floor, level_zero, device_names
 process_memory, device_measure, install_metal, runtime
@@ -5325,11 +5325,11 @@ def need(name: str) -> Callable   # Service `name` as the application provided i
 def provide(name: str, fn: Callable) -> None   # The application provides service `name` (one of `SERVICES`). Providing it again replaces it.
 ```
 
-### `nbxtensor.random.mt_randn`
+### `nbxtensor.random.mt19937`
 
 ```python
 class MT19937   # The generator as torch's CPU `Generator` runs it: `manual_seed(s)` = `init_genrand(s & 0xffffffff)`.
-def mt_randn(seed: int, shape: Iterable[int]) -> np.ndarray   # A fresh generator seeded with `seed`, its first `prod(shape)` normals reshaped — the vendor's
+def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray   # A fresh generator seeded with `seed`, its first `prod(shape)` normals reshaped — the vendor's
 ```
 
 ### `nbxtensor.random.rng_pin`

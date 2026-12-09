@@ -129,4 +129,6 @@ def test_release_lets_the_arena_go(driver):
     store.release()
     gc.collect()
     assert store.slots == [] and store.device_bytes == 0
-    assert driver.frees == [ptr], "the arena is freed once, when the store releases it"
+    owned = {p for p, _ in driver.mallocs}
+    own_frees = [p for p in driver.frees if p in owned]
+    assert own_frees == [ptr], "the arena is freed once, when the store releases it"

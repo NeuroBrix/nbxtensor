@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Native kernel launchers (`cuda_launch`, `hip_launch`, `ze_launch`, `metal_dispatch_fast`) and fast `cat(dim=0)` memcpy/blit paths (`op_cat_dim0_memcpy_fast`, `metal_op_cat_dim0_fast`).
   - Prebuilt `abi3-py310` wheels across Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`AMD64`); source/editable builds use `maturin` and a Rust toolchain.
 
+### Changed
+- `nbxtensor.random`: moved `MT19937` and `mt_randn` from `nbxtensor.random.mt_randn` to `nbxtensor.random.mt19937` (so importing the submodule cannot shadow the `nbxtensor.random.mt_randn` function; direct `MT19937` imports should use `nbxtensor.random.mt19937`).
+
 ### Fixed
 - `transpose_2d_kernel`: use 64-bit `program_id` arithmetic to prevent overflow on large tensors, and honour `other._device_idx` in `empty_like`.
 - `backend.device_facts.kernels_carry_fp64(profile=None)`: resolve Intel `xpu` float64 capability dynamically from the active profile or Level Zero `cl_khr_fp64` extension without hardcoding.
