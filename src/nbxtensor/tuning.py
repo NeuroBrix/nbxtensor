@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+import os
+import sys
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
 
 __all__ = [
     "BroadcastClonePyroxy",
@@ -29,6 +31,7 @@ __all__ = [
     "configs_for",
     "conv3d_cost",
     "declare_proof_cards",
+    "export_ew_proofs",
     "hardware_file",
     "kernel_qual",
     "launch_key",
@@ -430,3 +433,18 @@ def __getattr__(name: str):
         mod = importlib.import_module(mod_name)
         return mod if attr is None else getattr(mod, attr)
     raise AttributeError(f"module 'nbxtensor.tuning' has no attribute {name!r}")
+
+
+def export_ew_proofs(kept_path: Union[str, os.PathLike], shipped_path: Union[str, os.PathLike]) -> str:
+    """Merge kept element-wise tile proofs (`kept_path`) into a shipped proof table (`shipped_path`)."""
+    from nbxtensor._impl.ops.ew_proof import export as _export
+    return _export(os.fspath(kept_path), os.fspath(shipped_path))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "export-ew-proofs":
+        print(export_ew_proofs(sys.argv[2], sys.argv[3]))
+    else:
+        raise SystemExit(
+            "usage: python -m nbxtensor.tuning export-ew-proofs <kept ew_tile_proof.json> <shipped path>"
+        )

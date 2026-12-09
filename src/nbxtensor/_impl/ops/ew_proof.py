@@ -435,7 +435,7 @@ def remedy(kernel_name: str, vid) -> str:
     return (f"REMEDY: free memory on a card of this class ({st['vendor']}/{st['profile']}; {where}), or add the "
             f"variant's line to the shipped table {_Table._shipped_path()} (stamp {stamp_key(st)}, {kernel_name} "
             f"variant {stamp_key({'v': vid})}): prove it where a card of this class has room and merge the kept "
-            f"proofs with `python -m nbxtensor._impl.ops.ew_proof export <replay cache>/ew_tile_proof.json <that path>`")
+            f"proofs with `python -m nbxtensor.tuning export-ew-proofs <replay cache>/ew_tile_proof.json <that path>`")
 
 
 #: the modules whose code makes and judges the guard: what the guard is made of (`memory.guarded.MADE_OF`, declared
