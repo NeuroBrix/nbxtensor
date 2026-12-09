@@ -5129,6 +5129,7 @@ def key_repr(key: tuple) -> str                # the key as a file stores it: re
 def parse_key(text: str) -> Optional[tuple]    # its inverse (a literal tuple), None when the text is not one
 def kernel_short(qual: str) -> str             # a kernel's short name: the last part of its qualified name
 # the files and their proofs
+def directory() -> Path                         # the certified store directory in force (`NEUROBRIX_AUTOTUNE_CERTIFIED_DIR`, `set_store`, or cache)
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path
     # <directory>/<vendor>/<profile>/<kernel short name>.<dtype>.json
 def validate(doc: Any, path: Path, tuner=None) -> List[str]   # every reason a file cannot be trusted; empty if it re-reads
