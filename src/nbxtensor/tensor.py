@@ -798,6 +798,19 @@ class Tensor(_TensorBase):
         arr_c = np.ascontiguousarray(arr)
         nbytes = arr_c.nbytes
         shape = arr_c.shape
+        if (isinstance(device, str) and device.strip().lower().split(":")[0] == "cpu") or (
+            getattr(device, "kind", None) == "cpu"
+        ):
+            return Tensor(
+                arr_c.ctypes.data if nbytes else 0,
+                shape,
+                contiguous_strides(shape),
+                nbx_dt,
+                "cpu",
+                owns_data=False,
+                device_idx=0,
+                base=arr_c,
+            )
         if device is not None:
             DeviceAllocator.set_device(_device_index(device, "from_numpy"))
         dev_idx = DeviceAllocator.get_device()

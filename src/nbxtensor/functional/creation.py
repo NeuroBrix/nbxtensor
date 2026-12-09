@@ -46,8 +46,14 @@ def _init_fast():
     _DEV_GEN = _DA._device_generation
     _FAST_INIT = True
 
-__all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
+__all__ = ["tensor", "from_numpy", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
            "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
+
+
+def _is_cpu_device(device) -> bool:
+    return (isinstance(device, str) and device.strip().lower().split(":")[0] == "cpu") or (
+        isinstance(device, _Device) and device.kind == "cpu"
+    )
 
 
 def _scalar_dtype(value):
@@ -71,7 +77,7 @@ def tensor(data, dtype=None, device=None):
     from nbxtensor.tensor import Tensor
     if isinstance(data, Tensor):
         raise TypeError("nbxtensor.tensor: data is already a Tensor; .clone() copies it, .to(dtype) casts it")
-    where = _placement(device, "nbxtensor.tensor")
+    where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.tensor")
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
         arr = data
@@ -89,6 +95,13 @@ def tensor(data, dtype=None, device=None):
             return out.to(dtype=want)
         arr = arr.astype(numpy_name)
     return Tensor.from_numpy(np.ascontiguousarray(arr), device=where)
+
+
+def from_numpy(arr, device=None, dtype=None):
+    """A tensor holding the elements of NumPy array `arr` on `device` (including `"cpu"` without a GPU runtime)."""
+    from nbxtensor.tensor import Tensor
+    where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.from_numpy")
+    return Tensor.from_numpy(arr, dtype=dtype, device=where)
 
 
 def zeros(*size, dtype=None, device=None):
