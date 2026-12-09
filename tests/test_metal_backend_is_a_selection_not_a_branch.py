@@ -1,13 +1,14 @@
-"""The library targets Triton; WHICH Metal backend runs is a SELECTION.
+"""The engine targets Triton; WHICH Metal backend runs is a SELECTION.
 
 The bledden triton-msl fork was archived on 2026-09-17: it stays in this
 repository's history and in the atelier clones as reference, and it is no longer
 selectable. One row is still a seam — adding a backend is adding a row — and the
 refusals below matter more with one backend than with two, not less.
 
-Branching to a vendor is forbidden. One seam —
-`backend/metal_backend.py` — names the implementations; the PROFILE chooses; every
-other library file stays ignorant of which one is in force.
+R33 and the doctrine forbid the engine branching to a vendor. One seam —
+`triton/metal_backend.py` — names the implementations; the PROFILE chooses; every
+other engine file (the shared `autotune_refusals.py` included, which the Dell
+also runs) stays ignorant of which one is in force.
 
 The refusals matter as much as the selection: a declared backend that is not
 installed must be refused BY NAME, never silently swapped for the other, or a
@@ -38,10 +39,10 @@ def profile(monkeypatch):
     # chunk. Clear it, and the profile is what chooses.
     monkeypatch.delenv("NEUROBRIX_METAL_BACKEND", raising=False)
 
-    import nbxtensor._impl.ops._configs as C
+    from nbxtensor._impl.ops import _configs as C
     # BOTH remaining doors: the seam reads its declaration through
     # `vendor_profile_for_arch` (see the cycle it had to break), and everything
-    # else in the library reads `active_vendor_profile`.
+    # else in the engine reads `active_vendor_profile`.
     monkeypatch.setattr(C, "active_vendor_profile", lambda: dict(box))
     monkeypatch.setattr(C, "vendor_profile_for_arch", lambda arch: dict(box))
     # The seam reads `vendor_profile_for_arch(runtime().arch_name)`, and off
@@ -61,7 +62,7 @@ def _installed(monkeypatch, **present):
 
 
 def test_the_only_backend_is_named_in_exactly_one_place():
-    """The table is the seam. If a vendor name appears in the library elsewhere,
+    """The table is the seam. If a vendor name appears in the engine elsewhere,
     that is the branch this test exists to keep out. One row is still a seam:
     adding a backend is adding a row, which is the whole point of the table."""
     assert set(MB.METAL_BACKENDS) == {"triton_ext"}
@@ -122,7 +123,7 @@ def test_no_backend_at_all_is_refused(monkeypatch, profile):
 
 
 def test_the_shared_refusal_module_names_no_vendor():
-    """`autotune_refusals` runs on CUDA hosts too; it must ask the seam."""
+    """`autotune_refusals` is run by the Dell too; it must ask the seam."""
     import inspect
 
     from nbxtensor.ops import autotune_refusals as R
@@ -131,7 +132,7 @@ def test_the_shared_refusal_module_names_no_vendor():
 
 
 def test_no_metal_backend_means_no_refusal_type(monkeypatch):
-    """Inert on CUDA: without a Metal backend, the shared check answers
+    """Inert on CUDA: the Dell has no Metal backend, so the shared check answers
     False rather than raising."""
     monkeypatch.setattr(MB, "backend_refusal_types", lambda: ())
     assert MB.is_backend_refusal(ValueError("x")) is False
@@ -185,7 +186,7 @@ def test_the_declaration_is_READ_never_inferred(monkeypatch):
     supplies the declaration only through the door the seam must use. Verified
     red on the pre-fix seam, green after.
     """
-    import nbxtensor._impl.ops._configs as C
+    from nbxtensor._impl.ops import _configs as C
 
     def _cycle():
         raise RuntimeError("profile needs target, target needs backend")

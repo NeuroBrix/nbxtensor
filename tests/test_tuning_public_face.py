@@ -95,3 +95,13 @@ def test_tuning_lazy_imports_resolve_all_symbols():
             for alias in node.names:
                 if alias.name != "*":
                     assert hasattr(mod, alias.name), f"{node.module}.{alias.name} missing (referenced in tuning.py)"
+
+
+def test_tuning_without_matrix_unit_suppresses_and_restores():
+    from nbxtensor._impl.ops import matrix_units
+
+    prev = matrix_units._OVERRIDE
+    with tuning.without_matrix_unit():
+        assert tuning.matrix_unit() == {}
+        assert matrix_units.matrix_unit() == {}
+    assert matrix_units._OVERRIDE is prev

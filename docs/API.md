@@ -1147,6 +1147,7 @@ def autotuners() -> "Dict[str, Any]"                                 # Return {k
 def autotuner(kernel_qual_name: str) -> "Any"                         # Return the registered Autotuner for kernel_qual_name; raises KeyError if not loaded.
 def hardware_file() -> "Dict[str, Any]"                               # Return the active device-file dictionary ({} when none matched).
 def bind_hardware_file(file_or_dict, *, exact: bool = True)           # Context manager binding a device-file YAML path or dict for autotune ladders.
+def without_matrix_unit() -> "Iterator[None]"                           # Context manager temporarily suppressing the active matrix unit.
 class SdpaMathBudget(NamedTuple)                                      # Chunked math-attention budget: (scores_budget_bytes, min_chunk_rows, max_chunks).
 def sdpa_math_budget(device_idx: Optional[int] = None) -> "SdpaMathBudget"  # Return the SDPA math-attention budget for device_idx (or current device).
 def certified.entries(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -> "Optional[Dict[str, Dict]]"  # Return the certified entries dict for (vendor, profile, kernel_qual, dtype), or None when absent.

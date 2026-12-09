@@ -15,6 +15,9 @@ _CACHED_KEY = None
 _CACHED_MU: Optional[dict] = None
 
 
+_OVERRIDE: Optional[dict] = None
+
+
 def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
     """The matrix unit the hardware profile declares for kernels Triton cannot lower onto it (`matrix_unit`:
     shape, operand and accumulator dtypes, measured tiles); `{}` when the profile declares none. A declared
@@ -22,6 +25,8 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
     the kernel cannot lay out is refused by name: a declared capability is never silently left unused.
     `vendor_profile`: the profile to read (Prism, planning for a device that is not this process's); the
     profile in force when None (the wrappers)."""
+    if vendor_profile is None and _OVERRIDE is not None:
+        return dict(_OVERRIDE)
     from nbxtensor._impl.ops import _configs           # the profile in force (its module imports Triton: read at the call)
     profile = _configs.active_vendor_profile() if vendor_profile is None else vendor_profile
     mu_raw = profile.get("matrix_unit")

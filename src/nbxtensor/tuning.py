@@ -36,6 +36,7 @@ __all__ = [
     "launch_observer",
     "math_attention_cost",
     "matrix_unit",
+    "without_matrix_unit",
     "measure_ms",
     "oracles",
     "read_seconds",
@@ -337,6 +338,18 @@ def autotuner(kernel_qual_name: str) -> Any:
     if kernel_qual_name not in tuners:
         raise KeyError(f"nbxtensor.tuning.autotuner: kernel {kernel_qual_name!r} is not registered")
     return tuners[kernel_qual_name]
+
+
+@contextmanager
+def without_matrix_unit() -> Iterator[None]:
+    """Temporarily suppress the active matrix unit (answering `{}`) for tl.dot key/route checks."""
+    from nbxtensor._impl.ops import matrix_units
+    prev = matrix_units._OVERRIDE
+    matrix_units._OVERRIDE = {}
+    try:
+        yield
+    finally:
+        matrix_units._OVERRIDE = prev
 
 
 def hardware_file() -> Dict[str, Any]:
