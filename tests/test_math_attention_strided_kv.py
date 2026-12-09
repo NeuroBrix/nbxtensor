@@ -23,8 +23,8 @@ Three layers of proof here:
      (the copy would just have moved).
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_math_attention_strided_kv.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_math_attention_strided_kv.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_math_attention_strided_kv.py -v
+  - script:  PYTHONPATH=src python3 tests/test_math_attention_strided_kv.py
 """
 from __future__ import annotations
 import nbxtensor.backend.runtime as _nbx_runtime  # the module the moved names live in (M2 cut of tensor.py)
@@ -43,14 +43,14 @@ import numpy as np
 
 
 def _gpu_available() -> bool:
-    """Whether the ENGINE has a GPU, asked of the engine.
+    """Whether the ENGINE has a GPU, asked of the library.
 
     This shelled out to `nvidia-smi`, which is not a question about whether the
     engine has a GPU — it is a question about whether one vendor's tool is
     installed. On an Apple machine it does not return False, it raises
     FileNotFoundError, and the test fails rather than adapting. The same
     correction was already written into
-    `tests/unit/triton/test_lazy_bind_bucket_boundary.py`; it is applied here
+    `tests/triton/test_lazy_bind_bucket_boundary.py`; it is applied here
     because the fault is the same one, and a fault fixed in one file and left in
     another is not fixed.
     """

@@ -8,7 +8,7 @@ a refused allocation (NBX_GC_ON_OOM, against the rule that a refused malloc is r
 constant the kernel's correctness or its indexing fixes: the matrix product's output split (NBX_MM_MAX_OUTPUT_ELEMS, an
 int32 element offset), Volta's flash Q tile (NBX_FLASH_BLOCK_M_VOLTA, 64: the measured floor of correctness) and the
 conv3d eager-free size (NBX_CONV3D_EAGER_FREE_BYTES). They are removed. Six more came with the int4 MoE decode band
-when it moved out of the engine (2026-11-12): its tiles, warps and stages (NBX_MOEV_BN, NBX_MOEV_BK, NBX_MOEV_WARPS,
+when it moved out of the library (2026-11-12): its tiles, warps and stages (NBX_MOEV_BN, NBX_MOEV_BK, NBX_MOEV_WARPS,
 NBX_MOEV_BND, NBX_MOEV_WARPS_D, NBX_MOEV_STAGES) are the module's named constants (`ops.moe_wrappers`); the band's two
 switches are arguments of the op, which its caller decides.
 What this test does if one comes back: red, naming the file that reads it."""

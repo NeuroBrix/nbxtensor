@@ -1,8 +1,8 @@
 """`io.constants`: a graph constant embedded as the archive `torch.save` writes is read without any tensor library —
-its first storage out of the ZIP, then its bytes as the array of the dtype the engine binds it in
+its first storage out of the ZIP, then its bytes as the array of the dtype the library binds it in
 (`constant_load_dtype`). bfloat16 is widened exactly or narrowed to float16, or kept as its bits DECLARED bfloat16;
 never handed over as uint16 under another name (TinyLlama's rotary table, 2026-09-07: two bf16 ones read as one float,
-1.0019378). Moved from the engine's `_load_constant_triton` (2026-11-12)."""
+1.0019378). Moved from the library's `_load_constant_triton` (2026-11-12)."""
 import io
 import zipfile
 

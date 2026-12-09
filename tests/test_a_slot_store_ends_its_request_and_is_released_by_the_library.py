@@ -2,8 +2,8 @@
 end keeps the weights and drops the inputs and intermediates; a release synchronises every device holding one of its
 tensors and then drops every slot.
 
-Before (2026-11-13): the engine's executor chose which regions to clear and reached into each sequence's arena for it
-(`seq._arena.clear_intermediates()`, `.clear_inputs()`, `.release()`): the slot memory's lifecycle was the engine's.
+Before (2026-11-13): the library's executor chose which regions to clear and reached into each sequence's arena for it
+(`seq._arena.clear_intermediates()`, `.clear_inputs()`, `.release()`): the slot memory's lifecycle was the library's.
 
 What this test does if the code is wrong: a request's end drops a weight or keeps an input, a release drops the slots
 before the devices are synchronised, or the figures read another region — red.

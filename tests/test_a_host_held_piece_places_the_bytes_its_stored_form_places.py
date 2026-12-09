@@ -1,7 +1,7 @@
 """A streamed piece held in host RAM (`io.safetensors.held_form`, `place_held`) gives the device the bytes its stored
 form gives it (`place_in_arena` from the container's bytes): the host conversions are made once at the first read and
 kept, and every later placement from host memory lands the same bytes, dtype, shape and strides. The held form and its
-placement were the engine's Triton loader's own until 2026-12-05 (moved here, bit for bit).
+placement were the library's Triton loader's own until 2026-12-05 (moved here, bit for bit).
 
 The target dtype of each weight is the application's rule, handed in per weight (`targets`); the oracle table below is
 that rule written out pair by pair for this test.

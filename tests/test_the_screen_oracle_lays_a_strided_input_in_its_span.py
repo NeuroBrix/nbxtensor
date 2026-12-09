@@ -12,7 +12,7 @@ What this test would do if the code were wrong: a provider that answers in logic
 for `a` (red); one that loses the reference for the output on a permuted `c` gives the wrong order there (red).
 Card-less: host buffers stand in for device ones.
 
-Runnable: PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_the_screen_oracle_lays_a_strided_input_in_its_span.py -v
+Runnable: PYTHONPATH=src python3 -m pytest tests/test_the_screen_oracle_lays_a_strided_input_in_its_span.py -v
 """
 from __future__ import annotations
 

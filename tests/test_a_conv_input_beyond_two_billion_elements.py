@@ -18,7 +18,7 @@ on a plane of ones); read right, 1.0625. (First written as 1.125 — an arithmet
 slip caught by the green run's own value, which is the point of a value gate.)
 Seen RED before the widening (the launch faulted), GREEN after.
 
-    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/unit/kernels/test_a_conv_input_beyond_two_billion_elements.py -p no:cacheprovider
+    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/test_a_conv_input_beyond_two_billion_elements.py -p no:cacheprovider
 """
 from __future__ import annotations
 

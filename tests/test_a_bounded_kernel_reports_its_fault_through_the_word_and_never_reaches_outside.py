@@ -14,7 +14,7 @@ assert, `FAULT_CODE` in every bounded kernel) and the refusal itself on a device
 - the channel is armed on every backend, and only the brick allocates the word;
 - an in-range call gives the oracle's values (the control the refusal test has no room for).
 
-Moved from the engine's suite (its `tests/unit/kernels/test_gather_scatter_oob.py`), written against 0.1.17: a test
+Moved from the library's suite (its `tests/test_gather_scatter_oob.py`), written against 0.1.17: a test
 of the library's internals belongs to the library.
 """
 from __future__ import annotations

@@ -149,7 +149,7 @@ def test_hip_facts_are_its_driver_answers_and_its_cache_line_is_read_through_hsa
     assert "max_buffer_bytes" not in facts                                      # HIP states none
 
 
-#: the policy an application states under the HIP cache line (NeuroBrix: config/vendors/policies.yml): the largest
+#: the policy an application states under the HIP cache line (nbxtensor: config/vendors/policies.yml): the largest
 #: line the ROCm documentation gives (128 B on CDNA2; 64 B on MI100)
 HIP_LINE_POLICY = {"memory.state_page_granule_bytes": {"per_backend": {"hip": 128}, "source": (
     "https://rocm.docs.amd.com/projects/rocprofiler-compute/en/docs-7.2.3/conceptual/l2-cache.html")}}
@@ -328,7 +328,7 @@ def test_the_m4_pro_reads_what_its_device_files_state():
     facts = answer["facts"]
     assert facts["unified_memory"]["value"] is True
     assert facts["shared_memory_per_block_bytes"]["value"] == stated_library["memory"]["max_shared_memory_per_block"]
-    # the engine's half of apple_m4_pro.yml (memory.state_page_granule_bytes, MEASURED 2026-10-16 on this chip) and
+    # the library's half of apple_m4_pro.yml (memory.state_page_granule_bytes, MEASURED 2026-10-16 on this chip) and
     # the budget the profile plans in (recommendedMaxWorkingSetSize, MEASURED 2026-10-04: 19 069 665 280)
     assert facts["state_page_granule_bytes"]["value"] == 256
     assert facts["device_memory_budget_bytes"]["value"] == 19069665280

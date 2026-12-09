@@ -4,7 +4,7 @@ name while a device is in sight or for a count below one; `declare_target(maker,
 hardware description states (nvidia -> cuda, 32 threads a warp; amd -> hip, 64; "7.0" -> 70) and has the device
 description read again, refused by name for any other maker or a capability that is not a number.
 
-Before (2026-11-13): the engine's census reached into `memory.shadow` (`install_shadow`, `DevicesVisible`,
+Before (2026-11-13): the library's census reached into `memory.shadow` (`install_shadow`, `DevicesVisible`,
 `shadow_device`) and into `backend.launcher.bind_target` with a `GPUTarget` it built itself.
 
 What these tests do if the code is wrong: a door is missing, a shadow does not answer its count or current device, a

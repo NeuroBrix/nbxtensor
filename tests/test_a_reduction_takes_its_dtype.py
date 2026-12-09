@@ -8,7 +8,7 @@ What this test does if the code is wrong: the keyword cells fail with that TypeE
 the result does not carry the requested dtype; the value cells fail when the bf16 input is not summed in the requested
 dtype; the refusal cell fails when an unknown dtype string is accepted.
 
-Run: python -m pytest tests/unit/kernels/test_a_reduction_takes_its_dtype.py   (needs a CUDA card)
+Run: python -m pytest tests/test_a_reduction_takes_its_dtype.py   (needs a CUDA card)
 """
 import os
 

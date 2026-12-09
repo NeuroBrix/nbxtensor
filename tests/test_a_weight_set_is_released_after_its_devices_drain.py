@@ -1,7 +1,7 @@
 """`memory_pool.release_weights`, `memory_pool.join_weights` and `Arena.release`: a loaded weight set (Tensors, its
 arenas under "_arenas") released after every device holding it synchronised, the library's caches that hold weights
 dropped and the pool emptied; a second load's arenas joined to the first's so no weight points into a freed block;
-an arena's slots dropped after their devices drain. The NeuroBrix engine did each of these itself until 2026-11-12.
+an arena's slots dropped after their devices drain. The nbxtensor engine did each of these itself until 2026-11-12.
 
 What this test would do if the code were wrong: a device left unsynchronised before the references drop, another
 library's weights cleared, the pool not emptied, a second load's arenas replacing the first's (or an empty one doing

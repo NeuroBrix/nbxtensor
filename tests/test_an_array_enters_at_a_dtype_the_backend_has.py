@@ -10,7 +10,7 @@ device as float64 and cast to bf16 by a kernel; Apple GPUs have no float64 and t
 Measured before this door: casting the real Sana 4K grids float64 -> float32 -> bf16 on the host gives the same bits as
 torch's single float64 -> bf16 rounding, 0 of 41 287 680 elements differing at 3072x4096, 2048x2560 and 1024x1024.
 Seen red on Metal with the device-side float64 cast (values garbage, non-finite) before the host cast. The rule lived
-in the engine (`computed_array_to_container`) until 2026-11-12; the library holds it now."""
+in the library (`computed_array_to_container`) until 2026-11-12; the library holds it now."""
 import nbxtensor.tensor as _nt
 import numpy as np
 import pytest

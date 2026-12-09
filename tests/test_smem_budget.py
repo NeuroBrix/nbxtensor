@@ -15,7 +15,7 @@ That reasoning is false in both directions:
   already flagged as a first-light task.
 
 The binding constraint of this file is the FIRST test: filtering must not move
-a single config on the hardware the engine is validated on. A "portability"
+a single config on the hardware the library is validated on. A "portability"
 change that quietly narrows Volta's measured space would be a regression
 wearing a feature's clothes.
 """
@@ -69,7 +69,7 @@ def _budget(vendor: str, arch: str) -> int:
     return int(cfg["memory"]["max_shared_memory_per_block"])
 
 
-# --- the change must be invisible where the engine is validated -------------
+# --- the change must be invisible where the library is validated -------------
 
 def test_volta_keeps_every_config_it_had():
     """The measured Phase 1.5 space is untouched on the hardware that measured
@@ -236,12 +236,12 @@ _MAY_OMIT.update({
     "sdpa_thresholds":
         "absent BY DESIGN where the flash attention is measured correct at every head dim (flash.any_head_dim_correct, "
         "Apple): a head dim routes like a power of two on the device's scores budget, no threshold table "
-        "(tests/unit/kernels/test_the_flash_takes_every_head_dim_where_measured.py holds that no Apple file carries one)",
+        "(tests/test_the_flash_takes_every_head_dim_where_measured.py holds that no Apple file carries one)",
     "memory.max_registers_per_thread":
         "optional by contract (ops/_configs.fits_thread_registers): a profile that declares no per-thread bound bounds "
         "nothing there — Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
     "memory.deferred_drain_cliff_bytes":
-        "stated where measured (V100, M4 Pro); elsewhere the engine policy's fraction of the device's memory "
+        "stated where measured (V100, M4 Pro); elsewhere the library policy's fraction of the device's memory "
         "(config/vendors/policies.yml, derived from Volta; the branch twin hardware_facts.resolve)",
     "memory.deferred_drain_pressure_reserve_bytes": "the same: stated where measured, else the policy's fraction",
     "memory.deferred_drain_floor_bytes":
@@ -292,7 +292,7 @@ def _flatten(d, prefix=""):
 #: pool) and the owner's rule of 2026-11-17 forbids copying them from a neighbouring architecture. All belong to the
 #: Triton branch, and such a profile states no `memory.deferred_drain_cliff_bytes`, so a Triton plan on it is refused
 #: by name (pytorch/prism/memory_budget.deferred_drain_policy_of; held by
-#: tests/unit/prism/test_every_nvidia_architecture_the_detector_names_has_a_profile_or_is_refused_by_name.py). The
+#: tests/prism/test_every_nvidia_architecture_the_detector_names_has_a_profile_or_is_refused_by_name.py). The
 #: compiled engine reads none of them. A key outside this list is still required of such a profile.
 _UNMEASURED_MAY_OMIT_PREFIX = ("autotune.", "autotune_screen_rtol.", "block_sizes.", "pipelining.")
 _UNMEASURED_MAY_OMIT = {
@@ -348,7 +348,7 @@ def test_capability_resolution_covers_more_than_three_cards(monkeypatch):
     Prism's runtime detection maps these by capability MAJOR
     (`_NVIDIA_ARCH_MAP`: "8" -> ampere), so a card whose runtime profile is
     ampere while its autotune space was chosen as if no profile existed is a
-    disagreement inside the engine about its own hardware.
+    disagreement inside the library about its own hardware.
     """
     import types
 
@@ -356,7 +356,7 @@ def test_capability_resolution_covers_more_than_three_cards(monkeypatch):
     from nbxtensor.backend import launcher
 
     # The capability comes from the launcher's target (engine data), never
-    # from Triton's driver probe (R33, universal since 2026-09-05).
+    # from Triton's driver probe (backend isolation, universal since 2026-09-05).
     # 7.5 and 8.9 resolve to their own profiles since 2026-11-17 (GitHub issue 6): before, a T4 took Volta's 96 KB
     # and an RTX 4070 Ampere's 164 KB, budgets larger than the 64 KB and 99 KB NVIDIA documents for them. 8.6 resolves
     # to Ampere's file, the profile its shipped hardware files plan and launch on (no 8.6 profile ships), and reads the

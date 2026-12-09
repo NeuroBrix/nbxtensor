@@ -45,8 +45,8 @@ tight enough that the D=128 defect (3.4e-01, i.e. 170x the bound) is
 caught by three orders of magnitude.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_numeric_correctness_oracle.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_numeric_correctness_oracle.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_numeric_correctness_oracle.py -v
+  - script:  PYTHONPATH=src python3 tests/test_numeric_correctness_oracle.py
 """
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def _attention_float64(qn, kn, vn, causal=True):
     """Independent reference: exact softmax attention in float64 on CPU.
 
     Deliberately written from the definition rather than by calling any
-    NeuroBrix code — an oracle that shares an implementation with the
+    nbxtensor code — an oracle that shares an implementation with the
     thing it checks is not an oracle.
     """
     Q, K, V = (x.astype(np.float64) for x in (qn, kn, vn))

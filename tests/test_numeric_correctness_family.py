@@ -29,8 +29,8 @@ than the attention defect it must be able to catch (3.4e-01), so no bound
 can be quietly loosened into meaninglessness.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_numeric_correctness_family.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_numeric_correctness_family.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_numeric_correctness_family.py -v
+  - script:  PYTHONPATH=src python3 tests/test_numeric_correctness_family.py
 """
 from __future__ import annotations
 

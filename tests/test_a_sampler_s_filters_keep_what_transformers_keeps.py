@@ -1,6 +1,6 @@
 """A decode step's sampling filters and host draws: `ops.token_filters.penalize_repeats` / `outside_nucleus` (on a
 device row) and `random.seeded_draw.draw_from_probabilities` / `draw_from_masked_logits` (on a host row). They were four
-copies in the engine (NeuroBrix's Triton sampler, the encoder-decoder, dual-AR and TTS flows, and the compiled twins of
+copies in the library (nbxtensor's Triton sampler, the encoder-decoder, dual-AR and TTS flows, and the compiled twins of
 the last two) until 2026-11-12.
 
 What this test would do if the code were wrong: a seen id penalised twice or the wrong way round, a half row read at

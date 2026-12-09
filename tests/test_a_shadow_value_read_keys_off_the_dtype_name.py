@@ -14,7 +14,7 @@ is "9" — "bool" never matched. Two silent failures followed:
 
 Reading `dtype.name` fixes both. Model-free: the helper `_item_value` is
 driven with each DType directly (no shadow install, which refuses when a
-device is visible). Moved from the engine's census with the shadow.
+device is visible). Moved from the library's census with the shadow.
 """
 from __future__ import annotations
 

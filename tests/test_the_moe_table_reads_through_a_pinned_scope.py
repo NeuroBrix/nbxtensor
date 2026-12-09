@@ -3,7 +3,7 @@
 This is the contract the future MoE wiring stands on, proven at the kernel the
 refusal in `execute_moe_fused` protects, at the geometry of the model named for
 the lift (granite-3.1-1b-a400m: 32 experts, 8 per token, hidden 1024, bf16),
-judged against a numpy fp64 oracle — an instrument outside the engine.
+judged against a numpy fp64 oracle — an instrument outside the library.
 
 Only the POSITIVE arm is asserted. The two failing arms — a data_ptr table
 (today's `build_ptr_tables` law) and the same captured table after its scope
@@ -40,7 +40,7 @@ def _metal_or_skip():
         from nbxtensor.backend import triton_ext_driver as d
         return d
     except Exception:
-        pytest.skip("no Metal backend the engine can resolve")
+        pytest.skip("no Metal backend the library can resolve")
 
 
 @triton.jit

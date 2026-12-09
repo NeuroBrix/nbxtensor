@@ -18,7 +18,7 @@ At L in {8192, 79 200 (Allegro-TI2V's token count at 720x1280, 88 frames), 12 28
 the range edges (beyond fp16's 65504, below its normals, a peaked softmax) and the contract clauses (mask, GQA, a
 head dim cut 64 + 16, tails). Removing the lo terms (seen failing on the injection recorded in the commit) fails it.
 
-  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_flash_fp32_split.py -v
+  PYTHONPATH=src python3 -m pytest tests/test_flash_fp32_split.py -v
 """
 from __future__ import annotations
 

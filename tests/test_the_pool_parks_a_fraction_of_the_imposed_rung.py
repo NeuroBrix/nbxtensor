@@ -1,5 +1,5 @@
 """The Triton allocator's pool parks freed blocks up to `memory.alloc_pool_parked_cap_fraction` of the device; under a
-limit (`nbxtensor.memory.set_limit`, which NeuroBrix sets from an imposed rung) the fraction is of THAT limit. Measured
+limit (`nbxtensor.memory.set_limit`, which nbxtensor sets from an imposed rung) the fraction is of THAT limit. Measured
 2026-10-27: mochi-1-preview triton at the 8 GB rung on a 32 GB card parked its 9 GB text encoder arena under a 16 GB
 cap and peaked at 22.6 GB; with the cap of the rung, 11.1 GB, output byte-identical. What the test would do if the code
 were wrong: the cap of the physical card under the door (red)."""

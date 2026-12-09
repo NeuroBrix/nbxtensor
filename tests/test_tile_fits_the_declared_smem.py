@@ -34,7 +34,7 @@ function is injected on purpose — the real one asks the compiler what it
 compiled, because an analytic formula for a Triton kernel's shared memory is a
 guess, and pruning on a guessed budget deletes working configurations.
 
-Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_tile_fits_the_declared_smem.py
+Run: PYTHONPATH=src python -m pytest tests/test_tile_fits_the_declared_smem.py
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ believed, because a refusal reads as vigilance.
 Both directions are pinned here, because a guard that stops refusing
 everything can also stop refusing what is truly wrong.
 
-Runnable: PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_screen_oracle_matches_by_address.py -v
+Runnable: PYTHONPATH=src python3 -m pytest tests/test_screen_oracle_matches_by_address.py -v
 """
 from __future__ import annotations
 

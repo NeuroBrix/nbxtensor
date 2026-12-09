@@ -40,7 +40,7 @@ object. A shape used to measure a compilation defect proves nothing until it
 is shown to take the same path as the real case.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-    tests/unit/kernels/test_staged_dot_computes_not_merely_compiles.py -v
+    tests/test_staged_dot_computes_not_merely_compiles.py -v
 """
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def _profile_tolerance(dtype: str) -> float:
 
     Read from the profile file through the same function the certification
     gate uses -- not a number written here, and not a second table that could
-    drift from the one the engine trusts.
+    drift from the one the library trusts.
     """
     from nbxtensor.ops.autotune_certified import _tolerance_for, active_profile
 
@@ -128,7 +128,7 @@ def _deviation(got, want) -> float:
     0.9999959: a relative error taken element-wise explodes wherever the oracle
     passes through zero, which a convolution's output does constantly. A
     verdict is only as good as its metric, and inventing a second metric beside
-    the one the engine trusts is how a correct kernel gets rejected -- or a
+    the one the library trusts is how a correct kernel gets rejected -- or a
     wrong one accepted, since the same floor can hide a real error too.
     """
     from nbxtensor.ops.oracles.fp64 import oracle_deviation
@@ -147,7 +147,7 @@ def _oracle_fp64(x32, w32):
     """A direct convolution in float64 over the SAME inputs.
 
     Independent of the kernel by construction: it shares no code path with it,
-    only the numbers. A reference computed by calling the engine again would
+    only the numbers. A reference computed by calling the library again would
     agree with a wrong kernel exactly as happily as with a right one.
     """
     x = x32.astype(np.float64)

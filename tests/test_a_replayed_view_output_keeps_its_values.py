@@ -1,5 +1,5 @@
 """A graph output that is a VIEW (a permute, a transpose) keeps its values through the replay's copies
-(`nbxtensor.backend.frozen_plan.heap_copy` / `copy_into`, moved from the engine 2026-11-12).
+(`nbxtensor.backend.frozen_plan.heap_copy` / `copy_into`, moved from the library 2026-11-12).
 
 Allegro-TI2V's encoder ends on a permute to frames-first. The replay handed its outputs over by copying the view's
 STORAGE bytes into a contiguous tensor of the view's shape — the values in the wrong order: every replayed tile of the

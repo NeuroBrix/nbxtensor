@@ -5,9 +5,9 @@ repository's history and in the atelier clones as reference, and it is no longer
 selectable. One row is still a seam — adding a backend is adding a row — and the
 refusals below matter more with one backend than with two, not less.
 
-R33 and the doctrine forbid the engine branching to a vendor. One seam —
+The library targets Triton and avoids vendor branching. One seam —
 `triton/metal_backend.py` — names the implementations; the PROFILE chooses; every
-other engine file (the shared `autotune_refusals.py` included, which the Dell
+other library file (including `autotune_refusals.py`, which a CUDA host
 also runs) stays ignorant of which one is in force.
 
 The refusals matter as much as the selection: a declared backend that is not
@@ -42,7 +42,7 @@ def profile(monkeypatch):
     from nbxtensor._impl.ops import _configs as C
     # BOTH remaining doors: the seam reads its declaration through
     # `vendor_profile_for_arch` (see the cycle it had to break), and everything
-    # else in the engine reads `active_vendor_profile`.
+    # else in the library reads `active_vendor_profile`.
     monkeypatch.setattr(C, "active_vendor_profile", lambda: dict(box))
     monkeypatch.setattr(C, "vendor_profile_for_arch", lambda arch: dict(box))
     # The seam reads `vendor_profile_for_arch(runtime().arch_name)`, and off
@@ -62,7 +62,7 @@ def _installed(monkeypatch, **present):
 
 
 def test_the_only_backend_is_named_in_exactly_one_place():
-    """The table is the seam. If a vendor name appears in the engine elsewhere,
+    """The table is the seam. If a vendor name appears in the library elsewhere,
     that is the branch this test exists to keep out. One row is still a seam:
     adding a backend is adding a row, which is the whole point of the table."""
     assert set(MB.METAL_BACKENDS) == {"triton_ext"}
@@ -123,7 +123,7 @@ def test_no_backend_at_all_is_refused(monkeypatch, profile):
 
 
 def test_the_shared_refusal_module_names_no_vendor():
-    """`autotune_refusals` is run by the Dell too; it must ask the seam."""
+    """`autotune_refusals` is run by a CUDA host too; it must ask the seam."""
     import inspect
 
     from nbxtensor.ops import autotune_refusals as R
@@ -132,7 +132,7 @@ def test_the_shared_refusal_module_names_no_vendor():
 
 
 def test_no_metal_backend_means_no_refusal_type(monkeypatch):
-    """Inert on CUDA: the Dell has no Metal backend, so the shared check answers
+    """Inert on CUDA: a CUDA host has no Metal backend, so the shared check answers
     False rather than raising."""
     monkeypatch.setattr(MB, "backend_refusal_types", lambda: ())
     assert MB.is_backend_refusal(ValueError("x")) is False

@@ -472,7 +472,7 @@ def _fake_child(tmp_path, monkeypatch, lines, rc, err=""):
 def test_a_child_that_raises_before_the_launch_is_no_fault_but_a_proof_that_could_not_run(tmp_path, monkeypatch):
     """The 1308 false green (V100, head f6bd82e): every candidate ended on the launcher's host-side refusal
     (ValueError: an address not handed out by the allocator) before any launch, and each was recorded as a FAULT."""
-    err = ("Traceback ...\nValueError: NeuroBrix launcher: device address 0x7fabe7bfffc0 (parameter 'x_ptr') was not "
+    err = ("Traceback ...\nValueError: nbxtensor launcher: device address 0x7fabe7bfffc0 (parameter 'x_ptr') was not "
            "handed out by the allocator — refused, not launched")
     where = _fake_child(tmp_path, monkeypatch, [{"start": 0}], 1, err)
     with pytest.raises(_errors.ProofCouldNotRun, match="refused, not launched"):

@@ -1281,6 +1281,7 @@ current device); "cpu" and a backend other than the one in force are refused (`D
 def tensor(data, dtype=None, device=None) -> Tensor       # (`nbxtensor.tensor` is also the submodule holding
     # Tensor: the module is callable, its call is this function) a copy of a scalar, nested list or NumPy array; Python
     # data takes torch's dtype (bool, int64, float32, complex64); bfloat16 / float8 reached from float32 by the cast
+def from_numpy(arr, device=None, dtype=None) -> Tensor    # wrap/copy NumPy array; device="cpu" shares contiguous host memory without a GPU runtime
 def zeros(*size, dtype=None, device=None) -> Tensor       # op `zeros` (float32 unless dtype)
 def ones(*size, dtype=None, device=None) -> Tensor        # op `ones`
 def empty(*size, dtype=None, device=None) -> Tensor       # op `empty`: values are whatever the memory held

@@ -1,6 +1,6 @@
 """`io.safetensors.bf16_abs_maxima`: every bfloat16 tensor of a safetensors file measured (key, element count, largest
 magnitude) from its stored 16-bit patterns, other dtypes and the metadata skipped. Prism's float16-safety scan asks it
-(moved from the engine's solver, which mapped the shard and viewed its bytes itself, 2026-11-12)."""
+(moved from the library's solver, which mapped the shard and viewed its bytes itself, 2026-11-12)."""
 import json
 import struct
 

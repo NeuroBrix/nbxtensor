@@ -8,7 +8,7 @@ fully-masked row left to the wrapper's guard — so each clause is proven here a
 computed in-test, and the route is asserted TAKEN (a test that ran the `tl.dot` kernel would prove
 nothing about this one). Skipped where the profile declares no matrix unit.
 
-  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_flash_m8n8k4.py -v
+  PYTHONPATH=src python3 -m pytest tests/test_flash_m8n8k4.py -v
 """
 from __future__ import annotations
 

@@ -12,7 +12,7 @@ fits, which adds loop iterations and changes no result. One helper for
 std/var/norm, not a copy in each.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-    tests/unit/kernels/test_reduction_tile_is_a_capability.py -v
+    tests/test_reduction_tile_is_a_capability.py -v
 """
 from __future__ import annotations
 

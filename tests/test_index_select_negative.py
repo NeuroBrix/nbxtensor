@@ -10,7 +10,7 @@ showed rows of zeros (off) vs stale values (on) at the negative indices.
 Pin: the wrapped gather equals the numpy reference, byte-exact, on a
 buffer pre-filled with NaN (no element may stay unwritten).
 
-Runnable: CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_index_select_negative.py -v
+Runnable: CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python3 -m pytest tests/test_index_select_negative.py -v
 """
 from __future__ import annotations
 

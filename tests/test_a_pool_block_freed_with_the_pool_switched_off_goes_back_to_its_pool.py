@@ -4,7 +4,7 @@ The free path chose by the switch in force: with `_pool_enabled` False, a pool b
 The driver refuses a block that is not its segment's base (rc 3, "cudaFree rc=3 ... sticky async error", the pool's
 bookkeeping keeping a block that no longer frees), and RELEASES THE WHOLE SEGMENT for the block that is its base, while
 the segment's other blocks are still live and still listed. The next write to one of them reaches memory that is gone.
-Mac M4 Pro, 2026-11-19: the engine suite segfaulted 3 runs of 3 in `Tensor.from_numpy` (a memmove at
+Mac M4 Pro, 2026-11-19: the library suite segfaulted 3 runs of 3 in `Tensor.from_numpy` (a memmove at
 metal_device.py:588) right after a test fixture that empties the pool and switches it off (`_no_pool`); its 30 refused
 frees were all blocks earlier tests had taken from the pool.
 

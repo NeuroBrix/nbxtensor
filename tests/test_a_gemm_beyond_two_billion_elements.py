@@ -17,7 +17,7 @@ Seen RED on 2026-09-14 05:37 UTC before the int64 promotion of the row/column of
 (the store faulted under launch blocking); GREEN after. Needs room for A and C at once
 (5.5 GB + headroom, computed from M, N and K): skipped, and said, otherwise.
 
-    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/unit/kernels/test_a_gemm_beyond_two_billion_elements.py -p no:cacheprovider
+    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/test_a_gemm_beyond_two_billion_elements.py -p no:cacheprovider
 """
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ def _device_free_bytes():
     whose C holds 2 201 600 000 elements deviates 1.0 from the fp64 oracle on an M4 Pro, while
     2 048 000 000 elements deviates 0.002141 — the same bracket this file exists to hold).
 
-    `DeviceAllocator.device_free_bytes` answers on every backend the engine supports, which is
-    the right authority for a question about the engine's own device.
+    `DeviceAllocator.device_free_bytes` answers on every backend the library supports, which is
+    the right authority for a question about the library's own device.
     """
     try:
         from nbxtensor.memory.allocator import DeviceAllocator

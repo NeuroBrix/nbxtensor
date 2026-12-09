@@ -7,7 +7,7 @@ part reduce, ADOPTED 2026-08-25; `split_down=False` = the fused down combine)
 against
 an INDEPENDENT float64 reference computed FROM THE PACKED BYTES
 (numpy nibble unpack + q*scale+qmin dequant + SwiGLU + router-weighted
-combine — the dequant-GEMV audit pattern: no NeuroBrix kernel in the
+combine — the dequant-GEMV audit pattern: no nbxtensor kernel in the
 reference path).
 
 Shapes are the canonical row's real per-expert shapes: gate/up qweight
@@ -31,7 +31,7 @@ Five proofs (the family rule):
      the split pair (down_split + part_reduce), False the fused combine
      — the same activation-proof discipline as the band's own switch.
 
-The two switches are the caller's (the NeuroBrix engine reads them from
+The two switches are the caller's (the nbxtensor engine reads them from
 NBX_MOE_VEC and NBX_MOEV_DSPLIT); the band's launch settings are the
 module's named constants, never an environment variable.
 
@@ -66,7 +66,7 @@ from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
 # contract, agreement with the grouped band. All of it reaches its experts
 # through the [E] int64 pointer table, and a backend that cannot read through a
 # pointer loaded from memory produces zeros there with nothing raised (measured
-# on triton-ext 2026-09-17; reproducer in plain Triton, no NeuroBrix). The
+# on triton-ext 2026-09-17; reproducer in plain Triton, no nbxtensor). The
 # op now REFUSES on such a backend rather than answering, so these tests
 # cannot run and must not pretend to.
 #
@@ -89,7 +89,7 @@ _WHY = ("this backend cannot read through a pointer loaded from a tensor, so "
 #   proving its triplet tables the same way, not assuming them.
 #
 # The door above covers a different Metal limitation (pointer loading) and does not open for
-# this one, so on an Apple machine these cells asserted a path the engine states it will not
+# this one, so on an Apple machine these cells asserted a path the library states it will not
 # take — six red cells that named a capability gap as a failure. Measured 2026-09-23 on a
 # QUIET host, after a first reading of them was spoiled by a concurrent model run whose
 # contention showed up as a 26.6 % witness drift.

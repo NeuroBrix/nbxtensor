@@ -11,7 +11,7 @@ transposed 2.2e9-element view faulted / wrote garbage past 2^31), GREEN
 after. Skipped, and said, without room for all three tensors at once (13.5 GB
 + headroom, computed from the shapes below).
 
-    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/unit/kernels/test_a_flat_kernel_beyond_two_billion_elements.py -p no:cacheprovider
+    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/test_a_flat_kernel_beyond_two_billion_elements.py -p no:cacheprovider
 """
 from __future__ import annotations
 

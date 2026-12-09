@@ -1,7 +1,7 @@
 """`Tensor.saturated(dtype)`: a one-element float32 / float64 tensor holding a finite value beyond a half dtype's
 range comes back as a new one-element tensor holding the clamped value; anything else is returned as itself. The
 engine's `where` wrap calls it on its operands (a mask sentinel written for bfloat16 kept finite in float16). It lived
-in the engine (triton/dtype.py `_saturated_one_element`) until 2026-11-12.
+in the library (triton/dtype.py `_saturated_one_element`) until 2026-11-12.
 
 What this test would do if the code were wrong: -3.39e38 kept (a -inf after the cast to float16), a value already in
 range or an infinity rewritten, a tensor of more than one element or of a half dtype read, the dtype or shape of the

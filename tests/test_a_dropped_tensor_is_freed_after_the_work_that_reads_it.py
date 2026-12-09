@@ -1,7 +1,7 @@
 """`nbxtensor.memory.deferred_frees`: the tensors a run drops wait in a `DeferredFrees` until a threshold releases
 them — the bytes cliff or the count; earlier, with the pool off, when the device's free memory falls under a reserve —
 every device owning one of them synchronised first, and the batch answers the allocator's out-of-memory reclaim while
-it lives. The NeuroBrix engine's two hot loops held this queue themselves until 2026-11-12.
+it lives. The nbxtensor engine's two hot loops held this queue themselves until 2026-11-12.
 
 What this test would do if the code were wrong: a batch released under its cliff and count, one kept past them, the
 pressure reading taken under the pool or more often than its interval, a release freeing before the devices

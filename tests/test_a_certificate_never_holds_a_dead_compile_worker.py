@@ -1,7 +1,7 @@
 """The certification harness's sweep (ops/autotune_harness.LaunchUnderTest.sweep) and the compile bound keep their
 three answers apart, and leave nothing behind (qa C16-1, C12-1, C6-1 on library C 7ac63c81, 23/11/2026: the sweep
 wrapped precompile in "except Exception", so a dead compile worker, a timeout and a compiler refusal ALL became
-"unrun", which the engine's certifier writes into the certificate as could_not_run: a dead worker certified around).
+"unrun", which the library's certifier writes into the certificate as could_not_run: a dead worker certified around).
 
 What this test does if the code is wrong:
 1. a dying compile worker in the sweep is counted as a candidate that could not run instead of raised;

@@ -1,6 +1,6 @@
 """The zero lane of `pow` and the sign of zero in `round`, against an fp64 oracle.
 
-Both defects were measured on CUDA by the Dell against an fp64 oracle, in the
+Both defects were measured on CUDA by a CUDA host against an fp64 oracle, in the
 commit that removed `libdevice` from these kernels (`85c6426a`). They are MINE:
 replacing a vendor intrinsic means reimplementing its whole domain, and I
 reimplemented the interesting part and not the edges.
@@ -12,7 +12,7 @@ reimplemented the interesting part and not the edges.
     sign. `round(-0.5)` must be `-0.0` (ties-to-even AND the sign of the input),
     and so must `round(-0.3)` and `round(-0.0)`.
 
-The oracle is numpy in float64, which is not the engine and does not share its
+The oracle is numpy in float64, which is not the library and does not share its
 code — an external instrument, per R29.
 """
 from __future__ import annotations
@@ -32,9 +32,9 @@ def _dev_or_skip():
     try:
         from nbxtensor.backend.runtime import gpu_backend
         if gpu_backend() is None:
-            pytest.skip("no GPU backend the engine can resolve")
+            pytest.skip("no GPU backend the library can resolve")
     except Exception:
-        pytest.skip("no GPU backend the engine can resolve")
+        pytest.skip("no GPU backend the library can resolve")
 
 
 def _same(got: np.ndarray, want: np.ndarray, where: str) -> None:
@@ -73,7 +73,7 @@ def _same(got: np.ndarray, want: np.ndarray, where: str) -> None:
 # it is an artifact of however torch decomposes the power. A contract cannot be
 # written against it, so this file asserts the spec, which is self-consistent
 # and which numpy and torch BOTH match on every case that matters — 0**0,
-# 0**(negative), and every integer exponent, including the two the Dell
+# 0**(negative), and every integer exponent, including the two a CUDA host
 # measured. The divergence is confined to a signed zero under a non-integer
 # exponent, which no model in the catalogue produces.
 def _c99_pow_at_zero(signbit_x: bool, e: float) -> float:
@@ -103,7 +103,7 @@ def test_pow_of_zero_matches_the_c99_spec(e):
 def test_the_integer_exponents_agree_with_numpy_too(e):
     """Where the spec and the libraries agree, check against the library as well.
 
-    This is the set the Dell measured on CUDA, and it is the set that matters:
+    This is the set a CUDA host measured on CUDA, and it is the set that matters:
     every integer exponent plus 0**0. If this ever diverges from numpy, the
     engine and the world disagree about something real.
     """

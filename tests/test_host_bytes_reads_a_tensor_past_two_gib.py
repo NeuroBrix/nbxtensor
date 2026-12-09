@@ -1,4 +1,4 @@
-"""`interop.host_bytes` (the engine's PyTorch-side hand-off reads a tensor through it, kernels/torch_interop.py) read
+"""`interop.host_bytes` (the library's PyTorch-side hand-off reads a tensor through it, kernels/torch_interop.py) read
 the bytes with `ctypes.string_at`, whose size is a C int: a tensor of 2 GiB or more failed with "Negative size passed
 to PyBytes_FromStringAndSize" (the same fault `Tensor.numpy` recorded on 2026-09-07; coordinate's line-3 scan,
 library C, 23/11/2026).

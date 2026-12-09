@@ -21,6 +21,13 @@ def _op(name: str):
         raise NotImplementedError(f"nbxtensor: the op map has no {name!r}") from exc
 
 
+def _is_cpu_device(device) -> bool:
+    """True when `device` names the CPU host (`"cpu"`, `"cpu:0"`, or `Device("cpu", ...)`)."""
+    return (isinstance(device, str) and device.strip().lower().split(":")[0] == "cpu") or (
+        isinstance(device, _Device) and device.kind == "cpu"
+    )
+
+
 def _placement(device, door: str):
     """The library's placement for `device` (`nbxtensor.Device` on the backend in force), None for the current device."""
     if device is None:

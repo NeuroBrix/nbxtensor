@@ -14,8 +14,8 @@ multiple contributes exactly its elements); COUNTED route activation
 Volta AMP shape).
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_gemv_vec_oracle.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_gemv_vec_oracle.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_gemv_vec_oracle.py -v
+  - script:  PYTHONPATH=src python3 tests/test_gemv_vec_oracle.py
 """
 from __future__ import annotations
 

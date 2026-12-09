@@ -1,4 +1,4 @@
-"""The host GEMM and host copy measures are the library's (review 1231-4: numpy measures moved out of the engine's
+"""The host GEMM and host copy measures are the library's (review 1231-4: numpy measures moved out of the library's
 `core/prism/facts_probe.py`), beside `backend.device_measure`, card-less. Red on the base: the module does not exist."""
 from nbxtensor.backend import host_measure
 

@@ -2,7 +2,7 @@
 whole computation: every band of `launch_keys.tiled_conv2d_bands` — the halo rounded to whole
 strides — lands where the untiled conv puts it, at stride 1 AND 2. Before 2026-09-29 the NBX paths
 skipped the read-side halo as OUTPUT rows, so a stride-2 conv's internal bands were misaligned by half
-an output row (the CPU twins are tested in tests/unit/census/). Injection: the halo left unrounded in
+an output row (the CPU twins are tested in tests/census/). Injection: the halo left unrounded in
 launch_keys.tiled_conv2d_bands -> the stride-2 cases, RED. Needs a CUDA device; skipped without one."""
 from __future__ import annotations
 

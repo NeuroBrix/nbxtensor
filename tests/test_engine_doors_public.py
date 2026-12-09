@@ -1,4 +1,4 @@
-"""Cardless tests for additional public nbxtensor doors needed by the engine."""
+"""Cardless tests for additional public nbxtensor doors needed by the library."""
 from __future__ import annotations
 
 import inspect

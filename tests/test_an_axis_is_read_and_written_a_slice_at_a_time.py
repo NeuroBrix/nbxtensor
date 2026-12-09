@@ -1,5 +1,5 @@
 """`ops.axis_slices`: an axis of extent P * total * inner read and written a slice of its `total` rows at a time, on
-Tensor — the stitch of a computation run in slices (the engine's chunked region, moved here 2026-11-12). Each
+Tensor — the stitch of a computation run in slices (the library's chunked region, moved here 2026-11-12). Each
 result is compared with numpy's own slicing of the same array; a cyclic read that runs off the end continues from the
 start; partials summed in the accumulator dtype and stored once in the output's."""
 import numpy as np

@@ -11,7 +11,7 @@ refuses first) and numerically inert on CUDA. The output must still match
 torch.repeat_interleave.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-    tests/unit/kernels/test_repeat_interleave_32bit_bound.py -v
+    tests/test_repeat_interleave_32bit_bound.py -v
 """
 from __future__ import annotations
 

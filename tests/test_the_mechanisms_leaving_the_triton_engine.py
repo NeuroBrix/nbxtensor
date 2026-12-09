@@ -1,9 +1,9 @@
 """SEP-c lot 3 (card 1927): the mechanisms that leave the Triton engine, as the library's own — `tile_starts`, the two
 host allocation switches, `ParkedTensor`, `unary_`, `LayerPrefetcher`, `BlockRatchet`, `load_into_arenas`.
 
-Each is the engine's logic moved (engine ff9adef40); campagnes/2026-12-07_sep_a/lot3/equal_to_engine.py ran every one
-beside the engine function it replaces on the same inputs, 53 cases, 0 differ. These tests hold the library to the
-same answers without the engine: the engine's `tile_starts` answers are embedded below, the others are checked against
+Each is the library's logic moved (engine ff9adef40); campagnes/2026-12-07_sep_a/lot3/equal_to_engine.py ran every one
+beside the library function it replaces on the same inputs, 53 cases, 0 differ. These tests hold the library to the
+same answers without the library: the library's `tile_starts` answers are embedded below, the others are checked against
 what they must compute (the input's bytes back, the activation computed out of place, the stored bytes at their held
 dtype). Seen red on main c8823e1: none of these names exists there."""
 import json
@@ -17,7 +17,7 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
 
 
-# --- tile_starts: the engine's `TilingEngine._compute_axis_positions` answers (ff9adef40) --------------------------
+# --- tile_starts: the library's `TilingEngine._compute_axis_positions` answers (ff9adef40) --------------------------
 ENGINE_TILE_STARTS = [
     (0, 8, 4, [0]),
     (5, 8, 4, [0]),

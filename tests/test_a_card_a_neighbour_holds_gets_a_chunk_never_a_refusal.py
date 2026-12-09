@@ -8,7 +8,7 @@ What this test does if the code is wrong:
    file states its runtime context (the room is the card's own: total less memory.runtime_context_mb);
 2. where the reference run truly does not fit the room, the run is refused instead of taking the driver segments for
    THIS RUN ONLY (`ThisRunOnly(0)`), or the allocator then refuses for lack of a measure;
-3. that run-only answer reads as "no rule" (None) to the engine, which would sweep and keep a chunk measured under a
+3. that run-only answer reads as "no rule" (None) to the library, which would sweep and keep a chunk measured under a
    neighbour: nothing is kept — the run-only answer is not None, so no sweep is owed;
 4. a class the rule answers runs without its measured context (null or absent), or a class it does not answer reads
    the card;
@@ -56,7 +56,7 @@ def test_a_reference_run_that_does_not_fit_is_the_driver_segments_for_this_run_a
     card.file = {"architecture": "volta", "memory": {"runtime_context_mb": 3000}}               # a room (13 160 MiB) under the reference run's 13 884
     got = chunk_rule.vmm_chunk_bytes(0, TOTAL)
     assert isinstance(got, chunk_rule.ThisRunOnly) and got == 0
-    assert got is not None                                              # the engine owes no sweep: nothing measured, nothing kept
+    assert got is not None                                              # the library owes no sweep: nothing measured, nothing kept
     assert DeviceAllocator._vmm_chunk_fact(0) == 0                      # the run goes on, on the driver segments
     err = capsys.readouterr().err
     assert "the rule does not answer on this card as it stands" in err and "nothing is kept" in err

@@ -22,8 +22,8 @@ Contract validated here:
     (maximum/minimum/remainder/bitwise_and) stay byte-identical too.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_scalar_dev_parity.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_scalar_dev_parity.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_scalar_dev_parity.py -v
+  - script:  PYTHONPATH=src python3 tests/test_scalar_dev_parity.py
 """
 from __future__ import annotations
 

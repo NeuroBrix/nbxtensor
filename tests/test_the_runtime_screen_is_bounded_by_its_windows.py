@@ -21,7 +21,7 @@ Three things hold now, and this file holds each:
   on the last window equal to the reference.
 
     CUDA_VISIBLE_DEVICES=3 NEUROBRIX_REPLAY_CACHE=<scratch>/replay_cache_x PYTHONPATH=src \
-      pytest tests/unit/kernels/test_the_runtime_screen_is_bounded_by_its_windows.py -p no:cacheprovider
+      pytest tests/test_the_runtime_screen_is_bounded_by_its_windows.py -p no:cacheprovider
 """
 from __future__ import annotations
 

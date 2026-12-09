@@ -1,5 +1,5 @@
 """`Tensor.is_same_memory`: two view objects of one layout are the same elements — a copy between them would write
-nothing, and the engine's replay asks before it launches one.
+nothing, and the library's replay asks before it launches one.
 
 A served model's weights are bound as views (a transposed weight); after a request's fresh bind the view OBJECT is
 rebuilt over the same card memory, and the replay's scan — which compares objects — copied each of them onto itself

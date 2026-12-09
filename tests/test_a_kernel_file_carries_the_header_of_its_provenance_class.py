@@ -22,7 +22,7 @@ def test_the_table_counts_every_class_and_names_the_file_it_waits_on():
 def test_a_class_a_file_carries_the_neurobrix_copyright_alone():
     for rel, _, _, cls in ROWS:
         if cls == "A":
-            assert _head(rel)[0] == "# Copyright NeuroBrix, Apache-2.0", rel
+            assert _head(rel)[0] == "# Copyright nbxtensor, Apache-2.0", rel
 
 
 def test_a_class_b_file_says_it_was_rewritten_names_its_project_and_keeps_the_original_notice():
@@ -30,7 +30,7 @@ def test_a_class_b_file_says_it_was_rewritten_names_its_project_and_keeps_the_or
         if cls != "B":
             continue
         head, text = _head(rel), (ROOT / rel).read_text()
-        assert head[0].startswith("# Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from "), rel
+        assert head[0].startswith("# Rewritten by nbxtensor (Copyright nbxtensor, Apache-2.0); derived from "), rel
         assert head[1].startswith("# Change: "), rel
         for name in [p.strip() for p in proj.split(",")]:
             assert name in head[0], (rel, name)
@@ -42,14 +42,14 @@ def test_a_class_b_file_says_it_was_rewritten_names_its_project_and_keeps_the_or
 def test_a_class_c_file_keeps_its_original_notice_alone():
     for rel, _, _, cls in ROWS:
         if cls == "C":
-            assert not _head(rel)[0].startswith("# Rewritten by NeuroBrix"), rel
+            assert not _head(rel)[0].startswith("# Rewritten by nbxtensor"), rel
             assert re.search(r"copyright", "\n".join(_head(rel)), re.I), rel
 
 
 def test_an_unsure_file_is_left_without_a_neurobrix_header():
     for rel, _, _, cls in ROWS:
         if cls == "UNSURE":
-            assert not _head(rel)[0].startswith(("# Rewritten by NeuroBrix", "# Copyright NeuroBrix")), rel
+            assert not _head(rel)[0].startswith(("# Rewritten by nbxtensor", "# Copyright nbxtensor")), rel
 
 
 def test_no_third_party_notice_text_was_shortened():

@@ -29,9 +29,9 @@ def _gpu_or_skip():
     try:
         from nbxtensor.backend.runtime import gpu_backend
         if gpu_backend() is None:
-            pytest.skip("no GPU backend the engine can resolve")
+            pytest.skip("no GPU backend the library can resolve")
     except Exception:
-        pytest.skip("no GPU backend the engine can resolve")
+        pytest.skip("no GPU backend the library can resolve")
 
 
 def _ulps(a: np.ndarray, b: np.ndarray) -> np.ndarray:

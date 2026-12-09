@@ -14,8 +14,8 @@ vs the numpy dequant, and RTN+min group error is within the int4
 asymmetric bound (|err| <= scale/2).
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_dequant_gemv_parity.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_dequant_gemv_parity.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_dequant_gemv_parity.py -v
+  - script:  PYTHONPATH=src python3 tests/test_dequant_gemv_parity.py
 """
 from __future__ import annotations
 

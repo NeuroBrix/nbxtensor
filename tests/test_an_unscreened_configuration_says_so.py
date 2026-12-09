@@ -1,7 +1,7 @@
 """A configuration seated without an oracle is recorded as what it is.
 
 The owner's ruling, 2026-09-12: the bare consensus screen may go on ranking by
-speed — the engine must never refuse to run — but it may no longer produce a
+speed — the library must never refuse to run — but it may no longer produce a
 verdict that reads as a validation. The distinction to hold is between *"this
 configuration was validated"* and *"this configuration was the fastest among
 candidates nobody verified"*. Until this record existed the two were written the
@@ -14,7 +14,7 @@ Three things this pins, because the ruling has three parts:
 * it cannot reach the certified directory, which is a different path filled only
   by certified tuning and its own fp64 oracle.
 
-Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_an_unscreened_configuration_says_so.py
+Run: PYTHONPATH=src python -m pytest tests/test_an_unscreened_configuration_says_so.py
 """
 from __future__ import annotations
 

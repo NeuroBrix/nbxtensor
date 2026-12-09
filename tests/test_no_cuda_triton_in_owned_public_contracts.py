@@ -3,7 +3,7 @@
 Covers the host, device, memory, I/O, random, terminal, interop, inspection, and
 profile modules via AST inspection so it runs on any host without a GPU.
 The OFFENDERS set shrinks only: new leaks fail CI, and coordinated renames with
-ops/ and the engine must remove the corresponding entry from OFFENDERS.
+ops/ and the library must remove the corresponding entry from OFFENDERS.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 
 FORBIDDEN = re.compile(r"(cuda|triton)", re.IGNORECASE)
 
-# Coordinated renames shared with ops/ and the engine; shrinks only.
+# Coordinated renames shared with ops/ and the library; shrinks only.
 OFFENDERS: set[str] = set()
 
 

@@ -76,7 +76,7 @@ def test_the_reader_sees_a_device_held_in_a_variable_and_lets_a_dtype_cast_pass(
 
 def test_no_upload_in_the_library_is_written_as_from_numpy_then_to_a_device():
     """The library's own source only, found from this file (tests/ beside src/): a walk out of the repository by a
-    guessed layout read the engine's files on one machine and nothing at all on another."""
+    guessed layout read the library's files on one machine and nothing at all on another."""
     import ast
     from pathlib import Path
     import nbxtensor

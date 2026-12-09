@@ -123,7 +123,7 @@ def test_no_weight_rounds_the_row_once_at_the_store(out_name):
 
 
 # The DECLARED weight dtype (`rms_norm(..., weight_dtype=)`): a caller that binds a half weight in fp32 once at load
-# (the engine's fp32-constant binding, a per-call cast saved) still declares the dtype the graph gives the weight. The
+# (the library's fp32-constant binding, a per-call cast saved) still declares the dtype the graph gives the weight. The
 # rounding follows the declaration, not the pointer: an fp32 pointer holding bf16 or fp16 values declared half gives the
 # reference's two roundings; declared fp32 (or not declared, with an fp32 pointer) it gives the fp32 product, as before.
 # Through the public wrapper, the launch key of the call unchanged (the declaration is not in it).

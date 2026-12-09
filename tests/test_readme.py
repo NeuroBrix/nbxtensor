@@ -1,7 +1,7 @@
 """Every ```python example of nbxtensor/README.md runs (R-NBXT 10: the README cannot lie).
 
 Each example runs in its own interpreter, as a reader's script would: run inside the suite's process, the settings example's
-`set_store(None)` reset the store the engine had set and every later test of that process read an empty certified directory
+`set_store(None)` reset the store the library had set and every later test of that process read an empty certified directory
 (the reference Apple Silicon host's RUN 41a, 2026-11-05: test_the_live_directory_s_proofs_are_all_labelled red in the suite, green alone)."""
 import os
 import re

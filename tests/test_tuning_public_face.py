@@ -100,8 +100,13 @@ def test_tuning_lazy_imports_resolve_all_symbols():
 def test_tuning_without_matrix_unit_suppresses_and_restores():
     from nbxtensor._impl.ops import matrix_units
 
+    from pathlib import Path
+    volta = Path(__file__).resolve().parents[1] / "src" / "nbxtensor" / "backend" / "devices" / "nvidia" / "volta.yml"
     prev = matrix_units._OVERRIDE
-    with tuning.without_matrix_unit():
-        assert tuning.matrix_unit() == {}
-        assert matrix_units.matrix_unit() == {}
+    with tuning.bind_hardware_file(volta):
+        assert tuning.matrix_unit()
+        with tuning.without_matrix_unit():
+            assert tuning.matrix_unit() == {}
+            assert matrix_units.matrix_unit() == {}
+        assert tuning.matrix_unit()
     assert matrix_units._OVERRIDE is prev

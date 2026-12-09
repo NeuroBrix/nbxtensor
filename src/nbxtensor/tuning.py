@@ -342,7 +342,9 @@ def autotuner(kernel_qual_name: str) -> Any:
 
 @contextmanager
 def without_matrix_unit() -> Iterator[None]:
-    """Temporarily suppress the active matrix unit (answering `{}`) for tl.dot key/route checks."""
+    """Temporarily suppress the active matrix unit (answering `{}`) for tl.dot key/route checks.
+
+    Process-wide (not thread-local); nests cleanly by restoring the previous override on exit."""
     from nbxtensor._impl.ops import matrix_units
     prev = matrix_units._OVERRIDE
     matrix_units._OVERRIDE = {}

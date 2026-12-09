@@ -59,7 +59,7 @@ def test_names_the_refusal_recognises_missing_driver_library(monkeypatch):
         _stub_driverless(monkeypatch, message=_ERR35, driver_loads=False)
         msg = (
             "DeviceFactUnreadable: ZERO FALLBACK: the cuda device fact 'unified_memory' cannot be read: "
-            "RuntimeError: NeuroBrix launcher: the CUDA driver library not found (tried ['libcuda.so.1', 'libcuda.so'])"
+            "RuntimeError: nbxtensor launcher: the CUDA driver library not found (tried ['libcuda.so.1', 'libcuda.so'])"
         )
         assert _no_device._names_the_refusal(msg)
     finally:

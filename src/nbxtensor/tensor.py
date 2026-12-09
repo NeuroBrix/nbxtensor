@@ -753,7 +753,7 @@ class Tensor(_TensorBase):
 
     @staticmethod
     def from_numpy(arr, dtype: 'Optional[DType]' = None, device=None) -> 'Tensor':
-        """Load numpy array to GPU. For weight loading from safetensors.
+        """Load a NumPy array onto a GPU device, or wrap it on `"cpu"` without a GPU runtime (shares contiguous host memory).
 
         `device` (an index or "cuda:N"; anything else is refused by name): the device the array is placed on —
         it is SELECTED first. Without it the array lands on the CURRENT device, whatever a call before left
@@ -798,9 +798,8 @@ class Tensor(_TensorBase):
         arr_c = np.ascontiguousarray(arr)
         nbytes = arr_c.nbytes
         shape = arr_c.shape
-        if (isinstance(device, str) and device.strip().lower().split(":")[0] == "cpu") or (
-            getattr(device, "kind", None) == "cpu"
-        ):
+        from nbxtensor.functional._door import _is_cpu_device
+        if _is_cpu_device(device):
             return Tensor(
                 arr_c.ctypes.data if nbytes else 0,
                 shape,

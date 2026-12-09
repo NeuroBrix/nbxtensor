@@ -18,7 +18,7 @@ itself and pins the two failure modes consensus cannot see:
 Plus the control that matters most for a guard installed on a hot path: with no
 oracle provider, nothing changes at all.
 
-Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_the_oracle_overrules_the_vote_in_the_screen.py
+Run: PYTHONPATH=src python -m pytest tests/test_the_oracle_overrules_the_vote_in_the_screen.py
 """
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def test_a_healthy_space_is_untouched_by_the_overrule(screen, library_log):
 
 def test_without_a_provider_the_consensus_decides_exactly_as_before(screen, library_log):
     """The hot path pays one `is None`. With no oracle the majority wins — the
-    behaviour the engine has shipped since 2026-09-07, unchanged."""
+    behaviour the library has shipped since 2026-09-07, unchanged."""
     produces = {"m0": WRONG, "m1": WRONG, "m2": WRONG, "ok0": RIGHT, "ok1": RIGHT}
     kept = screen(produces, None)
     assert {c.name for c in kept} == {"m0", "m1", "m2"}, (

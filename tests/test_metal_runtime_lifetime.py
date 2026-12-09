@@ -47,9 +47,9 @@ def test_a_launch_still_works_after_the_runtime_is_reset():
     from nbxtensor.backend import launcher
     from nbxtensor._impl.ops.elementwise_wrappers import add
 
-    # The engine installs the launcher from kernels/dispatch.py; a test
+    # The engine installs the launcher from ops/dispatch.py; a test
     # that reaches for a wrapper directly must install it too, or it
-    # exercises upstream Triton's launch path instead of the engine's.
+    # exercises upstream Triton's launch path instead of the library's.
     launcher.install()
 
     def one_round():
@@ -79,9 +79,9 @@ def test_resetting_the_runtime_clears_every_cache_that_holds_it():
     from nbxtensor.backend import launcher
     from nbxtensor._impl.ops.elementwise_wrappers import add
 
-    # The engine installs the launcher from kernels/dispatch.py; a test
+    # The engine installs the launcher from ops/dispatch.py; a test
     # that reaches for a wrapper directly must install it too, or it
-    # exercises upstream Triton's launch path instead of the engine's.
+    # exercises upstream Triton's launch path instead of the library's.
     launcher.install()
     add(x, x)
     # The archived fork's driver held its own kernel/library caches and this

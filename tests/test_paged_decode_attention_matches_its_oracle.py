@@ -29,7 +29,7 @@ from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers
 from nbxtensor._impl.ops.paged_decode_attn import PAGED_DECODE_TILE_CANDIDATES
 
 # fp16 K/V, fp32 accumulation over a few thousand positions: a correct kernel sits at a few 1e-4 relative (the
-# contiguous vector decode kernel's oracle bound, tests/unit/kernels/test_decode_vec_oracle.py).
+# contiguous vector decode kernel's oracle bound, tests/test_decode_vec_oracle.py).
 BOUND = 2e-03
 
 _NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4), DType.int32: (np.int32, 4)}

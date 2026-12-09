@@ -37,7 +37,7 @@ oracle contradicts is never seated, whatever the vote says.** Exercised against
 a simulated foreign space — a majority that is wrong — because that is the space
 we cannot run.
 
-Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_screen_is_checked_against_an_oracle.py
+Run: PYTHONPATH=src python -m pytest tests/test_screen_is_checked_against_an_oracle.py
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """`nbxtensor.interop.from_dlpack`: another library's array taken in through DLPack, read with ctypes, no producer
-imported (numpy here; torch in the engine's own test).
+imported (numpy here; torch in the library's own test).
 
-Before (audit 2026-11-12): the engine converted foreign tensors in four places, three of which ignored strides, so a
+Before (audit 2026-11-12): the library converted foreign tensors in four places, three of which ignored strides, so a
 transposed or reversed view arrived in its buffer's order instead of the order it shows.
 
 What this test does if the code is wrong: a transposed, a reversed or a sliced view reads back in the wrong order; a

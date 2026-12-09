@@ -16,7 +16,7 @@ the boundary alike. Seen RED with the int32 program id restored (2026-09-26,
 card 2), GREEN with the widened one. Skipped, and said, without room for the
 map.
 
-    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/unit/kernels/test_the_conv_bias_reaches_past_two_billion_elements.py -p no:cacheprovider
+    CUDA_VISIBLE_DEVICES=2 PYTHONPATH=src pytest tests/test_the_conv_bias_reaches_past_two_billion_elements.py -p no:cacheprovider
 """
 from __future__ import annotations
 

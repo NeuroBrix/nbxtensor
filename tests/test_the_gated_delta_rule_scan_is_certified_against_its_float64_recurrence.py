@@ -1,6 +1,6 @@
 """The gated delta rule's serial scan (`ops.gated_delta_rule.gated_delta_rule_scan_kernel`) is certifiable: the harness
 synthesises a census key (`autotune_harness.synthesize`, its `_gdr` family) and measures every candidate against the
-float64 recurrence (`oracles.fp64.delta_rule_oracle`). Before, the table had no family for it, the engine's certifier
+float64 recurrence (`oracles.fp64.delta_rule_oracle`). Before, the table had no family for it, the library's certifier
 stopped on "no synthesizer for ...gated_delta_rule_scan_kernel", and every model using the op swept it at first run.
 
 - The oracle IS the recurrence of the kernel and of the PyTorch branch (`S' = exp(g) S`, `u = beta (v - S'^T k)`,

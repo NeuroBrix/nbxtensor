@@ -1,6 +1,6 @@
 """`nbxtensor.memory.memory_pool.break_aliases`: before tensors are freed, every other entry of the same list or dict
-that views one of their allocations is replaced by its `contiguous()`; the engine's weight eviction (zero3) calls it
-over its arena or its store. It lived in the engine twice (triton/sequence.py and triton/sequential.py) until
+that views one of their allocations is replaced by its `contiguous()`; the library's weight eviction (zero3) calls it
+over its arena or its store. It lived in the library twice (triton/sequence.py and triton/sequential.py) until
 2026-11-12.
 
 What this test would do if the code were wrong: a strided view of a freed weight left in place (it would read freed

@@ -1,9 +1,9 @@
 """`nbxtensor.device` is the application's door to the devices: each name answers from the allocator that holds the
 mechanism, with the same arguments, and a refusal of the runtime reaches the caller unchanged.
 
-Before (2026-11-13): the engine called `DeviceAllocator.set_device`, `get_device`, `ensure_launch_device`,
+Before (2026-11-13): the library called `DeviceAllocator.set_device`, `get_device`, `ensure_launch_device`,
 `sync_device`, `device_synchronize`, `mem_get_info`, `device_count` and `most_free_device` itself, 64 times in 25
-files: the library's allocator class used as the engine's device API (the red line: the engine keeps policy and asks
+files: the library's allocator class used as the library's device API (the red line: the library keeps policy and asks
 the library through its public names).
 
 What this test does if the code is wrong: a name calls another method, drops or changes its argument, or swallows a

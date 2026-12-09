@@ -15,8 +15,8 @@ moe_align_block_size brick and the W4 kernel's output is checked
 non-trivial per expert.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_fused_moe_wna16_parity.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_fused_moe_wna16_parity.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_fused_moe_wna16_parity.py -v
+  - script:  PYTHONPATH=src python3 tests/test_fused_moe_wna16_parity.py
 """
 from __future__ import annotations
 

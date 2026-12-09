@@ -2,7 +2,7 @@
 one included), never leaf by leaf; and a description handed as a mapping names its file (`where=`), so the stated-vs-
 read warning of two families with the same mismatch is said once for EACH, naming each.
 
-The fault this holds shut, on the engine's Triton twin: a measured `memory.compiled_op_workspace` of `{}` gave no
+The fault this holds shut, on the library's Triton twin: a measured `memory.compiled_op_workspace` of `{}` gave no
 key at all (an empty mapping has no leaf) and the op-workspace reader refused it; a measured table was merged leaf by
 leaf into a stated one instead of the stated one being kept whole. The PyTorch twin's mirror already takes a measured
 key whole: the two must resolve one table identically."""

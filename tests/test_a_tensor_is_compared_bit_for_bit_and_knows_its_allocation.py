@@ -1,6 +1,6 @@
-"""`Tensor.bits`, `same_bits`, `storage_root` and `shares_storage`: what the engine's invariant state asks before it
+"""`Tensor.bits`, `same_bits`, `storage_root` and `shares_storage`: what the library's invariant state asks before it
 reuses a kept result (the same inputs, bit for bit) and before it keeps one (does the kept value view an input's
-memory). They lived in the engine (triton/sequence.py `_nbx_bits` / `_nbx_same_bits` / `_nbx_shares_storage`) until
+memory). They lived in the library (triton/sequence.py `_nbx_bits` / `_nbx_same_bits` / `_nbx_shares_storage`) until
 2026-11-12.
 
 What this test would do if the code were wrong: `same_bits` true for +0.0 against -0.0, for another shape, dtype or a

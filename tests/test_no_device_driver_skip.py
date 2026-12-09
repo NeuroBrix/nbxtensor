@@ -16,7 +16,7 @@ def test_names_the_refusal_matches_driver_cuinit_no_device(monkeypatch) -> None:
     try:
         assert _no_device._names_the_refusal(
             "DeviceFactUnreadable: ZERO FALLBACK: the cuda device fact 'unified_memory' cannot be read: "
-            "DeviceStatusError: NeuroBrix launcher: cuInit failed (100: no CUDA-capable device is detected)"
+            "DeviceStatusError: nbxtensor launcher: cuInit failed (100: no CUDA-capable device is detected)"
         )
         assert _no_device._names_the_refusal("cudaGetDeviceCount failed (error 100)")
         assert not _no_device._names_the_refusal("cuInit failed (999: unknown error)")

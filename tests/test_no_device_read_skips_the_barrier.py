@@ -19,7 +19,7 @@ the same through the oracle's path as through the copy path. A test that named
 bf16 in its assertion would pass the day someone adds fp8 and be useless.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-    tests/unit/kernels/test_no_device_read_skips_the_barrier.py -v
+    tests/test_no_device_read_skips_the_barrier.py -v
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _owns_its_cache(tmp_path, monkeypatch):
 
 def _dtypes():
     """Every dtype the oracle may be handed, named from the enum and not
-    listed here, so a dtype added to the engine cannot stay untested."""
+    listed here, so a dtype added to the library cannot stay untested."""
     from nbxtensor.dtype.nbx_dtype import DType
     wanted = ("float32", "float16", "bfloat16")
     return [getattr(DType, n) for n in wanted if hasattr(DType, n)]

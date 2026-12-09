@@ -90,7 +90,7 @@ def test_a_directory_that_is_no_path_is_refused():
 
 
 def test_the_prefix_the_engine_once_had_in_the_source_is_walked_only_when_the_engine_registers_it(monkeypatch):
-    """The module prefix the library carried for the engine (qa on 1217) walks nothing now: the registration is the way."""
+    """The module prefix the library carried for the library (qa on 1217) walks nothing now: the registration is the way."""
     engines = _module_with_a_tuner(monkeypatch, "neurobrix.kernels.ops.a_kernel_file")
     assert not _walked(engines)
     AC.register_kernel_module_prefix("neurobrix.kernels.ops.")

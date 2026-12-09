@@ -15,7 +15,7 @@ variable is unset. A 1-D target is NOT exempt here: `NBXTensor.view` does not va
 so a wrong 1-D length is an invention too.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-  tests/unit/kernels/test_the_mode2_reshape_report_counts_inventions_not_inferences.py -v
+  tests/test_the_mode2_reshape_report_counts_inventions_not_inferences.py -v
 """
 from __future__ import annotations
 

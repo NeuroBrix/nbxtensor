@@ -28,8 +28,8 @@ same derivation as the matmul family, with `test_bound_is_not_vacuous`
 holding both ends.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_conv_index_correctness.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_conv_index_correctness.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_conv_index_correctness.py -v
+  - script:  PYTHONPATH=src python3 tests/test_conv_index_correctness.py
 """
 from __future__ import annotations
 

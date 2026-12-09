@@ -5,7 +5,7 @@ by 41 % (one cudaMalloc + one cudaFree per op output, 82 s of host API
 time on a 172 s run). Turning it on by default needed two more bricks,
 found by the re-attribution run itself: the pool parked the LOAD phase's
 temporaries, and the first attention chunk's autotune benchmark (a
-256 MiB allocation the engine does not own) found 121 MiB free on a
+256 MiB allocation the library does not own) found 121 MiB free on a
 32 GB card.
 
 Pins (CPU-only — no device, no driver):
@@ -22,8 +22,8 @@ Pins (CPU-only — no device, no driver):
      a block larger than the whole cap is never parked.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_alloc_pool_gate.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_alloc_pool_gate.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_alloc_pool_gate.py -v
+  - script:  PYTHONPATH=src python3 tests/test_alloc_pool_gate.py
 """
 from __future__ import annotations
 

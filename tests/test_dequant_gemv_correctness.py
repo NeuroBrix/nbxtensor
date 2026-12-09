@@ -26,7 +26,7 @@ and so would that check.
 
 A reference computed from the PACKED BYTES the kernel receives, unpacked
 and dequantised in float64 from the format definition, with **no
-NeuroBrix kernel anywhere in the reference path**, at the real shapes of
+nbxtensor kernel anywhere in the reference path**, at the real shapes of
 the published artifact.
 
 If the kernel and the numpy packer shared a misunderstanding of the
@@ -50,8 +50,8 @@ asserts it is above one fp16 rounding unit and far below the size of
 defect this audit exists to catch.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_dequant_gemv_correctness.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_dequant_gemv_correctness.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_dequant_gemv_correctness.py -v
+  - script:  PYTHONPATH=src python3 tests/test_dequant_gemv_correctness.py
 """
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ def _pack_int4_g128(w: np.ndarray):
 
 def _dequant_float64(packed, scales, mins) -> np.ndarray:
     """THE INDEPENDENT REFERENCE. Unpack and dequantise in float64 from
-    the packed bytes alone — no NeuroBrix kernel touches this path."""
+    the packed bytes alone — no nbxtensor kernel touches this path."""
     Kp, N = packed.shape
     K = Kp * PACK
     q = np.zeros((K, N), dtype=np.uint32)

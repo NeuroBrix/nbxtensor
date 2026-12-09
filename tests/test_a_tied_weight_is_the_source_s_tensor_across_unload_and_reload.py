@@ -1,15 +1,15 @@
 """`memory.bind_tied(weights, param, source_weights, source_key)`: a weight table's entry `param` made an ALIAS of the
-tensor another table holds at `source_key` (no copy, no allocation) and kept across the unloads and reloads the engine
-really makes (`release_weights`, `join_weights`, and the engine's own bind again at each request).
+tensor another table holds at `source_key` (no copy, no allocation) and kept across the unloads and reloads the library
+really makes (`release_weights`, `join_weights`, and the library's own bind again at each request).
 
 The sources here are the real thing: a safetensors shard written by the test, read through the library's own
 placement (`io.safetensors.place_in_arena`) into a `ComponentArena` sized by `WeightArenas`, the table's "_arenas"
-the arena's only reference — exactly the engine's loader. A weight there is a Tensor over a sub-allocation that
+the arena's only reference — exactly the library's loader. A weight there is a Tensor over a sub-allocation that
 holds NO reference to its arena, so a tie that kept only the tensor would read freed memory once the source's table
 lets go of "_arenas". Each cell checks that fact, not luck: the alias's address lies inside a block the allocator
 still holds (`blocks_in_use`), and its values are the shard's after a same-size allocation filled with a sentinel.
 
-The orders replayed are the engine's: the text flow releases the language model at each request's end while the head
+The orders replayed are the library's: the text flow releases the language model at each request's end while the head
 stays loaded (triton/flow/autoregressive.py:344, :829-835), then reloads it and binds the ties again; a consumer and
 its source both released and reloaded; a tie inside one component; a consumer's dict replaced after its load
 (graph_executor.py `_reconcile_weight_keys`).
@@ -56,7 +56,7 @@ def _write_shard(path, arrays):
 
 
 def _load_shard(path):
-    """The shard loaded as the engine's loader does: sized by `WeightArenas`, one `ComponentArena` on the current
+    """The shard loaded as the library's loader does: sized by `WeightArenas`, one `ComponentArena` on the current
     device, each tensor placed by the library's `place_in_arena`, the arenas under "_arenas" (their only reference)."""
     with open(path, "rb") as f:
         (hsize,) = struct.unpack("<Q", f.read(8))
@@ -152,7 +152,7 @@ def test_the_bytes_are_counted_once_where_they_are(tmp_path):
 
 def test_the_text_flow_s_order_rebinds_the_head_to_the_reloaded_language_model(tmp_path):
     """The LM released at the request's end with the head loaded (autoregressive.py:344), reloaded at the next one
-    the engine's way (a new dict), then the twin's per-request bind: the head aliases the NEW tensor and the old
+    the library's way (a new dict), then the twin's per-request bind: the head aliases the NEW tensor and the old
     arena is freed. Several requests in a row keep nothing behind."""
     from nbxtensor.memory import tied
     parked = len(tied._PARKED)
@@ -242,7 +242,7 @@ def test_a_replaced_dict_is_neither_kept_nor_written(tmp_path):
     marker = Marker()
     head["marker"] = marker
     probe = weakref.ref(marker)
-    renamed = {k: v for k, v in head.items() if k != "marker"}              # the engine's `self._weights = new`
+    renamed = {k: v for k, v in head.items() if k != "marker"}              # the library's `self._weights = new`
     kept_lm = dict(lm)                                                       # an old source dict the test keeps
     snapshot = {k: id(v) for k, v in kept_lm.items()}
     del head, marker

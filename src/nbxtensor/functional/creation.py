@@ -7,7 +7,7 @@ from typing import Optional, Sequence
 
 from nbxtensor.device import Device as _Device
 from nbxtensor.dtype.nbx_dtype import DType as _DType
-from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
+from nbxtensor.functional._door import _dtype, _is_cpu_device, _op, _placement, _refuse
 
 _ORIG_OP = _op
 _FAST_INIT = False
@@ -50,12 +50,6 @@ __all__ = ["tensor", "from_numpy", "zeros", "ones", "full", "empty", "arange", "
            "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
 
 
-def _is_cpu_device(device) -> bool:
-    return (isinstance(device, str) and device.strip().lower().split(":")[0] == "cpu") or (
-        isinstance(device, _Device) and device.kind == "cpu"
-    )
-
-
 def _scalar_dtype(value):
     """torch's dtype for a Python scalar: bool -> bool, int -> int64, float -> float32 (the default float dtype)."""
     from nbxtensor.dtype.nbx_dtype import DType
@@ -80,7 +74,7 @@ def tensor(data, dtype=None, device=None):
     where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.tensor")
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
-        arr = data
+        arr = np.array(data, copy=True)
     else:
         arr = np.asarray(data)
         kinds = {"b": "bool", "i": "int64", "u": "int64", "f": "float32", "c": "complex64"}
@@ -98,7 +92,10 @@ def tensor(data, dtype=None, device=None):
 
 
 def from_numpy(arr, device=None, dtype=None):
-    """A tensor holding the elements of NumPy array `arr` on `device` (including `"cpu"` without a GPU runtime)."""
+    """Wrap or copy NumPy array `arr` onto `device` (no op: wraps via `Tensor.from_numpy`).
+
+    When `device="cpu"`, shares memory with `arr` (when contiguous) without requiring a GPU runtime;
+    unlike `nbxtensor.tensor(..., device="cpu")`, which always copies."""
     from nbxtensor.tensor import Tensor
     where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.from_numpy")
     return Tensor.from_numpy(arr, dtype=dtype, device=where)

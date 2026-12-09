@@ -1,7 +1,7 @@
 """nbxtensor asks for triton only on the platforms PyPI publishes triton for, so it installs everywhere else. PyPI's
 triton files are manylinux x86_64 and aarch64 wheels alone (triton 3.9.0 and every release before it, no sdist): a
 plain "triton" made `pip install nbxtensor` ResolutionImpossible on a clean macOS venv (the reference Apple Silicon host, 2026-11-06 23:03), and
-"triton; platform_system != 'Darwin'" left it with no solution on native Windows (win_amd64, 2026-11-18), the engine
+"triton; platform_system != 'Darwin'" left it with no solution on native Windows (win_amd64, 2026-11-18), the library
 with it. The Metal Triton is built from source (Triton with TRITON_EXT_ENABLED=1 and triton-ext's AppleGPU backend);
 where Triton is absent the library refuses by name with what to install (backend/metal_backend).
 

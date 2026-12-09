@@ -11,8 +11,8 @@ What this test does if the code is wrong: the strided cases read the wrong bytes
 contiguous case keeps the old behaviour honest.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_a_first_frame_upsample_reads_its_strides.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_a_first_frame_upsample_reads_its_strides.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_a_first_frame_upsample_reads_its_strides.py -v
+  - script:  PYTHONPATH=src python3 tests/test_a_first_frame_upsample_reads_its_strides.py
 """
 from __future__ import annotations
 import nbxtensor.backend.runtime as _nbx_runtime
@@ -31,7 +31,7 @@ import numpy as np
 
 
 def _gpu_available() -> bool:
-    """Whether the ENGINE has a GPU, asked of the engine (not of a vendor tool)."""
+    """Whether the ENGINE has a GPU, asked of the library (not of a vendor tool)."""
     import pytest
 
     nbx = pytest.importorskip("nbxtensor.tensor")

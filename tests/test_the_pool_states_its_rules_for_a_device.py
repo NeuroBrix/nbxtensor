@@ -1,5 +1,5 @@
 """`memory.pool.parks_freed_blocks`, `parked_cap_bytes`, `fit_slack`: the pool's rules for a device, answered by the library from
-the device's file — the allocator's switch and cap, and what a planner prices the pool by. The NeuroBrix planner
+the device's file — the allocator's switch and cap, and what a planner prices the pool by. The nbxtensor planner
 (Prism) read the same keys and the same switch a second time from its own copy of the reading until 2026-11-12.
 
 What this test would do if the code were wrong: the switch read off when it is on (or the reverse), a cap where the

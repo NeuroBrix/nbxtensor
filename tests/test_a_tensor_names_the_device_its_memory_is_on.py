@@ -1,4 +1,4 @@
-# Copyright NeuroBrix, Apache-2.0
+# Copyright nbxtensor, Apache-2.0
 """A tensor's `device` is a `nbxtensor.Device`: the card its memory is on, by the backend in force and the
 allocator's index, or the host. It used to return the tensor itself, whose `index` was 0 on every card. Each act has
 one name: the old movers and readers are gone, and `to_device` refuses what is not a device of this backend."""

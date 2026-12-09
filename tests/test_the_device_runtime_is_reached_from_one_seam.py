@@ -133,7 +133,7 @@ def test_no_other_module_reaches_the_device_runtime_directly():
     The kernels and the wrappers use Tensor; if another module starts
     loading `libcudart` itself, the port has two coupling points instead of
     one."""
-    # the library's own package: the engine that uses it is held to the same seam by its own suite
+    # the library's own package: the library that uses it is held to the same seam by its own suite
     # the nbxtensor package itself, where it lives: the source tree or an installed
     # site-packages, never the directory around it (other packages are not ours to scan)
     roots = (Path(inspect.getfile(nbxtensor)).resolve().parent,)
@@ -207,7 +207,7 @@ _SELECTION_CONDITIONS = {
 def test_backend_selection_is_data_not_branching():
     """Selection walks the backend TABLE (the vendor runtime libraries each
     entry names) and the device probes' table, and never asks Triton's driver
-    — whose backend probes import torch (R33, universal since 2026-09-05).
+    — whose backend probes import torch (backend isolation, universal since 2026-09-05).
     Adding a backend is adding data: every condition selection tests is named
     above, so a new one fails here instead of growing in silence."""
     import textwrap

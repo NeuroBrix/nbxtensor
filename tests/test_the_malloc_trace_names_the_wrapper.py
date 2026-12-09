@@ -1,6 +1,6 @@
-"""The malloc trace (NBX_MALLOC_TRACE) names the frame that asked for the memory: a wrapper of the library or the engine
+"""The malloc trace (NBX_MALLOC_TRACE) names the frame that asked for the memory: a wrapper of the library or the library
 that calls it, never the allocator, the pool or the tensor themselves. It keyed on 'neurobrix' alone until the library
-moved out of the engine (M1, 2026-10-28): every wrapper frame was skipped and each site named the engine loop instead.
+moved out of the library (M1, 2026-10-28): every wrapper frame was skipped and each site named the library loop instead.
 
 What this test would do if the code were wrong: a library wrapper not taken for a site, the allocator taken for one,
 or an engine file named by a tree that happens to be called nbxtensor (red)."""

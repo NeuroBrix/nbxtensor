@@ -1,7 +1,7 @@
 """The three kernels of the chunked gated delta rule are certifiable: the harness synthesises each census key
 (`autotune_harness.synthesize`, its `_gdr_chunked` family) through the op's own chunked wrapper, and judges every
 candidate against the kernel's own STAGE in float64 from the launch's own operands (`launch_oracle`, the screen's
-entries `screen_oracle.ORACLES`), every buffer it writes. Before, the table had no family for them and the engine's
+entries `screen_oracle.ORACLES`), every buffer it writes. Before, the table had no family for them and the library's
 certifier stopped on "no synthesizer for ...gated_delta_rule_chunk_*_kernel".
 
 - Each census key is the launch the wrapper forms, drawn at its census cell, filed under the screen's main output.

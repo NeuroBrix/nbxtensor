@@ -3,7 +3,7 @@
 through `backend.launcher` or `DeviceAllocator`.
 
 Before (2026-11-13): the certifier built `<backend>-<arch>` from `backend.launcher.target` and `arch_name` itself and
-read `DeviceAllocator.pool_stats` directly (the red line: the engine asks the library through its public names).
+read `DeviceAllocator.pool_stats` directly (the red line: the library asks the library through its public names).
 
 What this test does if the code is wrong: a door missing, a name built from another field, a counter set handed out
 as the pool's own dict, or a driver's refusal swallowed — red.

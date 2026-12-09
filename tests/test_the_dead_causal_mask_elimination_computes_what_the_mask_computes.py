@@ -1,4 +1,4 @@
-"""The dead-causal-mask elimination (the engine's sequence pass `_eliminate_dead_causal_mask_ops`) rewrites
+"""The dead-causal-mask elimination (the library's sequence pass `_eliminate_dead_causal_mask_ops`) rewrites
 SDPA(q, k, v, attn_mask = where(logical_not(tril(ones(N, N))), -inf, 0)) into SDPA(q, k, v, is_causal=True): the
 library's causal attention must compute what the masked one computes, bit for bit (project lead 23/11/2026: an
 elimination is checked like a fusion). Square prefill (the only shape the [N, N] chain forms), bf16 and fp32."""

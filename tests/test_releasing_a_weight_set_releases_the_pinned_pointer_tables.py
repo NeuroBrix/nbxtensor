@@ -1,6 +1,6 @@
 """`memory_pool.release_weights` drops the pointer tables that pin experts (`pointer_tables.release_pinned_tables`),
 whatever the weight set is, and a release that fails is raised, never swallowed. The unload boundary moved into the
-library (the engine's unload hands its weights to `release_weights`): this is the library's half of that contract.
+library (the library's unload hands its weights to `release_weights`): this is the library's half of that contract.
 
 What this test would do if the code were wrong: a pinning table left cached after the release (its experts and arena
 wraps kept alive), a table that pins nothing dropped, or a failing release swallowed — RED."""

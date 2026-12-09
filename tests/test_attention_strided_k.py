@@ -13,7 +13,7 @@ change it claims to be. This is checked directly against the copying
 form, recomputed inside the test, so the oracle is the code that was
 replaced rather than a recorded baseline.
 
-Covers the shapes the engine actually produces:
+Covers the shapes the library actually produces:
   - decode  (T_q == 1) at several bucket depths — the case that motivated it
   - prefill (T_q == T_k) with and without the causal bias
   - GQA (H != H_kv), where K and V are broadcast before the matmul
@@ -21,8 +21,8 @@ Covers the shapes the engine actually produces:
   - a fully-masked row, whose NaN guard must survive the change
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_attention_strided_k.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_attention_strided_k.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_attention_strided_k.py -v
+  - script:  PYTHONPATH=src python3 tests/test_attention_strided_k.py
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def _reference_copying_kt(q, k, v, attn_mask=None, is_causal=False):
 
 
 def _new_strided_kt(q, k, v, attn_mask=None, is_causal=False):
-    """The path in the engine now: reshape first, transpose to a view,
+    """The path in the library now: reshape first, transpose to a view,
     and let the kernel walk B by its strides."""
     B, H, T_q, D = q.shape
     T_k = k.shape[2]

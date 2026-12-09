@@ -44,7 +44,7 @@ WHAT THE CHANGE IS WORTH ANYWAY, measured on a V100 (Cin=Cout=8, 16x16, k=3, str
     bfloat16    3.345e-03   2.687e-03     -20 %
 
 An fp32 product is strictly more accurate than a narrow one, and the accumulator was ALREADY
-fp32, so it costs nothing on any backend (R23). That is the whole case for it: an accuracy
+fp32, so it costs nothing on any backend (vendor capability). That is the whole case for it: an accuracy
 gain at zero cost, and one less kernel carrying a shape we now know can miscompile somewhere.
 
 THE GATE IS THE INVARIANT, NOT THE IMPROVEMENT

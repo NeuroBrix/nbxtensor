@@ -18,7 +18,7 @@ cuda and hip it is 16 and nothing changes -- this must stay numerically and
 structurally inert there.
 
 Runnable: PYTHONPATH=src python3 -m pytest \
-    tests/unit/kernels/test_fa_tile_floor_is_a_capability.py -v
+    tests/test_fa_tile_floor_is_a_capability.py -v
 """
 from __future__ import annotations
 

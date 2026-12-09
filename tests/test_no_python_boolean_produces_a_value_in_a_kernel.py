@@ -12,7 +12,7 @@ through the module's imports, so `import triton as t` and `@t.jit` is a kernel t
 
 The engine's gate reads the library's `ops` kernels too (its OPS_DIRS) and was red on `ops/gemv_vec.py`, which carried
 `tl.static_assert(BLOCK_K >= K_SUB and BLOCK_K % K_SUB == 0, ...)` (engine census, Mac M4 Pro, 2026-11-19); the library
-held no test of its own for it, so the library alone, without the engine beside it, did not gate its own kernels.
+held no test of its own for it, so the library alone, without the library beside it, did not gate its own kernels.
 
 What this test would do if the code were wrong: a kernel with `and` / `or` producing a value is named with its line."""
 import ast

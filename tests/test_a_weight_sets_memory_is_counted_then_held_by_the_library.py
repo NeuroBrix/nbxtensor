@@ -2,8 +2,8 @@
 block at the arenas' alignment, one arena per device and one host block allocated once, the host block page-locked
 once its weights are written.
 
-Before (2026-11-13): the engine's Triton loader counted the aligned bytes, built the `ComponentArena`s and the
-`HostPinnedArena` and pinned it itself (the red line: memory is the library's; the engine decides where each weight
+Before (2026-11-13): the library's Triton loader counted the aligned bytes, built the `ComponentArena`s and the
+`HostPinnedArena` and pinned it itself (the red line: memory is the library's; the library decides where each weight
 goes).
 
 What this test does if the code is wrong: a total is not aligned or lands on another device, a device with no bytes

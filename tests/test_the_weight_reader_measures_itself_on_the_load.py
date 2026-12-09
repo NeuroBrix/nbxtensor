@@ -213,7 +213,7 @@ def test_a_window_the_end_of_the_load_reaches_before_it_closes_is_not_judged(mon
     """qa on 1200 (the drain): a window closed at the width-th read ended inside it, whatever was in flight; once the
     load ran out of pieces, an open window measured the load's tail, its width read low and the reader SETTLED a
     doubling or two below the store (store 8, ceiling 8: 8 and 9 pieces settled at 2, 22 and 23 at 4; store 16: 50 and
-    51 at 8), a wrong figure the engine keeps. Now such a window only counts in the bytes: every width judged reads at
+    51 at 8), a wrong figure the library keeps. Now such a window only counts in the bytes: every width judged reads at
     the store's rate for it, min(width, store); a load too short to conclude ends unsettled and says the best width it
     measured, never the next one to try."""
     r = Reader(store)

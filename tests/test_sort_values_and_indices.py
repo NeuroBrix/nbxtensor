@@ -8,7 +8,7 @@ its indices while plausible in its values passes every gate the project
 has. `topk_wrapper` shipped exactly that way in 0.5.1.
 
 It is reached in production through the `aten::sort` dispatch
-(`kernels/dispatch.py`), which is how Ming's windowed-ViT uses it, and
+(`ops/dispatch.py`), which is how Ming's windowed-ViT uses it, and
 through the triton `CombinedSampler`'s top-p filter without a top-k cut.
 
 === WHAT IS CHECKED, SEPARATELY ===
@@ -31,8 +31,8 @@ drawing ordinary normal samples: the sign bit, negative zero, and the
 infinities. Those get their own cases below.
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_sort_values_and_indices.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_sort_values_and_indices.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_sort_values_and_indices.py -v
+  - script:  PYTHONPATH=src python3 tests/test_sort_values_and_indices.py
 """
 from __future__ import annotations
 

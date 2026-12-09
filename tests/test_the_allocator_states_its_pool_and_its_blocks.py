@@ -1,6 +1,6 @@
 """`DeviceAllocator.pool_cached_bytes`, `pool_enabled`, `pool_stats`, `blocks_in_use`: the allocator's figures an
 application reads (a memory line, a forensic dump, a certifier's per-key state) without reaching its private tables.
-Until 2026-11-12 the engine read `_cuda_live_bytes`, `_POOL.cached`, `_POOL.free`, `_cuda_ptr_size` and `_pool_enabled`
+Until 2026-11-12 the library read `_cuda_live_bytes`, `_POOL.cached`, `_POOL.free`, `_cuda_ptr_size` and `_pool_enabled`
 itself, in a dozen places.
 
 What this test would do if the code were wrong: a block a tensor holds missing from `blocks_in_use` or listed at a

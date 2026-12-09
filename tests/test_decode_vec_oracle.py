@@ -21,8 +21,8 @@ Five proofs:
      K/V-sized copies (the kernel's contract with the strided-KV lot).
 
 Runnable two ways:
-  - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/kernels/test_decode_vec_oracle.py -v
-  - script:  PYTHONPATH=src python3 tests/unit/kernels/test_decode_vec_oracle.py
+  - pytest:  PYTHONPATH=src python3 -m pytest tests/test_decode_vec_oracle.py -v
+  - script:  PYTHONPATH=src python3 tests/test_decode_vec_oracle.py
 """
 from __future__ import annotations
 
@@ -205,7 +205,7 @@ def test_decode_vec_routing_three_states(needs_device, declared_profile) -> None
         n0, m0 = calls["n"], calls["math"]
         one_call()                   # default (unset): the vec kernel ON THE MATH ROUTE
         # the vec kernel is the default INSIDE the math route (`launch_keys.sdpa_route`): a profile that routes this
-        # decode to flash (no `sdpa_math_max_scores_bytes` in its vendor file — Apple, Ampere+, R23) takes neither;
+        # decode to flash (no `sdpa_math_max_scores_bytes` in its vendor file — Apple, Ampere+, vendor capability) takes neither;
         # what must never happen is the math chain at Tq=1 without the vec kernel
         assert calls["n"] == n0 + 1 or calls["math"] == m0, (
             "default (unset) ran the math chain at Tq=1 without routing it to the vec kernel")

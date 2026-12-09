@@ -1,7 +1,7 @@
 """The last memory mechanisms of the Triton engine's plan (SEP-c lot 4, plan rows A2 and A4) are library functions:
 
 - `memory.gather_and_pin(held)`: a held piece ({key: (bytes, shape, dtype)}) gathered into ONE page-aligned host block
-  laid out as an arena, each entry pointed at its slice, the block page-locked by one call (the engine's
+  laid out as an arena, each entry pointed at its slice, the block page-locked by one call (the library's
   `triton/weight_loader.page_lock_held`, moved);
 - `memory.host_tensor_bytes(table, skip)` / `memory.pin_host_tensors(table, skip)`: the bytes of a weight table's host
   tensors, and those tensors page-locked in place (the mechanism of `triton/strategies/zero3._pin_cpu_weights`; when to
@@ -9,8 +9,8 @@
 - `memory.paged_kv.device_length(cache)` / `device_positions(cache, start, end)`: a cache's length on the device and
   the positions [len + start, len + end) read from it (`triton/kv_cache._device_len` / `_device_positions`).
 
-Each is checked against what the engine's code does on the same input (campagnes/2026-12-07_sep_a/l4/proof_part_a.py
-runs the engine's own functions beside these, bit for bit)."""
+Each is checked against what the library's code does on the same input (campagnes/2026-12-07_sep_a/l4/proof_part_a.py
+runs the library's own functions beside these, bit for bit)."""
 import numpy as np
 import pytest
 
