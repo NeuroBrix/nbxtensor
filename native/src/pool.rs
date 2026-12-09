@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,6 +14,12 @@ pub struct PoolState {
     by_addr: BTreeMap<u64, u64>,
     segments: Vec<(u64, u64)>,
     pub free_bytes: u64,
+}
+
+impl Default for PoolState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PoolState {
@@ -72,9 +79,33 @@ impl PoolState {
         Some(ptr)
     }
 
-    pub fn release_raw(&mut self, mut ptr: u64, mut size: u64) {
+    pub fn release_raw(&mut self, mut ptr: u64, mut size: u64) -> Result<(), String> {
         if size == 0 {
-            return;
+            return Err("cannot release zero-sized block".to_string());
+        }
+        let end = ptr
+            .checked_add(size)
+            .ok_or_else(|| format!("release address overflow: {ptr:#x} + {size:#x}"))?;
+        if !self.same_segment(ptr, end) {
+            return Err(format!(
+                "release of unknown or out-of-segment block [{ptr:#x}, {end:#x})"
+            ));
+        }
+        if let Some((&prev_ptr, &prev_size)) = self.by_addr.range(..=ptr).next_back() {
+            if prev_ptr + prev_size > ptr {
+                return Err(format!(
+                    "double-free or overlapping release [{ptr:#x}, {end:#x}) against free block [{prev_ptr:#x}, {:#x})",
+                    prev_ptr + prev_size
+                ));
+            }
+        }
+        if let Some((&next_ptr, &next_size)) = self.by_addr.range(ptr..).next() {
+            if end > next_ptr {
+                return Err(format!(
+                    "double-free or overlapping release [{ptr:#x}, {end:#x}) against free block [{next_ptr:#x}, {:#x})",
+                    next_ptr + next_size
+                ));
+            }
         }
         let orig_size = size;
 
@@ -95,6 +126,7 @@ impl PoolState {
 
         self.insert_block(ptr, size);
         self.free_bytes += orig_size;
+        Ok(())
     }
 
     pub fn block_count(&self) -> usize {
@@ -114,19 +146,22 @@ impl PoolState {
                 }
             })
             .collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1));
+        out.sort_by_key(|a| std::cmp::Reverse(a.1));
         out
     }
 
     pub fn drop_segment(&mut self, ptr: u64) -> u64 {
-        if let Some(sz) = self.by_addr.get(&ptr).copied() {
-            self.remove_block(ptr, sz);
-            self.segments.retain(|&(b, e)| !(b == ptr && e == ptr + sz));
-            self.free_bytes = self.free_bytes.saturating_sub(sz);
-            sz
-        } else {
-            0
+        let Some(&(b, e)) = self.segments.iter().find(|&&(b, _)| b == ptr) else {
+            return 0;
+        };
+        let seg_sz = e - b;
+        if self.by_addr.get(&ptr) != Some(&seg_sz) {
+            return 0;
         }
+        self.remove_block(ptr, seg_sz);
+        self.segments.retain(|&(sb, se)| !(sb == ptr && se == e));
+        self.free_bytes = self.free_bytes.saturating_sub(seg_sz);
+        seg_sz
     }
 
     pub fn clear(&mut self) {
@@ -148,14 +183,9 @@ pub fn get_device_pool(dev: i32) -> Arc<Mutex<PoolState>> {
         .clone()
 }
 
-pub fn reset_device_pool(dev: i32) {
-    let pool = get_device_pool(dev);
-    pool.lock().unwrap().clear();
-}
-
 #[inline]
 pub fn align_size(nbytes: u64) -> u64 {
-    ((nbytes + POOL_ALIGN - 1) / POOL_ALIGN) * POOL_ALIGN
+    nbytes.div_ceil(POOL_ALIGN) * POOL_ALIGN
 }
 
 #[inline]
@@ -168,7 +198,7 @@ pub fn pool_take_aligned(dev: i32, nbytes: u64) -> Option<(Arc<Mutex<PoolState>>
 
 #[inline]
 pub fn pool_release_aligned(pool: &Arc<Mutex<PoolState>>, ptr: u64, size: u64) {
-    pool.lock().unwrap().release_raw(ptr, size);
+    let _ = pool.lock().unwrap().release_raw(ptr, size);
 }
 
 #[pyclass]
@@ -189,8 +219,8 @@ impl NativeSegmentPool {
         self.state.lock().unwrap().take_raw(size)
     }
 
-    pub fn release_raw(&mut self, ptr: u64, size: u64) {
-        self.state.lock().unwrap().release_raw(ptr, size);
+    pub fn release_raw(&mut self, ptr: u64, size: u64) -> Result<(), String> {
+        self.state.lock().unwrap().release_raw(ptr, size)
     }
 
     pub fn block_count_raw(&self) -> usize {
@@ -223,8 +253,12 @@ impl NativeSegmentPool {
         self.state.lock().unwrap().take_raw(size)
     }
 
-    pub fn release(&self, ptr: u64, size: u64) {
-        self.state.lock().unwrap().release_raw(ptr, size);
+    pub fn release(&self, ptr: u64, size: u64) -> PyResult<()> {
+        self.state
+            .lock()
+            .unwrap()
+            .release_raw(ptr, size)
+            .map_err(PyValueError::new_err)
     }
 
     #[getter]
@@ -262,7 +296,7 @@ mod tests {
     fn exact_best_fit_and_coalesce() {
         let mut pool = NativeSegmentPool::new_empty();
         pool.register_segment(0x1000, 0x1000);
-        pool.release_raw(0x1000, 0x1000);
+        pool.release_raw(0x1000, 0x1000).unwrap();
         assert_eq!(pool.free_bytes_raw(), 0x1000);
         assert_eq!(pool.block_count_raw(), 1);
 
@@ -272,9 +306,9 @@ mod tests {
         assert_eq!(b, 0x1400);
         assert_eq!(pool.free_bytes_raw(), 0x800);
 
-        pool.release_raw(a, 0x400);
+        pool.release_raw(a, 0x400).unwrap();
         assert_eq!(pool.block_count_raw(), 2);
-        pool.release_raw(b, 0x400);
+        pool.release_raw(b, 0x400).unwrap();
         assert_eq!(pool.block_count_raw(), 1);
         assert_eq!(pool.free_bytes_raw(), 0x1000);
     }
@@ -284,9 +318,32 @@ mod tests {
         let mut pool = NativeSegmentPool::new_empty();
         pool.register_segment(0x1000, 0x400);
         pool.register_segment(0x1400, 0x400);
-        pool.release_raw(0x1000, 0x400);
-        pool.release_raw(0x1400, 0x400);
+        pool.release_raw(0x1000, 0x400).unwrap();
+        pool.release_raw(0x1400, 0x400).unwrap();
         assert_eq!(pool.block_count_raw(), 2);
         assert_eq!(pool.free_bytes_raw(), 0x800);
+    }
+
+    #[test]
+    fn rejects_unknown_double_free_overlap_and_partial_drop() {
+        let mut pool = NativeSegmentPool::new_empty();
+        pool.register_segment(0x2000, 0x1000);
+        pool.release_raw(0x2000, 0x1000).unwrap();
+
+        // Unknown pointer outside registered segments
+        assert!(pool.release_raw(0x5000, 0x400).is_err());
+        // Double-free of already-free block
+        assert!(pool.release_raw(0x2000, 0x400).is_err());
+
+        let a = pool.take_raw(0x400).unwrap();
+        assert_eq!(a, 0x2000);
+        // Partial drop_segment must refuse when segment is not wholly free
+        assert_eq!(pool.drop_segment(0x2000), 0);
+        assert_eq!(pool.drop_segment(0x2400), 0);
+        // Overlapping release extending into free [0x2400, 0x3000)
+        assert!(pool.release_raw(0x2000, 0x800).is_err());
+        // Valid release restores whole segment, then drop_segment succeeds
+        pool.release_raw(0x2000, 0x400).unwrap();
+        assert_eq!(pool.drop_segment(0x2000), 0x1000);
     }
 }

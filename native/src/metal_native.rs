@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
+#[cfg(target_os = "macos")]
 use crate::pool::{pool_release_aligned, pool_take_aligned};
 #[cfg(target_os = "macos")]
-use crate::tensor_base::spawn_fast_tensor;
-use crate::tensor_base::NativeTensorBase;
+use crate::tensor_base::{spawn_fast_tensor, NativeTensorBase};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PySequence;
@@ -40,6 +40,8 @@ pub fn resolve_metal_ptr(addr: u64) -> Option<(u64, u64)> {
     None
 }
 
+const METAL_INLINE_CAP: usize = 32;
+
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch_metal_from_ptrs(
     encoder_ptr: u64,
@@ -54,10 +56,16 @@ pub fn dispatch_metal_from_ptrs(
     by: u64,
     bz: u64,
 ) -> Result<(), String> {
-    let mut bufs = Vec::with_capacity(ptrs.len());
+    let n = ptrs.len();
+    let mut inline_bufs = [(0u64, 0u64); METAL_INLINE_CAP];
+    let mut heap_bufs: Vec<(u64, u64)> = if n > METAL_INLINE_CAP {
+        Vec::with_capacity(n)
+    } else {
+        Vec::new()
+    };
     {
         let map = get_metal_buffers().read().unwrap();
-        for &addr in ptrs {
+        for (i, &addr) in ptrs.iter().enumerate() {
             let Some((&base, &(size, buf_id))) = map.range(..=addr).next_back() else {
                 return Err(format!("unregistered Metal pointer: {addr:#x}"));
             };
@@ -65,16 +73,25 @@ pub fn dispatch_metal_from_ptrs(
             if off >= size {
                 return Err(format!("Metal pointer out of bounds: {addr:#x}"));
             }
-            bufs.push((buf_id, off));
+            if n <= METAL_INLINE_CAP {
+                inline_bufs[i] = (buf_id, off);
+            } else {
+                heap_bufs.push((buf_id, off));
+            }
         }
     }
+    let bufs_slice = if n <= METAL_INLINE_CAP {
+        &inline_bufs[..n]
+    } else {
+        &heap_bufs[..]
+    };
     #[cfg(target_os = "macos")]
     {
         imp::dispatch_fast(
             encoder_ptr,
             pso_ptr,
             shared,
-            &bufs,
+            bufs_slice,
             scalars,
             &[],
             gx,
@@ -87,7 +104,7 @@ pub fn dispatch_metal_from_ptrs(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (encoder_ptr, pso_ptr, shared, bufs, scalars, gx, gy, gz, bx, by, bz);
+        let _ = (encoder_ptr, pso_ptr, shared, bufs_slice, scalars, gx, gy, gz, bx, by, bz);
         Err("metal_dispatch_fast is macOS only".to_string())
     }
 }
@@ -344,7 +361,6 @@ pub fn metal_cat_blit_fast(
 }
 
 #[pyfunction]
-#[allow(unused_variables, unused_assignments)]
 pub fn metal_op_cat_dim0_fast(
     py: Python<'_>,
     tensor_cls: &Bound<'_, PyAny>,
@@ -353,101 +369,97 @@ pub fn metal_op_cat_dim0_fast(
     dev_str: String,
     gen: u64,
 ) -> PyResult<Option<Py<PyAny>>> {
-    let count = tensors.len()?;
-    if count < 2 || count > 4 {
-        return Ok(None);
-    }
-    let mut srcs: Vec<(u64, u64, u64)> = Vec::with_capacity(count);
-    let mut dev_idx = -1i32;
-    let mut dt_id = -1i64;
-    let mut elem_size = 0i64;
-    let mut out_dtype: Option<Py<PyAny>> = None;
-    let mut out_shape: Vec<i64> = Vec::new();
-    let mut dim0_sum = 0i64;
-
+    #[cfg(not(target_os = "macos"))]
     {
-        let map = get_metal_buffers().read().unwrap();
-        for i in 0..count {
-            let item = tensors.get_item(i)?;
-            let Ok(tb) = item.downcast::<NativeTensorBase>() else {
-                return Ok(None);
-            };
-            let t = tb.borrow();
-            if !t._contig || t._data_ptr == 0 || t._numel <= 0 {
-                return Ok(None);
-            }
-            let cur_dt = t._dtype.bind(py).extract::<i64>().unwrap_or(-1);
-            let sb = t._shape.bind(py);
-            let ndim = sb.len();
-            if ndim == 0 {
-                return Ok(None);
-            }
-            if i == 0 {
-                dev_idx = t._device_idx;
-                dt_id = cur_dt;
-                elem_size = t._elem_size;
-                out_dtype = Some(t._dtype.clone_ref(py));
-                for d in 0..ndim {
-                    out_shape.push(sb.get_item(d)?.extract::<i64>()?);
-                }
-                dim0_sum = out_shape[0];
-            } else {
-                if t._device_idx != dev_idx || cur_dt != dt_id || ndim != out_shape.len() {
-                    return Ok(None);
-                }
-                for d in 1..ndim {
-                    if sb.get_item(d)?.extract::<i64>()? != out_shape[d] {
-                        return Ok(None);
-                    }
-                }
-                dim0_sum += sb.get_item(0)?.extract::<i64>()?;
-            }
-            let addr = t._data_ptr;
-            let Some((&base, &(size, buf_id))) = map.range(..=addr).next_back() else {
-                return Ok(None);
-            };
-            let off = addr - base;
-            if off >= size {
-                return Ok(None);
-            }
-            srcs.push((buf_id, off, t._nbytes as u64));
-        }
+        let _ = (py, tensor_cls, tensors, encoder_ptr, dev_str, gen);
+        Err(PyRuntimeError::new_err("metal_op_cat_dim0_fast is macOS only"))
     }
-
-    out_shape[0] = dim0_sum;
-    let ndim = out_shape.len();
-    let mut out_strides = vec![1i64; ndim];
-    let mut stride = 1i64;
-    for d in (0..ndim).rev() {
-        out_strides[d] = stride;
-        stride *= out_shape[d];
-    }
-    let out_numel = stride;
-    let out_nbytes = out_numel * elem_size;
-    let Some((pool, out_ptr, want)) = pool_take_aligned(dev_idx, out_nbytes as u64) else {
-        return Ok(None);
-    };
-    let Some((dst_buf, dst_off)) = resolve_metal_ptr(out_ptr) else {
-        pool_release_aligned(&pool, out_ptr, want);
-        return Ok(None);
-    };
-
     #[cfg(target_os = "macos")]
     {
+        let count = tensors.len()?;
+        if !(2..=4).contains(&count) {
+            return Ok(None);
+        }
+        let mut srcs: Vec<(u64, u64, u64)> = Vec::with_capacity(count);
+        let mut dev_idx = -1i32;
+        let mut dt_id = -1i64;
+        let mut elem_size = 0i64;
+        let mut out_dtype: Option<Py<PyAny>> = None;
+        let mut out_shape: Vec<i64> = Vec::new();
+        let mut dim0_sum = 0i64;
+
+        {
+            let map = get_metal_buffers().read().unwrap();
+            for i in 0..count {
+                let item = tensors.get_item(i)?;
+                let Ok(tb) = item.downcast::<NativeTensorBase>() else {
+                    return Ok(None);
+                };
+                let t = tb.borrow();
+                if !t._contig || t._data_ptr == 0 || t._numel <= 0 {
+                    return Ok(None);
+                }
+                let cur_dt = t._dtype.bind(py).extract::<i64>().unwrap_or(-1);
+                let sb = t._shape.bind(py);
+                let ndim = sb.len();
+                if ndim == 0 {
+                    return Ok(None);
+                }
+                if i == 0 {
+                    dev_idx = t._device_idx;
+                    dt_id = cur_dt;
+                    elem_size = t._elem_size;
+                    out_dtype = Some(t._dtype.clone_ref(py));
+                    for d in 0..ndim {
+                        out_shape.push(sb.get_item(d)?.extract::<i64>()?);
+                    }
+                    dim0_sum = out_shape[0];
+                } else {
+                    if t._device_idx != dev_idx || cur_dt != dt_id || ndim != out_shape.len() {
+                        return Ok(None);
+                    }
+                    for (d, &expected) in out_shape.iter().enumerate().skip(1) {
+                        if sb.get_item(d)?.extract::<i64>()? != expected {
+                            return Ok(None);
+                        }
+                    }
+                    dim0_sum += sb.get_item(0)?.extract::<i64>()?;
+                }
+                let addr = t.effective_data_ptr();
+                let Some((&base, &(size, buf_id))) = map.range(..=addr).next_back() else {
+                    return Ok(None);
+                };
+                let off = addr - base;
+                if off + (t._nbytes as u64) > size {
+                    return Ok(None);
+                }
+                srcs.push((buf_id, off, t._nbytes as u64));
+            }
+        }
+
+        out_shape[0] = dim0_sum;
+        let ndim = out_shape.len();
+        let mut out_strides = vec![1i64; ndim];
+        let mut stride = 1i64;
+        for d in (0..ndim).rev() {
+            out_strides[d] = stride;
+            stride *= out_shape[d];
+        }
+        let out_numel = stride;
+        let out_nbytes = out_numel * elem_size;
+        let Some((pool, out_ptr, want)) = pool_take_aligned(dev_idx, out_nbytes as u64) else {
+            return Ok(None);
+        };
+        let Some((dst_buf, dst_off)) = resolve_metal_ptr(out_ptr) else {
+            pool_release_aligned(&pool, out_ptr, want);
+            return Ok(None);
+        };
+
         if let Err(e) = imp::cat_blit_fast(encoder_ptr, dst_buf, dst_off, &srcs) {
             pool_release_aligned(&pool, out_ptr, want);
             return Err(PyRuntimeError::new_err(e));
         }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (encoder_ptr, dst_buf, dst_off);
-        pool_release_aligned(&pool, out_ptr, want);
-        return Ok(None);
-    }
 
-    #[cfg(target_os = "macos")]
-    {
         let shape = PyTuple::new(py, &out_shape)?.unbind();
         let strides = PyTuple::new(py, &out_strides)?.unbind();
         let dev_py = PyString::new(py, &dev_str).unbind();
@@ -467,5 +479,22 @@ pub fn metal_op_cat_dim0_fast(
             out_nbytes,
         )?;
         Ok(Some(out_obj))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metal_buffer_registry_resolve_and_unregister() {
+        metal_register_buffer(0x10_0000, 0x2000, 42);
+        assert_eq!(resolve_metal_ptr(0x10_0000), Some((42, 0)));
+        assert_eq!(resolve_metal_ptr(0x10_0800), Some((42, 0x800)));
+        assert_eq!(resolve_metal_ptr(0x10_1FFF), Some((42, 0x1FFF)));
+        assert_eq!(resolve_metal_ptr(0x10_2000), None);
+        assert_eq!(resolve_metal_ptr(0x09_FFFF), None);
+        metal_unregister_buffer(0x10_0000);
+        assert_eq!(resolve_metal_ptr(0x10_0000), None);
     }
 }

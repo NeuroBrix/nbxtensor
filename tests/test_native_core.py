@@ -62,12 +62,14 @@ def test_native_backend_probes_callable():
     assert callable(native.ze_launch)
 
 
-def test_build_native_spec_supports_scratch_params_for_cuda_and_hip():
+def test_build_native_spec_supports_scratch_params_for_cuda_and_hip(monkeypatch):
     from types import SimpleNamespace
     import nbxtensor.backend.launcher as launcher
 
     if native is None:
         pytest.skip("_nbxtensor_native not built")
+
+    monkeypatch.setattr(launcher, "_native_backend_ready", lambda backend: True)
 
     prep = SimpleNamespace(
         function=SimpleNamespace(value=0xDEAD),
@@ -79,10 +81,18 @@ def test_build_native_spec_supports_scratch_params_for_cuda_and_hip():
     packed = ((None, 0, None), (None, 1, None))
     args = (SimpleNamespace(_data_ptr=0x1000), 64)
 
-    for backend, want_cuda in (("cuda", True), ("hip", False)):
-        drv = SimpleNamespace(backend=backend, wants_scratch_params=True, wants_extents=False)
+    # Non-driver objects must be rejected by the real-driver gate
+    fake_drv = SimpleNamespace(backend="cuda", wants_scratch_params=True, wants_extents=False)
+    assert launcher._build_native_spec(prep, packed, args, fake_drv) is None
+
+    for cls_name, backend, want_code in (
+        ("CudaDriver", "cuda", 0),
+        ("HipDriver", "hip", 1),
+        ("LevelZeroDriver", "xpu", 2),
+    ):
+        drv = type(cls_name, (), {"backend": backend, "wants_scratch_params": True, "wants_extents": False})()
         spec = launcher._build_native_spec(prep, packed, args, drv)
-        assert spec == (want_cuda, 0xDEAD, 128, 1, 1, 256, (0, 2, 1, 1), (0, 1, -1, -1), (None, None, 0, 0))
+        assert spec == (want_code, 0xDEAD, 128, 1, 1, 256, (0, 2, 1, 1), (0, 1, -1, -1), (None, None, 0, 0))
 
 
 def test_fast_arg_sig_u128_specializations():
@@ -201,7 +211,12 @@ def test_metal_buffer_registry_and_op_fast_misses():
     t_non_contig._owns_data = False
     assert native.op_contig_strided_fast(nt.Tensor, t_non_contig, 0, 0) is None
 
-    assert native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0) is None
+    import sys
+    if sys.platform != "darwin":
+        with pytest.raises(RuntimeError, match="macOS only"):
+            native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0)
+    else:
+        assert native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0) is None
 
 
 def test_functional_empty_direct_fast_path(monkeypatch):
@@ -285,15 +300,15 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
     def _cuda_fn():
         launcher._OP_PLAN_RECORDER.append((
             None, (1, 1, 1), (a, a, out), None,
-            (True, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
+            (0, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
         ))
         return out
 
     res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
     assert res1 is out
     assert len(recorded) == 1 and recorded[0][0] == "cuda"
-    assert recorded[0][1][22] == [0, 1]
-    assert recorded[0][1][23] == 2
+    assert recorded[0][1][23] == [0, 1]
+    assert recorded[0][1][24] == 2
 
     def _metal_fn():
         launcher._OP_PLAN_RECORDER.append((
@@ -306,7 +321,101 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
     res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
     assert res2 is out
     assert len(recorded) == 2 and recorded[1][0] == "metal"
-    assert recorded[1][1][22] == [0, 1, 2]
-    assert recorded[1][1][23] == 3
+    assert recorded[1][1][23] == [0, 1, 2]
+    assert recorded[1][1][24] == 3
 
     assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None
+
+
+def test_offset_view_effective_ptr_and_alignment_signature():
+    """2071-1 & 2071-2: offset views use _data_ptr + _offset * _elem_size for alignment and OpKey."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    t_aligned = nt._make_contig_tensor(0x100000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
+    t_aligned._owns_data = False
+
+    # Contiguous narrow view at offset=1 (effective ptr = 0x100002 -> misaligned)
+    t_off1 = nt._make_contig_tensor(0x100000, (3, 8), (8, 1), DType.float16, "cuda", 0, 24, 2, 48)
+    t_off1._owns_data = False
+    t_off1._offset = 1
+
+    # Contiguous narrow view at offset=8 (effective ptr = 0x100010 -> 16-byte aligned)
+    t_off8 = nt._make_contig_tensor(0x100000, (3, 8), (8, 1), DType.float16, "cuda", 0, 24, 2, 48)
+    t_off8._owns_data = False
+    t_off8._offset = 8
+
+    modes = b"\x02"
+    sig_aligned = native.fast_arg_sig_u128((t_aligned,), modes)
+    sig_off1 = native.fast_arg_sig_u128((t_off1,), modes)
+    sig_off8 = native.fast_arg_sig_u128((t_off8,), modes)
+    assert sig_aligned is not None and sig_off1 is not None and sig_off8 is not None
+    assert sig_aligned != sig_off1
+    assert sig_aligned == sig_off8
+
+
+def test_register_op_plan_validation_and_pool_safety():
+    """2071-8 & 2071-9: register_op_plan validates slots/backend and NativeSegmentPool rejects bad releases."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    # Invalid backend / out-of-range slots must raise ValueError
+    with pytest.raises(ValueError):
+        native.register_op_plan(
+            1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
+            9, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 1,
+        )
+    with pytest.raises(ValueError):
+        native.register_op_plan(
+            1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
+            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 5,
+        )
+    with pytest.raises(ValueError):
+        native.register_op_plan(
+            1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
+            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [9], 1,
+        )
+
+    # NativeSegmentPool ownership / double-free / partial drop_segment checks
+    pool = native.NativeSegmentPool(79)
+    pool.clear()
+    pool.register_segment(0x200000, 0x2000)
+    pool.release(0x200000, 0x2000)
+    with pytest.raises(ValueError):
+        pool.release(0x900000, 0x200)  # unknown pointer
+    with pytest.raises(ValueError):
+        pool.release(0x200000, 0x200)  # double-free
+    ptr = pool.take(0x400)
+    assert ptr == 0x200000
+    assert pool.drop_segment(0x200000) == 0  # partial block cannot drop segment
+    pool.release(ptr, 0x400)
+    assert pool.drop_segment(0x200000) == 0x2000
+    pool.clear()
+
+
+def test_device_facts_fp64_metal_ignores_profile(monkeypatch):
+    """2071-12: fixed-rule backends like metal never let a profile claim fp64."""
+    from nbxtensor.backend import device_facts, runtime as rt
+
+    monkeypatch.setattr(rt, "gpu_backend", lambda: "metal")
+    assert device_facts.kernels_carry_fp64(profile={"kernels_carry_fp64": True}) is False
+
+
+def test_wheel_hygiene_flags_binary_host_path(tmp_path):
+    """2071-10: check_wheel_hygiene catches embedded host paths inside binary artifacts."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    bad_so = tmp_path / "bad_ext.so"
+    bad_so.write_bytes(b"\x7fELF\x00\x00/home/testuser/nbxtensor/src/lib.rs\x00")
+    gate = Path(__file__).resolve().parent.parent / "tools" / "check_wheel_hygiene.py"
+    proc = subprocess.run([sys.executable, str(gate), str(bad_so)], capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert "bin_home_path" in proc.stderr

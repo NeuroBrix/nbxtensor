@@ -29,6 +29,22 @@ FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 TEXT_SUFFIXES = {".py", ".yml", ".yaml", ".json", ".jsonl", ".txt", ".md", ".toml", ".cfg", ".ini"}
+BINARY_FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[bytes]], ...] = (
+    ("bin_mnt_path", re.compile(b"/" + b"mnt/")),
+    ("bin_home_path", re.compile(b"/" + b"home/[a-zA-Z0-9._-]+")),
+    ("bin_users_path", re.compile(b"/" + b"Users/")),
+    ("bin_win_users_path", re.compile(rb"C:\\Users\\")),
+)
+
+
+def scan_binary(rel_name: str, raw: bytes) -> List[str]:
+    hits: List[str] = []
+    for label, pat in BINARY_FORBIDDEN_PATTERNS:
+        m = pat.search(raw)
+        if m:
+            snippet = m.group(0).decode("utf-8", errors="replace")
+            hits.append(f"{rel_name} [{label}]: {snippet}")
+    return hits
 
 
 def scan_text(rel_name: str, text: str) -> List[str]:
@@ -52,6 +68,7 @@ def scan_wheel(wheel_path: Path) -> List[str]:
                 continue
             raw = zf.read(info.filename)
             if _is_binary(raw):
+                hits.extend(scan_binary(f"{wheel_path.name}!{info.filename}", raw))
                 continue
             hits.extend(scan_text(f"{wheel_path.name}!{info.filename}", raw.decode("utf-8", errors="ignore")))
     return hits
@@ -68,6 +85,7 @@ def scan_sdist(tar_path: Path) -> List[str]:
                 continue
             raw = fh.read()
             if _is_binary(raw):
+                hits.extend(scan_binary(f"{tar_path.name}!{member.name}", raw))
                 continue
             hits.extend(scan_text(f"{tar_path.name}!{member.name}", raw.decode("utf-8", errors="ignore")))
     return hits
@@ -91,6 +109,8 @@ def scan_target(target: Path) -> List[str]:
         return scan_wheel(target)
     if name.endswith(".tar.gz") or name.endswith(".tgz"):
         return scan_sdist(target)
+    if name.endswith((".so", ".pyd", ".dylib", ".dll")):
+        return scan_binary(target.name, target.read_bytes())
     return scan_text(target.name, target.read_text(encoding="utf-8", errors="ignore"))
 
 

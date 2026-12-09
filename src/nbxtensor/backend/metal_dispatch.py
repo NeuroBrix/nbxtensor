@@ -19,10 +19,9 @@ threadgroups. An argument this runtime cannot bind fails by name; there is no ot
 """
 from __future__ import annotations
 
-try:
-    from nbxtensor import _nbxtensor_native as _NATIVE
-except Exception:
-    _NATIVE = None
+from nbxtensor._native_loader import load_native
+
+_NATIVE = load_native()
 
 from nbxtensor.backend import launcher as _launcher
 from nbxtensor.backend import metal_profile as _profile

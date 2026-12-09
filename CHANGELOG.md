@@ -5,6 +5,18 @@ All notable changes to nbxtensor are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- **Native PyO3 `abi3-py310` micro-core (`_nbxtensor_native`)**:
+  - `NativeTensorBase` with Rust-side `Drop` directly into the shared per-device `NativeSegmentPool` (no Python `__del__` overhead).
+  - `OpFastPathCache` (`op_softmax_fast`, `op_cat_fast`, `op_matmul_fast`, `op_sdpa_fast`, `op_contig_strided_fast`, `op_rms_norm_fast`) across CUDA, HIP, Level Zero, and Metal, keyed on dtype, shape, and input alignment, with view-of-owned and aliased-input support.
+  - Native kernel launchers (`cuda_launch`, `hip_launch`, `ze_launch`, `metal_dispatch_fast`) and fast `cat(dim=0)` memcpy/blit paths (`op_cat_dim0_memcpy_fast`, `metal_op_cat_dim0_fast`).
+  - Prebuilt `abi3-py310` wheels across Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`AMD64`); source/editable builds use `maturin` and a Rust toolchain.
+
+### Fixed
+- `transpose_2d_kernel`: use 64-bit `program_id` arithmetic to prevent overflow on large tensors, and honour `other._device_idx` in `empty_like`.
+- `backend.device_facts.kernels_carry_fp64(profile=None)`: resolve Intel `xpu` float64 capability dynamically from the active profile or Level Zero `cl_khr_fp64` extension without hardcoding.
+
 ## [0.1.17] - 2026-12-06
 ### Renamed
 - **Public API nomenclature & internal separation**:

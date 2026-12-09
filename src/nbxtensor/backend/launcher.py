@@ -1304,20 +1304,35 @@ def _binder(kernel):
     return entry[1:4]
 
 
-try:
-    from nbxtensor import _nbxtensor_native as _NATIVE
-except Exception:
-    _NATIVE = None
+from nbxtensor._native_loader import load_native
+
+_NATIVE = load_native()
 
 _NATIVE_TAG_MAP = {"i32": 2, "i64": 3, "fp32": 4, "f32": 4, "u1": 5, "i1": 5, "u64": 6}
+_NATIVE_BACKEND_CODE = {"cuda": 0, "hip": 1, "xpu": 2}
+_NATIVE_DRV_CLASSES = ("CudaDriver", "HipDriver", "LevelZeroDriver")
+
+
+def _native_backend_ready(backend: str) -> bool:
+    if _NATIVE is None:
+        return False
+    if backend == "cuda":
+        return _NATIVE.cuda_available()
+    if backend == "hip":
+        return _NATIVE.hip_available()
+    if backend == "xpu":
+        return _NATIVE.ze_available()
+    return False
 
 
 def _build_native_spec(prep, packed_sources, args, drv):
-    """Precompute native FastLauncher descriptor for CUDA/HIP, or None to use Python driver."""
+    """Precompute native FastLauncher descriptor for CUDA/HIP/LevelZero, or None to use Python driver."""
     backend = getattr(drv, "backend", None)
     if (
         _NATIVE is None
-        or backend not in ("cuda", "hip")
+        or type(drv).__name__ not in _NATIVE_DRV_CLASSES
+        or backend not in _NATIVE_BACKEND_CODE
+        or not _native_backend_ready(backend)
         or getattr(drv, "wants_extents", False)
         or not hasattr(prep.function, "value")
     ):
@@ -1341,7 +1356,7 @@ def _build_native_spec(prep, packed_sources, args, drv):
         sources.extend((-1, -1))
         const_vals.extend((0, 0))
     bx, by, bz = prep.block
-    return (backend == "cuda", int(prep.function.value), bx, by, bz, prep.shared,
+    return (_NATIVE_BACKEND_CODE[backend], int(prep.function.value), bx, by, bz, prep.shared,
             tuple(tags), tuple(sources), tuple(const_vals))
 
 
@@ -1614,10 +1629,11 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     ):
         if captured[0][0] == "metal":
             _, pso_obj, pso_ptr, sh, ptrs, sc_bytes, grid, block = captured[0]
-            in_ptrs = [int(t._data_ptr) for t in in_tensors]
+            in_ptrs = [int(t._data_ptr) + int(t._offset) * int(t._elem_size) for t in in_tensors]
+            align_mask = sum((1 << k) for k, p in enumerate(in_ptrs[:8]) if (p & 15) == 0)
             in_ptr_slots = [-1] * len(in_tensors)
             out_ptr_slot = -1
-            out_p = int(out._data_ptr)
+            out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
             if out_p not in in_ptrs:
                 for slot_i, p in enumerate(ptrs):
                     pi = int(p)
@@ -1630,7 +1646,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                                 break
                 if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                     _NATIVE.register_metal_op_plan(
-                        op_id, dev_idx, dt_id, list(shape_extra),
+                        op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                         list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
                         int(out._nbytes), out._dtype, str(out._device),
                         pso_obj, int(pso_ptr),
@@ -1641,20 +1657,22 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             return out
         prep, grid, args, packed_sources, native_spec = captured[0]
         if native_spec is not None:
-            is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
+            backend_code, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
+            in_eff_ptrs = [int(t._data_ptr) + int(t._offset) * int(t._elem_size) for t in in_tensors]
+            align_mask = sum((1 << k) for k, p in enumerate(in_eff_ptrs[:8]) if (p & 15) == 0)
             in_ptr_slots = [-1] * len(in_tensors)
             out_ptr_slot = -1
-            out_p = int(out._data_ptr)
+            out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
             storage = []
             for slot_i, (tag, src_idx, cval) in enumerate(zip(tags, srcs, cvals)):
                 val = args[src_idx] if src_idx >= 0 else cval
                 if tag == 0:
-                    vp = int(val._data_ptr)
+                    vp = int(val._data_ptr) + int(getattr(val, "_offset", 0)) * int(getattr(val, "_elem_size", 0))
                     if (val is out or vp == out_p) and out_ptr_slot < 0:
                         out_ptr_slot = slot_i
                     else:
                         for k, t in enumerate(in_tensors):
-                            if in_ptr_slots[k] < 0 and (val is t or vp == int(t._data_ptr)):
+                            if in_ptr_slots[k] < 0 and (val is t or vp == in_eff_ptrs[k]):
                                 in_ptr_slots[k] = slot_i
                                 break
                     storage.append(vp)
@@ -1671,10 +1689,10 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                     storage.append(1 if val else 0)
             if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                 _NATIVE.register_op_plan(
-                    op_id, dev_idx, dt_id, list(shape_extra),
+                    op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                     list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
                     int(out._nbytes), out._dtype, str(out._device),
-                    0 if is_cuda else 1, fn_h,
+                    backend_code, fn_h,
                     int(grid[0]), int(grid[1]), int(grid[2]),
                     int(bx), int(by), int(bz), int(sh),
                     storage, list(tags), in_ptr_slots, out_ptr_slot,
@@ -1750,16 +1768,14 @@ def launch(kernel, grid, *args, **kwargs):
                     if _OP_PLAN_RECORDER is not None and native_spec is not None:
                         _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
-                        is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
-                        drv = active_driver()
-                        if type(drv).__name__ in ("CudaDriver", "HipDriver") and (
-                            (is_cuda and _NATIVE.cuda_available()) or (not is_cuda and _NATIVE.hip_available())
-                        ):
-                            if is_cuda:
-                                _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                            else:
-                                _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                            return None
+                        backend_code, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
+                        if backend_code == 0:
+                            _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                        elif backend_code == 1:
+                            _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                        else:
+                            _NATIVE.ze_launch(_stream(), fn_h, grid[0], grid[1], grid[2], bx, by, bz, tags, srcs, cvals, args)
+                        return None
                     params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
                     drv = active_driver()
                     if drv.wants_scratch_params:

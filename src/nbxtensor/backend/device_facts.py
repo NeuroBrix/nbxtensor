@@ -398,13 +398,13 @@ def kernels_carry_fp64(profile=None) -> bool:
     """Do the backend's kernels compute float64? (`profile`: an application's hardware profile; for XPU, resolves
     dynamically from `profile`, `device_files.in_force()`, or Level Zero `cl_khr_fp64` capability.)"""
     from nbxtensor.backend import runtime as _rt
-    from_prof = _profile_kernels_carry_fp64(profile)
-    if from_prof is not None:
-        return from_prof
     name = _rt.gpu_backend()
     if name in _FP64:
         return _FP64[name]
     if name == "xpu":
+        from_prof = _profile_kernels_carry_fp64(profile)
+        if from_prof is not None:
+            return from_prof
         from nbxtensor.backend import device_files as _df
         from_df = _profile_kernels_carry_fp64(_df.in_force())
         if from_df is not None:

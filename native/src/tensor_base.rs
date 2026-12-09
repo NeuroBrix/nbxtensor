@@ -7,15 +7,18 @@ use pyo3::types::{PyDict, PyString, PyTuple};
 use std::sync::{Arc, Mutex, OnceLock};
 
 static FALLBACK_FREE_CB: OnceLock<Mutex<Option<Py<PyAny>>>> = OnceLock::new();
-static TENSOR_NEW: OnceLock<Py<PyAny>> = OnceLock::new();
+static TENSOR_NEW: OnceLock<(Py<PyAny>, Py<PyAny>)> = OnceLock::new();
 
-fn get_tensor_new<'py>(py: Python<'py>, tensor_cls: &Bound<'py, PyAny>) -> PyResult<&'py Bound<'py, PyAny>> {
-    if let Some(obj) = TENSOR_NEW.get() {
-        return Ok(obj.bind(py));
+fn get_tensor_new<'py>(py: Python<'py>, tensor_cls: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some((cached_cls, cached_new)) = TENSOR_NEW.get() {
+        if tensor_cls.is(cached_cls.bind(py)) {
+            return Ok(cached_new.bind(py).clone());
+        }
+        return tensor_cls.getattr(intern!(py, "__new__"));
     }
     let new_fn = tensor_cls.getattr(intern!(py, "__new__"))?;
-    let _ = TENSOR_NEW.set(new_fn.unbind());
-    Ok(TENSOR_NEW.get().unwrap().bind(py))
+    let _ = TENSOR_NEW.set((tensor_cls.clone().unbind(), new_fn.clone().unbind()));
+    Ok(new_fn)
 }
 
 #[pyfunction]
@@ -59,6 +62,14 @@ pub struct NativeTensorBase {
     pub pool_owner: Option<(Arc<Mutex<PoolState>>, u64)>,
 }
 
+impl NativeTensorBase {
+    #[inline]
+    pub fn effective_data_ptr(&self) -> u64 {
+        self._data_ptr
+            .wrapping_add((self._offset as u64).wrapping_mul(self._elem_size as u64))
+    }
+}
+
 #[pymethods]
 impl NativeTensorBase {
     #[new]
@@ -73,10 +84,10 @@ impl NativeTensorBase {
             _shape: PyTuple::empty(py).unbind(),
             _strides: PyTuple::empty(py).unbind(),
             _dtype: py.None(),
-            _device: PyString::new(py, "cuda").unbind(),
+            _device: PyString::new(py, "").unbind(),
             _offset: 0,
             _owns_data: false,
-            _device_idx: 0,
+            _device_idx: -1,
             _generation: 0,
             _base: py.None(),
             _pinned: false,
@@ -104,7 +115,7 @@ impl Drop for NativeTensorBase {
                 let dev_idx = self._device_idx;
                 let gen = self._generation;
                 let pinned = self._pinned;
-                let _ = Python::with_gil(|py| {
+                Python::with_gil(|py| {
                     if !unsafe { pyo3::ffi::Py_IsInitialized() != 0 } {
                         return;
                     }
@@ -139,6 +150,7 @@ pub fn contiguous_strides_tuple(py: Python<'_>, shape: &Bound<'_, PyTuple>) -> P
     Ok((PyTuple::new(py, strides)?.unbind(), acc))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_fast_tensor<'py>(
     py: Python<'py>,
     tensor_cls: &Bound<'py, PyAny>,
@@ -154,10 +166,34 @@ pub fn spawn_fast_tensor<'py>(
     elem_size: i64,
     nbytes: i64,
 ) -> PyResult<Py<PyAny>> {
-    let new_fn = get_tensor_new(py, tensor_cls)?;
-    let obj = new_fn.call1((tensor_cls,))?;
+    let new_fn = match get_tensor_new(py, tensor_cls) {
+        Ok(f) => f,
+        Err(e) => {
+            if let Some((pool, alloc_sz)) = pool_owner {
+                pool_release_aligned(&pool, ptr, alloc_sz);
+            }
+            return Err(e);
+        }
+    };
+    let obj = match new_fn.call1((tensor_cls,)) {
+        Ok(o) => o,
+        Err(e) => {
+            if let Some((pool, alloc_sz)) = pool_owner {
+                pool_release_aligned(&pool, ptr, alloc_sz);
+            }
+            return Err(e);
+        }
+    };
+    let mut b = match obj.downcast::<NativeTensorBase>() {
+        Ok(tb) => tb.borrow_mut(),
+        Err(e) => {
+            if let Some((pool, alloc_sz)) = pool_owner {
+                pool_release_aligned(&pool, ptr, alloc_sz);
+            }
+            return Err(e.into());
+        }
+    };
     {
-        let mut b = obj.downcast::<NativeTensorBase>()?.borrow_mut();
         b._data_ptr = ptr;
         b._shape = shape;
         b._strides = strides;
@@ -175,6 +211,7 @@ pub fn spawn_fast_tensor<'py>(
         b._contig = true;
         b.pool_owner = pool_owner;
     }
+    drop(b);
     Ok(obj.unbind())
 }
 

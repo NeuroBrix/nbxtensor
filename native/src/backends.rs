@@ -23,6 +23,44 @@ const TAG_U64: u8 = 6;
 
 const INLINE_CAP: usize = 48;
 
+#[derive(Copy, Clone)]
+pub struct LaunchDims {
+    pub gx: u32,
+    pub gy: u32,
+    pub gz: u32,
+    pub bx: u32,
+    pub by: u32,
+    pub bz: u32,
+    pub shared: u32,
+}
+
+#[inline(always)]
+pub(crate) fn compute_effective_ptr(data_ptr: u64, offset: i64, elem_size: i64) -> u64 {
+    data_ptr.wrapping_add((offset as u64).wrapping_mul(elem_size as u64))
+}
+
+#[inline(always)]
+fn extract_tensor_effective_ptr(
+    obj: &Bound<'_, PyAny>,
+    ptr_attr: &Bound<'_, PyString>,
+    off_attr: &Bound<'_, PyString>,
+    es_attr: &Bound<'_, PyString>,
+) -> PyResult<u64> {
+    if let Ok(tb) = obj.downcast::<NativeTensorBase>() {
+        return Ok(tb.borrow().effective_data_ptr());
+    }
+    let ptr: u64 = obj.getattr(ptr_attr)?.extract()?;
+    let off: i64 = obj
+        .getattr(off_attr)
+        .and_then(|v| v.extract::<i64>())
+        .unwrap_or(0);
+    let es: i64 = obj
+        .getattr(es_attr)
+        .and_then(|v| v.extract::<i64>())
+        .unwrap_or(0);
+    Ok(compute_effective_ptr(ptr, off, es))
+}
+
 #[inline(always)]
 fn pack_into(
     py: Python<'_>,
@@ -35,6 +73,8 @@ fn pack_into(
 ) -> PyResult<usize> {
     let n = tags.len();
     let ptr_attr = intern!(py, "_data_ptr");
+    let off_attr = intern!(py, "_offset");
+    let es_attr = intern!(py, "_elem_size");
     for i in 0..n {
         let tag: u8 = tags.get_item(i)?.extract()?;
         let src: i32 = sources.get_item(i)?.extract()?;
@@ -44,7 +84,7 @@ fn pack_into(
             const_vals.get_item(i)?
         };
         let val_u64: u64 = match tag {
-            TAG_TENSOR_PTR => obj.getattr(ptr_attr)?.extract::<u64>()?,
+            TAG_TENSOR_PTR => extract_tensor_effective_ptr(&obj, ptr_attr, off_attr, es_attr)?,
             TAG_RAW_PTR | TAG_U64 => obj.extract::<u64>()?,
             TAG_I32 => (obj.extract::<i32>()? as i64) as u64,
             TAG_I64 => obj.extract::<i64>()? as u64,
@@ -113,9 +153,14 @@ fn get_cuda_launch() -> PyResult<LaunchKernelFn> {
 fn get_hip_launch() -> PyResult<LaunchKernelFn> {
     let res = HIP_LAUNCH.get_or_init(|| {
         #[cfg(target_os = "windows")]
-        let libs = ["amdhip64.dll"];
+        let libs = ["amdhip64.dll", "amdhip64_6.dll"];
         #[cfg(not(target_os = "windows"))]
-        let libs = ["libamdhip64.so", "libamdhip64.so.6", "libamdhip64.so.5"];
+        let libs = [
+            "libamdhip64.so",
+            "libamdhip64.so.7",
+            "libamdhip64.so.6",
+            "libamdhip64.so.5",
+        ];
         load_launch_symbol(&libs, b"hipModuleLaunchKernel\0")
     });
     match res {
@@ -310,22 +355,40 @@ pub fn ze_launch(
 ) -> PyResult<()> {
     let ze = get_ze_syms()?;
     let n = tags.len();
-    let mut storage = vec![0u64; n];
-    let mut ptrs = vec![null_mut::<c_void>(); n];
-    pack_into(py, tags, sources, const_vals, args, &mut storage, &mut ptrs)?;
     let k = kernel_handle as *mut c_void;
     let rc_gs = unsafe { (ze.set_group_size)(k, bx, by, bz) };
     if rc_gs != 0 {
         return Err(PyRuntimeError::new_err(format!("zeKernelSetGroupSize failed: {rc_gs}")));
     }
-    for i in 0..n {
+    let mut inline_storage = [0u64; INLINE_CAP];
+    let mut inline_ptrs = [null_mut::<c_void>(); INLINE_CAP];
+    let mut heap_storage: Vec<u64> = Vec::new();
+    let mut heap_ptrs: Vec<*mut c_void> = Vec::new();
+    let ptr_slice: &[*mut c_void] = if n <= INLINE_CAP {
+        pack_into(
+            py,
+            tags,
+            sources,
+            const_vals,
+            args,
+            &mut inline_storage[..n],
+            &mut inline_ptrs[..n],
+        )?;
+        &inline_ptrs[..n]
+    } else {
+        heap_storage.resize(n, 0);
+        heap_ptrs.resize(n, null_mut());
+        pack_into(py, tags, sources, const_vals, args, &mut heap_storage, &mut heap_ptrs)?;
+        &heap_ptrs[..n]
+    };
+    for (i, &arg_ptr) in ptr_slice.iter().enumerate() {
         let tag: u8 = tags.get_item(i)?.extract()?;
         let sz = match tag {
             TAG_I32 | TAG_F32 => 4usize,
             TAG_U1 => 1usize,
             _ => 8usize,
         };
-        let rc_arg = unsafe { (ze.set_arg_value)(k, i as u32, sz, ptrs[i]) };
+        let rc_arg = unsafe { (ze.set_arg_value)(k, i as u32, sz, arg_ptr) };
         if rc_arg != 0 {
             return Err(PyRuntimeError::new_err(format!("zeKernelSetArgumentValue({i}) failed: {rc_arg}")));
         }
@@ -378,9 +441,14 @@ fn get_cuda_memcpy_d2d() -> Result<CudaMemcpyDtoDFn, String> {
 fn get_hip_memcpy_d2d() -> Result<HipMemcpyDtoDFn, String> {
     let res = HIP_MEMCPY_D2D.get_or_init(|| {
         #[cfg(target_os = "windows")]
-        let libs = ["amdhip64.dll"];
+        let libs = ["amdhip64.dll", "amdhip64_6.dll"];
         #[cfg(not(target_os = "windows"))]
-        let libs = ["libamdhip64.so", "libamdhip64.so.6", "libamdhip64.so.5"];
+        let libs = [
+            "libamdhip64.so",
+            "libamdhip64.so.7",
+            "libamdhip64.so.6",
+            "libamdhip64.so.5",
+        ];
         let mut last_err = String::new();
         for name in libs {
             match unsafe { Library::new(name) } {
@@ -468,14 +536,14 @@ pub fn op_cat_dim0_memcpy_fast(
             if t._device_idx != dev_idx || cur_dt != dt_id || ndim != out_shape.len() {
                 return Ok(None);
             }
-            for d in 1..ndim {
-                if sb.get_item(d)?.extract::<i64>()? != out_shape[d] {
+            for (d, &expected) in out_shape.iter().enumerate().skip(1) {
+                if sb.get_item(d)?.extract::<i64>()? != expected {
                     return Ok(None);
                 }
             }
             dim0_sum += sb.get_item(0)?.extract::<i64>()?;
         }
-        srcs.push((t._data_ptr, t._nbytes as usize));
+        srcs.push((t.effective_data_ptr(), t._nbytes as usize));
     }
 
     out_shape[0] = dim0_sum;
@@ -615,6 +683,12 @@ pub fn hip_available() -> bool {
     get_hip_launch().is_ok()
 }
 
+#[inline]
+pub(crate) fn tensor_sig_code(dt_id: u8, eff_ptr: u64, align_p: bool) -> u128 {
+    let aligned = u128::from(align_p && ((eff_ptr & 15) == 0));
+    12 + u128::from(dt_id & 0x1f) * 2 + aligned
+}
+
 #[pyfunction]
 pub fn fast_arg_sig_u128(
     py: Python<'_>,
@@ -622,7 +696,7 @@ pub fn fast_arg_sig_u128(
     modes: &Bound<'_, PyBytes>,
 ) -> PyResult<Option<u128>> {
     // Mode per positional arg:
-    // 0 = constexpr or unsupported -> fallback to Python
+    // 0 = constexpr or unsupported -> return None (Python handles specialization)
     // 1 = fixed annotation / non-specialized -> constant code 1
     // 2 = specialized + aligned
     // 3 = specialized, unaligned
@@ -632,11 +706,12 @@ pub fn fast_arg_sig_u128(
         return Ok(None);
     }
     let ptr_attr = intern!(py, "_data_ptr");
+    let off_attr = intern!(py, "_offset");
+    let es_attr = intern!(py, "_elem_size");
     let dtype_attr = intern!(py, "_dtype");
     let val_attr = intern!(py, "value");
     let mut sig: u128 = 0;
-    for i in 0..n {
-        let mode = mode_bytes[i];
+    for (i, &mode) in mode_bytes.iter().enumerate().take(n) {
         if mode == 0 {
             return Ok(None);
         }
@@ -667,14 +742,31 @@ pub fn fast_arg_sig_u128(
                 }
             } else if obj.is_exact_instance_of::<pyo3::types::PyFloat>() {
                 11
-            } else if let (Ok(ptr_obj), Ok(dt_obj)) = (obj.getattr(ptr_attr), obj.getattr(dtype_attr)) {
-                let ptr: u64 = ptr_obj.extract()?;
+            } else if let Ok(tb) = obj.downcast::<NativeTensorBase>() {
+                let b = tb.borrow();
+                let eff_ptr = b.effective_data_ptr();
+                let dt_obj = b._dtype.bind(py);
                 let dt_id: u8 = dt_obj
                     .extract::<u8>()
                     .or_else(|_| dt_obj.getattr(val_attr).and_then(|v| v.extract::<u8>()))
                     .unwrap_or(0);
-                let aligned = u128::from(align_p && ((ptr & 15) == 0));
-                12 + u128::from(dt_id & 0x1f) * 2 + aligned
+                tensor_sig_code(dt_id, eff_ptr, align_p)
+            } else if let (Ok(ptr_obj), Ok(dt_obj)) = (obj.getattr(ptr_attr), obj.getattr(dtype_attr)) {
+                let ptr: u64 = ptr_obj.extract()?;
+                let off: i64 = obj
+                    .getattr(off_attr)
+                    .and_then(|v| v.extract::<i64>())
+                    .unwrap_or(0);
+                let es: i64 = obj
+                    .getattr(es_attr)
+                    .and_then(|v| v.extract::<i64>())
+                    .unwrap_or(0);
+                let eff_ptr = compute_effective_ptr(ptr, off, es);
+                let dt_id: u8 = dt_obj
+                    .extract::<u8>()
+                    .or_else(|_| dt_obj.getattr(val_attr).and_then(|v| v.extract::<u8>()))
+                    .unwrap_or(0);
+                tensor_sig_code(dt_id, eff_ptr, align_p)
             } else {
                 return Ok(None);
             }
@@ -692,13 +784,7 @@ pub fn ze_available() -> bool {
 
 pub fn launch_prebound_cuda(
     fn_handle: u64,
-    gx: u32,
-    gy: u32,
-    gz: u32,
-    bx: u32,
-    by: u32,
-    bz: u32,
-    shared: u32,
+    dims: LaunchDims,
     stream: u64,
     storage: &mut [u64],
 ) -> PyResult<()> {
@@ -706,13 +792,13 @@ pub fn launch_prebound_cuda(
     let n = storage.len();
     let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
     if n <= INLINE_CAP {
-        for i in 0..n {
-            ptrs[i] = &mut storage[i] as *mut u64 as *mut c_void;
+        for (dst, src) in ptrs[..n].iter_mut().zip(storage.iter_mut()) {
+            *dst = src as *mut u64 as *mut c_void;
         }
         let rc = unsafe {
             f(
                 fn_handle as *mut c_void,
-                gx, gy, gz, bx, by, bz, shared,
+                dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
                 stream as *mut c_void,
                 ptrs.as_mut_ptr(),
                 null_mut(),
@@ -730,7 +816,7 @@ pub fn launch_prebound_cuda(
     let rc = unsafe {
         f(
             fn_handle as *mut c_void,
-            gx, gy, gz, bx, by, bz, shared,
+            dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
             stream as *mut c_void,
             heap_ptrs.as_mut_ptr(),
             null_mut(),
@@ -744,13 +830,7 @@ pub fn launch_prebound_cuda(
 
 pub fn launch_prebound_hip(
     fn_handle: u64,
-    gx: u32,
-    gy: u32,
-    gz: u32,
-    bx: u32,
-    by: u32,
-    bz: u32,
-    shared: u32,
+    dims: LaunchDims,
     stream: u64,
     storage: &mut [u64],
 ) -> PyResult<()> {
@@ -758,13 +838,13 @@ pub fn launch_prebound_hip(
     let n = storage.len();
     let mut ptrs = [null_mut::<c_void>(); INLINE_CAP];
     if n <= INLINE_CAP {
-        for i in 0..n {
-            ptrs[i] = &mut storage[i] as *mut u64 as *mut c_void;
+        for (dst, src) in ptrs[..n].iter_mut().zip(storage.iter_mut()) {
+            *dst = src as *mut u64 as *mut c_void;
         }
         let rc = unsafe {
             f(
                 fn_handle as *mut c_void,
-                gx, gy, gz, bx, by, bz, shared,
+                dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
                 stream as *mut c_void,
                 ptrs.as_mut_ptr(),
                 null_mut(),
@@ -782,7 +862,7 @@ pub fn launch_prebound_hip(
     let rc = unsafe {
         f(
             fn_handle as *mut c_void,
-            gx, gy, gz, bx, by, bz, shared,
+            dims.gx, dims.gy, dims.gz, dims.bx, dims.by, dims.bz, dims.shared,
             stream as *mut c_void,
             heap_ptrs.as_mut_ptr(),
             null_mut(),
@@ -797,18 +877,13 @@ pub fn launch_prebound_hip(
 pub fn launch_prebound_ze(
     cmd_list: u64,
     kernel_handle: u64,
-    gx: u32,
-    gy: u32,
-    gz: u32,
-    bx: u32,
-    by: u32,
-    bz: u32,
+    dims: LaunchDims,
     storage: &[u64],
     tags: &[u8],
 ) -> PyResult<()> {
     let ze = get_ze_syms()?;
     let k = kernel_handle as *mut c_void;
-    let rc_gs = unsafe { (ze.set_group_size)(k, bx, by, bz) };
+    let rc_gs = unsafe { (ze.set_group_size)(k, dims.bx, dims.by, dims.bz) };
     if rc_gs != 0 {
         return Err(PyRuntimeError::new_err(format!("zeKernelSetGroupSize failed: {rc_gs}")));
     }
@@ -824,10 +899,33 @@ pub fn launch_prebound_ze(
             return Err(PyRuntimeError::new_err(format!("zeKernelSetArgumentValue({i}) failed: {rc_arg}")));
         }
     }
-    let gc = ZeGroupCount { group_count_x: gx, group_count_y: gy, group_count_z: gz };
+    let gc = ZeGroupCount {
+        group_count_x: dims.gx,
+        group_count_y: dims.gy,
+        group_count_z: dims.gz,
+    };
     let rc_l = unsafe { (ze.append_launch)(cmd_list as *mut c_void, k, &gc, null_mut(), 0, null_mut()) };
     if rc_l != 0 {
         return Err(PyRuntimeError::new_err(format!("zeCommandListAppendLaunchKernel failed: {rc_l}")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_ptr_and_alignment_signature() {
+        let base = 0x1000_0000u64;
+        assert_eq!(compute_effective_ptr(base, 0, 2), base);
+        assert_eq!(compute_effective_ptr(base, 1, 2), base + 2);
+        assert_eq!(compute_effective_ptr(base, 8, 2), base + 16);
+
+        let aligned = tensor_sig_code(1, compute_effective_ptr(base, 0, 2), true);
+        let misaligned = tensor_sig_code(1, compute_effective_ptr(base, 1, 2), true);
+        let realigned = tensor_sig_code(1, compute_effective_ptr(base, 8, 2), true);
+        assert_ne!(aligned, misaligned);
+        assert_eq!(aligned, realigned);
+    }
 }

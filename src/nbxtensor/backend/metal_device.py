@@ -55,10 +55,9 @@ from __future__ import annotations
 
 from nbxtensor.errors import BackendUnavailable
 
-try:
-    from nbxtensor import _nbxtensor_native as _NATIVE
-except Exception:
-    _NATIVE = None
+from nbxtensor._native_loader import load_native
+
+_NATIVE = load_native()
 
 import bisect
 import ctypes

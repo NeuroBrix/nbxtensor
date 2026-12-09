@@ -14,3 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 pyo3 = { version = "0.23", features = ["abi3-py310"] }
 libloading = "0.8"
+
+[profile.release]
+strip = true
+debug = false

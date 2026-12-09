@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
-use crate::backends::{launch_prebound_cuda, launch_prebound_hip, launch_prebound_ze};
+use crate::backends::{launch_prebound_cuda, launch_prebound_hip, launch_prebound_ze, LaunchDims};
 use crate::metal_native::dispatch_metal_from_ptrs;
-use crate::pool::pool_take_aligned;
+use crate::pool::{pool_release_aligned, pool_take_aligned};
 use crate::tensor_base::{spawn_fast_tensor, NativeTensorBase};
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PySequence, PyString, PyTuple};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+
+const INLINE_CAP: usize = 48;
 
 pub const OP_SOFTMAX: u8 = 1;
 pub const OP_CAT: u8 = 2;
@@ -22,7 +24,19 @@ pub struct OpKey {
     pub op_id: u8,
     pub dev_idx: i32,
     pub dt_id: i64,
+    pub align_mask: u8,
     pub shape_extra: Vec<i64>,
+}
+
+#[inline]
+fn compute_align_mask(ptrs: &[u64]) -> u8 {
+    let mut mask = 0u8;
+    for (k, &p) in ptrs.iter().enumerate().take(8) {
+        if (p & 15) == 0 {
+            mask |= 1u8 << k;
+        }
+    }
+    mask
 }
 
 pub struct CachedOpPlan {
@@ -70,6 +84,7 @@ pub fn register_op_plan(
     op_id: u8,
     dev_idx: i32,
     dt_id: i64,
+    align_mask: u8,
     shape_extra: Vec<i64>,
     out_shape: Vec<i64>,
     out_strides: Vec<i64>,
@@ -91,11 +106,31 @@ pub fn register_op_plan(
     tags: Vec<u8>,
     in_ptr_slots: Vec<usize>,
     out_ptr_slot: usize,
-) {
+) -> PyResult<()> {
+    if backend > 2 {
+        return Err(PyValueError::new_err(format!(
+            "register_op_plan: invalid backend {backend} (expected 0..=2)"
+        )));
+    }
+    if out_ptr_slot >= storage.len() {
+        return Err(PyValueError::new_err(format!(
+            "register_op_plan: out_ptr_slot {out_ptr_slot} out of range for storage len {}",
+            storage.len()
+        )));
+    }
+    for &slot in &in_ptr_slots {
+        if slot >= storage.len() {
+            return Err(PyValueError::new_err(format!(
+                "register_op_plan: in_ptr_slot {slot} out of range for storage len {}",
+                storage.len()
+            )));
+        }
+    }
     let key = OpKey {
         op_id,
         dev_idx,
         dt_id,
+        align_mask,
         shape_extra,
     };
     let plan = CachedOpPlan {
@@ -124,6 +159,7 @@ pub fn register_op_plan(
         metal_scalars: Vec::new(),
     };
     get_op_cache().lock().unwrap().insert(key, Arc::new(plan));
+    Ok(())
 }
 
 #[pyfunction]
@@ -132,6 +168,7 @@ pub fn register_metal_op_plan(
     op_id: u8,
     dev_idx: i32,
     dt_id: i64,
+    align_mask: u8,
     shape_extra: Vec<i64>,
     out_shape: Vec<i64>,
     out_strides: Vec<i64>,
@@ -153,11 +190,26 @@ pub fn register_metal_op_plan(
     scalars: Vec<u8>,
     in_ptr_slots: Vec<usize>,
     out_ptr_slot: usize,
-) {
+) -> PyResult<()> {
+    if out_ptr_slot >= pointers.len() {
+        return Err(PyValueError::new_err(format!(
+            "register_metal_op_plan: out_ptr_slot {out_ptr_slot} out of range for pointers len {}",
+            pointers.len()
+        )));
+    }
+    for &slot in &in_ptr_slots {
+        if slot >= pointers.len() {
+            return Err(PyValueError::new_err(format!(
+                "register_metal_op_plan: in_ptr_slot {slot} out of range for pointers len {}",
+                pointers.len()
+            )));
+        }
+    }
     let key = OpKey {
         op_id,
         dev_idx,
         dt_id,
+        align_mask,
         shape_extra,
     };
     let plan = CachedOpPlan {
@@ -186,6 +238,20 @@ pub fn register_metal_op_plan(
         metal_scalars: scalars,
     };
     get_op_cache().lock().unwrap().insert(key, Arc::new(plan));
+    Ok(())
+}
+
+#[inline]
+fn bind_storage_slice(plan: &CachedOpPlan, in_ptrs: &[u64], out_ptr: u64, buf: &mut [u64]) {
+    buf.copy_from_slice(&plan.storage);
+    for (k, &slot) in plan.in_ptr_slots.iter().enumerate() {
+        if slot < buf.len() && k < in_ptrs.len() {
+            buf[slot] = in_ptrs[k];
+        }
+    }
+    if plan.out_ptr_slot < buf.len() {
+        buf[plan.out_ptr_slot] = out_ptr;
+    }
 }
 
 #[inline]
@@ -200,58 +266,36 @@ fn execute_prebound(
     let Some((pool, out_ptr, want)) = pool_take_aligned(plan.dev_idx, plan.out_nbytes as u64) else {
         return Ok(None);
     };
-    let mut local_storage = plan.storage.clone();
-    for (k, &slot) in plan.in_ptr_slots.iter().enumerate() {
-        if slot < local_storage.len() && k < in_ptrs.len() {
-            local_storage[slot] = in_ptrs[k];
-        }
-    }
-    if plan.out_ptr_slot < local_storage.len() {
-        local_storage[plan.out_ptr_slot] = out_ptr;
-    }
+    let n = plan.storage.len();
+    let mut inline_storage = [0u64; INLINE_CAP];
+    let mut heap_storage: Vec<u64> = Vec::new();
+    let local_storage: &mut [u64] = if n <= INLINE_CAP {
+        bind_storage_slice(plan, in_ptrs, out_ptr, &mut inline_storage[..n]);
+        &mut inline_storage[..n]
+    } else {
+        heap_storage.resize(n, 0);
+        bind_storage_slice(plan, in_ptrs, out_ptr, &mut heap_storage);
+        &mut heap_storage
+    };
+    let dims = LaunchDims {
+        gx: plan.gx,
+        gy: plan.gy,
+        gz: plan.gz,
+        bx: plan.bx,
+        by: plan.by,
+        bz: plan.bz,
+        shared: plan.shared,
+    };
 
     let res = match plan.backend {
-        0 => launch_prebound_cuda(
-            plan.fn_handle,
-            plan.gx,
-            plan.gy,
-            plan.gz,
-            plan.bx,
-            plan.by,
-            plan.bz,
-            plan.shared,
-            stream,
-            &mut local_storage,
-        ),
-        1 => launch_prebound_hip(
-            plan.fn_handle,
-            plan.gx,
-            plan.gy,
-            plan.gz,
-            plan.bx,
-            plan.by,
-            plan.bz,
-            plan.shared,
-            stream,
-            &mut local_storage,
-        ),
-        2 => launch_prebound_ze(
-            stream,
-            plan.fn_handle,
-            plan.gx,
-            plan.gy,
-            plan.gz,
-            plan.bx,
-            plan.by,
-            plan.bz,
-            &local_storage,
-            &plan.tags,
-        ),
+        0 => launch_prebound_cuda(plan.fn_handle, dims, stream, local_storage),
+        1 => launch_prebound_hip(plan.fn_handle, dims, stream, local_storage),
+        2 => launch_prebound_ze(stream, plan.fn_handle, dims, local_storage, &plan.tags),
         3 => dispatch_metal_from_ptrs(
             stream,
             plan.fn_handle,
             plan.shared as u64,
-            &local_storage,
+            local_storage,
             if plan.metal_scalars.is_empty() {
                 None
             } else {
@@ -265,10 +309,10 @@ fn execute_prebound(
             plan.bz as u64,
         )
         .map_err(PyRuntimeError::new_err),
-        _ => return Ok(None),
+        other => Err(PyValueError::new_err(format!("unsupported backend {other}"))),
     };
     if let Err(e) = res {
-        crate::pool::pool_release_aligned(&pool, out_ptr, want);
+        pool_release_aligned(&pool, out_ptr, want);
         return Err(e);
     }
 
@@ -308,7 +352,7 @@ pub fn op_softmax_fast(
     }
     let dt_id = xb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dev_idx = xb._device_idx;
-    let in_ptr = xb._data_ptr;
+    let in_ptr = xb.effective_data_ptr();
     let shape_b = xb._shape.bind(py);
     let ndim = shape_b.len();
     let norm_dim = if dim < 0 { dim + ndim as i64 } else { dim };
@@ -323,6 +367,7 @@ pub fn op_softmax_fast(
         op_id: OP_SOFTMAX,
         dev_idx,
         dt_id,
+        align_mask: compute_align_mask(&[in_ptr]),
         shape_extra,
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -355,8 +400,8 @@ pub fn op_matmul_fast(
     let dt_a = ab._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dt_b = bb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dev_idx = ab._device_idx;
-    let a_ptr = ab._data_ptr;
-    let b_ptr = bb._data_ptr;
+    let a_ptr = ab.effective_data_ptr();
+    let b_ptr = bb.effective_data_ptr();
     let m = a_shape_b.get_item(0)?.extract::<i64>()?;
     let k = a_shape_b.get_item(1)?.extract::<i64>()?;
     let n = b_shape_b.get_item(1)?.extract::<i64>()?;
@@ -369,6 +414,7 @@ pub fn op_matmul_fast(
         op_id: OP_MATMUL,
         dev_idx,
         dt_id: (dt_a << 8) | (dt_b & 0xff),
+        align_mask: compute_align_mask(&[a_ptr, b_ptr]),
         shape_extra: vec![m, k, n, sb0, sb1],
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -388,7 +434,7 @@ pub fn op_cat_fast(
     gen: u64,
 ) -> PyResult<Option<Py<PyAny>>> {
     let count = tensors.len()?;
-    if count < 2 || count > 4 {
+    if !(2..=4).contains(&count) {
         return Ok(None);
     }
     let mut in_ptrs = Vec::with_capacity(count);
@@ -413,7 +459,7 @@ pub fn op_cat_fast(
         } else if t._device_idx != dev_idx || cur_dt != dt_id {
             return Ok(None);
         }
-        in_ptrs.push(t._data_ptr);
+        in_ptrs.push(t.effective_data_ptr());
         let sb = t._shape.bind(py);
         shape_extra.push(sb.len() as i64);
         for d in 0..sb.len() {
@@ -425,6 +471,7 @@ pub fn op_cat_fast(
         op_id: OP_CAT,
         dev_idx,
         dt_id,
+        align_mask: compute_align_mask(&in_ptrs),
         shape_extra,
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -471,9 +518,9 @@ pub fn op_sdpa_fast(
         return Ok(None);
     }
     let dev_idx = qb._device_idx;
-    let q_ptr = qb._data_ptr;
-    let k_ptr = kb._data_ptr;
-    let v_ptr = vb._data_ptr;
+    let q_ptr = qb.effective_data_ptr();
+    let k_ptr = kb.effective_data_ptr();
+    let v_ptr = vb.effective_data_ptr();
     let qs = qb._shape.bind(py);
     let ks = kb._shape.bind(py);
     let vs = vb._shape.bind(py);
@@ -500,6 +547,7 @@ pub fn op_sdpa_fast(
         op_id: OP_SDPA,
         dev_idx,
         dt_id: dt_q,
+        align_mask: compute_align_mask(&[q_ptr, k_ptr, v_ptr]),
         shape_extra,
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -523,7 +571,7 @@ pub fn op_contig_strided_fast(
     }
     let dt_id = xb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dev_idx = xb._device_idx;
-    let in_ptr = xb._data_ptr;
+    let in_ptr = xb.effective_data_ptr();
     let sb = xb._shape.bind(py);
     let stb = xb._strides.bind(py);
     let ndim = sb.len();
@@ -541,6 +589,7 @@ pub fn op_contig_strided_fast(
         op_id: OP_CONTIG_STRIDED,
         dev_idx,
         dt_id,
+        align_mask: compute_align_mask(&[in_ptr]),
         shape_extra,
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -575,8 +624,8 @@ pub fn op_rms_norm_fast(
     let dt_x = xb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dt_w = wb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
     let dev_idx = xb._device_idx;
-    let x_ptr = xb._data_ptr;
-    let w_ptr = wb._data_ptr;
+    let x_ptr = xb.effective_data_ptr();
+    let w_ptr = wb.effective_data_ptr();
     let xs = xb._shape.bind(py);
     let ws = wb._shape.bind(py);
     let mut shape_extra = Vec::with_capacity(3 + xs.len() + ws.len());
@@ -596,6 +645,7 @@ pub fn op_rms_norm_fast(
         op_id: OP_RMS_NORM,
         dev_idx,
         dt_id: (dt_x << 8) | (dt_w & 0xff),
+        align_mask: compute_align_mask(&[x_ptr, w_ptr]),
         shape_extra,
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
@@ -619,6 +669,7 @@ mod tests {
             op_id: OP_SOFTMAX,
             dev_idx: 99,
             dt_id: 0,
+            align_mask: 1,
             shape_extra: vec![1024, 64, 1],
         };
         assert!(!get_op_cache().lock().unwrap().contains_key(&key));

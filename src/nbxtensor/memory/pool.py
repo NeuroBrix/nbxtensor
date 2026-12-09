@@ -30,10 +30,10 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-try:
-    from nbxtensor._nbxtensor_native import NativeSegmentPool as _NativePool
-except Exception:
-    _NativePool = None
+from nbxtensor._native_loader import load_native
+
+_NATIVE = load_native()
+_NativePool = _NATIVE.NativeSegmentPool if _NATIVE is not None else None
 
 #: a request is rounded up to this many bytes before it is matched (the allocator's `_POOL_ALIGN`)
 POOL_ALIGN = 512

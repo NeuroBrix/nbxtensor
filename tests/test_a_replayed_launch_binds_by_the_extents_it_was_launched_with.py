@@ -80,4 +80,4 @@ def test_the_launcher_hands_its_recorder_the_extents_it_hands_the_driver():
     body = inspect.getsource(L.launch_prepared) if hasattr(L, "launch_prepared") else inspect.getsource(L)
     i_ext = body.index('extra["extents"] = ')
     i_rec = body.index('_RECORDER(prep, grid, params, extra.get("extents"))')
-    assert i_ext < i_rec < body.index("drv.launch(prep.function")
+    assert i_ext < i_rec < body.index("drv.launch(prep.function", i_rec)

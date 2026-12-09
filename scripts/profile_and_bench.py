@@ -1,4 +1,4 @@
-"""Honest benchmark (certified vs swept, replay cache status) and cProfile host-overhead profiler for #2020."""
+"""Honest benchmark (certified vs swept, replay cache status) and cProfile host-overhead profiler."""
 from __future__ import annotations
 
 import argparse

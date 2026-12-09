@@ -167,8 +167,6 @@ def log_softmax(input, dim=None, _stacklevel=3, dtype=None):
         raise TypeError("nbxtensor.nn.functional.log_softmax: name the dim")
     if dtype is not None:
         input = input.to(_dtype(dtype))
-    if not _FAST_INIT:
-        _init_fast()
     return _op("log_softmax")(input, dim)
 
 

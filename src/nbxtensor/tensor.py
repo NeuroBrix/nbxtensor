@@ -506,10 +506,9 @@ def _positional_target(a):
     return parse_dtype(s), False
 
 
-try:
-    from nbxtensor import _nbxtensor_native as _NATIVE
-except Exception:
-    _NATIVE = None
+from nbxtensor._native_loader import load_native
+
+_NATIVE = load_native()
 
 if _NATIVE is not None:
     def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> None:
@@ -2056,7 +2055,17 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
         res = _NATIVE.fast_empty_like(Tensor, other, gen)
         if res is not None:
             return res
-    dev = device if device else other._device
+    dev = (
+        device
+        if device is not None
+        else (
+            f"{other._device}:{other._device_idx}"
+            if other._device != "cpu"
+            and getattr(other, "_device_idx", None) is not None
+            and ":" not in str(other._device)
+            else other._device
+        )
+    )
     return empty(other._shape,
                            dtype if dtype is not None else other._dtype,
                            dev)

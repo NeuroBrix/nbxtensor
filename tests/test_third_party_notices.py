@@ -77,13 +77,8 @@ def test_every_derived_project_carries_its_license_text():
 def test_the_wheel_ships_the_notice():
     conf = tomllib.loads((PKG / "pyproject.toml").read_text())
     tool = conf.get("tool", {})
-    if "maturin" in tool:
-        includes = tool["maturin"].get("include", [])
-        assert any(
-            (item == "THIRD_PARTY_NOTICES.md" or (isinstance(item, dict) and item.get("path") == "THIRD_PARTY_NOTICES.md"))
-            for item in includes
-        ), "the wheel is built without THIRD_PARTY_NOTICES.md (pyproject [tool.maturin].include)"
-        return
-    shipped = tool["hatch"]["build"]["targets"]["wheel"].get("force-include", {})
-    assert shipped.get("THIRD_PARTY_NOTICES.md") == "nbxtensor/THIRD_PARTY_NOTICES.md", (
-        "the wheel is built without THIRD_PARTY_NOTICES.md (pyproject [tool.hatch.build.targets.wheel.force-include])")
+    includes = tool["maturin"].get("include", [])
+    assert any(
+        (item == "THIRD_PARTY_NOTICES.md" or (isinstance(item, dict) and item.get("path") == "THIRD_PARTY_NOTICES.md"))
+        for item in includes
+    ), "the wheel is built without THIRD_PARTY_NOTICES.md (pyproject [tool.maturin].include)"
