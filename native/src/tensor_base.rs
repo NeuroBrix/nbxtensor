@@ -119,6 +119,10 @@ impl Drop for NativeTensorBase {
                     return;
                 }
                 Python::with_gil(|py| {
+                    let dev_str = self._device.bind(py).to_str().unwrap_or("");
+                    if dev_str.is_empty() || (dev_str == "cpu" && !pinned) {
+                        return;
+                    }
                     let saved_err = PyErr::take(py);
                     if let Err(e) = cb.call1(py, (ptr, dev_idx, gen, pinned)) {
                         e.write_unraisable(py, None);

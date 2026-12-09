@@ -496,7 +496,7 @@ _NATIVE = load_native()
 
 
 def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> None:
-    if getattr(_alloc, "DeviceAllocator", None) is None:
+    if sys.is_finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
         return
     if pinned:
         DeviceAllocator.free_host_pinned(ptr)

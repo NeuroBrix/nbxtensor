@@ -86,3 +86,24 @@ def test_nn_functional_gated_delta_rule_doors_and_device_install_help():
     assert "install_help" in device.__all__
     assert callable(device.install_help)
     assert device.install_help().__doc__
+
+
+def test_unpinned_cpu_tensor_drop_never_calls_device_free(monkeypatch):
+    import gc
+    from nbxtensor import DType, Tensor
+    from nbxtensor.memory.allocator import DeviceAllocator
+
+    device_frees = []
+    pinned_frees = []
+    monkeypatch.setattr(DeviceAllocator, "free_device", staticmethod(lambda *a, **kw: device_frees.append((a, kw))))
+    monkeypatch.setattr(DeviceAllocator, "free_host_pinned", staticmethod(lambda *a, **kw: pinned_frees.append((a, kw))))
+
+    t = Tensor.empty_host((4, 4), DType.float32, pinned=False)
+    assert t._owns_data is True
+    assert t._device == "cpu"
+    assert t._pinned is False
+    del t
+    gc.collect()
+
+    assert device_frees == []
+    assert pinned_frees == []
