@@ -232,3 +232,29 @@ def test_functional_empty_direct_fast_path(monkeypatch):
     gc.collect()
     assert np.free_bytes == 0x200000
     np.clear()
+
+
+def test_tensor_contiguous_fast_path_uses_launcher(monkeypatch):
+    """Regression: Tensor.contiguous() on non-contiguous GPU tensor must not raise NameError on _launcher."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    t = nt.Tensor(0xC00000, (8, 4), (1, 8), DType.float16, "cuda", device_idx=0)
+    t._owns_data = False
+    out = nt._make_contig_tensor(0xC01000, (8, 4), (4, 1), DType.float16, "cuda", 0, 32, 2, 64)
+    out._owns_data = False
+
+    monkeypatch.setattr(nt.DeviceAllocator, "_interceptor", None)
+    monkeypatch.setattr(nt.DeviceAllocator, "_pool_enabled", True)
+    monkeypatch.setattr(nt.DeviceAllocator, "_pool_enabled_init", True)
+    monkeypatch.setattr(nt._alloc, "_MALLOC_TRACE_FILE", None)
+    monkeypatch.setattr(nt.DeviceAllocator._POOL, "ranges", {})
+    monkeypatch.setattr(nt._launcher, "_fast_op_stream", lambda: (0, None))
+    monkeypatch.setattr(nt, "empty", lambda *a, **k: out)
+    monkeypatch.setattr(nt, "_strided_copy", lambda src, dst: None)
+
+    res = t.contiguous()
+    assert res is out

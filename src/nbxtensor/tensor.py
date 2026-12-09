@@ -43,7 +43,7 @@ from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
 from nbxtensor._impl import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
-from nbxtensor.backend import runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
+from nbxtensor.backend import launcher as _launcher, runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging
 
 __all__ = ["Tensor"]
