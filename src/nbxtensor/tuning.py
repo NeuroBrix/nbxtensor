@@ -321,7 +321,7 @@ def declare_proof_cards(*args, **kwargs):
 
 def kernel_qual(tuner) -> str:
     """Return the qualified name of an autotuned kernel."""
-    from nbxtensor.ops.autotune_cache import _qual_of
+    from nbxtensor.ops.autotune_cache import qual_of as _qual_of
     return _qual_of(tuner)
 
 
