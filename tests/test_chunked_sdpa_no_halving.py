@@ -1,3 +1,5 @@
+GiB = 1024 ** 3
+
 from types import SimpleNamespace
 import pytest
 

@@ -55,7 +55,7 @@ def _d2h(t):
 
 
 class _Count:
-    """Copy-kernel launches through the nbxtensor launcher during a block."""
+    """Copy-kernel launches through the NeuroBrix launcher during a block."""
     def __init__(self):
         self.copies = 0
 
