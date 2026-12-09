@@ -331,13 +331,16 @@ class DeviceAllocator:
             DeviceAllocator.set_device(int(previous))
 
     @staticmethod
-    def set_device(device_id: int):
+    def set_device(device_id):
         """Set current GPU device for allocations (runtime API only).
 
         Uses only cudaSetDevice/hipSetDevice — does NOT touch the driver
         context. The driver context is managed solely by ensure_launch_device
         which is called just before Triton kernel launches.
         """
+        if isinstance(device_id, bool) or not isinstance(device_id, int):
+            from nbxtensor.device import _select_ordinal
+            device_id = _select_ordinal(device_id, "DeviceAllocator.set_device")
         ret = _rt.device_memory().set_device(device_id)
         if ret != 0:
             # An invalid ordinal (a device the process cannot see) must be

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.random`: moved `MT19937` and `mt_randn` from `nbxtensor.random.mt_randn` to `nbxtensor.random.mt19937` (so importing the submodule cannot shadow the `nbxtensor.random.mt_randn` function; direct `MT19937` imports should use `nbxtensor.random.mt19937`).
 
 ### Fixed
+- `nbxtensor.device`: `Device.parse` normalizes `"mps"` (`"metal"`) and `"rocm"` (`"hip"`), and `select`, `select_for_launch`, and `DeviceAllocator.set_device` accept `int`, `Device`, or `"kind[:index]"` strings while validating the kind against the active backend with `DeviceNotNamed`.
 - `transpose_2d_kernel`: use 64-bit `program_id` arithmetic to prevent overflow on large tensors, and honour `other._device_idx` in `empty_like`.
 - `backend.device_facts.kernels_carry_fp64(profile=None)`: resolve Intel `xpu` float64 capability dynamically from the active profile or Level Zero `cl_khr_fp64` extension without hardcoding.
 

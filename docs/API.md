@@ -4711,8 +4711,8 @@ nbxtensor.device.synchronize(device)    nbxtensor.device.mem_info(device) -> (fr
 ```python
 def count() -> int                       # devices this process sees
 def current() -> int                     # the runtime's current device
-def select(index: int) -> None           # make `index` current (allocations, copies, synchronizations); refused by name
-def select_for_launch(index: int) -> None    # current for the next kernel launch too (the launcher's context)
+def select(index: Union[int, str, Device]) -> None           # make `index` (ordinal, Device, or "kind[:N]" / "mps" / "rocm") current; DeviceNotNamed on invalid/mismatch
+def select_for_launch(index: Union[int, str, Device]) -> None    # current for the next kernel launch too (the launcher's context); DeviceNotNamed on invalid/mismatch
 def synchronize() -> None                # the current device finished, through the interceptor in force
 def drain(index: Optional[int] = None) -> None   # every stream of a device drained; the current device restored
 def unified_memory_limit(key: str) -> int      # one Apple GPU limit in bytes ("working_set_bytes" | "max_buffer_bytes"), each judged on its own; BackendUnavailable
@@ -4729,7 +4729,7 @@ class Device(kind: str, index: int)      # a device as plain data (section 1): k
     # metal, xpu) or "cpu", index the runtime's ordinal; str() "kind:index"; re-exported as `nbxtensor.Device`;
     # naming one opens no runtime
     @classmethod
-    def parse(cls, text: str) -> Device  # "kind:index" or a bare "kind" (index 0); a placement over several devices,
+    def parse(cls, text: str) -> Device  # "kind:index" or bare "kind" (aliases "mps"->"metal", "rocm"->"hip"); a placement over several devices,
     # an index that is not digits or a kind the library has no backend for refused by name
 class DeviceNotNamed(ValueError)         # what was given names no device of the library (Device, parse, the doors below)
 def available(kind: Optional[str] = None) -> bool   # the backend in force is `kind` (None: any) and the driver counts a

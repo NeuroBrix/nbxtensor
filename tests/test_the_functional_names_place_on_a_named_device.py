@@ -25,7 +25,7 @@ def test_a_device_becomes_the_library_s_placement(asked, device, token):
 
 
 @pytest.mark.parametrize("device, said", [("cpu", "NumPy"), (Device("cpu", 0), "NumPy"), ("cuda:0", "'metal'"),
-                                          ("mps", "mps"), (True, "ordinal")])
+                                          ("tpu", "tpu"), (True, "ordinal")])
 def test_a_device_the_tensor_cannot_live_on_is_refused(asked, device, said):
     with pytest.raises(DeviceNotNamed, match=said):
         nt.ones(4, device=device)
