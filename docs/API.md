@@ -974,6 +974,8 @@ dtype.set_compute(dtype="bfloat16"); dtype.compute().dtype; dtype.has_native_bf1
 ```python
 class Generator(seed: "int") -> "None"
     # A seeded MT19937 stream (`algorithm`), its draws in call order.
+def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray
+    # A fresh MT19937 generator seeded with `seed`, its first `prod(shape)` standard normals reshaped.
 def set_run_seed(seed)
     # Arm (or disarm with None) the run stream; resets the draw counter and the init-draw generator.
 def active() -> bool
