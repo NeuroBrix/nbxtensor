@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `nbxtensor.tuning.export_ew_proofs(kept_path, shipped_path)` and CLI `python -m nbxtensor.tuning export-ew-proofs <kept> <shipped>` to merge element-wise tile proofs (raising `TileUnproven` on conflicting variants) and return a one-line summary.
 - **Native PyO3 `abi3-py310` micro-core (`_nbxtensor_native`)**:
   - `NativeTensorBase` with Rust-side `Drop` directly into the shared per-device `NativeSegmentPool` (no Python `__del__` overhead).
   - `OpFastPathCache` (`op_softmax_fast`, `op_cat_fast`, `op_matmul_fast`, `op_sdpa_fast`, `op_contig_strided_fast`, `op_rms_norm_fast`) across CUDA, HIP, Level Zero, and Metal, keyed on dtype, shape, and input alignment, with view-of-owned and aliased-input support.

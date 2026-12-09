@@ -598,9 +598,3 @@ def export(kept_path: str, shipped_path: str) -> str:
     return (f"{added} variant(s) added to {shipped_path}; proven by fault only (tile-dependent or undeclared): "
             f"{dep or 'none'}")
 
-
-if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "export":
-        print(export(sys.argv[2], sys.argv[3]))
-    else:
-        raise SystemExit("usage: python -m nbxtensor._impl.ops.ew_proof export <kept ew_tile_proof.json> <shipped path>")

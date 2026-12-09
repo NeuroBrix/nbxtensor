@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import os
-import sys
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
+
+if TYPE_CHECKING:
+    import os
 
 __all__ = [
     "BroadcastClonePyroxy",
@@ -435,16 +436,23 @@ def __getattr__(name: str):
     raise AttributeError(f"module 'nbxtensor.tuning' has no attribute {name!r}")
 
 
-def export_ew_proofs(kept_path: Union[str, os.PathLike], shipped_path: Union[str, os.PathLike]) -> str:
+def export_ew_proofs(kept_path: Union[str, "os.PathLike[str]"], shipped_path: Union[str, "os.PathLike[str]"]) -> str:
     """Merge kept element-wise tile proofs (`kept_path`) into a shipped proof table (`shipped_path`)."""
+    import os
     from nbxtensor._impl.ops.ew_proof import export as _export
     return _export(os.fspath(kept_path), os.fspath(shipped_path))
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "export-ew-proofs":
-        print(export_ew_proofs(sys.argv[2], sys.argv[3]))
+def _main(argv: Optional[List[str]] = None) -> None:
+    import sys
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) == 3 and args[0] == "export-ew-proofs":
+        print(export_ew_proofs(args[1], args[2]))
     else:
         raise SystemExit(
             "usage: python -m nbxtensor.tuning export-ew-proofs <kept ew_tile_proof.json> <shipped path>"
         )
+
+
+if __name__ == "__main__":
+    _main()
