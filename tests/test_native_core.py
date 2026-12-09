@@ -217,8 +217,8 @@ def test_functional_empty_direct_fast_path(monkeypatch):
     np.register_segment(0xB00000, 0x200000)
     np.release(0xB00000, 0x200000)
 
-    monkeypatch.setattr(creation._rt, "_cached_device_idx", lambda: 78)
-    monkeypatch.setattr(creation._alloc.DeviceAllocator, "_interceptor", None)
+    monkeypatch.setattr(creation._DEV_CACHE, "idx", 78, raising=False)
+    monkeypatch.setattr(creation._DA, "_interceptor", None)
     monkeypatch.setattr(creation._alloc.DeviceAllocator, "_pool_enabled", True)
     monkeypatch.setattr(creation._alloc.DeviceAllocator, "_pool_enabled_init", True)
     monkeypatch.setattr(creation._alloc, "_MALLOC_TRACE_FILE", None)
@@ -258,3 +258,49 @@ def test_tensor_contiguous_fast_path_uses_launcher(monkeypatch):
 
     res = t.contiguous()
     assert res is out
+
+
+def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
+    """record_op_plan registers distinct input slots when inputs are aliased (e.g. matmul(a, a), sdpa(q, q, q))."""
+    import nbxtensor.backend.launcher as launcher
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    a = nt._make_contig_tensor(0xD00000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    a._owns_data = False
+    out = nt._make_contig_tensor(0xD01000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    out._owns_data = True
+
+    recorded = []
+    monkeypatch.setattr(native, "register_op_plan", lambda *args: recorded.append(("cuda", args)))
+    monkeypatch.setattr(native, "register_metal_op_plan", lambda *args: recorded.append(("metal", args)))
+
+    def _cuda_fn():
+        launcher._OP_PLAN_RECORDER.append((
+            None, (1, 1, 1), (a, a, out), None,
+            (True, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
+        ))
+        return out
+
+    res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
+    assert res1 is out
+    assert len(recorded) == 1 and recorded[0][0] == "cuda"
+    assert recorded[0][1][22] == [0, 1]
+    assert recorded[0][1][23] == 2
+
+    def _metal_fn():
+        launcher._OP_PLAN_RECORDER.append((
+            "metal", object(), 0xCAFE, 0,
+            [a._data_ptr, a._data_ptr, a._data_ptr, out._data_ptr],
+            b"\x01\x02", (1, 1, 1), (32, 1, 1),
+        ))
+        return out
+
+    res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
+    assert res2 is out
+    assert len(recorded) == 2 and recorded[1][0] == "metal"
+    assert recorded[1][1][22] == [0, 1, 2]
+    assert recorded[1][1][23] == 3

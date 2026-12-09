@@ -15,6 +15,13 @@ from nbxtensor import tensor as _nt_mod
 
 _ORIG_OP = _op
 _NATIVE = _nt_mod._NATIVE
+_DA = _alloc.DeviceAllocator
+_DTYPE_SIZES = _nt_mod._DTYPE_SIZES
+_TENSOR_CLS = _nt_mod.Tensor
+_FAST_EMPTY = _NATIVE.fast_empty if _NATIVE is not None else None
+_DEV_CACHE = _rt._DEVICE_CACHE
+_DEV_GEN = _DA._device_generation
+_GPU_KIND = None
 
 __all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
            "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
@@ -73,28 +80,53 @@ def ones(*size, dtype=None, device=None):
 
 def empty(*size, dtype=None, device=None):
     """A tensor of `size` whose values are whatever the memory held, float32 unless `dtype` is given (op `empty`)."""
+    global _GPU_KIND
     if _op is _ORIG_OP and (dtype is None or type(dtype) is _DType):
-        if device is None or (type(device) is _Device and device.kind == _rt.gpu_backend()):
-            shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
+        if device is None:
             if (
-                _NATIVE is not None
-                and (device is None or device.index is None or device.index == _rt._cached_device_idx())
-                and _alloc.DeviceAllocator._interceptor is None
-                and _alloc.DeviceAllocator._pool_enabled
-                and _alloc.DeviceAllocator._pool_enabled_init
+                _FAST_EMPTY is not None
+                and _DA._interceptor is None
+                and _DA._pool_enabled
+                and _DA._pool_enabled_init
                 and _alloc._MALLOC_TRACE_FILE is None
-                and not _alloc.DeviceAllocator._POOL.ranges
+                and not _DA._POOL.ranges
             ):
+                shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
                 nbx_dt = _DType.float32 if dtype is None else dtype
-                elem_size = _nt_mod._DTYPE_SIZES[nbx_dt] if nbx_dt in _nt_mod._DTYPE_SIZES else _nt_mod.dtype_size(nbx_dt)
-                resolved_dev = _rt._cached_device_idx() if (device is None or device.index is None) else device.index
+                elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else _nt_mod.dtype_size(nbx_dt)
+                resolved_dev = getattr(_DEV_CACHE, "idx", None)
                 if resolved_dev is None:
-                    resolved_dev = _alloc.DeviceAllocator.get_device()
-                gen = _alloc.DeviceAllocator._device_generation.get(resolved_dev, 0)
-                res = _NATIVE.fast_empty(_nt_mod.Tensor, shape, nbx_dt, "cuda", resolved_dev, elem_size, gen)
+                    resolved_dev = _DA.get_device()
+                res = _FAST_EMPTY(_TENSOR_CLS, shape, nbx_dt, "cuda", resolved_dev, elem_size, _DEV_GEN.get(resolved_dev, 0))
                 if res is not None:
                     return res
+            shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
             return _nt_mod.empty(shape, dtype, device)
+        if type(device) is _Device:
+            gk = _GPU_KIND
+            if gk is None:
+                gk = _rt.gpu_backend()
+                _GPU_KIND = gk
+            if device.kind == gk:
+                shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
+                if (
+                    _FAST_EMPTY is not None
+                    and (device.index is None or device.index == getattr(_DEV_CACHE, "idx", None))
+                    and _DA._interceptor is None
+                    and _DA._pool_enabled
+                    and _DA._pool_enabled_init
+                    and _alloc._MALLOC_TRACE_FILE is None
+                    and not _DA._POOL.ranges
+                ):
+                    nbx_dt = _DType.float32 if dtype is None else dtype
+                    elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else _nt_mod.dtype_size(nbx_dt)
+                    resolved_dev = getattr(_DEV_CACHE, "idx", None) if device.index is None else device.index
+                    if resolved_dev is None:
+                        resolved_dev = _DA.get_device()
+                    res = _FAST_EMPTY(_TENSOR_CLS, shape, nbx_dt, "cuda", resolved_dev, elem_size, _DEV_GEN.get(resolved_dev, 0))
+                    if res is not None:
+                        return res
+                return _nt_mod.empty(shape, dtype, device)
     return _op("empty")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.empty"))
 
 
@@ -113,18 +145,18 @@ def arange(start, end=None, step=1, dtype=None, device=None):
 
 def cat(tensors: Sequence, dim: int = 0):
     """The tensors joined along their existing dimension `dim` (op `cat`)."""
-    ts = list(tensors)
+    ts = tensors if type(tensors) is list else list(tensors)
     n = len(ts)
     if (
         _NATIVE is not None
         and _op is _ORIG_OP
         and 2 <= n <= 4
         and isinstance(ts[0], _NATIVE.NativeTensorBase)
-        and _alloc.DeviceAllocator._interceptor is None
-        and _alloc.DeviceAllocator._pool_enabled
-        and _alloc.DeviceAllocator._pool_enabled_init
+        and _DA._interceptor is None
+        and _DA._pool_enabled
+        and _DA._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
-        and not _alloc.DeviceAllocator._POOL.ranges
+        and not _DA._POOL.ranges
         and _launcher._BUILD is None
         and _launcher._RECORDER is None
     ):

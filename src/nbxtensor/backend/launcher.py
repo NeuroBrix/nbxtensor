@@ -1564,9 +1564,17 @@ _RECORDER = None
 _OP_PLAN_RECORDER = None
 
 
+_IS_METAL_CACHE = None
+
+
 def _fast_op_stream():
     """Return `(stream_or_encoder_ptr, metal_runtime_or_none)` for native op fast paths."""
-    if _rt.gpu_backend() == "metal":
+    global _IS_METAL_CACHE
+    is_metal = _IS_METAL_CACHE
+    if is_metal is None:
+        is_metal = (_rt.gpu_backend() == "metal")
+        _IS_METAL_CACHE = is_metal
+    if is_metal:
         from nbxtensor.backend.metal_device import runtime as _metal_rt
         import objc as _objc
         rt = _metal_rt()
@@ -1595,19 +1603,20 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
         if captured[0][0] == "metal":
             _, pso_obj, pso_ptr, sh, ptrs, sc_bytes, grid, block = captured[0]
             in_ptrs = [int(t._data_ptr) for t in in_tensors]
-            if len(set(in_ptrs)) == len(in_ptrs) and out._data_ptr not in in_ptrs:
-                in_ptr_slots = []
-                for ip in in_ptrs:
-                    try:
-                        in_ptr_slots.append(ptrs.index(ip))
-                    except ValueError:
-                        in_ptr_slots = []
-                        break
-                try:
-                    out_ptr_slot = ptrs.index(int(out._data_ptr))
-                except ValueError:
-                    out_ptr_slot = -1
-                if out_ptr_slot >= 0 and len(in_ptr_slots) == len(in_ptrs):
+            in_ptr_slots = [-1] * len(in_tensors)
+            out_ptr_slot = -1
+            out_p = int(out._data_ptr)
+            if out_p not in in_ptrs:
+                for slot_i, p in enumerate(ptrs):
+                    pi = int(p)
+                    if pi == out_p and out_ptr_slot < 0:
+                        out_ptr_slot = slot_i
+                    else:
+                        for k, ip in enumerate(in_ptrs):
+                            if in_ptr_slots[k] < 0 and pi == ip:
+                                in_ptr_slots[k] = slot_i
+                                break
+                if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                     _NATIVE.register_metal_op_plan(
                         op_id, dev_idx, dt_id, list(shape_extra),
                         list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
@@ -1621,18 +1630,22 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
         prep, grid, args, packed_sources, native_spec = captured[0]
         if native_spec is not None:
             is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
-            in_id_to_idx = {id(t): k for k, t in enumerate(in_tensors)}
             in_ptr_slots = [-1] * len(in_tensors)
             out_ptr_slot = -1
+            out_p = int(out._data_ptr)
             storage = []
             for slot_i, (tag, src_idx, cval) in enumerate(zip(tags, srcs, cvals)):
                 val = args[src_idx] if src_idx >= 0 else cval
                 if tag == 0:
-                    if val is out:
+                    vp = int(val._data_ptr)
+                    if (val is out or vp == out_p) and out_ptr_slot < 0:
                         out_ptr_slot = slot_i
-                    elif id(val) in in_id_to_idx:
-                        in_ptr_slots[in_id_to_idx[id(val)]] = slot_i
-                    storage.append(int(val._data_ptr))
+                    else:
+                        for k, t in enumerate(in_tensors):
+                            if in_ptr_slots[k] < 0 and (val is t or vp == int(t._data_ptr)):
+                                in_ptr_slots[k] = slot_i
+                                break
+                    storage.append(vp)
                 elif tag in (1, 6):
                     storage.append(int(val))
                 elif tag == 2:
