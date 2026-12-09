@@ -9,13 +9,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from nbxtensor import _nbxtensor_native as native
 from nbxtensor.backend import device_facts, device_files
 from nbxtensor.dtype.nbx_dtype import DType
-
-try:
-    from nbxtensor import _nbxtensor_native as native
-except Exception:
-    native = None
 
 DEVICES_DIR = pathlib.Path(__file__).resolve().parents[1] / "src" / "nbxtensor" / "backend" / "devices"
 
@@ -57,9 +53,6 @@ def test_xpu_kernels_carry_fp64_queries_level_zero_extensions_when_no_profile(mo
 def test_dynamic_arbitrary_prime_shapes_fast_empty_and_op_cache():
     """fast_empty, fast_empty_like, and OpFastPathCache handle arbitrary/prime shapes and non-contiguous fallbacks."""
     import nbxtensor.tensor as nt
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     np = native.NativeSegmentPool(81)
     np.clear()

@@ -41,7 +41,7 @@ def _init_fast():
     _DA = alloc_mod.DeviceAllocator
     _DTYPE_SIZES = nt_mod._DTYPE_SIZES
     _TENSOR_CLS = nt_mod.Tensor
-    _FAST_EMPTY = _NATIVE.fast_empty if _NATIVE is not None else None
+    _FAST_EMPTY = _NATIVE.fast_empty
     _DEV_CACHE = rt_mod._DEVICE_CACHE
     _DEV_GEN = _DA._device_generation
     _FAST_INIT = True
@@ -175,8 +175,7 @@ def cat(tensors: Sequence, dim: int = 0):
     ts = tensors if type(tensors) is list else list(tensors)
     n = len(ts)
     if (
-        _NATIVE is not None
-        and _op is _ORIG_OP
+        _op is _ORIG_OP
         and 2 <= n <= 4
         and isinstance(ts[0], _NATIVE.NativeTensorBase)
         and _DA._interceptor is None

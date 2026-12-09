@@ -33,8 +33,7 @@ def matmul(input, other, *, out=None):
     if not _FAST_INIT:
         _init_fast()
     if (
-        _NATIVE is not None
-        and _op is _ORIG_LIN_OP
+        _op is _ORIG_LIN_OP
         and isinstance(input, _NATIVE.NativeTensorBase)
         and isinstance(other, _NATIVE.NativeTensorBase)
         and _alloc.DeviceAllocator._interceptor is None

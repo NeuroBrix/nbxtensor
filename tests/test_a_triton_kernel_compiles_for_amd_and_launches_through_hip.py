@@ -78,6 +78,8 @@ def hip(monkeypatch, request):
     lib = FakeHip(warp)
     drv = L.HipDriver(lib=lib)
     monkeypatch.setattr(L, "_profile_arch", lambda: arch)
+    monkeypatch.setattr(L, "_native_backend_ready", lambda backend: False)
+    monkeypatch.setattr(L, "_build_native_spec", lambda *a, **k: None)
     L.register_driver(drv)
     yield drv, lib, GPUTarget("hip", arch, warp), _kernel()
     L.register_driver(None)

@@ -510,44 +510,21 @@ from nbxtensor._native_loader import load_native
 
 _NATIVE = load_native()
 
-if _NATIVE is not None:
-    def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> None:
-        if getattr(_alloc, "DeviceAllocator", None) is None:
-            return
-        if pinned:
-            DeviceAllocator.free_host_pinned(ptr)
-        else:
-            DeviceAllocator.free_device(ptr, dev_idx, gen)
-    _NATIVE.register_fallback_free(_native_fallback_free)
 
-    class _TensorBase(_NATIVE.NativeTensorBase):
-        __slots__ = ()
-else:
-    class _TensorBase:
-        __slots__ = ('_data_ptr', '_shape', '_strides', '_dtype', '_device',
-                     '_nbytes', '_numel', '_offset', '_owns_data', '_device_idx',
-                     '_base', '_pinned', '_elem_size', '_contig', '_generation')
+def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> None:
+    if getattr(_alloc, "DeviceAllocator", None) is None:
+        return
+    if pinned:
+        DeviceAllocator.free_host_pinned(ptr)
+    else:
+        DeviceAllocator.free_device(ptr, dev_idx, gen)
 
-        def __del__(self, _finalizing=sys.is_finalizing):
-            try:
-                if (_TRACE_DEL_BIG_THRESH is not None and self._owns_data
-                        and self._data_ptr
-                        and self._nbytes >= _TRACE_DEL_BIG_THRESH):
-                    _log.debug(f"[NBX_DEL data_ptr={self._data_ptr} "
-                               f"shape={self._shape} nbytes={self._nbytes/1024/1024:.0f}MB]")
-            except Exception:
-                pass
-            try:
-                owns, ptr, gen = self._owns_data, self._data_ptr, self._generation
-            except AttributeError:
-                return
-            if owns and ptr:
-                if _finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
-                    return
-                if self._device == 'cuda':
-                    DeviceAllocator.free_device(ptr, self._device_idx, gen)
-                elif self._device == 'cpu' and self._pinned:
-                    DeviceAllocator.free_host_pinned(ptr)
+
+_NATIVE.register_fallback_free(_native_fallback_free)
+
+
+class _TensorBase(_NATIVE.NativeTensorBase):
+    __slots__ = ()
 
 
 class Tensor(_TensorBase):
@@ -1340,7 +1317,6 @@ class Tensor(_TensorBase):
         n = self._numel
         if (
             n > 0
-            and _NATIVE is not None
             and isinstance(self, _NATIVE.NativeTensorBase)
             and DeviceAllocator._interceptor is None
             and DeviceAllocator._pool_enabled
@@ -1959,8 +1935,7 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
 
     elem_size = _DTYPE_SIZES[nbx_dt] if nbx_dt in _DTYPE_SIZES else dtype_size(nbx_dt)
     if (
-        _NATIVE is not None
-        and (dev_idx is None or dev_idx == _rt._cached_device_idx())
+        (dev_idx is None or dev_idx == _rt._cached_device_idx())
         and DeviceAllocator._interceptor is None
         and DeviceAllocator._pool_enabled
         and DeviceAllocator._pool_enabled_init
@@ -2042,8 +2017,7 @@ def ones(shape, dtype=None, device=None) -> 'Tensor':
 
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
     if (
-        _NATIVE is not None
-        and dtype is None
+        dtype is None
         and device is None
         and DeviceAllocator._interceptor is None
         and DeviceAllocator._pool_enabled
@@ -2132,31 +2106,30 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
 
     if dim == 0 and _rt.gpu_backend() == "metal":
-        if _NATIVE is not None:
-            from nbxtensor.backend.metal_device import runtime as _metal_rt
-            import objc as _objc
-            rt = _metal_rt()
-            dst_buf_off = rt.buffer_for_pointer(out._data_ptr)
-            if dst_buf_off is not None and dst_buf_off[0] is not None:
-                srcs = []
-                ok = True
-                for t in tensors:
-                    bo = rt.buffer_for_pointer(t._data_ptr)
-                    if bo is None or bo[0] is None:
-                        ok = False
-                        break
-                    srcs.append((_objc.pyobjc_id(bo[0]), int(bo[1]), int(t._nbytes)))
-                if ok:
-                    _cb, encoder = rt.encoder_for(0, kind="blit")
-                    if encoder is not None:
-                        _NATIVE.metal_cat_blit_fast(
-                            _objc.pyobjc_id(encoder),
-                            _objc.pyobjc_id(dst_buf_off[0]),
-                            int(dst_buf_off[1]),
-                            srcs,
-                        )
-                        rt.note_dispatch(0)
-                        return out
+        from nbxtensor.backend.metal_device import runtime as _metal_rt
+        import objc as _objc
+        rt = _metal_rt()
+        dst_buf_off = rt.buffer_for_pointer(out._data_ptr)
+        if dst_buf_off is not None and dst_buf_off[0] is not None:
+            srcs = []
+            ok = True
+            for t in tensors:
+                bo = rt.buffer_for_pointer(t._data_ptr)
+                if bo is None or bo[0] is None:
+                    ok = False
+                    break
+                srcs.append((_objc.pyobjc_id(bo[0]), int(bo[1]), int(t._nbytes)))
+            if ok:
+                _cb, encoder = rt.encoder_for(0, kind="blit")
+                if encoder is not None:
+                    _NATIVE.metal_cat_blit_fast(
+                        _objc.pyobjc_id(encoder),
+                        _objc.pyobjc_id(dst_buf_off[0]),
+                        int(dst_buf_off[1]),
+                        srcs,
+                    )
+                    rt.note_dispatch(0)
+                    return out
         offset = 0
         elem_sz = _DTYPE_SIZES[out._dtype]
         for t in tensors:

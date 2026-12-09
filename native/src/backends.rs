@@ -55,7 +55,12 @@ fn extract_tensor_effective_ptr(
     } else {
         0
     };
-    let es: i64 = if obj.hasattr(es_attr)? {
+    let es: i64 = if off != 0 {
+        if !obj.hasattr(es_attr)? {
+            return Err(PyValueError::new_err(
+                "tensor view with non-zero _offset is missing _elem_size",
+            ));
+        }
         obj.getattr(es_attr)?.extract()?
     } else {
         0
@@ -853,10 +858,12 @@ pub fn fast_arg_sig_u128(
                 let b = tb.borrow();
                 let eff_ptr = b.effective_data_ptr();
                 let dt_obj = b._dtype.bind(py);
-                let dt_id: u8 = dt_obj
+                let Ok(dt_id) = dt_obj
                     .extract::<u8>()
                     .or_else(|_| dt_obj.getattr(val_attr).and_then(|v| v.extract::<u8>()))
-                    .unwrap_or(0);
+                else {
+                    return Ok(None);
+                };
                 tensor_sig_code(dt_id, eff_ptr, align_p)
             } else if let (Ok(ptr_obj), Ok(dt_obj)) = (obj.getattr(ptr_attr), obj.getattr(dtype_attr)) {
                 let ptr: u64 = ptr_obj.extract()?;
@@ -865,16 +872,21 @@ pub fn fast_arg_sig_u128(
                 } else {
                     0
                 };
-                let es: i64 = if obj.hasattr(es_attr)? {
+                let es: i64 = if off != 0 {
+                    if !obj.hasattr(es_attr)? {
+                        return Ok(None);
+                    }
                     obj.getattr(es_attr)?.extract()?
                 } else {
                     0
                 };
                 let eff_ptr = compute_effective_ptr(ptr, off, es);
-                let dt_id: u8 = dt_obj
+                let Ok(dt_id) = dt_obj
                     .extract::<u8>()
                     .or_else(|_| dt_obj.getattr(val_attr).and_then(|v| v.extract::<u8>()))
-                    .unwrap_or(0);
+                else {
+                    return Ok(None);
+                };
                 tensor_sig_code(dt_id, eff_ptr, align_p)
             } else {
                 return Ok(None);

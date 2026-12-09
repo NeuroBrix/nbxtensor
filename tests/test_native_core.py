@@ -6,15 +6,10 @@ import pytest
 
 import nbxtensor.memory.pool as pool_mod
 
-try:
-    from nbxtensor import _nbxtensor_native as native
-except Exception:
-    native = None
+from nbxtensor import _nbxtensor_native as native
 
 
 def test_native_segment_pool_alloc_free_coalesce():
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
     np = native.NativeSegmentPool()
     np.register_segment(0x10000, 0x4000)
     np.release(0x10000, 0x4000)
@@ -51,8 +46,6 @@ def test_segment_pool_uses_native_when_available():
 
 
 def test_native_backend_probes_callable():
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
     assert isinstance(native.cuda_available(), bool)
     assert isinstance(native.hip_available(), bool)
     assert isinstance(native.ze_available(), bool)
@@ -65,9 +58,6 @@ def test_native_backend_probes_callable():
 def test_build_native_spec_supports_scratch_params_for_cuda_and_hip(monkeypatch):
     from types import SimpleNamespace
     import nbxtensor.backend.launcher as launcher
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     monkeypatch.setattr(launcher, "_native_backend_ready", lambda backend: True)
 
@@ -98,9 +88,6 @@ def test_build_native_spec_supports_scratch_params_for_cuda_and_hip(monkeypatch)
 def test_fast_arg_sig_u128_specializations():
     from types import SimpleNamespace
     from nbxtensor.dtype.nbx_dtype import DType
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     t_f16_aligned = SimpleNamespace(_data_ptr=0x1000, _dtype=DType.float16)
     t_f16_unaligned = SimpleNamespace(_data_ptr=0x1004, _dtype=DType.float16)
@@ -145,9 +132,6 @@ def test_fast_empty_and_rust_drop_roundtrip():
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
-
     np = native.NativeSegmentPool(77)
     np.clear()
     np.register_segment(0x900000, 0x200000)
@@ -191,9 +175,6 @@ def test_metal_buffer_registry_and_op_fast_misses():
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
-
     native.metal_register_buffer(0xA00000, 0x10000, 0x1234)
     native.metal_unregister_buffer(0xA00000)
 
@@ -226,9 +207,6 @@ def test_functional_empty_direct_fast_path(monkeypatch):
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
-
     np = native.NativeSegmentPool(78)
     np.clear()
     np.register_segment(0xB00000, 0x200000)
@@ -258,9 +236,6 @@ def test_tensor_contiguous_fast_path_uses_launcher(monkeypatch):
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
-
     t = nt.Tensor(0xC00000, (8, 4), (1, 8), DType.float16, "cuda", device_idx=0)
     t._owns_data = False
     out = nt._make_contig_tensor(0xC01000, (8, 4), (4, 1), DType.float16, "cuda", 0, 32, 2, 64)
@@ -284,9 +259,6 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
     import nbxtensor.backend.launcher as launcher
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     a = nt._make_contig_tensor(0xD00000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
     a._owns_data = False
@@ -335,9 +307,6 @@ def test_offset_view_effective_ptr_and_alignment_signature():
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
-
     t_aligned = nt._make_contig_tensor(0x100000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
     t_aligned._owns_data = False
 
@@ -364,9 +333,6 @@ def test_register_op_plan_validation_and_pool_safety():
     """2071-8 & 2071-9: register_op_plan validates slots/backend and NativeSegmentPool rejects bad releases."""
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     # Invalid backend / out-of-range slots must raise ValueError
     with pytest.raises(ValueError):
@@ -417,7 +383,7 @@ def test_wheel_hygiene_flags_binary_host_path(tmp_path):
     from pathlib import Path
 
     bad_so = tmp_path / "bad_ext.so"
-    bad_so.write_bytes(b"\x7fELF\x00\x00/home/testuser/nbxtensor/src/lib.rs\x00")
+    bad_so.write_bytes(b"\x7fELF\x00\x00/" + b"home/testuser/nbxtensor/src/lib.rs\x00")
     gate = Path(__file__).resolve().parent.parent / "tools" / "check_wheel_hygiene.py"
     proc = subprocess.run([sys.executable, str(gate), str(bad_so)], capture_output=True, text=True)
     assert proc.returncode == 1
@@ -429,9 +395,6 @@ def test_ze_launch_resolves_cmd_list_and_passes_shared_arg(monkeypatch):
     from types import SimpleNamespace
     import nbxtensor.backend.launcher as launcher
     import nbxtensor.backend.level_zero as lz
-
-    if native is None:
-        pytest.skip("_nbxtensor_native not built")
 
     # Null command list must be refused loudly by native.ze_launch
     with pytest.raises(ValueError, match="null"):

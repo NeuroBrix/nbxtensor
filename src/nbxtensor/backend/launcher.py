@@ -1276,8 +1276,7 @@ def reset_caches() -> None:
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
-    if _NATIVE is not None:
-        _NATIVE.clear_op_cache()
+    _NATIVE.clear_op_cache()
 
 
 def _source(kernel, signature, constexprs, attrs):
@@ -1314,8 +1313,6 @@ _NATIVE_DRV_CLASSES = ("CudaDriver", "HipDriver", "LevelZeroDriver")
 
 
 def _native_backend_ready(backend: str) -> bool:
-    if _NATIVE is None:
-        return False
     if backend == "cuda":
         return _NATIVE.cuda_available()
     if backend == "hip":
@@ -1340,18 +1337,13 @@ def _build_native_spec(prep, packed_sources, args, drv):
     """Precompute native FastLauncher descriptor for CUDA/HIP/LevelZero, or None to use Python driver."""
     backend = getattr(drv, "backend", None)
     if (
-        _NATIVE is None
-        or type(drv).__name__ not in _NATIVE_DRV_CLASSES
+        type(drv).__name__ not in _NATIVE_DRV_CLASSES
         or backend not in _NATIVE_BACKEND_CODE
         or getattr(drv, "wants_extents", False)
         or not hasattr(prep.function, "value")
     ):
         return None
     if not _native_backend_ready(backend):
-        import ctypes
-        drv_lib = getattr(drv, "lib", None) if backend in ("cuda", "hip") else getattr(getattr(drv, "rt", None), "lib", None)
-        if not isinstance(drv_lib, ctypes.CDLL):
-            return None
         raise RuntimeError(
             f"ZERO FALLBACK: native driver library for {backend!r} is not available"
         )
@@ -1630,7 +1622,7 @@ def _fast_op_stream():
 def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_tensors: list, fn):
     """Run `fn()` once; if it issues a single native-capable kernel launch, register it in _NATIVE OP_CACHE."""
     global _OP_PLAN_RECORDER
-    if _NATIVE is None or _OP_PLAN_RECORDER is not None:
+    if _OP_PLAN_RECORDER is not None:
         return fn()
     captured = []
     _OP_PLAN_RECORDER = captured
@@ -1765,11 +1757,8 @@ def launch(kernel, grid, *args, **kwargs):
         try:
             kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
             ptable = _param_table(kernel)
-            if _NATIVE is not None:
-                sig = _NATIVE.fast_arg_sig_u128(args, kernel.__dict__["_nbx_param_modes"])
-                if sig is None:
-                    sig = _fast_arg_sig(args, ptable)
-            else:
+            sig = _NATIVE.fast_arg_sig_u128(args, kernel.__dict__["_nbx_param_modes"])
+            if sig is None:
                 sig = _fast_arg_sig(args, ptable)
         except TypeError:
             sig = None

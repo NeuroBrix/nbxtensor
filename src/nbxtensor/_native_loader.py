@@ -6,13 +6,16 @@ absent or fails to load (corrupted binary, wrong ABI, missing symbol).
 """
 from __future__ import annotations
 
+import importlib
+
 
 def load_native():
     """Import and return ``nbxtensor._nbxtensor_native``, or raise loudly if unavailable."""
     try:
-        from nbxtensor import _nbxtensor_native
-        return _nbxtensor_native
+        return importlib.import_module("nbxtensor._nbxtensor_native")
     except (ImportError, OSError) as exc:
         raise RuntimeError(
-            f"ZERO FALLBACK: _nbxtensor_native extension is required and failed to load: {exc}"
+            "ZERO FALLBACK: compiled extension 'nbxtensor._nbxtensor_native' is not built "
+            f"or failed to load ({exc}). Install a prebuilt nbxtensor wheel or build from "
+            "source with maturin (pip install -e .)."
         ) from exc

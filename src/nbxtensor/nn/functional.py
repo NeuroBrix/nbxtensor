@@ -134,8 +134,7 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
     if not _FAST_INIT:
         _init_fast()
     if (
-        _NATIVE is not None
-        and _op is _ORIG_NN_OP
+        _op is _ORIG_NN_OP
         and isinstance(input, _NATIVE.NativeTensorBase)
         and _alloc.DeviceAllocator._interceptor is None
         and _alloc.DeviceAllocator._pool_enabled
@@ -230,8 +229,7 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
     if not _FAST_INIT:
         _init_fast()
     if (
-        _NATIVE is not None
-        and _op is _ORIG_NN_OP
+        _op is _ORIG_NN_OP
         and weight_dtype is None
         and out_dtype is None
         and isinstance(input, _NATIVE.NativeTensorBase)
@@ -322,8 +320,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     if not _FAST_INIT:
         _init_fast()
     if (
-        _NATIVE is not None
-        and _op is _ORIG_NN_OP
+        _op is _ORIG_NN_OP
         and attn_mask is None
         and dropout_p == 0.0
         and not k_pre_transposed

@@ -213,11 +213,7 @@ def dispatch(pipe: Pipeline, stream: int, pointers: Sequence[int], scalars: Opti
         raise RuntimeError(f"no Metal compute encoder for stream {stream} to launch {pipe.name!r}")
     if _profile.SESSION is not None:
         _profile.SESSION.name(_cb, pipe.name)        # the launch's row in the kernel-time table
-    if (
-        _NATIVE is not None
-        and not exposes
-        and not reads
-    ):
+    if not exposes and not reads:
         import objc as _objc
         if _launcher._OP_PLAN_RECORDER is not None and not barrier and not trailing:
             _launcher._OP_PLAN_RECORDER.append((
