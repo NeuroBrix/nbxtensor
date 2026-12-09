@@ -1564,6 +1564,17 @@ _RECORDER = None
 _OP_PLAN_RECORDER = None
 
 
+def _fast_op_stream():
+    """Return `(stream_or_encoder_ptr, metal_runtime_or_none)` for native op fast paths."""
+    if _rt.gpu_backend() == "metal":
+        from nbxtensor.backend.metal_device import runtime as _metal_rt
+        import objc as _objc
+        rt = _metal_rt()
+        _cb, enc = rt.encoder_for(0, kind="compute")
+        return (_objc.pyobjc_id(enc) if enc is not None else 0), rt
+    return _stream(), None
+
+
 def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_tensors: list, fn):
     """Run `fn()` once; if it issues a single native-capable kernel launch, register it in _NATIVE OP_CACHE."""
     global _OP_PLAN_RECORDER
@@ -1581,6 +1592,32 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
         and out._owns_data
         and out._data_ptr != 0
     ):
+        if captured[0][0] == "metal":
+            _, pso_obj, pso_ptr, sh, ptrs, sc_bytes, grid, block = captured[0]
+            in_ptrs = [int(t._data_ptr) for t in in_tensors]
+            if len(set(in_ptrs)) == len(in_ptrs) and out._data_ptr not in in_ptrs:
+                in_ptr_slots = []
+                for ip in in_ptrs:
+                    try:
+                        in_ptr_slots.append(ptrs.index(ip))
+                    except ValueError:
+                        in_ptr_slots = []
+                        break
+                try:
+                    out_ptr_slot = ptrs.index(int(out._data_ptr))
+                except ValueError:
+                    out_ptr_slot = -1
+                if out_ptr_slot >= 0 and len(in_ptr_slots) == len(in_ptrs):
+                    _NATIVE.register_metal_op_plan(
+                        op_id, dev_idx, dt_id, list(shape_extra),
+                        list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
+                        int(out._nbytes), out._dtype, str(out._device),
+                        pso_obj, int(pso_ptr),
+                        int(grid[0]), int(grid[1]), int(grid[2]),
+                        int(block[0]), int(block[1]), int(block[2]), int(sh),
+                        [int(p) for p in ptrs], sc_bytes, in_ptr_slots, out_ptr_slot,
+                    )
+            return out
         prep, grid, args, packed_sources, native_spec = captured[0]
         if native_spec is not None:
             is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec

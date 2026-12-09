@@ -131,8 +131,11 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
         and _launcher._RECORDER is None
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
-        res = _NATIVE.op_softmax_fast(_nt_mod.Tensor, input, int(dim), _launcher._stream(), gen)
+        stream, rt = _launcher._fast_op_stream()
+        res = _NATIVE.op_softmax_fast(_nt_mod.Tensor, input, int(dim), stream, gen)
         if res is not None:
+            if rt is not None:
+                rt.note_dispatch(0)
             return res
         norm_dim = dim + input.ndim if dim < 0 else dim
         return _launcher.record_op_plan(
@@ -266,6 +269,50 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
     `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    if (
+        _NATIVE is not None
+        and _op is _ORIG_NN_OP
+        and attn_mask is None
+        and dropout_p == 0.0
+        and not k_pre_transposed
+        and isinstance(query, _NATIVE.NativeTensorBase)
+        and isinstance(key, _NATIVE.NativeTensorBase)
+        and isinstance(value, _NATIVE.NativeTensorBase)
+        and _alloc.DeviceAllocator._interceptor is None
+        and _alloc.DeviceAllocator._pool_enabled
+        and _alloc.DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not _alloc.DeviceAllocator._POOL.ranges
+        and _launcher._BUILD is None
+        and _launcher._RECORDER is None
+        and query._contig and key._contig and value._contig
+        and query._device_idx == key._device_idx == value._device_idx
+        and query._dtype == key._dtype == value._dtype
+    ):
+        import struct
+        causal_i = 1 if is_causal else 0
+        scale_bits = 0 if scale is None else struct.unpack("<q", struct.pack("<d", float(scale)))[0]
+        gen = _alloc.DeviceAllocator._device_generation.get(query._device_idx, 0)
+        stream, rt = _launcher._fast_op_stream()
+        res = _NATIVE.op_sdpa_fast(
+            _nt_mod.Tensor, query, key, value, causal_i, scale_bits, stream, gen
+        )
+        if res is not None:
+            if rt is not None:
+                rt.note_dispatch(0)
+            return res
+        shape_extra = (
+            causal_i,
+            scale_bits,
+            len(query._shape), *query._shape,
+            len(key._shape), *key._shape,
+            len(value._shape), *value._shape,
+        )
+        return _launcher.record_op_plan(
+            4, query._device_idx, int(query._dtype), shape_extra,
+            [query, key, value],
+            lambda: _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale),
+        )
     if k_pre_transposed:
         return _op("scaled_dot_product_attention")(
             query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed=True

@@ -25,10 +25,16 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(backends::fast_arg_sig_u128, m)?)?;
     m.add_function(wrap_pyfunction!(metal_native::metal_dispatch_fast, m)?)?;
     m.add_function(wrap_pyfunction!(metal_native::metal_cat_blit_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(metal_native::metal_register_buffer, m)?)?;
+    m.add_function(wrap_pyfunction!(metal_native::metal_unregister_buffer, m)?)?;
+    m.add_function(wrap_pyfunction!(metal_native::metal_op_cat_dim0_fast, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::register_op_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::register_metal_op_plan, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::clear_op_cache, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::op_softmax_fast, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::op_cat_fast, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::op_matmul_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_sdpa_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_contig_strided_fast, m)?)?;
     Ok(())
 }

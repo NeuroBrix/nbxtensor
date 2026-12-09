@@ -1335,12 +1335,40 @@ class Tensor(_TensorBase):
         return self.view(*new_s)
 
     def contiguous(self) -> 'Tensor':
-        if self.is_contiguous():
+        if self._contig:
             return self
         if self._device == 'cpu':
             return self._contiguous_cpu()
-        new = empty(self._shape, self._dtype, self.device)
         n = self._numel
+        if (
+            n > 0
+            and _NATIVE is not None
+            and isinstance(self, _NATIVE.NativeTensorBase)
+            and DeviceAllocator._interceptor is None
+            and DeviceAllocator._pool_enabled
+            and DeviceAllocator._pool_enabled_init
+            and _alloc._MALLOC_TRACE_FILE is None
+            and not DeviceAllocator._POOL.ranges
+            and _launcher._BUILD is None
+            and _launcher._RECORDER is None
+        ):
+            gen = DeviceAllocator._device_generation.get(self._device_idx, 0)
+            stream, rt = _launcher._fast_op_stream()
+            res = _NATIVE.op_contig_strided_fast(Tensor, self, stream, gen)
+            if res is not None:
+                if rt is not None:
+                    rt.note_dispatch(0)
+                return res
+            shape_extra = (len(self._shape), *self._shape, *self._strides)
+            def _run_contig():
+                out = empty(self._shape, self._dtype, self.device)
+                _strided_copy(self, out)
+                return out
+            return _launcher.record_op_plan(
+                5, self._device_idx, int(self._dtype), shape_extra,
+                [self], _run_contig,
+            )
+        new = empty(self._shape, self._dtype, self.device)
         if n > 0:
             _strided_copy(self, new)
         return new

@@ -55,6 +55,11 @@ from __future__ import annotations
 
 from nbxtensor.errors import BackendUnavailable
 
+try:
+    from nbxtensor import _nbxtensor_native as _NATIVE
+except Exception:
+    _NATIVE = None
+
 import bisect
 import ctypes
 import os
@@ -182,7 +187,9 @@ class MetalRuntime:
                 "nbxtensor.backend.metal_backend."
             ) from exc
 
+        import objc as _objc
         self._Metal = Metal
+        self._objc = _objc
         declare_new_family_ownership()
         device = Metal.MTLCreateSystemDefaultDevice()
         if device is None:
@@ -452,6 +459,8 @@ class MetalRuntime:
         with self._lock:
             self._buffers[address] = (buffer, view, allocated)
             bisect.insort(self._bases, address)
+        if _NATIVE is not None:
+            _NATIVE.metal_register_buffer(address, allocated, self._objc.pyobjc_id(buffer))
         slot.value = address
         return _OK
 
@@ -472,6 +481,8 @@ class MetalRuntime:
             # caller, and it must not pass silently: on CUDA the same call
             # returns cudaErrorInvalidValue.
             return _ERR_UNKNOWN_POINTER
+        if _NATIVE is not None:
+            _NATIVE.metal_unregister_buffer(address)
         self._unexpose(entry[0])
         entry[1].release()
         return _OK
@@ -496,6 +507,8 @@ class MetalRuntime:
         with self._lock:
             self._host_buffers[address] = (buffer, view, allocated)
             bisect.insort(self._bases, address)
+        if _NATIVE is not None:
+            _NATIVE.metal_register_buffer(address, allocated, self._objc.pyobjc_id(buffer))
         slot.value = address
         return _OK
 
@@ -516,6 +529,8 @@ class MetalRuntime:
                 _drop_base(self._bases, address)
         if entry is None:
             return _ERR_UNKNOWN_POINTER
+        if _NATIVE is not None:
+            _NATIVE.metal_unregister_buffer(address)
         self._unexpose(entry[0])
         entry[1].release()
         return _OK
@@ -549,6 +564,8 @@ class MetalRuntime:
             if start not in self._host_buffers:
                 bisect.insort(self._bases, start)
             self._host_buffers[start] = (buffer, _MappedView(region), end - start)
+        if _NATIVE is not None:
+            _NATIVE.metal_register_buffer(start, end - start, self._objc.pyobjc_id(buffer))
         return start
 
     def unbind_mapped(self, start: int) -> bool:
@@ -558,6 +575,8 @@ class MetalRuntime:
             entry = self._host_buffers.pop(int(start), None)
             if entry is not None:
                 _drop_base(self._bases, int(start))
+        if _NATIVE is not None and entry is not None:
+            _NATIVE.metal_unregister_buffer(int(start))
         if entry is not None:
             self._unexpose(entry[0])
         return entry is not None

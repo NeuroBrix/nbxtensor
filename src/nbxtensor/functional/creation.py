@@ -76,6 +76,24 @@ def empty(*size, dtype=None, device=None):
     if _op is _ORIG_OP and (dtype is None or type(dtype) is _DType):
         if device is None or (type(device) is _Device and device.kind == _rt.gpu_backend()):
             shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
+            if (
+                _NATIVE is not None
+                and (device is None or device.index is None or device.index == _rt._cached_device_idx())
+                and _alloc.DeviceAllocator._interceptor is None
+                and _alloc.DeviceAllocator._pool_enabled
+                and _alloc.DeviceAllocator._pool_enabled_init
+                and _alloc._MALLOC_TRACE_FILE is None
+                and not _alloc.DeviceAllocator._POOL.ranges
+            ):
+                nbx_dt = _DType.float32 if dtype is None else dtype
+                elem_size = _nt_mod._DTYPE_SIZES[nbx_dt] if nbx_dt in _nt_mod._DTYPE_SIZES else _nt_mod.dtype_size(nbx_dt)
+                resolved_dev = _rt._cached_device_idx() if (device is None or device.index is None) else device.index
+                if resolved_dev is None:
+                    resolved_dev = _alloc.DeviceAllocator.get_device()
+                gen = _alloc.DeviceAllocator._device_generation.get(resolved_dev, 0)
+                res = _NATIVE.fast_empty(_nt_mod.Tensor, shape, nbx_dt, "cuda", resolved_dev, elem_size, gen)
+                if res is not None:
+                    return res
             return _nt_mod.empty(shape, dtype, device)
     return _op("empty")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.empty"))
 
@@ -96,10 +114,12 @@ def arange(start, end=None, step=1, dtype=None, device=None):
 def cat(tensors: Sequence, dim: int = 0):
     """The tensors joined along their existing dimension `dim` (op `cat`)."""
     ts = list(tensors)
+    n = len(ts)
     if (
         _NATIVE is not None
         and _op is _ORIG_OP
-        and 2 <= len(ts) <= 4
+        and 2 <= n <= 4
+        and isinstance(ts[0], _NATIVE.NativeTensorBase)
         and _alloc.DeviceAllocator._interceptor is None
         and _alloc.DeviceAllocator._pool_enabled
         and _alloc.DeviceAllocator._pool_enabled_init
@@ -107,21 +127,40 @@ def cat(tensors: Sequence, dim: int = 0):
         and not _alloc.DeviceAllocator._POOL.ranges
         and _launcher._BUILD is None
         and _launcher._RECORDER is None
-        and all(isinstance(t, _NATIVE.NativeTensorBase) and t._contig and t._numel > 0 for t in ts)
-        and all(t._device_idx == ts[0]._device_idx and t._dtype == ts[0]._dtype for t in ts[1:])
     ):
+        d = int(dim)
         gen = _alloc.DeviceAllocator._device_generation.get(ts[0]._device_idx, 0)
-        res = _NATIVE.op_cat_fast(_nt_mod.Tensor, ts, int(dim), _launcher._stream(), gen)
+        if d == 0 and _rt.gpu_backend() == "metal":
+            from nbxtensor.backend.metal_device import runtime as _metal_rt
+            import objc as _objc
+            rt = _metal_rt()
+            _cb, enc = rt.encoder_for(0, kind="blit")
+            if enc is not None:
+                res = _NATIVE.metal_op_cat_dim0_fast(
+                    _nt_mod.Tensor, ts, _objc.pyobjc_id(enc), str(ts[0]._device), gen
+                )
+                if res is not None:
+                    rt.note_dispatch(0)
+                    return res
+        stream, rt = _launcher._fast_op_stream()
+        res = _NATIVE.op_cat_fast(_nt_mod.Tensor, ts, d, stream, gen)
         if res is not None:
+            if rt is not None:
+                rt.note_dispatch(0)
             return res
-        shape_extra = [int(dim), len(ts)]
-        for t in ts:
-            shape_extra.append(len(t._shape))
-            shape_extra.extend(t._shape)
-        return _launcher.record_op_plan(
-            2, ts[0]._device_idx, int(ts[0]._dtype), tuple(shape_extra),
-            ts, lambda: _op("cat")(ts, dim),
-        )
+        if ts[0]._contig and ts[0]._numel > 0:
+            shape_extra = [d, n]
+            for t in ts:
+                if not isinstance(t, _NATIVE.NativeTensorBase):
+                    shape_extra = None
+                    break
+                shape_extra.append(len(t._shape))
+                shape_extra.extend(t._shape)
+            if shape_extra is not None:
+                return _launcher.record_op_plan(
+                    2, ts[0]._device_idx, int(ts[0]._dtype), tuple(shape_extra),
+                    ts, lambda: _op("cat")(ts, dim),
+                )
     return _op("cat")(ts, dim)
 
 

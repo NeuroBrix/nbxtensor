@@ -24,6 +24,7 @@ try:
 except Exception:
     _NATIVE = None
 
+from nbxtensor.backend import launcher as _launcher
 from nbxtensor.backend import metal_profile as _profile
 import hashlib
 import os
@@ -219,6 +220,17 @@ def dispatch(pipe: Pipeline, stream: int, pointers: Sequence[int], scalars: Opti
         and not reads
     ):
         import objc as _objc
+        if _launcher._OP_PLAN_RECORDER is not None and not barrier and not trailing:
+            _launcher._OP_PLAN_RECORDER.append((
+                "metal",
+                pipe.pso,
+                _objc.pyobjc_id(pipe.pso),
+                int(shared),
+                list(pointers),
+                bytes(scalars) if scalars else b"",
+                grid,
+                block,
+            ))
         bufs = []
         for i, a in enumerate(pointers):
             bo = rt.buffer_for_pointer(a)

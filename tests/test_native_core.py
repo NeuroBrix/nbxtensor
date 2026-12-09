@@ -172,3 +172,63 @@ def test_make_contig_tensor_works_with_native_tensor_base(monkeypatch):
     monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: t)
     t2 = nt.empty_like(t)
     assert t2 is t
+
+
+def test_metal_buffer_registry_and_op_fast_misses():
+    """metal_register_buffer/unregister and new op_*_fast hooks handle misses cleanly without driver calls."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    native.metal_register_buffer(0xA00000, 0x10000, 0x1234)
+    native.metal_unregister_buffer(0xA00000)
+
+    t1 = nt._make_contig_tensor(0xA00000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
+    t1._owns_data = False
+    t2 = nt._make_contig_tensor(0xA01000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
+    t2._owns_data = False
+    t3 = nt._make_contig_tensor(0xA02000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
+    t3._owns_data = False
+
+    assert native.op_sdpa_fast(nt.Tensor, t1, t2, t3, 0, 0, 0, 0) is None
+    assert native.op_contig_strided_fast(nt.Tensor, t1, 0, 0) is None  # contiguous -> None
+
+    t_non_contig = nt.Tensor(0xA00000, (8, 4), (1, 8), DType.float16, "cuda", device_idx=0)
+    t_non_contig._owns_data = False
+    assert native.op_contig_strided_fast(nt.Tensor, t_non_contig, 0, 0) is None
+
+    assert native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0) is None
+
+
+def test_functional_empty_direct_fast_path(monkeypatch):
+    """functional.empty hits native.fast_empty directly without falling through to tensor.empty."""
+    import gc
+    import nbxtensor.functional.creation as creation
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    if native is None:
+        pytest.skip("_nbxtensor_native not built")
+
+    np = native.NativeSegmentPool(78)
+    np.clear()
+    np.register_segment(0xB00000, 0x200000)
+    np.release(0xB00000, 0x200000)
+
+    monkeypatch.setattr(creation._rt, "_cached_device_idx", lambda: 78)
+    monkeypatch.setattr(creation._alloc.DeviceAllocator, "_interceptor", None)
+    monkeypatch.setattr(creation._alloc.DeviceAllocator, "_pool_enabled", True)
+    monkeypatch.setattr(creation._alloc.DeviceAllocator, "_pool_enabled_init", True)
+    monkeypatch.setattr(creation._alloc, "_MALLOC_TRACE_FILE", None)
+    monkeypatch.setattr(creation._alloc.DeviceAllocator._POOL, "ranges", {})
+    monkeypatch.setattr(creation._nt_mod, "empty", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should use fast_empty")))
+
+    out = creation.empty((256, 256), dtype=DType.float16)
+    assert isinstance(out, nt.Tensor)
+    assert out._data_ptr == 0xB00000
+    del out
+    gc.collect()
+    assert np.free_bytes == 0x200000
+    np.clear()

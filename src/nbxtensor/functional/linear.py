@@ -35,8 +35,11 @@ def matmul(input, other, *, out=None):
         and input._device_idx == other._device_idx
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
-        res = _NATIVE.op_matmul_fast(_nt_mod.Tensor, input, other, _launcher._stream(), gen)
+        stream, rt = _launcher._fast_op_stream()
+        res = _NATIVE.op_matmul_fast(_nt_mod.Tensor, input, other, stream, gen)
         if res is not None:
+            if rt is not None:
+                rt.note_dispatch(0)
             return res
         dt_key = (int(input._dtype) << 8) | (int(other._dtype) & 0xff)
         shape_extra = (input._shape[0], input._shape[1], other._shape[1], other._strides[0], other._strides[1])
