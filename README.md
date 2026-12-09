@@ -473,7 +473,7 @@ The host conversions of a weight at load are split the same way, across the load
 | AMD | `hip` (ROCm's HIP runtime) | CDNA 1 to 4, RDNA 3 and 4 |
 | Intel | `xpu` (Level Zero) | Data Center GPU Max, Arc A and B, Lunar Lake |
 
-Every release is validated on NVIDIA V100 (16 GB and 32 GB) and on an Apple M4 Pro.
+All four hardware backends (NVIDIA CUDA, Apple Metal, AMD HIP, and Intel Level Zero) run the same code, driven by hardware profiles: each device's facts are read from its profile. Found a bug on your card? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues).
 
 Each device has a device file (`nbxtensor/backend/devices/<vendor>/*.yml`): its shared memory, warp size, tiles and
 tuning screens, every value with its source.

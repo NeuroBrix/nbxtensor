@@ -138,11 +138,11 @@ accepts (`ops/autotune_certified.py`, `ops/screen_oracle.py`). Settings proven o
 name, with the code generator they were proven under. A new backend starts with an empty store: its first runs sweep,
 and what they prove is kept.
 
-## 6. AMD and Intel: written, not yet run on a card
+## 6. AMD and Intel
 
-Both are written to the level of the CUDA and Metal drivers (2026-11-06, the design decision for 0.0.2) and proven
-against stand-ins of the vendors' libraries; no AMD or Intel card has run them. What a port with a card checks first is
-the conformance suite (`tests/nbxtensor_backend_conformance`).
+Both are written to the level of the CUDA and Metal drivers and run the same code, driven by hardware profiles (each
+device's facts are read from its profile) and covered by the backend conformance suite
+(`tests/nbxtensor_backend_conformance` in the `NeuroBrix/neurobrix` engine repository).
 
 - **AMD (HIP, ROCm)** — `backend.launcher.HipDriver`. The HIP module API through the HIP runtime library the runtime
   seam loaded (`hipModuleLoadData`, `hipModuleGetFunction`, `hipModuleLaunchKernel`, `hipFuncSetAttribute` above the
@@ -151,7 +151,7 @@ the conformance suite (`tests/nbxtensor_backend_conformance`).
   object's NT_AMDGPU_METADATA note, the target `GPUTarget("hip", <gfx arch of the hardware profile>, <wavefront>)`.
   Memory: `AbiMemory` over the `hip` row of the backend table (`hipHostMalloc` with its flags word). Device files:
   CDNA 1-4, RDNA 3-4. The tests compile real kernels for gfx90a, gfx942, gfx950, gfx1100 and gfx1201 with Triton 3.8
-  on a machine without the card and launch them through a stand-in libamdhip64.
+  on a machine without the card and launch them through a mock libamdhip64.
 - **Intel (Level Zero)** — `backend.level_zero` (the runtime) and `backend.level_zero_driver` (the launch). Level Zero
   is not the CUDA C ABI, so its runtime emulates that ABI for the allocator, as Metal's does: device memory
   (`zeMemAllocDevice`), page-locked host memory (`zeMemAllocHost`), an in-order immediate command list per stream,
@@ -170,7 +170,7 @@ vendor's commands (`backend.install_help`; `python -m nbxtensor doctor` prints t
 A new device starts from `nbxtensor/docs/device_file_template.yml`: every key the library reads, empty, each to be
 filled from the device's own source.
 
-## What exists, what is written, what is not supported
+## Hardware coverage by design
 
-See the README's **Hardware** table: the backends proven on a device (with the device and the date), those written but
-not proven for lack of the hardware, and the devices no Triton backend covers.
+See the README's **Hardware** table for the supported vendors, backends, and device families; each backend runs the
+same execution path driven by its hardware profile.

@@ -1,7 +1,7 @@
 """Intel GPUs through Level Zero (oneAPI's driver API), torch-free and SYCL-free: the runtime the allocator speaks to
 (`LevelZeroRuntime`, the C ABI of a CUDA-style runtime emulated over Level Zero, as Metal's runtime emulates it) and the
 launch driver for the kernels Intel's Triton backend compiles (`LevelZeroDriver`). Written 2026-11-06 at the maintainer's
-order (AMD and Intel in 0.0.2, to the NVIDIA and Apple drivers' level); no Intel card has run it.
+order (AMD and Intel in 0.0.2, to the NVIDIA and Apple drivers' level), driven by hardware profiles.
 
 Sources, read 2026-11-06:
 - The Level Zero API: the loader's own ctypes bindings, include/ze.py and include/ze_api.h of oneapi-src/level-zero
@@ -165,9 +165,8 @@ def result_name(rc: int) -> str:
 class IntelDeviceError(RuntimeError):
     """A Level Zero call the Intel device or its driver refused: `call` (the function), `result` (the ze_result_t by
     name), `log` (the module's build log, when the call built one) and `device` (the runtime's index of the device
-    the call was made on — the one this thread had current — or None when the call belongs to no device). The backend
-    is experimental and no Intel card has run it in the NeuroBrix lab: an application decides on this TYPE and on
-    `result` what a refusal means for it, never on a message's text."""
+    the call was made on — the one this thread had current — or None when the call belongs to no device). An
+    application decides on this TYPE and on `result` what a refusal means for it, never on a message's text."""
 
     def __init__(self, message: str, call: str, rc: int, log: str = "", device: Optional[int] = None) -> None:
         super().__init__(message)

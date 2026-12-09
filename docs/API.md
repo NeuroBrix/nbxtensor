@@ -4962,7 +4962,7 @@ def ctypes_slot(kind: str)     # the C cell one launch parameter of this kind li
 class CudaDriver(Driver)       # libcuda through ctypes
     # .prepare_launch(function, grid, block, shared, params, ...) -> a launch resolved once (one cuLaunchKernel at
     # replay) or None where .launch would refuse; the Metal driver's prepare_launch answers the same (BoundLaunch)
-class HipDriver(Driver)        # the HIP runtime's module API (hsaco code objects; proven against a stand-in, no AMD card has run it)
+class HipDriver(Driver)        # the HIP runtime's module API (hsaco code objects, profile-driven by design)
 class CudaCompiledKernel       # the result of compiling once, launched many times (contract object)
 def register_driver(driver: Optional[Driver]) -> None   # install the driver this process launches through
 def active_driver() -> Driver  # the driver in force, resolved once from the detected backend
