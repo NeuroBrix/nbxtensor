@@ -49,10 +49,13 @@ class Device:
     def __str__(self) -> str:
         return f"{self.kind}:{self.index}"
 
+    _KIND_ALIASES = {"mps": "metal", "rocm": "hip"}
+
     @classmethod
     def parse(cls, text: str) -> "Device":
-        """The device "kind:index" names ("metal:0", "cuda:1"); a bare "kind" is its device 0. Text that names more
-        than one device (a placement such as "fgp:cuda:0,cuda:1"), an index that is not digits, or a kind the
+        """The device "kind:index" names ("metal:0", "cuda:1"); a bare "kind" is its device 0, and aliases
+        ("mps" -> "metal", "rocm" -> "hip") are normalized to the library's kind. Text that names more than
+        one device (a placement such as "fgp:cuda:0,cuda:1"), an index that is not digits, or a kind the
         library has no backend for is refused with `DeviceNotNamed`, naming the text."""
         s = str(text)
         parts = s.split(":")
@@ -61,7 +64,8 @@ class Device:
                                  f"placement over several")
         if not parts[0] or (len(parts) == 2 and not parts[1].isdigit()):
             raise DeviceNotNamed(f"Device.parse({s!r}): a device is written 'kind' or 'kind:index' (index digits)")
-        return cls(parts[0], int(parts[1]) if len(parts) == 2 else 0)
+        kind = cls._KIND_ALIASES.get(parts[0], parts[0])
+        return cls(kind, int(parts[1]) if len(parts) == 2 else 0)
 
     @classmethod
     def default(cls) -> "Device":
@@ -115,19 +119,36 @@ def current() -> int:
     return _allocator().get_device()
 
 
-def select(index: Union[int, str, "Device"]) -> None:
-    """Make `index` (ordinal, specifier like `"mps:0"` / `"cuda:1"`, or `Device`) the runtime's current device for
-    what follows: allocations, copies, synchronizations. An ordinal the process cannot see or a mismatched backend is
-    refused by name (`DeviceAllocator.set_device`). The kernel launcher's own context is not touched:
-    `select_for_launch` does that."""
-    _allocator().set_device(index)
+def _select_ordinal(index: Union[int, str, Device], door: str) -> int:
+    """Resolve an ordinal, `Device`, or device string (via `Device.parse`) and verify its kind matches the active backend."""
+    dev = Device.parse(index) if isinstance(index, str) else index
+    if isinstance(dev, Device):
+        if dev.kind == "cpu":
+            return _ordinal(dev, door, "host")
+        from nbxtensor.backend.runtime import NoGpuRuntime, gpu_backend
+        try:
+            active_kind = gpu_backend()
+        except NoGpuRuntime:
+            active_kind = None
+        if active_kind is not None and dev.kind != active_kind:
+            raise DeviceNotNamed(
+                f"{door}({index!r}): device kind {dev.kind!r} does not match active backend {active_kind!r}"
+            )
+    return _ordinal(dev, door, "host")
 
 
-def select_for_launch(index: Union[int, str, "Device"]) -> None:
-    """Make `index` current for the next kernel launch too (the runtime and the launcher's context; a no-op when it
-    already is: `DeviceAllocator.ensure_launch_device`)."""
-    from nbxtensor.memory.device_memory import normalize_device_index
-    _allocator().ensure_launch_device(normalize_device_index(index))
+def select(index: Union[int, str, Device]) -> None:
+    """Make `index` (ordinal, `Device`, or `"kind:index"` / `"mps:0"` / `"rocm:0"` string parsed by `Device.parse`)
+    the runtime's current device for what follows: allocations, copies, synchronizations. Invalid specifiers, `"cpu"`,
+    or a backend mismatch raise `DeviceNotNamed`; an unseen ordinal is refused by name (`DeviceAllocator.set_device`).
+    The kernel launcher's own context is not touched: `select_for_launch` does that."""
+    _allocator().set_device(_select_ordinal(index, "select"))
+
+
+def select_for_launch(index: Union[int, str, Device]) -> None:
+    """Make `index` (ordinal, `Device`, or `"kind:index"` string) current for the next kernel launch too (the runtime
+    and the launcher's context; a no-op when it already is: `DeviceAllocator.ensure_launch_device`)."""
+    _allocator().ensure_launch_device(_select_ordinal(index, "select_for_launch"))
 
 
 def synchronize() -> None:

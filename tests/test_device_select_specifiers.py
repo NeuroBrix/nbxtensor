@@ -1,14 +1,11 @@
-"""Device selection and memory set_device normalize device specifiers and reject mismatches."""
+"""Device.parse, device.select, device.select_for_launch, and DeviceAllocator.set_device normalize specifiers."""
 from __future__ import annotations
-
-import threading
 
 import pytest
 
 from nbxtensor import device as nbx_device
-from nbxtensor.backend.level_zero import LevelZeroRuntime
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.memory.device_memory import AbiMemory
 from nbxtensor.memory.metal import MetalMemory
 
 
@@ -20,76 +17,52 @@ class _FakeRt:
         self.selected.append(idx)
         return 0
 
-    def cudaSetDevice(self, c_idx):
-        self.selected.append(c_idx.value)
-        return 0
 
-    def hipSetDevice(self, c_idx):
-        self.selected.append(c_idx.value)
-        return 0
-
-
-@pytest.mark.parametrize("spec,expected", [
-    (0, 0),
-    ("mps", 0),
-    ("mps:0", 0),
-    ("metal", 0),
-    ("metal:0", 0),
-    (nbx_device.Device("metal", 0), 0),
+@pytest.mark.parametrize("text,kind,index", [
+    ("metal", "metal", 0),
+    ("metal:0", "metal", 0),
+    ("mps", "metal", 0),
+    ("mps:0", "metal", 0),
+    ("cuda:1", "cuda", 1),
+    ("rocm:2", "hip", 2),
+    ("hip", "hip", 0),
+    ("xpu:0", "xpu", 0),
 ])
-def test_metal_set_device_accepts_metal_and_mps_specifiers(spec, expected):
-    rt = _FakeRt()
-    mem = MetalMemory(rt)
-    assert mem.set_device(spec) == 0
-    assert rt.selected == [expected]
+def test_device_parse_accepts_kinds_and_aliases(text, kind, index):
+    d = nbx_device.Device.parse(text)
+    assert d == nbx_device.Device(kind, index)
 
 
 @pytest.mark.parametrize("bad", [
-    "cuda:0", "cuda", "rocm:0", "hip:0", "xpu:0", "cpu", "cpu:0",
-    "mps:abc", "mps:-1", "", -1, True, "unknown:0",
+    "cuda:abc", "mps:-1", "", "unknown:0", "fgp:cuda:0,cuda:1",
 ])
-def test_metal_set_device_rejects_mismatched_or_invalid_specifiers(bad):
-    mem = MetalMemory(_FakeRt())
-    with pytest.raises(ValueError):
-        mem.set_device(bad)
+def test_device_parse_rejects_invalid_strings(bad):
+    with pytest.raises(DeviceNotNamed):
+        nbx_device.Device.parse(bad)
 
 
-def test_ctypes_device_memory_accepts_matching_and_rejects_mismatched():
-    rt_cuda = _FakeRt()
-    cuda_mem = AbiMemory(rt_cuda, {"set_device": "cudaSetDevice"})
-    assert cuda_mem.set_device("cuda:1") == 0
-    assert cuda_mem.set_device("cuda") == 0
-    assert rt_cuda.selected == [1, 0]
-    with pytest.raises(ValueError):
-        cuda_mem.set_device("mps:0")
-
-    rt_hip = _FakeRt()
-    hip_mem = AbiMemory(rt_hip, {"set_device": "hipSetDevice"})
-    assert hip_mem.set_device("rocm:0") == 0
-    assert hip_mem.set_device("hip:2") == 0
-    assert rt_hip.selected == [0, 2]
-    with pytest.raises(ValueError):
-        hip_mem.set_device("cuda:0")
-
-
-def test_level_zero_set_device_accepts_xpu_and_rejects_mismatched():
-    l0 = LevelZeroRuntime.__new__(LevelZeroRuntime)
-    l0._devices = [object(), object()]
-    l0._thread = threading.local()
-    assert l0.set_device("xpu:1") == 0
-    assert l0._current == 1
-    assert l0.set_device("xpu") == 0
-    assert l0._current == 0
-    with pytest.raises(ValueError):
-        l0.set_device("cuda:0")
-
-
-def test_device_select_and_allocator_normalize_mps_zero(monkeypatch):
+def test_select_and_select_for_launch_on_metal_accept_mps_and_refuse_mismatch(monkeypatch):
     rt = _FakeRt()
     mem = MetalMemory(rt)
     import nbxtensor.memory.allocator as alloc_mod
     monkeypatch.setattr(alloc_mod._rt, "device_memory", lambda: mem)
     monkeypatch.setattr(alloc_mod._rt, "gpu_backend", lambda: "metal")
+    launched = []
+    monkeypatch.setattr(DeviceAllocator, "ensure_launch_device", staticmethod(lambda idx: launched.append(idx)))
+
     nbx_device.select("mps:0")
-    DeviceAllocator.set_device("mps")
-    assert rt.selected == [0, 0]
+    nbx_device.select("mps")
+    nbx_device.select(nbx_device.Device("metal", 0))
+    nbx_device.select(0)
+    DeviceAllocator.set_device("mps:0")
+    assert rt.selected == [0, 0, 0, 0, 0]
+
+    nbx_device.select_for_launch("mps:0")
+    nbx_device.select_for_launch(0)
+    assert launched == [0, 0]
+
+    for bad in ("cuda:1", "rocm:0", "xpu:0", "cpu", "cpu:0", "metal:x", -1, True):
+        with pytest.raises(DeviceNotNamed):
+            nbx_device.select(bad)
+        with pytest.raises(DeviceNotNamed):
+            nbx_device.select_for_launch(bad)

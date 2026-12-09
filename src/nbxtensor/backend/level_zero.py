@@ -469,8 +469,7 @@ class LevelZeroRuntime:
         return 0
 
     def set_device(self, index) -> int:
-        from nbxtensor.memory.device_memory import normalize_device_index
-        i = normalize_device_index(getattr(index, "value", index), expected_kind="xpu")
+        i = _as_int(index)
         if not 0 <= i < len(self._devices):
             return _ERR_INVALID_ARGUMENT
         self._thread.index = i

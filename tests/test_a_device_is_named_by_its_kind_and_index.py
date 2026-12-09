@@ -36,7 +36,7 @@ def test_a_bare_kind_is_its_first_device():
 
 
 @pytest.mark.parametrize("text, said", [
-    ("mps:0", "mps"),                       # another framework's word for an Apple GPU, not a backend of the library
+    ("tpu:0", "tpu"),                       # an unknown backend is refused by name
     ("fgp:cuda:0,cuda:1", "one device"),    # a placement over several devices
     ("cuda:x", "cuda:x"),
     ("", "''"),
