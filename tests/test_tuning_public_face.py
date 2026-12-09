@@ -74,3 +74,24 @@ def test_tuning_measure_ms_delegates(monkeypatch):
     monkeypatch.setattr(harness_mod, "time_launch", lambda fn, warmup, rep: 1.5 if fn() == 42 and warmup == 5 and rep == 10 else 0.0)
     assert tuning.measure_ms(lambda: 42, warmup=5, rep=10) == 1.5
 
+
+def test_tuning_kernel_qual_resolves_registered_autotuners():
+    import nbxtensor._impl.ops.wrappers  # ensure autotuners are registered
+    tuners = tuning.autotuners()
+    assert tuners
+    for key, tuner in tuners.items():
+        assert tuning.kernel_qual(tuner) == key
+
+
+def test_tuning_lazy_imports_resolve_all_symbols():
+    import ast
+    from pathlib import Path
+
+    src_path = Path(tuning.__file__)
+    tree = ast.parse(src_path.read_text(), filename=str(src_path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("nbxtensor"):
+            mod = importlib.import_module(node.module)
+            for alias in node.names:
+                if alias.name != "*":
+                    assert hasattr(mod, alias.name), f"{node.module}.{alias.name} missing (referenced in tuning.py)"
