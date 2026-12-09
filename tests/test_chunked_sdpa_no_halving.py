@@ -1,7 +1,7 @@
-GiB = 1024 ** 3
-
 from types import SimpleNamespace
 import pytest
+
+GiB = 1024 ** 3
 
 def test_a_refused_attention_chunk_is_an_error_naming_its_key_never_a_smaller_retry(monkeypatch):
     """ZERO FALLBACK: the chunked SDPA's rows are the TilingEngine's, fixed before the launch.

@@ -11,11 +11,11 @@ read another way than ATen's gives other values than torch.ops.aten's: red.
 """
 import numpy as np
 import pytest
-import torch
-
 from nbxtensor._impl.ops.dispatch import _meta_select_scatter, _meta_slice_scatter
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor import Tensor
+
+torch = pytest.importorskip("torch")
 
 OPEN = 2 ** 63 - 1
 

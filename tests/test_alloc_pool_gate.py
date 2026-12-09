@@ -63,7 +63,7 @@ class _PoolState:
         self.env = os.environ.get("NBX_ALLOC_POOL")
         for f in self.FIELDS:
             v = self.saved[f]
-            setattr(DeviceAllocator, f, type(v)() if isinstance(v, dict) else v)
+            setattr(DeviceAllocator, f, type(v)() if isinstance(v, (dict, list)) else v)
         from nbxtensor.memory.pool import SegmentPool
         DeviceAllocator._POOL = SegmentPool(on_block=DeviceAllocator._block_reported)   # a fresh pool, its stats at 0
         return self
