@@ -151,7 +151,7 @@ device's facts are read from its profile) and covered by the backend conformance
   object's NT_AMDGPU_METADATA note, the target `GPUTarget("hip", <gfx arch of the hardware profile>, <wavefront>)`.
   Memory: `AbiMemory` over the `hip` row of the backend table (`hipHostMalloc` with its flags word). Device files:
   CDNA 1-4, RDNA 3-4. The tests compile real kernels for gfx90a, gfx942, gfx950, gfx1100 and gfx1201 with Triton 3.8
-  on a machine without the card and launch them through a stand-in libamdhip64.
+  on a machine without the card and launch them through a mock libamdhip64.
 - **Intel (Level Zero)** — `backend.level_zero` (the runtime) and `backend.level_zero_driver` (the launch). Level Zero
   is not the CUDA C ABI, so its runtime emulates that ABI for the allocator, as Metal's does: device memory
   (`zeMemAllocDevice`), page-locked host memory (`zeMemAllocHost`), an in-order immediate command list per stream,

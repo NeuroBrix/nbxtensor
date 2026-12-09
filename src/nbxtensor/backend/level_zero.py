@@ -165,8 +165,8 @@ def result_name(rc: int) -> str:
 class IntelDeviceError(RuntimeError):
     """A Level Zero call the Intel device or its driver refused: `call` (the function), `result` (the ze_result_t by
     name), `log` (the module's build log, when the call built one) and `device` (the runtime's index of the device
-    the call was made on — the one this thread had current — or None when the call belongs to no device). The backend
-    an application decides on this TYPE and on `result` what a refusal means for it, never on a message's text."""
+    the call was made on — the one this thread had current — or None when the call belongs to no device). An
+    application decides on this TYPE and on `result` what a refusal means for it, never on a message's text."""
 
     def __init__(self, message: str, call: str, rc: int, log: str = "", device: Optional[int] = None) -> None:
         super().__init__(message)
