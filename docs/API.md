@@ -1143,10 +1143,7 @@ ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
-
-### `nbxtensor.tuning.export_ew_proofs(kept_path, shipped_path) -> str`
-Merges element-wise tile proofs from a replay cache (`kept_path`) into a shipped table (`shipped_path`), stamp by stamp, returning a one-line summary (`"<N> variant(s) added to <shipped_path>; ..."`). Raises `TileUnproven` if a variant disagrees between the kept and shipped tables.
-CLI: `python -m nbxtensor.tuning export-ew-proofs <kept_path> <shipped_path>`.
+def export_ew_proofs(kept_path, shipped_path) -> str   # merge kept ew proofs into a shipped table; TileUnproven on a disagreeing variant; CLI python -m nbxtensor.tuning export-ew-proofs
 def autotuners() -> "Dict[str, Any]"                                 # Return {kernel_qual: Autotuner} for every registered autotuned kernel loaded.
 def autotuner(kernel_qual_name: str) -> "Any"                         # Return the registered Autotuner for kernel_qual_name; raises KeyError if not loaded.
 def hardware_file() -> "Dict[str, Any]"                               # Return the active device-file dictionary ({} when none matched).
