@@ -30,6 +30,7 @@ def test_cat_dim0_uses_single_cat_copy_kernel_4(monkeypatch):
     monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: out)
     monkeypatch.setattr(nt.DeviceAllocator, "set_device", lambda idx: None)
     monkeypatch.setattr(nt._rt, "set_device", lambda t: None)
+    monkeypatch.setattr(nt._rt, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(nt, "_ew_meta", lambda n: {"BLOCK_SIZE": 256, "num_warps": 4})
     monkeypatch.setattr(nt, "_ew_grid_of", lambda n, y: (n, y))
     monkeypatch.setattr(nt, "_per_tile", lambda n: (n + 255) // 256)
