@@ -23,7 +23,8 @@ profile declares); with none provided, the library's reading here is the answer.
 - `launch_facts(backend)`: how the library launches on the backend (`async_release`), the backend table's.
 - `host_shares_memory_with_device()`: the current device's `unified_memory`, through the same reader.
 - `kernels_carry_fp64()`: whether the backend's kernels compute float64 — Metal: no (the Metal Shading Language has
-  no double type); CUDA and HIP: yes (every NVIDIA and AMD GPU computes it, at whatever rate).
+  no double type); CUDA and HIP: yes (every NVIDIA and AMD GPU computes it, at whatever rate); XPU (Intel Level
+  Zero): resolved dynamically from `profile`, `device_files.in_force()`, or Level Zero `cl_khr_fp64` capability.
 - `memory_gb(memory_mb)` / `device_memory_gb(device_idx)`: a card's memory rounded to GB, the size a certified kernel
   setting is proven for (an entry serves only cards of the size it was proven on: a 16 GB and a 32 GB V100 share an
   architecture and not their best tiles under memory pressure). The device's memory is the one an application declared
@@ -374,14 +375,49 @@ def host_shares_memory_with_device() -> bool:
     return bool(_ask("unified_memory", backend, call))
 
 
+def _profile_kernels_carry_fp64(profile) -> "bool | None":
+    """Read `precision.kernels_carry_fp64.triton` (or bool `precision.kernels_carry_fp64`) from `profile`, or None."""
+    if profile is None:
+        return None
+    precision = profile.get("precision") if isinstance(profile, dict) else getattr(profile, "precision", None)
+    if not isinstance(precision, dict):
+        raw = getattr(profile, "raw", None)
+        if isinstance(raw, dict):
+            precision = raw.get("precision")
+    if not isinstance(precision, dict):
+        return None
+    entry = precision.get("kernels_carry_fp64")
+    if isinstance(entry, bool):
+        return entry
+    if isinstance(entry, dict) and "triton" in entry and isinstance(entry["triton"], bool):
+        return entry["triton"]
+    return None
+
+
 def kernels_carry_fp64(profile=None) -> bool:
-    """Do the backend's kernels compute float64? (`profile`: an application's hardware profile, which an application's
-    own answer reads; the library's answer is the backend's.)"""
+    """Do the backend's kernels compute float64? (`profile`: an application's hardware profile; for XPU, resolves
+    dynamically from `profile`, `device_files.in_force()`, or Level Zero `cl_khr_fp64` capability.)"""
     from nbxtensor.backend import runtime as _rt
+    from_prof = _profile_kernels_carry_fp64(profile)
+    if from_prof is not None:
+        return from_prof
     name = _rt.gpu_backend()
-    if name not in _FP64:
-        raise RuntimeError(f"ZERO FALLBACK: nbxtensor does not know whether {name!r} kernels compute float64")
-    return _FP64[name]
+    if name in _FP64:
+        return _FP64[name]
+    if name == "xpu":
+        from nbxtensor.backend import device_files as _df
+        from_df = _profile_kernels_carry_fp64(_df.in_force())
+        if from_df is not None:
+            return from_df
+        from nbxtensor.backend import level_zero as _lz
+        try:
+            rt = _lz.runtime()
+            did = int(rt.properties(None).deviceId)
+            exts = _lz.device_extensions(did)
+            return _lz.EXTENSION_FACTS["has_fp64"] in exts
+        except Exception as exc:
+            raise RuntimeError(f"ZERO FALLBACK: cannot resolve XPU float64 capability: {exc}") from exc
+    raise RuntimeError(f"ZERO FALLBACK: nbxtensor does not know whether {name!r} kernels compute float64")
 
 
 def certified_dir() -> Path:
