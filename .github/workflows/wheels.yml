@@ -35,6 +35,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc  # master
         with:
           toolchain: stable
+      - name: Run native crate unit tests
+        run: cargo test --manifest-path native/Cargo.toml --release
       - name: Configure CARGO_HOME & path remapping
         shell: bash
         run: |
@@ -47,8 +49,6 @@ jobs:
           sccache: "false"
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment || '' }}
-      - name: Run native crate unit tests
-        run: cargo test --manifest-path native/Cargo.toml --release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.arch }}
