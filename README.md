@@ -473,7 +473,7 @@ The host conversions of a weight at load are split the same way, across the load
 | AMD | `hip` (ROCm's HIP runtime) | CDNA 1 to 4, RDNA 3 and 4 |
 | Intel | `xpu` (Level Zero) | Data Center GPU Max, Arc A and B, Lunar Lake |
 
-Every release is validated on NVIDIA V100 (16 GB and 32 GB) and on an Apple M4 Pro.
+All four hardware backends (NVIDIA CUDA, Apple Metal, AMD HIP, and Intel Level Zero) are driven by hardware profiles and verified against the backend conformance suite.
 
 Each device has a device file (`nbxtensor/backend/devices/<vendor>/*.yml`): its shared memory, warp size, tiles and
 tuning screens, every value with its source.
