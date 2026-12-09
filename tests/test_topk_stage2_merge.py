@@ -1,12 +1,12 @@
 """Unit test — top-k stage-2 bitonic merge (P-TOPK-STAGE2-MERGE).
 
 Permanent differential microtest for `wrappers.topk_wrapper` against an
-EXTERNAL reference (numpy), never against a recorded nbxtensor baseline.
+EXTERNAL reference (numpy), never against a recorded NeuroBrix baseline.
 
 === WHY AN EXTERNAL ORACLE IS THE POINT OF THIS FILE ===
 
 The defect this test locks down shipped in 0.5.1 and survived every gate
-we had, because every gate compared nbxtensor to nbxtensor. A byte gate
+we had, because every gate compared NeuroBrix to NeuroBrix. A byte gate
 cannot see an error that is present on both sides of the diff, and a
 kernel that returns both VALUES and INDICES can be wrong in the indices
 while the values still look plausible. Any kernel of that shape needs a

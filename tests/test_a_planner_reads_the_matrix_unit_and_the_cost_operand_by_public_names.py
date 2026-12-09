@@ -1,4 +1,4 @@
-"""A planner (nbxtensor's Prism) reads the device's matrix unit and describes a cost's operands through PUBLIC names:
+"""A planner (NeuroBrix's Prism) reads the device's matrix unit and describes a cost's operands through PUBLIC names:
 `nbxtensor._impl.ops.matrix_units.matrix_unit` and `nbxtensor._impl.ops.operand.Spec`, the very objects the library itself uses.
 
 What this test would catch if the code were wrong: a public name that is a copy (two functions, two classes, drifting

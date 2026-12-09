@@ -1,5 +1,5 @@
 """`python -m nbxtensor install-metal` installs Triton for the Apple GPU from the release of the project's fork
-(github.com/nbxtensor/triton-ext), each wheel by the URL and sha256 written in the code, through pip with --no-deps --require-hashes --no-index — never an extra index,
+(github.com/NeuroBrix/triton-ext), each wheel by the URL and sha256 written in the code, through pip with --no-deps --require-hashes --no-index — never an extra index,
 never a package name pip would resolve on PyPI (anyone can publish "triton-apple-backend" there: dependency
 confusion). Off an Apple-silicon Mac, or on a Python the table does not cover, it refuses by name. `python -m nbxtensor
 doctor` on a Mac without Triton names the command (the owner via the maintainer, 2026-11-07 00:45).
@@ -17,8 +17,8 @@ import pytest
 from nbxtensor.backend import install_metal as M
 
 #: the table as published — this file changes with it, by hand, from the files the release carries
-_R = "https://github.com/nbxtensor/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0/"
-_R14 = "https://github.com/nbxtensor/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0-macos14/"
+_R = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0/"
+_R14 = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0-macos14/"
 EXPECTED_METAL_WHEELS: dict = {
     "cp310": (
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp310-cp310-macosx_14_0_arm64.whl",

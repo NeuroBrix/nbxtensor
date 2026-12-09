@@ -1,4 +1,4 @@
-"""The engine targets Triton; WHICH Metal backend runs is a SELECTION.
+"""The library targets Triton; WHICH Metal backend runs is a SELECTION.
 
 The bledden triton-msl fork was archived on 2026-09-17: it stays in this
 repository's history and in the atelier clones as reference, and it is no longer
@@ -6,7 +6,7 @@ selectable. One row is still a seam — adding a backend is adding a row — and
 refusals below matter more with one backend than with two, not less.
 
 The library targets Triton and avoids vendor branching. One seam —
-`triton/metal_backend.py` — names the implementations; the PROFILE chooses; every
+`src/nbxtensor/backend/metal_backend.py` — names the implementations; the PROFILE chooses; every
 other library file (including `autotune_refusals.py`, which a CUDA host
 also runs) stays ignorant of which one is in force.
 

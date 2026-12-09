@@ -1,8 +1,8 @@
 """`nbxtensor.backend.device_names`: a device name read once for every backend (`accelerator_index`), a tensor
 moved to the device a name names (`to_named_device`), a named device waited for (`synchronize_named`). They lived in
-the library's Triton strategies (nbxtensor `core/strategies/triton/base.py`, `value_parking.py`) until 2026-11-12.
+the engine's Triton strategies (NeuroBrix `core/strategies/triton/base.py`, `value_parking.py`) until 2026-11-12.
 
-What this test would do if the code were wrong: an AMD, Apple or Intel name read as no accelerator (the library's old
+What this test would do if the code were wrong: an AMD, Apple or Intel name read as no accelerator (the engine's old
 `startswith("cuda")`), an ordinal dropped, a compound placement moved somewhere, the host name moving nothing, the
 current device left on the waited one or not restored when the wait raises — RED."""
 import numpy as np

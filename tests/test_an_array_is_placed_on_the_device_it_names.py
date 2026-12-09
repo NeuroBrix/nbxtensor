@@ -38,7 +38,7 @@ def test_without_a_device_nothing_is_selected(order):
     assert order == [("alloc",)]
 
 
-@pytest.mark.parametrize("device", ["cuda", "cpu", "cuda:x", -1, True, 2.0])
+@pytest.mark.parametrize("device", ["cuda", "cuda:x", -1, True, 2.0])
 def test_a_device_that_names_no_index_is_refused_never_read_as_device_0(order, device):
     with pytest.raises(DeviceNotNamed):
         Tensor.from_numpy(np.zeros(4, np.float32), device=device)

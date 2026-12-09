@@ -133,7 +133,7 @@ def test_no_other_module_reaches_the_device_runtime_directly():
     The kernels and the wrappers use Tensor; if another module starts
     loading `libcudart` itself, the port has two coupling points instead of
     one."""
-    # the library's own package: the library that uses it is held to the same seam by its own suite
+    # the library's own package: the engine that uses it is held to the same seam by its own suite
     # the nbxtensor package itself, where it lives: the source tree or an installed
     # site-packages, never the directory around it (other packages are not ours to scan)
     roots = (Path(inspect.getfile(nbxtensor)).resolve().parent,)

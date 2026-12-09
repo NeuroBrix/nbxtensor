@@ -3,8 +3,8 @@
 `configs_agreeing_with_oracle` was written on 2026-09-10 with six passing tests
 and could not be called from the screen: it takes ONE buffer, and a screened
 result is a SNAPSHOT — a list of buffers with a dtype each. Nothing carried a
-snapshot to it. Every test green, no seam, and the overrule the doctrine page
-promised did not exist in the running engine.
+snapshot to it. Every test green, no seam, and the promised overrule
+did not exist in the running library.
 
 So this file does not test the predicate again. It drives `screen_configs`
 itself and pins the two failure modes consensus cannot see:

@@ -1,5 +1,5 @@
 """`nbxtensor.backend.device_measure` and `nbxtensor.io.read_rate.evict` / `cold_read_gbps`: a device's GEMM, GEMV
-and copy speeds and a file's cold read, measured by the library. They lived in the library (nbxtensor's
+and copy speeds and a file's cold read, measured by the library. They lived in the engine (NeuroBrix's
 `core/prism/facts_probe.py`) until 2026-11-12.
 
 What this test would do if the code were wrong: a GEMM rate not 2*n^3 over the timed milliseconds, a GEMV rate over

@@ -755,7 +755,7 @@ class Tensor(_TensorBase):
     def from_numpy(arr, dtype: 'Optional[DType]' = None, device=None) -> 'Tensor':
         """Load a NumPy array onto a GPU device, or wrap it on `"cpu"` without a GPU runtime (shares contiguous host memory).
 
-        `device` (an index or "cuda:N"; anything else is refused by name): the device the array is placed on —
+        `device` ("cpu", an index, or "cuda:N"; anything else is refused by name): the device the array is placed on —
         it is SELECTED first. Without it the array lands on the CURRENT device, whatever a call before left
         current; and `.to("cuda:N")` moves nothing afterwards (it answers "already on device" whatever N).
 

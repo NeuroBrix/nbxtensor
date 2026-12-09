@@ -103,7 +103,7 @@ def _attention_float64(qn, kn, vn, causal=True):
     """Independent reference: exact softmax attention in float64 on CPU.
 
     Deliberately written from the definition rather than by calling any
-    nbxtensor code — an oracle that shares an implementation with the
+    NeuroBrix code — an oracle that shares an implementation with the
     thing it checks is not an oracle.
     """
     Q, K, V = (x.astype(np.float64) for x in (qn, kn, vn))

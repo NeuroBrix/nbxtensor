@@ -1,7 +1,7 @@
 """Day-one float64 oracle for the vector (SIMT) decode-attention kernel.
 
 The kernel (ops/decode_attn_vec.py) is born under the correctness-oracle
-gate class (afcb8cb doctrine: a byte gate proves we repeat ourselves; an
+gate class (a byte gate proves we repeat ourselves; an
 oracle proves we are right) and under the route-activation rule
 (2026-08-23 lesson: a route-dependent claim needs the route pinned —
 the first strided-KV equivalence was vacuous because the test process

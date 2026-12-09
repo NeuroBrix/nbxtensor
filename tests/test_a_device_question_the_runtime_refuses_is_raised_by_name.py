@@ -8,7 +8,7 @@ device was not raised.
 
 qa (2026-11-13), on the same family: `free_memory_mb` and `device_total_bytes` ignored the runtime's code (0.0 and 0
 for rc=700) and swallowed the refusal (None, -1), and Prism's budget reader then built a card of 0 MB from a broken
-driver (the library's own test holds that guard now, not this library's); `mem_get_info` raised a plain
+driver (the engine's own test holds that guard now, not this library's); `mem_get_info` raised a plain
 RuntimeError; an interrupt in the walk skipped the restore.
 
 What this test does if the code is wrong: a refusal comes back as 0, None, -1, a smaller list or another device, or the
