@@ -1751,11 +1751,15 @@ def launch(kernel, grid, *args, **kwargs):
                         _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
                         is_cuda, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
-                        if is_cuda:
-                            _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                        else:
-                            _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                        return None
+                        drv = active_driver()
+                        if type(drv).__name__ in ("CudaDriver", "HipDriver") and (
+                            (is_cuda and _NATIVE.cuda_available()) or (not is_cuda and _NATIVE.hip_available())
+                        ):
+                            if is_cuda:
+                                _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                            else:
+                                _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                            return None
                     params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
                     drv = active_driver()
                     if drv.wants_scratch_params:
