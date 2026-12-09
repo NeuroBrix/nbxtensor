@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
+use crate::pool::{pool_release_aligned, pool_take_aligned};
+use crate::tensor_base::{spawn_fast_tensor, NativeTensorBase};
 use libloading::Library;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyTuple};
+use pyo3::types::{PyBytes, PySequence, PyString, PyTuple};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -334,6 +336,260 @@ pub fn ze_launch(
         return Err(PyRuntimeError::new_err(format!("zeCommandListAppendLaunchKernel failed: {rc_l}")));
     }
     Ok(())
+}
+
+type CudaMemcpyDtoDFn = unsafe extern "C" fn(dst: u64, src: u64, nbytes: usize, stream: *mut c_void) -> i32;
+type HipMemcpyDtoDFn = unsafe extern "C" fn(dst: *mut c_void, src: *const c_void, nbytes: usize, stream: *mut c_void) -> i32;
+type ZeAppendCopyFn = unsafe extern "C" fn(
+    cmdlist: *mut c_void,
+    dst: *mut c_void,
+    src: *const c_void,
+    size: usize,
+    signal_event: *mut c_void,
+    num_wait_events: u32,
+    wait_events: *mut *mut c_void,
+) -> i32;
+
+static CUDA_MEMCPY_D2D: OnceLock<Result<(Library, CudaMemcpyDtoDFn), String>> = OnceLock::new();
+static HIP_MEMCPY_D2D: OnceLock<Result<(Library, HipMemcpyDtoDFn), String>> = OnceLock::new();
+static ZE_APPEND_COPY: OnceLock<Result<(Library, ZeAppendCopyFn), String>> = OnceLock::new();
+
+fn get_cuda_memcpy_d2d() -> Result<CudaMemcpyDtoDFn, String> {
+    let res = CUDA_MEMCPY_D2D.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        let libs = ["nvcuda.dll"];
+        #[cfg(not(target_os = "windows"))]
+        let libs = ["libcuda.so.1", "libcuda.so"];
+        let mut last_err = String::new();
+        for name in libs {
+            match unsafe { Library::new(name) } {
+                Ok(lib) => match unsafe { lib.get::<CudaMemcpyDtoDFn>(b"cuMemcpyDtoDAsync_v2\0").map(|f| *f) } {
+                    Ok(f) => return Ok((lib, f)),
+                    Err(e) => last_err = e.to_string(),
+                },
+                Err(e) => last_err = e.to_string(),
+            }
+        }
+        Err(last_err)
+    });
+    res.as_ref().map(|(_, f)| *f).map_err(|e| e.clone())
+}
+
+fn get_hip_memcpy_d2d() -> Result<HipMemcpyDtoDFn, String> {
+    let res = HIP_MEMCPY_D2D.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        let libs = ["amdhip64.dll"];
+        #[cfg(not(target_os = "windows"))]
+        let libs = ["libamdhip64.so", "libamdhip64.so.6", "libamdhip64.so.5"];
+        let mut last_err = String::new();
+        for name in libs {
+            match unsafe { Library::new(name) } {
+                Ok(lib) => match unsafe { lib.get::<HipMemcpyDtoDFn>(b"hipMemcpyDtoDAsync\0").map(|f| *f) } {
+                    Ok(f) => return Ok((lib, f)),
+                    Err(e) => last_err = e.to_string(),
+                },
+                Err(e) => last_err = e.to_string(),
+            }
+        }
+        Err(last_err)
+    });
+    res.as_ref().map(|(_, f)| *f).map_err(|e| e.clone())
+}
+
+fn get_ze_append_copy() -> Result<ZeAppendCopyFn, String> {
+    let res = ZE_APPEND_COPY.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        let libs = ["ze_loader.dll"];
+        #[cfg(not(target_os = "windows"))]
+        let libs = ["libze_loader.so.1", "libze_loader.so"];
+        let mut last_err = String::new();
+        for name in libs {
+            match unsafe { Library::new(name) } {
+                Ok(lib) => match unsafe { lib.get::<ZeAppendCopyFn>(b"zeCommandListAppendMemoryCopy\0").map(|f| *f) } {
+                    Ok(f) => return Ok((lib, f)),
+                    Err(e) => last_err = e.to_string(),
+                },
+                Err(e) => last_err = e.to_string(),
+            }
+        }
+        Err(last_err)
+    });
+    res.as_ref().map(|(_, f)| *f).map_err(|e| e.clone())
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn op_cat_dim0_memcpy_fast(
+    py: Python<'_>,
+    tensor_cls: &Bound<'_, PyAny>,
+    tensors: &Bound<'_, PySequence>,
+    backend: u8,
+    stream: u64,
+    dev_str: String,
+    gen: u64,
+) -> PyResult<Option<Py<PyAny>>> {
+    let count = tensors.len()?;
+    if !(2..=8).contains(&count) {
+        return Ok(None);
+    }
+    let mut srcs: Vec<(u64, usize)> = Vec::with_capacity(count);
+    let mut dev_idx = -1i32;
+    let mut dt_id = -1i64;
+    let mut elem_size = 0i64;
+    let mut out_dtype: Option<Py<PyAny>> = None;
+    let mut out_shape: Vec<i64> = Vec::new();
+    let mut dim0_sum = 0i64;
+
+    for i in 0..count {
+        let item = tensors.get_item(i)?;
+        let Ok(tb) = item.downcast::<NativeTensorBase>() else {
+            return Ok(None);
+        };
+        let t = tb.borrow();
+        if !t._contig || t._data_ptr == 0 || t._numel <= 0 {
+            return Ok(None);
+        }
+        let cur_dt = t._dtype.bind(py).extract::<i64>().unwrap_or(-1);
+        let sb = t._shape.bind(py);
+        let ndim = sb.len();
+        if ndim == 0 {
+            return Ok(None);
+        }
+        if i == 0 {
+            dev_idx = t._device_idx;
+            dt_id = cur_dt;
+            elem_size = t._elem_size;
+            out_dtype = Some(t._dtype.clone_ref(py));
+            for d in 0..ndim {
+                out_shape.push(sb.get_item(d)?.extract::<i64>()?);
+            }
+            dim0_sum = out_shape[0];
+        } else {
+            if t._device_idx != dev_idx || cur_dt != dt_id || ndim != out_shape.len() {
+                return Ok(None);
+            }
+            for d in 1..ndim {
+                if sb.get_item(d)?.extract::<i64>()? != out_shape[d] {
+                    return Ok(None);
+                }
+            }
+            dim0_sum += sb.get_item(0)?.extract::<i64>()?;
+        }
+        srcs.push((t._data_ptr, t._nbytes as usize));
+    }
+
+    out_shape[0] = dim0_sum;
+    let ndim = out_shape.len();
+    let mut out_strides = vec![1i64; ndim];
+    let mut stride = 1i64;
+    for d in (0..ndim).rev() {
+        out_strides[d] = stride;
+        stride *= out_shape[d];
+    }
+    let out_numel = stride;
+    let out_nbytes = out_numel * elem_size;
+    let Some((pool, out_ptr, want)) = pool_take_aligned(dev_idx, out_nbytes as u64) else {
+        return Ok(None);
+    };
+
+    let res: Result<(), String> = match backend {
+        0 => match get_cuda_memcpy_d2d() {
+            Ok(f) => {
+                let mut dst_off = 0u64;
+                let mut err = Ok(());
+                for &(src_ptr, nb) in &srcs {
+                    if nb > 0 {
+                        let rc = unsafe { f(out_ptr + dst_off, src_ptr, nb, stream as *mut c_void) };
+                        if rc != 0 {
+                            err = Err(format!("cuMemcpyDtoDAsync_v2 failed: {rc}"));
+                            break;
+                        }
+                        dst_off += nb as u64;
+                    }
+                }
+                err
+            }
+            Err(e) => Err(e),
+        },
+        1 => match get_hip_memcpy_d2d() {
+            Ok(f) => {
+                let mut dst_off = 0u64;
+                let mut err = Ok(());
+                for &(src_ptr, nb) in &srcs {
+                    if nb > 0 {
+                        let rc = unsafe {
+                            f(
+                                (out_ptr + dst_off) as *mut c_void,
+                                src_ptr as *const c_void,
+                                nb,
+                                stream as *mut c_void,
+                            )
+                        };
+                        if rc != 0 {
+                            err = Err(format!("hipMemcpyDtoDAsync failed: {rc}"));
+                            break;
+                        }
+                        dst_off += nb as u64;
+                    }
+                }
+                err
+            }
+            Err(e) => Err(e),
+        },
+        2 => match get_ze_append_copy() {
+            Ok(f) => {
+                let mut dst_off = 0u64;
+                let mut err = Ok(());
+                for &(src_ptr, nb) in &srcs {
+                    if nb > 0 {
+                        let rc = unsafe {
+                            f(
+                                stream as *mut c_void,
+                                (out_ptr + dst_off) as *mut c_void,
+                                src_ptr as *const c_void,
+                                nb,
+                                null_mut(),
+                                0,
+                                null_mut(),
+                            )
+                        };
+                        if rc != 0 {
+                            err = Err(format!("zeCommandListAppendMemoryCopy failed: {rc}"));
+                            break;
+                        }
+                        dst_off += nb as u64;
+                    }
+                }
+                err
+            }
+            Err(e) => Err(e),
+        },
+        _ => Err(format!("unsupported backend {backend} for op_cat_dim0_memcpy_fast")),
+    };
+    if let Err(e) = res {
+        pool_release_aligned(&pool, out_ptr, want);
+        return Err(PyRuntimeError::new_err(e));
+    }
+
+    let shape = PyTuple::new(py, &out_shape)?.unbind();
+    let strides = PyTuple::new(py, &out_strides)?.unbind();
+    let dev_py = PyString::new(py, &dev_str).unbind();
+    let out_obj = spawn_fast_tensor(
+        py,
+        tensor_cls,
+        out_ptr,
+        Some((pool, want)),
+        shape,
+        strides,
+        out_dtype.unwrap(),
+        dev_py,
+        dev_idx,
+        gen,
+        out_numel,
+        elem_size,
+        out_nbytes,
+    )?;
+    Ok(Some(out_obj))
 }
 
 // --- Apple Metal runtime availability ---

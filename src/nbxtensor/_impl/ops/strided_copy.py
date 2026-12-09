@@ -53,6 +53,7 @@ from nbxtensor._impl.ops.ew_synthetic import strided_nd  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("nbxtensor.strided_copy.transpose_2d")
 @triton.jit
 def transpose_2d_kernel(
     src_ptr,
@@ -72,16 +73,16 @@ def transpose_2d_kernel(
     memory via `tl.trans`, and stores a coalesced (BLOCK_M, BLOCK_N) tile to
     contiguous `dst` without shape/stride H2D scratch uploads.
     """
-    pid_m = tl.program_id(0)
-    pid_n = tl.program_id(1)
-    pid_z = tl.program_id(2)
+    pid_m = tl.program_id(0).to(tl.int64)
+    pid_n = tl.program_id(1).to(tl.int64)
+    pid_z = tl.program_id(2).to(tl.int64)
 
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
 
     m64 = M.to(tl.int64)
     n64 = N.to(tl.int64)
-    z64 = pid_z.to(tl.int64)
+    z64 = pid_z
 
     src_ptrs = (
         src_ptr

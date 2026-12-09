@@ -1580,12 +1580,9 @@ def _fast_op_stream():
         rt = _METAL_RT
         if rt is None:
             from nbxtensor.backend.metal_device import runtime as _metal_rt
-            import objc as _objc
             rt = _metal_rt()
             _METAL_RT = rt
-            _PYOBJC_ID = _objc.pyobjc_id
-        _cb, enc = rt.encoder_for(0, kind="compute")
-        return (_PYOBJC_ID(enc) if enc is not None else 0), rt
+        return rt.fast_encoder_ptr("compute"), rt
     return _stream(), None
 
 
@@ -1603,8 +1600,17 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     if (
         len(captured) == 1
         and isinstance(out, _NATIVE.NativeTensorBase)
-        and out._owns_data
         and out._data_ptr != 0
+        and (
+            out._owns_data
+            or (
+                out._base is not None
+                and isinstance(out._base, _NATIVE.NativeTensorBase)
+                and out._base._owns_data
+                and out._base._data_ptr == out._data_ptr
+                and out._base._nbytes == out._nbytes
+            )
+        )
     ):
         if captured[0][0] == "metal":
             _, pso_obj, pso_ptr, sh, ptrs, sc_bytes, grid, block = captured[0]

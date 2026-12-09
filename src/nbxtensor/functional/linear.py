@@ -3,12 +3,25 @@ map. The scalars `beta` and `alpha` are keyword arguments, as torch's: result = 
 from __future__ import annotations
 
 from nbxtensor.functional._door import _op, _refuse
-from nbxtensor import tensor as _nt_mod
-from nbxtensor.backend import launcher as _launcher
-from nbxtensor.memory import allocator as _alloc
 
 _ORIG_LIN_OP = _op
-_NATIVE = _nt_mod._NATIVE
+_FAST_INIT = False
+_nt_mod = None
+_launcher = None
+_alloc = None
+_NATIVE = None
+
+
+def _init_fast():
+    global _FAST_INIT, _nt_mod, _launcher, _alloc, _NATIVE
+    from nbxtensor import tensor as nt_mod
+    from nbxtensor.backend import launcher as launcher_mod
+    from nbxtensor.memory import allocator as alloc_mod
+    _nt_mod = nt_mod
+    _launcher = launcher_mod
+    _alloc = alloc_mod
+    _NATIVE = nt_mod._NATIVE
+    _FAST_INIT = True
 
 __all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv_transpose1d", "dot", "matmul",
            "matmul_add", "matmul_batched", "mm", "mv"]
@@ -17,6 +30,8 @@ __all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv
 def matmul(input, other, *, out=None):
     """The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`)."""
     _refuse("matmul", out=out)
+    if not _FAST_INIT:
+        _init_fast()
     if (
         _NATIVE is not None
         and _op is _ORIG_LIN_OP

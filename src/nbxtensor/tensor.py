@@ -361,8 +361,8 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
         if Z > 0 and M > 0 and N > 0:
             stride_z = 0 if ndim == 2 else src._strides[0]
             _rt.set_device(src)
-            grid = ((M + 31) // 32, (N + 31) // 32, Z)
-            _TRANSPOSE_2D_KERNEL[grid](
+            t_grid = ((M + 31) // 32, (N + 31) // 32, Z)
+            _TRANSPOSE_2D_KERNEL[t_grid](
                 src, dst, M, N, stride_z, src._strides[-2], src._strides[-1],
                 BLOCK_M=32, BLOCK_N=32, num_warps=4,
             )
@@ -375,9 +375,8 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
 
     _m = _ew_meta(n)                 # the certified tile of the count's class (ops/elementwise_launch.py)
     BLOCK = _m['BLOCK_SIZE']
-    grid = _ew_grid_of(_per_tile(n))       # a function of the tile (elementwise_launch.ew_grid_of)
     _rt.set_device(src)
-    strided_copy_kernel[grid](
+    strided_copy_kernel[_ew_grid_of(_per_tile(n))](
         src, dst, n,
         shape_buf, stride_buf,
         BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'],
@@ -2057,7 +2056,7 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
         res = _NATIVE.fast_empty_like(Tensor, other, gen)
         if res is not None:
             return res
-    dev = device if device else other.device
+    dev = device if device else other._device
     return empty(other._shape,
                            dtype if dtype is not None else other._dtype,
                            dev)

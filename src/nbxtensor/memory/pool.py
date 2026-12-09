@@ -78,12 +78,14 @@ class SegmentPool:
 
     def __init__(self, align: int = POOL_ALIGN, split_min: int = POOL_SPLIT_MIN, small: int = POOL_SMALL_BYTES,
                  small_segment: int = POOL_SMALL_SEGMENT_BYTES,
-                 on_block: Callable[[int, Optional[int], int], None] = _no_report) -> None:
+                 on_block: Callable[[int, Optional[int], int], None] = _no_report,
+                 shared_native: bool = False) -> None:
         self.align = int(align)
         self.split_min = int(split_min)
         self.small = int(small)
         self.small_segment = int(small_segment)
         self.on_block = on_block
+        self._shared_native = bool(shared_native)
         self.blocks: Dict[int, list] = {}            # ptr -> [size, prev ptr, next ptr, free, device, class]
         self.free: Dict[int, Dict[int, list]] = {}   # device -> {size: [ptr, ...]}  (the FREE blocks, by size)
         self.sizes: Dict[int, list] = {}             # device -> sorted sizes present in free[dev]
@@ -151,7 +153,7 @@ class SegmentPool:
         such block, or the only ones would be left with more free than the request pins). The block's size is left in
         `alloc_size[ptr]` for the caller (it may exceed the request by less than the split threshold)."""
         st = self.stats
-        if _NativePool is not None and not self.ranges:
+        if _NativePool is not None and self._shared_native and not self.ranges:
             np = self._native.get(dev)
             if np is None:
                 st["miss"] += 1
@@ -220,10 +222,10 @@ class SegmentPool:
     def add_free_segment(self, dev: int, ptr: int, nbytes: int, request: int) -> None:
         """A driver allocation of `nbytes` grown for `request` (`grow_size`) joins the pool as a one-block FREE segment
         of the request's class, parked; the caller takes the request from it next."""
-        if _NativePool is not None and not self.ranges:
+        if _NativePool is not None and self._shared_native and not self.ranges:
             np = self._native.get(dev)
             if np is None:
-                np = self._native[dev] = _NativePool(dev)
+                np = self._native[dev] = _NativePool(dev) if self._shared_native else _NativePool()
             sz = int(nbytes)
             np.register_segment(ptr, sz)
             np.release(ptr, sz)

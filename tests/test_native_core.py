@@ -37,16 +37,17 @@ def test_native_segment_pool_alloc_free_coalesce():
 
 
 def test_segment_pool_uses_native_when_available():
-    sp = pool_mod.SegmentPool(on_block=lambda *a: None)
-    sp.add_free_segment(0, 0x200000, 0x200000, 0x100000)
-    p1 = sp.take(0, 0x100000)
+    sp = pool_mod.SegmentPool(on_block=lambda *a: None, shared_native=True)
+    sp.add_free_segment(79, 0x200000, 0x200000, 0x100000)
+    p1 = sp.take(79, 0x100000)
     assert p1 is not None
     added = sp.release(p1)
     assert added == 0x100000
-    assert sp.free_segments(0) == [(0x200000, 0x200000)]
-    assert sp.drop_segment(0, 0x200000) == 0x200000
+    assert sp.free_segments(79) == [(0x200000, 0x200000)]
+    assert sp.drop_segment(79, 0x200000) == 0x200000
     if native is not None:
-        assert 0 in sp._native
+        assert 79 in sp._native
+    sp.forget_device(79)
 
 
 def test_native_backend_probes_callable():
@@ -113,9 +114,9 @@ def test_allocator_free_direct_returns_native_block_to_pool_without_driver_free(
     from unittest.mock import patch
     from nbxtensor.memory.allocator import DeviceAllocator
 
-    sp = pool_mod.SegmentPool(on_block=DeviceAllocator._block_reported)
-    sp.add_free_segment(0, 0x500000, 0x200000, 0x100000)
-    p1 = sp.take(0, 0x100000)
+    sp = pool_mod.SegmentPool(on_block=DeviceAllocator._block_reported, shared_native=True)
+    sp.add_free_segment(80, 0x500000, 0x200000, 0x100000)
+    p1 = sp.take(80, 0x100000)
     assert p1 is not None
 
     monkeypatch.setattr(DeviceAllocator, "_POOL", sp)
@@ -124,7 +125,8 @@ def test_allocator_free_direct_returns_native_block_to_pool_without_driver_free(
     with patch.object(DeviceAllocator, "_pool_parked_cap", return_value=0):
         with patch("nbxtensor.memory.allocator._rt.device_memory", side_effect=AssertionError("driver free must not run")):
             DeviceAllocator.free_direct(p1)
-    assert sp.free_segments(0) == [(0x500000, 0x200000)]
+    assert sp.free_segments(80) == [(0x500000, 0x200000)]
+    sp.forget_device(80)
 
 
 def test_fast_empty_and_rust_drop_roundtrip():
@@ -217,6 +219,8 @@ def test_functional_empty_direct_fast_path(monkeypatch):
     np.register_segment(0xB00000, 0x200000)
     np.release(0xB00000, 0x200000)
 
+    if not creation._FAST_INIT:
+        creation._init_fast()
     monkeypatch.setattr(creation._DEV_CACHE, "idx", 78, raising=False)
     monkeypatch.setattr(creation._DA, "_interceptor", None)
     monkeypatch.setattr(creation._alloc.DeviceAllocator, "_pool_enabled", True)

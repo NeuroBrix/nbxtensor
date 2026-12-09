@@ -5,12 +5,25 @@ top level with the same arguments (`conv2d`, `pad`, `pixel_shuffle`, ...) are th
 from __future__ import annotations
 
 from nbxtensor.functional._door import _dtype, _op, _refuse
-from nbxtensor import tensor as _nt_mod
-from nbxtensor.backend import launcher as _launcher
-from nbxtensor.memory import allocator as _alloc
 
 _ORIG_NN_OP = _op
-_NATIVE = _nt_mod._NATIVE
+_FAST_INIT = False
+_nt_mod = None
+_launcher = None
+_alloc = None
+_NATIVE = None
+
+
+def _init_fast():
+    global _FAST_INIT, _nt_mod, _launcher, _alloc, _NATIVE
+    from nbxtensor import tensor as nt_mod
+    from nbxtensor.backend import launcher as launcher_mod
+    from nbxtensor.memory import allocator as alloc_mod
+    _nt_mod = nt_mod
+    _launcher = launcher_mod
+    _alloc = alloc_mod
+    _NATIVE = nt_mod._NATIVE
+    _FAST_INIT = True
 from nbxtensor.functional.creation import conv3d, pad
 from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
@@ -118,6 +131,8 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
         raise TypeError("nbxtensor.nn.functional.softmax: name the dim")
     if dtype is not None:
         input = input.to(_dtype(dtype))
+    if not _FAST_INIT:
+        _init_fast()
     if (
         _NATIVE is not None
         and _op is _ORIG_NN_OP
@@ -152,6 +167,8 @@ def log_softmax(input, dim=None, _stacklevel=3, dtype=None):
         raise TypeError("nbxtensor.nn.functional.log_softmax: name the dim")
     if dtype is not None:
         input = input.to(_dtype(dtype))
+    if not _FAST_INIT:
+        _init_fast()
     return _op("log_softmax")(input, dim)
 
 
@@ -212,6 +229,8 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
         eps = finfo(input.nbx_dtype).eps
     if weight is None:
         weight = _op("ones")(shape, dtype=input.nbx_dtype, device=input._device)
+    if not _FAST_INIT:
+        _init_fast()
     if (
         _NATIVE is not None
         and _op is _ORIG_NN_OP
@@ -302,6 +321,8 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
     `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    if not _FAST_INIT:
+        _init_fast()
     if (
         _NATIVE is not None
         and _op is _ORIG_NN_OP

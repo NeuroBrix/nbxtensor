@@ -665,7 +665,7 @@ class DeviceAllocator:
         # later launch touching it refused: the "intermittent" kernel-suite failures after
         # test_metal_runtime_lifetime, 2026-11-13). The pool starts empty with the new epoch; a survivor's later
         # free is the epoch's (above), never the pool's.
-        cls._POOL = SegmentPool(on_block=cls._block_reported)
+        cls._POOL = SegmentPool(on_block=cls._block_reported, shared_native=True)
         return cls._alloc_epoch
 
     @staticmethod
@@ -2186,7 +2186,7 @@ class DeviceAllocator:
 
 
 #: the pool of every device's segments (memory/pool.py), its block sizes mirrored in the per-pointer tables
-DeviceAllocator._POOL = SegmentPool(on_block=DeviceAllocator._block_reported)
+DeviceAllocator._POOL = SegmentPool(on_block=DeviceAllocator._block_reported, shared_native=True)
 
 __all__ = [
     "AllocatorInterceptor",

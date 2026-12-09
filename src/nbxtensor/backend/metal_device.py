@@ -241,6 +241,8 @@ class MetalRuntime:
         self._validation_reports: list = []
 
         self._lock = threading.RLock()
+        self._fast_enc_kind: Optional[str] = None
+        self._fast_enc_ptr: int = 0
         # address -> (MTLBuffer, memoryview, nbytes). The buffer entry is what
         # keeps the allocation alive: dropping it is the free.
         self._buffers: Dict[int, Tuple[object, memoryview, int]] = {}
@@ -743,6 +745,9 @@ class MetalRuntime:
                 entry[1].endEncoding()
                 entry[1] = self._new_encoder(entry[0], kind)
                 entry[2] = kind
+                if key == 0:
+                    self._fast_enc_kind = kind
+                    self._fast_enc_ptr = self._objc.pyobjc_id(entry[1]) if entry[1] is not None else 0
                 return entry[0], entry[1]
             if entry is not None:
                 return entry[0], entry[1]
@@ -757,7 +762,17 @@ class MetalRuntime:
                 command_buffer.commit()
                 return None, None
             self._open[key] = [command_buffer, encoder, kind, 0]
+            if key == 0:
+                self._fast_enc_kind = kind
+                self._fast_enc_ptr = self._objc.pyobjc_id(encoder)
             return command_buffer, encoder
+
+    def fast_encoder_ptr(self, kind: str = "compute") -> int:
+        """Fast path for stream-0 open encoder pointer without re-entering pyobjc_id."""
+        if _profile.SESSION is None and self._fast_enc_kind == kind and self._fast_enc_ptr != 0:
+            return self._fast_enc_ptr
+        _cb, enc = self.encoder_for(0, kind=kind)
+        return self._objc.pyobjc_id(enc) if enc is not None else 0
 
     def _timed_encoder(self, key: int, kind: str):
         """A kernel-time session's encoder: the stream's previous one ended, a new one opened that samples its own
@@ -874,6 +889,9 @@ class MetalRuntime:
         for key in keys:
             with self._lock:
                 entry = self._open.pop(key, None)
+                if key == 0:
+                    self._fast_enc_kind = None
+                    self._fast_enc_ptr = 0
             if entry is None:
                 continue
             command_buffer, encoder = entry[0], entry[1]

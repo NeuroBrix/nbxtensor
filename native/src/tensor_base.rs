@@ -108,7 +108,13 @@ impl Drop for NativeTensorBase {
                     if !unsafe { pyo3::ffi::Py_IsInitialized() != 0 } {
                         return;
                     }
-                    let _ = cb.call1(py, (ptr, dev_idx, gen, pinned));
+                    let saved_err = PyErr::take(py);
+                    if let Err(e) = cb.call1(py, (ptr, dev_idx, gen, pinned)) {
+                        e.write_unraisable(py, None);
+                    }
+                    if let Some(err) = saved_err {
+                        err.restore(py);
+                    }
                 });
             }
         }
