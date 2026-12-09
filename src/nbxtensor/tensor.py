@@ -23,7 +23,6 @@ import bisect          # module level, NOT inside the range helpers: they run on
 import ctypes
 import functools
 import math
-import os
 import struct
 import sys
 import threading
