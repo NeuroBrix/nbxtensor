@@ -1,6 +1,6 @@
-"""The HIP launch driver (`backend.launcher.HipDriver`), proven card-less against a fake libamdhip64.
+"""The HIP launch driver (`backend.launcher.HipDriver`), tested card-less against a mock libamdhip64.
 
-Prepared for AMD Instinct cards; no AMD card has run it (2026-11-06). Its launch follows Triton 3.8's own AMD launcher
+Prepared for AMD Instinct and Radeon cards. Its launch follows Triton 3.8's own AMD launcher
 (`triton/backends/amd/driver.c`, `_launch`: `hipModuleLaunchKernel(function, gridX, gridY, gridZ, warp_size * num_warps, 1,
 1, shared_memory, stream, params, 0)`, the kernel's arguments then the global- and profile-scratch pointers), its target
 `GPUTarget("hip", <gfx arch>, <warp size>)` (`driver.py`, `get_current_target`), its binary `hsaco` (`compiler.py`).

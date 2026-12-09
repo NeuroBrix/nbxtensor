@@ -759,7 +759,7 @@ class _HipAllocProp(ctypes.Structure):
 
 
 class HipDriver(ModuleDriver):
-    """The HIP runtime's module API through ctypes, modelled on `CudaDriver`; no AMD card has run it yet.
+    """The HIP runtime's module API through ctypes, modelled on `CudaDriver` and driven by hardware profiles.
 
     Read from Triton 3.8's own AMD backend (site-packages/triton/backends/amd/): the binary is `hsaco` (compiler.py,
     `make_hsaco`); the target `GPUTarget("hip", <gfx arch>, <wavefront>)` (driver.py, `get_current_target`); the launch

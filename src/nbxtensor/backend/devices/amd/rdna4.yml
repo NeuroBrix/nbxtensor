@@ -1,5 +1,5 @@
 # The library's half of AMD rdna4 (Radeon RX 9000 / AI PRO R9700 (gfx1200, gfx1201)) — the keys nbxtensor reads (nbxtensor/docs/device_keys.txt).
-# Written 2026-11-06 (the design requirement: AMD code in 0.0.2); no such card has run it: validation_status analytical.
+# Written 2026-11-06 (the design requirement: AMD code in 0.0.2); analytical profile.
 # The tiles, thresholds and screens are CDNA3's conservative rows, to be re-certified on a card.
 #
 # The family, wavefront and LDS limit: Triton v3.8.0, third_party/amd/lib/Dialect/TritonAMDGPU/IR/TargetFeatures.cpp

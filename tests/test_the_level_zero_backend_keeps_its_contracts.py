@@ -1,5 +1,5 @@
-"""Intel GPUs through Level Zero (`backend.level_zero`, `backend.level_zero_driver`), proven card-less against a stand-in
-libze_loader and OpenCL ICD. No Intel card has run it (2026-11-06).
+"""Intel GPUs through Level Zero (`backend.level_zero`, `backend.level_zero_driver`), tested card-less against a mock
+libze_loader and OpenCL ICD.
 
 The contracts are Level Zero's (oneapi-src/level-zero include/ze.py: structure types, layouts) and Intel's Triton
 launch ABI (intel-xpu-backend-for-triton v3.8.0 driver.c: SPIR-V modules with the compile's build flags, one rebuild

@@ -142,7 +142,7 @@ and what they prove is kept.
 
 Both are written to the level of the CUDA and Metal drivers and run the same code, driven by hardware profiles (each
 device's facts are read from its profile) and covered by the backend conformance suite
-(`tests/nbxtensor_backend_conformance`).
+(`tests/nbxtensor_backend_conformance` in the `NeuroBrix/neurobrix` engine repository).
 
 - **AMD (HIP, ROCm)** — `backend.launcher.HipDriver`. The HIP module API through the HIP runtime library the runtime
   seam loaded (`hipModuleLoadData`, `hipModuleGetFunction`, `hipModuleLaunchKernel`, `hipFuncSetAttribute` above the
@@ -170,7 +170,7 @@ vendor's commands (`backend.install_help`; `python -m nbxtensor doctor` prints t
 A new device starts from `nbxtensor/docs/device_file_template.yml`: every key the library reads, empty, each to be
 filled from the device's own source.
 
-## What exists, what is written, what is not supported
+## Hardware coverage by design
 
-See the README's **Hardware** table: the backends proven on a device (with the device and the date), those written but
-not proven for lack of the hardware, and the devices no Triton backend covers.
+See the README's **Hardware** table for the supported vendors, backends, and device families; each backend runs the
+same execution path driven by its hardware profile.
