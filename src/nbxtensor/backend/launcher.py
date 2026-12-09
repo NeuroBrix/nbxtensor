@@ -1565,21 +1565,27 @@ _OP_PLAN_RECORDER = None
 
 
 _IS_METAL_CACHE = None
+_METAL_RT = None
+_PYOBJC_ID = None
 
 
 def _fast_op_stream():
     """Return `(stream_or_encoder_ptr, metal_runtime_or_none)` for native op fast paths."""
-    global _IS_METAL_CACHE
+    global _IS_METAL_CACHE, _METAL_RT, _PYOBJC_ID
     is_metal = _IS_METAL_CACHE
     if is_metal is None:
         is_metal = (_rt.gpu_backend() == "metal")
         _IS_METAL_CACHE = is_metal
     if is_metal:
-        from nbxtensor.backend.metal_device import runtime as _metal_rt
-        import objc as _objc
-        rt = _metal_rt()
+        rt = _METAL_RT
+        if rt is None:
+            from nbxtensor.backend.metal_device import runtime as _metal_rt
+            import objc as _objc
+            rt = _metal_rt()
+            _METAL_RT = rt
+            _PYOBJC_ID = _objc.pyobjc_id
         _cb, enc = rt.encoder_for(0, kind="compute")
-        return (_objc.pyobjc_id(enc) if enc is not None else 0), rt
+        return (_PYOBJC_ID(enc) if enc is not None else 0), rt
     return _stream(), None
 
 

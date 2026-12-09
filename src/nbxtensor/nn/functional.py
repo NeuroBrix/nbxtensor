@@ -212,6 +212,39 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
         eps = finfo(input.nbx_dtype).eps
     if weight is None:
         weight = _op("ones")(shape, dtype=input.nbx_dtype, device=input._device)
+    if (
+        _NATIVE is not None
+        and _op is _ORIG_NN_OP
+        and weight_dtype is None
+        and out_dtype is None
+        and isinstance(input, _NATIVE.NativeTensorBase)
+        and isinstance(weight, _NATIVE.NativeTensorBase)
+        and _alloc.DeviceAllocator._interceptor is None
+        and _alloc.DeviceAllocator._pool_enabled
+        and _alloc.DeviceAllocator._pool_enabled_init
+        and _alloc._MALLOC_TRACE_FILE is None
+        and not _alloc.DeviceAllocator._POOL.ranges
+        and _launcher._BUILD is None
+        and _launcher._RECORDER is None
+        and input._contig
+        and weight._contig
+        and input._device_idx == weight._device_idx
+    ):
+        import struct
+        eps_bits = struct.unpack("<q", struct.pack("<d", float(eps)))[0]
+        gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
+        stream, rt = _launcher._fast_op_stream()
+        res = _NATIVE.op_rms_norm_fast(_nt_mod.Tensor, input, weight, eps_bits, stream, gen)
+        if res is not None:
+            if rt is not None:
+                rt.note_dispatch(0)
+            return res
+        dt_key = (int(input._dtype) << 8) | (int(weight._dtype) & 0xff)
+        shape_extra = (eps_bits, len(input._shape), *input._shape, len(weight._shape), *weight._shape)
+        return _launcher.record_op_plan(
+            6, input._device_idx, dt_key, shape_extra,
+            [input, weight], lambda: _op("rms_norm")(input, weight, eps),
+        )
     kw = {}
     if weight_dtype is not None:
         kw["weight_dtype"] = weight_dtype

@@ -304,3 +304,5 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
     assert len(recorded) == 2 and recorded[1][0] == "metal"
     assert recorded[1][1][22] == [0, 1, 2]
     assert recorded[1][1][23] == 3
+
+    assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None

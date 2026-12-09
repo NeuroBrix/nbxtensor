@@ -22,6 +22,9 @@ _FAST_EMPTY = _NATIVE.fast_empty if _NATIVE is not None else None
 _DEV_CACHE = _rt._DEVICE_CACHE
 _DEV_GEN = _DA._device_generation
 _GPU_KIND = None
+_IS_METAL_CAT = None
+_CAT_METAL_RT = None
+_CAT_PYOBJC_ID = None
 
 __all__ = ["tensor", "zeros", "ones", "full", "empty", "arange", "cat", "stack", "where", "topk", "pad", "from_bytes",
            "frombuffer", "quantile", "conv3d", "empty_like", "zeros_like", "ones_like", "full_like"]
@@ -160,16 +163,25 @@ def cat(tensors: Sequence, dim: int = 0):
         and _launcher._BUILD is None
         and _launcher._RECORDER is None
     ):
+        global _IS_METAL_CAT, _CAT_METAL_RT, _CAT_PYOBJC_ID
         d = int(dim)
-        gen = _alloc.DeviceAllocator._device_generation.get(ts[0]._device_idx, 0)
-        if d == 0 and _rt.gpu_backend() == "metal":
-            from nbxtensor.backend.metal_device import runtime as _metal_rt
-            import objc as _objc
-            rt = _metal_rt()
+        gen = _DEV_GEN.get(ts[0]._device_idx, 0)
+        is_metal = _IS_METAL_CAT
+        if is_metal is None:
+            is_metal = (_rt.gpu_backend() == "metal")
+            _IS_METAL_CAT = is_metal
+        if d == 0 and is_metal:
+            rt = _CAT_METAL_RT
+            if rt is None:
+                from nbxtensor.backend.metal_device import runtime as _metal_rt
+                import objc as _objc
+                rt = _metal_rt()
+                _CAT_METAL_RT = rt
+                _CAT_PYOBJC_ID = _objc.pyobjc_id
             _cb, enc = rt.encoder_for(0, kind="blit")
             if enc is not None:
                 res = _NATIVE.metal_op_cat_dim0_fast(
-                    _nt_mod.Tensor, ts, _objc.pyobjc_id(enc), str(ts[0]._device), gen
+                    _TENSOR_CLS, ts, _CAT_PYOBJC_ID(enc), str(ts[0]._device), gen
                 )
                 if res is not None:
                     rt.note_dispatch(0)

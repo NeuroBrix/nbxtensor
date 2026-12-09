@@ -36,5 +36,6 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(op_cache::op_matmul_fast, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::op_sdpa_fast, m)?)?;
     m.add_function(wrap_pyfunction!(op_cache::op_contig_strided_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(op_cache::op_rms_norm_fast, m)?)?;
     Ok(())
 }

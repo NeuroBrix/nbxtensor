@@ -15,6 +15,7 @@ pub const OP_CAT: u8 = 2;
 pub const OP_MATMUL: u8 = 3;
 pub const OP_SDPA: u8 = 4;
 pub const OP_CONTIG_STRIDED: u8 = 5;
+pub const OP_RMS_NORM: u8 = 6;
 
 #[derive(Hash, Eq, PartialEq, Clone)]
 pub struct OpKey {
@@ -547,6 +548,61 @@ pub fn op_contig_strided_fast(
         return Ok(None);
     };
     execute_prebound(py, tensor_cls, &plan, &[in_ptr], stream, gen)
+}
+
+#[pyfunction]
+pub fn op_rms_norm_fast(
+    py: Python<'_>,
+    tensor_cls: &Bound<'_, PyAny>,
+    x: &Bound<'_, NativeTensorBase>,
+    w: &Bound<'_, NativeTensorBase>,
+    eps_bits: i64,
+    stream: u64,
+    gen: u64,
+) -> PyResult<Option<Py<PyAny>>> {
+    let xb = x.borrow();
+    let wb = w.borrow();
+    if !xb._contig
+        || !wb._contig
+        || xb._data_ptr == 0
+        || wb._data_ptr == 0
+        || xb._numel <= 0
+        || wb._numel <= 0
+        || xb._device_idx != wb._device_idx
+    {
+        return Ok(None);
+    }
+    let dt_x = xb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
+    let dt_w = wb._dtype.bind(py).extract::<i64>().unwrap_or(-1);
+    let dev_idx = xb._device_idx;
+    let x_ptr = xb._data_ptr;
+    let w_ptr = wb._data_ptr;
+    let xs = xb._shape.bind(py);
+    let ws = wb._shape.bind(py);
+    let mut shape_extra = Vec::with_capacity(3 + xs.len() + ws.len());
+    shape_extra.push(eps_bits);
+    shape_extra.push(xs.len() as i64);
+    for i in 0..xs.len() {
+        shape_extra.push(xs.get_item(i)?.extract::<i64>()?);
+    }
+    shape_extra.push(ws.len() as i64);
+    for i in 0..ws.len() {
+        shape_extra.push(ws.get_item(i)?.extract::<i64>()?);
+    }
+    drop(xb);
+    drop(wb);
+
+    let key = OpKey {
+        op_id: OP_RMS_NORM,
+        dev_idx,
+        dt_id: (dt_x << 8) | (dt_w & 0xff),
+        shape_extra,
+    };
+    let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
+    let Some(plan) = plan_opt else {
+        return Ok(None);
+    };
+    execute_prebound(py, tensor_cls, &plan, &[x_ptr, w_ptr], stream, gen)
 }
 
 #[cfg(test)]
