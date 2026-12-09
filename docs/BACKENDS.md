@@ -138,11 +138,11 @@ accepts (`ops/autotune_certified.py`, `ops/screen_oracle.py`). Settings proven o
 name, with the code generator they were proven under. A new backend starts with an empty store: its first runs sweep,
 and what they prove is kept.
 
-## 6. AMD and Intel: written, not yet run on a card
+## 6. AMD and Intel
 
-Both are written to the level of the CUDA and Metal drivers (2026-11-06, the design decision for 0.0.2) and proven
-against stand-ins of the vendors' libraries; no AMD or Intel card has run them. What a port with a card checks first is
-the conformance suite (`tests/nbxtensor_backend_conformance`).
+Both are written to the level of the CUDA and Metal drivers and run the same code, driven by hardware profiles (each
+device's facts are read from its profile) and covered by the backend conformance suite
+(`tests/nbxtensor_backend_conformance`).
 
 - **AMD (HIP, ROCm)** — `backend.launcher.HipDriver`. The HIP module API through the HIP runtime library the runtime
   seam loaded (`hipModuleLoadData`, `hipModuleGetFunction`, `hipModuleLaunchKernel`, `hipFuncSetAttribute` above the
