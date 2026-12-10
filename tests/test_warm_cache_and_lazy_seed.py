@@ -221,3 +221,47 @@ def test_lazy_seed_does_not_call_eager_seed(monkeypatch):
     assert empty_tuned._nbx_seeded is True
     assert empty_tuned.cache == {}
     assert overridden == [[("test.lazy", tuned)]]
+
+
+def test_disk_cache_probe_warns_once_on_import_or_attr_error_and_propagates_others(monkeypatch, caplog):
+    import logging
+    from nbxtensor.backend import launcher
+
+    monkeypatch.setattr(launcher, "_DISK_CACHE_PROBE_WARNED", set())
+
+    # AttributeError on kernel._pack_args -> warns once per kernel name and returns (False, None)
+    bad_kernel = SimpleNamespace(__name__="probe_attr_err")
+    backend = SimpleNamespace()
+    with caplog.at_level(logging.WARNING, logger=launcher._log.name):
+        assert launcher._is_triton_disk_cache_hit(bad_kernel, backend, {}, {}, [], {}) == (False, None)
+        assert launcher._is_triton_disk_cache_hit(bad_kernel, backend, {}, {}, [], {}) == (False, None)
+    warnings = [r for r in caplog.records if "probe_attr_err" in r.getMessage()]
+    assert len(warnings) == 1
+
+    # ImportError inside probe -> warns once and returns (False, None)
+    import builtins
+    real_import = builtins.__import__
+
+    def _fail_triton_import(name, *args, **kwargs):
+        if name == "triton" or name.startswith("triton."):
+            raise ImportError("no triton")
+        return real_import(name, *args, **kwargs)
+
+    caplog.clear()
+    monkeypatch.setattr(builtins, "__import__", _fail_triton_import)
+    imp_kernel = SimpleNamespace(__name__="probe_import_err")
+    with caplog.at_level(logging.WARNING, logger=launcher._log.name):
+        assert launcher._is_triton_disk_cache_hit(imp_kernel, backend, {}, {}, [], {}) == (False, None)
+        assert launcher._is_triton_disk_cache_hit(imp_kernel, backend, {}, {}, [], {}) == (False, None)
+    imp_warnings = [r for r in caplog.records if "probe_import_err" in r.getMessage()]
+    assert len(imp_warnings) == 1
+    monkeypatch.undo()
+
+    # Other exceptions (e.g. ValueError) must propagate
+    monkeypatch.setattr(launcher, "_source", lambda *a, **kw: (_ for _ in ()).throw(ValueError("bad source")))
+    val_kernel = SimpleNamespace(
+        __name__="probe_value_err",
+        _pack_args=lambda *a, **kw: (SimpleNamespace(__dict__={}), {}, {}, {}),
+    )
+    with pytest.raises(ValueError, match="bad source"):
+        launcher._is_triton_disk_cache_hit(val_kernel, backend, {}, {}, [], {})

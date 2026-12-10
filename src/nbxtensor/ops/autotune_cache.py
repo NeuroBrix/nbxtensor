@@ -12,8 +12,9 @@ in-memory caches, immune to source-hash invalidation:
              five sanctioned Autotuner kernels (mm/bmm/addmm/conv2d/
              depthwise — the Phase 1.5 scope) and merge their selected
              configs into the artifact.
-  seed()     before execution, insert stored configs into each
-             Autotuner's cache: a hit means run() never benches.
+  seed_late() lazily on first launch per kernel, insert stored configs
+             into that Autotuner's cache: a hit means run() never benches
+             (`seed()` remains for `tuning.py`'s public API).
 
 R33: imports triton + stdlib only. The artifact is an optimization,
 never a failure source — every I/O error degrades to "no seed".
@@ -527,7 +528,6 @@ def seed() -> int:
     if _artifact_path() is None:
         return 0
     _STORED[0] = None                                 # the process-wide seed reads the artifact as it is now
-    _STORED_BY_QUAL[0] = None
     return _seed_entries(_stored())
 
 

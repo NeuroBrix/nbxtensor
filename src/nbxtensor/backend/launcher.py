@@ -1464,6 +1464,9 @@ def _bind(kernel, args, kwargs) -> tuple:
     return kwargs, bound_args, specialization, options
 
 
+_DISK_CACHE_PROBE_WARNED: set = set()
+
+
 def _is_triton_disk_cache_hit(kernel, backend, kwargs, bound_args, specialization, options):
     """Return `(True, (src, signature, compile_options))` when Triton's on-disk cache already holds this
     specialization, else `(False, (src, signature, compile_options))` (or `(False, None)` on error /
@@ -1494,7 +1497,11 @@ def _is_triton_disk_cache_hit(kernel, backend, kwargs, bound_args, specializatio
         fn_cache_manager = get_cache_manager(h)
         group = fn_cache_manager.get_group(metadata_filename)
         return bool(group and metadata_filename in group), (src, signature, packed_options.__dict__)
-    except Exception:
+    except (ImportError, AttributeError) as exc:
+        name = getattr(kernel, "__name__", None) or repr(kernel)
+        if name not in _DISK_CACHE_PROBE_WARNED:
+            _DISK_CACHE_PROBE_WARNED.add(name)
+            _log.warning("triton disk-cache probe failed for %s: %s", name, exc)
         return False, None
 
 
@@ -3108,6 +3115,8 @@ def _is_ours(jit_fn) -> bool:
 
 
 class _GridLauncher:
+    """Callable returned by `JITFunction.__getitem__` that routes `kernel[grid](...)` through `launch`."""
+
     __slots__ = ("_kernel", "_grid")
 
     def __init__(self, kernel, grid):
