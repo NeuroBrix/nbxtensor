@@ -153,6 +153,6 @@ def addmm_epilogue(input, mat1, mat2, *, beta=1, alpha=1, epilogue="silu", appro
 
 
 def bmm_epilogue(input, mat2, *, epilogue="silu", approximate="none", other=None, out=None):
-    """Batched matrix product `[b, n, m] @ [b, m, p]` with a fused elementwise epilogue (op `bmm_epilogue`)."""
+    """Batched matrix product `[b, n, m] @ [b, m, p]` with an elementwise epilogue (op `bmm_epilogue`)."""
     _refuse("bmm_epilogue", out=out)
     return _op("bmm_epilogue")(input, mat2, epilogue=epilogue, approximate=approximate, other=other)

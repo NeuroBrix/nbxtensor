@@ -950,13 +950,14 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
         v = list(v) if isinstance(v, (list, tuple)) else [v]
         return v + [v[-1]] * (n - len(v)) if len(v) < n else v[:n]
     if transposed:
-        # any 1-D transposed conv runs a per-group GEMM x_g^T [L, C_in/g] @ W_g [C_in/g, (C_out/g) * K]
-        # (`conv_wrappers._conv_transpose1d_gemm`) and an overlap-add with no key; 2-D keeps the scatter kernel
-        if len(w_shape) == 3:
+        # a 1-D transposed conv of groups 1 runs a GEMM x^T [L, C_in] @ W [C_in, C_out * K]
+        # (`conv_wrappers._conv_transpose1d_gemm`) and an overlap-add with no key; grouped 1-D and 2-D keep the
+        # scatter kernel, which has no key
+        if len(w_shape) == 3 and groups == 1:
             if native_bf16 is None:
                 raise ValueError("ZERO FALLBACK: conv_launches of a 1-D transposed conv needs native_bf16 (its GEMM's key)")
             narrowest = next(d for d in (F16, DType.bfloat16, F32) if d in (x, w)) if x != w else x
-            return mm_launches(int(x_shape[2]), int(w_shape[0]) // groups, int(w_shape[1]) * int(w_shape[2]),
+            return mm_launches(int(x_shape[2]), int(w_shape[0]), int(w_shape[1]) * int(w_shape[2]),
                                narrowest, narrowest, native_bf16, contract_half=contract_half)
         return []
     if len(w_shape) == 3:

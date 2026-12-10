@@ -358,7 +358,7 @@ def mm_epilogue(input, mat2, *, epilogue="silu", approximate="none", other=None,
 def addmm_epilogue(input, mat1, mat2, *, beta=1, alpha=1, epilogue="silu", approximate="none", other=None, out=None)
     # Compute `beta * input + alpha * (mat1 @ mat2)` with a fused elementwise epilogue (op `addmm_epilogue`).
 def bmm_epilogue(input, mat2, *, epilogue="silu", approximate="none", other=None, out=None)
-    # Batched matrix product `[b, n, m] @ [b, m, p]` with a fused elementwise epilogue (op `bmm_epilogue`).
+    # Batched matrix product `[b, n, m] @ [b, m, p]` with an elementwise epilogue (op `bmm_epilogue`).
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):

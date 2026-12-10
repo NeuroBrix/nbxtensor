@@ -286,8 +286,8 @@ def _apply_matmul_epilogue(c, epilogue_code: int):
     if epilogue_code == 4:
         return _ew.relu(c)
     if epilogue_code == 5:
-        return _ew.tanh(c)
-    return _ew.sigmoid(c)
+        return _ew.tanh_wrapper(c)
+    return _ew.sigmoid_wrapper(c)
 
 
 _DEQUANT_GEMV_MIN_PROGRAMS = None  # lazy: read once per process
@@ -576,7 +576,7 @@ def mm(a, b, _epilogue: int = 0) :
     DtypeEngine handles fp16/bf16 overflow protection externally.
 
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
-    (0 none, 1 silu, 2 gelu exact, 3 gelu tanh) executed in-kernel with
+    (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) executed in-kernel with
     per-stage rounding emulation — see kernels/ops/matmul.py. The
     M <= 4 decode path stays UNFUSED (mv routing + standalone epilogue
     wrapper) so decode bytes are untouched by construction.
@@ -754,6 +754,8 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     blanket change. See `_math_attention`, the first caller.
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles overflow protection externally.
+
+    `_epilogue` selects an in-kernel unary epilogue (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid).
 
     One batched 3D-grid launch via `baddbmm_kernel` (HAS_BIAS=False) for
     every M — P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
@@ -935,7 +937,7 @@ def addmm(bias, a, b,
     way torch.addmm does: (N,), (1, N), or (M, N).
 
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
-    (0 none, 1 silu, 2 gelu exact, 3 gelu tanh) with per-stage rounding
+    (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) with per-stage rounding
     emulation in-kernel; M <= 4 decode path stays unfused (see mm()).
     """
     a = _core._ensure_cuda(a)
@@ -1043,11 +1045,8 @@ _MATMUL_EPILOGUE_CODES = {
     ("gelu", "none"): 2,
     ("gelu", "tanh"): 3,
     ("relu", "none"): 4,
-    ("relu", "tanh"): 4,
     ("tanh", "none"): 5,
-    ("tanh", "tanh"): 5,
     ("sigmoid", "none"): 6,
-    ("sigmoid", "tanh"): 6,
 }
 
 _BINARY_MATMUL_EPILOGUES = ("add", "mul")
@@ -1094,8 +1093,8 @@ def addmm_epilogue_wrapper(bias, a, b, beta: float = 1.0,
 
 def bmm_epilogue_wrapper(a, b, epilogue: str = "silu",
                          approximate: str = "none", other=None):
-    """custom::bmm_epilogue — aten::bmm fused with a unary or binary
-    elementwise epilogue."""
+    """custom::bmm_epilogue — aten::bmm with a unary (fused in-kernel) or
+    binary (separate add/mul launch) elementwise epilogue."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
     out = bmm(a, b, _epilogue=code)
     return _apply_binary_epilogue(out, binary_op, other) if binary_op else out
