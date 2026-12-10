@@ -210,7 +210,7 @@ def test_elementwise_and_index_ops_with_0d_tensor_never_call_item(monkeypatch):
 
 @pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
 def test_ops_with_0d_device_tensor_succeed_without_item_on_device(monkeypatch):
-    from nbxtensor._impl.ops.elementwise_wrappers import bitwise_and_wrapper, clamp_min_wrapper, eq_wrapper
+    from nbxtensor._impl.ops.elementwise_wrappers import bitwise_and_wrapper, clamp_min_wrapper, eq
 
     def _forbid_item(self):
         raise AssertionError("Tensor.item() must not be called during op execution")
@@ -235,7 +235,7 @@ def test_ops_with_0d_device_tensor_succeed_without_item_on_device(monkeypatch):
     band = bitwise_and_wrapper(a_bool, s_bool)
     np.testing.assert_array_equal(band.numpy(), np.array([[1, 0], [1, 1]], dtype=np.uint8))
 
-    eq_res = eq_wrapper(a, s_float)
+    eq_res = eq(a, s_float)
     assert eq_res.numpy().tolist() == [[False, False], [False, False]]
 
     nz = ix.is_nonzero_wrapper(s_bool)
