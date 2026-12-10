@@ -571,9 +571,9 @@ def normal_wrapper(*args, **kwargs) :
         _rnd._launch_state_rng(randn_state_kernel, output, n, stateless_kernel=randn_kernel)
     # Transform N(0,1) → N(mean, std)
     if std != 1.0:
-        output.mul_(std)
+        output = _ew.mul(output, std)
     if mean != 0.0:
-        output.add_(mean)
+        output = _ew.add(output, mean)
     return output
 
 

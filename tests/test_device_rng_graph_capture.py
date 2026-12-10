@@ -200,6 +200,8 @@ def test_bernoulli_and_normal_route_through_launch_state_rng(monkeypatch) -> Non
     monkeypatch.setattr(ew._nt, "empty_like", lambda *a, **kw: _FakeTensor())
     monkeypatch.setattr(ew, "lt", lambda a, b: _FakeTensor())
     monkeypatch.setattr(nw._ew, "_stream_draw", lambda *a, **kw: None)
+    monkeypatch.setattr(nw._ew, "mul", lambda a, b: a)
+    monkeypatch.setattr(nw._ew, "add", lambda a, b: a)
     monkeypatch.setattr(nw._nt, "empty", lambda *a, **kw: _FakeTensor())
     monkeypatch.setattr(nw, "set_device", lambda _t: None)
 
