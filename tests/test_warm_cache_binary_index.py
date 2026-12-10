@@ -1,5 +1,9 @@
 """Device-free unit tests for the persistent warm-cache binary fast-load index in launcher.py."""
+import importlib
 import json
+import logging
+import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +22,7 @@ def _setup_fake_env(tmp_path, monkeypatch, artifact_kind="cubin", artifact_bytes
     monkeypatch.setattr(triton.knobs.runtime, "add_stages_inspection_hook", None)
 
     monkeypatch.setattr(launcher, "_WARM_INDEX_BY_ROOT", {})
-    monkeypatch.setattr(launcher, "_NBXTENSOR_FP", None)
+    monkeypatch.setattr(launcher, "_DISK_CACHE_PROBE_WARNED", set())
     monkeypatch.setattr(launcher, "_TARGET", GPUTarget("cuda", 70, 32))
     monkeypatch.setattr(launcher._triton_floor, "ensure", lambda: None)
     monkeypatch.setattr(launcher, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: "ck_1")
@@ -69,12 +73,14 @@ def _setup_fake_env(tmp_path, monkeypatch, artifact_kind="cubin", artifact_bytes
         __qualname__="mock_kernel",
         __name__="mock_kernel",
         fn=fake_fn,
+        cache_key="kck_mock",
     )
-    return launcher, drv, kernel, compiled, sig, cdir, load_calls
+    backend = SimpleNamespace(hash=lambda: "backend_hash_1")
+    return launcher, drv, kernel, backend, compiled, sig, cdir, load_calls
 
 
 def test_warm_index_records_and_bypasses_compile_on_hit(tmp_path, monkeypatch):
-    launcher, drv, kernel, compiled, sig, cdir, load_calls = _setup_fake_env(tmp_path, monkeypatch)
+    launcher, drv, kernel, backend, compiled, sig, cdir, load_calls = _setup_fake_env(tmp_path, monkeypatch)
 
     compile_calls = []
     probe_calls = []
@@ -82,7 +88,7 @@ def test_warm_index_records_and_bypasses_compile_on_hit(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compile_calls.append(1) or (compiled, sig)))
 
     kernel_cache_1 = {}
-    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache_1, "kc", "backend"))
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache_1, "kc", backend))
     monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
 
     prep1, _ = launcher.prepare(kernel, (), {})
@@ -101,7 +107,7 @@ def test_warm_index_records_and_bypasses_compile_on_hit(tmp_path, monkeypatch):
     # Simulate a fresh process: clear in-memory index & kernel_cache, and forbid _is_triton_disk_cache_hit / _compile
     launcher._WARM_INDEX_BY_ROOT.clear()
     kernel_cache_2 = {}
-    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache_2, "kc", "backend"))
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache_2, "kc", backend))
     monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: pytest.fail("should bypass disk probe"))
     monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: pytest.fail("should bypass _compile"))
 
@@ -117,14 +123,14 @@ def test_warm_index_records_and_bypasses_compile_on_hit(tmp_path, monkeypatch):
 
 
 def test_warm_index_falls_back_cleanly_on_missing_or_corrupt_files(tmp_path, monkeypatch):
-    launcher, drv, kernel, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+    launcher, drv, kernel, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
 
     monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: (True, ("src", sig, {})))
     compile_calls = []
     monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compile_calls.append(1) or (compiled, sig)))
 
     kernel_cache = {}
-    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", "backend"))
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", backend))
     monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
 
     launcher.prepare(kernel, (), {})
@@ -150,13 +156,13 @@ def test_warm_index_falls_back_cleanly_on_missing_or_corrupt_files(tmp_path, mon
 def test_warm_index_invalidates_on_env_target_or_disable_flag(tmp_path, monkeypatch):
     from triton.backends.compiler import GPUTarget
 
-    launcher, drv, kernel, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+    launcher, drv, kernel, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
     compile_calls = []
     monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: (True, ("src", sig, {})))
     monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compile_calls.append(1) or (compiled, sig)))
 
     kernel_cache = {}
-    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", "backend"))
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", backend))
     monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
 
     launcher.prepare(kernel, (), {})
@@ -182,3 +188,167 @@ def test_warm_index_invalidates_on_env_target_or_disable_flag(tmp_path, monkeypa
     kernel_cache.clear()
     launcher.prepare(kernel, (), {})
     assert len(compile_calls) == 4
+
+
+def test_warm_index_invalidates_on_imported_jit_helper_edit(tmp_path, monkeypatch):
+    launcher, drv, _, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+
+    mod_dir = tmp_path / "jit_mods"
+    mod_dir.mkdir()
+    helper_path = mod_dir / "nbx_test_helper_mod.py"
+    main_path = mod_dir / "nbx_test_main_mod.py"
+
+    helper_path.write_text(
+        "import triton\n"
+        "@triton.jit\n"
+        "def helper_fn(x):\n"
+        "    return x + 1\n",
+        encoding="utf-8",
+    )
+    main_path.write_text(
+        "import triton\n"
+        "from nbx_test_helper_mod import helper_fn\n"
+        "@triton.jit\n"
+        "def my_kernel(x):\n"
+        "    return helper_fn(x)\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.syspath_prepend(str(mod_dir))
+    for name in ("nbx_test_helper_mod", "nbx_test_main_mod"):
+        sys.modules.pop(name, None)
+
+    try:
+        helper_mod = importlib.import_module("nbx_test_helper_mod")
+        main_mod = importlib.import_module("nbx_test_main_mod")
+        key_before = main_mod.my_kernel.cache_key
+
+        compile_calls = []
+        monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: (True, ("src", sig, {})))
+        monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compile_calls.append(1) or (compiled, sig)))
+
+        kernel_cache = {}
+        monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", backend))
+        monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
+
+        launcher.prepare(main_mod.my_kernel, (), {})
+        launcher._flush_warm_index()
+        assert len(compile_calls) == 1
+
+        # Edit the imported @triton.jit helper without touching main_mod
+        helper_path.write_text(
+            "import triton\n"
+            "@triton.jit\n"
+            "def helper_fn(x):\n"
+            "    return x + 2\n",
+            encoding="utf-8",
+        )
+        import linecache, shutil
+        shutil.rmtree(mod_dir / "__pycache__", ignore_errors=True)
+        linecache.clearcache()
+        importlib.invalidate_caches()
+        importlib.reload(helper_mod)
+        importlib.reload(main_mod)
+        key_after = main_mod.my_kernel.cache_key
+        assert key_after != key_before
+
+        launcher._WARM_INDEX_BY_ROOT.clear()
+        kernel_cache.clear()
+        launcher.prepare(main_mod.my_kernel, (), {})
+        assert len(compile_calls) == 2
+    finally:
+        sys.modules.pop("nbx_test_main_mod", None)
+        sys.modules.pop("nbx_test_helper_mod", None)
+
+
+def test_warm_index_invalidates_on_backend_hash_change(tmp_path, monkeypatch):
+    launcher, drv, kernel, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+
+    compile_calls = []
+    monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: (True, ("src", sig, {})))
+    monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compile_calls.append(1) or (compiled, sig)))
+
+    kernel_cache = {}
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", backend))
+    monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
+
+    launcher.prepare(kernel, (), {})
+    launcher._flush_warm_index()
+    assert len(compile_calls) == 1
+
+    # Change backend.hash() -> must miss warm index and recompile
+    backend.hash = lambda: "backend_hash_2"
+    launcher._WARM_INDEX_BY_ROOT.clear()
+    kernel_cache.clear()
+    launcher.prepare(kernel, (), {})
+    assert len(compile_calls) == 2
+
+
+def test_warm_index_evicts_corrupt_or_missing_entry_and_flushes_deletion(tmp_path, monkeypatch):
+    launcher, drv, kernel, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+
+    monkeypatch.setattr(launcher, "_is_triton_disk_cache_hit", lambda *a, **kw: (True, ("src", sig, {})))
+    monkeypatch.setattr(launcher, "_compile", lambda *a, **kw: (compiled, sig))
+
+    kernel_cache = {}
+    monkeypatch.setattr(launcher, "_binder", lambda k: (kernel_cache, "kc", backend))
+    monkeypatch.setattr(launcher, "_bind", lambda k, a, kw: ({}, {}, ["spec1"], {}))
+
+    launcher.prepare(kernel, (), {})
+    launcher._flush_warm_index()
+
+    index_path = tmp_path / launcher._WARM_INDEX_FILENAME
+    raw_before = json.loads(index_path.read_text(encoding="utf-8"))
+    assert len(raw_before["entries"]) == 1
+    idx_key = next(iter(raw_before["entries"]))
+
+    # Remove artifact -> _try_warm_index_load must evict dead entry & mark deleted
+    (cdir / "mock_kernel.cubin").unlink()
+    launcher._WARM_INDEX_BY_ROOT.clear()
+    assert launcher._try_warm_index_load(kernel, backend, "ck_1", drv) is None
+
+    state = launcher._WARM_INDEX_BY_ROOT[str(tmp_path)]
+    assert idx_key not in state["entries"]
+    assert idx_key in state["deleted"]
+    assert state["dirty"] is True
+
+    # _flush_warm_index() must remove the dead entry from disk
+    launcher._flush_warm_index()
+    raw_after = json.loads(index_path.read_text(encoding="utf-8"))
+    assert raw_after["entries"] == {}
+
+
+def test_warm_index_warn_once_on_corrupt_load_and_unwritable_flush(tmp_path, monkeypatch, caplog):
+    launcher, drv, kernel, backend, compiled, sig, cdir, _ = _setup_fake_env(tmp_path, monkeypatch)
+
+    index_path = tmp_path / launcher._WARM_INDEX_FILENAME
+    index_path.write_text("{not valid json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger=launcher._log.name):
+        launcher._load_warm_index(str(tmp_path))
+        launcher._WARM_INDEX_BY_ROOT.clear()
+        launcher._load_warm_index(str(tmp_path))
+
+    load_warnings = [r for r in caplog.records if "warm index load failed" in r.message and str(index_path) in r.message]
+    assert len(load_warnings) == 1
+
+    # Unwritable flush: mock os.replace to raise OSError
+    caplog.clear()
+    state = launcher._WARM_INDEX_BY_ROOT[str(tmp_path)]
+    state["entries"]["k1"] = {"h": "a", "md": "m", "art": "c", "sig": {}}
+    state["dirty"] = True
+
+    def fail_replace(src, dst):
+        raise PermissionError("read-only cache")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+
+    with caplog.at_level(logging.WARNING, logger=launcher._log.name):
+        launcher._flush_warm_index()
+        launcher._flush_warm_index()
+
+    flush_warnings = [
+        r for r in caplog.records
+        if "warm index flush failed" in r.message and str(index_path) in r.message and "read-only cache" in r.message
+    ]
+    assert len(flush_warnings) == 1

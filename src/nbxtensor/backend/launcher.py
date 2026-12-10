@@ -1512,45 +1512,6 @@ def _is_triton_disk_cache_hit(kernel, backend, kwargs, bound_args, specializatio
 _WARM_INDEX_FILENAME = "nbx_warm_index.v1.json"
 _WARM_INDEX_BY_ROOT: Dict[str, Dict[str, Any]] = {}
 _WARM_INDEX_ATEXIT_REGISTERED = False
-_NBXTENSOR_FP: Optional[str] = None
-
-
-def _nbxtensor_fingerprint() -> str:
-    """Process-stable fingerprint of the installed/editable nbxtensor build."""
-    global _NBXTENSOR_FP
-    if _NBXTENSOR_FP is not None:
-        return _NBXTENSOR_FP
-    h = hashlib.sha256()
-    try:
-        from importlib import metadata as _im_md
-        try:
-            h.update(_im_md.version("nbxtensor").encode("utf-8"))
-        except (_im_md.PackageNotFoundError, OSError):
-            h.update(b"dev")
-    except ImportError:
-        h.update(b"dev")
-    for path in (__file__, os.path.join(os.path.dirname(os.path.dirname(__file__)), "_nbxtensor_native.abi3.so")):
-        try:
-            st = os.stat(path)
-            h.update(f"|{path}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8"))
-        except OSError:
-            pass
-    _NBXTENSOR_FP = h.hexdigest()[:16]
-    return _NBXTENSOR_FP
-
-
-def _kernel_src_stamp(kernel) -> str:
-    """File/mtime/size stamp of the kernel function's source file, if available."""
-    fn = getattr(kernel, "fn", kernel)
-    code = getattr(fn, "__code__", None)
-    filename = getattr(code, "co_filename", None)
-    if not filename:
-        return ""
-    try:
-        st = os.stat(filename)
-        return f"{filename}:{st.st_mtime_ns}:{st.st_size}"
-    except OSError:
-        return filename
 
 
 def _warm_index_cache_root() -> Optional[str]:
@@ -1574,8 +1535,24 @@ def _warm_index_cache_root() -> Optional[str]:
         return None
 
 
-def _warm_index_key(kernel, kernel_cache_key: Any, drv: Driver) -> Optional[str]:
+def _check_launchable_metadata(md: Any, kernel_name: str) -> None:
+    """Refuse compiled metadata that asks for cluster launches or scratch memory the launcher lacks."""
+    if getattr(md, "num_ctas", 1) != 1:
+        raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
+    if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
+        raise RuntimeError(
+            f"NeuroBrix launcher: {kernel_name} asks for scratch memory "
+            f"the launcher does not provide yet"
+        )
+
+
+def _warm_index_key(kernel, backend: Any, kernel_cache_key: Any, drv: Driver) -> Optional[str]:
     """Composite persistent-index key for one compiled specialization."""
+    if backend is None or not hasattr(backend, "hash"):
+        return None
+    k_cache_key = getattr(kernel, "cache_key", None)
+    if not k_cache_key:
+        return None
     try:
         import triton
         from triton.compiler.compiler import get_cache_invalidating_env_vars
@@ -1584,15 +1561,14 @@ def _warm_index_key(kernel, kernel_cache_key: Any, drv: Driver) -> Optional[str]
         env_vars = get_cache_invalidating_env_vars()
         env_hash = hashlib.sha256(repr(sorted(env_vars.items())).encode("utf-8")).hexdigest()[:16]
         qual = f"{getattr(kernel, '__module__', '')}.{getattr(kernel, '__qualname__', getattr(kernel, '__name__', ''))}"
-        src_stamp = _kernel_src_stamp(kernel)
         art_kind = getattr(drv, "artifact_kind", "cubin")
         return "|".join((
-            _nbxtensor_fingerprint(),
             str(getattr(triton, "__version__", "")),
             tgt_key,
+            str(backend.hash()),
             env_hash,
             qual,
-            src_stamp,
+            str(k_cache_key),
             str(art_kind),
             str(kernel_cache_key),
         ))
@@ -1615,8 +1591,14 @@ def _load_warm_index(cache_root: str) -> Dict[str, Any]:
             raw = json.load(f)
         if isinstance(raw, dict) and raw.get("version") == 1 and isinstance(raw.get("entries"), dict):
             entries = raw["entries"]
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
         entries = {}
+    except (OSError, ValueError, TypeError) as exc:
+        entries = {}
+        warn_key = f"_load_warm_index:{path}"
+        if warn_key not in _DISK_CACHE_PROBE_WARNED:
+            _DISK_CACHE_PROBE_WARNED.add(warn_key)
+            _log.warning("nbxtensor warm index load failed for %s (%s); starting empty", path, exc)
     state = {"entries": entries, "dirty": False, "dirty_count": 0, "deleted": set()}
     _WARM_INDEX_BY_ROOT[cache_root] = state
     return state
@@ -1648,19 +1630,25 @@ def _flush_warm_index() -> None:
             state["dirty"] = False
             state["dirty_count"] = 0
             state["deleted"].clear()
-        except OSError:
+        except OSError as exc:
+            warn_key = f"_flush_warm_index:{path}"
+            if warn_key not in _DISK_CACHE_PROBE_WARNED:
+                _DISK_CACHE_PROBE_WARNED.add(warn_key)
+                _log.warning("nbxtensor warm index flush failed for %s (%s)", path, exc)
             with contextlib.suppress(OSError):
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
 
 
-def _try_warm_index_load(kernel, kernel_cache_key: Any, drv: Driver) -> Optional[_Prepared]:
+def _try_warm_index_load(kernel, backend: Any, kernel_cache_key: Any, drv: Driver) -> Optional[_Prepared]:
     """Bypass `ASTSource` and `triton.compiler.compile` on a warm index hit by reading metadata JSON and
-    artifact bytes directly from `TRITON_CACHE_DIR`."""
+    artifact bytes directly from `TRITON_CACHE_DIR`.
+
+    Assumes stored `signature` values are JSON-round-trippable (string keys, no tuple-typed parameters)."""
     cache_root = _warm_index_cache_root()
     if cache_root is None:
         return None
-    idx_key = _warm_index_key(kernel, kernel_cache_key, drv)
+    idx_key = _warm_index_key(kernel, backend, kernel_cache_key, drv)
     if idx_key is None:
         return None
     state = _load_warm_index(cache_root)
@@ -1676,13 +1664,7 @@ def _try_warm_index_load(kernel, kernel_cache_key: Any, drv: Driver) -> Optional
         if not isinstance(md_dict, dict):
             raise ValueError("invalid metadata json")
         md = SimpleNamespace(**md_dict)
-        if getattr(md, "num_ctas", 1) != 1:
-            raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
-        if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
-            raise RuntimeError(
-                f"NeuroBrix launcher: {kernel.__name__} asks for scratch memory "
-                f"the launcher does not provide yet"
-            )
+        _check_launchable_metadata(md, kernel.__name__)
         with open(art_path, "rb") as f:
             artifact = f.read()
         sig_raw = entry["sig"]
@@ -1707,8 +1689,10 @@ def _try_warm_index_load(kernel, kernel_cache_key: Any, drv: Driver) -> Optional
     )
 
 
-def _record_warm_index_entry(kernel, kernel_cache_key: Any, drv: Driver, compiled: Any, signature: Dict[str, Any]) -> None:
-    """Record a compiled kernel specialization in the persistent warm-cache index."""
+def _record_warm_index_entry(kernel, backend: Any, kernel_cache_key: Any, drv: Driver, compiled: Any, signature: Dict[str, Any]) -> None:
+    """Record a compiled kernel specialization in the persistent warm-cache index.
+
+    Requires `signature` to be JSON-round-trippable (string keys, no tuple-typed parameters)."""
     global _WARM_INDEX_ATEXIT_REGISTERED
     cache_root = _warm_index_cache_root()
     if cache_root is None:
@@ -1731,7 +1715,7 @@ def _record_warm_index_entry(kernel, kernel_cache_key: Any, drv: Driver, compile
     cdir = os.path.join(cache_root, h_dir)
     if not (os.path.exists(os.path.join(cdir, md_filename)) and os.path.exists(os.path.join(cdir, art_filename))):
         return
-    idx_key = _warm_index_key(kernel, kernel_cache_key, drv)
+    idx_key = _warm_index_key(kernel, backend, kernel_cache_key, drv)
     if idx_key is None:
         return
     state = _load_warm_index(cache_root)
@@ -1765,11 +1749,7 @@ def _compile(kernel, backend, kwargs, bound_args, specialization, options, prebu
         compile_options = packed_options.__dict__
     compiled = triton_compile(src, target=target(), options=compile_options)
     md = compiled.metadata
-    if getattr(md, "num_ctas", 1) != 1:
-        raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
-    if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
-        raise RuntimeError(f"NeuroBrix launcher: {kernel.__name__} asks for scratch memory "
-                           f"the launcher does not provide yet")
+    _check_launchable_metadata(md, kernel.__name__)
     return compiled, signature
 
 
@@ -1826,7 +1806,7 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     prep = kernel_cache.get(key)
     if prep is None:
         drv = active_driver()
-        prep = _try_warm_index_load(kernel, key[0], drv)
+        prep = _try_warm_index_load(kernel, backend, key[0], drv)
         if prep is None:
             disk_hit, prebuilt = _is_triton_disk_cache_hit(
                 kernel, backend, kwargs, bound_args, specialization, options
@@ -1849,7 +1829,7 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
             function = drv.load(artifact, md.name, md.shared, **drv.load_options(md))
             prep = _Prepared(function, signature, md.shared, md.num_warps, md.name,
                              drv.block_for(md), trailing=drv.trailing_buffers(md))
-            _record_warm_index_entry(kernel, key[0], drv, compiled, signature)
+            _record_warm_index_entry(kernel, backend, key[0], drv, compiled, signature)
         kernel_cache[key] = prep
     tiles = _class_tiles(bound_args, asked)
     if tiles:
