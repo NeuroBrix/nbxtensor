@@ -2267,6 +2267,8 @@ def _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, rever
     out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.dtype)
     if T == 0:
         return out, h, c
+    # Two ping-pong buffer pairs keep the caller's h0/c0 untouched at step 0
+    # and prevent input/output aliasing between consecutive timesteps.
     h_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
               _nt.empty((B, H), device=Wx.device, dtype=Wx.dtype))
     c_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
@@ -2284,7 +2286,8 @@ def _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, rever
         lstm_cell_step_kernel[grid](
             wx_t, hh, c_curr, h_next, c_next, out_t,
             H,
-            wx_t.stride(0), hh.stride(0), c_curr.stride(0), h_next.stride(0), out_t.stride(0),
+            wx_t.stride(0), hh.stride(0), c_curr.stride(0), c_next.stride(0),
+            h_next.stride(0), out_t.stride(0),
             BLOCK_H=BLOCK_H,
         )
         h_curr, c_curr = h_next, c_next
