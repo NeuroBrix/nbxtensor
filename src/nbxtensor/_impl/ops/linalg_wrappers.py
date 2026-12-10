@@ -459,7 +459,7 @@ _MM_LAYOUTS_CACHE: dict[tuple, dict] = {}
 _NBX_MM_SHAPES = os.environ.get("NBX_MM_SHAPES") == "1"
 
 
-def _gemm_route(tuner, args, kwargs, unit_tile):
+def _gemm_route(tuner, args, kwargs, unit_tile, m=None, n=None, k=None, c_dtype=None, bias_dtype=None):
     """The tile a GEMM the matrix unit can take (`unit_tile`, `_gemm_unit_tile`) runs at on the unit, or None for its
     FMA kernel. THE RULE decides, never a timing: a GEMM whose operands the profile's unit carries and whose rows fill
     its smallest tile runs on the unit, on every machine, with every certificate and with none (a certificate's
@@ -479,12 +479,16 @@ def _gemm_route(tuner, args, kwargs, unit_tile):
         return None
     split_a, split_b = unit_tile["split_a"], unit_tile["split_b"]
     route_key = None
-    if len(args) >= 7:
+    if m is None and len(args) >= 7 and isinstance(args[3], int) and isinstance(args[4], int) and isinstance(args[5], int):
+        m, n, k = args[3], args[4], args[5]
+    if m is not None and n is not None and k is not None and len(args) >= 2:
         route_key = (
             id(tuner),
-            args[0].nbx_dtype, args[1].nbx_dtype,
-            args[3], args[4], args[5],
-            kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"), kwargs.get("PROMOTE_A"), kwargs.get("EPILOGUE"),
+            args[0].nbx_dtype, args[1].nbx_dtype, c_dtype, bias_dtype,
+            int(m), int(n), int(k),
+            kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"),
+            kwargs.get("PROMOTE_A"), kwargs.get("PROMOTE_BIAS"),
+            kwargs.get("EPILOGUE"),
             unit_tile["block_m"], unit_tile["block_n"], unit_tile["block_k"], split_a, split_b,
         )
         cached = _GEMM_ROUTE_CACHE.get(route_key)
@@ -733,7 +737,7 @@ def mm(a, b, _epilogue: int = 0) :
         args = (a_b, b, c_b, rows, N, K, m_bucket, a_b.stride(0), a_b.stride(1), b.stride(0), b.stride(1),
                 c_b.stride(0), c_b.stride(1))
         kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=_epilogue)
-        tile = _gemm_route(matmul_kernel, args, kwargs, _mu_tile)
+        tile = _gemm_route(matmul_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype)
         if tile is not None:
             _gemm_m8n8k4(a_b, b, None, c_b, 1.0, 0.0, False, _epilogue, tile)
             continue
@@ -1027,7 +1031,7 @@ def addmm(bias, a, b,
                 c_b.stride(0), c_b.stride(1), alpha, beta)
         kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, PROMOTE_BIAS=promote_bias,
                       EPILOGUE=_epilogue)
-        tile = _gemm_route(addmm_kernel, args, kwargs, _mu_tile)
+        tile = _gemm_route(addmm_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype, bias_dtype=bias.nbx_dtype)
         if tile is not None:
             _gemm_m8n8k4(a_b, b, bias, c_b, alpha, beta, promote_bias, _epilogue, tile)
             continue
