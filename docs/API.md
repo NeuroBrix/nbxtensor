@@ -499,9 +499,9 @@ def bernoulli(input, *, generator=None, out=None)
 def multinomial(input, num_samples, replacement=False, *, generator=None, out=None)
     # `num_samples` indices drawn per row of `input`, each with the probability its weight holds (op `multinomial`).
 def manual_seed(seed: int, device=None) -> None
-    # Set the device RNG seed and reset offset to 0 in place, preserving the buffer address.
+    # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool
-    # Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture.
+    # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
 def device_rng_state(device=None)
     # Return the persistent int64[2] device-resident [seed, offset] tensor for device.
 def rand(*size, dtype=None, device=None, out=None)
@@ -5349,7 +5349,7 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 ```python
 def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
 def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
-def is_rng_graph_capturable() -> bool   # Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture.
+def is_rng_graph_capturable() -> bool   # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
 ```
 
 ### `nbxtensor.random.rng_pin`
