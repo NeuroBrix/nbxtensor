@@ -24,7 +24,7 @@ def _init_fast():
     _FAST_INIT = True
 
 __all__ = ["addmm", "addmm_epilogue", "addmv", "addr", "baddbmm", "bmm", "bmm_epilogue", "conv1d", "conv2d",
-           "conv_transpose1d", "dot", "matmul", "matmul_add", "matmul_batched", "mm", "mm_epilogue", "mv"]
+           "conv_transpose1d", "conv_transpose2d", "dot", "matmul", "matmul_add", "matmul_batched", "mm", "mm_epilogue", "mv"]
 
 
 def matmul(input, other, *, out=None):
@@ -125,6 +125,11 @@ def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1):
     """A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`)."""
     return _op("conv_transpose1d")(input, weight, bias, stride, padding, output_padding, groups, dilation)
+
+
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1):
+    """A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`)."""
+    return _op("conv_transpose2d")(input, weight, bias, stride, padding, output_padding, groups, dilation)
 
 
 def matmul_add(input, mat1, mat2, *, beta=1, alpha=1, out=None):

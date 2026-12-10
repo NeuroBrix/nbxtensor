@@ -1025,6 +1025,17 @@ def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
         output_padding=output_padding, groups=groups)
 
 
+def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0,
+                             output_padding=0, groups=1, dilation=1):
+    """aten::conv_transpose2d — 2D transposed convolution. Delegates to
+    `conv_transpose_wrapper`, reordering positional args from the aten signature
+    to the wrapper's keyword order."""
+    return conv_transpose_wrapper(
+        x, weight, bias=bias,
+        stride=stride, padding=padding, dilation=dilation,
+        output_padding=output_padding, groups=groups)
+
+
 # ---------------------------------------------------------------------------
 # Avg Pool 2D
 # ---------------------------------------------------------------------------
@@ -1360,6 +1371,72 @@ def im2col_wrapper(x, kernel_size, dilation, padding, stride):
         in_sn, in_sc, in_sh, in_sw, out_sn, out_sc, out_sl,
         BLOCK_L=BLOCK_L)
     return out
+
+
+def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
+    """aten::col2im / nn.Fold — combine sliding local blocks into a 4D (or 3D unbatched) tensor.
+
+    input [N, C*KH*KW, L] (or [C*KH*KW, L]) -> [N, C, OH, OW] (or [C, OH, OW]).
+    Output-stationary gather kernel (`col2im_kernel`) with zero atomics and fp32 accumulation.
+    """
+    from nbxtensor._impl.ops.col2im import col2im_kernel
+
+    if input.ndim not in (2, 3):
+        raise ValueError(f"col2im: expected 2D or 3D input, got {input.ndim}D with shape {tuple(input.shape)}")
+
+    def _pair_int(v, name, min_val=1):
+        if isinstance(v, (list, tuple)):
+            if len(v) != 2:
+                raise ValueError(f"col2im: {name} must have length 2, got {v!r}")
+            a, b = int(v[0]), int(v[1])
+        else:
+            a = b = int(v)
+        if a < min_val or b < min_val:
+            raise ValueError(f"col2im: {name} values must be >= {min_val}, got ({a}, {b})")
+        return a, b
+
+    OH, OW = _pair_int(output_size, "output_size", min_val=1)
+    KH, KW = _pair_int(kernel_size, "kernel_size", min_val=1)
+    dil_h, dil_w = _pair_int(dilation, "dilation", min_val=1)
+    pad_h, pad_w = _pair_int(padding, "padding", min_val=0)
+    stride_h, stride_w = _pair_int(stride, "stride", min_val=1)
+
+    unbatched = (input.ndim == 2)
+    x = input.unsqueeze(0) if unbatched else input
+    N, CKK, L = x.shape
+    kernel_elems = KH * KW
+    if CKK % kernel_elems != 0:
+        raise ValueError(
+            f"col2im: input channel dimension {CKK} must be divisible by kernel_size product {kernel_elems}"
+        )
+    C = CKK // kernel_elems
+
+    BH = (OH + 2 * pad_h - dil_h * (KH - 1) - 1) // stride_h + 1
+    BW = (OW + 2 * pad_w - dil_w * (KW - 1) - 1) // stride_w + 1
+    if BH <= 0 or BW <= 0 or L != BH * BW:
+        raise ValueError(
+            f"col2im: input L={L} does not match expected number of blocks BH*BW={BH}*{BW}={BH * BW} "
+            f"for output_size=({OH}, {OW}), kernel_size=({KH}, {KW}), dilation=({dil_h}, {dil_w}), "
+            f"padding=({pad_h}, {pad_w}), stride=({stride_h}, {stride_w})"
+        )
+
+    x = _core._ensure_cuda(x)
+    out = _nt.empty((N, C, OH, OW), dtype=x.dtype, device=x.device)
+    stride_n, stride_ckk, stride_l = x.stride()
+    BLOCK = 256
+    grid = (N * C, triton.cdiv(OH * OW, BLOCK))
+    set_device(x)
+    col2im_kernel[grid](
+        x, out,
+        C, OH, OW, BH, BW,
+        KH, KW,
+        stride_h, stride_w,
+        pad_h, pad_w,
+        dil_h, dil_w,
+        stride_n, stride_ckk, stride_l,
+        BLOCK_SIZE=BLOCK,
+    )
+    return out.squeeze(0) if unbatched else out
 
 
 # ---------------------------------------------------------------------------
