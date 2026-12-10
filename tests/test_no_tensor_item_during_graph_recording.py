@@ -171,9 +171,7 @@ def test_elementwise_and_index_ops_with_0d_tensor_never_call_item(monkeypatch):
     })())
     monkeypatch.setattr(nw, "set_device", lambda _t: None)
     monkeypatch.setattr(nw, "_ew_meta", lambda n: {})
-    from nbxtensor._impl.ops import rand_op
-    monkeypatch.setattr(nw._rnd, "_draw_seed", lambda: 42)
-    monkeypatch.setattr(rand_op, "randn_kernel", _KernelProxy(launches, "randn"))
+    monkeypatch.setattr(nw._rnd, "_launch_state_rng", lambda *a, **kw: launches.append(("randn",)))
 
     a = _SpyTensor(shape=(2, 4), dtype=DType.float32)
     s0 = _SpyTensor(shape=(), dtype=DType.float32)

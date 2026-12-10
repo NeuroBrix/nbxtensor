@@ -2018,8 +2018,8 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
     n = temp.numel()
     if n == 0:
         return output
-    seed = _rnd._draw_seed()
-    rand_kernel[_1d_grid(n)](temp, n, seed, **_ew_meta(n))
+    from nbxtensor._impl.ops.rand_op import rand_state_kernel
+    _rnd._launch_state_rng(rand_state_kernel, temp, n, stateless_kernel=rand_kernel)
     # Compare with probability: if rand < p → 1.0, else → 0.0
     # If x is the probability tensor, compare temp < x
     if x.is_floating_point():
