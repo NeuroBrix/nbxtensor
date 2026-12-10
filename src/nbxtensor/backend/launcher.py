@@ -1548,12 +1548,8 @@ def _check_launchable_metadata(md: Any, kernel_name: str) -> None:
 
 def _warm_index_key(kernel, backend: Any, kernel_cache_key: Any, drv: Driver) -> Optional[str]:
     """Composite persistent-index key for one compiled specialization."""
-    if backend is None or not hasattr(backend, "hash"):
-        return None
-    k_cache_key = getattr(kernel, "cache_key", None)
-    if not k_cache_key:
-        return None
     try:
+        k_cache_key = kernel.cache_key
         import triton
         from triton.compiler.compiler import get_cache_invalidating_env_vars
         tgt = _TARGET if _TARGET is not None else (drv.target() if hasattr(drv, "target") else target())
