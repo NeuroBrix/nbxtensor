@@ -103,7 +103,7 @@ def test_gemm_route_caches_identical_keys(monkeypatch):
     kwargs = {"IEEE_PRECISION": False, "PROMOTE_B": False, "PROMOTE_A": False, "EPILOGUE": 0}
     unit_tile = {"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8, "split_a": False, "split_b": False}
 
-    r1 = LW._gemm_route(tuner, args, kwargs, unit_tile)
-    r2 = LW._gemm_route(tuner, args, kwargs, unit_tile)
+    r1 = LW._gemm_route(tuner, args, kwargs, unit_tile, 1024, 1024, 2048)
+    r2 = LW._gemm_route(tuner, args, kwargs, unit_tile, 1024, 1024, 2048)
     assert r1 == r2
     assert len(calls) == 1

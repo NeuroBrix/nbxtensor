@@ -49,15 +49,19 @@ def _quiet(monkeypatch):
     monkeypatch.setattr(CERT, "certifying", lambda on=None: False)
     from nbxtensor.ops.launch_observer import launch_observer
     monkeypatch.setattr(launch_observer(), "active", lambda: False, raising=False)
+    LW._GEMM_ROUTE_CACHE.clear()
     yield
+    LW._GEMM_ROUTE_CACHE.clear()
     forget()
 
 
 def _route(monkeypatch, reading, a=DType.float16, b=DType.float16, M=256, N=512, tuner=MM.matmul_kernel):
     """`_gemm_route`'s tile for an M x N GEMM of these operands when the certificate reads as `reading`."""
     monkeypatch.setattr(CERT, "unit_choice", lambda *_a, **_k: reading)
-    unit_tile = LW._gemm_unit_tile(_operand(a), _operand(b), M, N)
-    return unit_tile, LW._gemm_route(tuner, (), {}, unit_tile)
+    LW._GEMM_ROUTE_CACHE.clear()
+    op_a, op_b = _operand(a), _operand(b)
+    unit_tile = LW._gemm_unit_tile(op_a, op_b, M, N)
+    return unit_tile, LW._gemm_route(tuner, (op_a, op_b), {}, unit_tile, M, N, 512)
 
 
 @pytest.mark.parametrize("dtype,rows_of", [(DType.float16, "mm"), (DType.float32, "fp32_split")])
@@ -107,8 +111,10 @@ def test_the_real_reading_of_an_entry_that_carries_no_unit_is_refused_by_name(mo
     monkeypatch.setattr(CERT, "lookup", lambda *a, **k: {"config": {"kwargs": {}}})       # an FMA-chosen entry
     monkeypatch.setattr(CERT, "executing_memory_gb", lambda *a, **k: 16)
     CERT._UNIT_CHOICES.clear()
-    unit_tile = LW._gemm_unit_tile(_operand(DType.float16), _operand(DType.float16), 256, 512)
-    tile = LW._gemm_route(MM.matmul_kernel, (), {}, unit_tile)
+    LW._GEMM_ROUTE_CACHE.clear()
+    op_a, op_b = _operand(DType.float16), _operand(DType.float16)
+    unit_tile = LW._gemm_unit_tile(op_a, op_b, 256, 512)
+    tile = LW._gemm_route(MM.matmul_kernel, (op_a, op_b), {}, unit_tile, 256, 512, 512)
     assert tile is not None and CERT.refused_unit_entries()
     CERT._UNIT_CHOICES.clear()
 

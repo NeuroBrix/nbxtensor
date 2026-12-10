@@ -73,3 +73,100 @@ def test_gemm_route_addmm_and_matmul_never_retain_tensors_and_hit_cache(monkeypa
     for key in LW._GEMM_ROUTE_CACHE:
         for item in key:
             assert not isinstance(item, _DummyTensor)
+
+
+class _FakeAddmmTensor:
+    def __init__(self, shape, dtype: DType, strides=None, device: str = "cuda:0"):
+        self.shape = tuple(shape)
+        self.ndim = len(self.shape)
+        self.nbx_dtype = dtype
+        self.device = device
+        if strides is None:
+            acc = 1
+            s = []
+            for d in reversed(self.shape):
+                s.append(acc)
+                acc *= d
+            self._strides = tuple(reversed(s))
+        else:
+            self._strides = tuple(strides)
+
+    def stride(self, dim=None):
+        return self._strides if dim is None else self._strides[dim]
+
+    def contiguous(self):
+        return self
+
+    def to(self, dtype):
+        return _FakeAddmmTensor(self.shape, dtype, self._strides, self.device)
+
+
+def test_addmm_wrapper_passes_explicit_scalars_to_gemm_route(monkeypatch):
+    LW._GEMM_ROUTE_CACHE.clear()
+    seen = []
+    unit_tile = {
+        "block_m": 64, "block_n": 64, "block_k": 32,
+        "warps_m": 2, "warps_n": 2, "group_m": 8,
+        "split_a": False, "split_b": False,
+    }
+    monkeypatch.setattr(LW, "_gemm_unit_tile", lambda a, b, M, N: unit_tile)
+    monkeypatch.setattr(LW, "_matmul_out_dtype", lambda a, M, force_fp32=False: DType.float32)
+    monkeypatch.setattr(LW._nt, "empty", lambda shape, device=None, dtype=None: _FakeAddmmTensor(shape, dtype, device=device))
+
+    orig_route = LW._gemm_route
+
+    def _spy_route(*args, **kwargs):
+        seen.append((args, kwargs))
+        return unit_tile
+
+    monkeypatch.setattr(LW, "_gemm_route", _spy_route)
+    monkeypatch.setattr(LW, "_gemm_m8n8k4", lambda *a, **k: None)
+
+    a = _FakeAddmmTensor((128, 64), DType.float16)
+    b = _FakeAddmmTensor((64, 32), DType.float16)
+    bias = _FakeAddmmTensor((32,), DType.float32)
+
+    out = LW.addmm(bias, a, b)
+    assert out.shape == (128, 32)
+    assert len(seen) == 1
+    pos_args, kw_args = seen[0]
+    # m, n, k, c_dtype, bias_dtype must be passed explicitly (pins addmm call-site against M1).
+    assert pos_args[4:7] == (128, 32, 64)
+    assert kw_args["c_dtype"] == DType.float32
+    assert kw_args["bias_dtype"] == DType.float16
+    assert callable(orig_route)
+
+
+def test_gemm_route_distinguishes_bias_dtype_and_promote_bias(monkeypatch):
+    LW._GEMM_ROUTE_CACHE.clear()
+    calls = []
+    fake_cert = SimpleNamespace(
+        _UNIT_TILE_FIELDS=("block_m", "block_n", "block_k", "warps_m", "warps_n", "group_m"),
+        certifying=lambda: False,
+        ruled_unit_tile=lambda tuner, args, kwargs, rule_tile, rows: (calls.append(1) or rule_tile),
+    )
+    monkeypatch.setattr(LW, "_CERT_MOD", fake_cert)
+    monkeypatch.setattr(LW, "_LAUNCH_OBSERVER_FN", lambda: SimpleNamespace(active=lambda: False))
+    monkeypatch.setattr(
+        LW,
+        "_matrix_unit",
+        lambda: {"mm": [{"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]},
+    )
+
+    unit_tile = {
+        "block_m": 64, "block_n": 64, "block_k": 32,
+        "warps_m": 2, "warps_n": 2, "group_m": 8,
+        "split_a": False, "split_b": False,
+    }
+    tuner = SimpleNamespace(__name__="addmm")
+    a = _DummyTensor(DType.float16)
+    b = _DummyTensor(DType.float16)
+    c = _DummyTensor(DType.float32)
+
+    kw_false = {"IEEE_PRECISION": False, "PROMOTE_B": False, "PROMOTE_A": False, "PROMOTE_BIAS": False, "EPILOGUE": 0}
+    kw_true = {"IEEE_PRECISION": False, "PROMOTE_B": False, "PROMOTE_A": False, "PROMOTE_BIAS": True, "EPILOGUE": 0}
+
+    LW._gemm_route(tuner, (a, b), kw_false, unit_tile, 256, 512, 512, c_dtype=c.nbx_dtype, bias_dtype=DType.float16)
+    LW._gemm_route(tuner, (a, b), kw_false, unit_tile, 256, 512, 512, c_dtype=c.nbx_dtype, bias_dtype=DType.float32)
+    LW._gemm_route(tuner, (a, b), kw_true, unit_tile, 256, 512, 512, c_dtype=c.nbx_dtype, bias_dtype=DType.float32)
+    assert len(calls) == 3
