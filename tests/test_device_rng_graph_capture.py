@@ -331,12 +331,24 @@ def test_cuda_graph_capture_and_replay_rng_ops() -> None:
     meta = random_wrappers._ew_meta(n)
     grid = random_wrappers._ew._1d_grid(n)
 
-    nbxtensor.manual_seed(77)
-    stream.synchronize()
-    assert cudart.cudaStreamBeginCapture(s_handle, 0) == 0
+    # Warm up both kernels on the exact target buffer/grid outside capture so
+    # fast_cache is populated with zero compilation or allocation inside capture.
     rand_op.rand_state_kernel[grid](out, n, state, **meta)
     rand_op.advance_rng_state_kernel[(1,)](state, n)
-    assert cudart.cudaStreamEndCapture(s_handle, ctypes.byref(graph)) == 0
+    nbxtensor.device.synchronize()
+
+    from nbxtensor.backend import launcher as _launcher
+    orig_stream = _launcher._stream
+    nbxtensor.manual_seed(77)
+    nbxtensor.device.synchronize()
+    _launcher._stream = lambda: int(stream.handle)
+    try:
+        assert cudart.cudaStreamBeginCapture(s_handle, 0) == 0
+        rand_op.rand_state_kernel[grid](out, n, state, **meta)
+        rand_op.advance_rng_state_kernel[(1,)](state, n)
+        assert cudart.cudaStreamEndCapture(s_handle, ctypes.byref(graph)) == 0
+    finally:
+        _launcher._stream = orig_stream
     assert cudart.cudaGraphInstantiate(ctypes.byref(graph_exec), graph, None, None, 0) == 0
 
     try:
