@@ -23,8 +23,8 @@ def _init_fast():
     _NATIVE = nt_mod._NATIVE
     _FAST_INIT = True
 
-__all__ = ["addmm", "addmv", "addr", "baddbmm", "bmm", "conv1d", "conv2d", "conv_transpose1d", "dot", "matmul",
-           "matmul_add", "matmul_batched", "mm", "mv"]
+__all__ = ["addmm", "addmm_epilogue", "addmv", "addr", "baddbmm", "bmm", "bmm_epilogue", "conv1d", "conv2d",
+           "conv_transpose1d", "dot", "matmul", "matmul_add", "matmul_batched", "mm", "mm_epilogue", "mv"]
 
 
 def matmul(input, other, *, out=None):
@@ -137,3 +137,22 @@ def matmul_batched(input, mat2, *, out_dtype=None, out=None):
     """Compute batched matrix product `[b, n, m] @ [b, m, p]` (op `bmm`)."""
     _refuse("matmul_batched", out_dtype=out_dtype, out=out)
     return _op("bmm")(input, mat2)
+
+
+def mm_epilogue(input, mat2, *, epilogue="silu", approximate="none", other=None, out=None):
+    """Matrix product of two 2-D tensors with a fused elementwise epilogue (op `mm_epilogue`)."""
+    _refuse("mm_epilogue", out=out)
+    return _op("mm_epilogue")(input, mat2, epilogue=epilogue, approximate=approximate, other=other)
+
+
+def addmm_epilogue(input, mat1, mat2, *, beta=1, alpha=1, epilogue="silu", approximate="none", other=None, out=None):
+    """Compute `beta * input + alpha * (mat1 @ mat2)` with a fused elementwise epilogue (op `addmm_epilogue`)."""
+    _refuse("addmm_epilogue", out=out)
+    return _op("addmm_epilogue")(input, mat1, mat2, beta=beta, alpha=alpha,
+                                 epilogue=epilogue, approximate=approximate, other=other)
+
+
+def bmm_epilogue(input, mat2, *, epilogue="silu", approximate="none", other=None, out=None):
+    """Batched matrix product `[b, n, m] @ [b, m, p]` with an elementwise epilogue (op `bmm_epilogue`)."""
+    _refuse("bmm_epilogue", out=out)
+    return _op("bmm_epilogue")(input, mat2, epilogue=epilogue, approximate=approximate, other=other)

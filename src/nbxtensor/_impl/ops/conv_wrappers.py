@@ -275,21 +275,22 @@ def conv_transpose_wrapper(
 ):
     """Transposed convolution — aten::convolution(transposed=True).
 
-    Handles 1D (3D tensors, via H=1 unsqueeze) and 2D (4D tensors). Weight layout
-    matches PyTorch ConvTranspose: (C_in, C_out/groups, *K). Scatter-based
-    @triton.jit kernel (kernels/ops/conv_transpose2d.py), fp32 accumulation.
-    R33-pure: Tensor + Triton only.
+    Handles 1D (groups == 1 via GEMM + `col2im1d_kernel`, groups > 1 via H=1
+    unsqueeze + scatter kernel) and 2D (4D tensors via scatter kernel). Weight
+    layout matches PyTorch ConvTranspose: (C_in, C_out/groups, *K). fp32
+    accumulation, R33-pure: Tensor + Triton only.
 
     A regular strided conv DOWNSAMPLES (out = in // stride); a transposed conv
     UPSAMPLES: out = (in-1)*stride - 2*pad + dil*(k-1) + output_padding + 1. The
-    Kokoro F0/N ProsodyPredictor pool is a depthwise ConvTranspose1d (stride 2)
-    that doubles the frame axis (62->124). conv2d_wrapper routes here when
-    transposed=True (which it previously dropped when delegating 1D convs).
+    Kokoro F0/N ProsodyPredictor pool is a depthwise ConvTranspose1d (stride 2,
+    groups=512) that stays on the single-launch scatter path.
     """
     is_1d = (weight.ndim == 3)
     _d = lambda v: v[0] if isinstance(v, (list, tuple)) else v        # noqa: E731
-    if is_1d and groups == 1 and _d(dilation) == 1 and _d(output_padding) == 0:
-        return _conv_transpose1d_gemm(x, weight, bias, _d(stride), _d(padding))
+    if is_1d and groups == 1:
+        return _conv_transpose1d_gemm(
+            x, weight, bias, _d(stride), _d(padding), _d(output_padding), _d(dilation),
+        )
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
@@ -346,16 +347,19 @@ def conv_transpose_wrapper(
     return output
 
 
-def _conv_transpose1d_gemm(x, weight, bias, stride, padding):
-    """A 1-D transposed convolution (groups 1, dilation 1) as a GEMM and an overlap-add: Y = x^T [L_in, C_in] @
+def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1):
+    """A 1-D transposed convolution (groups 1) as a GEMM and an overlap-add: Y = x^T [L_in, C_in] @
     W [C_in, C_out * K] through `mm` (the matrix unit where the profile declares one) — the length on the GEMM's rows,
-    the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the reference Apple Silicon host
-    2026-11-03) — then `col2im1d_kernel` gathers each output position's ceil(K / stride) taps. The scatter kernel looped over every input channel and tap per output
-    element: the vocoders' upsamplers on a V100 ran 20-307x slower than this (768 -> 384 channels, K 16, stride 8:
-    103 ms against 0.34 ms; torch eager 0.21 ms — the kernel-level benchmark, 2026-11-03). Same narrowing and output
-    dtype as `conv_transpose_wrapper`; `launch_keys.conv_launches` derives the GEMM's keys."""
+    the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the
+    reference Apple Silicon host 2026-11-03) — then `col2im1d_kernel` gathers each output position's valid taps for
+    any `stride >= 1`, `padding >= 0`, `output_padding >= 0`, and `dilation >= 1`. The scatter kernel looped over every
+    input channel and tap per output element: the vocoders' upsamplers on a V100 ran 20-307x slower than this
+    (768 -> 384 channels, K 16, stride 8: 103 ms against 0.34 ms; torch eager 0.21 ms — the kernel-level benchmark,
+    2026-11-03). Same narrowing and output dtype as `conv_transpose_wrapper`; `launch_keys.conv_launches` derives the
+    GEMM's keys."""
     from nbxtensor._impl.ops.linalg_wrappers import mm
     from nbxtensor._impl.ops.conv_transpose2d import col2im1d_kernel
+    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
     w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
     if x_nbx != w_nbx:
@@ -365,19 +369,23 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding):
         weight = weight.to(narrowest) if w_nbx != narrowest else weight
     N, C_in, L_in = x.shape
     _, C_out, K = weight.shape
-    L_out = (L_in - 1) * stride - 2 * padding + K
+    L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
     out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
     output = _nt.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
-    w_2d = weight.contiguous().reshape(C_in, C_out * K)             # [C_in, C_out * K]
+    w_2d = weight.contiguous().reshape(C_in, C_out * K)
     x_c = x.contiguous()
-    taps = -(-K // stride)
+    g = math.gcd(stride, dilation)
+    s_prime = stride // g
+    d_prime = dilation // g
+    inv_d = 0 if s_prime == 1 else pow(d_prime, -1, s_prime)
+    taps = -(-K // s_prime)
     meta = _ew_meta(C_out * L_out)          # a gather of TAPS loads per element: the element-wise class's certified tile
     for n in range(N):
         y = mm(x_c[n].t().contiguous(), w_2d)                           # [L_in, C_out * K]
         set_device(y)
-        from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
         col2im1d_kernel[ew_grid_of(C_out, per_tile(L_out))](
-            y, output[n], C_out, K, L_in, L_out, stride, padding, TAPS=taps, **meta)
+            y, output[n], C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
+            TAPS=taps, **meta)
     if bias is not None:
         output = _conv_bias_inplace(output.unsqueeze(2), bias).squeeze(2)
     return output

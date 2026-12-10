@@ -161,6 +161,8 @@ def _col2im1d_recipe(S):
         """The launch of that geometry."""
         args = {name: S.carry(name, v) for name, v in
                 (("C_out", C_out), ("K", K), ("L_in", L_in), ("L_out", L_out), ("stride", stride), ("pad", pad))}
+        for name in ("dilation", "g", "s_prime", "inv_d"):
+            args[name] = S.int(name, 2)
         args["y_ptr"] = S.buf("y_ptr", L_in * C_out * K)
         args["out_ptr"] = S.buf("out_ptr", C_out * L_out)
         return args, (C_out, per_tile(L_out))
@@ -192,21 +194,25 @@ _col2im1d_recipe.description = ("col2im1d: L_out nearest the count by the transp
 @tile_independent
 @kernel_identity("conv_transpose2d.col2im1d")
 @triton.jit
-def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad,
+def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, dilation, g, s_prime, inv_d,
                     BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr):
     """The overlap-add of a 1-D transposed convolution computed as a GEMM (`conv_wrappers._conv_transpose1d_gemm`):
     Y [L_in, C_out * K] holds, for every input position, each output channel and tap k's products; output position o of
-    channel c gathers the TAPS = ceil(K / stride) taps k = (o + pad) mod stride + j * stride whose input position
-    i = (o + pad - k) / stride exists — no atomics, fp32 accumulation, one rounding to the output dtype."""
+    channel c gathers the TAPS = ceil(K / s_prime) taps k = r + j * s_prime (where g = gcd(stride, dilation),
+    s_prime = stride // g, and r = (((o + pad) // g) * inv_d) mod s_prime when (o + pad) % g == 0) whose input
+    position i = (o + pad - k * dilation) / stride exists — no atomics, fp32 accumulation, one rounding to the
+    output dtype."""
     c = tl.program_id(0).to(tl.int64)
     o = tl.program_id(1).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     o_ok = o < L_out
-    r = (o + pad) % stride
+    op = o + pad
+    g_ok = (op % g) == 0
+    r = ((op // g) * inv_d) % s_prime
     acc = tl.zeros((BLOCK_SIZE,), dtype=tl.float32)
     for j in tl.static_range(TAPS):
-        k = r + j * stride
-        num = o + pad - k
+        k = r + j * s_prime
+        num = op - k * dilation
         i = num // stride
-        m = o_ok & (k < K) & (num >= 0) & (i < L_in)
+        m = o_ok & g_ok & (k < K) & (num >= 0) & (i < L_in)
         acc += tl.load(y_ptr + i * (C_out * K) + c * K + k, mask=m, other=0.0).to(tl.float32)
     tl.store(out_ptr + c * L_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)

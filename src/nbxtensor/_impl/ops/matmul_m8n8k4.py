@@ -164,8 +164,14 @@ def matmul_m8n8k4_kernel(
             out = x * _sigmoid(x)
         elif EPILOGUE == 2:
             out = 0.5 * (1.0 + gl.erf(0.707106781 * x)) * x
-        else:
+        elif EPILOGUE == 3:
             out = 0.5 * (1.0 + _tanh(0.7978845608 * x * (1.0 + 0.044715 * x * x))) * x
+        elif EPILOGUE == 4:
+            out = gl.maximum(x, 0.0)
+        elif EPILOGUE == 5:
+            out = _tanh(x)
+        else:
+            out = _sigmoid(x)
         c = out.to(C.dtype.element_ty)
     gl.store(C + rows.to(gl.int64) * stride_cm + cols.to(gl.int64) * stride_cn, c, mask=(rows < M) & (cols < N))
 

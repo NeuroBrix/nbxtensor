@@ -35,6 +35,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.matmul import _MATMUL_AUTOTUNE_CONFIGS
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import sigmoid, tanh_fn
 
 
 @nbx_autotune(configs=_MATMUL_AUTOTUNE_CONFIGS,
@@ -60,6 +61,7 @@ def baddbmm_kernel(
     IEEE_PRECISION: tl.constexpr = False,
     PROMOTE_B: tl.constexpr = False,
     HAS_BIAS: tl.constexpr = True,
+    EPILOGUE: tl.constexpr = 0,
     BLOCK_M: tl.constexpr = 64,
     BLOCK_N: tl.constexpr = 64,
     BLOCK_K: tl.constexpr = 32,
@@ -135,4 +137,22 @@ def baddbmm_kernel(
     # In-kernel cast accum → output dtype (matmul_kernel pattern).
     c = accumulator.to(out_ptr.dtype.element_ty)
     o_ptrs = out_ptr + offs_cm[:, None].to(tl.int64) * stride_om + offs_cn[None, :].to(tl.int64) * stride_on
-    tl.store(o_ptrs, c, mask=out_mask)
+    if EPILOGUE != 0:
+        x_fp32 = c.to(tl.float32)
+        if EPILOGUE == 1:
+            out = x_fp32 * sigmoid(x_fp32)
+        elif EPILOGUE == 2:
+            cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
+            out = cdf * x_fp32
+        elif EPILOGUE == 3:
+            cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
+            out = cdf * x_fp32
+        elif EPILOGUE == 4:
+            out = tl.maximum(x_fp32, 0.0)
+        elif EPILOGUE == 5:
+            out = tanh_fn(x_fp32)
+        else:
+            out = sigmoid(x_fp32)
+        tl.store(o_ptrs, out, mask=out_mask)
+    else:
+        tl.store(o_ptrs, c, mask=out_mask)

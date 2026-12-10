@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import math
 import numpy as np
 import logging
 from nbxtensor._impl.kernel_identity import name_of as _name_of
@@ -123,7 +124,27 @@ def _mm(named: Dict[str, Any], rows: Optional[tuple] = None) -> Optional[np.ndar
         if bv.ndim == 2 and rows is not None and bv.shape[0] != out.shape[0]:
             bv = bv[r0:r1]                              # a per-row bias follows the window
         out = alpha * out + beta * (bv[None, :] if bv.ndim == 1 else bv)
-    return out
+    return _apply_epilogue_f64(out, int(named.get("EPILOGUE") or 0))
+
+
+def _apply_epilogue_f64(out: np.ndarray, epilogue: int) -> np.ndarray:
+    """Apply matmul/baddbmm vertical-fusion epilogue (codes 0..6) in float64."""
+    if epilogue == 0:
+        return out
+    if epilogue == 1:
+        return out / (1.0 + np.exp(-np.clip(out, -500.0, 500.0)))
+    if epilogue == 2:
+        erf_v = np.vectorize(math.erf, otypes=[np.float64])
+        return 0.5 * out * (1.0 + erf_v(0.707106781 * out))
+    if epilogue == 3:
+        return 0.5 * out * (1.0 + np.tanh(0.7978845608 * out * (1.0 + 0.044715 * out * out)))
+    if epilogue == 4:
+        return np.maximum(out, 0.0)
+    if epilogue == 5:
+        return np.tanh(out)
+    if epilogue == 6:
+        return 1.0 / (1.0 + np.exp(-np.clip(out, -500.0, 500.0)))
+    raise ValueError(f"ZERO FALLBACK: unknown matmul EPILOGUE code {epilogue!r}")
 
 
 def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
@@ -139,7 +160,7 @@ def _baddbmm(named: Dict[str, Any]) -> Optional[np.ndarray]:
         if bv is None:
             return None
         out = out + beta * bv
-    return out
+    return _apply_epilogue_f64(out, int(named.get("EPILOGUE") or 0))
 
 
 def _live(named: Dict[str, Any], *args: str) -> Optional[List[np.ndarray]]:
