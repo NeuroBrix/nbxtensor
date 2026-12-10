@@ -31,7 +31,7 @@ from nbxtensor._impl.ops._common import sigmoid, tanh_fn
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 # Vertical-fusion epilogue codes (fusion_vertical pass, EXACT gate).
-# 0 = none, 1 = silu, 2 = gelu exact, 3 = gelu tanh. The epilogue is a
+# 0 = none, 1 = silu, 2 = gelu exact, 3 = gelu tanh, 4 = relu, 5 = tanh, 6 = sigmoid. The epilogue is a
 # tl.constexpr NOT in the autotune key: both fused and unfused variants
 # share ONE tuning-cache entry per (M, N, K, IEEE, PROMOTE_B), so the
 # selected config — and therefore the tl.dot accumulation order — is
@@ -270,9 +270,15 @@ def matmul_kernel(
         elif EPILOGUE == 2:
             cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
             out = cdf * x_fp32
-        else:
+        elif EPILOGUE == 3:
             cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
             out = cdf * x_fp32
+        elif EPILOGUE == 4:
+            out = tl.maximum(x_fp32, 0.0)
+        elif EPILOGUE == 5:
+            out = tanh_fn(x_fp32)
+        else:
+            out = sigmoid(x_fp32)
         tl.store(c_ptrs, out, mask=c_mask)
     else:
         tl.store(c_ptrs, c, mask=c_mask)
@@ -373,9 +379,15 @@ def addmm_kernel(
         elif EPILOGUE == 2:
             cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
             out = cdf * x_fp32
-        else:
+        elif EPILOGUE == 3:
             cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
             out = cdf * x_fp32
+        elif EPILOGUE == 4:
+            out = tl.maximum(x_fp32, 0.0)
+        elif EPILOGUE == 5:
+            out = tanh_fn(x_fp32)
+        else:
+            out = sigmoid(x_fp32)
         tl.store(c_ptrs, out, mask=c_mask)
     else:
         tl.store(c_ptrs, accumulator, mask=c_mask)

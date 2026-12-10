@@ -960,6 +960,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "addmm": _nbx_linalg_wrappers.addmm,
         "mm_epilogue": _nbx_linalg_wrappers.mm_epilogue_wrapper,
         "addmm_epilogue": _nbx_linalg_wrappers.addmm_epilogue_wrapper,
+        "bmm_epilogue": _nbx_linalg_wrappers.bmm_epilogue_wrapper,
         "matmul": _nbx_linalg_wrappers.matmul_wrapper,
         "linear": _nbx_linalg_wrappers.linear_wrapper,
         "isin": _nbx_elementwise_wrappers.isin_wrapper,
