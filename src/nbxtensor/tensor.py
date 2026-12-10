@@ -408,32 +408,43 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
 
 
 def _fill_constant(t: 'Tensor', value) -> 'Tensor':
-    """Fill a contiguous Tensor's storage with a scalar constant via the
-    pure-Triton `full_kernel`. Backs `ones` and the non-zero branch
-    of `fill_` — the zero case stays on the cheaper byte-`memset` path. Flat
-    1-D indexing assumes contiguous storage (the only callers are freshly
-    allocated tensors and the existing full-storage fill_ semantics).
+    """Fill a Tensor's storage with a host scalar (`fill_kernel`) or a 0-d
+    device Tensor (`fill_scalar_dev_kernel`, without host `.item()` sync). Backs
+    `ones` and the non-zero / device-scalar branches of `fill_`; host-zero on a
+    contiguous tensor stays on the byte-`memset` path.
     """
     if t._nbytes == 0:
         return t
     import triton
-    from nbxtensor._impl.ops.fill_op import fill_kernel
+    from nbxtensor._impl.ops.fill_op import fill_kernel, fill_scalar_dev_kernel
 
     n = t._numel
     _m = _ew_meta(n)                 # the certified tile of the count's class (ops/elementwise_launch.py)
     BLOCK = _m['BLOCK_SIZE']
+    is_dev_scalar = isinstance(value, Tensor)
+    if is_dev_scalar:
+        value = value.reshape(())
+        if hasattr(value, '_device_idx') and hasattr(t, '_device_idx') and value._device_idx != t._device_idx:
+            value = value.to(t.device)
     if not t.is_contiguous():
         # Flat 1-D indexing assumes contiguous storage; on a strided view it
         # would write the wrong addresses. Fill a contiguous temp, then scatter
         # into the view's strided positions.
         tmp = empty(t._shape, t._dtype, t.device)
         _rt.set_device(tmp)
-        fill_kernel[_ew_grid_of(_per_tile(n))](tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
+        if is_dev_scalar:
+            fill_scalar_dev_kernel[_ew_grid_of(_per_tile(n))](
+                tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
+        else:
+            fill_kernel[_ew_grid_of(_per_tile(n))](tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
         _strided_scatter(tmp, t)
         return t
     grid = _ew_grid_of(_per_tile(n))       # a function of the tile (elementwise_launch.ew_grid_of)
     _rt.set_device(t)
-    fill_kernel[grid](t, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
+    if is_dev_scalar:
+        fill_scalar_dev_kernel[grid](t, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
+    else:
+        fill_kernel[grid](t, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
     return t
 
 
@@ -1529,9 +1540,9 @@ class Tensor(_TensorBase):
         if self._nbytes == 0:
             return self
         # aten::fill carries its value as a 0-dim tensor (e.g. via
-        # aten::lift_fresh); collapse it to a host scalar before the kernel.
+        # aten::lift_fresh); keep it on-device via fill_scalar_dev_kernel.
         if isinstance(value, Tensor):
-            value = value.item()
+            return _fill_constant(self, value)
         if value == 0 and self.is_contiguous():
             # Bytes zero only over a contiguous span: on a strided view the span from data_ptr() is not the view's
             # elements (it zeroes ones outside the view and misses ones inside), so a view goes to the kernel.

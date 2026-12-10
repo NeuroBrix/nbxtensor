@@ -590,13 +590,13 @@ def _prepare_comparison(a, b):
 
     CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`.
     """
-    if _is_scalar(b):
+    if _is_scalar(b) and not isinstance(b, Tensor):
         a = a.contiguous()
         set_device(a)
         output = _nt.empty(a.shape, DType.bool_, device=a.device)
         return a, _to_scalar(b), output, a.numel(), None, True
 
-    if _is_scalar(a):
+    if _is_scalar(a) and not isinstance(a, Tensor):
         # Swap: tensor goes to `a`, scalar goes to `b`
         b = b.contiguous()
         set_device(b)
