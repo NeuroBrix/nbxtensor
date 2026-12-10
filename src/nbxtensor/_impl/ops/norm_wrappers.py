@@ -569,10 +569,10 @@ def normal_wrapper(*args, **kwargs) :
         set_device(output)
         randn_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
     # Transform N(0,1) → N(mean, std)
-    if std != 1.0:
-        output.mul_(std)
-    if mean != 0.0:
-        output.add_(mean)
+    if isinstance(std, Tensor) or std != 1.0:
+        output = _ew.mul(output, std)
+    if isinstance(mean, Tensor) or mean != 0.0:
+        output = _ew.add(output, mean)
     return output
 
 

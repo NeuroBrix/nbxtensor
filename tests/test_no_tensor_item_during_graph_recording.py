@@ -82,12 +82,6 @@ class _SpyTensor(Tensor):
     def clone(self):
         return _SpyTensor(shape=self._shape, dtype=self._dtype, device=self._device)
 
-    def mul_(self, _v):
-        return self
-
-    def add_(self, _v):
-        return self
-
     def item(self):
         raise AssertionError("Tensor.item() called during graph recording")
 
@@ -168,6 +162,8 @@ def test_elementwise_and_index_ops_with_0d_tensor_never_call_item(monkeypatch):
         nw, "_ew", type("_EW", (), {
             "_stream_draw": staticmethod(lambda *a, **kw: None),
             "_1d_grid": staticmethod(lambda n: (1,)),
+            "mul": staticmethod(lambda a, _b: a),
+            "add": staticmethod(lambda a, _b: a),
         })(),
     )
     monkeypatch.setattr(nw, "_nt", type("_NT", (), {
@@ -210,13 +206,21 @@ def test_elementwise_and_index_ops_with_0d_tensor_never_call_item(monkeypatch):
 
 @pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
 def test_ops_with_0d_device_tensor_succeed_without_item_on_device(monkeypatch):
-    from nbxtensor._impl.ops.elementwise_wrappers import bitwise_and_wrapper, clamp_min_wrapper, eq
+    from nbxtensor._impl.ops.elementwise_wrappers import (
+        bitwise_and_wrapper,
+        bitwise_or_wrapper,
+        clamp_min_wrapper,
+        eq,
+        minimum_wrapper,
+        rsub,
+    )
 
     def _forbid_item(self):
         raise AssertionError("Tensor.item() must not be called during op execution")
 
     a = nt.tensor(np.array([[1.0, -2.0], [3.0, -4.0]], dtype=np.float32))
     s_float = nt.tensor(np.array(-1.5, dtype=np.float32))
+    s_std = nt.tensor(np.array(0.0, dtype=np.float32))
     a_bool = nt.tensor(np.array([[1, 0], [1, 1]], dtype=np.uint8))
     s_bool = nt.tensor(np.array(1, dtype=np.uint8))
     mask = nt.tensor(np.array([[1, 0], [0, 1]], dtype=np.bool_))
@@ -229,14 +233,26 @@ def test_ops_with_0d_device_tensor_succeed_without_item_on_device(monkeypatch):
     clamped = clamp_min_wrapper(a, s_float)
     np.testing.assert_allclose(clamped.numpy(), np.array([[1.0, -1.5], [3.0, -1.5]], dtype=np.float32))
 
+    mined = minimum_wrapper(a, s_float)
+    np.testing.assert_allclose(mined.numpy(), np.array([[-1.5, -2.0], [-1.5, -4.0]], dtype=np.float32))
+
+    rsubbed = rsub(a, s_float)
+    np.testing.assert_allclose(rsubbed.numpy(), np.array([[-2.5, 0.5], [-4.5, 2.5]], dtype=np.float32))
+
     mfilled = ix.masked_fill(a, mask, s_float)
     np.testing.assert_allclose(mfilled.numpy(), np.array([[-1.5, -2.0], [3.0, -1.5]], dtype=np.float32))
 
     band = bitwise_and_wrapper(a_bool, s_bool)
     np.testing.assert_array_equal(band.numpy(), np.array([[1, 0], [1, 1]], dtype=np.uint8))
 
-    eq_res = eq(a, s_float)
-    assert eq_res.numpy().tolist() == [[False, False], [False, False]]
+    bor = bitwise_or_wrapper(a_bool, s_bool)
+    np.testing.assert_array_equal(bor.numpy(), np.ones((2, 2), dtype=np.uint8))
+
+    assert eq(a, s_float).numpy().tolist() == [[False, False], [False, False]]
+    assert eq(s_float, a).numpy().tolist() == [[False, False], [False, False]]
 
     nz = ix.is_nonzero_wrapper(s_bool)
     assert nz.numpy().tolist() == 1
+
+    norm_out = nw.normal_wrapper(s_float, s_std, (2, 2))
+    np.testing.assert_allclose(norm_out.numpy(), np.full((2, 2), -1.5, dtype=np.float32))

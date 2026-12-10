@@ -408,11 +408,10 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
 
 
 def _fill_constant(t: 'Tensor', value) -> 'Tensor':
-    """Fill a contiguous Tensor's storage with a scalar constant via the
-    pure-Triton `full_kernel`. Backs `ones` and the non-zero branch
-    of `fill_` — the zero case stays on the cheaper byte-`memset` path. Flat
-    1-D indexing assumes contiguous storage (the only callers are freshly
-    allocated tensors and the existing full-storage fill_ semantics).
+    """Fill a Tensor's storage with a host scalar (`fill_kernel`) or a 0-d
+    device Tensor (`fill_scalar_dev_kernel`, without host `.item()` sync). Backs
+    `ones` and the non-zero / device-scalar branches of `fill_`; host-zero on a
+    contiguous tensor stays on the byte-`memset` path.
     """
     if t._nbytes == 0:
         return t
@@ -1541,7 +1540,7 @@ class Tensor(_TensorBase):
         if self._nbytes == 0:
             return self
         # aten::fill carries its value as a 0-dim tensor (e.g. via
-        # aten::lift_fresh); collapse it to a host scalar before the kernel.
+        # aten::lift_fresh); keep it on-device via fill_scalar_dev_kernel.
         if isinstance(value, Tensor):
             return _fill_constant(self, value)
         if value == 0 and self.is_contiguous():

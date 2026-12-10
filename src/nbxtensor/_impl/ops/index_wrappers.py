@@ -204,7 +204,6 @@ from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import reduction_wrappers as _red
-from nbxtensor._impl.ops import wrappers as _core
 import logging
 _log = logging.getLogger(__name__)
 
