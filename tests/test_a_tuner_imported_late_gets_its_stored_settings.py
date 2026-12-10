@@ -40,7 +40,6 @@ def test_the_launch_door_offers_every_tuner_its_settings(monkeypatch):
     from nbxtensor._impl.ops import _configs as C
     from nbxtensor.ops import autotune_certified as Cert
     offered = []
-    monkeypatch.setattr(C, "_SEEDED", [True])        # the process-wide seed already ran
     monkeypatch.setattr(A, "seed_late", lambda at: offered.append(at) or 2)
     monkeypatch.setattr(A, "qual_of", lambda at: "test.late")
     overridden = []
