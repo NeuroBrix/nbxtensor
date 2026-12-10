@@ -21,10 +21,14 @@ implement the same four calls behind the same `Driver` interface.
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import ctypes
+import hashlib
+import json
 import os
 import sys
+from types import SimpleNamespace
 import weakref
 
 from nbxtensor.backend import cuda_launch as _CL
@@ -1505,6 +1509,228 @@ def _is_triton_disk_cache_hit(kernel, backend, kwargs, bound_args, specializatio
         return False, None
 
 
+_WARM_INDEX_FILENAME = "nbx_warm_index.v1.json"
+_WARM_INDEX_BY_ROOT: Dict[str, Dict[str, Any]] = {}
+_WARM_INDEX_ATEXIT_REGISTERED = False
+
+
+def _warm_index_cache_root() -> Optional[str]:
+    """Return the active Triton disk-cache directory when the binary fast-load index is enabled."""
+    if os.environ.get("NBX_WARM_CACHE_INDEX", "1") == "0":
+        return None
+    try:
+        from triton import knobs
+        if (
+            knobs.compilation.always_compile
+            or knobs.runtime.add_stages_inspection_hook is not None
+            or knobs.cache.manager_class is not None
+        ):
+            return None
+        cache_root = knobs.cache.dir
+        return str(cache_root) if cache_root else None
+    except (ImportError, AttributeError) as exc:
+        if "_warm_index_root" not in _DISK_CACHE_PROBE_WARNED:
+            _DISK_CACHE_PROBE_WARNED.add("_warm_index_root")
+            _log.warning("nbxtensor warm index disabled (%s); falling back to Triton compile", exc)
+        return None
+
+
+def _check_launchable_metadata(md: Any, kernel_name: str) -> None:
+    """Refuse compiled metadata that asks for cluster launches or scratch memory the launcher lacks."""
+    if getattr(md, "num_ctas", 1) != 1:
+        raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
+    if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
+        raise RuntimeError(
+            f"NeuroBrix launcher: {kernel_name} asks for scratch memory "
+            f"the launcher does not provide yet"
+        )
+
+
+def _warm_index_key(kernel, backend: Any, kernel_cache_key: Any, drv: Driver) -> Optional[str]:
+    """Composite persistent-index key for one compiled specialization."""
+    try:
+        k_cache_key = kernel.cache_key
+        import triton
+        from triton.compiler.compiler import get_cache_invalidating_env_vars
+        tgt = _TARGET if _TARGET is not None else (drv.target() if hasattr(drv, "target") else target())
+        tgt_key = f"{tgt.backend}:{tgt.arch}:{tgt.warp_size}"
+        env_vars = get_cache_invalidating_env_vars()
+        env_hash = hashlib.sha256(repr(sorted(env_vars.items())).encode("utf-8")).hexdigest()[:16]
+        qual = f"{getattr(kernel, '__module__', '')}.{getattr(kernel, '__qualname__', getattr(kernel, '__name__', ''))}"
+        art_kind = getattr(drv, "artifact_kind", "cubin")
+        return "|".join((
+            str(getattr(triton, "__version__", "")),
+            tgt_key,
+            str(backend.hash()),
+            env_hash,
+            qual,
+            str(k_cache_key),
+            str(art_kind),
+            str(kernel_cache_key),
+        ))
+    except (ImportError, AttributeError, NotImplementedError) as exc:
+        if "_warm_index_key" not in _DISK_CACHE_PROBE_WARNED:
+            _DISK_CACHE_PROBE_WARNED.add("_warm_index_key")
+            _log.warning("nbxtensor warm index key skipped (%s); falling back to Triton compile", exc)
+        return None
+
+
+def _load_warm_index(cache_root: str) -> Dict[str, Any]:
+    """Load (and cache in memory) the persistent warm-cache binary index for `cache_root`."""
+    state = _WARM_INDEX_BY_ROOT.get(cache_root)
+    if state is not None:
+        return state
+    entries: Dict[str, Any] = {}
+    path = os.path.join(cache_root, _WARM_INDEX_FILENAME)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and raw.get("version") == 1 and isinstance(raw.get("entries"), dict):
+            entries = raw["entries"]
+    except FileNotFoundError:
+        entries = {}
+    except (OSError, ValueError, TypeError) as exc:
+        entries = {}
+        warn_key = f"_load_warm_index:{path}"
+        if warn_key not in _DISK_CACHE_PROBE_WARNED:
+            _DISK_CACHE_PROBE_WARNED.add(warn_key)
+            _log.warning("nbxtensor warm index load failed for %s (%s); starting empty", path, exc)
+    state = {"entries": entries, "dirty": False, "dirty_count": 0, "deleted": set()}
+    _WARM_INDEX_BY_ROOT[cache_root] = state
+    return state
+
+
+def _flush_warm_index() -> None:
+    """Atomically persist any dirty warm-cache index state back to `TRITON_CACHE_DIR`."""
+    for cache_root, state in list(_WARM_INDEX_BY_ROOT.items()):
+        if not state.get("dirty"):
+            continue
+        path = os.path.join(cache_root, _WARM_INDEX_FILENAME)
+        tmp_path = f"{path}.tmp.{os.getpid()}"
+        try:
+            merged: Dict[str, Any] = {}
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict) and raw.get("version") == 1 and isinstance(raw.get("entries"), dict):
+                    merged = raw["entries"]
+            except (OSError, ValueError, TypeError):
+                merged = {}
+            for k in state["deleted"]:
+                merged.pop(k, None)
+            merged.update(state["entries"])
+            os.makedirs(cache_root, exist_ok=True)
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "entries": merged}, f, separators=(",", ":"))
+            os.replace(tmp_path, path)
+            state["dirty"] = False
+            state["dirty_count"] = 0
+            state["deleted"].clear()
+        except OSError as exc:
+            warn_key = f"_flush_warm_index:{path}"
+            if warn_key not in _DISK_CACHE_PROBE_WARNED:
+                _DISK_CACHE_PROBE_WARNED.add(warn_key)
+                _log.warning("nbxtensor warm index flush failed for %s (%s)", path, exc)
+            with contextlib.suppress(OSError):
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+
+
+def _try_warm_index_load(kernel, backend: Any, kernel_cache_key: Any, drv: Driver) -> Optional[_Prepared]:
+    """Bypass `ASTSource` and `triton.compiler.compile` on a warm index hit by reading metadata JSON and
+    artifact bytes directly from `TRITON_CACHE_DIR`.
+
+    Assumes stored `signature` values are JSON-round-trippable (string keys, no tuple-typed parameters)."""
+    cache_root = _warm_index_cache_root()
+    if cache_root is None:
+        return None
+    idx_key = _warm_index_key(kernel, backend, kernel_cache_key, drv)
+    if idx_key is None:
+        return None
+    state = _load_warm_index(cache_root)
+    entry = state["entries"].get(idx_key)
+    if not isinstance(entry, dict):
+        return None
+    try:
+        cdir = os.path.join(cache_root, entry["h"])
+        md_path = os.path.join(cdir, entry["md"])
+        art_path = os.path.join(cdir, entry["art"])
+        with open(md_path, "r", encoding="utf-8") as f:
+            md_dict = json.load(f)
+        if not isinstance(md_dict, dict):
+            raise ValueError("invalid metadata json")
+        md = SimpleNamespace(**md_dict)
+        _check_launchable_metadata(md, kernel.__name__)
+        with open(art_path, "rb") as f:
+            artifact = f.read()
+        sig_raw = entry["sig"]
+        if not isinstance(sig_raw, dict):
+            raise ValueError("invalid signature")
+        signature = dict(sig_raw)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        state["entries"].pop(idx_key, None)
+        state["deleted"].add(idx_key)
+        state["dirty"] = True
+        return None
+
+    function = drv.load(artifact, md.name, md.shared, **drv.load_options(md))
+    return _Prepared(
+        function,
+        signature,
+        md.shared,
+        md.num_warps,
+        md.name,
+        drv.block_for(md),
+        trailing=drv.trailing_buffers(md),
+    )
+
+
+def _record_warm_index_entry(kernel, backend: Any, kernel_cache_key: Any, drv: Driver, compiled: Any, signature: Dict[str, Any]) -> None:
+    """Record a compiled kernel specialization in the persistent warm-cache index.
+
+    Requires `signature` to be JSON-round-trippable (string keys, no tuple-typed parameters)."""
+    global _WARM_INDEX_ATEXIT_REGISTERED
+    cache_root = _warm_index_cache_root()
+    if cache_root is None:
+        return
+    compiled_hash = getattr(compiled, "hash", None)
+    if not compiled_hash:
+        return
+    md = getattr(compiled, "metadata", None)
+    c_name = getattr(compiled, "name", None) or getattr(md, "name", None)
+    if not c_name or not isinstance(signature, dict) or not all(isinstance(k, str) for k in signature):
+        return
+    try:
+        from triton.runtime.cache import _base32
+        h_dir = _base32(compiled_hash)
+    except (ImportError, AttributeError, TypeError):
+        return
+    stem = str(c_name)[:150]
+    md_filename = f"{stem}.json"
+    art_filename = f"{stem}.{getattr(drv, 'artifact_kind', 'cubin')}"
+    cdir = os.path.join(cache_root, h_dir)
+    if not (os.path.exists(os.path.join(cdir, md_filename)) and os.path.exists(os.path.join(cdir, art_filename))):
+        return
+    idx_key = _warm_index_key(kernel, backend, kernel_cache_key, drv)
+    if idx_key is None:
+        return
+    state = _load_warm_index(cache_root)
+    state["entries"][idx_key] = {
+        "h": h_dir,
+        "md": md_filename,
+        "art": art_filename,
+        "sig": dict(signature),
+    }
+    state["deleted"].discard(idx_key)
+    state["dirty"] = True
+    state["dirty_count"] += 1
+    if not _WARM_INDEX_ATEXIT_REGISTERED:
+        atexit.register(_flush_warm_index)
+        _WARM_INDEX_ATEXIT_REGISTERED = True
+    if state["dirty_count"] >= 64:
+        _flush_warm_index()
+
+
 def _compile(kernel, backend, kwargs, bound_args, specialization, options, prebuilt=None) -> tuple:
     """(Triton's compiled kernel, its signature): Triton's compiler run for the engine's target, which writes every
     artefact into Triton's on-disk cache before it returns. Nothing is loaded and no device context is needed: the
@@ -1519,11 +1745,7 @@ def _compile(kernel, backend, kwargs, bound_args, specialization, options, prebu
         compile_options = packed_options.__dict__
     compiled = triton_compile(src, target=target(), options=compile_options)
     md = compiled.metadata
-    if getattr(md, "num_ctas", 1) != 1:
-        raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
-    if getattr(md, "global_scratch_size", 0) or getattr(md, "profile_scratch_size", 0):
-        raise RuntimeError(f"NeuroBrix launcher: {kernel.__name__} asks for scratch memory "
-                           f"the launcher does not provide yet")
+    _check_launchable_metadata(md, kernel.__name__)
     return compiled, signature
 
 
@@ -1579,28 +1801,31 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (_COMPUTE_CACHE_KEY(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
-        disk_hit, prebuilt = _is_triton_disk_cache_hit(
-            kernel, backend, kwargs, bound_args, specialization, options
-        )
-        if not disk_hit:
-            from nbxtensor.backend.compile_bound import precompile
-            precompile(kernel, asked_args, asked_kwargs)
-        compiled, signature = (
-            _compile(kernel, backend, kwargs, bound_args, specialization, options, prebuilt=prebuilt)
-            if prebuilt is not None
-            else _compile(kernel, backend, kwargs, bound_args, specialization, options)
-        )
-        md = compiled.metadata
         drv = active_driver()
-        artifact = compiled.asm.get(drv.artifact_kind)
-        if artifact is None:
-            raise RuntimeError(
-                f"NeuroBrix launcher: {kernel.__name__} compiled to "
-                f"{sorted(compiled.asm)} but {drv.__class__.__name__} takes "
-                f"{drv.artifact_kind!r}")
-        function = drv.load(artifact, md.name, md.shared, **drv.load_options(md))
-        prep = _Prepared(function, signature, md.shared, md.num_warps, md.name,
-                         drv.block_for(md), trailing=drv.trailing_buffers(md))
+        prep = _try_warm_index_load(kernel, backend, key[0], drv)
+        if prep is None:
+            disk_hit, prebuilt = _is_triton_disk_cache_hit(
+                kernel, backend, kwargs, bound_args, specialization, options
+            )
+            if not disk_hit:
+                from nbxtensor.backend.compile_bound import precompile
+                precompile(kernel, asked_args, asked_kwargs)
+            compiled, signature = (
+                _compile(kernel, backend, kwargs, bound_args, specialization, options, prebuilt=prebuilt)
+                if prebuilt is not None
+                else _compile(kernel, backend, kwargs, bound_args, specialization, options)
+            )
+            md = compiled.metadata
+            artifact = compiled.asm.get(drv.artifact_kind)
+            if artifact is None:
+                raise RuntimeError(
+                    f"NeuroBrix launcher: {kernel.__name__} compiled to "
+                    f"{sorted(compiled.asm)} but {drv.__class__.__name__} takes "
+                    f"{drv.artifact_kind!r}")
+            function = drv.load(artifact, md.name, md.shared, **drv.load_options(md))
+            prep = _Prepared(function, signature, md.shared, md.num_warps, md.name,
+                             drv.block_for(md), trailing=drv.trailing_buffers(md))
+            _record_warm_index_entry(kernel, backend, key[0], drv, compiled, signature)
         kernel_cache[key] = prep
     tiles = _class_tiles(bound_args, asked)
     if tiles:
