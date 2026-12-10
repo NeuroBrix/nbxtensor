@@ -345,6 +345,8 @@ def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dot(input, tensor, *, out=None)
     # The dot product of two 1-D tensors (op `dot`).
 def matmul(input, other, *, out=None)
@@ -589,6 +591,8 @@ def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
     # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dropout(input, p=0.5, training=True, inplace=False)
     # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
 def elu(input, alpha=1.0, inplace=False)
@@ -659,6 +663,8 @@ def threshold(input, threshold, value, inplace=False)
     # input where input > threshold, `value` elsewhere (op `threshold`).
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1)
     # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`).
+def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
+    # Combine an array of sliding local blocks into a large containing tensor (op `fold`).
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
@@ -2312,6 +2318,8 @@ def causal_conv1d_wrapper(x, weight, bias=None, state=None)
     # The causal depthwise convolution over the sequence, with its state: (y, state_out); state = the last taps-1 input columns [B, C, K-1] at x's dtype.
 def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # aten::conv_transpose1d — 1D transposed convolution.
+def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
+    # aten::conv_transpose2d — 2D transposed convolution.
 def avg_pool2d_wrapper(x, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
     # Average pooling 2D forward.
 def max_pool2d_wrapper(x, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
@@ -2328,6 +2336,8 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step)
     # unfold_backward (overlap-add)
 def im2col_wrapper(x, kernel_size, dilation, padding, stride)
     # aten::im2col / nn.Unfold — sliding local blocks of an NCHW tensor.
+def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
+    # aten::col2im / nn.Fold — combine sliding local blocks into a 4D (or 3D unbatched) tensor.
 def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, out_given=False, krsc=False, unit=None, depthwise_enabled=True)
     # `conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s)
 def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)

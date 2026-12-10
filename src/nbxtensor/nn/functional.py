@@ -25,12 +25,12 @@ def _init_fast():
     _NATIVE = nt_mod._NATIVE
     _FAST_INIT = True
 from nbxtensor.functional.creation import conv3d, pad
-from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d
+from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d, conv_transpose2d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
 __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
-           "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "dropout", "elu", "embedding",
-           "fused_moe",
+           "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding",
+           "fold", "fused_moe",
            "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
            "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
@@ -309,6 +309,11 @@ def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corne
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
     """The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`)."""
     return _op("im2col")(input, kernel_size, dilation, padding, stride)
+
+
+def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
+    """Combine an array of sliding local blocks into a large containing tensor (op `fold`)."""
+    return _op("fold")(input, output_size, kernel_size, dilation, padding, stride)
 
 
 # --- attention and losses ------------------------------------------------------------------------------------------
