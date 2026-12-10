@@ -255,3 +255,50 @@ def test_matmul_epilogues_match_unfused_on_device(M):
     for epi, fn in (("add", ew.add), ("mul", ew.mul)):
         np.testing.assert_array_equal(nt.bmm_epilogue(ba, bb, epilogue=epi, other=bres).numpy(),
                                       fn(nt.bmm(ba, bb), bres).numpy())
+
+
+def test_screen_oracle_apply_epilogue_f64_covers_codes_0_to_6_and_refuses_unknown():
+    from nbxtensor._impl.ops.screen_oracle import _apply_epilogue_f64
+
+    x = np.array([-2.0, 0.0, 1.5], dtype=np.float64)
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 0), x)
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 1), x / (1.0 + np.exp(-x)))
+    erf_v = np.vectorize(math.erf, otypes=[np.float64])
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 2), 0.5 * x * (1.0 + erf_v(0.707106781 * x)))
+    np.testing.assert_allclose(
+        _apply_epilogue_f64(x, 3),
+        0.5 * x * (1.0 + np.tanh(0.7978845608 * x * (1.0 + 0.044715 * x * x))),
+    )
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 4), np.maximum(x, 0.0))
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 5), np.tanh(x))
+    np.testing.assert_allclose(_apply_epilogue_f64(x, 6), 1.0 / (1.0 + np.exp(-x)))
+
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        _apply_epilogue_f64(x, 7)
+
+
+def test_col2im1d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
+    from nbxtensor._impl.ops import conv_transpose2d as ct2
+    from nbxtensor._impl.ops.conv_transpose2d import _col2im1d_recipe, col2im1d_kernel
+    monkeypatch.setattr(ct2, "holds", lambda _a, _v: True)
+
+    non_constexpr = {
+        p.name for p in inspect.signature(col2im1d_kernel.fn).parameters.values()
+        if p.annotation is inspect.Parameter.empty or "constexpr" not in str(p.annotation)
+    }
+
+    class _DummySpec:
+        n = 16
+        def attr(self, name):
+            if name == "TAPS":
+                return ("constexpr", 2)
+            return ("i32", "")
+        def int(self, _name, near):
+            return int(near)
+        def carry(self, _name, val):
+            return val
+        def buf(self, _name, size):
+            return size
+
+    args, _grid = _col2im1d_recipe(_DummySpec())
+    assert non_constexpr.issubset(set(args.keys()))
