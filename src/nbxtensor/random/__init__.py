@@ -12,6 +12,7 @@ _NAMES = {"Generator": "nbxtensor.random.generator",
           **{n: "nbxtensor.random.seeded_draw" for n in ("SeededDrawStream", "seeded_gaussian",
                                                          "draw_from_probabilities", "draw_from_masked_logits",
                                                          "apply_repetition_penalty")},
-          **{n: "nbxtensor.random.rng_pin" for n in ("pinned_seed", "pinned_normal")}}
+          **{n: "nbxtensor.random.rng_pin" for n in ("pinned_seed", "pinned_normal")},
+          **{n: "nbxtensor.random.device_rng" for n in ("device_rng_state", "is_rng_graph_capturable", "manual_seed")}}
 __all__ = list(_NAMES)
 __getattr__ = attach(__name__, _NAMES, globals())

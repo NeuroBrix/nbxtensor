@@ -498,6 +498,12 @@ def bernoulli(input, *, generator=None, out=None)
     # 0 or 1 per entry, 1 with the probability the entry holds (op `bernoulli`).
 def multinomial(input, num_samples, replacement=False, *, generator=None, out=None)
     # `num_samples` indices drawn per row of `input`, each with the probability its weight holds (op `multinomial`).
+def manual_seed(seed: int, device=None) -> None
+    # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
+def is_rng_graph_capturable() -> bool
+    # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
+def device_rng_state(device=None)
+    # Return the persistent int64[2] device-resident [seed, offset] tensor for device.
 def rand(*size, dtype=None, device=None, out=None)
     # Draw uniform `[0, 1)` random values of `size` from the run stream (op `rand`).
 def randn(*size, dtype=None, device=None, out=None)
@@ -5336,6 +5342,14 @@ def provide(name: str, fn: Callable) -> None   # The application provides servic
 ```python
 class MT19937   # The generator as torch's CPU `Generator` runs it: `manual_seed(s)` = `init_genrand(s & 0xffffffff)`.
 def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray   # A fresh generator seeded with `seed`, its first `prod(shape)` normals reshaped — the vendor's
+```
+
+### `nbxtensor.random.device_rng`
+
+```python
+def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
+def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
+def is_rng_graph_capturable() -> bool   # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
 ```
 
 ### `nbxtensor.random.rng_pin`

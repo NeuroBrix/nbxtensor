@@ -26,6 +26,8 @@ _LAZY = {
     "DType": "nbxtensor.dtype.nbx_dtype",
     "Stream": "nbxtensor.memory.streams",
     "Event": "nbxtensor.memory.streams",
+    "is_rng_graph_capturable": "nbxtensor.random.device_rng",
+    "manual_seed": "nbxtensor.random.device_rng",
 }
 
 _NAMESPACES = ("device", "errors", "inspect", "inspection", "interop", "io", "kernel_names", "linalg", "memory", "nn", "profile", "random", "shape", "tuning")
