@@ -235,9 +235,19 @@ def _draw_seed() -> int:
     return __import__("random").randint(0, 2**31 - 1)
 
 
+def _launch_state_rng(kernel, output: Tensor, n: int) -> None:
+    """Launch a graph-capturable RNG kernel using the device-resident `(seed, offset)` state tensor."""
+    from nbxtensor.random.device_rng import device_rng_state
+    from nbxtensor._impl.ops.rand_op import advance_rng_state_kernel
+    state = device_rng_state(output.device)
+    set_device(output)
+    kernel[_ew._1d_grid(n)](output, n, state, **_ew_meta(n))
+    advance_rng_state_kernel[(1,)](state, n)
+
+
 def rand_wrapper(*args, **kwargs) :
     """rand(size, ...) → uniform [0, 1) via Triton kernel."""
-    from nbxtensor._impl.ops.rand_op import rand_kernel
+    from nbxtensor._impl.ops.rand_op import rand_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_uniform
     # ATen signature: rand(SymInt[] size, ...)
     size = args[0] if args else kwargs.get('size', [])
@@ -256,15 +266,13 @@ def rand_wrapper(*args, **kwargs) :
     n = output.numel()
     if n == 0:
         return output
-    seed = _draw_seed()
-    set_device(output)
-    rand_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
+    _launch_state_rng(rand_state_kernel, output, n)
     return output
 
 
 def randn_wrapper(*args, **kwargs) :
     """randn(size, ...) → standard normal N(0,1) via Triton kernel."""
-    from nbxtensor._impl.ops.rand_op import randn_kernel
+    from nbxtensor._impl.ops.rand_op import randn_state_kernel
     size = args[0] if args else kwargs.get('size', [])
     if isinstance(size, Tensor):
         size = size.tolist()
@@ -279,15 +287,13 @@ def randn_wrapper(*args, **kwargs) :
     n = output.numel()
     if n == 0:
         return output
-    seed = _draw_seed()
-    set_device(output)
-    randn_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
+    _launch_state_rng(randn_state_kernel, output, n)
     return output
 
 
 def rand_like_wrapper(x, **kwargs) :
     """rand_like(tensor) → uniform [0, 1) same shape/dtype/device."""
-    from nbxtensor._impl.ops.rand_op import rand_kernel
+    from nbxtensor._impl.ops.rand_op import rand_state_kernel
     dtype = kwargs.get('dtype', x.dtype)
     device = kwargs.get('device', x.device)
     drawn = _ew._stream_draw("uniform", x.shape, kwargs.get('dtype', x._dtype), device)
@@ -297,15 +303,13 @@ def rand_like_wrapper(x, **kwargs) :
     n = output.numel()
     if n == 0:
         return output
-    seed = _draw_seed()
-    set_device(output)
-    rand_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
+    _launch_state_rng(rand_state_kernel, output, n)
     return output
 
 
 def randn_like_wrapper(x, **kwargs) :
     """randn_like(tensor) → standard normal N(0,1) same shape/dtype/device."""
-    from nbxtensor._impl.ops.rand_op import randn_kernel
+    from nbxtensor._impl.ops.rand_op import randn_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_normal
     dtype = kwargs.get('dtype', x.dtype)
     device = kwargs.get('device', x.device)
@@ -318,22 +322,19 @@ def randn_like_wrapper(x, **kwargs) :
     n = output.numel()
     if n == 0:
         return output
-    seed = _draw_seed()
-    set_device(output)
-    randn_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
+    _launch_state_rng(randn_state_kernel, output, n)
     return output
 
 
 def uniform_wrapper(x, low: float = 0.0, high: float = 1.0,
                     **kwargs) :
     """uniform_(tensor, low, high) → fill with uniform [low, high)."""
-    from nbxtensor._impl.ops.rand_op import rand_kernel
+    from nbxtensor._impl.ops.rand_op import rand_state_kernel
     x = _core._ensure_cuda(x).contiguous()
     n = x.numel()
     if n == 0:
         return x
-    seed = _draw_seed()
-    rand_kernel[_ew._1d_grid(n)](x, n, seed, **_ew_meta(n))
+    _launch_state_rng(rand_state_kernel, x, n)
     # Transform [0,1) → [low, high)
     if high - low != 1.0:
         x.mul_(high - low)
@@ -349,7 +350,7 @@ def multinomial_wrapper(x, num_samples: int,
     Uses Gumbel-max trick: argmax(log(probs) + Gumbel) = categorical sample.
     Gumbel noise = -log(-log(uniform)).
     """
-    from nbxtensor._impl.ops.rand_op import rand_kernel
+    from nbxtensor._impl.ops.rand_op import rand_state_kernel
     x = _core._ensure_cuda(x)
     # Normalize probabilities
     probs = x.float()
@@ -366,8 +367,7 @@ def multinomial_wrapper(x, num_samples: int,
         # gumbel = -log(-log(uniform(0,1)))
         gumbel = _nt.empty_like(probs)
         n = gumbel.numel()
-        seed = _draw_seed()
-        rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
+        _launch_state_rng(rand_state_kernel, gumbel, n)
         gumbel = _ew.clamp(gumbel, min_val=1e-10)
         gumbel = _ew.neg(_ew.log_wrapper(_ew.neg(_ew.log_wrapper(gumbel))))
         log_probs = _ew.clamp(_ew.log_wrapper(probs), min_val=-1e30)
@@ -379,8 +379,7 @@ def multinomial_wrapper(x, num_samples: int,
         for _ in range(num_samples):
             gumbel = _nt.empty_like(probs)
             n = gumbel.numel()
-            seed = _draw_seed()
-            rand_kernel[_ew._1d_grid(n)](gumbel, n, seed, **_ew_meta(n))
+            _launch_state_rng(rand_state_kernel, gumbel, n)
             gumbel = _ew.clamp(gumbel, min_val=1e-10)
             gumbel = _ew.neg(_ew.log_wrapper(_ew.neg(_ew.log_wrapper(gumbel))))
             log_probs = _ew.clamp(_ew.log_wrapper(probs), min_val=-1e30)

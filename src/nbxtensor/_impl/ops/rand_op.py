@@ -67,3 +67,53 @@ def randn_kernel(
 
     r = tl.randn(seed, offset)
     tl.store(output_ptr + offset, r, mask=mask)
+
+
+@synthetic(_RAND_RECIPE)
+@tile_independent
+@kernel_identity("rand.state")
+@triton.jit
+def rand_state_kernel(
+    output_ptr,
+    n_elements,
+    state_ptr,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """Fill output with uniform random values in [0, 1) using device-resident `(seed, offset)`."""
+    pid = tl.program_id(0).to(tl.int64)
+    elem_idx = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = elem_idx < n_elements
+    seed = tl.load(state_ptr + 0).to(tl.int32)
+    base_offset = tl.load(state_ptr + 1)
+    r = tl.rand(seed, base_offset + elem_idx)
+    tl.store(output_ptr + elem_idx, r, mask=mask)
+
+
+@synthetic(_RAND_RECIPE)
+@tile_independent
+@kernel_identity("rand.randn_state")
+@triton.jit
+def randn_state_kernel(
+    output_ptr,
+    n_elements,
+    state_ptr,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """Fill output with standard normal random values N(0, 1) using device-resident `(seed, offset)`."""
+    pid = tl.program_id(0).to(tl.int64)
+    elem_idx = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = elem_idx < n_elements
+    seed = tl.load(state_ptr + 0).to(tl.int32)
+    base_offset = tl.load(state_ptr + 1)
+    r = tl.randn(seed, base_offset + elem_idx)
+    tl.store(output_ptr + elem_idx, r, mask=mask)
+
+
+@triton.jit
+def advance_rng_state_kernel(
+    state_ptr,
+    advance_amount,
+):
+    """Advance the device-resident RNG offset `state_ptr[1]` by `advance_amount` on-device."""
+    cur = tl.load(state_ptr + 1)
+    tl.store(state_ptr + 1, cur + advance_amount)

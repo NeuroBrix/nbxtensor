@@ -498,6 +498,12 @@ def bernoulli(input, *, generator=None, out=None)
     # 0 or 1 per entry, 1 with the probability the entry holds (op `bernoulli`).
 def multinomial(input, num_samples, replacement=False, *, generator=None, out=None)
     # `num_samples` indices drawn per row of `input`, each with the probability its weight holds (op `multinomial`).
+def manual_seed(seed: int, device=None) -> None
+    # Set the device RNG seed and reset offset to 0 in place, preserving the buffer address.
+def is_rng_graph_capturable() -> bool
+    # Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture.
+def device_rng_state(device=None)
+    # Return the persistent int64[2] device-resident [seed, offset] tensor for device.
 def rand(*size, dtype=None, device=None, out=None)
     # Draw uniform `[0, 1)` random values of `size` from the run stream (op `rand`).
 def randn(*size, dtype=None, device=None, out=None)
@@ -4835,6 +4841,9 @@ class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded ho
     .initial_seed -> int   .algorithm = "mt19937"
     def normal(self, shape) -> np.ndarray                 # float32, torch's `randn`
     def uniform(self, shape) -> np.ndarray                # float32 in [0, 1), torch's `rand`
+def device_rng_state(device=None) -> Tensor               # persistent int64[2] [seed, offset] device state tensor
+def manual_seed(seed: int, device=None) -> None           # update device RNG state [seed, 0] in place (same buffer address)
+def is_rng_graph_capturable() -> bool                     # True when device RNG state is persistent for graph capture
     def integers(self, low, high, shape) -> np.ndarray    # int64 in [low, high), torch's `randint`; a range of 2^32 or
         # more refused
 ```
@@ -5336,6 +5345,14 @@ def provide(name: str, fn: Callable) -> None   # The application provides servic
 ```python
 class MT19937   # The generator as torch's CPU `Generator` runs it: `manual_seed(s)` = `init_genrand(s & 0xffffffff)`.
 def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray   # A fresh generator seeded with `seed`, its first `prod(shape)` normals reshaped — the vendor's
+```
+
+### `nbxtensor.random.device_rng`
+
+```python
+def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
+def manual_seed(seed: int, device=None) -> None   # Set the device RNG seed and reset offset to 0 in place, preserving the buffer address.
+def is_rng_graph_capturable() -> bool   # Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture.
 ```
 
 ### `nbxtensor.random.rng_pin`
