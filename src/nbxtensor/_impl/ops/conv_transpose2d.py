@@ -160,8 +160,9 @@ def _col2im1d_recipe(S):
     def launch(stride, K, pad, L_in, L_out):
         """The launch of that geometry."""
         args = {name: S.carry(name, v) for name, v in
-                (("C_out", C_out), ("K", K), ("L_in", L_in), ("L_out", L_out), ("stride", stride), ("pad", pad),
-                 ("dilation", 1), ("g", 1), ("s_prime", stride), ("inv_d", 0 if stride == 1 else 1))}
+                (("C_out", C_out), ("K", K), ("L_in", L_in), ("L_out", L_out), ("stride", stride), ("pad", pad))}
+        for name in ("dilation", "g", "s_prime", "inv_d"):
+            args[name] = S.int(name, 2)
         args["y_ptr"] = S.buf("y_ptr", L_in * C_out * K)
         args["out_ptr"] = S.buf("out_ptr", C_out * L_out)
         return args, (C_out, per_tile(L_out))
