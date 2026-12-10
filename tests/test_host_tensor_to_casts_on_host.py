@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ctypes
 import numpy as np
-import pytest
 
 from nbxtensor.dtype import DType
 from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits

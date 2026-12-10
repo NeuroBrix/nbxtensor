@@ -1822,7 +1822,7 @@ class Tensor(_TensorBase):
         if self._dtype not in np_dtype_map or target not in np_dtype_map:
             raise RuntimeError(f"host Tensor.to() does not support {self._dtype} -> {target}")
         dst = Tensor.empty_host(self._shape, target, pinned=self._pinned)
-        if self._numel == 0:
+        if self._numel == 0:  # Empty host tensors may carry data_ptr == 0
             return dst
         src = self if self._contig else self._contiguous_cpu()
         buf = (ctypes.c_uint8 * src._nbytes).from_address(src.data_ptr())
@@ -1834,8 +1834,6 @@ class Tensor(_TensorBase):
             out_c = np.ascontiguousarray(np.where(np.isfinite(f32), np.clip(f32, -65504.0, 65504.0), f32), dtype=np.float16)
         elif target == DType.bfloat16:
             out_c = f32_to_bf16_bits(arr.astype(np.float32, copy=False))
-        elif target == DType.bool_:
-            out_c = np.ascontiguousarray(arr.astype(np.bool_)).view(np.uint8)
         else:
             out_c = np.ascontiguousarray(arr, dtype=np_dtype_map[target])
         ctypes.memmove(dst.data_ptr(), out_c.ctypes.data, dst._nbytes)
