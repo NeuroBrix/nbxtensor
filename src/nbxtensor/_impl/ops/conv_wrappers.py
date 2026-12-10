@@ -1385,12 +1385,17 @@ def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, strid
         raise ValueError(f"col2im: expected 2D or 3D input, got {input.ndim}D with shape {tuple(input.shape)}")
 
     def _pair_int(v, name, min_val=1):
+        def _as_int(val):
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise TypeError(f"col2im: {name} must be an int or 2-tuple of ints, got {v!r}")
+            return val
+
         if isinstance(v, (list, tuple)):
             if len(v) != 2:
                 raise ValueError(f"col2im: {name} must have length 2, got {v!r}")
-            a, b = int(v[0]), int(v[1])
+            a, b = _as_int(v[0]), _as_int(v[1])
         else:
-            a = b = int(v)
+            a = b = _as_int(v)
         if a < min_val or b < min_val:
             raise ValueError(f"col2im: {name} values must be >= {min_val}, got ({a}, {b})")
         return a, b

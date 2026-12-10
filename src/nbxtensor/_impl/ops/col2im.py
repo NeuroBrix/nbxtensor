@@ -76,7 +76,7 @@ def col2im_kernel(
             ckk = c_kk_base + kh * KW + kw
             col_off = col_base_n + ckk * stride_ckk + l * stride_l
             val = tl.load(col_ptr + col_off, mask=valid, other=0.0).to(tl.float32)
-            acc += tl.where(valid, val, 0.0)
+            acc += val
 
     out_base = n * (C * OH * OW) + c * (OH * OW)
     tl.store(out_ptr + out_base + hw, acc.to(out_ptr.dtype.element_ty), mask=hw_mask)
