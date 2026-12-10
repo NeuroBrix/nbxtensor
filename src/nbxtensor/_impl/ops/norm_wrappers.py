@@ -567,9 +567,8 @@ def normal_wrapper(*args, **kwargs) :
         n = output.numel()
         if n == 0:
             return output
-        seed = _rnd._draw_seed()
-        set_device(output)
-        randn_kernel[_ew._1d_grid(n)](output, n, seed, **_ew_meta(n))
+        from nbxtensor._impl.ops.rand_op import randn_state_kernel
+        _rnd._launch_state_rng(randn_state_kernel, output, n, stateless_kernel=randn_kernel)
     # Transform N(0,1) → N(mean, std)
     if std != 1.0:
         output.mul_(std)

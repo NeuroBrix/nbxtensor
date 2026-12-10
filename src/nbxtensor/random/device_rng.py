@@ -10,12 +10,24 @@ from nbxtensor.tensor import Tensor
 
 _DEVICE_STATES: Dict[Tuple[str, int], Tensor] = {}
 _PENDING_SEEDS: Dict[Tuple[str, int], int] = {}
+_SEED_MASK_31 = 0x7FFFFFFF
+
+
+def _default_device_pair() -> Tuple[str, int]:
+    """Resolve the active backend kind and current ordinal without hardcoding a backend."""
+    from nbxtensor import device as _dev
+    kind = str(_dev.gpu_backend())
+    try:
+        idx = int(_dev.current())
+    except Exception:
+        idx = 0
+    return (kind, idx)
 
 
 def _device_key(device: Any = None) -> Tuple[str, int]:
-    """Normalize `device` to `(kind, index)` without opening a device runtime."""
+    """Normalize `device` to `(kind, index)` using the active backend when `device` is None."""
     if device is None:
-        return ("cuda", 0)
+        return _default_device_pair()
     if hasattr(device, "kind") and hasattr(device, "index"):
         return (str(device.kind), int(device.index))
     s = str(device)
@@ -26,7 +38,7 @@ def _device_key(device: Any = None) -> Tuple[str, int]:
 
 
 def _default_seed() -> int:
-    return int(secrets.randbits(63))
+    return int(secrets.randbits(31))
 
 
 def device_rng_state(device: Any = None) -> Tensor:
@@ -34,7 +46,7 @@ def device_rng_state(device: Any = None) -> Tensor:
     key = _device_key(device)
     state = _DEVICE_STATES.get(key)
     if state is None:
-        seed = _PENDING_SEEDS.pop(key, _default_seed())
+        seed = _PENDING_SEEDS.pop(key, _default_seed()) & _SEED_MASK_31
         target = f"{key[0]}:{key[1]}"
         arr = np.array([int(seed), 0], dtype=np.int64)
         state = Tensor.from_numpy(arr, device=target)
@@ -43,9 +55,14 @@ def device_rng_state(device: Any = None) -> Tensor:
 
 
 def manual_seed(seed: int, device: Any = None) -> None:
-    """Set the device RNG seed and reset offset to 0 in place, preserving the buffer address."""
+    """Seed the device-resident RNG state (`[seed, 0]`) in place, preserving the buffer address.
+
+    This seeds only the device-resident RNG state used by graph-capturable device draws (not the
+    host run stream `nbxtensor.random.set_run_seed` or pinned draw). The seed is reduced modulo
+    `2**31` to match the 32-bit Philox seed width; the Philox offset wraps modulo `2**32`.
+    """
     key = _device_key(device)
-    s = int(seed)
+    s = int(seed) & _SEED_MASK_31
     state = _DEVICE_STATES.get(key)
     if state is not None:
         fresh = Tensor.from_numpy(np.array([s, 0], dtype=np.int64), device=state.device)

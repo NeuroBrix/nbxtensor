@@ -4841,9 +4841,6 @@ class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded ho
     .initial_seed -> int   .algorithm = "mt19937"
     def normal(self, shape) -> np.ndarray                 # float32, torch's `randn`
     def uniform(self, shape) -> np.ndarray                # float32 in [0, 1), torch's `rand`
-def device_rng_state(device=None) -> Tensor               # persistent int64[2] [seed, offset] device state tensor
-def manual_seed(seed: int, device=None) -> None           # update device RNG state [seed, 0] in place (same buffer address)
-def is_rng_graph_capturable() -> bool                     # True when device RNG state is persistent for graph capture
     def integers(self, low, high, shape) -> np.ndarray    # int64 in [low, high), torch's `randint`; a range of 2^32 or
         # more refused
 ```
