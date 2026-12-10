@@ -14,14 +14,9 @@ _SEED_MASK_31 = 0x7FFFFFFF
 
 
 def _default_device_pair() -> Tuple[str, int]:
-    """Resolve the active backend kind and current ordinal without hardcoding a backend."""
+    """Resolve the active backend kind and current ordinal."""
     from nbxtensor import device as _dev
-    kind = str(_dev.gpu_backend())
-    try:
-        idx = int(_dev.current())
-    except Exception:
-        idx = 0
-    return (kind, idx)
+    return (str(_dev.gpu_backend()), int(_dev.current()))
 
 
 def _device_key(device: Any = None) -> Tuple[str, int]:
@@ -72,7 +67,10 @@ def manual_seed(seed: int, device: Any = None) -> None:
 
 
 def is_rng_graph_capturable() -> bool:
-    """Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture."""
+    """Return True when device RNG draws use the persistent device state without host run-stream or pin overrides."""
+    from nbxtensor.random import rng_pin, rng_stream
+    if rng_stream.active() or rng_pin.pinned_seed() is not None:
+        return False
     return True
 
 

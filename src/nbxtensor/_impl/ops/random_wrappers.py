@@ -220,21 +220,6 @@ def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
 # RNG OPS — Random number generation via Triton kernels
 # ===========================================================================
 
-def _draw_seed() -> int:
-    """Per-draw Philox kernel seed for the random wrappers.
-
-    Run-scoped stream when armed (reproducible, --seed-driven; the Triton
-    mirror of the compiled engine's run-scoped generator — see
-    nbxtensor/random/rng_stream.py), else the historical unseeded fallback. The
-    NBX_FORCE_RAND_SEED pin (rng_pin) is checked by the callers BEFORE any
-    kernel draw and keeps precedence over this stream.
-    """
-    from nbxtensor.random import rng_stream
-    if rng_stream.active():
-        return rng_stream.next_seed()
-    return __import__("random").randint(0, 2**31 - 1)
-
-
 def _launch_state_rng(kernel, output: Tensor, n: int, *, stateless_kernel=None) -> None:
     """Launch a graph-capturable RNG kernel using the device-resident `(seed, offset)` state tensor.
 
@@ -345,11 +330,11 @@ def uniform_wrapper(x, low: float = 0.0, high: float = 1.0,
     if n == 0:
         return x
     _launch_state_rng(rand_state_kernel, x, n, stateless_kernel=rand_kernel)
-    # Transform [0,1) → [low, high)
+    # Transform [0,1) → [low, high) in place
     if high - low != 1.0:
-        x.mul_(high - low)
+        x.copy_(_ew.mul(x, high - low))
     if low != 0.0:
-        x.add_(low)
+        x.copy_(_ew.add(x, low))
     return x
 
 

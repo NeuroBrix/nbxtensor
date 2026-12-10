@@ -109,6 +109,7 @@ def randn_state_kernel(
     tl.store(output_ptr + elem_idx, r, mask=mask)
 
 
+@kernel_identity("rand.advance_rng_state")
 @triton.jit
 def advance_rng_state_kernel(
     state_ptr,

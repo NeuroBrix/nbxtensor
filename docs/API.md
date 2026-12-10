@@ -5348,7 +5348,7 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 
 ```python
 def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
-def manual_seed(seed: int, device=None) -> None   # Set the device RNG seed and reset offset to 0 in place, preserving the buffer address.
+def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool   # Return True when device random number generators maintain their state in a persistent device buffer suitable for graph capture.
 ```
 

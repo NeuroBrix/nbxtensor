@@ -71,6 +71,19 @@ def test_public_capability_and_exports() -> None:
     assert nbx_random.is_rng_graph_capturable() is True
 
 
+def test_is_rng_graph_capturable_false_when_stream_or_pin_active(monkeypatch) -> None:
+    try:
+        rng_stream.set_run_seed(7)
+        assert nbxtensor.is_rng_graph_capturable() is False
+    finally:
+        rng_stream.set_run_seed(None)
+    assert nbxtensor.is_rng_graph_capturable() is True
+
+    from nbxtensor.random import rng_pin
+    monkeypatch.setattr(rng_pin, "pinned_seed", lambda: 123)
+    assert nbxtensor.is_rng_graph_capturable() is False
+
+
 def test_default_device_resolves_to_active_backend_metal(monkeypatch) -> None:
     device_rng._DEVICE_STATES.clear()
     device_rng._PENDING_SEEDS.clear()
@@ -168,6 +181,31 @@ def test_rng_stream_precedence_for_uniform_and_multinomial(monkeypatch) -> None:
     device_rng.manual_seed(55, device="cuda:0")
     random_wrappers._launch_state_rng(_StateProxy(), _FakeOut(), 4, stateless_kernel=_StatelessProxy())
     assert calls[2] == ("state", 55, 4)
+
+
+def test_uniform_in_place_transform_uses_ew_mul_and_add(monkeypatch) -> None:
+    class _Buf:
+        device = "cuda:0"
+        def __init__(self, vals):
+            self.arr = np.array(vals, dtype=np.float32)
+        def contiguous(self):
+            return self
+        def numel(self):
+            return self.arr.size
+        def copy_(self, src):
+            np.copyto(self.arr, src.arr)
+            return self
+
+    monkeypatch.setattr(random_wrappers._core, "_ensure_cuda", lambda t: t)
+    monkeypatch.setattr(random_wrappers, "_launch_state_rng",
+                        lambda _k, out, _n, stateless_kernel=None: out.arr.__setitem__(slice(None), [0.25, 0.5]))
+    monkeypatch.setattr(random_wrappers._ew, "mul", lambda a, s: _Buf(a.arr * s))
+    monkeypatch.setattr(random_wrappers._ew, "add", lambda a, s: _Buf(a.arr + s))
+
+    buf = _Buf([0.0, 0.0])
+    out = random_wrappers.uniform_wrapper(buf, low=2.0, high=6.0)
+    assert out is buf
+    np.testing.assert_allclose(buf.arr, np.array([3.0, 4.0], dtype=np.float32))
 
 
 def test_bernoulli_and_normal_route_through_launch_state_rng(monkeypatch) -> None:
@@ -278,8 +316,8 @@ def test_replay_with_identical_launch_args_produces_distinct_draws_and_reproduce
 
 
 @pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
-def test_cuda_graph_capture_and_replay_rng_ops() -> None:
-    """Card proof: rand/randn/uniform_/multinomial/bernoulli/normal advance on device and replay cleanly."""
+def test_cuda_graph_capture_and_replay_state_rng_kernels() -> None:
+    """Card proof: rand/randn/uniform_/multinomial/bernoulli/normal consecutive draws & reseed, plus CUDA Graph capture/replay of rand_state_kernel + advance_rng_state_kernel (launcher._stream bound to capture stream)."""
     from nbxtensor._impl.ops import elementwise_wrappers as ew
     from nbxtensor._impl.ops import norm_wrappers as nw
     from nbxtensor._impl.ops import rand_op
@@ -289,7 +327,9 @@ def test_cuda_graph_capture_and_replay_rng_ops() -> None:
     _ = nbxtensor.rand((8,))
     _ = nbxtensor.randn((8,))
     u = nbxtensor.empty((8,), dtype=DType.float32)
-    random_wrappers.uniform_wrapper(u, 0.0, 1.0)
+    random_wrappers.uniform_wrapper(u, 2.0, 5.0)
+    u_vals = u.numpy()
+    assert np.all((u_vals >= 2.0) & (u_vals < 5.0))
     probs = nbxtensor.tensor(np.array([[0.1, 0.2, 0.3, 0.4]], dtype=np.float32))
     _ = random_wrappers.multinomial_wrapper(probs, 1)
     p = nbxtensor.tensor(np.full((8,), 0.5, dtype=np.float32))
