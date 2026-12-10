@@ -434,6 +434,8 @@ def capture() -> int:
 
 
 _STORED: List[Optional[Dict[str, Dict]]] = [None]     # the artifact, read once per process (`_stored`)
+_STORED_BY_QUAL: List[Optional[Dict[str, List[Tuple[str, Dict]]]]] = [None]
+_STORED_BY_QUAL_SRC: List[Optional[Dict[str, Dict]]] = [None]
 _SEEDED_TUNERS: set = set()                           # id() of every tuner the artifact was offered to
 
 
@@ -473,20 +475,39 @@ def _stored() -> Dict[str, Dict]:
                 _STORED[0] = json.load(f) if path is not None else {}
         except (OSError, ValueError):
             _STORED[0] = {}
+        _STORED_BY_QUAL[0] = None
     return _STORED[0]
 
 
+def _stored_by_qual() -> Dict[str, List[Tuple[str, Dict]]]:
+    """Lazy index over `_stored()`, mapping `qual` -> list of `(k, v)` entries."""
+    stored = _stored()
+    if _STORED_BY_QUAL[0] is None or _STORED_BY_QUAL_SRC[0] is not stored:
+        idx: Dict[str, List[Tuple[str, Dict]]] = {}
+        for k, v in stored.items():
+            q, sep, _ = k.partition("::")
+            if sep:
+                idx.setdefault(q, []).append((k, v))
+        _STORED_BY_QUAL[0] = idx
+        _STORED_BY_QUAL_SRC[0] = stored
+    return _STORED_BY_QUAL[0]
+
+
 def seed_late(at) -> int:
-    """The stored entries of ONE tuner the process-wide seed did not reach — its kernel module was imported after
-    the process's first autotuned launch (the paged decode attention, the MoE decode kernels: a serving daemon imports
-    them at its first request) — offered once, under `seed()`'s membership gate. Without it every new process
-    measured those kernels again although the artifact held their settings (2026-11-12: 357 stored entries of ten
-    kernels never seeded; every daemon said it was measuring). Returns the number seeded."""
+    """The stored entries of ONE tuner — offered once, under `seed()`'s membership gate, using the O(1)
+    `_stored_by_qual()` index. Without it every new process measured late-imported kernels again although the
+    artifact held their settings (2026-11-12: 357 stored entries of ten kernels never seeded; every daemon said
+    it was measuring). Returns the number seeded."""
     if id(at) in _SEEDED_TUNERS:
         return 0
     _SEEDED_TUNERS.add(id(at))
     qual = qual_of(at)
-    return 0 if qual is None else _seed_tuner(qual, at, _stored())
+    if qual is None:
+        return 0
+    entries = _stored_by_qual().get(qual, ())
+    if not entries:
+        return 0
+    return _seed_tuner(qual, at, dict(entries))
 
 
 def seed() -> int:
@@ -506,6 +527,7 @@ def seed() -> int:
     if _artifact_path() is None:
         return 0
     _STORED[0] = None                                 # the process-wide seed reads the artifact as it is now
+    _STORED_BY_QUAL[0] = None
     return _seed_entries(_stored())
 
 

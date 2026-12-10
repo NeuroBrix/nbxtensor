@@ -94,8 +94,7 @@ def _describe(value: Any) -> Tuple[str, Any]:
     """An argument as the worker rebuilds it for a compile: a pointer by its dtype and 16-byte alignment (what the
     binary is specialised on), anything else as it is."""
     if hasattr(value, "data_ptr") and hasattr(value, "dtype"):
-        return ("ptr", (value.dtype, int(value.data_ptr()) % 16 == 0, tuple(int(d) for d in value.shape),
-                        tuple(int(s) for s in value.stride()), int(value.element_size())))
+        return ("ptr", (value.dtype, int(value.data_ptr()) % 16 == 0))
     return ("val", value)
 
 
@@ -104,11 +103,23 @@ def _launch_only(kernel) -> set:
     (`grid`, `warmup` in Triton 3.x — an autotuner's launch hands them on), read from its signature, never listed
     here; a compile handed `grid` refuses it ("Keyword argument grid was specified but unrecognised", the reference Apple Silicon host 23/11,
     the second fault the dead worker of C16 had hidden)."""
+    try:
+        cached = kernel.__dict__.get("_nbx_launch_only")
+        if cached is not None:
+            return cached
+    except AttributeError:
+        pass
     import inspect
     run = getattr(type(kernel), "run", None)
     if run is None:                         # a stand-in that launches nothing: it takes no launch keyword either
-        return set()
-    return {n for n, p in inspect.signature(run).parameters.items() if p.kind is p.KEYWORD_ONLY}
+        result = set()
+    else:
+        result = {n for n, p in inspect.signature(run).parameters.items() if p.kind is p.KEYWORD_ONLY}
+    try:
+        kernel.__dict__["_nbx_launch_only"] = result
+    except AttributeError:
+        pass
+    return result
 
 
 _UNNAMED_SAID: set = set()
@@ -119,6 +130,12 @@ def _named(kernel) -> bool:
     and its attribute of that name holding this very function. A kernel written outside a module (a test's inline
     kernel renamed into `nbxtensor.tests`) cannot be handed to a worker: it is compiled in-process, unbounded, said
     once by name — never a worker sent to die on a module it cannot import (C16)."""
+    try:
+        cached = kernel.__dict__.get("_nbx_named")
+        if cached is not None:
+            return cached
+    except AttributeError:
+        pass
     import importlib.util
     module = kernel.fn.__module__
     try:
@@ -130,6 +147,10 @@ def _named(kernel) -> bool:
         _UNNAMED_SAID.add(kernel.__name__)
         print(f"[autotune] {kernel.__name__}: its module {module!r} does not name it for a worker: its candidates "
               f"compile in-process, unbounded", file=sys.stderr)
+    try:
+        kernel.__dict__["_nbx_named"] = named
+    except AttributeError:
+        pass
     return named
 
 
@@ -292,7 +313,7 @@ def compile_in_worker(where: str, target=None) -> None:
         launcher.bind_target(GPUTarget(target[0], target[1], int(target[2])))
     spec = pickle.load(open(os.path.join(where, "compile.pkl"), "rb"))
     kernel = jit_of(getattr(importlib.import_module(spec["module"]), spec["name"]))
-    rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], d[1][2], d[1][3], d[1][4])  # noqa: E731
+    rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], (), (), 0)  # noqa: E731
                          if d[0] == "ptr" else d[1])
     try:
         launcher.compile_only(kernel, tuple(rebuild(d) for d in spec["args"]),

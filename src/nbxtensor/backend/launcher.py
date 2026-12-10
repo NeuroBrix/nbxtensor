@@ -1464,15 +1464,53 @@ def _bind(kernel, args, kwargs) -> tuple:
     return kwargs, bound_args, specialization, options
 
 
-def _compile(kernel, backend, kwargs, bound_args, specialization, options) -> tuple:
+def _is_triton_disk_cache_hit(kernel, backend, kwargs, bound_args, specialization, options):
+    """Return `(True, (src, signature, compile_options))` when Triton's on-disk cache already holds this
+    specialization, else `(False, (src, signature, compile_options))` (or `(False, None)` on error /
+    `always_compile`)."""
+    try:
+        import hashlib
+        from triton import knobs
+        if knobs.compilation.always_compile:
+            return False, None
+        from triton.compiler.compiler import get_cache_key, get_cache_invalidating_env_vars
+        from triton.runtime.cache import get_cache_manager, _base32
+        packed_options, signature, constexprs, attrs = kernel._pack_args(
+            backend, kwargs, bound_args, specialization, options
+        )
+        src = _source(kernel, signature, constexprs, attrs)
+        extra_options = src.parse_options()
+        parsed_options = backend.parse_options(dict(packed_options.__dict__ or {}, **extra_options))
+        key = get_cache_key(src, backend, parsed_options, env_vars=get_cache_invalidating_env_vars())
+        if knobs.runtime.add_stages_inspection_hook is not None:
+            inspect_stages_key, _ = knobs.runtime.add_stages_inspection_hook()
+            key += inspect_stages_key
+        h = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        metadata_filename = f"{src.name[:150]}.json"
+        if knobs.cache.manager_class is None:
+            cache_root = knobs.cache.dir
+            if not cache_root or not os.path.exists(os.path.join(cache_root, _base32(h), f"__grp__{metadata_filename}")):
+                return False, (src, signature, packed_options.__dict__)
+        fn_cache_manager = get_cache_manager(h)
+        group = fn_cache_manager.get_group(metadata_filename)
+        return bool(group and metadata_filename in group), (src, signature, packed_options.__dict__)
+    except Exception:
+        return False, None
+
+
+def _compile(kernel, backend, kwargs, bound_args, specialization, options, prebuilt=None) -> tuple:
     """(Triton's compiled kernel, its signature): Triton's compiler run for the engine's target, which writes every
     artefact into Triton's on-disk cache before it returns. Nothing is loaded and no device context is needed: the
     target is a device ATTRIBUTE (`_compute_capability`), read without one. Refused by name for what the launcher
     cannot launch (cluster launches, scratch memory)."""
     from triton.compiler import compile as triton_compile
-    options, signature, constexprs, attrs = kernel._pack_args(backend, kwargs, bound_args, specialization, options)
-    src = _source(kernel, signature, constexprs, attrs)
-    compiled = triton_compile(src, target=target(), options=options.__dict__)
+    if prebuilt is not None:
+        src, signature, compile_options = prebuilt
+    else:
+        packed_options, signature, constexprs, attrs = kernel._pack_args(backend, kwargs, bound_args, specialization, options)
+        src = _source(kernel, signature, constexprs, attrs)
+        compile_options = packed_options.__dict__
+    compiled = triton_compile(src, target=target(), options=compile_options)
     md = compiled.metadata
     if getattr(md, "num_ctas", 1) != 1:
         raise RuntimeError("NeuroBrix launcher: cluster launches (num_ctas > 1) are not implemented")
@@ -1534,9 +1572,17 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     key = (_COMPUTE_CACHE_KEY(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
-        from nbxtensor.backend.compile_bound import precompile
-        precompile(kernel, asked_args, asked_kwargs)
-        compiled, signature = _compile(kernel, backend, kwargs, bound_args, specialization, options)
+        disk_hit, prebuilt = _is_triton_disk_cache_hit(
+            kernel, backend, kwargs, bound_args, specialization, options
+        )
+        if not disk_hit:
+            from nbxtensor.backend.compile_bound import precompile
+            precompile(kernel, asked_args, asked_kwargs)
+        compiled, signature = (
+            _compile(kernel, backend, kwargs, bound_args, specialization, options, prebuilt=prebuilt)
+            if prebuilt is not None
+            else _compile(kernel, backend, kwargs, bound_args, specialization, options)
+        )
         md = compiled.metadata
         drv = active_driver()
         artifact = compiled.asm.get(drv.artifact_kind)
@@ -1754,7 +1800,12 @@ def launch(kernel, grid, *args, **kwargs):
                 _DEVICE_ALLOCATOR = _DA
             dev = int(_DEVICE_ALLOCATOR.get_device())
         try:
-            kw_key = tuple(sorted(kwargs.items())) if kwargs else ()
+            if not kwargs:
+                kw_key = ()
+            elif len(kwargs) == 1:
+                kw_key = (next(iter(kwargs.items())),)
+            else:
+                kw_key = tuple(sorted(kwargs.items()))
             ptable = _param_table(kernel)
             sig = _NATIVE.fast_arg_sig_u128(args, kernel.__dict__["_nbx_param_modes"])
             if sig is None:
@@ -3037,11 +3088,34 @@ def _is_ours(jit_fn) -> bool:
     breaks a working library while passing one through only forgoes a check that was
     never ours to make.
     """
+    try:
+        cached = jit_fn.__dict__.get("_nbx_is_ours")
+        if cached is not None:
+            return cached
+    except AttributeError:
+        pass
     fn = getattr(jit_fn, "fn", None)
     module = getattr(fn, "__module__", None) or getattr(jit_fn, "__module__", None)
     if not isinstance(module, str):
-        return False
-    return any(module == p or module.startswith(p + ".") for p in _OWN_PACKAGES)
+        ours = False
+    else:
+        ours = any(module == p or module.startswith(p + ".") for p in _OWN_PACKAGES)
+    try:
+        jit_fn.__dict__["_nbx_is_ours"] = ours
+    except AttributeError:
+        pass
+    return ours
+
+
+class _GridLauncher:
+    __slots__ = ("_kernel", "_grid")
+
+    def __init__(self, kernel, grid):
+        self._kernel = kernel
+        self._grid = grid
+
+    def __call__(self, *args, **kwargs):
+        return launch(self._kernel, self._grid, *args, **kwargs)
 
 
 def install(force: Optional[bool] = None) -> bool:
@@ -3084,7 +3158,7 @@ def install(force: Optional[bool] = None) -> bool:
         if not _is_ours(self):
             _c_compiler.ensure()        # Triton's own driver builds a C helper: its compiler found first, or refused by name
             return _upstream_getitem(self, grid)
-        return lambda *args, **kwargs: launch(self, grid, *args, **kwargs)
+        return _GridLauncher(self, grid)
 
     def run(self, *args, grid=None, warmup=False, **kwargs):
         """`JITFunction.run` is the Autotuner's launch path (every autotuned
