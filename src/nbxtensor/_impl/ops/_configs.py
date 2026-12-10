@@ -90,7 +90,6 @@ def nbx_autotune(*args, **kwargs):
 
 # Said once per process, the first time the autotuner actually measures.
 _SWEEP_ANNOUNCED = [False]
-_SEEDED = [False]
 
 _SWEEP_NOTICE = (
     "First run for these tensor shapes on this machine: measuring kernel configurations once "
@@ -99,20 +98,17 @@ _SWEEP_NOTICE = (
 
 
 def _seed(tuned) -> None:
-    """The machine's stored settings into the tuners, the certified directory first: every tuner already loaded at
-    the process's first autotuned launch, then — once each — a tuner whose module was imported later (a serving
-    daemon's paged decode and MoE decode kernels: unseeded, every daemon measured them again, 2026-11-12)."""
+    """Lazily seed the machine's stored settings into `tuned` on its first launch, the certified directory first."""
+    if getattr(tuned, "_nbx_seeded", False):   # fast-path avoids per-call imports; seed_late also gates by _SEEDED_TUNERS
+        return
+    tuned._nbx_seeded = True
     from nbxtensor.ops import autotune_cache as _atc
     from nbxtensor.ops import autotune_certified as _cert_mode
     try:
-        if not _SEEDED[0]:
-            _SEEDED[0] = True
-            _cert_mode.note_local(_atc.seed())
-            _cert_mode.override_seeded()   # the directory first, even on a warm machine
         _n = _atc.seed_late(tuned)
         if _n:
             _cert_mode.note_local(_n)
-            _cert_mode.override_seeded([(_atc.qual_of(tuned), tuned)])   # the directory first, here too
+            _cert_mode.override_seeded([(_atc.qual_of(tuned), tuned)])  # the directory first, even on a warm machine
     except Exception:                      # the replay cache is an optimisation, never a failure source
         pass
 

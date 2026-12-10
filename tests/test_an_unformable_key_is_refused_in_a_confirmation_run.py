@@ -36,7 +36,6 @@ def unformable(monkeypatch):
     def _raise(*a, **k):
         raise KeyError("an argument the key names is absent")
     monkeypatch.setattr(_atc, "key_of", _raise)
-    monkeypatch.setattr(_configs, "_SEEDED", [True])
 
 
 def test_an_unformable_key_fails_a_confirmation_run(unformable, monkeypatch):
