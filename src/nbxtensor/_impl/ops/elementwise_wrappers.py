@@ -31,6 +31,7 @@ from nbxtensor._impl.ops.silu import silu_forward_kernel
 from nbxtensor._impl.ops.gelu import gelu_forward_kernel
 from nbxtensor._impl.ops.sigmoid import sigmoid_forward_kernel
 from nbxtensor._impl.ops.tanh import tanh_forward_kernel
+from nbxtensor._impl.ops.lstm import lstm_cell_step_kernel
 from nbxtensor._impl.ops.hardsigmoid import hardsigmoid_forward_kernel
 from nbxtensor._impl.ops.hardswish import hardswish_forward_kernel
 from nbxtensor._impl.ops.leaky_relu import leaky_relu_forward_kernel
@@ -2252,26 +2253,45 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
 
 
 def _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
-    """`_lstm_run_direction`'s body, under the conservative store."""
+    """`_lstm_run_direction`'s body, under the conservative store (fused gate+state step, pre-allocated output)."""
+    B = x.shape[0]
     T = x.shape[1]
     H = hidden
     Wx = _la.matmul_wrapper(x, w_ih_t)                       # [B, T, 4H]
-    if b_ih is not None:
-        Wx = add(Wx, b_ih)                                # broadcast [4H]
-    outs = [None] * T
+    if b_ih is not None and b_hh is not None:
+        Wx = add(Wx, add(b_ih, b_hh))                        # fold both biases once outside the loop
+    elif b_ih is not None:
+        Wx = add(Wx, b_ih)
+    elif b_hh is not None:
+        Wx = add(Wx, b_hh)
+    out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.dtype)
+    if T == 0:
+        return out, h, c
+    # Two ping-pong buffer pairs keep the caller's h0/c0 untouched at step 0
+    # and prevent input/output aliasing between consecutive timesteps.
+    h_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
+              _nt.empty((B, H), device=Wx.device, dtype=Wx.dtype))
+    c_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
+              _nt.empty((B, H), device=Wx.device, dtype=Wx.dtype))
+    h_curr, c_curr = h, c
+    BLOCK_H = 256
+    grid = (B, triton.cdiv(H, BLOCK_H))
     step_range = range(T - 1, -1, -1) if reverse else range(T)
-    for t in step_range:
-        gates = add(Wx.select(1, t), _la.matmul_wrapper(h, w_hh_t))   # [B, 4H]
-        if b_hh is not None:
-            gates = add(gates, b_hh)
-        i_gate = sigmoid_wrapper(gates.narrow(1, 0, H))
-        f_gate = sigmoid_wrapper(gates.narrow(1, H, H))
-        g_gate = tanh_wrapper(gates.narrow(1, 2 * H, H))
-        o_gate = sigmoid_wrapper(gates.narrow(1, 3 * H, H))
-        c = add(mul(f_gate, c), mul(i_gate, g_gate))      # f*c + i*g_
-        h = mul(o_gate, tanh_wrapper(c))                  # o*tanh(c)
-        outs[t] = h.unsqueeze(1)                          # [B, 1, H]
-    return _nt.cat(outs, dim=1), h, c               # [B, T, H]
+    for idx, t in enumerate(step_range):
+        hh = _la.matmul_wrapper(h_curr, w_hh_t)
+        wx_t = Wx.select(1, t)
+        out_t = out.select(1, t)
+        h_next = h_bufs[idx & 1]
+        c_next = c_bufs[idx & 1]
+        lstm_cell_step_kernel[grid](
+            wx_t, hh, c_curr, h_next, c_next, out_t,
+            H,
+            wx_t.stride(0), hh.stride(0), c_curr.stride(0), c_next.stride(0),
+            h_next.stride(0), out_t.stride(0),
+            BLOCK_H=BLOCK_H,
+        )
+        h_curr, c_curr = h_next, c_next
+    return out, h_curr, c_curr                              # [B, T, H]
 
 
 def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
