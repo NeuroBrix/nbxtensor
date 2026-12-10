@@ -232,7 +232,8 @@ def masked_fill(x, mask, value: float) :
         mask = mask.expand(out_shape).contiguous()
     else:
         x, mask = x.contiguous(), mask.contiguous()
-    value = _core._to_scalar(value) if isinstance(value, Tensor) else value
+    if isinstance(value, Tensor):
+        return where_wrapper(mask, value.to(x.dtype).expand(x.shape).contiguous(), x)
     output = _nt.empty_like(x)
     set_device(x)
     masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
@@ -248,9 +249,7 @@ def is_nonzero_wrapper(x):
     the output back through tensor ops, so we return a 0-d Tensor
     (uint8) to match the graph's expected dtype surface.
     """
-    import numpy as np
-    val = x.item()
-    return Tensor.from_numpy(np.array(bool(val), dtype=np.uint8))
+    return _ew.ne(x.reshape(()), 0).to(DType.uint8)
 
 
 # ===========================================================================
@@ -735,7 +734,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             and values.numel() == 1):
         mask_b = idx.reshape([*list(idx.shape),
                               *([1] * (x.ndim - idx.ndim))])
-        fill_val = _core._to_scalar(values) if isinstance(values, Tensor) else float(values)
+        fill_val = values if isinstance(values, Tensor) else float(values)
         return masked_fill(x, mask_b, fill_val)
     if (("bool" in _idx_dtn or "uint8" in _idx_dtn)
             and list(idx.shape) == list(x.shape[:idx.ndim])):

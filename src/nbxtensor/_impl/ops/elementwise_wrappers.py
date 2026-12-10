@@ -947,6 +947,8 @@ def sub(a, b, alpha: float = 1.0) :
 
 def rsub(a, b) :
     """Reverse subtraction: b - a."""
+    if isinstance(b, Tensor):
+        return sub(b, a)
     a, _, _, n, dev_ctx, _ = _core._prepare_binary(a, a)  # just prepare a
     output = _nt.empty_like(a)
     rsub_forward_kernel[_1d_grid(n)](a, output, n, float(_core._to_scalar(b)), **_ew_meta(n))
@@ -955,8 +957,8 @@ def rsub(a, b) :
 
 def maximum_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
-    if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
-        b, scalar = _core._to_scalar(b), True
+    if scalar == "dev":  # keep 0-d device tensor on-device without .item() host sync
+        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
     if scalar:
         # scalar maximum: clamp_min
         clamp_min_forward_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
@@ -967,8 +969,8 @@ def maximum_wrapper(a, b) :
 
 def minimum_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
-    if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
-        b, scalar = _core._to_scalar(b), True
+    if scalar == "dev":  # keep 0-d device tensor on-device without .item() host sync
+        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
     if not scalar:
         minimum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     else:
@@ -1476,15 +1478,10 @@ def bitwise_and_wrapper(a, b) :
     # 35.8% drift vs compiled at native, uncond clean because the empty-prompt
     # mask is all-ones = inert).
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
-    if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
-        b, scalar = _core._to_scalar(b), True
     if scalar:
         # 0-dim / python-scalar operand (e.g. the built `mask.all() & qside`
         # opening the T5 extended-mask chain): materialize to a full tensor of
-        # a's dtype and run the tensor kernel. Cold path, exact for every
-        # dtype. The former code fed the 0-dim tensor straight to the flat
-        # kernel, reading a.numel() elements past its 1-element allocation
-        # (out-of-bounds, undefined values).
+        # a's dtype and run the tensor kernel without host .item() sync.
         b = _nt.empty_like(a).fill_(b)
     bitwise_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1493,8 +1490,6 @@ def bitwise_and_wrapper(a, b) :
 def bitwise_or_wrapper(a, b) :
     # Same universal binary contract as bitwise_and_wrapper (broadcast fix).
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
-    if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
-        b, scalar = _core._to_scalar(b), True
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
         b = _nt.empty_like(a).fill_(b)
@@ -1869,10 +1864,10 @@ def addr_wrapper(input, vec1, vec2,
 
 def clamp_min_wrapper(x, min_val) :
     """Clamp minimum: out = max(x, min_val)."""
+    if isinstance(min_val, Tensor):
+        return maximum_wrapper(x, min_val)
     x = x.contiguous()
     output = _nt.empty_like(x)
-    if isinstance(min_val, Tensor):
-        min_val = min_val.item()
     set_device(x)
     clamp_min_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), float(min_val), **_ew_meta(x.numel()))
     return output

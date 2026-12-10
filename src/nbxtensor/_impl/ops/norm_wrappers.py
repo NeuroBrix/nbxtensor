@@ -550,13 +550,11 @@ def normal_wrapper(*args, **kwargs) :
     """normal(mean, std, size) → N(mean, std) via Triton randn + transform."""
     from nbxtensor._impl.ops.rand_op import randn_kernel
     # ATen: normal(float mean, float std, SymInt[] size, ...)
-    mean = float(args[0]) if len(args) > 0 else kwargs.get('mean', 0.0)
-    std = float(args[1]) if len(args) > 1 else kwargs.get('std', 1.0)
+    raw_mean = args[0] if len(args) > 0 else kwargs.get('mean', 0.0)
+    raw_std = args[1] if len(args) > 1 else kwargs.get('std', 1.0)
+    mean = raw_mean if isinstance(raw_mean, Tensor) else float(raw_mean)
+    std = raw_std if isinstance(raw_std, Tensor) else float(raw_std)
     size = args[2] if len(args) > 2 else kwargs.get('size', [])
-    if isinstance(mean, Tensor):
-        mean = mean.item()
-    if isinstance(std, Tensor):
-        std = std.item()
     dtype = kwargs.get('dtype', DType.float32)
     device = kwargs.get('device', None)
     if device is None:

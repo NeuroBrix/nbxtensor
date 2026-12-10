@@ -335,10 +335,7 @@ def _meta_fill(x, value):
     # may be a non-contiguous view, e.g. a slice). Never mutate x in place: that
     # would corrupt other consumers of the input and (on a strided view) write the
     # wrong addresses under flat-indexed fill.
-    from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
-    if isinstance(value, Tensor):
-        value = value.item()
     if value is None:
         # Orphan scalar constant: an in-forward `mask[slice] = cnt` count baked
         # as a `param::constant` with NO data in the container, consumed by
