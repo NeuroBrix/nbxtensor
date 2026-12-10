@@ -61,7 +61,7 @@ def _route(monkeypatch, reading, a=DType.float16, b=DType.float16, M=256, N=512,
     LW._GEMM_ROUTE_CACHE.clear()
     op_a, op_b = _operand(a), _operand(b)
     unit_tile = LW._gemm_unit_tile(op_a, op_b, M, N)
-    return unit_tile, LW._gemm_route(tuner, (op_a, op_b), {}, unit_tile, M, N, 512)
+    return unit_tile, LW._gemm_route(tuner, (op_a, op_b), {}, unit_tile, M, N, 512, DType.float32)
 
 
 @pytest.mark.parametrize("dtype,rows_of", [(DType.float16, "mm"), (DType.float32, "fp32_split")])
@@ -114,7 +114,7 @@ def test_the_real_reading_of_an_entry_that_carries_no_unit_is_refused_by_name(mo
     LW._GEMM_ROUTE_CACHE.clear()
     op_a, op_b = _operand(DType.float16), _operand(DType.float16)
     unit_tile = LW._gemm_unit_tile(op_a, op_b, 256, 512)
-    tile = LW._gemm_route(MM.matmul_kernel, (op_a, op_b), {}, unit_tile, 256, 512, 512)
+    tile = LW._gemm_route(MM.matmul_kernel, (op_a, op_b), {}, unit_tile, 256, 512, 512, DType.float32)
     assert tile is not None and CERT.refused_unit_entries()
     CERT._UNIT_CHOICES.clear()
 

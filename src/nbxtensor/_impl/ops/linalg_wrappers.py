@@ -459,7 +459,7 @@ _MM_LAYOUTS_CACHE: dict[tuple, dict] = {}
 _NBX_MM_SHAPES = os.environ.get("NBX_MM_SHAPES") == "1"
 
 
-def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype=None, bias_dtype=None):
+def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype, bias_dtype=None):
     """The tile a GEMM the matrix unit can take (`unit_tile`, `_gemm_unit_tile`) runs at on the unit, or None for its
     FMA kernel. THE RULE decides, never a timing: a GEMM whose operands the profile's unit carries and whose rows fill
     its smallest tile runs on the unit, on every machine, with every certificate and with none (a certificate's

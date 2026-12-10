@@ -113,8 +113,6 @@ def test_addmm_wrapper_passes_explicit_scalars_to_gemm_route(monkeypatch):
     monkeypatch.setattr(LW, "_matmul_out_dtype", lambda a, M, force_fp32=False: DType.float32)
     monkeypatch.setattr(LW._nt, "empty", lambda shape, device=None, dtype=None: _FakeAddmmTensor(shape, dtype, device=device))
 
-    orig_route = LW._gemm_route
-
     def _spy_route(*args, **kwargs):
         seen.append((args, kwargs))
         return unit_tile
@@ -130,11 +128,10 @@ def test_addmm_wrapper_passes_explicit_scalars_to_gemm_route(monkeypatch):
     assert out.shape == (128, 32)
     assert len(seen) == 1
     pos_args, kw_args = seen[0]
-    # m, n, k, c_dtype, bias_dtype must be passed explicitly (pins addmm call-site against M1).
+    # Pins the addmm wrapper call-site: it must pass explicit scalars, never its output tensor.
     assert pos_args[4:7] == (128, 32, 64)
     assert kw_args["c_dtype"] == DType.float32
     assert kw_args["bias_dtype"] == DType.float16
-    assert callable(orig_route)
 
 
 def test_gemm_route_distinguishes_bias_dtype_and_promote_bias(monkeypatch):
