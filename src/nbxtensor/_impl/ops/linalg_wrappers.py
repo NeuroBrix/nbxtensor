@@ -459,7 +459,7 @@ _MM_LAYOUTS_CACHE: dict[tuple, dict] = {}
 _NBX_MM_SHAPES = os.environ.get("NBX_MM_SHAPES") == "1"
 
 
-def _gemm_route(tuner, args, kwargs, unit_tile):
+def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype, bias_dtype=None):
     """The tile a GEMM the matrix unit can take (`unit_tile`, `_gemm_unit_tile`) runs at on the unit, or None for its
     FMA kernel. THE RULE decides, never a timing: a GEMM whose operands the profile's unit carries and whose rows fill
     its smallest tile runs on the unit, on every machine, with every certificate and with none (a certificate's
@@ -478,26 +478,29 @@ def _gemm_route(tuner, args, kwargs, unit_tile):
     if _LAUNCH_OBSERVER_FN().active() or _CERT_MOD.certifying():
         return None
     split_a, split_b = unit_tile["split_a"], unit_tile["split_b"]
-    route_key = None
-    if len(args) >= 7:
-        route_key = (
-            id(tuner),
-            args[0].nbx_dtype, args[1].nbx_dtype,
-            args[3], args[4], args[5],
-            kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"), kwargs.get("PROMOTE_A"), kwargs.get("EPILOGUE"),
-            unit_tile["block_m"], unit_tile["block_n"], unit_tile["block_k"], split_a, split_b,
-        )
-        cached = _GEMM_ROUTE_CACHE.get(route_key)
-        if cached is not None:
-            return cached
+    # WHY explicit (m, n, k, c_dtype, bias_dtype) instead of positional args[3..5]:
+    # addmm_kernel passes its newly allocated output Tensor `c_b` at args[3]; keying on
+    # args[3] retained every addmm output in _GEMM_ROUTE_CACHE forever (~960 MB/step on
+    # Sana_1600M) and missed the cache on every call.
+    route_key = (
+        id(tuner),
+        args[0].nbx_dtype, args[1].nbx_dtype, c_dtype, bias_dtype,
+        int(m), int(n), int(k),
+        kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"),
+        kwargs.get("PROMOTE_A"), kwargs.get("PROMOTE_BIAS"),
+        kwargs.get("EPILOGUE"),
+        unit_tile["block_m"], unit_tile["block_n"], unit_tile["block_k"], split_a, split_b,
+    )
+    cached = _GEMM_ROUTE_CACHE.get(route_key)
+    if cached is not None:
+        return cached
     mu = _matrix_unit()
     split = split_a or split_b
     rows = (mu["fp32_split"] if split else mu)["mm"]
     rule_tile = {f: int(unit_tile[f]) for f in _CERT_MOD._UNIT_TILE_FIELDS}
     tile = _CERT_MOD.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows)
     res = {**tile, "split_a": split_a, "split_b": split_b}
-    if route_key is not None:
-        _GEMM_ROUTE_CACHE[route_key] = res
+    _GEMM_ROUTE_CACHE[route_key] = res
     return res
 
 
@@ -733,7 +736,7 @@ def mm(a, b, _epilogue: int = 0) :
         args = (a_b, b, c_b, rows, N, K, m_bucket, a_b.stride(0), a_b.stride(1), b.stride(0), b.stride(1),
                 c_b.stride(0), c_b.stride(1))
         kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=_epilogue)
-        tile = _gemm_route(matmul_kernel, args, kwargs, _mu_tile)
+        tile = _gemm_route(matmul_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype)
         if tile is not None:
             _gemm_m8n8k4(a_b, b, None, c_b, 1.0, 0.0, False, _epilogue, tile)
             continue
@@ -1027,7 +1030,7 @@ def addmm(bias, a, b,
                 c_b.stride(0), c_b.stride(1), alpha, beta)
         kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, PROMOTE_BIAS=promote_bias,
                       EPILOGUE=_epilogue)
-        tile = _gemm_route(addmm_kernel, args, kwargs, _mu_tile)
+        tile = _gemm_route(addmm_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype, bias_dtype=bias.nbx_dtype)
         if tile is not None:
             _gemm_m8n8k4(a_b, b, bias, c_b, alpha, beta, promote_bias, _epilogue, tile)
             continue
