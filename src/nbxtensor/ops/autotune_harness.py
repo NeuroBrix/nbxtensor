@@ -464,7 +464,7 @@ def _row_reduce(k):
     rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
     k.room.refuse([((rows, feat), x_dt), ((rows,), k.out_dt)], k.short)
     x = k.arr((rows, feat), x_dt)
-    red = k.short.split("_")[0]
+    red = k.short.split(".", 1)[0]
     fn = {"mean": RW.mean_wrapper, "sum": RW.sum_wrapper, "amax": RW.amax_wrapper}[red]
     return (lambda: fn(upload(x), -1)), (F.row_reduce_oracle(x, red) if k.values else None), "output_ptr"
 
@@ -512,7 +512,7 @@ def _align(k):
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor.memory.allocator import DeviceAllocator
-    kernel = k.short[len("moe_align_"):-len("_kernel")]
+    kernel = k.short.split(".", 1)[1]
     (at_bs, at_e, at_nb), out = _ALIGN_KEYS[kernel]
     bs = MOE_BLOCK_M if at_bs is None else int(k.key[at_bs])
     n_exp, nb = int(k.key[at_e]), class_floor("elements", int(k.key[at_nb]))

@@ -1,4 +1,4 @@
-"""Ratcheted CI gate: public modules declare __all__, and public symbols carry docstrings (#1959)."""
+"""Ratcheted CI gate: public modules declare __all__, and public symbols carry docstrings."""
 from __future__ import annotations
 
 import ast

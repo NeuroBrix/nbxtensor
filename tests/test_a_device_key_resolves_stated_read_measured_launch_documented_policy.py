@@ -54,7 +54,7 @@ def test_a_read_fact_fills_the_key_its_file_leaves_unstated():
 
 
 def test_documented_ranks_below_read():
-    """qa m2 / ORCH (3): a documented constant is not a read fact; where both exist, the read wins."""
+    """A documented constant is not a read fact; where both exist, the read fact wins."""
     out = merged({}, _answer({"state_page_granule_bytes": 256}, documented={"state_page_granule_bytes": 128}))
     assert _get(out, GRANULE) == 256
 
