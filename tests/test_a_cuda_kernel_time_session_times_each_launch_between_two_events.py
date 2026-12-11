@@ -295,11 +295,12 @@ def test_a_replay_that_would_launch_device_graphs_runs_its_launches_directly_ins
             pass
 
     plan = object.__new__(FrozenPlan)
-    plan.scan_slots, plan.graph_disabled, plan.arena_snapshot = None, False, []
+    plan.scan_slots, plan.graph_disabled, plan.arena_snapshot, plan._replays = None, False, [], 0
+    plan.replay(_Arena())
     plan.replay(_Arena())
     monkeypatch.setattr(cuda_profile, "SESSION", _session()[1])
     plan.replay(_Arena())
-    assert ran == ["graphs", "direct"]
+    assert ran == ["direct", "graphs", "direct"]
 
 
 # --- the refusals ------------------------------------------------------------------------------------------------------

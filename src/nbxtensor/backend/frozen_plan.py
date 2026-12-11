@@ -11,12 +11,12 @@ value, nbytes), `SETDEV` (device), `SYNC` (device), `H2D` (dst, host bytes snaps
 """
 from __future__ import annotations
 
-import nbxtensor.tensor as _nt
 import logging
 import os
 import traceback
 from typing import Dict, List, Optional, Tuple
 
+import nbxtensor.tensor as _nt
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
@@ -80,6 +80,7 @@ class _State(SlabInterceptor):
         self.high_water = 0
         self.measured = {}
         self.live_by_dev, self.high_water_by_dev = {}, {}
+        self.driver_base_by_dev, self.driver_high_water_by_dev = {}, {}
         self.events_by_dev, self._key_of_ptr = {}, {}
 
     def note_device(self) -> None:
@@ -330,7 +331,7 @@ class FrozenPlan:
     __slots__ = ("records", "slab", "arena_snapshot", "frozen_inputs",
                  "launches", "actions", "output_slots", "scan_limit",
                  "graph", "graph_disabled", "extra_scan", "other_slabs", "_crosses", "scan_slots", "advances",
-                 "_bound")
+                 "_bound", "_replays")
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  slab: SlabAllocator,
@@ -382,6 +383,7 @@ class FrozenPlan:
         # replay stays the correct path.
         self.graph = None
         self.graph_disabled = False
+        self._replays = 0
 
     def replay(self, arena) -> None:
         """Replay the plan over `arena` (an `nbxtensor.memory.arena.Arena`): the rebound inputs copied into the frozen
@@ -403,7 +405,9 @@ class FrozenPlan:
         _segmented = self.crosses_cards() or self.scan_slots is not None     # a segment of a step: graphs too
         from nbxtensor.backend.replay_graph import capable as _graph_capable
         # inside a kernel-time session the actions run directly: a graph is one launch, its kernels not told apart
-        if _graph_capable() and not self.graph_disabled and _profile.SESSION is None:
+        first_replay = self._replays == 0
+        self._replays += 1
+        if not first_replay and _graph_capable() and not self.graph_disabled and _profile.SESSION is None:
             self._replay_graph(_segmented)
         else:
             self._direct_actions()
@@ -496,6 +500,18 @@ class FrozenPlan:
 
     def _capture(self, recs, cut: int, _segmented: bool) -> None:
         from nbxtensor.backend.replay_graph import CapturedPlan
+        devs = set()
+        slab_dev = getattr(self.slab, "device", None)
+        if slab_dev is None:
+            slab_dev = getattr(self.slab, "dev_idx", None)
+        if slab_dev is not None:
+            devs.add(int(slab_dev))
+        for _d in self.other_slabs:
+            if _d is not None:
+                devs.add(int(_d))
+        for _d in sorted(devs):
+            if DeviceAllocator._POOL.free.get(_d) or DeviceAllocator._POOL.ranges.get(_d):
+                DeviceAllocator.return_to_driver(_d)
         if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1":
             self._dump_actions(recs)
         if _segmented:
@@ -700,7 +716,11 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     """Run `run()` under the watermark counter: (the slab this card's recording needs — what the recording's first fit
     reaches over the measured run's allocations and frees, never less than the live peak —, {another card the run
     allocated on: its slab}, the live peak the verify pass holds)."""
+    _dev = int(device_idx) if device_idx is not None else int(DeviceAllocator.get_device())
+    if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
+        DeviceAllocator.return_to_driver(_dev)
     STATE.open_measurement()
+    STATE.driver_base_by_dev[_dev] = DeviceAllocator._cuda_live_bytes.get(_dev, 0)
     try:
         run()
     finally:
@@ -709,7 +729,8 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     extent = {d: first_fit_extent(ev) for d, ev in STATE.events_by_dev.items()}
     own = max(STATE.high_water, extent.get(device_idx, 0))
     others = {d: max(b, extent.get(d, 0)) for d, b in STATE.high_water_by_dev.items() if d != device_idx and b > 0}
-    return own, others, int(STATE.high_water)
+    verify_peak = max(int(STATE.high_water), int(STATE.driver_high_water_by_dev.get(_dev, 0)))
+    return own, others, verify_peak
 
 
 def room_for(dev: int, slab_bytes: int, verify_bytes: int) -> Tuple[bool, int]:
@@ -772,6 +793,7 @@ def retire(plan: "FrozenPlan") -> None:
 def head_values(t: Tensor, nbytes: int = 64):
     """The first `nbytes` of `t`'s memory read to the host as float16 values (a diagnostic's look)."""
     import ctypes as _c
+
     import numpy as _np
     nb = min(t.nbytes(), nbytes)
     rb = (_c.c_char * nb)()

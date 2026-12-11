@@ -229,6 +229,8 @@ class SlabInterceptor(AllocatorInterceptor):
         # sizing each to the SUM.
         self.live_by_dev: Dict[int, int] = {}
         self.high_water_by_dev: Dict[int, int] = {}
+        self.driver_base_by_dev: Dict[int, int] = {}
+        self.driver_high_water_by_dev: Dict[int, int] = {}
         self.measured_dev: Dict[int, int] = {}
         # measuring counters (aligned bytes)
         self.live = 0
@@ -264,6 +266,11 @@ class SlabInterceptor(AllocatorInterceptor):
             ptr = self.stab_slab.malloc(nbytes)
             if ptr:
                 return ptr
+        if self.measuring and not self.unmeasured:
+            _d0 = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+            base_map = self.__dict__.setdefault("driver_base_by_dev", {})
+            self.__dict__.setdefault("driver_high_water_by_dev", {})
+            base_map.setdefault(_d0, DeviceAllocator._cuda_live_bytes.get(_d0, 0))
         ptr = direct(nbytes, dev_idx, True)
         if self.measuring and not self.unmeasured and ptr:
             need = (int(nbytes) + ALIGN - 1) // ALIGN * ALIGN
@@ -280,6 +287,11 @@ class SlabInterceptor(AllocatorInterceptor):
             self.live_by_dev[_d] = self.live_by_dev.get(_d, 0) + need
             if self.live_by_dev[_d] > self.high_water_by_dev.get(_d, 0):
                 self.high_water_by_dev[_d] = self.live_by_dev[_d]
+            base_map = self.__dict__.setdefault("driver_base_by_dev", {})
+            hw_map = self.__dict__.setdefault("driver_high_water_by_dev", {})
+            held_delta = DeviceAllocator._cuda_live_bytes.get(_d, 0) - base_map.get(_d, 0)
+            if held_delta > hw_map.get(_d, 0):
+                hw_map[_d] = held_delta
         return ptr
 
     def free(self, direct, ptr):
