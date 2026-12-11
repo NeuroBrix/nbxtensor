@@ -13,7 +13,7 @@ first publication is 0.0.1, each fix after it increments, the Rust rewrite is
 """
 
 #: the one version number; `pyproject.toml` states the same (tests/test_version.py)
-__version__ = "0.1.17"
+__version__ = "0.2.0"
 
 from nbxtensor.device import Device  # noqa: E402  (plain data: importing it opens no device runtime)
 from nbxtensor.functional import __all__ as _functional  # noqa: E402  (names only: nothing is opened at import)

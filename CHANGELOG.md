@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-11
 ### Added
 - `conv_transpose2d` (`nbxtensor.conv_transpose2d`, `nbxtensor.functional.conv_transpose2d`, `nbxtensor.nn.functional.conv_transpose2d`) and `fold` (`nbxtensor.nn.functional.fold`, backed by output-stationary `col2im_kernel` / `col2im_wrapper` without atomics).
 - `nbxtensor.tuning.export_ew_proofs(kept_path, shipped_path)` and CLI `python -m nbxtensor.tuning export-ew-proofs <kept> <shipped>` to merge element-wise tile proofs (raising `TileUnproven` on conflicting variants) and return a one-line summary.
@@ -22,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.device`: `Device.parse` normalizes `"mps"` (`"metal"`) and `"rocm"` (`"hip"`), and `select`, `select_for_launch`, and `DeviceAllocator.set_device` accept `int`, `Device`, or `"kind[:index]"` strings while validating the kind against the active backend with `DeviceNotNamed`.
 - `transpose_2d_kernel`: use 64-bit `program_id` arithmetic to prevent overflow on large tensors, and honour `other._device_idx` in `empty_like`.
 - `backend.device_facts.kernels_carry_fp64(profile=None)`: resolve Intel `xpu` float64 capability dynamically from the active profile or Level Zero `cl_khr_fp64` extension without hardcoding.
+
+- Preserve explicit `dtype=None` and `device=None` arguments across `like` / `new_*` tensor constructors and sampling wrappers (including `DType.float16 == 0` and ordinal `0`).
+- Isolate `SlabInterceptor` unmeasured allocations from `driver_high_water_by_dev` and defer graph capture past the `VERIFY` replay pass.
+- Exclude unmapped VMM virtual range chunks via `SegmentPool.mapped_cached_bytes` from `DeviceAllocator.pool_cached_bytes`, `device_free_bytes`, and `_oom`, and account for pre-existing mapped cache and VMM chunk rounding in `frozen_plan.measure` / `room_for`.
 
 ## [0.1.17] - 2026-12-06
 ### Renamed

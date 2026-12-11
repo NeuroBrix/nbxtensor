@@ -2,7 +2,7 @@
 
 [package]
 name = "nbxtensor-native"
-version = "0.1.17"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Native PyO3 abi3 micro-core for nbxtensor: SegmentPool and multi-backend FastLauncher."
