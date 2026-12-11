@@ -5,7 +5,7 @@ of 2 576 000 000 elements. Its OUTPUT is small (3 channels), so the wrapper does
 not band-stream it, and the kernel's input-channel offset term
 `input_in_feat_stride * inf_offset` was an int32 product: channel 54 of 64 sits
 past 2^31 elements and the launch faulted with an illegal address (CUDA 700,
-2026-09-20, `nbx/campaigns/2026_09_20_ladder/PIN_card2_700.md`, four of four runs
+2026-09-20, four of four runs
 at a 9.6 GB tile budget). Register 58's class: every offset the kernel derives
 from a program id was already 64-bit; the loop-derived channel offset was not.
 

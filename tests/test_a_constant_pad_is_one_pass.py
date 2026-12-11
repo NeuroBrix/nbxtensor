@@ -18,7 +18,7 @@ from nbxtensor._impl.ops import wrappers as W  # noqa: E402
 from nbxtensor._impl.ops import shape_wrappers as _nbx_shape_wrappers  # the family the moved names live in (M2 split)
 
 # the library's own device gate (CUDA, ROCm or Metal — the Triton tests' gate), never torch.cuda's: gated on CUDA the
-# test skipped on the Mac, and a test that never runs on a backend proves nothing for it (the Mac, 2026-10-17 23:04)
+# test skipped on Apple Metal, and a test that never runs on a backend proves nothing for it (Apple Metal, 2026-10-17 23:04)
 if DA.device_count() <= 0:
     pytest.skip("the Triton pad runs on a device", allow_module_level=True)
 
