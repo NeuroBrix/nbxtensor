@@ -1,4 +1,4 @@
-"""SEP-c lot 3 (card 1927): the mechanisms that leave the Triton engine, as the library's own — `tile_starts`, the two
+"""The mechanisms that leave the Triton engine, as the library's own — `tile_starts`, the two
 host allocation switches, `ParkedTensor`, `unary_`, `LayerPrefetcher`, `BlockRatchet`, `load_into_arenas`.
 
 Each is the library's logic moved (engine ff9adef40); campagnes/2026-12-07_sep_a/lot3/equal_to_engine.py ran every one
