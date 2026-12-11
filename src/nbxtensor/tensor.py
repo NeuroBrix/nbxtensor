@@ -1874,9 +1874,9 @@ class Tensor(_TensorBase):
     # ========================================================================
 
     def new_zeros(self, size, **kwargs) -> 'Tensor':
-        return zeros(tuple(size) if isinstance(size, list) else size,
-                               kwargs.get('dtype', self._dtype),
-                               kwargs.get('device', self._device))
+        dtype = self._dtype if kwargs.get('dtype') is None else kwargs['dtype']
+        device = self.device if kwargs.get('device') is None else kwargs['device']
+        return zeros(tuple(size) if isinstance(size, list) else size, dtype, device)
 
     def new_ones(self, size, **kwargs) -> 'Tensor':
         # Must actually FILL ones — the former `empty` returned
@@ -1888,14 +1888,14 @@ class Tensor(_TensorBase):
         # positive-prompt embeddings washed toward the pad-token mean (cond
         # branch corr 0.9288 vs the sequential oracle while the empty-prompt
         # uncond branch stayed clean).
-        return ones(tuple(size) if isinstance(size, list) else size,
-                              kwargs.get('dtype', self._dtype),
-                              kwargs.get('device', self._device))
+        dtype = self._dtype if kwargs.get('dtype') is None else kwargs['dtype']
+        device = self.device if kwargs.get('device') is None else kwargs['device']
+        return ones(tuple(size) if isinstance(size, list) else size, dtype, device)
 
     def new_empty(self, size, **kwargs) -> 'Tensor':
-        return empty(tuple(size) if isinstance(size, list) else size,
-                               kwargs.get('dtype', self._dtype),
-                               kwargs.get('device', self._device))
+        dtype = self._dtype if kwargs.get('dtype') is None else kwargs['dtype']
+        device = self.device if kwargs.get('device') is None else kwargs['device']
+        return empty(tuple(size) if isinstance(size, list) else size, dtype, device)
 
     # ========================================================================
     # STATIC ASSEMBLY — cat, stack (require data copy)
@@ -2055,6 +2055,18 @@ def ones(shape, dtype=None, device=None) -> 'Tensor':
     return _fill_constant(empty(shape, dtype, device), 1.0)
 
 
+def _like_device(other, device):
+    if device is not None:
+        return device
+    if (
+        other._device != "cpu"
+        and getattr(other, "_device_idx", None) is not None
+        and ":" not in str(other._device)
+    ):
+        return f"{other._device}:{other._device_idx}"
+    return other._device
+
+
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
     if (
         dtype is None
@@ -2069,17 +2081,7 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
         res = _NATIVE.fast_empty_like(Tensor, other, gen)
         if res is not None:
             return res
-    dev = (
-        device
-        if device is not None
-        else (
-            f"{other._device}:{other._device_idx}"
-            if other._device != "cpu"
-            and getattr(other, "_device_idx", None) is not None
-            and ":" not in str(other._device)
-            else other._device
-        )
-    )
+    dev = _like_device(other, device)
     return empty(other._shape,
                            dtype if dtype is not None else other._dtype,
                            dev)
@@ -2088,13 +2090,13 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
 def zeros_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
     return zeros(other._shape,
                            dtype if dtype is not None else other._dtype,
-                           device if device else other._device)
+                           _like_device(other, device))
 
 
 def ones_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
     return ones(other._shape,
                           dtype if dtype is not None else other._dtype,
-                          device if device else other._device)
+                          _like_device(other, device))
 
 
 def cat(tensors: list, dim: int = 0) -> 'Tensor':

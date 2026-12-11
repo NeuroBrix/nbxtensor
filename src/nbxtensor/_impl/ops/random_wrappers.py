@@ -240,20 +240,29 @@ def _launch_state_rng(kernel, output: Tensor, n: int, *, stateless_kernel=None) 
     advance_rng_state_kernel[(1,)](state, n)
 
 
+def _resolve_dtype(raw_dt, default_dt: DType) -> DType:
+    """Resolve an optional dtype argument without treating ``DType.float16`` (0) as falsy."""
+    if raw_dt is None:
+        return default_dt
+    return raw_dt if isinstance(raw_dt, DType) else parse_dtype(str(raw_dt))
+
+
 def rand_wrapper(*args, **kwargs) :
     """rand(size, ...) → uniform [0, 1) via Triton kernel."""
     from nbxtensor._impl.ops.rand_op import rand_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_uniform
     # ATen signature: rand(SymInt[] size, ...)
-    size = args[0] if args else kwargs.get('size', [])
+    raw_size = args[0] if args else kwargs.get('size')
+    size = [] if raw_size is None else raw_size
     if isinstance(size, Tensor):
         size = size.tolist()
-    dtype = kwargs.get('dtype', DType.float32)
-    device = kwargs.get('device', None)
-    if device is None:
-        device = str('cuda')
+    dtype = _resolve_dtype(kwargs.get('dtype'), DType.float32)
+    raw_dev = kwargs.get('device')
+    device = str('cuda') if raw_dev is None else raw_dev
     if pinned_seed() is not None:
-        return Tensor.from_numpy(pinned_uniform(size)).to(dtype)
+        _ew._select_draw_device(device)
+        out = Tensor.from_numpy(pinned_uniform(size))
+        return out if out._dtype == dtype else out.to(dtype)
     drawn = _ew._stream_draw("uniform", size, dtype, device)
     if drawn is not None:
         return drawn
@@ -268,13 +277,13 @@ def rand_wrapper(*args, **kwargs) :
 def randn_wrapper(*args, **kwargs) :
     """randn(size, ...) → standard normal N(0,1) via Triton kernel."""
     from nbxtensor._impl.ops.rand_op import randn_state_kernel
-    size = args[0] if args else kwargs.get('size', [])
+    raw_size = args[0] if args else kwargs.get('size')
+    size = [] if raw_size is None else raw_size
     if isinstance(size, Tensor):
         size = size.tolist()
-    dtype = kwargs.get('dtype', DType.float32)
-    device = kwargs.get('device', None)
-    if device is None:
-        device = str('cuda')
+    dtype = _resolve_dtype(kwargs.get('dtype'), DType.float32)
+    raw_dev = kwargs.get('device')
+    device = str('cuda') if raw_dev is None else raw_dev
     drawn = _ew._stream_draw("normal", size, dtype, device)
     if drawn is not None:
         return drawn
@@ -289,9 +298,10 @@ def randn_wrapper(*args, **kwargs) :
 def rand_like_wrapper(x, **kwargs) :
     """rand_like(tensor) → uniform [0, 1) same shape/dtype/device."""
     from nbxtensor._impl.ops.rand_op import rand_state_kernel
-    dtype = kwargs.get('dtype', x.dtype)
-    device = kwargs.get('device', x.device)
-    drawn = _ew._stream_draw("uniform", x.shape, kwargs.get('dtype', x._dtype), device)
+    dtype = _resolve_dtype(kwargs.get('dtype'), x._dtype)
+    raw_dev = kwargs.get('device')
+    device = x.device if raw_dev is None else raw_dev
+    drawn = _ew._stream_draw("uniform", x.shape, dtype, device)
     if drawn is not None:
         return drawn
     output = _nt.empty(x.shape, dtype=dtype, device=device)
@@ -306,11 +316,14 @@ def randn_like_wrapper(x, **kwargs) :
     """randn_like(tensor) → standard normal N(0,1) same shape/dtype/device."""
     from nbxtensor._impl.ops.rand_op import randn_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_normal
-    dtype = kwargs.get('dtype', x.dtype)
-    device = kwargs.get('device', x.device)
+    dtype = _resolve_dtype(kwargs.get('dtype'), x._dtype)
+    raw_dev = kwargs.get('device')
+    device = x.device if raw_dev is None else raw_dev
     if pinned_seed() is not None:
-        return Tensor.from_numpy(pinned_normal(x.shape)).to(dtype)
-    drawn = _ew._stream_draw("normal", x.shape, kwargs.get('dtype', x._dtype), device)
+        _ew._select_draw_device(device)
+        out = Tensor.from_numpy(pinned_normal(x.shape))
+        return out if out._dtype == dtype else out.to(dtype)
+    drawn = _ew._stream_draw("normal", x.shape, dtype, device)
     if drawn is not None:
         return drawn
     output = _nt.empty(x.shape, dtype=dtype, device=device)
