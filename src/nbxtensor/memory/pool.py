@@ -361,6 +361,25 @@ class SegmentPool:
         self.stats["flushed_bytes"] += freed
         return freed
 
+    def mapped_cached_bytes(self, dev: int) -> int:
+        """Parked bytes on `dev` currently backed by physical device memory (excludes unmapped VMM range chunks)."""
+        if not self.ranges.get(dev):
+            return self.cached.get(dev, 0)
+        unmapped = 0
+        for sz, ptrs in self.free.get(dev, {}).items():
+            for ptr in ptrs:
+                r = _range_of(self, dev, ptr)
+                if r is not None:
+                    lo = ptr
+                    hi = ptr + sz
+                    mapped = 0
+                    for i in r.chunks_touching(lo, hi):
+                        if i in r.mapped:
+                            clo = r.base + i * r.chunk
+                            mapped += min(hi, clo + r.chunk) - max(lo, clo)
+                    unmapped += sz - mapped
+        return max(0, self.cached.get(dev, 0) - unmapped)
+
 
 # -- expandable ranges (R16) --------------------------------------------------------------------------------------------
 

@@ -945,12 +945,9 @@ class DeviceAllocator:
         DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
         # Diagnostic: how much live + how big the pool was at OOM time.
         live_now = DeviceAllocator._cuda_live_bytes.get(dev, 0)
-        pool_total = 0
-        pool_count = 0
         per_dev = DeviceAllocator._POOL.free.get(dev, {})
-        for sz, ptrs in per_dev.items():
-            pool_total += sz * len(ptrs)
-            pool_count += len(ptrs)
+        pool_count = sum(len(ptrs) for ptrs in per_dev.values())
+        pool_total = DeviceAllocator._POOL.mapped_cached_bytes(dev)
         read_ok = True
         try:
             _rc, driver_free, driver_total = dm.mem_get_info()   # a runtime without the symbol raises: 0 below
@@ -1496,8 +1493,12 @@ class DeviceAllocator:
     def pool_cached_bytes(cls, device_idx: Optional[int] = None) -> int:
         """Bytes the pool keeps parked in free blocks on `device_idx` (None: every device). They are held from the
         driver and counted in `bytes_in_use`; the next request that fits takes them."""
-        cached = cls._POOL.cached
-        return sum(cached.values()) if device_idx is None else cached.get(device_idx, 0)
+        if device_idx is not None:
+            return cls._POOL.mapped_cached_bytes(int(device_idx))
+        return sum(
+            cls._POOL.mapped_cached_bytes(d)
+            for d in (set(cls._POOL.cached) | set(cls._POOL.ranges))
+        )
 
     @classmethod
     def pool_enabled(cls) -> bool:
@@ -1539,7 +1540,7 @@ class DeviceAllocator:
         free = cls._mem_get_info(device_idx)[0]
         if cls._pool_enabled:
             d = device_idx if device_idx is not None else cls.get_device()
-            free += cls._POOL.cached.get(d, 0)
+            free += cls._POOL.mapped_cached_bytes(d)
         return free
 
     @classmethod

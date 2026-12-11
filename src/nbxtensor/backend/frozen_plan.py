@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import nbxtensor.tensor as _nt
 from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.memory.pool import LARGE
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
 from nbxtensor.tensor import Tensor
 
@@ -713,6 +714,7 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     _dev = int(device_idx) if device_idx is not None else int(DeviceAllocator.get_device())
     if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
         DeviceAllocator.return_to_driver(_dev)
+    mapped_before = DeviceAllocator.pool_cached_bytes(_dev)
     STATE.open_measurement()
     try:
         run()
@@ -722,7 +724,12 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     extent = {d: first_fit_extent(ev) for d, ev in STATE.events_by_dev.items()}
     own = max(STATE.high_water, extent.get(device_idx, 0))
     others = {d: max(b, extent.get(d, 0)) for d, b in STATE.high_water_by_dev.items() if d != device_idx and b > 0}
-    verify_peak = max(int(STATE.high_water), int(STATE.driver_high_water_by_dev.get(_dev, 0)))
+    driver_peak = (
+        int(STATE.driver_high_water_by_dev[_dev]) + int(mapped_before)
+        if _dev in STATE.driver_high_water_by_dev
+        else 0
+    )
+    verify_peak = max(int(STATE.high_water), driver_peak)
     return own, others, verify_peak
 
 
@@ -730,8 +737,14 @@ def room_for(dev: int, slab_bytes: int, verify_bytes: int) -> Tuple[bool, int]:
     """Give the card's cached blocks back to the driver (the pool's and the expandable range's free chunks), then
     whether a slab of `slab_bytes` and a verify pass of `verify_bytes` beside it fit what it has free: (fits, free)."""
     DeviceAllocator.return_to_driver(dev)
+    v = (
+        DeviceAllocator._range_vmm(dev)
+        if (DeviceAllocator._pool_enabled and DeviceAllocator._POOL.cls(slab_bytes) == LARGE)
+        else None
+    )
+    slab_need = -(-int(slab_bytes) // v.chunk) * v.chunk if v is not None else int(slab_bytes)
     free = DeviceAllocator.device_free_bytes(dev)
-    return slab_bytes + verify_bytes <= free, free
+    return slab_need + int(verify_bytes) <= free, free
 
 
 def slabs(slab_bytes: int, device_idx, others: Dict[int, int]) -> Tuple[SlabAllocator, Dict[int, SlabAllocator]]:
