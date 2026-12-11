@@ -500,15 +500,9 @@ class FrozenPlan:
 
     def _capture(self, recs, cut: int, _segmented: bool) -> None:
         from nbxtensor.backend.replay_graph import CapturedPlan
-        devs = set()
-        slab_dev = getattr(self.slab, "device", None)
-        if slab_dev is None:
-            slab_dev = getattr(self.slab, "dev_idx", None)
-        if slab_dev is not None:
-            devs.add(int(slab_dev))
+        devs = {int(self.slab.device)}
         for _d in self.other_slabs:
-            if _d is not None:
-                devs.add(int(_d))
+            devs.add(int(_d))
         for _d in sorted(devs):
             if DeviceAllocator._POOL.free.get(_d) or DeviceAllocator._POOL.ranges.get(_d):
                 DeviceAllocator.return_to_driver(_d)
@@ -720,7 +714,6 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
         DeviceAllocator.return_to_driver(_dev)
     STATE.open_measurement()
-    STATE.driver_base_by_dev[_dev] = DeviceAllocator._cuda_live_bytes.get(_dev, 0)
     try:
         run()
     finally:
