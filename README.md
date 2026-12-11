@@ -38,8 +38,8 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 
 - **No PyTorch.** nbxtensor never imports torch, not even optionally; its tests, kernels and NeuroBrix's models run in
   an environment where torch is not installed. Importing DLPack capsules is available via
-  `nbxtensor.interop.dlpack.from_dlpack` (copying host memory onto the device); `Tensor.__dlpack__` and
-  `nbxtensor.from_dlpack` export are planned.
+  `nbxtensor.interop.dlpack.from_dlpack` (copying host memory onto the device); `Tensor.__dlpack__` export and
+  top-level `nbxtensor.from_dlpack` are planned.
 - **Runs wherever Triton runs.** The kernels are Triton; a device is described by a file of facts (tiles, shared
   memory, the matrix unit, the autotune ladders), never by code.
 - **Fast.** Faster than PyTorch on many models (in NeuroBrix's gate of 2026-11-05, the Triton engine on nbxtensor beat
@@ -87,11 +87,11 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
 
 2. Certify the keys your card formed — every candidate setting is run against a float64 oracle and timed; the proofs are
    written into `--out`, one file per kernel and dtype under `<vendor>/<profile>/` (the profile is your GPU's device
-   file, e.g. `volta`). Pass a plain-text key file containing `<autotuner short name>::<key repr>` lines (for example,
-   `baddbmm::(...)`):
+   file, e.g. `volta`; a plain-text file of `<autotuner short name>::<key repr>` lines such as `baddbmm::(...)` also works):
 
    ```
-   neurobrix autotune certify --profile volta --keys ./keys.txt --out ./my-certificates
+   neurobrix autotune certify --profile volta \
+       --keys ~/.neurobrix/replay_cache/autotune_configs_cuda-70-triton_3.8.0-e1.json --out ./my-certificates
    ```
 
 3. Check that they are served: a certified-only run uses only certificates and fails, naming the key, if one is missing:
@@ -509,7 +509,7 @@ Original notices are kept everywhere; none is removed or shortened.
 ## Exchange with other libraries: DLPack
 
 `nbxtensor.interop.dlpack.from_dlpack` imports DLPack capsules by copying host memory onto the device; nbxtensor never
-imports torch. `Tensor.__dlpack__` / `__dlpack_device__` and `nbxtensor.from_dlpack(x)` export are planned with the
+imports torch. `Tensor.__dlpack__` / `__dlpack_device__` export and top-level `nbxtensor.from_dlpack` are planned with the
 tensor class (API.md §4).
 
 ## Scope
