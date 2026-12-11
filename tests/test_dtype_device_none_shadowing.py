@@ -1,18 +1,17 @@
 """Cardless tests for explicit dtype=None / device=None shadowing and multi-GPU device preservation."""
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 import nbxtensor
 import nbxtensor.tensor as _nt
+from nbxtensor._impl.ops import elementwise_wrappers as _ew
+from nbxtensor._impl.ops import norm_wrappers as _nw
+from nbxtensor._impl.ops import random_wrappers as _rw
 from nbxtensor.device import Device
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.random import rng_stream
-from nbxtensor._impl.ops import elementwise_wrappers as _ew
-from nbxtensor._impl.ops import norm_wrappers as _nw
-from nbxtensor._impl.ops import random_wrappers as _rw
 
 
 def _fake_tensor(shape=(2, 3), dtype: DType = DType.float16, dev_idx: int = 1) -> _nt.Tensor:
@@ -153,3 +152,37 @@ def test_like_and_new_methods_preserve_dtype_and_device_when_none(monkeypatch, d
         ("ones", (4,), dt, Device("cuda", 1)),
         ("empty", (4,), dt, Device("cuda", 1)),
     ]
+
+
+def test_pinned_seed_paths_select_device_for_rand_and_randn_like(monkeypatch):
+    import numpy as np
+    import nbxtensor.random.rng_pin as rng_pin
+
+    seen_devs = []
+
+    def _stub_from_numpy(arr, device=None):
+        return _fake_tensor(arr.shape, dtype=DType.float32, dev_idx=0)
+
+    def _stub_to(self, target_dt):
+        return _fake_tensor(self._shape, dtype=target_dt, dev_idx=self._device_idx)
+
+    monkeypatch.setattr(_nt.Tensor, "from_numpy", staticmethod(_stub_from_numpy))
+    monkeypatch.setattr(_nt.Tensor, "to", _stub_to)
+    monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda idx: seen_devs.append(int(idx))))
+    monkeypatch.setattr(rng_pin, "pinned_seed", lambda: 123)
+    monkeypatch.setattr(rng_pin, "pinned_uniform", lambda shape: np.zeros(shape, dtype=np.float32))
+    monkeypatch.setattr(rng_pin, "pinned_normal", lambda shape: np.zeros(shape, dtype=np.float32))
+    monkeypatch.setattr("nbxtensor.backend.runtime.gpu_backend", lambda: "cuda")
+
+    x1 = _fake_tensor((2, 3), dtype=DType.float16, dev_idx=1)
+    out_like = _rw.randn_like_wrapper(x1, dtype=None, device=None)
+    assert out_like._dtype == DType.float16
+
+    x0 = _fake_tensor((2, 3), dtype=DType.float16, dev_idx=0)
+    _rw.randn_like_wrapper(x0, dtype=None, device=None)
+
+    out_rand_0 = _rw.rand_wrapper((2, 3), dtype=DType.float16, device=0)
+    out_rand_2 = _rw.rand_wrapper((2, 3), dtype=DType.bfloat16, device=Device("cuda", 2))
+    assert out_rand_0._dtype == DType.float16
+    assert out_rand_2._dtype == DType.bfloat16
+    assert seen_devs == [1, 0, 0, 2]
