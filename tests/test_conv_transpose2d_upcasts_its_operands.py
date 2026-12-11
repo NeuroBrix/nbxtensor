@@ -10,9 +10,9 @@ It used to multiply a MASKED-LOADED operand in the operands' own dtype:
 
 which is the SOURCE SHAPE that broke `depthwise_conv2d` in bf16 on Metal (0.754 relative
 error against an fp64 oracle; metal-first-light 393570c6). It was found by sweeping the
-kernel family for that shape after the Mac reported theirs.
+kernel family for that shape after Metal verification reported theirs.
 
-THIS KERNEL IS MEASURED CLEAN ON METAL. The Mac ran it there in bf16 against an fp64
+THIS KERNEL IS MEASURED CLEAN ON METAL. Apple Metal ran it there in bf16 against an fp64
 reference written from the definition, deliberately scaling up first because depthwise was
 clean at 8x8 and only broke from 16x16 — size was the trap there:
 
@@ -60,12 +60,12 @@ door are what actually hold.
 
 THE SWEEP, and how both of its halves were wrong before they were right
 -----------------------------------------------------------------------
-The Mac's regex reported 12 sites across 7 files. Reading the files showed the upcast in six
+The Metal regex reported 12 sites across 7 files. Reading the files showed the upcast in six
 of them sits on the `tl.load` line, where the pattern could not see it — including
 `conv_depthwise2d.py`, which already upcasts both loads and had been named as the one to
 check first. One site, not twelve. My own looser first pass said 32 files, most of it integer
 index arithmetic in gather/scatter/index_select where native dtype is correct; that number
-was not reported as a finding. Then the Mac's Metal measurement corrected mine in the other
+was not reported as a finding. Then Apple Metal's measurement corrected mine in the other
 direction: the one site I found is clean where it matters.
 """
 from __future__ import annotations

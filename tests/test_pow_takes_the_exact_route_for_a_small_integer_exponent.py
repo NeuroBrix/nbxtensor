@@ -8,7 +8,7 @@ is what a square IS, and it is what the wrapper now selects at compile time for
 an integer-valued exponent with 1 <= |e| <= 8.
 
 The shape is part of the test: the range spans six decades because the exp/log
-error grows with |log x| (the Mac measured 4x at |x| in [0.5, 2] and 64x at
+error grows with |log x| (Apple Metal measured 4x at |x| in [0.5, 2] and 64x at
 [1e-6, 1e-3]); zero lanes and negative lanes are present because IEEE's sign rules
 for (-0)**2, (-0)**3 and 1/(+-0) are what the route must keep for free.
 """
@@ -68,7 +68,7 @@ def test_a_small_integer_power_is_within_two_ulps_of_the_oracle(e):
 def test_a_non_integer_exponent_still_takes_the_general_route():
     """0.5 is not an integer; the general exp/log route serves it. This cell
     guards the DISPATCH — that a non-integer exponent still returns a finite,
-    sane value — not the accuracy of that route, which is the Mac's measured
+    sane value — not the accuracy of that route, which is Apple Metal's measured
     cost of exp(e log|x|): on this input (six decades, 38 147 lanes) the route
     lands 9 ulps from the oracle at worst, measured 2026-09-20 on CUDA. The bound
     is written from that measurement with room for another backend's exp/log,
