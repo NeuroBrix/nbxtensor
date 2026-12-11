@@ -229,6 +229,8 @@ class SlabInterceptor(AllocatorInterceptor):
         # sizing each to the SUM.
         self.live_by_dev: Dict[int, int] = {}
         self.high_water_by_dev: Dict[int, int] = {}
+        self.driver_base_by_dev: Dict[int, int] = {}
+        self.driver_high_water_by_dev: Dict[int, int] = {}
         self.measured_dev: Dict[int, int] = {}
         # measuring counters (aligned bytes)
         self.live = 0
@@ -264,22 +266,36 @@ class SlabInterceptor(AllocatorInterceptor):
             ptr = self.stab_slab.malloc(nbytes)
             if ptr:
                 return ptr
+        if self.measuring:
+            _d0 = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
+            _pre_live = DeviceAllocator._cuda_live_bytes.get(_d0, 0)
+            if not self.unmeasured:
+                self.driver_base_by_dev.setdefault(_d0, _pre_live)
         ptr = direct(nbytes, dev_idx, True)
-        if self.measuring and not self.unmeasured and ptr:
-            need = (int(nbytes) + ALIGN - 1) // ALIGN * ALIGN
-            self.measured[ptr] = need
-            self.total_measured += need
-            self.live += need
-            if self.live > self.high_water:
-                self.high_water = self.live
+        if self.measuring and ptr:
             _d = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
-            self.measured_dev[ptr] = _d
-            self._seq += 1                    # a key per allocation: a pointer the allocator reuses is a new block
-            self._key_of_ptr[ptr] = self._seq
-            self.events_by_dev.setdefault(_d, []).append((1, self._seq, need))
-            self.live_by_dev[_d] = self.live_by_dev.get(_d, 0) + need
-            if self.live_by_dev[_d] > self.high_water_by_dev.get(_d, 0):
-                self.high_water_by_dev[_d] = self.live_by_dev[_d]
+            _post_live = DeviceAllocator._cuda_live_bytes.get(_d, 0)
+            if self.unmeasured:
+                _unmeasured_delta = _post_live - _pre_live
+                if _unmeasured_delta > 0 and _d in self.driver_base_by_dev:
+                    self.driver_base_by_dev[_d] += _unmeasured_delta
+            else:
+                need = (int(nbytes) + ALIGN - 1) // ALIGN * ALIGN
+                self.measured[ptr] = need
+                self.total_measured += need
+                self.live += need
+                if self.live > self.high_water:
+                    self.high_water = self.live
+                self.measured_dev[ptr] = _d
+                self._seq += 1                    # a key per allocation: a pointer the allocator reuses is a new block
+                self._key_of_ptr[ptr] = self._seq
+                self.events_by_dev.setdefault(_d, []).append((1, self._seq, need))
+                self.live_by_dev[_d] = self.live_by_dev.get(_d, 0) + need
+                if self.live_by_dev[_d] > self.high_water_by_dev.get(_d, 0):
+                    self.high_water_by_dev[_d] = self.live_by_dev[_d]
+                held_delta = _post_live - self.driver_base_by_dev[_d]
+                if held_delta > self.driver_high_water_by_dev.get(_d, 0):
+                    self.driver_high_water_by_dev[_d] = held_delta
         return ptr
 
     def free(self, direct, ptr):
