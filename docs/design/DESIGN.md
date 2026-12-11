@@ -173,4 +173,6 @@ Hocine Benkelaya's GO only. No code or detail of the container build toolchain e
 Decided by Hocine Benkelaya on 29/10 15:52. The first publication of nbxtensor is **0.0.1**: no alpha, beta or release-candidate
 label, ever. Every fix published after it increments the version (0.0.2, 0.0.3, …); the Rust rewrite of section 5 is
 **2.0.0**. The one number lives in `nbxtensor/pyproject.toml` and `nbxtensor.__version__`, and a test holds them equal
-(`nbxtensor/tests/test_version.py`).
+(`nbxtensor/tests/test_version.py`). On 09/12 01:18, Hocine Benkelaya ruled that the grouped ecosystem
+release (public API consolidation, branch separation, and the native micro-core) advances the minor version to
+**0.2.0** alongside `neurobrix 0.8.0`, while the full Rust rewrite of section 5 remains **2.0.0**.

@@ -24,10 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.device`: `Device.parse` normalizes `"mps"` (`"metal"`) and `"rocm"` (`"hip"`), and `select`, `select_for_launch`, and `DeviceAllocator.set_device` accept `int`, `Device`, or `"kind[:index]"` strings while validating the kind against the active backend with `DeviceNotNamed`.
 - `transpose_2d_kernel`: use 64-bit `program_id` arithmetic to prevent overflow on large tensors, and honour `other._device_idx` in `empty_like`.
 - `backend.device_facts.kernels_carry_fp64(profile=None)`: resolve Intel `xpu` float64 capability dynamically from the active profile or Level Zero `cl_khr_fp64` extension without hardcoding.
-
-- Preserve explicit `dtype=None` and `device=None` arguments across `like` / `new_*` tensor constructors and sampling wrappers (including `DType.float16 == 0` and ordinal `0`).
-- Isolate `SlabInterceptor` unmeasured allocations from `driver_high_water_by_dev` and defer graph capture past the `VERIFY` replay pass.
-- Exclude unmapped VMM virtual range chunks via `SegmentPool.mapped_cached_bytes` from `DeviceAllocator.pool_cached_bytes`, `device_free_bytes`, and `_oom`, and account for pre-existing mapped cache and VMM chunk rounding in `frozen_plan.measure` / `room_for`.
+- Preserve explicit `dtype=None` and `device=None` arguments across tensor constructors and sampling doors so half-precision (`float16`) and device ordinal `0` are never shadowed.
+- Defer replay graph capture until after the verification pass and isolate unmeasured slab allocations from driver high-water accounting so large video models no longer OOM during replay verification.
+- Exclude unmapped virtual-memory range chunks from cached and free device memory accounting and include pre-existing mapped cache and VMM chunk rounding in frozen-plan sizing.
 
 ## [0.1.17] - 2026-12-06
 ### Renamed
