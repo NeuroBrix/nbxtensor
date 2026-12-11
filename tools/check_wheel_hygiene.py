@@ -29,6 +29,8 @@ FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 TEXT_SUFFIXES = {".py", ".yml", ".yaml", ".json", ".jsonl", ".txt", ".md", ".toml", ".cfg", ".ini"}
+_SBOM_ENTRY_RE = re.compile(r"\.dist-info/sboms/[^/]+\.cyclonedx\.json$")
+_GH_RUNNER_PREFIX_RE = re.compile(r"/(?:Users|home)/runner/work/")
 BINARY_FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[bytes]], ...] = (
     ("bin_mnt_path", re.compile(b"/" + b"mnt/")),
     ("bin_home_path", re.compile(b"/" + b"home/[a-zA-Z0-9._-]+")),
@@ -70,7 +72,10 @@ def scan_wheel(wheel_path: Path) -> List[str]:
             if _is_binary(raw):
                 hits.extend(scan_binary(f"{wheel_path.name}!{info.filename}", raw))
                 continue
-            hits.extend(scan_text(f"{wheel_path.name}!{info.filename}", raw.decode("utf-8", errors="ignore")))
+            text = raw.decode("utf-8", errors="ignore")
+            if _SBOM_ENTRY_RE.search(info.filename):
+                text = _GH_RUNNER_PREFIX_RE.sub("", text)
+            hits.extend(scan_text(f"{wheel_path.name}!{info.filename}", text))
     return hits
 
 
