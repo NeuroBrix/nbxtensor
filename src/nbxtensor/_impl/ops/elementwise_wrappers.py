@@ -1894,7 +1894,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
 
     # The kernels read the input in its own dtype (`_get_finfo_val` has the fp16, bf16 and fp32 limits) and compare
     # in float32: a float32 input is never narrowed (rounded through float16 it lost its values, past 65504 became
-    # inf, and values float16 cannot tell apart ranked by chance; #1925).
+    # inf, and values float16 cannot tell apart ranked by chance).
     descending = largest
     topk_n = x.shape[dim]
     batch_size = x.numel() // topk_n

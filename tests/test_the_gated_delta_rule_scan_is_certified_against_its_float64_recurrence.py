@@ -223,7 +223,7 @@ def test_one_key_is_certified_end_to_end_and_a_wrong_candidate_is_refused(monkey
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# (d) the final state is an output: judged at its own dtype's tolerance (ORCH 05/12, ruling 3)
+# (d) the final state is an output: judged at its own dtype's tolerance
 # ---------------------------------------------------------------------------------------------------------------------
 def test_a_configuration_that_corrupts_only_the_final_state_is_refused_naming_it(monkeypatch):
     """The scan writes two outputs: o (v's dtype, the key's filed output) and the final state (float32, the next call's
@@ -254,7 +254,7 @@ def test_a_configuration_that_corrupts_only_the_final_state_is_refused_naming_it
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# (e) the call without a state is proven too (ORCH 05/12, condition M2): a request's first prefill launches it
+# (e) the call without a state is proven too: a request's first prefill launches it
 # ---------------------------------------------------------------------------------------------------------------------
 def test_a_configuration_wrong_only_without_a_state_is_refused_naming_that_variant(monkeypatch):
     """The engine launches the scan WITHOUT a state on a request's first prefill (no state stored yet: the wrapper's

@@ -56,14 +56,14 @@ _ADDED_SCREEN_KEYS = (
 )
 
 
-#: Named, justified difference since main 50597afcc7a3 (ORCH 2026-12-04 23:11): the M=1 dequant-GEMV grid target is
+#: Named, justified difference since main 50597afcc7a3: the M=1 dequant-GEMV grid target is
 #: two waves times the device's live multiprocessor count (`linalg_wrappers._dequant_gemv_min_programs`), so these
 #: classes' device files no longer state `block_sizes.dequant_gemv.min_programs` (each was 2 waves x one named card's
 #: count). It is popped from main's side and must be absent now; nothing else may move.
 _REMOVED_DEQUANT_GEMV_CAPABILITIES = frozenset({"7.0", "7.2", "8.0", "8.6", "8.7", "9.0", "gfx908", "gfx90a", "gfx942"})
 
 
-#: Named, justified difference since main (ORCH 2026-12-04 23:28): the `block_sizes` rows nothing reads
+#: Named, justified difference since main: the `block_sizes` rows nothing reads
 #: (`test_no_device_file_carries_a_block_size_nothing_reads`) are gone from every device file. Each is popped from
 #: main's side where main had it and must be absent now; a `block_sizes` left empty is the file's section removed.
 _REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")

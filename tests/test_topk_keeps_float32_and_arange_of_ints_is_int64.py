@@ -1,4 +1,4 @@
-"""Two op-map answers torch gives otherwise, found by the functional names (#1924, 06:44): op `topk` of float32 values
+"""Two op-map answers torch gives otherwise, found by the functional names: op `topk` of float32 values
 returns the float32 values themselves (not rounded through float16: past 65504 they became inf, and values float16
 cannot tell apart ranked by chance), and op `arange` with int bounds and step and no dtype is int64, as torch's."""
 import numpy as np

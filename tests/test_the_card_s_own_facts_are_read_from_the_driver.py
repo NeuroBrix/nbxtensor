@@ -119,7 +119,7 @@ def test_a_cuda_budget_nvml_does_not_answer_is_refused_and_the_granule_and_smem_
     answer = facts_from("cuda", _cuda(total_bytes=total))
     _well_formed(answer)
     assert "device_memory_budget_bytes" in answer["refused"]
-    assert answer["facts"]["shared_memory_per_block_bytes"]["value"] == 98304          # qa m1: not lost with it
+    assert answer["facts"]["shared_memory_per_block_bytes"]["value"] == 98304          # not lost with it
     assert answer["documented"]["state_page_granule_bytes"]["value"] == 128
 
 
