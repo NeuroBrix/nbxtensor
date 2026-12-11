@@ -2,7 +2,7 @@
 
 # nbxtensor — the torch-free tensor library for inference
 
-Run AI models without PyTorch, on any GPU Triton supports: tensors, Triton kernels, planned memory and certified tuning.
+Part of the **NeuroBrix AI ecosystem** — standalone tensors, Triton kernels, planned virtual memory, and hardware-certified tuning without PyTorch.
 
 Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS, built for
 inference. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
@@ -37,8 +37,9 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 ## Why nbxtensor
 
 - **No PyTorch.** nbxtensor never imports torch, not even optionally; its tests, kernels and NeuroBrix's models run in
-  an environment where torch is not installed. Exchange with any tensor library goes through DLPack (`__dlpack__`,
-  `from_dlpack`), so a torch user writes `torch.from_dlpack(t)` on their side.
+  an environment where torch is not installed. Importing DLPack capsules is available via
+  `nbxtensor.interop.dlpack.from_dlpack` (copying host memory onto the device); `Tensor.__dlpack__` export and
+  top-level `nbxtensor.from_dlpack` are planned.
 - **Runs wherever Triton runs.** The kernels are Triton; a device is described by a file of facts (tiles, shared
   memory, the matrix unit, the autotune ladders), never by code.
 - **Fast.** Faster than PyTorch on many models (in NeuroBrix's gate of 2026-11-05, the Triton engine on nbxtensor beat
@@ -54,7 +55,7 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
   Certified your GPU? [Share your certificates](#certify-your-own-hardware).
 - **Memory is planned, not discovered.** Allocators per device behind one interface, a static planner that assigns every
   buffer before the first run, and every kernel declares its cost (outputs, workspace, scratch, bytes moved, flops) so a
-  planner prices a model before running it. Capture and replay of a repeated sequence of launches, verified byte-equal.
+  planner prices a model before running it. `SegmentPool.mapped_cached_bytes`, `SlabAllocator`, `PagedKVCache`, and `FrozenPlan` replay manage virtual memory ranges, contiguous slabs, and paged KV storage cleanly without over-counting unmapped chunks. Prebuilt `abi3-py310` wheels ship `_nbxtensor_native` (Rust PyO3 micro-core) for Linux (`x86_64`, `aarch64` `manylinux_2_28`), macOS (`arm64`, `x86_64`), and Windows (`AMD64`).
 
 ## The home of every tensor mechanism
 
@@ -86,7 +87,7 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
 
 2. Certify the keys your card formed — every candidate setting is run against a float64 oracle and timed; the proofs are
    written into `--out`, one file per kernel and dtype under `<vendor>/<profile>/` (the profile is your GPU's device
-   file, e.g. `volta`):
+   file, e.g. `volta`; a plain-text file of `<autotuner short name>::<key repr>` lines such as `baddbmm::(...)` also works):
 
    ```
    neurobrix autotune certify --profile volta \
@@ -125,7 +126,8 @@ undocumented names is empty and a test keeps it so). This README documents what 
 | `nbxtensor.dtype` | yes | the dtype table (`dtypes.yml`) and its reader, the enum's tables derived from it, host bfloat16 conversions, the promotion rules |
 | `nbxtensor.shape` | yes | numel, strides, contiguity, the view rule, broadcasting, slice bounds |
 | `nbxtensor.random` | yes | seeded random streams and draws |
-| `nbxtensor.tensor`, `memory`, `backend`, `ops`, `quant` | yes | the tensor class, the allocators, the device backends, the Triton kernels and their cost declarations |
+| `nbxtensor.tensor`, `zeros`, `ones`, `empty`, `cat`, `stack`, `matmul`, `conv3d`, `conv_transpose2d`, `nn.functional.fold`, `linalg.vector_norm` | yes | standalone tensor class, creation, shape, linear, convolution, and norm doors |
+| `nbxtensor.memory`, `device`, `errors`, `tuning`, `backend`, `ops`, `quant`, `io` | yes | VMM/slab allocators (`SegmentPool.mapped_cached_bytes`, `SlabAllocator`, `PagedKVCache`, `FrozenPlan`), device/error/tuning doors, backends, and certified Triton kernels |
 | `nbxtensor.host` | yes | the services still passed by an application while the boundary is cleaned (below; API.md section 11) |
 
 What changed from one version to the next — added, changed, fixed, removed — is in [`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md).
@@ -506,9 +508,9 @@ Original notices are kept everywhere; none is removed or shortened.
 
 ## Exchange with other libraries: DLPack
 
-nbxtensor speaks DLPack and nothing else: `Tensor.__dlpack__` / `__dlpack_device__` and `nbxtensor.from_dlpack(x)`
-for any producer. The other library imports itself (`torch.from_dlpack(t)`); nbxtensor never imports torch. Planned
-with the tensor class (API.md §4).
+`nbxtensor.interop.dlpack.from_dlpack` imports DLPack capsules by copying host memory onto the device; nbxtensor never
+imports torch. `Tensor.__dlpack__` / `__dlpack_device__` export and top-level `nbxtensor.from_dlpack` are planned with the
+tensor class (API.md §4).
 
 ## Scope
 
