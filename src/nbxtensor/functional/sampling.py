@@ -2,7 +2,7 @@
 the op map, drawing from the library's run stream (`nbxtensor.random`); a torch `generator=` is refused by name."""
 from __future__ import annotations
 
-from nbxtensor.functional._door import _op, _refuse
+from nbxtensor.functional._door import _dtype, _op, _placement, _refuse
 
 __all__ = ["apply_token_bitmask", "bernoulli", "multinomial", "outside_nucleus", "penalize_repeats", "rand", "randn",
            "randn_like"]
@@ -24,20 +24,20 @@ def rand(*size, dtype=None, device=None, out=None):
     """Draw uniform `[0, 1)` random values of `size` from the run stream (op `rand`)."""
     _refuse("rand", out=out)
     shape = size[0] if len(size) == 1 and isinstance(size[0], (tuple, list)) else size
-    return _op("rand")(shape, dtype=dtype, device=device)
+    return _op("rand")(shape, dtype=_dtype(dtype), device=_placement(device, "nbxtensor.rand"))
 
 
 def randn(*size, dtype=None, device=None, out=None):
     """Draw standard normal random values of `size` from the run stream (op `randn`)."""
     _refuse("randn", out=out)
     shape = size[0] if len(size) == 1 and isinstance(size[0], (tuple, list)) else size
-    return _op("randn")(shape, dtype=dtype, device=device)
+    return _op("randn")(shape, dtype=_dtype(dtype), device=_placement(device, "nbxtensor.randn"))
 
 
 def randn_like(input, *, dtype=None, device=None, out=None):
     """Draw standard normal random values with the shape of `input` (op `randn_like`)."""
     _refuse("randn_like", out=out)
-    return _op("randn_like")(input, dtype=dtype, device=device)
+    return _op("randn_like")(input, dtype=_dtype(dtype), device=_placement(device, "nbxtensor.randn_like"))
 
 
 def apply_token_bitmask(logits, bitmask) -> None:

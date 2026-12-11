@@ -1994,6 +1994,20 @@ def trace_wrapper(x) :
     return out.squeeze().to(x.dtype)
 
 
+def _select_draw_device(device) -> None:
+    """Select the target card for host-backed RNG draws without altering CPU/default calls."""
+    from nbxtensor.device import Device
+    if isinstance(device, Tensor):
+        DeviceAllocator.set_device(int(device._device_idx))
+    elif isinstance(device, Device):
+        if device.kind != "cpu":
+            DeviceAllocator.set_device(int(device.index))
+    elif isinstance(device, int) and not isinstance(device, bool):
+        DeviceAllocator.set_device(int(device))
+    elif device is not None and ":" in str(device):
+        DeviceAllocator.set_device(int(str(device).split(":")[1]))
+
+
 def _stream_draw(kind, shape, dtype, device):
     """A seeded run's draw (nbxtensor/random/rng_stream: the vendor's CPU stream, continued in consumption order — the same
     values the compiled branch draws), as a Tensor of `dtype` on `device`; None when the run has no seed."""
@@ -2001,10 +2015,7 @@ def _stream_draw(kind, shape, dtype, device):
     if not rng_stream.active():
         return None
     arr = rng_stream.next_normal(shape) if kind == "normal" else rng_stream.next_uniform(shape)
-    if isinstance(device, Tensor):            # a tensor given as the device names its own card
-        DeviceAllocator.set_device(int(device._device_idx))
-    elif device is not None and ":" in str(device):
-        DeviceAllocator.set_device(int(str(device).split(":")[1]))
+    _select_draw_device(device)
     out = Tensor.from_numpy(arr)
     return out if out._dtype == dtype else out.to(dtype)
 

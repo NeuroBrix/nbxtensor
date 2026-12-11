@@ -550,15 +550,18 @@ def normal_wrapper(*args, **kwargs) :
     """normal(mean, std, size) → N(mean, std) via Triton randn + transform."""
     from nbxtensor._impl.ops.rand_op import randn_kernel
     # ATen: normal(float mean, float std, SymInt[] size, ...)
-    raw_mean = args[0] if len(args) > 0 else kwargs.get('mean', 0.0)
-    raw_std = args[1] if len(args) > 1 else kwargs.get('std', 1.0)
+    raw_mean = args[0] if len(args) > 0 else kwargs.get('mean')
+    raw_mean = 0.0 if raw_mean is None else raw_mean
+    raw_std = args[1] if len(args) > 1 else kwargs.get('std')
+    raw_std = 1.0 if raw_std is None else raw_std
     mean = raw_mean if isinstance(raw_mean, Tensor) else float(raw_mean)
     std = raw_std if isinstance(raw_std, Tensor) else float(raw_std)
-    size = args[2] if len(args) > 2 else kwargs.get('size', [])
-    dtype = kwargs.get('dtype', DType.float32)
-    device = kwargs.get('device', None)
-    if device is None:
-        device = str('cuda')
+    raw_size = args[2] if len(args) > 2 else kwargs.get('size')
+    size = [] if raw_size is None else raw_size
+    raw_dt = kwargs.get('dtype')
+    dtype = DType.float32 if raw_dt is None else (raw_dt if isinstance(raw_dt, DType) else parse_dtype(str(raw_dt)))
+    raw_dev = kwargs.get('device')
+    device = str('cuda') if raw_dev is None else raw_dev
     output = _ew._stream_draw("normal", size, dtype, device)
     if output is None:
         output = _nt.empty(size, dtype=dtype, device=device)
