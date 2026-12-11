@@ -128,3 +128,96 @@ def test_frozen_plan_replay_defers_graph_capture_past_verify_and_flushes_pool(mo
     plan.replay(arena)
     assert captured == [(0, None)]
     assert launched == [True, True]
+
+
+def test_vmm_mapped_cached_bytes_excludes_unmapped_chunks(monkeypatch):
+    """VMM unmapped range chunks are excluded from mapped_cached_bytes, pool_cached_bytes, device_free_bytes, and _oom."""
+    from nbxtensor.memory.pool import SegmentPool, range_add
+
+    pool = SegmentPool()
+    base = 0x1000_0000_0000
+    chunk = 64 << 20
+    r = range_add(pool, 0, base, 256 << 20, chunk)
+    # Chunk 0 [0, 64 MiB) is mapped; chunks 1, 2, 3 are unmapped.
+    r.mapped = {0}
+    # Partial-chunk block [32 MiB, 96 MiB) (64 MiB: 32 MiB mapped + 32 MiB unmapped)
+    # plus unmapped block [128 MiB, 256 MiB) (128 MiB: 0 MiB mapped).
+    pool.free[0] = {
+        64 << 20: [base + (32 << 20)],
+        128 << 20: [base + (128 << 20)],
+    }
+    pool.cached[0] = (64 << 20) + (128 << 20)
+
+    monkeypatch.setattr(DeviceAllocator, "_POOL", pool)
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled", True)
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))
+    driver_free = 2000 << 20
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda d=None: (driver_free, 32 << 30)))
+
+    assert pool.mapped_cached_bytes(0) == (32 << 20)
+    assert DeviceAllocator.pool_cached_bytes(0) == (32 << 20)
+    assert DeviceAllocator.pool_cached_bytes() == (32 << 20)
+    assert DeviceAllocator.device_free_bytes(0) == driver_free + (32 << 20)
+
+    # Coexistence with a non-VMM (_native) cached block preserves the _native cached bytes
+    pool.free[0][16 << 20] = [0x2000_0000]
+    pool.cached[0] += 16 << 20
+    assert pool.mapped_cached_bytes(0) == (48 << 20)
+    assert DeviceAllocator.pool_cached_bytes(0) == (48 << 20)
+    assert DeviceAllocator.device_free_bytes(0) == driver_free + (48 << 20)
+
+    dm = SimpleNamespace(mem_get_info=lambda: (0, driver_free, 32 << 30))
+    err = DeviceAllocator._oom(0, 1 << 30, 2, dm)
+    assert "pool_cached=48MB (3 blocks)" in str(err)
+
+
+def test_measure_adds_mapped_before_and_room_for_rounds_large_slab_to_vmm_chunk(monkeypatch):
+    """fp.measure adds mapped_before to driver_peak (0 on no-alloc), and fp.room_for rounds LARGE slabs to v.chunk."""
+    from nbxtensor.memory.pool import SegmentPool, range_add
+
+    pool = SegmentPool()
+    base = 0x1000_0000_0000
+    chunk = 64 << 20
+    r = range_add(pool, 0, base, 256 << 20, chunk)
+    r.mapped = {0}
+    pool.free[0] = {64 << 20: [base]}
+    pool.cached[0] = 64 << 20
+
+    live = {0: 100 << 20}
+    monkeypatch.setattr(DeviceAllocator, "_POOL", pool)
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled", True)
+    monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", live)
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))
+    monkeypatch.setattr(DeviceAllocator, "return_to_driver", staticmethod(lambda d: 0))
+    monkeypatch.setattr(fp.STATE, "measuring", False)
+
+    def _run_alloc():
+        def _direct(nbytes, dev_idx, pooled):
+            d = 0 if dev_idx is None else int(dev_idx)
+            live[d] = live.get(d, 0) + (16 << 20)
+            return 0x1000
+        fp.STATE.malloc(_direct, 1 << 20, 0, True)
+
+    _own, _others, verify_peak = fp.measure(_run_alloc, 0)
+    assert verify_peak == ((16 + 64) << 20)
+
+    # Zero allocations in run(): verify_peak must be 0 even with mapped_before == 64 MiB
+    _own0, _others0, verify_peak0 = fp.measure(lambda: None, 0)
+    assert verify_peak0 == 0
+
+    # room_for: driver_free = 22013 MiB, mapped_before = 1920 MiB -> free = 23933 MiB
+    pool2 = SegmentPool()
+    r2 = range_add(pool2, 0, base, 2048 << 20, chunk)
+    r2.mapped = set(range(30))  # 30 * 64 MiB = 1920 MiB mapped
+    pool2.free[0] = {1920 << 20: [base]}
+    pool2.cached[0] = 1920 << 20
+    monkeypatch.setattr(DeviceAllocator, "_POOL", pool2)
+    monkeypatch.setattr(DeviceAllocator, "_range_vmm", staticmethod(lambda d: SimpleNamespace(chunk=chunk)))
+    monkeypatch.setattr(DeviceAllocator, "_mem_get_info", staticmethod(lambda d=None: (22013 << 20, 32 << 30)))
+
+    ok, free = fp.room_for(0, 16709 << 20, 9555 << 20)
+    assert (ok, free) == (False, 23933 << 20)
+
+    # Boundary: unrounded 16709 + 7224 == 23933 <= 23933, but chunk-rounded 16768 + 7224 == 23992 > 23933 -> False
+    ok_boundary, free_boundary = fp.room_for(0, 16709 << 20, 7224 << 20)
+    assert (ok_boundary, free_boundary) == (False, 23933 << 20)
