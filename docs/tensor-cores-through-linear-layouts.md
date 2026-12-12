@@ -1,4 +1,4 @@
-# Tensor cores through linear layouts — the m8n8k4 matrix unit on sm_70
+# Tensor cores through linear layouts: the m8n8k4 matrix unit on sm_70
 
 **Why.** Triton >= 3.3 lowers `tl.dot` to scalar FMA below sm_80 (triton-lang/triton#5066). On a V100 every
 matrix product of the Triton mode therefore ran on the CUDA cores: the engine's flash attention measured 2.46
@@ -79,7 +79,7 @@ the 1530 MHz boost).
 
 | step | proof | number |
 |---|---|---|
-| 1. one 16x16x4 tile | integers bit-exact; SASS 4 HMMA.884; a wrong register basis injected -> error 148, restored -> exact | — |
+| 1. one 16x16x4 tile | integers bit-exact; SASS 4 HMMA.884; a wrong register basis injected -> error 148, restored -> exact | - |
 | 2. matmul block | integers bit-exact, normal rel 1.7e-6 vs fp64 | 4096^3, 128x128x32, 4 warps: 57.9 TFLOP/s (cuBLAS 84.9) |
 | 3. flash forward | vs fp64 at T777 D64/80/128 and T1000 D96: 2.8e-5..4.0e-5; vs the FMA flash at T79200 D96 H4: 8.1e-6 | 43.6 TFLOP/s vs 2.46 (x17.7) |
 

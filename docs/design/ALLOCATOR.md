@@ -1,4 +1,4 @@
-# nbxtensor memory — one account, one device-memory object per backend (M2, reference GPU host, 2026-10-29)
+# nbxtensor memory: one account, one device-memory object per backend (M2, reference GPU host, 2026-10-29)
 
 ## Today
 `memory/allocator.DeviceAllocator` is the account: live bytes per device, peaks, the pool and its parked blocks,
@@ -17,7 +17,7 @@ memset, memcpy, pinned host memory, the unified-memory mapping. Return codes are
 before; messages unchanged. Peer copies, streams and events stay on the backend table (backend/, not memory).
 
 ## The interceptor and the slabs (M2, after the interface)
-The account's five public device operations — `malloc_cuda`, `free_cuda`, `memcpy`, `memset_cuda`, `sync_device` — each
+The account's five public device operations - `malloc_cuda`, `free_cuda`, `memcpy`, `memset_cuda`, `sync_device` - each
 go through the `AllocatorInterceptor` in force (`DeviceAllocator.install_interceptor`), handed the DIRECT operation it
 stands in front of (`malloc_direct`, `free_direct`, `memcpy_direct`, `memset_direct`, `sync_direct`), or straight to the
 direct operation when none is installed. One interceptor at a time; a second is refused by name. Nothing replaces the
@@ -33,8 +33,8 @@ allocator serves it and the watermark is measured per device. The engine's repla
 
 ## Target
 ```
-memory/allocator.py      DeviceAllocator — THE account (unchanged API)
-memory/device_memory.py  DeviceMemory   — the primitives of one backend, no account:
+memory/allocator.py      DeviceAllocator - THE account (unchanged API)
+memory/device_memory.py  DeviceMemory   - the primitives of one backend, no account:
     malloc(nbytes) -> ptr            raises DeviceOOM (the account turns it into its report)
     free(ptr)                        Metal: released when the GPU is done (the account sees it freed at once)
     mem_get_info() -> (free, total)  Metal: budget minus our live (currentAllocatedSize is cumulative)
@@ -44,8 +44,8 @@ memory/device_memory.py  DeviceMemory   — the primitives of one backend, no ac
     host_alloc(nbytes) / host_free(ptr)          pinned (CUDA) / shared (Metal)
     map_host(ptr, nbytes) -> dev_ptr / unmap_host(dev_ptr)   unified memory only
     set_device(i) / get_device() / device_count()
-memory/cuda.py           CudaMemory(DeviceMemory) — today's ctypes calls, return codes checked HERE
-memory/metal.py          MetalMemory(DeviceMemory) — the reference Apple Silicon host moves MetalRuntime's memory part here
+memory/cuda.py           CudaMemory(DeviceMemory) - today's ctypes calls, return codes checked HERE
+memory/metal.py          MetalMemory(DeviceMemory) - the reference Apple Silicon host moves MetalRuntime's memory part here
 ```
 `backend/runtime.device_memory()` returns the backend's instance (cached, teardown-safe like `_metal_backend_table`).
 Streams, events and synchronisation stay in `backend/` (not memory).
@@ -56,5 +56,5 @@ Streams, events and synchronisation stay in `backend/` (not memory).
   the coverage and the suites are the proof, as for every M1/M2 commit.
 - The allocation strategies sit on the account: the pool inside it, the replay slab in front of it through the one
   interceptor, the weight arenas (`memory_pool.ComponentArena`, a block outside the pool, `pooled=False`; the
-  page-locked `HostPinnedArena`; an expert store's slot arena) on it, every one laid out by `memory/layout.py` — the
+  page-locked `HostPinnedArena`; an expert store's slot arena) on it, every one laid out by `memory/layout.py` - the
   figure Prism prices an arena at (M3).
