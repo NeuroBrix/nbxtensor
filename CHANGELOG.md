@@ -329,13 +329,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kernel's bits. Every proof the placement rule (`file_certification`) files carries it, and the entries a file holds
   from another epoch are dropped as it files, so a certifying tool writes the new epoch with no change of its own. At
   load a certificate of another epoch, or with none (every certificate written before the matrix-family rule of
-  2026-11-22), is REFUSED BY NAME — the file, its epoch and the library's — and its keys take the normal autotune
+  2026-11-22), is REFUSED BY NAME - the file, its epoch and the library's - and its keys take the normal autotune
   path: a user who certified with the old library is not served stale settings after the upgrade.
 - The machine's replay artifact (`autotune_cache`, the configurations its own sweeps chose) is named by the bits epoch
   too (`autotune_configs_<arch>-<generator>-e<epoch>.json`, its screen exclusions likewise): after an upgrade that
   raises the epoch the older artifact is never read, so it cannot seed back a setting the certificate's epoch refusal
   sent to autotune. An artifact of another epoch, or under the old name of before the epoch (what every machine
-  holds today), is named once in the log — the file, its epoch and the library's — and its keys sweep.
+  holds today), is named once in the log - the file, its epoch and the library's - and its keys sweep.
 - A weight reader that measures itself on the load it serves (`nbxtensor.io.reader.Reader`): the model's weight files
   are read with parallel reads that start at one and double while the rate measured on those same reads rises, then
   settle on the best width. Nothing is measured ahead of the load and nothing is kept; the caller sets the most reads
@@ -649,7 +649,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   replay in a one-shot request) with the Triton CPU install page. The README links them in this repository.
 - The int4 MoE decode band's tiles, warps and stages are the defaults the environment variables NBX_MOEV_BN, _BK,
   _WARPS, _BND, _WARPS_D and _STAGES gave them; the band reads no environment variable.
-- `memory.deferred_frees`: `DeferredFrees`, `Drain`, `sync_devices_of` — the tensors a run drops, released in batches
+- `memory.deferred_frees`: `DeferredFrees`, `Drain`, `sync_devices_of` - the tensors a run drops, released in batches
   at a bytes cliff, a count or (pool off) a free-memory reserve, every owning device synchronised first, and the
   allocator's out-of-memory reclaimer while the batch lives. The engine's two hot loops held this queue themselves.
 - `NBXTensor.item()` on a bfloat16 element returns its value, read as the high half of a float32.
@@ -660,9 +660,9 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   ordering-only readiness event the compute stream waits on (synchronous, with no event, given no stream), and the
   stream's and events' release. Moved from the NeuroBrix engine's zero3 strategy, which keeps which block moves, when,
   and how much stays resident.
-- `memory.shadow.install_shadow(devices)`, `shadow_launch`, `shadow_device`, `DevicesVisible`: the whole shadow device —
+- `memory.shadow.install_shadow(devices)`, `shadow_launch`, `shadow_device`, `DevicesVisible`: the whole shadow device -
   the allocator's direct operations, streams, events and device queries answered without a driver, every launch skipped,
-  a value read answering a host-born value or a benign one — refused while a device is visible. Moved from the NeuroBrix
+  a value read answering a host-born value or a benign one - refused while a device is visible. Moved from the NeuroBrix
   engine's census, which keeps which keys are recorded and its own seams; `from_numpy`'s stand-in now takes every
   argument `from_numpy` takes.
 - `nbxtensor.interop.from_dlpack(obj, device=None)`: take in another library's array through DLPack (a torch tensor,
@@ -672,7 +672,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - `backend.triton_ext_driver.kernel_name(kernel)`: the name a Metal kernel was loaded under. The sync counter
   (`NBX_SYNC_TIMING=1`) ranks Metal kernels by their own names.
 - `ops.moe_fused.fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
-  ...)`: a whole mixture-of-experts layer in one call — the routing (top-k and renormalisation, or a blended routing
+  ...)`: a whole mixture-of-experts layer in one call - the routing (top-k and renormalisation, or a blended routing
   taken as given), host experts promoted for the call, the experts' pointer tables, and the path the call's shape and
   placement take (the one-token SIMT bands, the grouped GEMMs, an expert store's slots in runs of experts, the layer
   split over devices); it refuses by name, before any device, a backend that cannot read through a loaded pointer.
@@ -680,11 +680,11 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   carried both; it now keeps only its switches and what its diagnostics print.
 - `ops.moe_wrappers.moe_decode_vec_int4_pass(...)` and `MOE_INT4_GROUP`: one decode token through a routed layer of
   int4-g128 experts (the `ops.moe_decode_vec` int4 kernels), its launch settings named constants of the module.
-- `memory.pointer_tables.tables_for_call(...)`: the pointer tables of one call — fresh for weights that live for the
+- `memory.pointer_tables.tables_for_call(...)`: the pointer tables of one call - fresh for weights that live for the
   call alone, cached otherwise (public; it was private).
 - `ExpertSlotStore.decodes_on_card(layer)`, `on_routed(layer, routed, host)`, `on_enqueued(layer, routed)`: what the
   fused op asks and tells a store, answered by default; a subclass decides more.
-- `ops.autotune_harness`: the kernel-level harness of a certification — a key's operands drawn at the kernel's width
+- `ops.autotune_harness`: the kernel-level harness of a certification - a key's operands drawn at the kernel's width
   (`draw`, `Synth`, `upload`, `NP_DTYPES`), the size a key is drawn at (`Room`, `shortest_row`, `gemm_rows`), the
   operands it draws (`key_operands`), the wrapper run on them with its lazy float64 reference (`synthesize`, every
   autotuned kernel family), the reference of the launch the autotuner sees (`launch_oracle`), every candidate launched
@@ -705,11 +705,11 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - `io.constants.archived_storage`, `io.constants.constant_array`: a graph constant's stored bytes (the archive
   `torch.save` writes) read and decoded to the dtype it is bound in, without a tensor library. Moved from the engine's
   constant loader.
-- `ops.tiles` (`crossfade_ramp`, `tile_window`, `TileBlend`): a tensor computed tile by tile — a tile read as a
+- `ops.tiles` (`crossfade_ramp`, `tile_window`, `TileBlend`): a tensor computed tile by tile - a tile read as a
   contiguous edge-replicated window, results crossfaded across their overlaps and divided once. Moved from the
   NeuroBrix engine's TilingEngine, which keeps where the tiles sit.
 - `ops.axis_slices` (`take_slice`, `take_slice_cyclic`, `put_slice`, `whole_shape`, `own`, `accumulate`, `store`): an
-  axis read and written a slice at a time as views, and a contraction's partials summed in an accumulator dtype — the
+  axis read and written a slice at a time as views, and a contraction's partials summed in an accumulator dtype - the
   stitch of a computation run in slices. Moved from the NeuroBrix engine's chunked region.
 - `io.safetensors.bf16_abs_maxima`: the largest magnitude of every bfloat16 tensor of a safetensors file, from its
   stored bytes. Moved from the engine's float16-safety scan.
@@ -727,9 +727,9 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   (its arena clears synchronised only the current device).
 - `nbxtensor.memory.release_weights`, `join_weights`, `pool_enabled`, `pool_parked_cap_bytes`, `pool_fit_slack`: the
   application's door to the release and the pool's rules, beside `set_limit`.
-- `memory.pool.parks_freed_blocks`, `parked_cap_bytes`, `fit_slack`: the pool's rules for a device, from its file — the
+- `memory.pool.parks_freed_blocks`, `parked_cap_bytes`, `fit_slack`: the pool's rules for a device, from its file - the
   allocator's own switch, and what a planner prices the pool by. Prism read the same keys and switch again itself.
-- `nbxtensor.backend.device_measure`: `matmul_tflops`, `gemv_gbps` and `copies` — a device's GEMM, decode-step GEMV
+- `nbxtensor.backend.device_measure`: `matmul_tflops`, `gemv_gbps` and `copies` - a device's GEMM, decode-step GEMV
   and copy speeds (device to device, page-locked and pageable host to device, device to host), timed through the
   library's own kernels and copies. `io.read_rate.evict(paths)` and `cold_read_gbps(path)`: files out of the page
   cache, and one cold sequential read. The engine's planner measured them with its own raw allocations and copies.
@@ -750,15 +750,15 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Added
 - `ops.oracles.attention_fp64`: the attention family's float64 reference on query-row windows (moved from the
-  engine's certifier): K and V widened once, its products through BLAS — 10x faster on a long key range, same values.
-- `nbxtensor.backend.frozen_plan`: the frozen-plan replay — a device step recorded once (the allocator's copies, sets
+  engine's certifier): K and V widened once, its products through BLAS - 10x faster on a long key range, same values.
+- `nbxtensor.backend.frozen_plan`: the frozen-plan replay - a device step recorded once (the allocator's copies, sets
   and synchronisations and the launcher's launches, as actions) and replayed as direct launches or captured device
   graphs: `STATE` (the recording interceptor; `site_of`, the caller's predicate naming where a recording broke),
   `FrozenPlan`, `install_seams`, `arm_launch_recorder`, the action tags. Moved from the NeuroBrix engine, which
   keeps only when a step is recorded, verified and replayed.
 - `frozen_plan.measure`, `room_for`, `slabs`, `record`, `retire`, `head_values`, `FrozenPlan.hand_out_outputs`,
   `STATE.open_measurement`, `values_sha256`, `carved_from`: a step's slab measured, made room for, allocated and
-  recorded into, a rejected plan released — the mechanism of the replay's state machine, whose decisions stay the
+  recorded into, a rejected plan released - the mechanism of the replay's state machine, whose decisions stay the
   caller's.
 - `DeviceAllocator.give_back_cached(dev)`: a card's cached free memory (the expandable range's chunks, the pool's
   blocks) back to the driver after its work ends.
@@ -771,7 +771,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   tensor read as the integers of its element width, a bit-for-bit comparison on the device (+0.0 and -0.0 differ, a
   NaN equals itself), the allocation a view reads and whether two tensors view one allocation. The engine's invariant
   state asks them before reusing or keeping a result; they lived in the engine until now.
-- `nbxtensor.inspection`: `host_values`, `non_finite`, `value_stats`, `last_position_row` and `digest` — a tensor's
+- `nbxtensor.inspection`: `host_values`, `non_finite`, `value_stats`, `last_position_row` and `digest` - a tensor's
   values read on the host for a diagnostic (a non-finite scan, the record a per-op value dump keeps, the last
   position's row, a digest of the bytes in row-major order). The engine's NaN scan, value dumps and op fingerprints
   call them instead of their own device-to-host copies.
@@ -790,7 +790,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   `drain(pool)`), for the day launches stop waiting for their kernel; not in use today. It was the engine's
   `triton/state_fence.py`, which nothing called.
 - `memory.expert_slots.ExpertSlotStore(residency, device_idx, like, in_place=False)`: the device slots of a
-  mixture-of-experts component whose experts stay on the host — one arena carved into aligned views, the misses copied
+  mixture-of-experts component whose experts stay on the host - one arena carved into aligned views, the misses copied
   into their slots on the store's own stream (`acquire`, `prefetch`), the experts of a unified device bound in place,
   and for one decode token the residency kept on the card (`enable_device_decode`, `decode_on_card`: its slot map,
   stamps and clock, the assign and miss-copy kernels' launches). Which expert sits in which slot stays the caller's: a
@@ -798,13 +798,13 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - `memory.expert_slots.HeldExperts(device_idx, layers)`: every expert of whole layers copied once into one arena on
   another device.
 - `ops.moe_wrappers.moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pairs=None)`: a routed
-  layer's (token, expert) pairs sorted by expert and padded to the kernel's row block, on the device — the launcher of
+  layer's (token, expert) pairs sorted by expert and padded to the kernel's row block, on the device - the launcher of
   the three `ops.moe_align` stages, which the engine carried. `MOE_BLOCK_M` names the block to align by.
 - `ops.moe_wrappers.moe_decode_vec_half_pass(...)`: one decode token through a routed layer of half-precision experts
   (the `ops.moe_decode_vec` half kernels' three launches), which the engine carried.
 - `ops.moe_multi_device.fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k,
   num_experts, n_gate, block_m, act_dev)`: a routed layer whose experts sit on several devices, computed where its
-  weights are — one share per device of the layer's pointer tables, summed on the activations' device. The engine
+  weights are - one share per device of the layer's pointer tables, summed on the activations' device. The engine
   carried this op, with its device-to-host and card-to-card copies; it now hands over the tables its placement built.
 
 ### Changed
@@ -822,7 +822,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Added
 - `NBXTensor.is_same_memory(other)` and `memory_layout()`: whether two tensor objects read the very same elements in
-  the same order (one address, device, dtype, shape and strides) — two views of one layout. The engine's replay asks
+  the same order (one address, device, dtype, shape and strides) - two views of one layout. The engine's replay asks
   it before copying a re-bound weight onto its recorded buffer.
 - `PagedTritonKVCache.replay_host_mark()`: the cache's host length, for a replay that mirrors what its recorded run
   moved (the engine's replayed layer-streamed pieces).
@@ -844,14 +844,14 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Added
 - `backend.capabilities.backend_kernels_read_data_ptr()`: whether a tensor's `data_ptr()` is the address a kernel
-  dereferences, stated per backend (CUDA and HIP yes; Metal no — a kernel there reads a pinned wrap's address,
-  handed by the launcher; Level Zero no — its kernels load no address from memory). What a launch over a table of
+  dereferences, stated per backend (CUDA and HIP yes; Metal no - a kernel there reads a pinned wrap's address,
+  handed by the launcher; Level Zero no - its kernels load no address from memory). What a launch over a table of
   `data_ptr()` values stands on; a backend without a row is refused by name.
 
 ### Changed
 - **Apple: an address read through a pinned table is answered from a wrap that covers it.** The Metal driver keeps its
-  pinned whole-allocation wraps under their extent (base and size), so a view inside any block of a pool segment — a
-  slot of the Triton expert store's arena — resolves to the wrap that holds it, and `pinned_gpu_address` refuses by name
+  pinned whole-allocation wraps under their extent (base and size), so a view inside any block of a pool segment - a
+  slot of the Triton expert store's arena - resolves to the wrap that holds it, and `pinned_gpu_address` refuses by name
   an address beyond the wrap it resolved. Proven by a test that builds the copying expert store (the one with an arena)
   directly and runs it after nine earlier mixture-of-experts runs in one process. On Apple the engine builds a unified
   device's store, which binds its experts in place, where they lie in the container's files; with the published 0.6.6
@@ -872,7 +872,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   architecture for can be compiled for; the chip's own driver accepts or refuses.
 - **A measure of the `.to(<device>)` calls that move nothing** (`memory/to_device_census.py`, off by default):
   `NBXTensor.to("cuda:N")` answers "already on device" whatever N. With `NBX_TO_DEVICE_CENSUS=<file>` a process
-  appends one JSON line at exit — every device-naming call it saw and, by caller, those naming another device than
+  appends one JSON line at exit - every device-naming call it saw and, by caller, those naming another device than
   the tensor's. No behaviour changes; the count decides whether that contract can refuse or move.
 
 ### Changed
@@ -886,7 +886,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   `ze_result_t` by name and the module's build log, raised by the runtime, the launch driver and a SPIR-V module that
   does not build. An application decides on this type what a refusal means.
 - **The Intel launch driver goes through its runtime's contract** (no behaviour change): `backend/level_zero.py` is the only module that knows a Level Zero
-  struct, constant or entry point of a module's life — `LevelZeroRuntime.build_module` (answers `ModuleBuilt`: the
+  struct, constant or entry point of a module's life - `LevelZeroRuntime.build_module` (answers `ModuleBuilt`: the
   result, the module, the build log; an error is answered, the retry is the driver's decision), `create_kernel`,
   `kernel_properties`, `destroy_kernel`, `destroy_module`, `set_argument`, `set_group_size`, `append_launch`,
   `current_device`. `backend/level_zero_driver.py` imported 14 private names and issued 12 raw `ze*` calls; it now
@@ -917,13 +917,13 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - **A decoding sequence may outgrow the card's KV pages**: past `card_pages`, `PagedTritonKVCache` moves its oldest
   written pages to `memory.host_spill.HostSpill` (float32 in the attention's layout, bounded by a host budget) and keeps
   decoding; each step's attention over the spilled positions is computed on the host
-  (`ops.host_decode_partial`) and joins the card's split partials in the same reduce launch — exact, the split-KV
+  (`ops.host_decode_partial`) and joins the card's split partials in the same reduce launch - exact, the split-KV
   merge. Qwen3-30B's attention shape on an M4 Pro: 131 072 spilled positions cost 15 ms per layer and step.
   A prompt longer than the card's pages is prefilled chunk by chunk over the card and the host
   (`memory.paged_kv` `chunk_attention`); on a V100 host with 40 threads, 131 072 spilled positions cost 25.8 ms per
   layer and step.
 - **An attention returns its rows' log-sum-exp**: `scaled_dot_product_attention_wrapper(return_lse=True)` returns the
-  natural-log LSE of each query row (fp32) on every route — math, chunked math, the flash kernels and the decode path —
+  natural-log LSE of each query row (fp32) on every route - math, chunked math, the flash kernels and the decode path -
   so partial attentions over split keys merge exactly.
 - **`nbxtensor.ops.token_bitmask`**: a token bitmask applied to a decode step's fp32 logits in place (constrained
   decoding): every token whose bit is clear (bit v % 32 of int32 word v // 32, ceil(vocab / 32) words a row) set to
@@ -932,7 +932,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - **A KV cache host tier**: `memory.kv_host_tier` (the prefix index of whole pages, the host page pool, the pages a
   sequence holds), `memory.kv_host_pages` (host pages laid out [page][layer][K, V], pinned or pageable; per-layer
   copies, and `offload_gathered` / `restore_scattered`: every layer's page gathered on the device by one kernel per K
-  and V, then one copy per page and run of layers — 43 MB in 21 / 8 ms against 184 / 210 ms per layer on a V100), and
+  and V, then one copy per page and run of layers - 43 MB in 21 / 8 ms against 184 / 210 ms per layer on a V100), and
   the paged cache's `tier_*` protocol (layout, length, offload, restore in place, resume).
 - **`nbxtensor.ops.embedding_pool`**: an embedding model's pooling on the host (`pool_hidden`: mean over the kept
   positions, cls, or each sequence's last kept position whatever the padding side; `l2_normalize`), numpy and
@@ -994,8 +994,8 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
   `NBX_LOG=debug|info|warning|error` from the environment (a name that is no level is refused by name).
 - **`backend.install_help.compiler_missing`**: names a machine without the C (or C++) compiler Triton builds a kernel
   with, read from the frame Triton raises in (`triton/runtime/build.py`, `_find_compiler`), never from the text.
-- **`backend.install_help.hidden_gpus`** (the GPUs the backend's visibility variable — the table's new `visible_env`,
-  `CUDA_VISIBLE_DEVICES` on CUDA, ROCm's three on HIP — hides from this process, against the PCI bus) and
+- **`backend.install_help.hidden_gpus`** (the GPUs the backend's visibility variable - the table's new `visible_env`,
+  `CUDA_VISIBLE_DEVICES` on CUDA, ROCm's three on HIP - hides from this process, against the PCI bus) and
   **`backend.cpu_backend.triton_cpu_installed`**.
 - **`io.read_rate.read_seconds`** (how long this storage takes to read so many bytes, measured now) and
   **`memory.replay.first_replay` / `vmm_granularity`** (the chunk probe's first replay made ahead, its cost
@@ -1055,7 +1055,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 - **Triton for the Apple GPU in one command**: `python -m nbxtensor install-metal` installs the Metal wheels of the
   project's fork NeuroBrix/triton-ext (Triton built with triton-ext, and imperatormk's AppleGPU backend as
   `nbx-triton-apple`, triton-lang/triton-ext#126), each by the release URL and sha256 written in the library,
-  through pip with `--no-deps --require-hashes --no-index` — never an extra index nor a package name resolved on PyPI. The
+  through pip with `--no-deps --require-hashes --no-index` - never an extra index nor a package name resolved on PyPI. The
   wheels are for Python 3.12 and macOS 15 or later (release apple-v0.1.0+triton3.8.0); it refuses by name off an
   Apple-silicon Mac, on another Python, or below the macOS the wheels are built for. `python -m nbxtensor doctor` on a Mac
   without it says so and names the command; the Metal backend's refusal names it too. On a Mac, nbxtensor depends on
@@ -1064,15 +1064,15 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Fixed
 - **nbxtensor installs on a Mac**: it depended on `triton` on every platform, and PyPI publishes no Triton for macOS, so
-  `pip install nbxtensor` — and with it the NeuroBrix engine, even its PyTorch engine on MPS — could not resolve on a
+  `pip install nbxtensor` - and with it the NeuroBrix engine, even its PyTorch engine on MPS - could not resolve on a
   clean macOS environment. Triton is now a dependency where PyPI has it; on a Mac it is built from source with its Metal
   backend (the README's install), and the library says by name what to build when it is absent.
 
 ## [0.0.3] - 2026-11-06
 
 ### Fixed
-- **The backend is the one whose card is on the machine**: nbxtensor depends on the CUDA runtime wheel on Linux, and a runtime library loads without its card — on an AMD or Intel machine 0.0.2 named the CUDA backend and never tried HIP or Level Zero. Detection now tries only the runtime libraries of the GPU vendors present on the PCI bus (all of them where the bus cannot be read). The CUDA runtime wheel stays a Linux dependency: without an NVIDIA card it is not used.
-- **The package summary says where it runs**: wherever Triton runs — NVIDIA, AMD, Intel and Apple GPUs (it still named NVIDIA and Apple only).
+- **The backend is the one whose card is on the machine**: nbxtensor depends on the CUDA runtime wheel on Linux, and a runtime library loads without its card - on an AMD or Intel machine 0.0.2 named the CUDA backend and never tried HIP or Level Zero. Detection now tries only the runtime libraries of the GPU vendors present on the PCI bus (all of them where the bus cannot be read). The CUDA runtime wheel stays a Linux dependency: without an NVIDIA card it is not used.
+- **The package summary says where it runs**: wherever Triton runs - NVIDIA, AMD, Intel and Apple GPUs (it still named NVIDIA and Apple only).
 
 ## [0.0.2] - 2026-11-06
 
@@ -1088,7 +1088,7 @@ Triton models on Apple GPUs several times faster, and the NeuroBrix engine's rem
 
 ### Changed
 - **A certified file is parsed and validated once, then read from its compiled index** (`ops.certified_index`): the directory stays JSON, the source contributors edit; the first launch after a change validates a file and writes, per memory class, a binary index of the entries that class is served (length-prefixed keys and certifications, a SHA-256 trailer, never a pickle), named by the fingerprint of everything the validation read; later launches read the index and parse a certification only when its key is asked. A corrupt index is refused by name.
-- **The launch recorder receives each pointer's extent** (`backend.launcher.set_launch_recorder`: `fn(prepared, grid, params, extents)`): the byte extent of each pointer's tensor that a driver binding by extent is handed, None for a driver that binds by address — a replay can now launch exactly what was launched.
+- **The launch recorder receives each pointer's extent** (`backend.launcher.set_launch_recorder`: `fn(prepared, grid, params, extents)`): the byte extent of each pointer's tensor that a driver binding by extent is handed, None for a driver that binds by address - a replay can now launch exactly what was launched.
 - **The README opens with what the library is and `pip install nbxtensor`**: the 0.0.1 README began its installation with `pip install -e nbxtensor` from the engine's repository, which PyPI showed as the package's description; it now opens with its title, what it does, the install from PyPI (the repository install is below, for contributors), a GPU example its tests run, why the library exists (no PyTorch, any Triton GPU, the V100's tensor cores back in use with their measured gains, planned memory, certified tuning) and the hardware tested and expected, and it links its API and backend references in the NeuroBrix repository, where they live (they were relative links to files the library's repository does not hold). The package's one-line description no longer names a CPU backend, which the library does not have.
 
 ### Fixed
@@ -1125,42 +1125,42 @@ attempt to import it.
 **Hardware**: NVIDIA (CUDA) and Mac GPUs (Metal through triton-ext), with device files for every NVIDIA architecture
 and Mac chip; AMD Instinct (HIP) and Intel GPUs (Level Zero) through their own drivers; there is no CPU kernel backend.
 
-**Named refusals**: a missing fact is an error that names it, never a default — a dtype absent from the table, a
+**Named refusals**: a missing fact is an error that names it, never a default - a dtype absent from the table, a
 device fact absent from its device file, a strided slice, a signed integer promoted with `uint64`, a Python integer
 outside an integer array's range, a pointer Metal declines to bind in place, a per-row bias of more than four rows in
 `addmm`, an uncertified key where certified settings are required.
 
 **Known limitations**: inference only (no autograd); slicing has step 1; no array namespace (`__array_namespace__`)
 yet; `conv_transpose2d` runs on the FMA kernel only (no matrix-unit path; no catalogue model forms it); on Apple silicon,
-two of NeuroBrix's video models do not complete on the M4 Pro yet — mochi-1-preview (the PyTorch engine's memory at its
+two of NeuroBrix's video models do not complete on the M4 Pro yet - mochi-1-preview (the PyTorch engine's memory at its
 decoder's temporal stream) and Allegro / Allegro-TI2V on the Triton engine with its replay (a Metal command buffer out of
 memory; the fix is in test).
 
 ### Added
 - **`nbxtensor.memory.slab.first_fit_extent`**: the slab a run needs, the highest offset the slab's own first fit
-  reaches over the run's allocations and frees — between its live peak and the sum of its blocks.
+  reaches over the run's allocations and frees - between its live peak and the sum of its blocks.
 - **nbxtensor describes the NVIDIA and AMD devices itself**: `backend/devices/nvidia/` (Volta, Ampere, Hopper) and
-  `backend/devices/amd/` (CDNA, CDNA2, CDNA3) hold the facts its kernels read — tiles, shared memory, registers,
-  warp size, the matrix unit, the autotune ladders and screen, the attention thresholds — as Apple's did; an
+  `backend/devices/amd/` (CDNA, CDNA2, CDNA3) hold the facts its kernels read - tiles, shared memory, registers,
+  warp size, the matrix unit, the autotune ladders and screen, the attention thresholds - as Apple's did; an
   application's vendor file only adds its own keys beside them (a key in both is refused).
-- **The fused mixture-of-experts GEMM runs on the V100's matrix unit** (`fused_moe_m8n8k4_kernel`, `moe_wrappers.invoke_fused_moe_m8n8k4`): the FMA kernel's contract — the alignment's blocks, the expert pointer table, the top-k division, the routed weight — on the m8n8k4 unit at the profile's tiles, the routing aligned at the tile's rows. Its certificate decides per key against the FMA kernel (`fused_moe_unit_tile`); on a V100 the unit measured 2.5-5x faster on every prefill projection timed (DeepSeek-Coder-V2-Lite's 20-token gate 2.49 -> 0.96 ms, Qwen3-30B-A3B's 512-token gate 7.24 -> 1.40 ms).
+- **The fused mixture-of-experts GEMM runs on the V100's matrix unit** (`fused_moe_m8n8k4_kernel`, `moe_wrappers.invoke_fused_moe_m8n8k4`): the FMA kernel's contract - the alignment's blocks, the expert pointer table, the top-k division, the routed weight - on the m8n8k4 unit at the profile's tiles, the routing aligned at the tile's rows. Its certificate decides per key against the FMA kernel (`fused_moe_unit_tile`); on a V100 the unit measured 2.5-5x faster on every prefill projection timed (DeepSeek-Coder-V2-Lite's 20-token gate 2.49 -> 0.96 ms, Qwen3-30B-A3B's 512-token gate 7.24 -> 1.40 ms).
 - **nbxtensor names the device in force publicly**: `nbxtensor.backend.device_files.in_force()`, `for_arch(arch)` and `forget()`, and `nbxtensor.backend.launcher.bind_target(target)` for a derivation that launches nothing; the engine's key census and paged KV cache read them instead of the library's private configuration module.
 
 ### Changed
-- **The launch recorder receives each pointer's extent** (`backend.launcher.set_launch_recorder`: `fn(prepared, grid, params, extents)`): the byte extent of each pointer's tensor that a driver binding by extent is handed, None for a driver that binds by address — a replay can now launch exactly what was launched.
-- **Every device file states the tolerance an integer kernel output is certified at**: `autotune_screen_rtol.int64: 0.0` — met exactly (the MoE alignment's routing tables); the certifier invents no tolerance and refused every alignment key without it.
+- **The launch recorder receives each pointer's extent** (`backend.launcher.set_launch_recorder`: `fn(prepared, grid, params, extents)`): the byte extent of each pointer's tensor that a driver binding by extent is handed, None for a driver that binds by address - a replay can now launch exactly what was launched.
+- **Every device file states the tolerance an integer kernel output is certified at**: `autotune_screen_rtol.int64: 0.0` - met exactly (the MoE alignment's routing tables); the certifier invents no tolerance and refused every alignment key without it.
 - **The MoE alignment's three stages take their chunk widths and warps from their certificates**: `moe_align_stage{1,2,3}_kernel` ran per-backend literal widths (128 or the experts' count on CUDA, 32-64 on Metal) at 4 warps; each is now certified per key (the block, the padded expert count, the layer's pairs in the profile's `elements` classes), its candidates pruned to the blocks that fit the profile's `memory.max_shared_memory_per_block`. Every candidate computes the same routing; the choice is speed only.
 - **`nbxtensor.memory.pointer_tables.build_ptr_tables` is public**: the expert pointer tables a MoE kernel reads (on Metal captured under a pinned scope), built by the engine's MoE layer and by its certifier alike; it was the private `_build_ptr_tables`.
 - **The split decode's reduce takes its warps from its certificate**: `flash_decode_reduce_kernel` ran at a literal 4 warps after both split decodes (vector and paged); it is now certified per key (the splits, the value head dim, the output dtype) through `attention_wrappers.decode_reduce`, and `decode_attn_vec.decode_vec_splits` names the vector decode's split rule for the wrapper, the census and the certifier alike.
 - **The paged decode attention takes its position tile and warps from its certificate**: `paged_decode_attention` ran the judged tile (32, `PAGED_DECODE_JUDGED_TILE`, removed) at 4 warps; the tile is now certified per key among the candidates that divide the page, and the call takes no tile argument. A split's positions are whole pages' worth of the largest tile (`PAGED_DECODE_SPLIT_ALIGN`), so every candidate cuts the splits alike. The certificate is keyed by the splits the longest sequence makes (`paged_decode_attn.paged_decode_splits`), the same count a replayed decode step is bucketed by, so a replayed step and the step it is verified against run one configuration.
-- **A matrix product the V100's matrix unit can take runs on the unit or on its FMA kernel as its certificate measured**: `mm` and `addmm` took the m8n8k4 unit whenever its smallest tile filled, at the first tile of the profile that fit, a launch the certification never compared with anything. The FMA launch now keeps its autotune key on the unit too; certifying it times every unit tile the profile declares beside the FMA configurations, against the same oracle, and the entry names the unit's tile only when it was faster (a 80 x 4096 x 4096 fp16 product: FMA 0.404 ms, the first tile 0.207, the second 0.191 — the second is served). A run with no certificate keeps the declared unit; a confirmation run refuses the missing key.
-- **A 1-D transposed convolution runs as a GEMM and an overlap-add** (`conv_transpose_wrapper`, groups 1, dilation 1, no output padding): `x^T [L, C_in] @ W [C_in, C_out*K]` through `mm` (the length on the rows, which the autotune key classes) — the matrix unit where the hardware profile declares one — then `col2im1d_kernel` gathers each output position's taps. The scatter kernel looped over every input channel and tap per output element; the vocoders' upsamplers ran 20-307x slower on a V100. Same output dtype; the waveform of a chatterbox sentence agrees with the scatter kernel's at 49.5 dB SNR, its transcription exact.
+- **A matrix product the V100's matrix unit can take runs on the unit or on its FMA kernel as its certificate measured**: `mm` and `addmm` took the m8n8k4 unit whenever its smallest tile filled, at the first tile of the profile that fit, a launch the certification never compared with anything. The FMA launch now keeps its autotune key on the unit too; certifying it times every unit tile the profile declares beside the FMA configurations, against the same oracle, and the entry names the unit's tile only when it was faster (a 80 x 4096 x 4096 fp16 product: FMA 0.404 ms, the first tile 0.207, the second 0.191 - the second is served). A run with no certificate keeps the declared unit; a confirmation run refuses the missing key.
+- **A 1-D transposed convolution runs as a GEMM and an overlap-add** (`conv_transpose_wrapper`, groups 1, dilation 1, no output padding): `x^T [L, C_in] @ W [C_in, C_out*K]` through `mm` (the length on the rows, which the autotune key classes) - the matrix unit where the hardware profile declares one - then `col2im1d_kernel` gathers each output position's taps. The scatter kernel looped over every input channel and tap per output element; the vocoders' upsamplers ran 20-307x slower on a V100. Same output dtype; the waveform of a chatterbox sentence agrees with the scatter kernel's at 49.5 dB SNR, its transcription exact.
 - **The vector decode attention takes its key block and warps from its certificate**: `decode_attn_vec_split_kernel` ran 32 keys a step and 4 warps, read from environment variables (`NBX_DV_BLOCK_N`, `NBX_DV_WARPS`) with those defaults; both are now candidates certified per key (the keys' bucket, the head dims, the GQA group, the bias). The split (256 keys a program, at most 64) stays the kernel's: it defines the partials.
 - **A one-token mixture-of-experts layer on half-precision experts takes its tiles from its certificate**: the gateup, the down projection's partials and their sum (`moe_decode_vec`) ran a hand table (32 x 128, 4 warps; 256 / 2 warps for the sum); each is now certified per key over the ladder the table was measured from (Qwen3-30B-A3B's 2048 x 768 experts on a V100: gateup 16 x 64, down 16 x 256, sum 1024).
-- **The fused mixture-of-experts GEMM takes its tile from its certificate**: `fused_moe_kernel`'s column and reduction tiles, warps and stages were literals (64 x 32, 4 warps, 2 stages, `moe_wrappers._MOE_BN/_MOE_BK`); they are now candidates the certification measures per key — the GEMM's dims, the valid (token, expert) pairs' bucket and the layer's experts (`launch_keys.fused_moe_launches`). The row block stays the routing alignment's. A 512-token Qwen3-30B-A3B prefill's gate projection takes 128 columns.
-- **A 1-D transposed convolution runs as a GEMM and an overlap-add** (`conv_transpose_wrapper`, groups 1, dilation 1, no output padding): `W^T [C_out*K, C_in] @ x` through `mm` — the matrix unit where the hardware profile declares one — then `col2im1d_kernel` gathers each output position's taps. The scatter kernel looped over every input channel and tap per output element; the vocoders' upsamplers ran 20-307x slower on a V100. Same output dtype; the waveform of a chatterbox sentence agrees with the scatter kernel's at 49.5 dB SNR, its transcription exact.
+- **The fused mixture-of-experts GEMM takes its tile from its certificate**: `fused_moe_kernel`'s column and reduction tiles, warps and stages were literals (64 x 32, 4 warps, 2 stages, `moe_wrappers._MOE_BN/_MOE_BK`); they are now candidates the certification measures per key - the GEMM's dims, the valid (token, expert) pairs' bucket and the layer's experts (`launch_keys.fused_moe_launches`). The row block stays the routing alignment's. A 512-token Qwen3-30B-A3B prefill's gate projection takes 128 columns.
+- **A 1-D transposed convolution runs as a GEMM and an overlap-add** (`conv_transpose_wrapper`, groups 1, dilation 1, no output padding): `W^T [C_out*K, C_in] @ x` through `mm` - the matrix unit where the hardware profile declares one - then `col2im1d_kernel` gathers each output position's taps. The scatter kernel looped over every input channel and tap per output element; the vocoders' upsamplers ran 20-307x slower on a V100. Same output dtype; the waveform of a chatterbox sentence agrees with the scatter kernel's at 49.5 dB SNR, its transcription exact.
 - **Depthwise convolutions read their input coalesced**: the depthwise kernel's tile put the channels on its fastest axis, H*W elements apart in memory, so no load coalesced; it now computes a (channels x rows x columns) output tile with the width fastest. On a V100: SANA-Video's 11200-channel 3x3 4.5-8 times faster (2.63 -> 0.33 ms, at or past torch's 0.38 ms), the vocoders' one-row depthwise 1.6-2.4 times faster (orpheus-3b's first audio 3.68 -> 1.85 s); every depthwise key re-certified on both memory classes.
-- **An fp32 1 x 1 convolution runs on the V100's matrix unit**: the convolution's implicit GEMM carries fp32 operands as hi + lo through three MMAs (as the GEMM already did), but only where the hardware profile declares a measured row for the kernel window and the tile fills — on a V100 the 1 x 1 window (1.26-1.95 times faster on the video VAEs' shapes); a 3 x 3 measured slower than the FMA path at every tile and keeps it. The census forms no autotune key where the unit runs.
+- **An fp32 1 x 1 convolution runs on the V100's matrix unit**: the convolution's implicit GEMM carries fp32 operands as hi + lo through three MMAs (as the GEMM already did), but only where the hardware profile declares a measured row for the kernel window and the tile fills - on a V100 the 1 x 1 window (1.26-1.95 times faster on the video VAEs' shapes); a 3 x 3 measured slower than the FMA path at every tile and keeps it. The census forms no autotune key where the unit runs.
 - **The matrix product and the linear layer declare what they allocate** (`nbxtensor.ops.linalg_wrappers.mm_cost` / `addmm_cost`, beside `bmm_cost`): the casts, the decode rows' GEMV and the weight copy a row-major weight costs there, the bias made contiguous, the output at its store dtype, an epilogue's output; each equal to the allocator's measured peak on the device, over the dtypes, the decode and tiled row counts, both weight layouts and the bias forms.
 
 ### Fixed
@@ -1187,14 +1187,14 @@ memory; the fix is in test).
 - **A certified-only launch whose key cannot be formed is refused by name**: the key builder raising left the key empty, which skipped the certified lookup and let Triton's autotuner sweep inside a run promised to serve the certified directory only; it is now a `KeyNotCertified` naming the kernel and the exception.
 - **The Triton allocator's expandable range maps in chunks the engine measures on a real run, and a refusal remaps the
   memory it takes back**: the chunk was measured per mapping call (2 MiB on a V100), and a refusal released the chunks
-  it reclaimed and created them again — SANA-Video_2B_720p on a V100-16GB mapped 89 GB over a run and was 33-44 % slower
+  it reclaimed and created them again - SANA-Video_2B_720p on a V100-16GB mapped 89 GB over a run and was 33-44 % slower
   than without the range. The first launch now replays a real run's allocation record, which the library carries, with
   the range off and at each candidate chunk, and keeps the smallest within the off replay's noise (32 MiB on the V100
   16 GB, 64 MiB on the 32 GB); a reclaim maps its chunks again where they are needed. SANA-Video 16g runs at the off figure, and on
   a 32 GB card the range holds 8 GB less at its peak.
-- **The Triton allocator's large class grows in an expandable range on a CUDA device with virtual memory management**: one reserved address range per device, physical chunks mapped into it as the pool grows, and at a refusal one synchronisation, then every mapped chunk lying whole inside a free block unmapped and mapped again where the request needs it — a free remainder beside a live tensor no longer pins its pages (Wan2.1-I2V triton on a V100-16GB was refused a 731 MB attention product with 1.1 GB of 48 MB remainders pinned in driver segments). The method of PyTorch's `expandable_segments`; the chunk is a measured fact of the generated profile (`vmm_chunk_bytes`: the smallest multiple of the granularity whose map costs no more than an ordinary allocation, 2 MiB on V100), refused by name when absent; a device without VMM keeps its driver segments. The small class and the weight arenas are unchanged; `memory.pool.simulate` replays the same rules.
-- **A refused small allocation is retried at the size of the segment the pool records**: a small request grows the device by a 2 MiB segment the pool then carves later small blocks from, but the retries after a refusal (the pool's flush, the idle slabs' release, the opt-in collection) asked the driver for the request's bytes — a 1 KiB driver allocation the pool treated as 2 MiB. Found while reading the allocator for the expandable segments (2026-11-02), on the path a full card takes; a test pins it.
-- **The Triton allocator's pool no longer lets a scalar pin a multi-gigabyte block**: a request took "the smallest free block that holds it" in one class, so a 17 KB scalar carved a freed 2.5 GB block and pinned its remainder alive, a 632 MB request the next — Allegro triton on a V100-16GB (gate of 2026-11-01) was refused a 2.5 GB gelu output with 4.4 GB of free blocks in pinned segments (Allegro-TI2V, CogVideoX-5b-I2V, Wan2.1/2.2-I2V, MiniCPM-o the same). The pool now has two size classes (a request of at most 1 MiB is carved from 2 MiB small segments, torch's caching allocator's kSmallSize / kSmallBuffer) and the half rule (a large block is split only when what is left is at most the request); its wholly free segments stay parked across a growth and return to the driver at a refusal, as before 164e89dc, whose flush before every growth — which emptied the small free segments the scalars then carved large blocks for — is withdrawn. The real run's allocation record replayed through the pool's own rules (`memory.pool.simulate`, M3's replay) completes with the least held of every pooled rule tried, on Allegro 16g, mochi-1-preview 32g and Kokoro alike.
+- **The Triton allocator's large class grows in an expandable range on a CUDA device with virtual memory management**: one reserved address range per device, physical chunks mapped into it as the pool grows, and at a refusal one synchronisation, then every mapped chunk lying whole inside a free block unmapped and mapped again where the request needs it - a free remainder beside a live tensor no longer pins its pages (Wan2.1-I2V triton on a V100-16GB was refused a 731 MB attention product with 1.1 GB of 48 MB remainders pinned in driver segments). The method of PyTorch's `expandable_segments`; the chunk is a measured fact of the generated profile (`vmm_chunk_bytes`: the smallest multiple of the granularity whose map costs no more than an ordinary allocation, 2 MiB on V100), refused by name when absent; a device without VMM keeps its driver segments. The small class and the weight arenas are unchanged; `memory.pool.simulate` replays the same rules.
+- **A refused small allocation is retried at the size of the segment the pool records**: a small request grows the device by a 2 MiB segment the pool then carves later small blocks from, but the retries after a refusal (the pool's flush, the idle slabs' release, the opt-in collection) asked the driver for the request's bytes - a 1 KiB driver allocation the pool treated as 2 MiB. Found while reading the allocator for the expandable segments (2026-11-02), on the path a full card takes; a test pins it.
+- **The Triton allocator's pool no longer lets a scalar pin a multi-gigabyte block**: a request took "the smallest free block that holds it" in one class, so a 17 KB scalar carved a freed 2.5 GB block and pinned its remainder alive, a 632 MB request the next - Allegro triton on a V100-16GB (gate of 2026-11-01) was refused a 2.5 GB gelu output with 4.4 GB of free blocks in pinned segments (Allegro-TI2V, CogVideoX-5b-I2V, Wan2.1/2.2-I2V, MiniCPM-o the same). The pool now has two size classes (a request of at most 1 MiB is carved from 2 MiB small segments, torch's caching allocator's kSmallSize / kSmallBuffer) and the half rule (a large block is split only when what is left is at most the request); its wholly free segments stay parked across a growth and return to the driver at a refusal, as before 164e89dc, whose flush before every growth - which emptied the small free segments the scalars then carved large blocks for - is withdrawn. The real run's allocation record replayed through the pool's own rules (`memory.pool.simulate`, M3's replay) completes with the least held of every pooled rule tried, on Allegro 16g, mochi-1-preview 32g and Kokoro alike.
 - **nbxtensor's `addmm` refuses a per-row bias `[M, N]` above four rows instead of computing it wrong**: its kernel adds one bias row to every output row, so such a bias was applied with its first row only. It is now refused by name (a bias `[N]` or `[1, N]`, which every catalogue model uses, is unchanged; a per-row bias at up to four rows is still served).
 
 ### Removed

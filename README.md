@@ -1,11 +1,11 @@
 <p align="center"><img src="https://raw.githubusercontent.com/NeuroBrix/nbxtensor/main/assets/logo.png" alt="NeuroBrix" width="240"></p>
 
-# nbxtensor — the torch-free tensor library for inference
+# nbxtensor - the torch-free tensor library for inference
 
-Part of the **NeuroBrix AI ecosystem** — standalone tensors, Triton kernels, planned virtual memory, and hardware-certified tuning without PyTorch.
+Part of the **NeuroBrix AI ecosystem** - standalone tensors, Triton kernels, planned virtual memory, and hardware-certified tuning without PyTorch.
 
 Runs on NVIDIA, AMD, Intel and Mac GPUs through the same Triton kernels, on Linux, Windows and macOS, built for
-inference. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) — we fix fast.
+inference. Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxtensor/issues) - we fix fast.
 
 [![PyPI](https://img.shields.io/pypi/v/nbxtensor)](https://pypi.org/project/nbxtensor/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/NeuroBrix/nbxtensor/blob/main/LICENSE)
@@ -46,11 +46,11 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
   the PyTorch engine on 18 of 49 models on a 16 GB V100 and 17 of 49 on a 32 GB one). Still running V100s? Triton leaves
   their tensor cores idle (`tl.dot` compiles to FMA on sm_70); nbxtensor turns them back on with its own `mma.m8n8k4`
   kernels (matrix products, convolutions, flash attention, the fused mixture-of-experts GEMM), chosen by the certificate
-  only where they measured faster — an 80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 ->
+  only where they measured faster - an 80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 ->
   0.96 ms (DeepSeek, 20 tokens) and 7.24 -> 1.40 ms (Qwen3, 512 tokens), fp32 1 x 1 convolutions 1.26-1.95 times faster
   (V100, the measures recorded in [the 0.0.1 changelog](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md#001---2026-11-05)).
-- **Lightweight.** nbxtensor itself is 1 MB; the whole install, Triton included, is about 1 GB — PyTorch's is 5.6 GB.
-- **Certified tuning.** Kernel settings are measured once per GPU class against a float64 oracle and shipped — no
+- **Lightweight.** nbxtensor itself is 1 MB; the whole install, Triton included, is about 1 GB - PyTorch's is 5.6 GB.
+- **Certified tuning.** Kernel settings are measured once per GPU class against a float64 oracle and shipped - no
   autotuning at run time for the shapes we cover. We are certifying every model we can, so you never have to autotune.
   Certified your GPU? [Share your certificates](#certify-your-own-hardware).
 - **Memory is planned, not discovered.** Allocators per device behind one interface, a static planner that assigns every
@@ -85,7 +85,7 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
    neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --triton --prompt "Hello" --max-tokens 32
    ```
 
-2. Certify the keys your card formed — every candidate setting is run against a float64 oracle and timed; the proofs are
+2. Certify the keys your card formed - every candidate setting is run against a float64 oracle and timed; the proofs are
    written into `--out`, one file per kernel and dtype under `<vendor>/<profile>/` (the profile is your GPU's device
    file, e.g. `volta`; a plain-text file of `<autotuner short name>::<key repr>` lines such as `baddbmm::(...)` also works):
 
@@ -105,7 +105,7 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
 
 4. Share them: fork [NeuroBrix](https://github.com/NeuroBrix/neurobrix), add the files of `./my-certificates/<vendor>/<profile>/`
    under `src/neurobrix/config/autotune/<vendor>/<profile>/`, and open a pull request with the `certificate` template:
-   your GPU model, driver, the commands above and the output of step 3. Certified your GPU? Share your certificates —
+   your GPU model, driver, the commands above and the output of step 3. Certified your GPU? Share your certificates -
    every class certified is a class nobody autotunes again.
 
 
@@ -130,7 +130,7 @@ undocumented names is empty and a test keeps it so). This README documents what 
 | `nbxtensor.memory`, `device`, `errors`, `tuning`, `backend`, `ops`, `quant`, `io` | yes | VMM/slab allocators (`SegmentPool.mapped_cached_bytes`, `SlabAllocator`, `PagedKVCache`, `FrozenPlan`), device/error/tuning doors, backends, and certified Triton kernels |
 | `nbxtensor.host` | yes | the services still passed by an application while the boundary is cleaned (below; API.md section 11) |
 
-What changed from one version to the next — added, changed, fixed, removed — is in [`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md).
+What changed from one version to the next - added, changed, fixed, removed - is in [`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md).
 
 ## Installation
 
@@ -152,7 +152,7 @@ is the only other requirement.
 needed: see [Install on AMD / Intel GPUs](#install-on-amd--intel-gpus).
 
 **Which GPU, and what is missing.** `python -m nbxtensor doctor` names the backend in force and, for every NVIDIA, AMD
-or Intel GPU on the PCI bus, whether its runtime library and its Triton backend are installed — with the vendor's
+or Intel GPU on the PCI bus, whether its runtime library and its Triton backend are installed - with the vendor's
 install commands when one is not.
 
 **From the NeuroBrix repository** (contributors): `pip install -e nbxtensor`.
@@ -212,7 +212,7 @@ Devices: Data Center GPU Max (Ponte Vecchio), Arc A-series and Data Center GPU F
 (Battlemage), Core Ultra 200V graphics (Lunar Lake); the card's PCI id selects its device file.
 
 The AMD and Intel drivers are written to the level of the NVIDIA and Apple ones. [Open an
-issue](https://github.com/NeuroBrix/nbxtensor/issues) with what your card does — we fix fast.
+issue](https://github.com/NeuroBrix/nbxtensor/issues) with what your card does - we fix fast.
 
 ## Concepts
 
@@ -381,8 +381,8 @@ assert parse_dtype("half") is DType.float16             # an alias the table car
 The library measures the facts of the machine it runs on and has a default for every setting, so `import nbxtensor`
 works with no application around it:
 
-- **device descriptions**: what the kernels are tiled by — shared memory, registers, warp size, tiles, the matrix
-  unit, dispatch limits — and how a device is recognised, one file per device in the package
+- **device descriptions**: what the kernels are tiled by - shared memory, registers, warp size, tiles, the matrix
+  unit, dispatch limits - and how a device is recognised, one file per device in the package
   (`nbxtensor/backend/devices/<vendor>/<name>.yml`, read by `nbxtensor.backend.device_files`);
 - **measured facts**: the host's free memory (`nbxtensor.backend.host_memory.memory_state`), whether the device
   shares the host's memory, whether its kernels compute float64 (`nbxtensor.backend.device_facts`);
@@ -430,7 +430,7 @@ description, the operand decisions of the matrix unit and attention, and where a
 `docs/API.md` section 11 lists each one, its fate (generic in the library, or back in the application) and
 its state.
 
-An application may also watch every kernel launch without running it — a dry run, to list the kernel keys a model
+An application may also watch every kernel launch without running it - a dry run, to list the kernel keys a model
 forms without a device: `nbxtensor.ops.launch_observer.set_launch_observer` installs an observer (`active()`,
 `record(tuned, key)`, `shadow_run(...)`); with none installed, every launch runs.
 
