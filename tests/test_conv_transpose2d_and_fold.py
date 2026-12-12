@@ -455,3 +455,82 @@ def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
     )
     got = y.to(nt.DType.float32).numpy()
     np.testing.assert_allclose(got, ref, rtol=rtol, atol=atol)
+
+
+def test_gemm_m8n8k4_passes_none_bias_for_op_plan_registration(monkeypatch):
+    """_gemm_m8n8k4 passes Bias=None when bias is None so record_op_plan does not see duplicate output pointers."""
+    from types import SimpleNamespace
+    from nbxtensor._impl.ops import linalg_wrappers as lw
+    from nbxtensor.backend import launcher
+
+    seen_calls = []
+
+    class _FakeKernel:
+        def run(self, *args, **kwargs):
+            seen_calls.append((args, kwargs))
+
+    monkeypatch.setattr(
+        lw, "_M8N8K4_IMPORTS",
+        (_FakeKernel(), lambda *a: {"L": 0, "LA": 0, "LB": 0, "GA": 0, "GB": 0}, lambda *a: (0, 0)),
+    )
+    monkeypatch.setattr(lw, "set_device", lambda *a: None)
+
+    class _FakeTensor:
+        ndim = 2
+        shape = (32, 32)
+        def stride(self, i):
+            return 32 if i in (0, -2) else 1
+
+    a, b, c = _FakeTensor(), _FakeTensor(), _FakeTensor()
+    tile = {"block_m": 16, "block_n": 16, "warps_m": 1, "warps_n": 1, "block_k": 16, "group_m": 1, "split_a": False, "split_b": False}
+    lw._gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, 0, tile)
+    assert len(seen_calls) == 1
+    assert seen_calls[0][0][2] is None
+    assert seen_calls[0][0][3] is c
+
+    # Verify record_op_plan registers 3 distinct ptr slots [a, b, c], and refuses duplicate c ptr.
+    registered = []
+
+    class _Buf(launcher._NATIVE.NativeTensorBase.__mro__[0]):
+        pass
+
+    class _FakeNative(SimpleNamespace):
+        NativeTensorBase = type("_DummyNativeBase", (), {})
+
+    class _TensorObj(_FakeNative.NativeTensorBase):
+        def __init__(self, ptr):
+            self._data_ptr = ptr
+            self._offset = 0
+            self._elem_size = 2
+            self._owns_data = True
+            self._base = None
+            self._shape = (32, 32)
+            self._strides = (32, 1)
+            self._numel = 1024
+            self._nbytes = 2048
+            self._dtype = nt.DType.float16
+            self._device = "cuda:0"
+
+    ta, tb, tc = _TensorObj(0x1000), _TensorObj(0x2000), _TensorObj(0x3000)
+    fake_native = SimpleNamespace(
+        NativeTensorBase=_FakeNative.NativeTensorBase,
+        register_op_plan=lambda *a: registered.append(a),
+    )
+    monkeypatch.setattr(launcher, "_NATIVE", fake_native)
+
+    def _run_with_slots(ptr_objs):
+        def _fn():
+            launcher._OP_PLAN_RECORDER.append((
+                None, (1, 1, 1), ptr_objs, (),
+                (0, 123, 32, 1, 1, 0, (0,) * len(ptr_objs), tuple(range(len(ptr_objs))), (0,) * len(ptr_objs)),
+            ))
+            return tc
+        return launcher.record_op_plan(3, 0, 0, (32, 32, 32, 32, 1), [ta, tb], _fn)
+
+    _run_with_slots([ta, tb, tc])
+    assert len(registered) == 1
+    assert registered[0][-2] == [0, 1] and registered[0][-1] == 2
+
+    registered.clear()
+    _run_with_slots([ta, tb, tc, tc])
+    assert registered == []
