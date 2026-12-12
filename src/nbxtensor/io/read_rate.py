@@ -32,9 +32,9 @@ PIECE = 16 << 20                       # the loaders' read piece
 
 
 def _no_cache(fd: int) -> None:
-    """Delegate cache-bypass advice for `fd` to `nbxtensor.io.mapped_shards.advise_no_cache`."""
+    """Delegate cache-bypass advice for `fd` to `nbxtensor.io.mapped_shards.advise_no_cache` (strict)."""
     from nbxtensor.io.mapped_shards import advise_no_cache
-    advise_no_cache(fd)
+    advise_no_cache(fd, strict=True)
 
 
 def _evict(path: str, size: int) -> None:

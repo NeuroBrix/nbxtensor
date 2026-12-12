@@ -18,23 +18,28 @@ import sys
 from typing import Dict, Tuple, Union
 
 
+_DARWIN_F_NOCACHE = 48  # <sys/fcntl.h> F_NOCACHE on macOS
+
+
 def can_drop_pages() -> bool:
     """Whether this OS and Python mmap module can advise the kernel to reclaim mapped file pages
     (`mmap.mmap.madvise(mmap.MADV_DONTNEED)`)."""
     return hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
 
 
-def _advise_fd_no_cache(fd: int, offset: int = 0, length: int = 0) -> bool:
+def _advise_fd_no_cache(fd: int, offset: int = 0, length: int = 0, *, strict: bool = False) -> bool:
     """Best-effort kernel cache-bypass hint on an open file descriptor (`F_NOCACHE` on macOS, `posix_fadvise` on POSIX)."""
     try:
         if sys.platform == "darwin":
             import fcntl
-            fcntl.fcntl(fd, getattr(fcntl, "F_NOCACHE", 48), 1)
+            fcntl.fcntl(fd, getattr(fcntl, "F_NOCACHE", _DARWIN_F_NOCACHE), 1)
             return True
         if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
             os.posix_fadvise(fd, offset, length, os.POSIX_FADV_DONTNEED)
             return True
     except (OSError, AttributeError):
+        if strict:
+            raise
         return False
     return False
 
@@ -43,9 +48,18 @@ def advise_no_cache(
     target: Union[int, str, os.PathLike[str], mmap.mmap, object],
     offset: int = 0,
     length: int = 0,
+    *,
+    strict: bool = False,
 ) -> bool:
-    """Advise the kernel not to retain cached pages for `target` (fd, path, file-like, or `mmap.mmap`); returns whether a hint was applied."""
+    """Advise the kernel not to retain cached pages for `target` (fd, path, file-like, or read-only `mmap.mmap`);
+    refuses writable/`ACCESS_COPY` mappings because `MADV_DONTNEED` silently discards private writes."""
     if isinstance(target, mmap.mmap):
+        with memoryview(target) as mv:
+            if not mv.readonly:
+                raise ValueError(
+                    "advise_no_cache refuses writable/ACCESS_COPY mmap mappings because MADV_DONTNEED silently "
+                    "discards private writes"
+                )
         if not can_drop_pages():
             return False
         try:
@@ -57,17 +71,19 @@ def advise_no_cache(
                 target.madvise(mmap.MADV_DONTNEED)
             return True
         except OSError:
+            if strict:
+                raise
             return False
     if isinstance(target, (str, os.PathLike)):
         fd = os.open(os.fspath(target), os.O_RDONLY)
         try:
-            return _advise_fd_no_cache(fd, offset, length)
+            return _advise_fd_no_cache(fd, offset, length, strict=strict)
         finally:
             os.close(fd)
     if isinstance(target, int) and not isinstance(target, bool):
-        return _advise_fd_no_cache(target, offset, length)
+        return _advise_fd_no_cache(target, offset, length, strict=strict)
     if hasattr(target, "fileno"):
-        return _advise_fd_no_cache(int(target.fileno()), offset, length)
+        return _advise_fd_no_cache(int(target.fileno()), offset, length, strict=strict)
     raise TypeError(f"advise_no_cache expected fd, path, file-like, or mmap.mmap, got {type(target).__name__}")
 
 
@@ -94,11 +110,11 @@ class ShardMaps:
         self._maps: Dict[str, mmap.mmap] = {}
         self._access = access
         self._no_cache = bool(no_cache)
-        self._spans: Dict[int, Tuple[mmap.mmap, int, int]] = {}
+        self._spans: Dict[int, Tuple[mmap.mmap, int, int, str]] = {}
 
     @property
     def no_cache(self) -> bool:
-        """Whether newly mapped shards advise the kernel to bypass or drop page-cache residency."""
+        """Whether mapped shards drop cached file pages at map time and evict span pages from the page cache on `give_back`."""
         return self._no_cache
 
     def map(self, shard: str) -> mmap.mmap:
@@ -108,8 +124,11 @@ class ShardMaps:
                 if self._no_cache:
                     advise_no_cache(f.fileno())
                 m = mmap.mmap(f.fileno(), 0, access=self._access)
-                if self._no_cache:
-                    advise_no_cache(m)
+                if self._no_cache and hasattr(mmap, "MADV_RANDOM"):
+                    try:
+                        m.madvise(mmap.MADV_RANDOM)
+                    except OSError:
+                        pass
             self._maps[shard] = m
         return m
 
@@ -118,16 +137,20 @@ class ShardMaps:
 
     def note(self, view, shard: str, offset: int, nbytes: int) -> None:
         """`view` (any tensor with `data_ptr()`) is over `nbytes` at `offset` in `shard`: its pages can be given back."""
-        self._spans[int(view.data_ptr())] = (self.map(shard), int(offset), int(nbytes))
+        self._spans[int(view.data_ptr())] = (self.map(shard), int(offset), int(nbytes), shard)
 
     def give_back(self, view) -> Tuple[int, int]:
-        """The pages of the span `view` was noted over, given back (`drop_pages`). A tensor over no noted span is
-        refused by name: nothing to give back, and nothing should have been copied from it."""
+        """The pages of the span `view` was noted over, given back (`drop_pages`, plus `advise_no_cache` on the file
+        when `no_cache=True`). A tensor over no noted span is refused by name."""
         span = self._spans.get(int(view.data_ptr()))
         if span is None:
             raise RuntimeError("ZERO FALLBACK: a copied host tensor is no view of a mapped weight file — nothing to "
                                "give back, and nothing should have been copied from it")
-        return drop_pages(*span)
+        m, offset, nbytes, shard = span
+        start, length = drop_pages(m, offset, nbytes)
+        if self._no_cache:
+            advise_no_cache(shard, start, length)
+        return start, length
 
 
 __all__ = ["ShardMaps", "advise_no_cache", "can_drop_pages", "drop_pages"]

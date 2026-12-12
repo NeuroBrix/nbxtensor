@@ -4545,13 +4545,14 @@ class Growth(ceiling: int, start: Optional[int] = None)   # the width rule alone
 ```python
 class ShardMaps(access=mmap.ACCESS_COPY, no_cache=False)
     # map(shard) -> the shard's one mapping (ACCESS_COPY: views a framework may wrap; ACCESS_READ: pages the GPU
-    # reads in place; no_cache=True advises the kernel via advise_no_cache on the fd and mmap);
-    # note(view, shard, offset, nbytes): the span a host view is over; give_back(view) -> (start,
+    # reads in place; no_cache=True drops cached file pages at map time and evicts span pages via advise_no_cache
+    # on give_back); note(view, shard, offset, nbytes): the span a host view is over; give_back(view) -> (start,
     # length): that span's pages given back after a copy, found by the view's address (refused by name for a
     # tensor over no noted span); len()
-def advise_no_cache(target, offset=0, length=0) -> bool
-    # advise the kernel not to retain cached pages for target (fd, path, file-like, or mmap.mmap; F_NOCACHE on macOS,
-    # posix_fadvise/madvise on POSIX); returns whether a hint was applied
+def advise_no_cache(target, offset=0, length=0, *, strict=False) -> bool
+    # advise the kernel not to retain cached pages for target (fd, path, file-like, or read-only mmap.mmap;
+    # F_NOCACHE on macOS, posix_fadvise/madvise on POSIX; refuses writable/ACCESS_COPY mmap mappings); returns
+    # whether a hint was applied
 def drop_pages(mapping, offset, nbytes) -> (start, length)
     # the page-aligned range given back to the kernel (madvise MADV_DONTNEED); refused by name where mmap cannot advise
 ```
