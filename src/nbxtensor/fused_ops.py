@@ -1,4 +1,4 @@
-"""Universal fused operations (`fused_residual_rms_norm`, `fused_rms_norm_cast`, `fused_swiglu`, `fused_geglu`)."""
+"""Universal fused operations (`fused_residual_rms_norm`, `fused_swiglu`, `fused_geglu`)."""
 from __future__ import annotations
 
 from typing import Optional, Tuple
