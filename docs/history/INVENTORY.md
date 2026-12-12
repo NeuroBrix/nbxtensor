@@ -1,4 +1,4 @@
-# nbxtensor — inventory of the scatter, 28/10/2026
+# nbxtensor: inventory of the scatter, 28/10/2026
 
 Read by the maintainer on lot-2026-10-28 ced5ee7b (the branch point of
 `nbxtensor`). The machine-readable form is `migration_list.tsv`, produced by
@@ -24,7 +24,7 @@ helpers (l. 2829-3215), and the class `NBXTensor` (l. 3215-end).
 | the allocator's behaviour, re-derived | `core/prism/solver.py:1757 _arena_mb`, `:1762 _arena_over_allocation`, `:1788 _store_arena_over_allocation`, `:1846 _arena_door`; the coefficients `triton_arena_activation_factor` (1.3) and the 0.92 whole-component fraction |
 | type promotion | `triton/dtype.py:1069 promote_func`, `kernels/wrappers.py:944 _promote_int_unary` |
 | numel | `triton/expert_store.py:42`, `core/prism/work.py:56` (and NBXTensor's own) |
-| the view rule | `kernels/dispatch.py:156 _view_strides` — outside the tensor that it describes |
+| the view rule | `kernels/dispatch.py:156 _view_strides` - outside the tensor that it describes |
 
 ## Size of what moves
 

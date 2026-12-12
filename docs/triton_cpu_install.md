@@ -14,7 +14,7 @@ alignment with mature ML runtimes (llama.cpp, vLLM, transformers,
 torch itself do not auto-install optional backends). See
 `src/neurobrix/triton/cpu_backend.py` docstring for the full rationale.
 
-## Install — build from source (only path today)
+## Install: build from source (only path today)
 
 As of 2026-05, **upstream does not publish a PyPI wheel** for
 `triton-cpu`. The project README states "It's still work in progress"
@@ -28,7 +28,7 @@ pip install -r python/requirements.txt
 pip install -e .
 ```
 
-Prerequisites (typical Triton build chain — install via your distro's
+Prerequisites (typical Triton build chain - install via your distro's
 package manager before `pip install`):
 
 - LLVM (pinned by upstream; the build pulls and configures it).
@@ -88,7 +88,7 @@ CUDA_VISIBLE_DEVICES="" neurobrix run \
 
 You should see `Engine: TRITON` in the output and 5 coherent tokens.
 If you see `TritonCPUNotInstalledError`, the install did not take
-effect in the active Python environment — check `which python`
+effect in the active Python environment - check `which python`
 matches the venv where you ran `pip install triton-cpu`.
 
 ## Known limitations on triton-cpu today
@@ -97,7 +97,7 @@ See `src/neurobrix/triton/triton_cpu_coverage_gaps.md` for the
 upstream open issues that block specific NeuroBrix paths (notably the
 fp16 Dot3D accuracy gap, triton-cpu issue #147, which means fp16
 Sana 4Kpx inference on CPU pure is not yet supported via this
-backend — use `--compiled` instead).
+backend - use `--compiled` instead).
 
 ## Alternative: `--compiled` on CPU
 

@@ -1,16 +1,16 @@
-# nbxtensor — adding a backend
+# nbxtensor: adding a backend
 
 nbxtensor runs Triton kernels. Triton compiles them; nbxtensor launches them, allocates their memory and decides their
 tiles. A backend is what nbxtensor needs from a device to do that. This page lists every piece a backend provides, with
-CUDA and Metal — the two backends that exist — as the worked examples, each taken from the code as it is.
+CUDA and Metal - the two backends that exist - as the worked examples, each taken from the code as it is.
 
 A backend is five things:
 
-1. a **launch driver** — four calls (`backend/launcher.py`, class `Driver`);
-2. the **memory primitives** — one interface (`memory/device_memory.py`, class `DeviceMemory`);
-3. its **capability rows** — what its kernels can and cannot do (`backend/capabilities.py`);
-4. its **device files** — the facts the kernels are tiled by, one file per device (`backend/devices/<vendor>/`);
-5. its **certified kernel settings** — the autotune's results proven on the device (`ops/autotune_certified.py`).
+1. a **launch driver** - four calls (`backend/launcher.py`, class `Driver`);
+2. the **memory primitives** - one interface (`memory/device_memory.py`, class `DeviceMemory`);
+3. its **capability rows** - what its kernels can and cannot do (`backend/capabilities.py`);
+4. its **device files** - the facts the kernels are tiled by, one file per device (`backend/devices/<vendor>/`);
+5. its **certified kernel settings** - the autotune's results proven on the device (`ops/autotune_certified.py`).
 
 Nothing else in the library names a backend. A piece that is not there is refused by name when it is needed: a backend
 is never assumed to behave like CUDA.
@@ -33,12 +33,12 @@ backend that cannot be read raises its own error: a backend is never handed anot
 
 Three class attributes carry what the launcher must not assume; each default is CUDA's answer:
 
-- `artifact_kind` — the key of the compiled artifact (`"cubin"`; Metal `"msl"`; ROCm `"hsaco"`);
-- `wants_scratch_params` — whether the launch ABI has Triton's trailing scratch pointers (Metal: no);
-- `wants_extents` — whether a pointer is bound by wrapping memory and needs the byte extent of its tensor (Metal: yes).
+- `artifact_kind` - the key of the compiled artifact (`"cubin"`; Metal `"msl"`; ROCm `"hsaco"`);
+- `wants_scratch_params` - whether the launch ABI has Triton's trailing scratch pointers (Metal: no);
+- `wants_extents` - whether a pointer is bound by wrapping memory and needs the byte extent of its tensor (Metal: yes).
 
 Two methods have defaults a backend may override: `trailing_buffers(metadata)` (buffers the compiled kernel declares
-after the caller's arguments — Metal's device-assert status area) and `block_for(metadata)` (threads per block;
+after the caller's arguments - Metal's device-assert status area) and `block_for(metadata)` (threads per block;
 `32 * num_warps` on CUDA, the emitted kernel's own size on Metal).
 
 The contract a driver must meet is written down as two protocols, `CompiledKernel` and `LauncherDriver`, in
@@ -70,7 +70,7 @@ allocator, the arenas and the pools are written against it alone.
 
 | primitive | answers |
 |---|---|
-| `malloc(nbytes)` / `free(ptr)` | `(rc, device pointer)` / `rc` — a backend may release when its queue is done |
+| `malloc(nbytes)` / `free(ptr)` | `(rc, device pointer)` / `rc` - a backend may release when its queue is done |
 | `memset(ptr, value, nbytes)`, `memcpy(dst, src, nbytes, kind)` | `rc`; `kind` 0 host to host, 1 host to device, 2 device to host, 3 device to device |
 | `mem_get_info()` | `(rc, free bytes, total bytes)` of the current device |
 | `host_alloc(nbytes)` / `host_free(ptr)` | page-locked (or shared) host memory |
@@ -81,8 +81,8 @@ allocator, the arenas and the pools are written against it alone.
 
 Two implementations exist:
 
-- `AbiMemory` serves every backend that exposes the C ABI of a CUDA-style runtime — CUDA, and HIP through the same
-  ABI — from a table of the runtime's function names;
+- `AbiMemory` serves every backend that exposes the C ABI of a CUDA-style runtime - CUDA, and HIP through the same
+  ABI - from a table of the runtime's function names;
 - `MetalMemory` (`memory/metal.py`) implements it over the Metal runtime: `budget()` is the device's
   `recommendedMaxWorkingSetSize`, `mem_get_info` the budget less what this process holds, `map_host` binds a no-copy
   buffer.
@@ -111,9 +111,9 @@ questions read above the tables. A row a backend does not declare is refused by 
 
 ## 4. Device files
 
-The facts the kernels are tiled by — shared memory and registers per block, warp size, tiles per op, the matrix unit,
+The facts the kernels are tiled by - shared memory and registers per block, warp size, tiles per op, the matrix unit,
 dispatch limits, the autotune's screen tolerances and buckets, and the identification a device is found by
-(`compute_capability`, `compute_capability_matches`, `architecture`) — are one YAML file per device,
+(`compute_capability`, `compute_capability_matches`, `architecture`) - are one YAML file per device,
 `backend/devices/<vendor>/<name>.yml`, read by `backend/device_files.py`. The keys a file must hold are the device-key
 census, `nbxtensor/docs/device_keys.txt`. Each value carries its source in a comment: a vendor's specification, or a
 measurement on the device (never a neighbouring part's value).
@@ -144,7 +144,7 @@ Both are written to the level of the CUDA and Metal drivers and run the same cod
 device's facts are read from its profile) and covered by the backend conformance suite
 (`tests/nbxtensor_backend_conformance` in the `NeuroBrix/neurobrix` engine repository).
 
-- **AMD (HIP, ROCm)** — `backend.launcher.HipDriver`. The HIP module API through the HIP runtime library the runtime
+- **AMD (HIP, ROCm)** - `backend.launcher.HipDriver`. The HIP module API through the HIP runtime library the runtime
   seam loaded (`hipModuleLoadData`, `hipModuleGetFunction`, `hipModuleLaunchKernel`, `hipFuncSetAttribute` above the
   per-block shared memory), the launch Triton's own AMD launcher performs (the kernel's arguments then the two scratch
   pointers, a block of the device's wavefront times the kernel's warps), the argument count read from the code
@@ -152,7 +152,7 @@ device's facts are read from its profile) and covered by the backend conformance
   Memory: `AbiMemory` over the `hip` row of the backend table (`hipHostMalloc` with its flags word). Device files:
   CDNA 1-4, RDNA 3-4. The tests compile real kernels for gfx90a, gfx942, gfx950, gfx1100 and gfx1201 with Triton 3.8
   on a machine without the card and launch them through a mock libamdhip64.
-- **Intel (Level Zero)** — `backend.level_zero` (the runtime) and `backend.level_zero_driver` (the launch). Level Zero
+- **Intel (Level Zero)** - `backend.level_zero` (the runtime) and `backend.level_zero_driver` (the launch). Level Zero
   is not the CUDA C ABI, so its runtime emulates that ABI for the allocator, as Metal's does: device memory
   (`zeMemAllocDevice`), page-locked host memory (`zeMemAllocHost`), an in-order immediate command list per stream,
   events with the device's global timestamps, the free memory the usable-memory extension states (refused when the

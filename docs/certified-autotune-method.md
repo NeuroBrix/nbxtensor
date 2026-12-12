@@ -21,9 +21,9 @@ Every matrix, gate and verification run passes `neurobrix run --certified-only`
 (`NBX_AUTOTUNE_CERTIFIED_ONLY=1`). A key the certified directory does not serve for the card's
 memory class **fails the run**, naming the key and what the census table says about it:
 
-* **absent from the table** — a census defect: the census tool is fixed, the table regenerated,
+* **absent from the table** - a census defect: the census tool is fixed, the table regenerated,
   the key certified, the cell run again;
-* **present in the table, not certified** — a certification gap: the table is certified, the cell
+* **present in the table, not certified** - a certification gap: the table is certified, the cell
   run again.
 
 The machine's local replay cache is neither read nor written in this mode: it holds earlier runtime
@@ -31,6 +31,6 @@ sweeps, not certifications. A cell that is slow in this mode is a real engine co
 
 ## A model runs whole only to confirm
 
-After its container is built correctly, its census taken and its keys certified — with the smallest request that
+After its container is built correctly, its census taken and its keys certified - with the smallest request that
 still judges it. Diagnosis uses op-level probes and the vendor's own pipeline as the oracle, never
 a full-model sweep.

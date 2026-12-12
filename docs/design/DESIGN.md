@@ -1,4 +1,4 @@
-# nbxtensor — design
+# nbxtensor: design
 
 Decided by Hocine Benkelaya on 28/10/2026 at 20:18: NBXTensor is NeuroBrix's master
 piece and a library of its own, published as open source (Apache 2.0) under
@@ -16,7 +16,7 @@ allocator does with coefficients (0.92, 1.3) diverges from the allocator, and
 each divergence cost days. The cure is a boundary: the facts live once, in
 nbxtensor; the engine asks.
 
-What nbxtensor competes on is NOT "Triton kernels" — `torch.compile` already
+What nbxtensor competes on is NOT "Triton kernels" - `torch.compile` already
 generates Triton. It is what an inference library can know that an eager
 framework cannot: the whole graph and its shapes before the first run, so
 memory can be planned, launches captured and replayed, precision and placement
@@ -31,14 +31,14 @@ Apple MLX, tinygrad, Hugging Face candle. (vLLM did not: it is built on torch.)
 2. **Each fact exists once.** One dtype table and one itemsize reader, one
    conversion per dtype pair, one view rule, one broadcast rule, one promotion
    rule, one allocator family, one backend capability table. A second copy is
-   a defect (guard: test_the_scatter_only_shrinks.py — the list only shrinks).
+   a defect (guard: test_the_scatter_only_shrinks.py - the list only shrinks).
 3. **Mechanism in the library, policy in the engine.** nbxtensor says what a
    dtype is, how a view strides, how memory is allocated and planned, what an
    op costs. Prism decides placement and strategy, the DtypeEngine decides
    widths, the flows coordinate. The library never reads a NeuroBrix profile,
    family file or model name.
 4. **Every op declares its cost.** `op.cost(shapes, dtypes, device)` returns
-   outputs, workspace and scratch with lifetimes, bytes moved and flops — from
+   outputs, workspace and scratch with lifetimes, bytes moved and flops - from
    the same launch decisions the kernel executes (launch_keys). Prism prices
    from these declarations. No coefficient in the engine stands in for a term
    the library did not declare.
@@ -77,9 +77,9 @@ Apple MLX, tinygrad, Hugging Face candle. (vLLM did not: it is built on torch.)
     Triton in v2; Rust would launch them precompiled.
 12. **Precision by policy** (Hocine Benkelaya, 29/10 16:37). The dtype an op computes in is
     decided by a `Policy` (`nbxtensor.dtype.policy`): the dtypes of the
-    parameters, of the computation and of the output, and the op classes —
+    parameters, of the computation and of the output, and the op classes -
     ops that compute in float32 whatever the policy, ops that compute in its
-    compute dtype, ops that take the widest of their inputs — as plain data,
+    compute dtype, ops that take the widest of their inputs - as plain data,
     immutable, handed explicitly to the calls that use it (the model of JAX's
     jmp: no context manager, no global switch, no hidden state). The library
     ships a default policy whose op classes are PyTorch's autocast tables
@@ -155,7 +155,7 @@ Decided by Hocine Benkelaya on 28/10 20:53: v1 is Python and is finished first
 (grouped, tested, published, the engine on it, the stable released). The Rust
 rewrite of the core is the following project. Expected gain, to be measured by
 the M4 benchmark before anything is ported: the host cost of each launch
-(tensor metadata, allocator, argument packing — microseconds in Rust against
+(tensor metadata, allocator, argument packing - microseconds in Rust against
 the current Python path), no GIL for loading and planning, memory safety in the
 allocator and the view rule, and a library usable without Python. Not gained:
 GPU time (kernels stay Triton). Candidates, in order the benchmark will

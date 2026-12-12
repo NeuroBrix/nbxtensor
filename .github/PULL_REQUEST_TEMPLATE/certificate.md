@@ -17,7 +17,7 @@ neurobrix run ...
 neurobrix autotune certify --profile <profile> --keys <...> --out <dir>
 ```
 
-**Check — the certified-only run, served from these certificates** (paste its `[autotune] certified directory:` line and
+**Check - the certified-only run, served from these certificates** (paste its `[autotune] certified directory:` line and
 the output's sha256):
 
 ```
