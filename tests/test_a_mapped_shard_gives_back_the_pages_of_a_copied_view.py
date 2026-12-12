@@ -98,7 +98,7 @@ def test_shard_maps_no_cache_defaults_false_and_skips_advise(tmp_path, monkeypat
     assert calls == []
 
 
-def test_shard_maps_no_cache_true_advises_fd_on_map_and_evicts_span_on_give_back(tmp_path, monkeypatch):
+def test_shard_maps_no_cache_true_advises_on_map_and_evicts_span_on_give_back(tmp_path, monkeypatch):
     shard = _shard(tmp_path, 0, 512)
     calls = []
     monkeypatch.setattr(MS, "advise_no_cache", lambda target, *a, **kw: calls.append((type(target), a)) or True)
@@ -107,22 +107,22 @@ def test_shard_maps_no_cache_true_advises_fd_on_map_and_evicts_span_on_give_back
     m1 = maps.map(shard)
     m2 = maps.map(shard)
     assert m1 is m2
-    assert calls == [(int, ())]
+    assert calls == [(str, ())]
     view = np.frombuffer(m1, dtype=np.uint8, count=256, offset=0)
     maps.note(_Host(view.ctypes.data), shard, 0, 256)
     start, length = maps.give_back(_Host(view.ctypes.data))
-    assert calls == [(int, ()), (str, (start, length))]
+    assert calls == [(str, ()), (str, (start, length))]
 
 
-def test_shard_maps_no_cache_true_evicts_real_page_cache_residency_on_linux():
+def test_shard_maps_no_cache_true_evicts_real_page_cache_residency():
     import ctypes
     import ctypes.util
     import os
     import sys
     import tempfile
 
-    if sys.platform != "linux" or not hasattr(os, "posix_fadvise"):
-        pytest.skip("Linux posix_fadvise + mincore residency test")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("POSIX mincore residency test (linux/darwin)")
     libc_name = ctypes.util.find_library("c")
     if not libc_name:
         pytest.skip("libc not found")
@@ -134,9 +134,7 @@ def test_shard_maps_no_cache_true_evicts_real_page_cache_residency_on_linux():
 
     nbytes = 1 << 20
     npages = (nbytes + mmap.PAGESIZE - 1) // mmap.PAGESIZE
-    backing_dir = "/var/tmp" if os.path.isdir("/var/tmp") and os.access("/var/tmp", os.W_OK) else None
-    if backing_dir is None:
-        pytest.skip("disk-backed /var/tmp unavailable")
+    backing_dir = "/var/tmp" if os.path.isdir("/var/tmp") and os.access("/var/tmp", os.W_OK) else "/tmp"
 
     def make_synced_shard() -> tempfile.NamedTemporaryFile:
         tf = tempfile.NamedTemporaryFile(dir=backing_dir, prefix="nbxtensor_residency_", suffix=".bin")

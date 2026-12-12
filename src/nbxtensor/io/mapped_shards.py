@@ -27,6 +27,43 @@ def can_drop_pages() -> bool:
     return hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
 
 
+def _msync_invalidate(fd: int, offset: int = 0, length: int = 0, *, strict: bool = False) -> bool:
+    """Evict file-backed pages in `[offset, offset + length)` on macOS via `msync(MS_INVALIDATE)`."""
+    import ctypes
+    import ctypes.util
+
+    libc_name = ctypes.util.find_library("c")
+    if not libc_name:
+        return False
+    libc = ctypes.CDLL(libc_name, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+    libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+
+    file_size = os.fstat(fd).st_size
+    if file_size <= 0:
+        return True
+    start = offset - offset % mmap.PAGESIZE
+    end = file_size if length <= 0 else min(file_size, offset + length)
+    span = end - start
+    if span <= 0:
+        return True
+    addr = libc.mmap(None, span, 1, 1, fd, start)  # PROT_READ=1, MAP_SHARED=1
+    if addr in (None, ctypes.c_void_p(-1).value):
+        if strict:
+            raise OSError(ctypes.get_errno(), f"mmap fd={fd}")
+        return False
+    try:
+        if libc.msync(addr, span, 2) != 0:  # MS_INVALIDATE=2
+            if strict:
+                raise OSError(ctypes.get_errno(), f"msync(MS_INVALIDATE) fd={fd}")
+            return False
+        return True
+    finally:
+        libc.munmap(addr, span)
+
+
 def _advise_fd_no_cache(fd: int, offset: int = 0, length: int = 0, *, strict: bool = False) -> bool:
     """Best-effort kernel cache-bypass hint on an open file descriptor (`F_NOCACHE` on macOS, `posix_fadvise` on POSIX)."""
     try:
@@ -77,6 +114,8 @@ def advise_no_cache(
     if isinstance(target, (str, os.PathLike)):
         fd = os.open(os.fspath(target), os.O_RDONLY)
         try:
+            if sys.platform == "darwin":
+                return _msync_invalidate(fd, offset, length, strict=strict)
             return _advise_fd_no_cache(fd, offset, length, strict=strict)
         finally:
             os.close(fd)
@@ -120,15 +159,10 @@ class ShardMaps:
     def map(self, shard: str) -> mmap.mmap:
         m = self._maps.get(shard)
         if m is None:
+            if self._no_cache:
+                advise_no_cache(shard)
             with open(shard, "rb") as f:
-                if self._no_cache:
-                    advise_no_cache(f.fileno())
                 m = mmap.mmap(f.fileno(), 0, access=self._access)
-                if self._no_cache and hasattr(mmap, "MADV_RANDOM"):
-                    try:
-                        m.madvise(mmap.MADV_RANDOM)
-                    except OSError:
-                        pass
             self._maps[shard] = m
         return m
 
