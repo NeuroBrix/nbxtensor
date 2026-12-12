@@ -136,7 +136,7 @@ def test_every_wide_launch_of_the_shipped_graphs_is_reproduced_on_small_buffers(
 #: the class-tiled kernels some wide form of which (an i64 integer the kernel dereferences) is refused by name, the
 #: list of tools/ew_wide_scalars.md
 WIDE_REFUSED = sorted("""
-_token_bitmask_kernel adaptive_avg_pool2d_kernel bit_reverse_rows_kernel cat_copy_kernel_4 col2im1d_kernel
+_token_bitmask_kernel adaptive_avg_pool2d_kernel bit_reverse_rows_kernel cat_copy_kernel_4 col2im1d_kernel col2im2d_kernel
 constant_pad_2d_kernel constant_pad_nd_kernel conv2d_bias_inplace_kernel dft_rfft_matrix_kernel
 fft_stage_rows_kernel flip_strided_kernel gather_kernel idft_c2r_matrix_kernel index_add_gather_kernel index_put_kernel
 index_select_mid_kernel pixel_shuffle_broadcast_aware_kernel pixel_shuffle_kernel pixel_unshuffle_kernel

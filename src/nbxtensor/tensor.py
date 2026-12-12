@@ -47,6 +47,9 @@ import logging
 
 __all__ = ["Tensor"]
 
+_FROM_NUMPY_NP = None
+_IS_CPU_DEVICE_FN = None
+
 _log = logging.getLogger(__name__)
 
 
@@ -787,7 +790,10 @@ class Tensor(_TensorBase):
         An unmapped numpy dtype is refused rather than silently called
         float32: guessing an element size is what produced the above.
         """
-        import numpy as np
+        np = _FROM_NUMPY_NP
+        if np is None:
+            import numpy as np
+            globals()["_FROM_NUMPY_NP"] = np
         dtype_name = str(arr.dtype)
         if dtype is not None:
             nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(dtype)
@@ -806,11 +812,14 @@ class Tensor(_TensorBase):
                 f"equivalent. Pass dtype=DType.<t> to declare what the "
                 f"bits are (bf16 travels as uint16); do not let the element "
                 f"size be guessed.")
-        arr_c = np.ascontiguousarray(arr)
+        arr_c = arr if (isinstance(arr, np.ndarray) and arr.flags.c_contiguous) else np.ascontiguousarray(arr)
         nbytes = arr_c.nbytes
         shape = arr_c.shape
-        from nbxtensor.functional._door import _is_cpu_device
-        if _is_cpu_device(device):
+        is_cpu_fn = _IS_CPU_DEVICE_FN
+        if is_cpu_fn is None:
+            from nbxtensor.functional._door import _is_cpu_device as is_cpu_fn
+            globals()["_IS_CPU_DEVICE_FN"] = is_cpu_fn
+        if is_cpu_fn(device):
             return Tensor(
                 arr_c.ctypes.data if nbytes else 0,
                 shape,
@@ -821,9 +830,12 @@ class Tensor(_TensorBase):
                 device_idx=0,
                 base=arr_c,
             )
-        if device is not None:
-            DeviceAllocator.set_device(_device_index(device, "from_numpy"))
         dev_idx = DeviceAllocator.get_device()
+        if device is not None:
+            want_idx = _device_index(device, "from_numpy")
+            if want_idx != dev_idx:
+                DeviceAllocator.set_device(want_idx)
+                dev_idx = want_idx
         ptr = DeviceAllocator.alloc_device(nbytes)
         # H2D copy
         DeviceAllocator.memcpy(ptr, arr_c.ctypes.data, nbytes, kind=1)

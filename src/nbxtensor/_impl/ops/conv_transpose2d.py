@@ -216,3 +216,97 @@ def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, dilation
         m = o_ok & g_ok & (k < K) & (num >= 0) & (i < L_in)
         acc += tl.load(y_ptr + i * (C_out * K) + c * K + k, mask=m, other=0.0).to(tl.float32)
     tl.store(out_ptr + c * L_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)
+
+
+def _col2im2d_recipe(S):
+    """The synthetic launch of `col2im2d_kernel` (`ops/ew_synthetic.py`), as `_conv_transpose2d_gemm` launches it:
+    Y is `N * IH * IW * C_out * KH * KW` elements and `out` is `N * C_out * OH * OW` elements; grid
+    `(N * C_out, per_tile(OH * OW))`."""
+    from nbxtensor._impl.ops.elementwise_launch import per_tile
+    from nbxtensor.errors import NotSynthesisable
+    taps_h = int(S.attr("TAPS_H")[1])
+    taps_w = int(S.attr("TAPS_W")[1])
+    N = int(S.int("N", 1))
+    C_out = int(S.int("C_out", 2))
+    sh_vals = [v for v in range(1, 64) if holds(S.attr("sh"), v)][:8]
+    sw_vals = [v for v in range(1, 64) if holds(S.attr("sw"), v)][:8]
+    kh_vals = [(sh, kh) for sh in sh_vals for kh in range((taps_h - 1) * sh + 1, taps_h * sh + 1) if holds(S.attr("KH"), kh)]
+    kw_vals = [(sw, kw) for sw in sw_vals for kw in range((taps_w - 1) * sw + 1, taps_w * sw + 1) if holds(S.attr("KW"), kw)]
+    if not kh_vals or not kw_vals:
+        raise NotSynthesisable(f"col2im2d_kernel: no (stride, K) of TAPS=({taps_h}, {taps_w}) specialises")
+    sh, KH = kh_vals[0]
+    sw, KW = kw_vals[0]
+    ph = next((v for v in range(0, 32) if holds(S.attr("ph"), v)), 0)
+    pw = next((v for v in range(0, 32) if holds(S.attr("pw"), v)), 0)
+    n = int(S.n)
+    per_nc = max(1, n // max(1, N * C_out))
+    ow_cand = int(S.int("OW", max(1, int(per_nc ** 0.5))))
+    oh_cand = max(1, -(-per_nc // max(1, ow_cand)))
+    OH = oh_cand if holds(S.attr("OH"), oh_cand) else next(v for v in range(1, per_nc + 64) if holds(S.attr("OH"), v))
+    OW = ow_cand if holds(S.attr("OW"), ow_cand) else next(v for v in range(1, per_nc + 64) if holds(S.attr("OW"), v))
+    ih_rel = max(1, (OH + 2 * ph - KH) // sh + 1)
+    iw_rel = max(1, (OW + 2 * pw - KW) // sw + 1)
+    IH = ih_rel if holds(S.attr("IH"), ih_rel) else next(v for v in range(1, ih_rel + 64) if holds(S.attr("IH"), v))
+    IW = iw_rel if holds(S.attr("IW"), iw_rel) else next(v for v in range(1, iw_rel + 64) if holds(S.attr("IW"), v))
+
+    args = {
+        name: S.carry(name, v)
+        for name, v in (
+            ("N", N), ("C_out", C_out), ("KH", KH), ("KW", KW),
+            ("IH", IH), ("IW", IW), ("OH", OH), ("OW", OW),
+            ("sh", sh), ("sw", sw), ("ph", ph), ("pw", pw),
+        )
+    }
+    args["hw_out"] = S.carry("hw_out", OH * OW)
+    for name in ("dh", "dw", "gh", "sh_prime", "inv_dh", "gw", "sw_prime", "inv_dw"):
+        args[name] = S.int(name, 2)
+    args["y_ptr"] = S.buf("y_ptr", N * IH * IW * C_out * KH * KW)
+    args["out_ptr"] = S.buf("out_ptr", N * C_out * OH * OW)
+    return args, (N * C_out, per_tile(OH * OW))
+
+
+_col2im2d_recipe.count = "hw_out"
+_col2im2d_recipe.description = "col2im2d: Y [N*IH*IW, C_out*KH*KW], out [N*C_out, OH*OW], grid (N*C_out, per_tile(OH*OW))"
+
+
+@synthetic(_col2im2d_recipe)
+@tile_independent
+@kernel_identity("conv_transpose2d.col2im2d")
+@triton.jit
+def col2im2d_kernel(
+    y_ptr, out_ptr,
+    N, C_out, KH, KW, IH, IW, OH, OW, hw_out,
+    sh, sw, ph, pw, dh, dw,
+    gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
+    BLOCK_SIZE: tl.constexpr, TAPS_H: tl.constexpr, TAPS_W: tl.constexpr,
+):
+    """Overlap-add a 2-D transposed convolution GEMM `Y [N*IH*IW, C_out*KH*KW]` into `[N, C_out, OH, OW]`."""
+    pid0 = tl.program_id(0).to(tl.int64)
+    n = pid0 // C_out
+    c = pid0 % C_out
+    o = tl.program_id(1).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    o_ok = (o < hw_out) & (n < N)
+    oh = o // OW
+    ow = o % OW
+    oph = oh + ph
+    opw = ow + pw
+    gh_ok = (oph % gh) == 0
+    gw_ok = (opw % gw) == 0
+    rh = ((oph // gh) * inv_dh) % sh_prime
+    rw = ((opw // gw) * inv_dw) % sw_prime
+    acc = tl.zeros((BLOCK_SIZE,), dtype=tl.float32)
+    ckw = C_out * KH * KW
+    for jh in tl.static_range(TAPS_H):
+        kh = rh + jh * sh_prime
+        num_h = oph - kh * dh
+        ih = num_h // sh
+        mh = (kh < KH) & (num_h >= 0) & (ih < IH)
+        for jw in tl.static_range(TAPS_W):
+            kw = rw + jw * sw_prime
+            num_w = opw - kw * dw
+            iw = num_w // sw
+            m = o_ok & gh_ok & gw_ok & mh & (kw < KW) & (num_w >= 0) & (iw < IW)
+            y_off = ((n * IH + ih) * IW + iw) * ckw + c * (KH * KW) + kh * KW + kw
+            acc += tl.load(y_ptr + y_off, mask=m, other=0.0).to(tl.float32)
+    tl.store(out_ptr + pid0 * hw_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)
+

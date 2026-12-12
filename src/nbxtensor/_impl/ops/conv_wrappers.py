@@ -291,6 +291,16 @@ def conv_transpose_wrapper(
         return _conv_transpose1d_gemm(
             x, weight, bias, _d(stride), _d(padding), _d(output_padding), _d(dilation),
         )
+    if not is_1d and groups == 1:
+        def _pair(v):
+            if isinstance(v, (list, tuple)):
+                return (v[0], v[1] if len(v) > 1 else v[0])
+            return (v, v)
+        sh, sw = _pair(stride)
+        ph, pw = _pair(padding)
+        dh, dw = _pair(dilation)
+        oph, opw = _pair(output_padding)
+        return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw)
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
@@ -390,6 +400,44 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
         output = _conv_bias_inplace(output.unsqueeze(2), bias).squeeze(2)
     return output
 
+
+
+def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1):
+    """A 2-D transposed convolution (groups=1) as a batched GEMM (`mm`) + `col2im2d_kernel` overlap-add."""
+    from nbxtensor._impl.ops.linalg_wrappers import mm
+    from nbxtensor._impl.ops.conv_transpose2d import col2im2d_kernel
+    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
+    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
+    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    if x_nbx != w_nbx:
+        _order = (DType.float16, DType.bfloat16, DType.float32)
+        narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
+        x = x.to(narrowest) if x_nbx != narrowest else x
+        weight = weight.to(narrowest) if w_nbx != narrowest else weight
+    N, C_in, IH, IW = x.shape
+    _, C_out, KH, KW = weight.shape
+    OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
+    OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
+    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=out_dtype)
+    x_2d = x.contiguous().reshape(N, C_in, IH * IW).transpose(1, 2).contiguous().reshape(N * IH * IW, C_in)
+    w_2d = weight.contiguous().reshape(C_in, C_out * KH * KW)
+    y = mm(x_2d, w_2d)
+    gh, gw = math.gcd(sh, dh), math.gcd(sw, dw)
+    sh_prime, sw_prime = sh // gh, sw // gw
+    inv_dh = 0 if sh_prime == 1 else pow(dh // gh, -1, sh_prime)
+    inv_dw = 0 if sw_prime == 1 else pow(dw // gw, -1, sw_prime)
+    taps_h, taps_w = -(-KH // sh_prime), -(-KW // sw_prime)
+    meta = _ew_meta(N * C_out * OH * OW)
+    set_device(y)
+    col2im2d_kernel[ew_grid_of(N * C_out, per_tile(OH * OW))](
+        y, output, N, C_out, KH, KW, IH, IW, OH, OW, OH * OW,
+        sh, sw, ph, pw, dh, dw, gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
+        TAPS_H=taps_h, TAPS_W=taps_w, **meta,
+    )
+    if bias is not None:
+        output = _conv_bias_inplace(output, bias)
+    return output
 
 def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
     """conv3d via temporal decomposition: conv3d(x, w) = sum over the temporal
