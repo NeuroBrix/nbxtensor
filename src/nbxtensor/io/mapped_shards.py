@@ -88,8 +88,9 @@ def advise_no_cache(
     *,
     strict: bool = False,
 ) -> bool:
-    """Advise the kernel not to retain cached pages for `target` (fd, path, file-like, or read-only `mmap.mmap`);
-    refuses writable/`ACCESS_COPY` mappings because `MADV_DONTNEED` silently discards private writes."""
+    """Advise the kernel not to retain cached pages for `target`: a path evicts cached pages (`msync(MS_INVALIDATE)` on
+    macOS, `posix_fadvise(POSIX_FADV_DONTNEED)` elsewhere); an fd or file-like sets `F_NOCACHE` on macOS (reads skip
+    the cache) or `posix_fadvise` elsewhere; a read-only `mmap.mmap` runs `MADV_DONTNEED` (refuses writable/`ACCESS_COPY`)."""
     if isinstance(target, mmap.mmap):
         with memoryview(target) as mv:
             if not mv.readonly:

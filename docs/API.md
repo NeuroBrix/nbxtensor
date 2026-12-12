@@ -4550,9 +4550,9 @@ class ShardMaps(access=mmap.ACCESS_COPY, no_cache=False)
     # length): that span's pages given back after a copy, found by the view's address (refused by name for a
     # tensor over no noted span); len()
 def advise_no_cache(target, offset=0, length=0, *, strict=False) -> bool
-    # advise the kernel not to retain cached pages for target (fd, path, file-like, or read-only mmap.mmap;
-    # F_NOCACHE on macOS, posix_fadvise/madvise on POSIX; refuses writable/ACCESS_COPY mmap mappings); returns
-    # whether a hint was applied
+    # path: evict cached pages (msync(MS_INVALIDATE) on macOS, posix_fadvise(POSIX_FADV_DONTNEED) elsewhere);
+    # fd or file-like: F_NOCACHE on macOS (reads through that fd skip the cache) or posix_fadvise elsewhere;
+    # read-only mmap.mmap: MADV_DONTNEED (refuses writable/ACCESS_COPY mappings); returns whether a hint was applied
 def drop_pages(mapping, offset, nbytes) -> (start, length)
     # the page-aligned range given back to the kernel (madvise MADV_DONTNEED); refused by name where mmap cannot advise
 ```

@@ -134,7 +134,12 @@ def test_shard_maps_no_cache_true_evicts_real_page_cache_residency():
 
     nbytes = 1 << 20
     npages = (nbytes + mmap.PAGESIZE - 1) // mmap.PAGESIZE
-    backing_dir = "/var/tmp" if os.path.isdir("/var/tmp") and os.access("/var/tmp", os.W_OK) else "/tmp"
+    if sys.platform == "darwin":
+        backing_dir = "/tmp"
+    elif os.path.isdir("/var/tmp") and os.access("/var/tmp", os.W_OK):
+        backing_dir = "/var/tmp"
+    else:
+        pytest.skip("disk-backed /var/tmp unavailable on Linux")
 
     def make_synced_shard() -> tempfile.NamedTemporaryFile:
         tf = tempfile.NamedTemporaryFile(dir=backing_dir, prefix="nbxtensor_residency_", suffix=".bin")
