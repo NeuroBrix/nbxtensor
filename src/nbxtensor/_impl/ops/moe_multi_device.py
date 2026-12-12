@@ -27,6 +27,7 @@ from nbxtensor._impl.ops import elementwise_wrappers as _elementwise
 from nbxtensor._impl.ops import reduction_wrappers as _reduction
 from nbxtensor._impl.ops.moe_wrappers import invoke_fused_moe, moe_align_block_size
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int,
@@ -38,7 +39,7 @@ def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, t
     `tables.device_experts`); `n_gate` the experts' intermediate width; `block_m` the row block the grouped kernel
     runs at (the alignment's block). The current device is `act_dev` again on return."""
     M, K = hidden_states.shape
-    output = _nt.zeros((M, K), dtype=hidden_states.nbx_dtype, device=f"cuda:{act_dev}")
+    output = _nt.zeros((M, K), dtype=hidden_states.nbx_dtype, device=f"{_gpu_backend()}:{act_dev}")
     flat_ids = _int64_on_host(flat_indices)
     for dev, held in tables.device_experts.items():
         mask = np.isin(flat_ids, list(set(held)))
@@ -96,14 +97,14 @@ def _swiglu_passes(scores, hidden, tables, dev: int, aligned, dims, dtype):
     reads) and indexes the scores by it, so the FULL scores are passed and every pass's output holds the layer's
     `rows` — this device's pairs filled, the others 0. Returns the down pass's [rows, K], weighted by the scores."""
     rows, n_gate, K, top_k = dims
-    gate_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
+    gate_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
     invoke_fused_moe(hidden, tables.gate_ptrs[dev], gate_out, scores, *aligned, n_gate, K,
                      tables.gate_stride_bk[dev], tables.gate_stride_bn[dev], top_k, mul_routed_weight=False)
-    up_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"cuda:{dev}")
+    up_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
     invoke_fused_moe(hidden, tables.up_ptrs[dev], up_out, scores, *aligned, n_gate, K,
                      tables.up_stride_bk[dev], tables.up_stride_bn[dev], top_k, mul_routed_weight=False)
     activated = _elementwise.mul(_elementwise.silu(gate_out), up_out)
-    down_out = _nt.zeros((rows, K), dtype=dtype, device=f"cuda:{dev}")
+    down_out = _nt.zeros((rows, K), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
     invoke_fused_moe(activated, tables.down_ptrs[dev], down_out, scores, *aligned, K, n_gate,
                      tables.down_stride_bk[dev], tables.down_stride_bn[dev], top_k,
                      mul_routed_weight=True, topk_divide=False)

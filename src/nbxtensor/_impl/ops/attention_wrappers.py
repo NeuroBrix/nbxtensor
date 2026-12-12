@@ -205,6 +205,7 @@ from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import linalg_wrappers as _la
 from nbxtensor._impl.ops import wrappers as _core
 import logging
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _log = logging.getLogger(__name__)
 
 
@@ -641,8 +642,8 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     D_v = v.shape[3]
     device_idx = q._device_idx if hasattr(q, '_device_idx') else 0
     out = _nt.empty((B, H, T_q, D_v), dtype=q.nbx_dtype,
-                          device=f"cuda:{device_idx}")
-    lse = _nt.empty((B, H, T_q), dtype=DType.float32, device=f"cuda:{device_idx}") if return_lse else None
+                          device=f"{_gpu_backend()}:{device_idx}")
+    lse = _nt.empty((B, H, T_q), dtype=DType.float32, device=f"{_gpu_backend()}:{device_idx}") if return_lse else None
     bias_full = None
     if is_causal and attn_mask is None:
         bias_full = _ew._get_causal_bias(device_idx, T_q, T_k,
@@ -769,7 +770,7 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
     if pool.stride(3) != 1:
         raise ValueError("paged_kv_gather: the pool's head dim must be contiguous")
     batch = int(block_table.shape[0])
-    out = _nt.empty((batch, heads, positions, d), dtype=dtype, device=f"cuda:{pool._device_idx}")
+    out = _nt.empty((batch, heads, positions, d), dtype=dtype, device=f"{_gpu_backend()}:{pool._device_idx}")
     set_device(pool)
     paged_kv_gather_kernel[(batch * positions, heads)](
         pool, block_table, out, page_tokens, positions, heads // h_kv,
@@ -823,7 +824,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     split = paged_decode_splits(longest)
 
     q2 = q.reshape(bhq, headdim)
-    dev = f"cuda:{q._device_idx}"
+    dev = f"{_gpu_backend()}:{q._device_idx}"
     cols = split + (host_partial is not None)          # the host's partial, when there is one, is the last split
     opart = _nt.empty((bhq, cols, d_v), dtype=DType.float32, device=dev)
     mpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
@@ -912,7 +913,7 @@ def _decode_attn_vec(q, k, v, bias, softmax_scale,
     q_saturate = (q_round == DType.float16
                   and q.nbx_dtype in (DType.float32, DType.float64, DType.bfloat16))
 
-    dev = f"cuda:{q._device_idx}"
+    dev = f"{_gpu_backend()}:{q._device_idx}"
     opart = _nt.empty((BHq, split, D_v), dtype=DType.float32,
                             device=dev)
     mpart = _nt.empty((BHq, split), dtype=DType.float32,
@@ -961,7 +962,7 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
     # the LSE rows rounded to the largest query tile a candidate takes (the tile is the certified one of this key)
     seqlen_q_rounded = math.ceil(seqlen_q / 128) * 128
     lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
-                          device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
+                          device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
     set_device(q)
     grid = lambda META: (triton.cdiv(seqlen_q, 16 * META["MB"]), batch * nheads)
     flash_attention_m8n8k4_kernel[grid](
@@ -1339,7 +1340,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         _pad = _lk.flash_headdim_detour(headdim) - headdim
         def _pad_hd(t):
             z = _nt.zeros(tuple(t.shape[:-1]) + (_pad,),
-                                dtype=t._dtype, device=f"cuda:{t._device_idx}")
+                                dtype=t._dtype, device=f"{_gpu_backend()}:{t._device_idx}")
             return _nt.cat([t, z], dim=-1).contiguous()
         _dv = v.shape[-1]
         _kw = {k_: v_ for k_, v_ in kwargs.items() if k_ != "k_pre_transposed"}
@@ -1519,7 +1520,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         o = _nt.empty_like(q)
         _rows_top = max(c.kwargs["BLOCK_M"] for c in flash_configs())
         seqlen_q_rounded = math.ceil(seqlen_q / _rows_top) * _rows_top
-        _dev = f"cuda:{q._device_idx}" if hasattr(q, "_device_idx") else "cuda"
+        _dev = f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, "_device_idx") else _gpu_backend()
         lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         set_device(q)
@@ -1546,9 +1547,9 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     o = _nt.empty_like(q)
     seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M
     lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
-                          device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
+                          device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
     tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
-                          device=f"cuda:{q._device_idx}" if hasattr(q, '_device_idx') else 'cuda')
+                          device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
 
     grid = (triton.cdiv(seqlen_q, BLOCK_M), batch * nheads)
 
@@ -1633,7 +1634,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             BLOCK_M, BLOCK_N = _sel
             # Everything downstream that was derived from the proposed tile.
             seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M
-            _dev = f"cuda:{q._device_idx}" if hasattr(q, "_device_idx") else "cuda"
+            _dev = f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, "_device_idx") else _gpu_backend()
             lse = _nt.empty((batch, nheads, seqlen_q_rounded),
                                   dtype=DType.float32, device=_dev)
             tmp = _nt.empty((batch, nheads, seqlen_q_rounded),

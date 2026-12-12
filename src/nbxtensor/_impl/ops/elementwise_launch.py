@@ -20,6 +20,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops._configs import nbx_autotune
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 def _ew_configs():
@@ -66,7 +67,7 @@ def ew_meta(n_elements: int) -> dict:
     _census = launch_observer()                 # the application's launch observer (dry run), if any
     from nbxtensor.ops.autotune_cache import key_of
     rep = class_floor("elements", nb)
-    buf = _nt.empty((rep,), dtype=DType.float32, device='cuda')
+    buf = _nt.empty((rep,), dtype=DType.float32, device=_gpu_backend())
     args = (buf, buf, rep, nb)
     ew_launch_kernel[lambda META: (triton.cdiv(rep, META['BLOCK_SIZE']),)](*args)
     cfg = ew_launch_kernel.cache.get(key_of(ew_launch_kernel, args, {}))

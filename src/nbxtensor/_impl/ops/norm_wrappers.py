@@ -205,6 +205,7 @@ from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import random_wrappers as _rnd
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import wrappers as _core
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _WNORM_BM, _WNORM_BN = 64, 256           # weight_norm
 
 
@@ -561,7 +562,7 @@ def normal_wrapper(*args, **kwargs) :
     raw_dt = kwargs.get('dtype')
     dtype = DType.float32 if raw_dt is None else (raw_dt if isinstance(raw_dt, DType) else parse_dtype(str(raw_dt)))
     raw_dev = kwargs.get('device')
-    device = str('cuda') if raw_dev is None else raw_dev
+    device = _gpu_backend() if raw_dev is None else raw_dev
     output = _ew._stream_draw("normal", size, dtype, device)
     if output is None:
         output = _nt.empty(size, dtype=dtype, device=device)

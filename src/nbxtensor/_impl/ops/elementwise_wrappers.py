@@ -208,6 +208,7 @@ from nbxtensor._impl.ops import random_wrappers as _rnd
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import shape_wrappers as _shp
 from nbxtensor._impl.ops import wrappers as _core
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 # A run of a Triton sequence (both engines say so at entry, `begin_run`): the
@@ -1098,7 +1099,7 @@ def invoke_silu_and_mul(input_tensor, M, N):
         Tensor [M, N]
     """
     output = _nt.empty((M, N), dtype=input_tensor._dtype,
-                             device=f"cuda:{input_tensor._device_idx}")
+                             device=f"{_gpu_backend()}:{input_tensor._device_idx}")
     BLOCK_M = 16
     BLOCK_N = min(triton.next_power_of_2(N), 1024)
 
@@ -1166,7 +1167,7 @@ def swiglu_fused_wrapper(gate, up):
     up2d = _row_matrix(up)
     M, N = gate2d.shape
     output = _nt.empty((M, N), dtype=gate2d._dtype,
-                             device=f"cuda:{gate2d._device_idx}")
+                             device=f"{_gpu_backend()}:{gate2d._device_idx}")
 
     # One element-wise launch over the M x N elements, at the certified tile of their class (`_ew_meta`): the former
     # fixed 16 x 1024 tile (128 elements a thread) spilled on an M4 Pro, 84 us at a decode step's (1, 5632)
@@ -1287,7 +1288,7 @@ def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None) -> Tensor:
     place (both are two bytes an element, and each element is read before it is written); none: a new tensor."""
     N = src.numel()
     dst = out if out is not None else _nt.empty(src._shape, DType.float16,
-                                                     device=f"cuda:{src._device_idx}")
+                                                     device=f"{_gpu_backend()}:{src._device_idx}")
     if dst.nbx_dtype != DType.float16 or dst.numel() != N:
         raise ValueError(f"bf16_to_fp16_gpu: out must be float16 with {N} elements, got {dst.nbx_dtype.name} "
                          f"with {dst.numel()}")
@@ -2084,7 +2085,7 @@ def _get_zero_bias(device_idx, seqlen_q, seqlen_k, dtype):
         return cached
     DeviceAllocator.set_device(device_idx)
     row = _nt.zeros((1, seqlen_k), dtype=dtype,
-                          device=f"cuda:{device_idx}")
+                          device=f"{_gpu_backend()}:{device_idx}")
     bias = row.expand(seqlen_q, seqlen_k)
     _zero_bias_cache[key] = bias
     return bias
@@ -2112,7 +2113,7 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     # those zero positions with -inf, the rest stays as 0 baseline.
     offset = seqlen_k - seqlen_q
     base = _nt.zeros((seqlen_q, seqlen_k), dtype=dtype,
-                            device=f"cuda:{device_idx}")
+                            device=f"{_gpu_backend()}:{device_idx}")
     ones = add(base, 1.0)
     tril_mask = _shp.tril_wrapper(ones, diagonal=offset)
     inverted = eq(tril_mask, 0.0)

@@ -15,14 +15,15 @@ Where there is nothing to overlap no copy stream is opened and every copy is syn
 from __future__ import annotations
 
 from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 __all__ = ["LayerPrefetcher"]
 
 
 def _target(device: Union[str, int]) -> Tuple[str, int]:
-    """`("cuda:N", N)` for an ordinal or a device text; `("cpu", 0)` for the host."""
+    """`("<backend>:N", N)` for an ordinal or a device text; `("cpu", 0)` for the host."""
     if isinstance(device, int) and not isinstance(device, bool):
-        return f"cuda:{device}", device
+        return f"{_gpu_backend()}:{device}", device
     text = str(device).strip().lower()
     kind, _, tail = text.partition(":")
     if kind == "cpu":

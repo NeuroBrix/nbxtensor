@@ -84,8 +84,11 @@ def _is_cpu_tensor(t: Tensor) -> bool:
 
 
 def _device_str(t: Tensor) -> str:
-    """Return the device string (`cpu` or `cuda:<idx>`) for `t`."""
-    return "cpu" if _is_cpu_tensor(t) else f"cuda:{int(t._device_idx)}"
+    """Return the device string (`cpu` or `<backend>:<idx>`) for `t`."""
+    if _is_cpu_tensor(t):
+        return "cpu"
+    from nbxtensor.backend.runtime import gpu_backend
+    return f"{gpu_backend()}:{int(t._device_idx)}"
 
 
 @dataclass

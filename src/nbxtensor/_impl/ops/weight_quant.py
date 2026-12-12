@@ -12,9 +12,9 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor import tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
-_GEMV_MAX_M_INT8 = 2          # int8 Split-K wins at M<=2; at M>=4 tl.dot beats Split-K on large N (5632/32000)
-_GEMV_MAX_M_INT4 = 8          # int4 Split-K wins 1.97x-14.0x across M<=8
+_GEMV_TENSOR_CORE_MIN_M = 16  # Hardware Tensor-Core tl.dot minimum M-tile size; below this, Split-K GEMV avoids padding
 _GEMV_MIN_K = 256             # Minimum reduction length where Split-K launch amortizes reduce kernel
 _GEMV_SPLITK_LARGE_K = 1024   # K threshold to use 8-way Split-K instead of 4-way
 _GEMV_SPLITK_LARGE = 8        # Split-K factor for K >= 1024
@@ -221,40 +221,45 @@ def _quant_gemv_int8_splitk_kernel(
     stride_pk,
     stride_pm,
     stride_pn,
+    M_BATCH: tl.constexpr,
+    M_PAD: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
-    """Deterministic Split-K int8 GEMV tile kernel writing fp32 partials."""
+    """Deterministic Split-K int8 GEMV tile kernel loading weights once per k0 step across M_BATCH rows."""
     pid_n = tl.program_id(0).to(tl.int64)
     pid_k = tl.program_id(1).to(tl.int64)
-    pid_m = tl.program_id(2).to(tl.int64)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     mn = offs_n < N
+    offs_m = tl.arange(0, M_PAD)
+    mm = offs_m < M_BATCH
     k_start = pid_k * k_per_split
     k_end = tl.minimum(k_start + k_per_split, K)
 
     s = tl.load(s_ptr + offs_n * stride_sn, mask=mn, other=1.0).to(tl.float32)
-    acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc = tl.zeros((M_PAD, BLOCK_N), dtype=tl.float32)
     for k0 in range(k_start, k_end, BLOCK_K):
         offs_k = k0 + tl.arange(0, BLOCK_K)
         mk = offs_k < K
-        a = tl.load(
-            a_ptr + pid_m * stride_am + offs_k * stride_ak,
-            mask=mk,
-            other=0.0,
-        ).to(tl.float32)
         wq = tl.load(
             w_ptr + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk,
             mask=mn[:, None] & mk[None, :],
             other=0,
         ).to(tl.float32)
-        acc += tl.sum(wq * a[None, :], axis=1)
+        for m_idx in tl.static_range(0, M_BATCH):
+            a_m = tl.load(
+                a_ptr + m_idx * stride_am + offs_k * stride_ak,
+                mask=mk,
+                other=0.0,
+            ).to(tl.float32)
+            dot_m = tl.sum(wq * a_m[None, :], axis=1)
+            acc = tl.where(offs_m[:, None] == m_idx, acc + dot_m[None, :], acc)
 
-    acc = acc * s
+    acc = acc * s[None, :]
     tl.store(
-        partial_ptr + pid_k * stride_pk + pid_m * stride_pm + offs_n * stride_pn,
+        partial_ptr + pid_k * stride_pk + offs_m[:, None] * stride_pm + offs_n[None, :] * stride_pn,
         acc,
-        mask=mn,
+        mask=mm[:, None] & mn[None, :],
     )
 
 
@@ -277,36 +282,29 @@ def _quant_gemv_int4_splitk_kernel(
     stride_pk,
     stride_pm,
     stride_pn,
+    M_BATCH: tl.constexpr,
+    M_PAD: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
-    """Deterministic Split-K int4 GEMV tile kernel with `BLOCK_K == group_size`."""
+    """Deterministic Split-K int4 GEMV tile kernel loading weights once per k0 step across M_BATCH rows."""
     pid_n = tl.program_id(0).to(tl.int64)
     pid_k = tl.program_id(1).to(tl.int64)
-    pid_m = tl.program_id(2).to(tl.int64)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     mn = offs_n < N
+    offs_m = tl.arange(0, M_PAD)
+    mm = offs_m < M_BATCH
     half_k: tl.constexpr = BLOCK_K // 2
     k_half_total = K // 2
     k_start = pid_k * k_per_split
     k_end = tl.minimum(k_start + k_per_split, K)
 
-    acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc = tl.zeros((M_PAD, BLOCK_N), dtype=tl.float32)
     for k0 in range(k_start, k_end, BLOCK_K):
         g_idx = k0 // BLOCK_K
         offs_h = g_idx * half_k + tl.arange(0, half_k)
         offs_k_lo = k0 + tl.arange(0, half_k) * 2
         offs_k_hi = offs_k_lo + 1
-        a_lo = tl.load(
-            a_ptr + pid_m * stride_am + offs_k_lo * stride_ak,
-            mask=(offs_k_lo < K),
-            other=0.0,
-        ).to(tl.float32)
-        a_hi = tl.load(
-            a_ptr + pid_m * stride_am + offs_k_hi * stride_ak,
-            mask=(offs_k_hi < K),
-            other=0.0,
-        ).to(tl.float32)
         s = tl.load(s_ptr + offs_n * stride_sn + g_idx * stride_sg, mask=mn, other=1.0).to(tl.float32)
         pk = tl.load(
             w_ptr + offs_n[:, None] * stride_wn + offs_h[None, :] * stride_wk,
@@ -315,13 +313,24 @@ def _quant_gemv_int4_splitk_kernel(
         ).to(tl.int32)
         w_lo = ((pk & 15) - 8).to(tl.float32)
         w_hi = (((pk >> 4) & 15) - 8).to(tl.float32)
-        dot_g = tl.sum(w_lo * a_lo[None, :] + w_hi * a_hi[None, :], axis=1)
-        acc += dot_g * s
+        for m_idx in tl.static_range(0, M_BATCH):
+            a_lo = tl.load(
+                a_ptr + m_idx * stride_am + offs_k_lo * stride_ak,
+                mask=(offs_k_lo < K),
+                other=0.0,
+            ).to(tl.float32)
+            a_hi = tl.load(
+                a_ptr + m_idx * stride_am + offs_k_hi * stride_ak,
+                mask=(offs_k_hi < K),
+                other=0.0,
+            ).to(tl.float32)
+            dot_g = tl.sum(w_lo * a_lo[None, :] + w_hi * a_hi[None, :], axis=1) * s
+            acc = tl.where(offs_m[:, None] == m_idx, acc + dot_g[None, :], acc)
 
     tl.store(
-        partial_ptr + pid_k * stride_pk + pid_m * stride_pm + offs_n * stride_pn,
+        partial_ptr + pid_k * stride_pk + offs_m[:, None] * stride_pm + offs_n[None, :] * stride_pn,
         acc,
-        mask=mn,
+        mask=mm[:, None] & mn[None, :],
     )
 
 
@@ -367,7 +376,7 @@ def fwht_last_dim_gpu(x: Tensor, group_size: int = 64) -> Tensor:
         raise ValueError(f"ZERO FALLBACK: last dim {x.shape[-1]} not divisible by group_size={group_size}")
     xc = x.contiguous()
     n_groups = int(xc.numel()) // group_size
-    dev = f"cuda:{xc._device_idx}"
+    dev = f"{_gpu_backend()}:{xc._device_idx}"
     out = _nt.empty(tuple(int(d) for d in xc.shape), dtype=xc._dtype, device=dev)
     log2_g = int(math.log2(group_size))
     inv_sqrt_g = 1.0 / math.sqrt(float(group_size))
@@ -391,7 +400,7 @@ def dequantize_weight_gpu(
     """Dequantize device `QuantizedWeight` buffers into a 2D `Tensor` of `out_dtype`."""
     from nbxtensor.backend.runtime import set_device
     n_dim, k_dim = int(orig_shape[0]), int(orig_shape[1])
-    dev = f"cuda:{data._device_idx}"
+    dev = f"{_gpu_backend()}:{data._device_idx}"
     out_n_k = _nt.empty((n_dim, k_dim), dtype=parse_dtype(out_dtype), device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(data)
@@ -428,14 +437,14 @@ def quantized_matmul_gpu(
     hadamard: bool,
     pretransposed: bool,
 ) -> Tensor:
-    """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`1<=M<=8, K>=256`) or `tl.dot` matmul.
+    """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`1<=M<16, K>=256`) or `tl.dot` matmul.
 
-    Note on batch invariance: `M <= 8` accumulates in fp32 without fp16 rounding of `w*s`, while `M >= 9`
-    uses the fixed-config `tl.dot` path, producing small numeric differences across the `M=8/9` boundary.
+    Note on batch invariance: `M < 16` accumulates in fp32 without fp16 rounding of `w*s`, while `M >= 16`
+    uses the fixed-config `tl.dot` path, producing small numeric differences across the `M=15/16` boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
     at fixed addresses under CUDA graph / FrozenPlan replay.
     """
-    from nbxtensor.backend.runtime import gpu_backend, set_device
+    from nbxtensor.backend.runtime import set_device
     if a_2d._dtype not in (DType.float16, DType.bfloat16, DType.float32):
         raise ValueError(f"ZERO FALLBACK: quantized_matmul_gpu requires float16/bfloat16/float32 activation, got {a_2d._dtype}")
     m_dim, k_dim = int(a_2d.shape[0]), int(a_2d.shape[1])
@@ -443,17 +452,17 @@ def quantized_matmul_gpu(
     if k_dim != w_k:
         raise ValueError(f"ZERO FALLBACK: shape mismatch a={tuple(a_2d.shape)} vs weight orig_shape={orig_shape}")
     a_in = fwht_last_dim_gpu(a_2d, group_size=group_size) if hadamard else a_2d.contiguous()
-    dev = f"{gpu_backend()}:{a_in._device_idx}"
+    dev = f"{_gpu_backend()}:{a_in._device_idx}"
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(a_in)
-    gemv_max_m = _GEMV_MAX_M_INT8 if mode == "int8" else _GEMV_MAX_M_INT4
-    if 1 <= m_dim <= gemv_max_m and k_dim >= _GEMV_MIN_K:
+    if 1 <= m_dim < _GEMV_TENSOR_CORE_MIN_M and k_dim >= _GEMV_MIN_K:
         split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
         gemv_bn = _GEMV_BLOCK_N
         red_bn = _GEMV_REDUCE_BLOCK_N
+        m_pad = 1 << (m_dim - 1).bit_length()
         partial = _nt.empty((split_k, m_dim, n_dim), dtype=DType.float32, device=dev)
-        grid_gemv = ((n_dim + gemv_bn - 1) // gemv_bn, split_k, m_dim)
+        grid_gemv = ((n_dim + gemv_bn - 1) // gemv_bn, split_k)
         if mode == "int8":
             gemv_bk = _GEMV_BLOCK_K_INT8
             k_per_split = ((k_dim + split_k - 1) // split_k + gemv_bk - 1) // gemv_bk * gemv_bk
@@ -462,7 +471,7 @@ def quantized_matmul_gpu(
                 int(a_in.stride(0)), int(a_in.stride(1)),
                 s_n, s_k, int(scale.stride(0)),
                 int(partial.stride(0)), int(partial.stride(1)), int(partial.stride(2)),
-                BLOCK_N=gemv_bn, BLOCK_K=gemv_bk, num_warps=4,
+                M_BATCH=m_dim, M_PAD=m_pad, BLOCK_N=gemv_bn, BLOCK_K=gemv_bk, num_warps=4,
             )
         elif mode == "int4":
             gemv_bk = group_size
@@ -473,7 +482,7 @@ def quantized_matmul_gpu(
                 int(a_in.stride(0)), int(a_in.stride(1)),
                 s_n, s_k, sc_n, sc_g,
                 int(partial.stride(0)), int(partial.stride(1)), int(partial.stride(2)),
-                BLOCK_N=gemv_bn, BLOCK_K=gemv_bk, num_warps=4,
+                M_BATCH=m_dim, M_PAD=m_pad, BLOCK_N=gemv_bn, BLOCK_K=gemv_bk, num_warps=4,
             )
         else:
             raise ValueError(f"ZERO FALLBACK: unsupported mode {mode!r} in quantized_matmul_gpu")

@@ -54,6 +54,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `clamp_forward_kernel` | max_val, min_val, n_elements | - | - |
 | `clamp_min_forward_kernel` | min_val, n_elements | - | - |
 | `col2im1d_kernel` | K, L_in, L_out, pad, stride | C_out | - |
+| `col2im2d_kernel` | IH, IW, KH, KW, OH, OW, hw_out, ph, pw, sh, sw | N, C_out | - |
 | `constant_pad_1d_kernel` | batch_size, out_size, total | - | in_size, pad_left |
 | `constant_pad_2d_kernel` | out_stride_c, out_stride_h, out_stride_n, out_stride_w, total, x_stride_c, x_stride_h, x_stride_n, x_stride_w | - | channels_times_batch, in_h, in_w, out_h, out_w, pad_left, pad_top |
 | `constant_pad_nd_kernel` | out0, out1, out2, out3, out4, total, xs0 | xs4 | in0-in4, pb0-pb4, xs1, xs2, xs3 |

@@ -205,6 +205,7 @@ import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import reduction_wrappers as _red
 import logging
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _log = logging.getLogger(__name__)
 
 
@@ -273,7 +274,7 @@ def embedding(weight, indices, padding_idx=-1, **kwargs) :
     BLOCK_SIZE = triton.next_power_of_2(N)
 
     # Allocate output on same device as weight (all args must be same device)
-    dev = f"cuda:{weight._device_idx}" if hasattr(weight, '_device_idx') else 'cuda'
+    dev = f"{_gpu_backend()}:{weight._device_idx}" if hasattr(weight, '_device_idx') else _gpu_backend()
     # Move indices to weight's device if needed
     if hasattr(indices, '_device_idx') and hasattr(weight, '_device_idx') and indices._device_idx != weight._device_idx:
         # Cross-device: copy indices to weight's device
