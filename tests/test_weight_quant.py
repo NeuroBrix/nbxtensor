@@ -265,8 +265,16 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
         else:
             assert [c[0] for c in calls] == ["matmul_int4"]
 
-    # On unified-memory GPUs, int8 Split-K stays enabled while int4 routes to tl.dot.
-    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", lambda: True)
+    # On unified-memory GPUs, int8 Split-K stays enabled while int4 routes to tl.dot,
+    # and the unified-memory fact is cached per (backend, device_idx) across hot-path calls.
+    unified_reads = 0
+
+    def _unified_true():
+        nonlocal unified_reads
+        unified_reads += 1
+        return True
+
+    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", _unified_true)
     for m_dim in (1, 4):
         calls.clear()
         a = Tensor.from_numpy(np.ones((m_dim, 1024), dtype=np.float32), device="cpu")
@@ -282,6 +290,7 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
         a._device_idx = 0
         wq_impl.quantized_matmul_gpu(a, w_i4, s_i4, "int4", (73, 1024), 64, False, False)
         assert [c[0] for c in calls] == ["matmul_int4"]
+    assert unified_reads == 1
 
 
 def test_quantized_matmul_scale_sensitivity_cpu():

@@ -28,6 +28,18 @@ _GEMV_SPLITK_SMALL = 4        # Split-K factor for 256 <= K < 1024
 _GEMV_BLOCK_N = 16            # Output columns per GEMV CTA for high SM occupancy on decode
 _GEMV_BLOCK_K_INT8 = 128      # Coalesced 128-byte int8 load width per GEMV iteration
 _GEMV_REDUCE_BLOCK_N = 128    # Output columns per Split-K fp32 reduction CTA
+_UNIFIED_MEMORY_CACHE: dict[tuple[str, int, object], bool] = {}
+
+
+def _host_shares_memory(backend: str, device_idx: int) -> bool:
+    """Return cached `host_shares_memory_with_device()` for `(backend, device_idx)`."""
+    reader = _host_shares_memory_with_device
+    key = (backend, device_idx, reader)
+    cached = _UNIFIED_MEMORY_CACHE.get(key)
+    if cached is None:
+        cached = bool(reader())
+        _UNIFIED_MEMORY_CACHE[key] = cached
+    return cached
 
 
 @kernel_identity("weight_quant_fwht_block")
@@ -460,10 +472,11 @@ def quantized_matmul_gpu(
     `int8`: `M <= 4`), Split-K GEMV avoids `tl.dot` M-padding and shares weight loads across
     `M_BATCH` rows; because `M_BATCH` executes per-row dequant/accumulate (cost grows linearly
     with `M` on wide `N`), Tensor-Core `tl.dot` takes over above `32` (`int8` `M > 4`,
-    `int4` `M > 8`). On unified-memory GPUs (`host_shares_memory_with_device()`), `int4`
-    Split-K is slower than `tl.dot` due to nibble-unpacking ALU and second-kernel reduce
-    launch overhead (measured 0.59x-0.94x on M4 Pro 2048x2048 fp16, vs 2.45x-13.56x on V100),
-    so `int4` routes to `tl.dot` there while `int8` Split-K (`M <= 4`) stays enabled on all GPUs.
+    `int4` `M > 8`). On unified-memory devices (`host_shares_memory_with_device()`, cached per
+    `(backend, device_idx)`), `int4` Split-K was measured slower than `tl.dot` on one Apple
+    GPU (`M4 Pro 2048x2048 fp16`: `0.59x-0.94x` vs `tl.dot`, compared to `2.38x-13.56x` on
+    V100); `host_shares_memory_with_device()` is the hardware-property proxy chosen to route
+    `int4` to `tl.dot` there while keeping `int8` Split-K (`M <= 4`) enabled on all GPUs.
     Note on batch invariance: Split-K accumulates in fp32 without fp16 rounding of `w*s`, while `tl.dot`
     uses the fixed-config Tensor-Core path, producing small numeric differences across the dispatch boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
@@ -477,7 +490,9 @@ def quantized_matmul_gpu(
     if k_dim != w_k:
         raise ValueError(f"ZERO FALLBACK: shape mismatch a={tuple(a_2d.shape)} vs weight orig_shape={orig_shape}")
     a_in = fwht_last_dim_gpu(a_2d, group_size=group_size) if hadamard else a_2d.contiguous()
-    dev = f"{_gpu_backend()}:{a_in._device_idx}"
+    backend = _gpu_backend()
+    dev_idx = int(a_in._device_idx)
+    dev = f"{backend}:{dev_idx}"
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(a_in)
@@ -485,9 +500,9 @@ def quantized_matmul_gpu(
     if quant_bits is None:
         raise ValueError(f"ZERO FALLBACK: unsupported mode {mode!r} in quantized_matmul_gpu")
     use_splitk = m_dim >= 1 and m_dim * quant_bits <= _GEMV_MAX_BITS_PER_M_STEP and k_dim >= _GEMV_MIN_K
-    if use_splitk and mode == "int4" and _host_shares_memory_with_device():
-        # Unified-memory GPUs share host memory with lower tl.dot overhead and pay higher
-        # nibble-unpacking ALU + second-kernel reduce launch cost on int4 Split-K.
+    if use_splitk and mode == "int4" and _host_shares_memory(backend, dev_idx):
+        # Unified-memory proxy (`host_shares_memory_with_device()`, measured 0.59x-0.94x on
+        # Apple M4 Pro 2048x2048 fp16 vs tl.dot): route int4 to tl.dot on unified memory.
         use_splitk = False
     if use_splitk:
         split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
