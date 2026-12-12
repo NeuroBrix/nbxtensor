@@ -8,6 +8,7 @@ import numpy as np
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401
 import triton.language as tl
+from nbxtensor._impl.kernel_identity import kernel_identity
 
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor import tensor as _nt
@@ -53,6 +54,7 @@ def fwht_last_dim_numpy(x: np.ndarray, group_size: int = 64) -> np.ndarray:
     return y.reshape(orig_shape)
 
 
+@kernel_identity("weight_quant_fwht_block")
 @triton.jit
 def _fwht_block_kernel(
     x_ptr,
@@ -78,6 +80,7 @@ def _fwht_block_kernel(
     tl.store(out_ptr + offs, v.to(out_ptr.dtype.element_ty))
 
 
+@kernel_identity("weight_quant_dequant_int8")
 @triton.jit
 def _dequant_int8_kernel(
     w_ptr,
@@ -103,6 +106,7 @@ def _dequant_int8_kernel(
     tl.store(out_ptr + pid_n * stride_on + offs_k * stride_ok, val.to(out_ptr.dtype.element_ty), mask=mk)
 
 
+@kernel_identity("weight_quant_dequant_int4")
 @triton.jit
 def _dequant_int4_kernel(
     w_ptr,
@@ -132,6 +136,7 @@ def _dequant_int4_kernel(
     tl.store(out_ptr + pid_n * stride_on + (offs_h * 2 + 1) * stride_ok, hi.to(out_ptr.dtype.element_ty), mask=mh)
 
 
+@kernel_identity("weight_quant_matmul_int8")
 @triton.jit
 def _quant_matmul_int8_kernel(
     a_ptr,
@@ -176,6 +181,7 @@ def _quant_matmul_int8_kernel(
              acc.to(c_ptr.dtype.element_ty), mask=mm[:, None] & mn[None, :])
 
 
+@kernel_identity("weight_quant_matmul_int4")
 @triton.jit
 def _quant_matmul_int4_kernel(
     a_ptr,

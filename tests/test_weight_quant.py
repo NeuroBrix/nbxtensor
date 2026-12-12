@@ -96,7 +96,7 @@ def test_weight_quant_red_lines_ast_docstrings_zero_torch_zero_assert():
     assert hasattr(nbxtensor, "QuantizedWeight") and QuantizedWeight is not None
     for rel in (
         "src/nbxtensor/_impl/ops/weight_quant.py",
-        "src/nbxtensor/functional/weight_quant.py",
+        "src/nbxtensor/weight_quant.py",
     ):
         src = Path(rel).read_text(encoding="utf-8")
         tree = ast.parse(src)

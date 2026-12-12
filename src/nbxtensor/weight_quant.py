@@ -6,13 +6,46 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from nbxtensor._impl.ops.weight_quant import (
-    dequantize_weight_gpu,
-    fwht_last_dim_gpu,
-    fwht_last_dim_numpy,
-    parse_weight_quant_mode,
-    quantized_matmul_gpu,
-)
+import math
+
+VALID_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
+
+
+def parse_weight_quant_mode(mode: Optional[str]) -> Tuple[str, bool]:
+    """Validate and parse weight quantization mode into `(base_mode, hadamard)`."""
+    if mode is None or str(mode).strip() == "":
+        return "none", False
+    norm = str(mode).strip().lower()
+    if norm == "none":
+        return "none", False
+    if norm == "int8":
+        return "int8", False
+    if norm == "int4":
+        return "int4", False
+    if norm == "int4_hadamard":
+        return "int4", True
+    if norm in ("2-bit", "int2"):
+        raise ValueError(f"ZERO FALLBACK: 2-bit/int2 weight quantization is not supported ({mode!r})")
+    raise ValueError(f"ZERO FALLBACK: unsupported weight quant mode {mode!r}; expected one of {VALID_WEIGHT_QUANT_MODES}")
+
+
+def _fwht_last_dim_numpy(x: np.ndarray, group_size: int = 64) -> np.ndarray:
+    """Apply orthonormal block-`group_size` Walsh-Hadamard transform via O(K log g) butterfly."""
+    if group_size <= 0 or (group_size & (group_size - 1)) != 0:
+        raise ValueError(f"ZERO FALLBACK: FWHT group_size must be a positive power of 2, got {group_size}")
+    if x.shape[-1] % group_size != 0:
+        raise ValueError(f"ZERO FALLBACK: last dim {x.shape[-1]} not divisible by FWHT group_size={group_size}")
+    orig_shape = x.shape
+    y = np.asarray(x, dtype=np.float32).reshape(*orig_shape[:-1], orig_shape[-1] // group_size, group_size).copy()
+    h = 1
+    while h < group_size:
+        y = y.reshape(*y.shape[:-1], group_size // (2 * h), 2, h)
+        a = y[..., 0, :]
+        b = y[..., 1, :]
+        y = np.stack([a + b, a - b], axis=-2).reshape(*orig_shape[:-1], orig_shape[-1] // group_size, group_size)
+        h *= 2
+    y *= 1.0 / math.sqrt(float(group_size))
+    return y.reshape(orig_shape)
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 
@@ -154,7 +187,7 @@ def quantize_weight_2d(
     if k_dim % 2 != 0 or k_dim % g != 0:
         raise ValueError(f"ZERO FALLBACK: K={k_dim} must be divisible by 2 and group_size={g} for int4")
     if use_hadamard:
-        w_f32 = fwht_last_dim_numpy(w_f32, group_size=g)
+        w_f32 = _fwht_last_dim_numpy(w_f32, group_size=g)
     w_grp = w_f32.reshape(n_dim, k_dim // g, g)
     amax = np.max(np.abs(w_grp), axis=-1, keepdims=True)
     scale_np = np.maximum(amax / 7.0, 1e-8).astype(np.float32)
@@ -180,6 +213,7 @@ def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = No
         return qw.data.to(dt) if qw.data._dtype != dt else qw.data
 
     if not _is_cpu_tensor(qw.data):
+        from nbxtensor._impl.ops.weight_quant import dequantize_weight_gpu, fwht_last_dim_gpu
         out = dequantize_weight_gpu(
             qw.data, qw.scale, qw.mode, qw.orig_shape, qw.group_size, qw.pretransposed, dt,
         )
@@ -206,7 +240,7 @@ def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = No
         unpacked = np.stack([lo, hi], axis=-1).reshape(n_dim, k_dim // qw.group_size, qw.group_size)
         rec = (unpacked * s_np[:, :, None]).reshape(n_dim, k_dim)
         if qw.hadamard:
-            rec = fwht_last_dim_numpy(rec, group_size=qw.group_size)
+            rec = _fwht_last_dim_numpy(rec, group_size=qw.group_size)
     else:
         raise ValueError(f"ZERO FALLBACK: unsupported mode {qw.mode!r}")
 
@@ -234,6 +268,7 @@ def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional
     x_2d = x.reshape(m_dim, k_dim)
 
     if not _is_cpu_tensor(x_2d) and not _is_cpu_tensor(weight.data):
+        from nbxtensor._impl.ops.weight_quant import quantized_matmul_gpu
         out_2d = quantized_matmul_gpu(
             x_2d, weight.data, weight.scale, weight.mode,
             weight.orig_shape, weight.group_size, weight.hadamard, weight.pretransposed,
@@ -245,7 +280,7 @@ def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional
 
     x_np = x_2d.numpy().astype(np.float32)
     if weight.hadamard:
-        x_np = fwht_last_dim_numpy(x_np, group_size=weight.group_size)
+        x_np = _fwht_last_dim_numpy(x_np, group_size=weight.group_size)
     qw_no_unrot = QuantizedWeight(
         mode=weight.mode, data=weight.data, scale=weight.scale,
         orig_shape=weight.orig_shape, orig_dtype=DType.float32,

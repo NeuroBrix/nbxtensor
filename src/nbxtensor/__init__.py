@@ -28,6 +28,13 @@ _LAZY = {
     "Event": "nbxtensor.memory.streams",
     "is_rng_graph_capturable": "nbxtensor.random.device_rng",
     "manual_seed": "nbxtensor.random.device_rng",
+    "QuantizedWeight": "nbxtensor.weight_quant",
+    "parse_weight_quant_mode": "nbxtensor.weight_quant",
+    "quantize_weight_2d": "nbxtensor.weight_quant",
+    "dequantize_weight_2d": "nbxtensor.weight_quant",
+    "quantized_linear": "nbxtensor.weight_quant",
+    "quantized_matmul": "nbxtensor.weight_quant",
+    "quantized_addmm": "nbxtensor.weight_quant",
 }
 
 _NAMESPACES = ("device", "errors", "inspect", "inspection", "interop", "io", "kernel_names", "linalg", "memory", "nn", "profile", "random", "shape", "tuning")

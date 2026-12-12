@@ -12,7 +12,7 @@ so importing the package opens no runtime.
 One module per family: `creation`, `pointwise`, `reduction`, `linear`, `shape`, `sampling`, `spectral`; torch's
 `torch.nn.functional` names are `nbxtensor.nn.functional`'s.
 """
-from nbxtensor.functional import creation, linear, pointwise, reduction, sampling, shape, spectral, weight_quant
+from nbxtensor.functional import creation, linear, pointwise, reduction, sampling, shape, spectral
 from nbxtensor.functional.creation import *  # noqa: F401,F403
 from nbxtensor.functional.linear import *  # noqa: F401,F403
 from nbxtensor.functional.pointwise import *  # noqa: F401,F403
@@ -20,7 +20,6 @@ from nbxtensor.functional.reduction import *  # noqa: F401,F403
 from nbxtensor.functional.sampling import *  # noqa: F401,F403
 from nbxtensor.functional.shape import *  # noqa: F401,F403
 from nbxtensor.functional.spectral import *  # noqa: F401,F403
-from nbxtensor.functional.weight_quant import *  # noqa: F401,F403
 
 __all__ = [*creation.__all__, *pointwise.__all__, *reduction.__all__, *linear.__all__, *shape.__all__,
-           *sampling.__all__, *spectral.__all__, *weight_quant.__all__]
+           *sampling.__all__, *spectral.__all__]
