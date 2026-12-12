@@ -551,11 +551,15 @@ class PagedKVCache:
             from nbxtensor.memory.kv_host_pages import offload_gathered
             offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)
             return
-        DeviceAllocator.synchronize()
+        for dev in {d for d in self.layer_device if d is not None}:
+            DeviceAllocator.set_device(dev)
+            DeviceAllocator.sync_device()
         for dev_p, hp in zip(pages, host_pages):
             view = host.page_view(hp)
             off = 0
             for i in range(self.num_layers):
+                if self.layer_device[i] is None:
+                    continue
                 DeviceAllocator.set_device(self.layer_device[i])
                 for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
                     if ten is None:
@@ -575,6 +579,8 @@ class PagedKVCache:
             view = host.page_view(hp)
             off = 0
             for i in range(self.num_layers):
+                if self.layer_device[i] is None:
+                    continue
                 DeviceAllocator.set_device(self.layer_device[i])
                 for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
                     if ten is None:
