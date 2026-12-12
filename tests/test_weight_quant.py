@@ -162,3 +162,36 @@ def test_weight_quant_zero_fallback_dtype_and_mixed_device_refusals(monkeypatch)
     b_cpu = Tensor.from_numpy(np.ones((8,), dtype=np.float32), device="cpu")
     with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
         quantized_addmm(b_cpu, x_cpu, qw)
+
+
+def test_save_quantized_weight_atomic_failure_leaves_target_intact(tmp_path, monkeypatch):
+    import os
+    from nbxtensor import save_quantized_weight
+
+    qw = quantize_weight_2d(np.ones((8, 64), dtype=np.float16), mode="int8")
+    target = tmp_path / "existing.nbxq1"
+    sentinel = b"SENTINEL_ORIGINAL_BYTES"
+    target.write_bytes(sentinel)
+
+    def _fail_replace(_src, _dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", _fail_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        save_quantized_weight(qw, target)
+
+    assert target.read_bytes() == sentinel
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_quantized_matmul_gpu_refuses_bfloat16_on_sm70(monkeypatch):
+    from types import SimpleNamespace
+    from nbxtensor._impl.ops import weight_quant as impl_wq
+    from nbxtensor.backend import launcher
+
+    monkeypatch.setattr(launcher, "_compute_capability", lambda: 70)
+    fake_a = SimpleNamespace(_dtype=DType.bfloat16, shape=(4, 64))
+    fake_w = SimpleNamespace()
+    fake_s = SimpleNamespace()
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*sm_70"):
+        impl_wq.quantized_matmul_gpu(fake_a, fake_w, fake_s, "int8", (8, 64), 64, False, False)

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import struct
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
@@ -13,6 +15,8 @@ import numpy as np
 
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "QuantizedWeight",
@@ -383,7 +387,7 @@ def save_quantized_weight(qw: QuantizedWeight, path: str | Path) -> Path:
         "scale_nbytes": len(scale_raw),
     }
     hdr_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
-    tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}.tmp")
+    tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         with open(tmp_path, "wb") as fh:
             fh.write(_NBXQ1_MAGIC)
@@ -397,8 +401,8 @@ def save_quantized_weight(qw: QuantizedWeight, path: str | Path) -> Path:
         if tmp_path.exists():
             try:
                 tmp_path.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                _LOG.warning("Failed to remove temporary NBXQ1 file %s: %s", tmp_path, exc)
     return out_path
 
 
