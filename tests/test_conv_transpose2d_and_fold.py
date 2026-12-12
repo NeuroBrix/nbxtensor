@@ -442,7 +442,7 @@ def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
     b_np = rng.standard_normal((C_out,), dtype=np.float64)
     ref = _conv_transpose2d_ref_fp64(x_np, w_np, b_np, sh, sw, ph, pw, oph, opw, dh, dw)
 
-    nbx_dt = getattr(nt, dtype_name)
+    nbx_dt = getattr(nt.DType, dtype_name)
     src_dt = np.float16 if dtype_name == "float16" else np.float32
     x = nt.from_numpy(x_np.astype(src_dt)).to("cuda").to(nbx_dt)
     w = nt.from_numpy(w_np.astype(src_dt)).to("cuda").to(nbx_dt)
@@ -453,5 +453,5 @@ def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
         stride=(sh, sw), padding=(ph, pw), output_padding=(oph, opw),
         groups=1, dilation=(dh, dw),
     )
-    got = y.to(nt.float32).numpy()
+    got = y.to(nt.DType.float32).numpy()
     np.testing.assert_allclose(got, ref, rtol=rtol, atol=atol)
