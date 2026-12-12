@@ -560,10 +560,10 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
     for z0 in range(0, Z, _GRID_Z_MAX):
         zb = min(_GRID_Z_MAX, Z - z0)
         grid = (triton.cdiv(M, tile["block_m"]) * triton.cdiv(N, tile["block_n"]), zb)
-        x = c if bias is None else bias
+        x = None if bias is None else (bias if z0 == 0 or sx[0] == 0 else bias.narrow(0, z0, zb))
         matmul_m8n8k4_kernel.run(
             a if z0 == 0 else a.narrow(0, z0, zb), b if z0 == 0 else b.narrow(0, z0, zb),
-            x if z0 == 0 or sx[0] == 0 else x.narrow(0, z0, zb), c if z0 == 0 else c.narrow(0, z0, zb),
+            x, c if z0 == 0 else c.narrow(0, z0, zb),
             M, N, K, *sa, *sb, *sc, *sx,
             float(alpha), float(beta),
             grid=grid,
