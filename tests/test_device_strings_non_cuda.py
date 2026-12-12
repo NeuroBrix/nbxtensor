@@ -21,9 +21,9 @@ def _fake_tensor(shape, dtype=DType.float16, device_idx=0):
         nbx_dtype=dtype,
         _device="cuda",
         _device_idx=device_idx,
-        stride=lambda dim: 1,
+        stride=lambda _dim: 1,
         reshape=lambda *s: _fake_tensor(s, dtype=dtype, device_idx=device_idx),
-        narrow=lambda *a: SimpleNamespace(copy_=lambda x: None),
+        narrow=lambda *_a: SimpleNamespace(copy_=lambda _x: None),
     )
 
 
@@ -62,14 +62,16 @@ def test_paged_kv_quant_uses_active_backend(monkeypatch):
         "empty",
         lambda shape, dtype=None, device=None: (seen_devices.append(device) or _fake_tensor(shape, dtype=dtype)),
     )
-    monkeypatch.setattr(_paged_kv_quant, "set_device", lambda *a, **kw: None)
+    monkeypatch.setattr(_paged_kv_quant, "set_device", lambda *_a, **_kw: None)
     class _KernelStub:
-        def __getitem__(self, grid):
-            return lambda *ka, **kkw: None
+        def __getitem__(self, _grid):
+            def _noop(*_ka, **_kkw):
+                return None
+            return _noop
     monkeypatch.setattr(_paged_kv_quant, "paged_decode_attn_split_quant_kernel", _KernelStub())
     monkeypatch.setattr(_paged_kv_quant, "paged_kv_gather_quant_kernel", _KernelStub())
     from nbxtensor._impl.ops import attention_wrappers as _aw
-    monkeypatch.setattr(_aw, "decode_reduce", lambda *a, **kw: None)
+    monkeypatch.setattr(_aw, "decode_reduce", lambda *_a, **_kw: None)
 
     q = _fake_tensor((1, 4, 1, 64), dtype=DType.float16, device_idx=0)
     k_pool = _fake_tensor((2, 2, 64, 64), dtype=DType.int8, device_idx=0)

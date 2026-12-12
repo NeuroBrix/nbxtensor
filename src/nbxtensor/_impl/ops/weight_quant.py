@@ -12,6 +12,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor import tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 @kernel_identity("weight_quant_fwht_block")
@@ -202,7 +203,7 @@ def fwht_last_dim_gpu(x: Tensor, group_size: int = 64) -> Tensor:
         raise ValueError(f"ZERO FALLBACK: last dim {x.shape[-1]} not divisible by group_size={group_size}")
     xc = x.contiguous()
     n_groups = int(xc.numel()) // group_size
-    dev = f"cuda:{xc._device_idx}"
+    dev = f"{_gpu_backend()}:{xc._device_idx}"
     out = _nt.empty(tuple(int(d) for d in xc.shape), dtype=xc._dtype, device=dev)
     log2_g = int(math.log2(group_size))
     inv_sqrt_g = 1.0 / math.sqrt(float(group_size))
@@ -226,7 +227,7 @@ def dequantize_weight_gpu(
     """Dequantize device `QuantizedWeight` buffers into a 2D `Tensor` of `out_dtype`."""
     from nbxtensor.backend.runtime import set_device
     n_dim, k_dim = int(orig_shape[0]), int(orig_shape[1])
-    dev = f"cuda:{data._device_idx}"
+    dev = f"{_gpu_backend()}:{data._device_idx}"
     out_n_k = _nt.empty((n_dim, k_dim), dtype=parse_dtype(out_dtype), device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(data)
@@ -272,7 +273,7 @@ def quantized_matmul_gpu(
     if k_dim != w_k:
         raise ValueError(f"ZERO FALLBACK: shape mismatch a={tuple(a_2d.shape)} vs weight orig_shape={orig_shape}")
     a_in = fwht_last_dim_gpu(a_2d, group_size=group_size) if hadamard else a_2d.contiguous()
-    dev = f"cuda:{a_in._device_idx}"
+    dev = f"{_gpu_backend()}:{a_in._device_idx}"
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     block_m, block_n = 32, 64
