@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Cumulative Minimum — pure @triton.jit kernels.
+"""Cumulative Minimum - pure @triton.jit kernels.
 
 Computes running minimum along a dimension, returning both values and indices.
 Uses scan-then-fan algorithm (mirror of cummax with minimum).
@@ -9,8 +9,8 @@ Uses scan-then-fan algorithm (mirror of cummax with minimum).
 Extracted from FlagGems (Apache 2.0).
 
 Three kernels:
-1. scan_part_min_kernel — local cummin within each block + partial min
-2. add_base_min_kernel — fan-out: combine partial minima with local results
+1. scan_part_min_kernel - local cummin within each block + partial min
+2. add_base_min_kernel - fan-out: combine partial minima with local results
 """
 
 import triton

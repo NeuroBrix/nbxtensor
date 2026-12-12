@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Lower triangular — pure @triton.jit kernels. Adapted from FlagGems triu.
+"""Lower triangular - pure @triton.jit kernels. Adapted from FlagGems triu.
 
 tril_kernel: 2D version, iterates over N blocks per row.
 tril_batch_kernel: batched version, handles N-D tensors flattened to (batch, M*N).

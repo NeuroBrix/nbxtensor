@@ -11,7 +11,7 @@ class, adjudicated by margins (NBX_DECODE_TOPK doctrine).
 Torch-free by construction: numpy is CPU glue, legal in both modes
 (R33/R34), so this module is importable from core/ AND triton/ without
 duplication. Precedent: the dual_ar flow's byte-identical duplicated
-`_sample_token_np` pair — this module is that prototype promoted to a
+`_sample_token_np` pair - this module is that prototype promoted to a
 single shared frontier. Scope: activated by a registry-declared speech
 sampling contract; existing zoo samplers are untouched (their byte
 gates hold by construction).
@@ -19,7 +19,7 @@ gates hold by construction).
 Filter semantics mirror the transformers LogitsProcessor chain:
 - repetition penalty: seen ids with logit > 0 divided by the penalty,
   logit <= 0 multiplied by it (RepetitionPenaltyLogitsProcessor).
-- top-k: THRESHOLD keep — every logit >= the k-th highest survives
+- top-k: THRESHOLD keep - every logit >= the k-th highest survives
   (ties at the threshold may keep more than k, exactly like
   TopKLogitsWarper's `< topk(...)[-1]` mask).
 - top-p: smallest set of highest-probability tokens whose cumulative
@@ -44,7 +44,7 @@ __all__ = ["SeededDrawStream", "apply_repetition_penalty",
 
 # NBX_DRAW_DIAG=<jsonl path>: per-draw top-4 candidate ids/logits + the
 # top-2 margin + the chosen id, appended as one JSON line. The speech
-# twin of NBX_DECODE_TOPK — at any cross-engine code divergence the
+# twin of NBX_DECODE_TOPK - at any cross-engine code divergence the
 # FIRST differing line localizes the flip and its margin adjudicates
 # near-tie vs large-margin (both engines instrumented by construction:
 # this module IS the shared frontier). Default off, zero cost off.
@@ -146,7 +146,7 @@ class SeededDrawStream:
                             if _t4.size > 1 else None,
             }
         # temp <= 0 is the GREEDY contract (argmax), never a silent
-        # unscaled multinomial — the Ming sampling-class trap (2026-07-27).
+        # unscaled multinomial - the Ming sampling-class trap (2026-07-27).
         if temperature is not None and temperature <= 0:
             _g = int(np.argmax(z))
             if _diag_rec is not None:
@@ -160,7 +160,7 @@ class SeededDrawStream:
         keep = np.ones(z.shape[0], dtype=bool)
         if top_k and 0 < top_k < z.shape[0]:
             kth = np.partition(z, -top_k)[-top_k]
-            keep &= z >= kth  # threshold keep — ties survive (HF semantics)
+            keep &= z >= kth  # threshold keep - ties survive (HF semantics)
 
         # softmax over the surviving set only, fp64-stable
         zk = np.where(keep, z, -np.inf)
@@ -259,7 +259,7 @@ class SeededDrawStream:
 
 
 def seeded_gaussian(seed: int, shape) -> np.ndarray:
-    """Seeded fp32 standard-normal draw — the latent-init twin of
+    """Seeded fp32 standard-normal draw - the latent-init twin of
     SeededDrawStream. ONE stream (PCG64(seed), native-fp32 ziggurat) on
     the CPU; both engines consume the SAME array, so generative
     diffusion legs start from bit-identical noise whenever seed and
@@ -277,7 +277,7 @@ def _chattts_window_penalty(z: np.ndarray, seen_ids, penalty: float,
     CustomRepetitionPenaltyLogitsProcessorRepeat): alpha = penalty^freq
     over the last `window` draws; negative logits multiply by alpha,
     non-negative divide. Distinct from the HF processor (seen-set,
-    freq-blind) — declared per contract as repetition_penalty_class."""
+    freq-blind) - declared per contract as repetition_penalty_class."""
     if not penalty or penalty == 1.0 or not seen_ids:
         return z
     ids = np.asarray(list(seen_ids)[-int(window):], dtype=np.int64)

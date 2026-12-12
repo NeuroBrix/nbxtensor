@@ -8,18 +8,18 @@ configuration in silence.
 
 Measured 2026-09-11 on four `addmm` shapes the catalogue demands: the emitted
 MSL declared the float scalars `alpha`/`beta` as `int`, so the bit pattern of
-`1.0f` multiplied the accumulator — wrong by a factor of 1065353216. Eight
+`1.0f` multiplied the accumulator - wrong by a factor of 1065353216. Eight
 runs, four shapes, two arms: the bare vote SEATED a configuration every time;
 the same screen with this oracle REFUSED every time.
 
 ## Where the cost is paid, and why it is affordable
 
 A CERTIFIED entry is served without a sweep, without a screen and without an
-oracle — zero cost. Only an UNCERTIFIED key sweeps, and only then is the screen
+oracle - zero cost. Only an UNCERTIFIED key sweeps, and only then is the screen
 run and the oracle computed, once for the key and not once per candidate.
 
 **The cost is therefore paid exactly where the risk lives, and never
-elsewhere** — and the certified directory gains a second reason to exist that
+elsewhere** - and the certified directory gains a second reason to exist that
 was not visible before: it does not only remove the sweep, it removes the
 oracle's cost with it.
 
@@ -27,7 +27,7 @@ oracle's cost with it.
 
 An oracle exists for the kernels whose mathematics can be recomputed in float64
 on the host from the live operands. For anything else this returns None, and
-the screen falls back to the consensus — LOUDLY, once per process, naming the
+the screen falls back to the consensus - LOUDLY, once per process, naming the
 key, because a screen running without an oracle is exactly the situation the
 `addmm` measurement showed to be dangerous.
 """
@@ -209,7 +209,7 @@ def _gdr_output(named: Dict[str, Any]) -> Optional[np.ndarray]:
 #:
 #: The OUTPUT ARGUMENT NAME is not decoration. The first version of this
 #: provider matched the output buffer by BYTE LENGTH, and for a matmul at
-#: (19, 2048, 2048) the operand `a` and the output `c` are both 19x2048 fp32 —
+#: (19, 2048, 2048) the operand `a` and the output `c` are both 19x2048 fp32 -
 #: the same 155648 bytes. The oracle was therefore placed on `a`, an INPUT, so
 #: every candidate "disagreed" with it and the screen refused all ten
 #: candidates of a shape whose certified deviation is 1.7e-06.
@@ -225,7 +225,7 @@ ORACLES = {
     "gated_delta_rule_chunked.state": (_gdr_state, "s_out_ptr"),
     "gated_delta_rule_chunked.output": (_gdr_output, "o_ptr"),}
 
-# The convolution family — the 11.5 % the table above did not cover (owed-proofs
+# The convolution family - the 11.5 % the table above did not cover (owed-proofs
 # item 3: 822 of 7 158 keys on this rack). Its reference lives in its own module
 # with its own tests against torch at 1e-12; until 2026-09-13 that module's
 # table was never joined to THIS one, so the live screen kept announcing "no
@@ -237,7 +237,7 @@ ORACLES.update({
 })
 
 
-#: Kernels whose oracle can be computed on a ROW WINDOW of the output — the output read as
+#: Kernels whose oracle can be computed on a ROW WINDOW of the output - the output read as
 #: `[prod(leading dims), last dim]`, which for the matrix kernels is the matrix and for the
 #: convolution family is `[N*Cout*Ho, Wo]`. The convolution rows map to input rows through the
 #: receptive field (`conv2d_fp64.receptive_slab`, the certifier's arithmetic since 2026-09-07);
@@ -259,7 +259,7 @@ def _slice_reader(tensor, index) -> np.ndarray:
 
 def _slab_reader(tensor, shape):
     """Read `[n0:n1, :, u0:u1, v0:v1]` of a contiguous NCHW device tensor to the host in float64
-    — ONLY that slab crosses, cut where the tensor lives. `shape` is the `[N, C, H, W]` the
+    - ONLY that slab crosses, cut where the tensor lives. `shape` is the `[N, C, H, W]` the
     kernel's named extents declare; the live argument may be flat."""
     def slab(n0, n1, u0, u1, v0, v1):
         view = tensor.view(*shape) if tuple(tensor.shape) != tuple(shape) else tensor
@@ -271,7 +271,7 @@ def _slab_reader(tensor, shape):
 def oracle_row_bytes(tuner, meta) -> Optional[int]:
     """What one flat output row costs THIS kernel's float64 reference on the host, or None for
     a kernel the row table does not window (the default: the row's own elements in float64).
-    Raises `ValueError` for a kernel the table windows whose cost cannot be formed — the
+    Raises `ValueError` for a kernel the table windows whose cost cannot be formed - the
     launcher then seats the key unscreened and says why, rather than sizing the window to the
     output row."""
     name = _name_of(tuner)
@@ -287,7 +287,7 @@ def oracle_row_bytes(tuner, meta) -> Optional[int]:
 def fp64_footprint(buffers) -> int:
     """The host bytes a FULL reference would hold for these device buffers: every element in
     float64, whatever it is on the device. The screening budget is a rule about cost, and the
-    oracle's cost is this number, not the buffers' device bytes — a 537 MB bf16 input is 2.1 GB
+    oracle's cost is this number, not the buffers' device bytes - a 537 MB bf16 input is 2.1 GB
     of float64 before the first tap is computed. The element size comes from `DType`, the
     one authority (`_writable_buffers` records `dtype.name`, the enum's own name); a name the
     enum does not know is a refusal, never a guess."""
@@ -295,7 +295,7 @@ def fp64_footprint(buffers) -> int:
     total = 0
     for _addr, nbytes, dtype in buffers:
         # `_writable_buffers` records `value.dtype.name`, and `Tensor.dtype` is the TRITON
-        # dtype (`fp16`, `bf16`, `fp32`, ...) — the engine's own parser knows those spellings
+        # dtype (`fp16`, `bf16`, `fp32`, ...) - the engine's own parser knows those spellings
         # beside the enum's; anything neither knows is refused, never guessed.
         name = str(dtype)
         try:
@@ -373,7 +373,7 @@ def _span_bytes(logical, tensor, nbytes: int) -> Optional[bytes]:
 def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     """The correct contents of every screened buffer, or None.
 
-    The screen snapshots EVERY writable buffer, not just the output — four of
+    The screen snapshots EVERY writable buffer, not just the output - four of
     them for `addmm` (`a`, `b`, `bias`, `c`). The correct content of an INPUT
     after the kernel is its content unchanged; only the output has an oracle.
     Returning the oracle for all of them compares an input to an output.
@@ -418,8 +418,8 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
 
     # A reference built from non-finite operands vouches for nothing. NaN
     # compares unequal to everything including itself, so every candidate
-    # "disagrees" and the screen either refuses the whole space or — worse, when
-    # the deviation is computed on bf16 bits — lets a wrong configuration
+    # "disagrees" and the screen either refuses the whole space or - worse, when
+    # the deviation is computed on bf16 bits - lets a wrong configuration
     # through wearing a `screened: true` stamp. Measured on swin2SR (M4 Pro,
     # 2026-09-17): a conv whose input carried 63181 NaN and 356 Inf produced
     # "the fp64 oracle contradicts EVERY candidate (18 of 18)".

@@ -1,8 +1,8 @@
-"""The KV host tier's raw pages and copies, for the Triton engine's paged cache (memory/paged_kv.py) — the mechanism
+"""The KV host tier's raw pages and copies, for the Triton engine's paged cache (memory/paged_kv.py) - the mechanism
 half of the tier whose bookkeeping is memory/kv_host_tier.py (reste_apres_064 point 10).
 
 A host page holds one page index of EVERY layer's K and V, contiguous: [layer][K page bytes, V page bytes]. Its memory is
-page-locked (the device's host allocation) when the engine asks for it — a discrete card, whose copies then run as DMA —
+page-locked (the device's host allocation) when the engine asks for it - a discrete card, whose copies then run as DMA -
 and ordinary pageable host memory otherwise: on unified memory the device's own host allocation is a GPU buffer counted
 in the GPU working set, which is the scarce figure there (the engine decides from the machine's profile; this module
 takes `pinned` as given). A page's K (or V) of one layer is `pool[page]`, a contiguous block of the layer's pool

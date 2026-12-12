@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Upsample nearest 2D — pure @triton.jit kernel.
+"""Upsample nearest 2D - pure @triton.jit kernel.
 
 Extracted from FlagGems (FlagOpen/FlagGems) upsample_nearest2d.py.
 Stripped FlagGems-specific decorators (@libentry, runtime heuristics).
@@ -90,7 +90,7 @@ def upsample_nearest2d_kernel(
     iw = tl.minimum((ow * reciprocal_scale_w).to(tl.int32), IW - 1)
 
     # The input is read through its strides: a first-frame branch feeds this op `x[:, :, 0]` of a
-    # 5-D activation, a view whose channel stride spans every frame — flat indexing read another
+    # 5-D activation, a view whose channel stride spans every frame - flat indexing read another
     # channel's frames there (CogVideoX / Open-Sora frame 0). The output is fresh and contiguous.
     offset_o = (nc_iter * OH + oh) * OW + ow
     in_hw = ih.to(tl.int64) * s_h + iw.to(tl.int64) * s_w

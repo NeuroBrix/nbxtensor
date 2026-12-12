@@ -1,5 +1,5 @@
 """The launch driver of Intel GPUs over Level Zero (`backend.level_zero`'s runtime): the kernels Intel's Triton backend
-compiles, launched with the ABI its own driver uses — the sources are in `backend.level_zero`'s docstring. Apart from
+compiles, launched with the ABI its own driver uses - the sources are in `backend.level_zero`'s docstring. Apart from
 that module because it is the launcher's (it imports Triton); detecting the backend does not."""
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class LevelZeroDriver(ModuleDriver):
     def target(self):
         """`GPUTarget("xpu", <properties>, 32)` as Intel's driver builds it (driver.py `_construct_target`), torch- and
         SYCL-free: the counts Level Zero answers, the extensions the OpenCL ICD answers (`EXTENSION_FACTS`), and the
-        architecture name from the device file its PCI id selects — handed to Intel's compiler through its own
+        architecture name from the device file its PCI id selects - handed to Intel's compiler through its own
         `knobs.intel.device_arch`, so it does not compile its SYCL arch parser. A fact none of them states is left to
         the compiler's own default (`has_16bit_atomics`: False), as Intel's driver leaves it."""
         if self._target is None:
@@ -108,7 +108,7 @@ class LevelZeroDriver(ModuleDriver):
 
     def load(self, binary: bytes, name: str, shared: int, build_flags: str = ""):
         """The kernel `name` of a SPIR-V module, built once per (device, binary, flags). Rebuilt with 256 registers
-        per thread when the build fails or the kernel spills past 1000 bytes and no register mode was chosen —
+        per thread when the build fails or the kernel spills past 1000 bytes and no register mode was chosen -
         Intel's own driver does the same (driver.c)."""
         key = (self.rt.current_device, binary, build_flags)
         loaded = self._loaded.get((key, name))

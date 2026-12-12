@@ -51,7 +51,7 @@ def _of_kind(k: str, nbytes: int) -> str:
 
 
 def binary_result(a: str, b: str) -> str:
-    """The dtype an element-wise op of two tensors of dtypes `a` and `b` computes and writes in — the Array API
+    """The dtype an element-wise op of two tensors of dtypes `a` and `b` computes and writes in - the Array API
     standard's type promotion (data-apis.org/array-api, "Type Promotion Rules"), the same whatever the operands' order:
     within a kind the wider; a signed with an unsigned integer, the signed integer wide enough for both (none holds
     uint64: refused by name); a real float with a complex, the complex carrying the wider float's precision. What the
@@ -83,7 +83,7 @@ def _int_bounds(dtype: str):
 
 def scalar_result(dtype: str, scalar) -> str:
     """The dtype an element-wise op of an array of `dtype` and a Python scalar computes in: the scalar is WEAK, it takes
-    the array's dtype (the Array API standard's "mixing arrays with Python scalars", NumPy's NEP 50) — a bool with a
+    the array's dtype (the Array API standard's "mixing arrays with Python scalars", NumPy's NEP 50) - a bool with a
     bool array, an int with an integer array when the value fits it (refused by name otherwise: the standard leaves
     the overflow open, a silent wrap is never taken), an int or a float with a real float array, an int, float or
     complex with a complex array, a complex with a real float array as the complex of that precision (complex64 for a

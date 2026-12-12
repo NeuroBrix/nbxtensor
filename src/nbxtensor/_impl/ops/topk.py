@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Top-K — pure @triton.jit kernels. Extracted from FlagGems.
+"""Top-K - pure @triton.jit kernels. Extracted from FlagGems.
 
 Two-stage approach:
   topk_stage1_kernel: per-chunk top-k selection via iterative max/min
@@ -56,8 +56,8 @@ def _get_finfo_val(
     their INT32_MIN sentinel index, whenever chunk_num*k was not a
     power of two).
 
-    Literals rather than `tl.constexpr(torch.finfo(...).max)` — the
-    upstream FlagGems form — because R33 forbids torch here and the
+    Literals rather than `tl.constexpr(torch.finfo(...).max)` - the
+    upstream FlagGems form - because R33 forbids torch here and the
     constexpr wrapper mixes fp64 into the comparison. Dropping the
     dtype branching along with the torch call was the regression.
     """

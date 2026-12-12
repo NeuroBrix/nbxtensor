@@ -1,7 +1,7 @@
 """safetensors -> Tensor primitives (moved from the engine's Triton weight loader, M2): the dtype table of the
 format, the parallel read of a tensor's bytes, the host-side conversions to the dtype it is held at, its placement in a
-device arena or in page-locked host memory. The loading POLICY — which weight goes to which device or stays on the host,
-the dtype a stored weight takes under a compute dtype, whether an fp16 target is widened — is the application's: it
+device arena or in page-locked host memory. The loading POLICY - which weight goes to which device or stays on the host,
+the dtype a stored weight takes under a compute dtype, whether an fp16 target is widened - is the application's: it
 passes each decision in. So are the I/O workers: every function that splits its work takes `io = (workers, executor)`,
 the application's pool (its size is a fact of the machine the application owns).
 
@@ -34,7 +34,7 @@ PAGE = mmap.PAGESIZE      # os.sysconf does not exist on Windows (its import sto
 
 def bf16_abs_maxima(path, header: dict, data_start: int):
     """(key, element count, largest magnitude) of every bfloat16 tensor of the safetensors file at `path`, read as its
-    stored 16-bit patterns through a read-only map — no tensor is built, no tensor library opens the file. `header` and
+    stored 16-bit patterns through a read-only map - no tensor is built, no tensor library opens the file. `header` and
     `data_start`: the file's header and the offset its data starts at. A caller compares the magnitude to a narrower
     dtype's `finite_max` to know whether the weights fit it."""
     raw = np.memmap(path, dtype=np.uint8, mode="r")
@@ -71,12 +71,12 @@ def _abs_max_numpy(arr: np.ndarray) -> float:
 
 def fp16_range_scan(paths) -> Fp16RangeScan:
     """Do all floating weights (BF16, F16, F32, F64) of the safetensors files `paths` fit float16's range (+-FP16_MAX)?
-    The decision a caller takes from it — load directly in the narrow type when they fit, fp32 when not — is the
+    The decision a caller takes from it - load directly in the narrow type when they fit, fp32 when not - is the
     caller's. Files are read by this library through a read-only map, one tensor at a time in fixed steps (_STEP
     elements): the peak extra memory is a few steps of float32 (about 3 MB) whatever the model's size, never the model
     widened to fp32. Non-finite values: NaN is ignored, an infinity is outside the range. Stops at the first tensor
     outside the range, in the order of `paths` then of the file's header. Integer and other dtypes are not floating and
-    are skipped; a bad header raises — among it, `data_offsets` outside the file's payload (a truncated shard): a slice
+    are skipped; a bad header raises - among it, `data_offsets` outside the file's payload (a truncated shard): a slice
     past the end of the map is short or empty, and values never read would be counted as in range."""
     scanned = 0
     for path in paths:
@@ -128,7 +128,7 @@ _MAX_PREAD_BYTES = 0x7FFF0000
 def _read_at(fd: int, view: memoryview, offset: int) -> int:
     """Read into `view` from the file's byte `offset`, at that offset and never through a shared file position (the
     workers read one file at once): `os.preadv` where the system has it (Linux, macOS); on Windows, which has neither
-    preadv nor pread, `ReadFile` with an OVERLAPPED offset on the descriptor's handle — a positioned read. Returns the
+    preadv nor pread, `ReadFile` with an OVERLAPPED offset on the descriptor's handle - a positioned read. Returns the
     bytes read (0 at the end of the file)."""
     if hasattr(os, "preadv"):
         chunk = view[:_MAX_PREAD_BYTES] if len(view) > _MAX_PREAD_BYTES else view
@@ -180,7 +180,7 @@ def read_bytes(fd: int, offset: int, nbytes: int, io) -> np.ndarray:
 
 def split_across_workers(src: np.ndarray, out: np.ndarray, convert, io) -> np.ndarray:
     """`convert(src[a:b], out=flat_out[a:b])` over the loader's worker spans: one conversion of the library run in
-    parallel on a host-held weight — the widening ran on one thread for every host-held bf16 weight (a third of
+    parallel on a host-held weight - the widening ran on one thread for every host-held bf16 weight (a third of
     Qwen3-30B-A3B's 447 s load, py-spy 2026-10-27). The split is the loader's; the conversion is nbxtensor's."""
     flat_src = np.ascontiguousarray(src).reshape(-1)
     flat = out.reshape(-1)
@@ -406,7 +406,7 @@ def load_to_pinned_host(
     """
     if source_dtype == DType.bfloat16 and target_dtype == DType.float16:
         # The widening written straight into the destination by the workers: no per-weight temporary (each one over
-        # the host mmap threshold an mmap, its page faults and an munmap) and no copy after it — 18 864 of
+        # the host mmap threshold an mmap, its page faults and an munmap) and no copy after it - 18 864 of
         # Qwen3-30B-A3B's weights, 57 GB, take this path on a card without bfloat16 (2026-10-30).
         dst = _host_destination(shape, target_dtype, host_arena)
         if len(raw) != dst.nbytes():
@@ -450,7 +450,7 @@ def load_to_pinned_host(
             # host-staged copy of a weight is bit-identical to its arena copy.
             # An fp32 encoder (PixArt / CogVideoX T5) staged to a bf16 compute
             # target reached here still 4 bytes wide and overflowed the 2-byte
-            # pinned buffer — _NUMPY_FOR has no bf16 entry (numpy cannot
+            # pinned buffer - _NUMPY_FOR has no bf16 entry (numpy cannot
             # represent it). The target itself is decided by
             # stored_dtype_in_compute, the one rule shared with the census
             # shadow, so completing this pair keeps the shadow's dtypes and the
@@ -463,7 +463,7 @@ def load_to_pinned_host(
     # Everything else is an ordinary cast, and it MUST happen: before
     # 2026-09-03 only the two bf16 pairs were converted, so a float32 weight
     # with a float16 target reached the copy still 4 bytes wide and wrote
-    # `arr.nbytes` into a buffer sized for the TARGET dtype — 1024 bytes into
+    # `arr.nbytes` into a buffer sized for the TARGET dtype - 1024 bytes into
     # 512. Kokoro-82M's decoder is exactly that case (a (256,) fp32 tensor),
     # and the full-zoo gate recorded it as a 240 s TIMEOUT rather than as the
     # overflow it is, because the run never got far enough to fail.
@@ -523,7 +523,7 @@ def host_weight_layout(arr: np.ndarray, krsc: bool):
 def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: DType, krsc: bool,
                    arena: ComponentArena, target_dev: int, io) -> Tensor:
     """One safetensors tensor's raw bytes (stored as `nbx_dtype`, read through `np_dtype`) placed in `arena` on
-    `target_dev` at `target_dtype` — channels-innermost when `krsc` (`host_weight_layout`) — and the Tensor over
+    `target_dev` at `target_dtype` - channels-innermost when `krsc` (`host_weight_layout`) - and the Tensor over
     the arena's sub-allocation. The current device is the caller's to set."""
     nbytes = len(raw)
     # GPU-accelerated bf16→fp16 path (same buffer, 2 bytes/elem).
@@ -629,11 +629,11 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     added to `weights` when given.
 
     Each decision is the caller's, passed in as data:
-    * `held_dtype(stored)` — the dtype a tensor stored as `stored` (a DType) is held at in memory;
-    * `devices` — a device ordinal for a tensor by name; one it does not name goes to `default_device`;
-    * `host_keys` — the tensors that stay in page-locked host memory (`arenas.host`), at their held dtype;
-    * `krsc` — the convolution weights laid out channels-innermost (`host_weight_layout`);
-    * `keep` — when given, each device tensor's bytes are also kept there in the form a host copy is read in
+    * `held_dtype(stored)` - the dtype a tensor stored as `stored` (a DType) is held at in memory;
+    * `devices` - a device ordinal for a tensor by name; one it does not name goes to `default_device`;
+    * `host_keys` - the tensors that stay in page-locked host memory (`arenas.host`), at their held dtype;
+    * `krsc` - the convolution weights laid out channels-innermost (`host_weight_layout`);
+    * `keep` - when given, each device tensor's bytes are also kept there in the form a host copy is read in
       (`held_form`), as (bytes, shape, dtype).
     `reader` is the application's `nbxtensor.io.reader.Reader` (`read_bytes` and its `io` pool). A dtype outside the
     format's table is refused by name."""

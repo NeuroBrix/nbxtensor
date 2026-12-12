@@ -1,10 +1,10 @@
-"""1-D boolean-mask compaction (nonzero) — pure @triton.jit kernel.
+"""1-D boolean-mask compaction (nonzero) - pure @triton.jit kernel.
 
 Deterministic by construction: a SINGLE program scans the mask in
 BLOCK-sized chunks with an in-block tl.cumsum and a running cursor, so
 the compacted indices are emitted in ascending order without atomics.
 Mask sizes on this path are decode-control scale (visual/attention
-masks, thousands of elements) — the serial-block scan costs
+masks, thousands of elements) - the serial-block scan costs
 microseconds there and keeps the op bit-reproducible across runs.
 """
 

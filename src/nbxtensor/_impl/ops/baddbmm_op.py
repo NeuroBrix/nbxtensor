@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Batched matmul with optional bias (baddbmm/bmm) — pure @triton.jit kernel.
+"""Batched matmul with optional bias (baddbmm/bmm) - pure @triton.jit kernel.
 
 Originally ported from FlagGems baddbmm (Apache-2.0 license); body aligned
 on kernels/ops/matmul.py:matmul_kernel (P-KERNEL-LAUNCH-HYGIENE B1,
@@ -105,14 +105,14 @@ def baddbmm_kernel(
     a_ptrs = A_ptr + (offs_am[:, None].to(tl.int64) * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = B_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :].to(tl.int64) * stride_bn)
 
-    # Accumulate matmul in fp32 — line-for-line matmul_kernel K loop.
+    # Accumulate matmul in fp32 - line-for-line matmul_kernel K loop.
     accumulator = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k in range(0, tl.cdiv(K, BLOCK_K)):
         a = tl.load(a_ptrs, mask=offs_k[None, :] < K - k * BLOCK_K, other=0.0)
         b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_K, other=0.0)
         if PROMOTE_B:
             b = b.to(a.dtype)
-        # 3-arg HMMA-FMA fused form (tutorial pattern) — same as
+        # 3-arg HMMA-FMA fused form (tutorial pattern) - same as
         # matmul_kernel so the bmm path stays bit-identical to the former
         # per-batch loop. IEEE_PRECISION supersedes the historical
         # `allow_tf32=False` (equivalent lowering for fp32 inputs).

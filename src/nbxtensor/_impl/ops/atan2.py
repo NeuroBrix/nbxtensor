@@ -1,4 +1,4 @@
-"""atan2(y, x) — pure @triton.jit kernel (element-wise, fp32).
+"""atan2(y, x) - pure @triton.jit kernel (element-wise, fp32).
 
 `tl.extra.CUDA.libdevice.atan2` stood here. That namespace is NVIDIA's device
 library and does not lower on any other backend: Kokoro-82M died at
@@ -28,7 +28,7 @@ def _atan_unit(z):
 
     Degree-17 odd fit (the classic SunPro/Cephes coefficients). A degree-9 fit
     was tried first and measured 1.167e-05 max absolute error against numpy over
-    all four quadrants — too coarse for a phase feeding audio synthesis, which
+    all four quadrants - too coarse for a phase feeding audio synthesis, which
     is what `aten::angle` is here. This one is checked in the probe beside this
     file, not asserted in the kernel.
     """

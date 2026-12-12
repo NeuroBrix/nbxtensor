@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from attorch (MIT), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""RMSNorm — pure @triton.jit kernel. Ported from attorch (MIT)."""
+"""RMSNorm - pure @triton.jit kernel. Ported from attorch (MIT)."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -78,7 +78,7 @@ def rms_norm_forward_kernel(
     if SATURATE_F16:
         # The store narrows to fp16: the same protected conversion the dtype
         # engine's cast copy applied when this kernel stored fp32 and the wrap
-        # cast the result (copy_kernel's expression) — an fp16 stream with
+        # cast the result (copy_kernel's expression) - an fp16 stream with
         # outliers past 65504 (VibeVoice's Qwen2, 2026-09-08) clamps instead
         # of overflowing to inf.
         is_finite = (output == output) & (output != float("inf")) & (output != float("-inf"))

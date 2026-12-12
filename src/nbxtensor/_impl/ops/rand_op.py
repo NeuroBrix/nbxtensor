@@ -1,4 +1,4 @@
-"""Random number generation — pure @triton.jit kernels.
+"""Random number generation - pure @triton.jit kernels.
 
 rand_kernel: uniform [0, 1) using tl.rand(seed, offset)
 randn_kernel: standard normal N(0,1) using tl.randn(seed, offset)

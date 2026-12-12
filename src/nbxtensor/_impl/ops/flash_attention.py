@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from flash-attention (BSD-3-Clause), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Flash Attention forward — pure @triton.jit kernel.
+"""Flash Attention forward - pure @triton.jit kernel.
 
 Extracted from Dao-AILab flash-attention (flash_attn_triton.py).
 The gold standard Triton Flash Attention implementation.
@@ -11,12 +11,12 @@ Features:
 - Self-attention and cross-attention
 - Arbitrary seqlens (not just multiples of 128)
 - Head dimensions up to 128
-- Attention bias (vector or matrix) — REQUIRED, not optional
+- Attention bias (vector or matrix) - REQUIRED, not optional
 
 Tested on A100. See original source for caveats about race conditions
 on non-64/128 head dimensions.
 
-BIAS_TYPE accepts only "vector" or "matrix" — the original "none"
+BIAS_TYPE accepts only "vector" or "matrix" - the original "none"
 path (zero bias materialized in registers via tl.zeros) was removed
 because Triton's IR-level optimization passes propagate the bias
 *origin* (constant-fold candidate vs memory-to-register load) through
@@ -79,8 +79,8 @@ def flash_attention_forward_kernel(
     # is load-bearing rather than stylistic.
     #
     # `base + (row*stride + col)` is one 2-D index term in a single addptr.
-    # `(base + row*stride) + col` is two addptr levels — a row pointer, then
-    # the column offset — which is the shape the Metal backend's attention
+    # `(base + row*stride) + col` is two addptr levels - a row pointer, then
+    # the column offset - which is the shape the Metal backend's attention
     # lowering matches when it reads the strides back out of the IR. Given
     # the single-term form it mis-parses the chain, resolves the row stride
     # to 1, and refuses the kernel rather than emit wrong addresses (its own
@@ -114,13 +114,13 @@ def flash_attention_forward_kernel(
 
     # QK_CHUNK 0 (the default) or >= BLOCK_HEADDIM: Q is loaded once and held for the whole loop (every backend whose dot
     # lowers to matrix instructions). QK_CHUNK < BLOCK_HEADDIM: the contraction over the head dim is
-    # done in chunks of QK_CHUNK, Q and K re-read per chunk — the form for a backend whose dot lowers
+    # done in chunks of QK_CHUNK, Q and K re-read per chunk - the form for a backend whose dot lowers
     # to scalar FMA (Triton >= 3.3 below sm_80: triton-lang/triton#5066), where holding a BLOCK_M x
     # BLOCK_HEADDIM Q tile and its K partner in registers ran the kernel at 0.18 TFLOP/s on a V100
     # and the chunked form at 2.4-3.6 (2026-10-03, benchmark records).
     # The arch profile says which (its sdpa_thresholds rows' qk_chunk).
     if QK_CHUNK == 0 or QK_CHUNK >= BLOCK_HEADDIM:
-        # Load Q — stays in SRAM throughout
+        # Load Q - stays in SRAM throughout
         if EVEN_M & EVEN_N:
             if EVEN_HEADDIM:
                 q = tl.load(q_ptrs)
@@ -136,14 +136,14 @@ def flash_attention_forward_kernel(
         #
         # Mathematically the same product; not the same rounding, and not the
         # same lowering. The Metal backend refuses an elementwise scale applied
-        # to a `tt.dot` RESULT inside the attention loop — it drops or
+        # to a `tt.dot` RESULT inside the attention loop - it drops or
         # mis-applies the fused op, so it declines rather than emit silently
-        # wrong scores — and names this form as the supported one. It is also
+        # wrong scores - and names this form as the supported one. It is also
         # what the reference FlashAttention does.
         q = (q * softmax_scale).to(q.dtype)
 
     # Loop over K, V blocks. Causal masking is applied via the bias
-    # tensor (memory-loaded), not via an internal IS_CAUSAL constexpr —
+    # tensor (memory-loaded), not via an internal IS_CAUSAL constexpr -
     # the wrapper materializes a causal additive mask {-inf above diag,
     # 0 elsewhere} when needed and passes it as bias_matrix. This keeps
     # every tensor reaching tl.dot on a single tl.load path.
@@ -185,7 +185,7 @@ def flash_attention_forward_kernel(
         if not EVEN_N:
             qk += tl.where((start_n + offs_n)[None, :] < seqlen_k, 0, float("-inf"))
 
-        # Bias load — always memory-resident (BIAS_TYPE is "vector" or
+        # Bias load - always memory-resident (BIAS_TYPE is "vector" or
         # "matrix", never "none"). Triton's IR-level optimizer propagates
         # the bias *origin* (constant-fold candidate vs memory load) all
         # the way to the MMA selection of the downstream tl.dot, producing
@@ -228,7 +228,7 @@ def flash_attention_forward_kernel(
         #   without it          : see the test beside this file
         # The output was FULLY written either way (a sentinel poked into Out
         # immediately before the launch left 0 survivors), so this was never
-        # unwritten memory — it was a read of memory not yet written BY THIS
+        # unwritten memory - it was a read of memory not yet written BY THIS
         # KERNEL.
         acc_o_scale = tl.exp(m_i - m_ij)
         acc_o = acc_o * acc_o_scale[:, None]
@@ -264,7 +264,7 @@ def flash_attention_forward_kernel(
     tl.store(lse_ptrs, lse_i)
 
     offs_d = tl.arange(0, BLOCK_HEADDIM)
-    # Row leg and column leg added separately — see the note on q_ptrs.
+    # Row leg and column leg added separately - see the note on q_ptrs.
     out_ptrs = (
         Out + off_b * stride_ob + off_h * stride_oh + offs_m[:, None] * stride_om
     ) + offs_d[None, :]

@@ -1,4 +1,4 @@
-"""Clamp min — pure @triton.jit kernel.
+"""Clamp min - pure @triton.jit kernel.
 
 aten::clamp_min(x, min_val) = max(x, min_val). Separate file per ATen op convention.
 """

@@ -1,7 +1,7 @@
-"""aten::grid_sampler_2d — pure Triton 2D grid sampler.
+"""aten::grid_sampler_2d - pure Triton 2D grid sampler.
 
 Clean-room implementation from the PyTorch semantics (ATen GridSampler.h /
-torch._decomp grid sampler decomposition — formulas only, no code vendored):
+torch._decomp grid sampler decomposition - formulas only, no code vendored):
 
 - Coordinate unnormalization:
     align_corners=True:  ix = (x + 1)/2 * (W - 1)
@@ -64,7 +64,7 @@ def grid_sampler_2d_kernel(
     pid_n = tl.program_id(2).to(tl.int64)     # batch
 
     # A program beyond the output extent reads and writes nothing (masked,
-    # no early exit — unstructured control flow has no lowering on every backend).
+    # no early exit - unstructured control flow has no lowering on every backend).
     s_valid = pid_s < OUT_SPATIAL
 
     c_offs = pid_c * BLOCK_C + tl.arange(0, BLOCK_C)

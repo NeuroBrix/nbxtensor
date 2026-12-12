@@ -2,8 +2,8 @@
 
 the maintainer's rule (2026-10-13 02:05): a model's initial noise is one draw, data-driven (the request's
 seed), identical between the compiled and the Triton branch and to the vendor at equal seed. Diffusers
-draws its initial latents on torch's CPU generator — `torch.Generator("cpu").manual_seed(seed)` then
-`randn` — which is MT19937 seeded by `init_genrand(seed)` (the low 32 bits), uniforms made of the 24
+draws its initial latents on torch's CPU generator - `torch.Generator("cpu").manual_seed(seed)` then
+`randn` - which is MT19937 seeded by `init_genrand(seed)` (the low 32 bits), uniforms made of the 24
 low bits of a 32-bit word (`float32`/`float16`/`bfloat16`) or 53 low bits of two 32-bit words (`float64`),
 and ATen's `normal_fill`: Box-Muller over blocks of 16 (the first eight uniforms of a block are the radii,
 the last eight the angles), the tail of `n % 16` values recomputed from 16 FRESH uniforms. For `n < 16`,
@@ -169,7 +169,7 @@ class MT19937:
         """The reference twist, vectorised in the order it reads: `mt[k] = mt[(k + M) % N] ^ f(y_k)` with
         `y_k` over the ORIGINAL `mt[k], mt[k+1]` for every k but the last. The second segment reads entries
         rewritten earlier in the same pass, so it runs in chunks of N-M, each reading only chunks already
-        produced (a single vector expression read uninitialised values — the stream departed at word 454,
+        produced (a single vector expression read uninitialised values - the stream departed at word 454,
         2026-10-13)."""
         mt = self._mt
         y = (mt & _UPPER) | (np.roll(mt, -1) & _LOWER)
@@ -261,7 +261,7 @@ class MT19937:
     def _randn_scalar(self, n: int, dtype: str = "float32") -> np.ndarray:
         """ATen's path for fewer than 16 values (`normal_kernel`'s serial branch): `normal_distribution<double>`
         over 53-bit uniforms (two words per uniform, `random64`), Box-Muller in double with the second sample
-        of each pair cached in the generator and served next — exactly the vendor's small draws."""
+        of each pair cached in the generator and served next - exactly the vendor's small draws."""
         out = np.empty(n, dtype=np.float64)
         i = 0
         while i < n:
@@ -320,7 +320,7 @@ def _fill16_f64(dst: np.ndarray, base: int, u: np.ndarray) -> None:
 
 
 def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray:
-    """A fresh MT19937 generator seeded with `seed`, its first `prod(shape)` standard normals reshaped —
+    """A fresh MT19937 generator seeded with `seed`, its first `prod(shape)` standard normals reshaped -
     matching `torch.randn(shape, generator=torch.Generator("cpu").manual_seed(seed), dtype=...)` bit for bit,
     torch-free.
 

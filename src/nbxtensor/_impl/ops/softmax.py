@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from attorch (MIT), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Softmax — pure @triton.jit kernel. Ported from attorch (MIT)."""
+"""Softmax - pure @triton.jit kernel. Ported from attorch (MIT)."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -24,8 +24,8 @@ def _softmax_configs():
 
 
 def _prune_softmax(configs, named_args, **kwargs):
-    """A program holds rows x the padded row: at most what the kernel already holds for ONE row — the longest row it
-    accepts (`launch_keys.SOFTMAX_FUSED_MAX_FEAT`, beyond which the looped kernel runs) — and at most the backend's
+    """A program holds rows x the padded row: at most what the kernel already holds for ONE row - the longest row it
+    accepts (`launch_keys.SOFTMAX_FUSED_MAX_FEAT`, beyond which the looped kernel runs) - and at most the backend's
     reduce-tile cap (`nbx_tensor.reduce_tile_max`, the profile's, where the lowering refuses beyond); never more rows
     than exist. (The cap alone is far above the register budget on CUDA: 128 rows of a 2048-padded row compiled for
     minutes per candidate, 2026-10-20.)"""
@@ -95,7 +95,7 @@ def softmax_forward_kernel(
 
 def _looped_softmax_configs():
     """The candidates the certifier proves for the looped kernel (chantier 1): the tile a row is scanned by x warps.
-    The one it ran before certification is among them (4 096 columns, 4 warps) — a certified winner equal to it changes
+    The one it ran before certification is among them (4 096 columns, 4 warps) - a certified winner equal to it changes
     no bit; another tile or warp count changes the order of a row's running max and sum."""
     return [triton.Config({'TILE_FEAT': tile}, num_warps=warps)
             for tile in (1024, 2048, 4096, 8192, 16384) for warps in (2, 4, 8)]
@@ -132,7 +132,7 @@ def softmax_forward_looped_kernel(
     Why this exists: the single-tile kernel above sizes its tile as
     next_power_of_2(feat_dim). At vocab-scale rows (e.g. 151936 →
     262144-element tile) it spills to CUDA local memory, and the driver
-    allocates the local pool DEVICE-WIDE at launch — per-thread frame ×
+    allocates the local pool DEVICE-WIDE at launch - per-thread frame ×
     max resident threads (163,840 on V100) ≈ 2 GiB, measured. The launch
     itself then fails with CUDA_ERROR_OUT_OF_MEMORY whenever the device
     cannot serve that hidden allocation (D9 warm-daemon incident,
@@ -157,7 +157,7 @@ def softmax_forward_looped_kernel(
         # both exp arguments would be -inf - (-inf) = NaN, poisoning the
         # running sum for the entire row. Pin alpha to 1 and the shifted
         # tile to -inf (exp → 0) until the first finite value arrives.
-        # Fully -inf rows still yield NaN in pass 2 — parity with the
+        # Fully -inf rows still yield NaN in pass 2 - parity with the
         # single-tile kernel, guarded downstream by the samplers.
         seen_only_neginf = new_max == -float('inf')
         alpha = tl.where(seen_only_neginf, 1.0,

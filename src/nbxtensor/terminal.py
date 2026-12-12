@@ -4,9 +4,9 @@ The library and the engine log through the standard `logging` module, one logger
 at import: an application that embeds them keeps control of its own output. A command line (`neurobrix`,
 `python -m nbxtensor`) installs ONE stderr handler, `configure`, for the loggers it owns:
 
-* ERROR / WARNING — always shown: a failure (one line, with its remedy) or a fact the user must know;
-* INFO — the few status lines a user reads by default (the engine in use, the run time, a first launch);
-* DEBUG — every developer line, shown with `-v`; `-vv` adds an error's traceback; `NBX_LOG=debug` is `-vv` (the
+* ERROR / WARNING - always shown: a failure (one line, with its remedy) or a fact the user must know;
+* INFO - the few status lines a user reads by default (the engine in use, the run time, a first launch);
+* DEBUG - every developer line, shown with `-v`; `-vv` adds an error's traceback; `NBX_LOG=debug` is `-vv` (the
   knob for daemons, chains and the gate, which parse those lines), `NBX_LOG=info|warning|error` a level.
 
 A command's RESULT (text, transcript, `SAVED:` path, table, JSON record) is not a log record: it is printed on stdout.
@@ -52,7 +52,7 @@ def verbosity(argv: Sequence[str]) -> int:
 
 
 def resolve(verbose: int = 0, environ=None, quiet_default: bool = False) -> Tuple[int, bool]:
-    """(level, tracebacks): `-v` DEBUG, `-vv` with tracebacks; else NBX_LOG (`debug` with tracebacks); else INFO —
+    """(level, tracebacks): `-v` DEBUG, `-vv` with tracebacks; else NBX_LOG (`debug` with tracebacks); else INFO -
     WARNING when the command's stdout is a machine record (`--json`), so stderr stays empty unless something is wrong."""
     if verbose:
         return logging.DEBUG, verbose >= 2

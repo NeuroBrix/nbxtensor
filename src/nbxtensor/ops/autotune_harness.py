@@ -3,15 +3,15 @@ reference, and every candidate configuration launched, measured against the refe
 
 A certifier asks, for one autotune key of one kernel, which configuration to serve. This module answers the tensor half:
 
-- `synthesize(qual, tuner, key, rng, ...)`: (call, oracle_fn, output argument) — a callable that runs the kernel's own
+- `synthesize(qual, tuner, key, rng, ...)`: (call, oracle_fn, output argument) - a callable that runs the kernel's own
   wrapper on operands of the key's shapes and dtypes (so the wrapper forms the key itself), and a LAZY callable that
   computes the reference of the same operands (`oracles.fp64`). A key is drawn at the size that forms it: a GEMM at a
   row count whose launch forms its bucket (`gemm_rows`), a padded-row class at the shortest row of the class where the
   caller's capacity cannot hold its top (`Room`), an element-wise class at its floor likewise.
 - `key_operands(qual, tuner, key)`: the (shape, dtype) of every operand and of the output that `synthesize` draws, read
   from the same key fields, for a caller that prices a key before any draw.
-- `LaunchUnderTest`: the intercepted launch, run once per candidate — its output poisoned (0xFF: NaN in every float
-  dtype) before each, launched, synchronised, its deviation read on the reference's windows only — then timed.
+- `LaunchUnderTest`: the intercepted launch, run once per candidate - its output poisoned (0xFF: NaN in every float
+  dtype) before each, launched, synchronised, its deviation read on the reference's windows only - then timed.
 - `launch_oracle`: the reference of THE LAUNCH the autotuner sees, from its own operands, for a kernel the screen
   row-windows (a product the wrapper streams in bands is proven band by band).
 - `unit_runs`, `time_launch`, `witness_ms`, `candidate_configs`, `stored_config`, `config_dict`.
@@ -220,7 +220,7 @@ class Room:
 
 def gemm_rows(key: tuple, dts, unit_keyed: bool = False) -> int:
     """The row count a GEMM key is drawn at: the largest whose launch forms the key
-    (`launch_keys.gemm_row_representative`), not the bucket's top — there the matrix unit may take the GEMM and the
+    (`launch_keys.gemm_row_representative`), not the bucket's top - there the matrix unit may take the GEMM and the
     wrapper never reaches the autotuner. A key no row count forms is refused."""
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.dtype.nbx_dtype import DType
@@ -498,7 +498,7 @@ def _align_reference(route, n_exp: int, nb: int, bs: int, kernel: str) -> F.Exac
     return F.Exact(ref)
 
 
-#: the alignment's kernels: (their key's block, experts and length class positions — None: the FMA kernel's block),
+#: the alignment's kernels: (their key's block, experts and length class positions - None: the FMA kernel's block),
 #: the output each is met on
 _ALIGN_KEYS = {"count": ((None, 1, 2), "counts_ptr"), "scan": ((0, 2, 3), "base_ptr"),
                "stage2": ((0, 2, 3), "expert_ids_ptr"), "scatter": ((None, 0, 1), "sorted_ids_ptr")}
@@ -1033,7 +1033,7 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
     `room`: the capacity a discrete card's key is drawn within (`Room`; unbounded by default). `filed_key`: the key the
     result is filed under when `key` is the size it is drawn at (an element-wise class drawn at its floor). `out_dt`:
     the output's dtype where the caller sizes the key (`autotune_certified.output_dtype`). `values=False`: the
-    arguments only — each operand allocated on the device with the key's shape and dtype (so its strides, alignment and
+    arguments only - each operand allocated on the device with the key's shape and dtype (so its strides, alignment and
     integer specialisation are the real key's), nothing drawn on the host, no reference (None)."""
     family = _FAMILIES.get(qual)
     if family is None:
@@ -1046,7 +1046,7 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
 # ---------------------------------------------------------------------------------------------------------------------
 def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[Union[F.WithOutputs, F.RowWindowedOracle]]:
     """The float64 reference of THE LAUNCH THE AUTOTUNER SEES, from the kernel's own named operands
-    (`screen_oracle.windowed_reference`, row-windowed on the launch's own rows) — or None for a launch this does not
+    (`screen_oracle.windowed_reference`, row-windowed on the launch's own rows) - or None for a launch this does not
     cover (a kernel the screen does not row-window, or an output that is not a 2-D matrix), whose synthesised reference
     then stands. A product the wrapper streams in bands is keyed on its whole shape: each band is proven against its
     own operands, never against windows cut from one whole-shape reference. A kernel of the chunked gated delta rule
@@ -1105,8 +1105,8 @@ def output_tolerance(dtype: str, name: str, label: str) -> float:
 
 class LaunchUnderTest:
     """One intercepted launch of an autotuned kernel, as the autotuner receives it (`args`, `kwargs`), whose output is
-    the argument `out_name`. Every run poisons the output first — every byte 0xFF, NaN in every float dtype, on the
-    device — so a configuration that writes only part of it cannot inherit its predecessor's correct values.
+    the argument `out_name`. Every run poisons the output first - every byte 0xFF, NaN in every float dtype, on the
+    device - so a configuration that writes only part of it cannot inherit its predecessor's correct values.
 
     Every run also starts from the state the caller gave, as Triton's own sweep does (`Autotuner._bench`): the
     arguments the tuner names in `restore_value` are copied back from a snapshot taken here, the ones in

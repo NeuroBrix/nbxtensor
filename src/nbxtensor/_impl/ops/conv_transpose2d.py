@@ -1,4 +1,4 @@
-"""ConvTranspose2d — pure @triton.jit kernel.
+"""ConvTranspose2d - pure @triton.jit kernel.
 
 Transposed convolution (deconvolution) used in decoder/upsampling paths.
 Implements the scatter-based approach: for each output pixel, accumulate
@@ -107,12 +107,12 @@ def conv_transpose2d_kernel(
                 # that made depthwise_conv2d return 0.754 relative error in bf16 with
                 # padding on Metal (metal-first-light 393570c6, 2026-09-22): there the
                 # fp16 arm upcast and every other dtype did not, and bf16 took the
-                # native path. This kernel had no fp16 arm at all — neither operand was
-                # upcast — so it carries the same defect for any narrow dtype.
+                # native path. This kernel had no fp16 arm at all - neither operand was
+                # upcast - so it carries the same defect for any narrow dtype.
                 # Invisible on CUDA, which is not a reason to leave it.
                 in_val = tl.load(input_ptr + in_offset, mask=valid, other=0.0).to(tl.float32)
 
-                # Load weight[ci, co_local, kh, kw] — layout (C_in, C_out/groups, KH, KW)
+                # Load weight[ci, co_local, kh, kw] - layout (C_in, C_out/groups, KH, KW)
                 w_offset = (
                     ci * (C_out_per_g * KH * KW)
                     + co_local * (KH * KW)
@@ -120,7 +120,7 @@ def conv_transpose2d_kernel(
                     + kw
                 )
                 # w_offset is scalar (one weight element for the whole output
-                # block) — load unmasked; per-position validity is applied below.
+                # block) - load unmasked; per-position validity is applied below.
                 w_val = tl.load(weight_ptr + w_offset).to(tl.float32)
 
                 acc += tl.where(valid, in_val * w_val, 0.0)
@@ -200,7 +200,7 @@ def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, dilation
     Y [L_in, C_out * K] holds, for every input position, each output channel and tap k's products; output position o of
     channel c gathers the TAPS = ceil(K / s_prime) taps k = r + j * s_prime (where g = gcd(stride, dilation),
     s_prime = stride // g, and r = (((o + pad) // g) * inv_d) mod s_prime when (o + pad) % g == 0) whose input
-    position i = (o + pad - k * dilation) / stride exists — no atomics, fp32 accumulation, one rounding to the
+    position i = (o + pad - k * dilation) / stride exists - no atomics, fp32 accumulation, one rounding to the
     output dtype."""
     c = tl.program_id(0).to(tl.int64)
     o = tl.program_id(1).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)

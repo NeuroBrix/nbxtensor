@@ -1,5 +1,5 @@
 """Guarded device buffers: a buffer whose END touches memory no access may reach, so that any lane touching past its
-extent is SEEN, every time — the element-wise tile proof's guard (`ops/ew_proof.py`).
+extent is SEEN, every time - the element-wise tile proof's guard (`ops/ew_proof.py`).
 
 A buffer carved from a pool, an arena or a driver segment has mapped bytes after it: a kernel that touches past its
 extent reads or writes them and nothing says so. One variant of one kernel faulted on one launch and passed on
@@ -9,7 +9,7 @@ chance: what lies after it is, by construction, a guard.
 What each backend offers:
 
   * CUDA: the driver's virtual memory management (`memory.vmm.GuardedRange`): a reserved range one granule longer
-    than the mapped pages, the buffer's end at the mapped end, the next granule UNMAPPED — an access past the extent
+    than the mapped pages, the buffer's end at the mapped end, the next granule UNMAPPED - an access past the extent
     is an illegal address (700). Needs the VMM attribute of the device; a device without it has no guard here.
   * Metal: a DEDICATED MTLBuffer per buffer, of a page-multiple length, the buffer's end at the MTLBuffer's end
     (`GuardedMetalBuffer`), in a process that runs with Metal's shader validation on (`MTL_SHADER_VALIDATION=1`,
@@ -61,7 +61,7 @@ def place(end: int, nbytes: int, elem: int, aligned: bool) -> int:
 
 def guard_kind() -> Optional[str]:
     """What guards a buffer's end on this process's device: 'vmm' (CUDA with the VMM attribute), 'metal-validation'
-    (Metal: dedicated buffers checked by shader validation), or None — no guard can be made here."""
+    (Metal: dedicated buffers checked by shader validation), or None - no guard can be made here."""
     from nbxtensor.backend import runtime as _rt
     try:
         name = _rt.gpu_backend()

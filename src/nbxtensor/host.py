@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict
 
-#: the services this library reads, and what each one answers — the contract an application fulfils
+#: the services this library reads, and what each one answers - the contract an application fulfils
 SERVICES: Dict[str, str] = {}
 
 #: hooks an application MAY provide; absent, the library runs as the value here describes (never a guessed fact)

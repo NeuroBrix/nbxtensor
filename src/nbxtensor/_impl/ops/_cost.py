@@ -1,4 +1,4 @@
-"""The cost an op declares: what it allocates, for how long, what it moves and computes (R-NBXT 4) — prototype.
+"""The cost an op declares: what it allocates, for how long, what it moves and computes (R-NBXT 4) - prototype.
 
 A planner (NeuroBrix's Prism) prices a model from these declarations instead of re-deriving what the allocator and the
 kernels do. Everything here is plain data (R-NBXT 11): an operand is a `Spec(shape, strides, dtype)`, a cost is a
@@ -124,8 +124,8 @@ def elementwise_unary(x: Spec, out_dtype: Optional[str] = None, flops_per_elemen
 def elementwise_binary(a: Spec, b: Spec, common_dtype: str, out_shape: Sequence[int],
                        out_dtype: Optional[str] = None, flops_per_element: int = 1) -> Cost:
     """A binary element-wise op of two tensors (`wrappers._prepare_binary_strided`): each operand not already at
-    `common_dtype` is cast — a COPY at that dtype (the RoPE lesson: an in-kernel widen moves the compiler's
-    contraction) —, then both are read by strides as broadcast VIEWS (no expand copy), and the output is dense at
+    `common_dtype` is cast - a COPY at that dtype (the RoPE lesson: an in-kernel widen moves the compiler's
+    contraction) -, then both are read by strides as broadcast VIEWS (no expand copy), and the output is dense at
     the broadcast shape. `common_dtype` and `out_shape` are the wrapper's decisions, passed in until the wrapper's
     promotion lives here."""
     st = _Steps()
@@ -174,7 +174,7 @@ def rms_norm(x: Spec, has_weight: bool, out_dtype: Optional[str] = None) -> Cost
 
 def native_layer_norm(x: Spec, normalized_shape: Sequence[int], has_weight: bool, has_bias: bool) -> Cost:
     """`wrappers.native_layer_norm`: `x.contiguous()`, the output `empty_like` it, and the row statistics (mean and
-    1/std, float32, one per row) — returned, as aten::native_layer_norm returns (output, mean, rstd). Arithmetic per
+    1/std, float32, one per row) - returned, as aten::native_layer_norm returns (output, mean, rstd). Arithmetic per
     element: the mean's sum, the centring, the square, the variance's sum, the scale; the weight's product and the
     bias's sum when present."""
     feat = numel(normalized_shape)
@@ -193,7 +193,7 @@ def reduction(x: Spec, dim: Optional[int], keepdim: bool, out_dtype: str, cast_t
     """`wrappers.sum_wrapper` / `mean_wrapper` over one dim or all: the input cast to the op's `dtype` keyword when
     given (`cast_to`, a copy), the reduced dim moved last and made contiguous (a copy unless already dense), one
     float32 accumulator per output element, then cast to the result dtype (`out_dtype`: the input's for a float
-    input, int64 for sum of an integer one) — a second buffer unless that dtype is float32 (`.to` returns the tensor
+    input, int64 for sum of an integer one) - a second buffer unless that dtype is float32 (`.to` returns the tensor
     itself then). One addition per input element."""
     st = _Steps()
     src = x

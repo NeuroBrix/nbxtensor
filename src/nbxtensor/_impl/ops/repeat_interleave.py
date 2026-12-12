@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""repeat_interleave — pure @triton.jit kernel.
+"""repeat_interleave - pure @triton.jit kernel.
 
 Handles the tensor-repeats case: given a 1D repeats tensor and its cumsum,
 writes indices so that element i is repeated repeats[i] times.
@@ -30,7 +30,7 @@ def repeat_interleave_tensor_kernel(
 ):
     """Write source indices for tensor-based repeat_interleave.
 
-    Grid: (size,) — one program per input element.
+    Grid: (size,) - one program per input element.
     Each program writes its index `pid` into repeats[pid] consecutive
     positions starting at cumsum[pid] - repeats[pid].
     """

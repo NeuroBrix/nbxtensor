@@ -2,8 +2,8 @@
 
 Why it exists. `Tensor.to("cuda:N")` / `.to(device=...)` moves nothing: it answers "already on device" whatever
 it is given (the built graphs' own `aten::to(device)` rely on that). A caller that MEANT a placement gets a tensor
-left where it was, silently (found 2026-11-10; five uploads were written that way). Before that contract changes —
-a refusal by name, or a real move — the agents want a measure: which callers name a device the tensor is not on,
+left where it was, silently (found 2026-11-10; five uploads were written that way). Before that contract changes -
+a refusal by name, or a real move - the agents want a measure: which callers name a device the tensor is not on,
 and how often. This module is that measure and nothing else: it changes no behaviour.
 
 Contract.
@@ -30,7 +30,7 @@ other: Dict[str, int] = {}
 
 
 def device_named(target) -> Optional[str]:
-    """The device `target` names — "cpu" or "cuda:N" — or None when it names none (a bare "cuda", a dtype, anything
+    """The device `target` names - "cpu" or "cuda:N" - or None when it names none (a bare "cuda", a dtype, anything
     else)."""
     if isinstance(target, str):
         text = target

@@ -2,7 +2,7 @@
 
 the maintainer's ruling (2026-09-29 01:37): the census is a DERIVATION from the graphs, never an
 execution. Every key a run forms is a function of the op's operand shapes, operand dtypes and
-attributes, the hardware's `has_native_bf16`, and the profile's bucket ladders — so the key is
+attributes, the hardware's `has_native_bf16`, and the profile's bucket ladders - so the key is
 computed here, from those alone, and the wrappers make their launch decisions through the SAME
 functions: one implementation, which the derived census calls without launching anything and the
 wrappers call before they launch. A census shadow run is the proof that the two agree
@@ -106,7 +106,7 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
     """The store dtype of mm/bmm/addmm/mv/addmv (see `wrappers._matmul_out_dtype` for the why):
     fp32 for any half input under NBX_FORCE_FP32_ACCUM; fp32 for fp16 on hardware without native
     bf16 UNLESS the component's precision contract holds (`contract_half`: the calibration measured
-    its activations fp16-safe — the compiled branch stores fp16 there, `_FP16_GEMM_OPS` under the
+    its activations fp16-safe - the compiled branch stores fp16 there, `_FP16_GEMM_OPS` under the
     contract, and a half graph is served half on both engines, the owner 2026-10-25 20:36); fp32
     for a half input on a decode row (M <= `declared_decode_rows()`) or when forced, on hardware without native bf16 and no contract;
     otherwise the input dtype. An island's GEMM reaches here with fp32 operands and stores fp32."""
@@ -116,7 +116,7 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
     if not half:
         return dt
     rows = declared_decode_rows()
-    # the contract lifts the store for the product rows the calibration observed — a graph op's prefill or spatial
+    # the contract lifts the store for the product rows the calibration observed - a graph op's prefill or spatial
     # rows; a decode row (M <= the decode rows, `declared_decode_rows`) keeps the fp32 store that catches decode-loop drift (below): stored fp16 there,
     # MiniCPM-o-4_5 decoded "The!!!!!" and VibeVoice-1.5B said "Thank you." (gate tha3, 2026-10-26; both correct
     # with the decode rows conservative, bisected on a card)
@@ -125,12 +125,12 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
     if dt == F16 and not native_bf16:
         return F32
     # ONE precision contract (the owner, 2026-10-25 15:26): on hardware that computes bf16 natively a half input
-    # stores half — the batched attention GEMM (force_fp32) included; fp32 is stored only for an island or where the
+    # stores half - the batched attention GEMM (force_fp32) included; fp32 is stored only for an island or where the
     # hardware has no native half path (above). The compiled branch stores bf16 there (`_wrap_lower_precision`); the
     # Triton branch stored fp32 and spread it (2 017 policy sites on Sana, the reference Apple Silicon host). A DECODE ROW (M <= the declared rows) keeps its
     # fp32 store on every hardware: stored half on the M4 Pro (native bf16), whisper-large-v3-turbo's Triton decoder
     # drifted from its first tokens ("Sierrachan... lateral lateral...", stable f8def0b9 -> 58b39d7e; bisected on the
-    # Mac 2026-10-28 to d4809a47, this hunk alone) — the same drift the fp16 decode rows showed (MiniCPM-o "The!!!!!").
+    # Mac 2026-10-28 to d4809a47, this hunk alone) - the same drift the fp16 decode rows showed (MiniCPM-o "The!!!!!").
     if half and (M <= rows or (force_fp32 and not native_bf16)):
         return F32
     return dt
@@ -199,7 +199,7 @@ def bmm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool = False)
 
 def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict] = None):
     """(rep_a, rep_b): how the profile's matrix unit carries each operand of a GEMM with M output rows, as they are
-    in memory — the DtypeEngine's `matrix_unit_representation` ("native", "split") — or None: either operand has
+    in memory - the DtypeEngine's `matrix_unit_representation` ("native", "split") - or None: either operand has
     none, or M does not fill the smallest tile the profile lists for that representation (a row band mostly empty
     leaves the unit idle; the GEMV / batched kernels own those rows, and a row's reduction order then never
     depends on how many rows share its launch). The wrappers' `_gemm_unit_tile` asks this same function. `unit`: a
@@ -232,10 +232,10 @@ def gemm_row_representative(m_bucket: int, a: DType, b: DType, unit_keyed: bool 
     """The largest row count M whose GEMM launch forms the autotune key of M bucket `m_bucket`: its bucket is
     `m_bucket` (`bucket_of`) and the matrix unit does not take it (`matrix_unit_takes`). A bucket's top is not always
     one: on Volta the class 57..64 of an fp32 GEMM keys M_BUCKET 64, and at 64 itself the split matrix unit takes the
-    GEMM (no key) — a certification synthesising M=64 never reached the autotuner (2026-10-19, 172 keys). Every row
+    GEMM (no key) - a certification synthesising M=64 never reached the autotuner (2026-10-19, 172 keys). Every row
     count down to one is a candidate: a batched GEMM keys its rows however few (`bmm_launches`, no GEMV below five rows
-    as `mm` has) — stopping at five refused every bmm key of buckets 1-4 as a census defect (80 attention keys on the
-    Mac, 2026-10-20). `unit_keyed`: a GEMM whose key the unit's route keeps (mm, addmm: `mm_launches`) — every row
+    as `mm` has) - stopping at five refused every bmm key of buckets 1-4 as a census defect (80 attention keys on the
+    Mac, 2026-10-20). `unit_keyed`: a GEMM whose key the unit's route keeps (mm, addmm: `mm_launches`) - every row
     count of the bucket forms it. None: no row count forms the key."""
     m = int(m_bucket)
     while m >= 1 and bucket_of("M", m) == m_bucket:
@@ -250,7 +250,7 @@ def matrix_unit_conv_operands(x: DType, w: DType, M: int, N: int, kh: int, kw: i
     """(the operands' representations, the tile rows) of a convolution's implicit GEMM on the profile's matrix unit
     (M output positions, N output channels per group, a kh x kw window), or None: the GEMM's own rule
     (`matrix_unit_operands`) and, for a split operand, a `matrix_unit.fp32_split.conv` row for that window whose tile
-    the GEMM fills (M >= block_m, N >= block_n) — the split was measured faster than the FMA path only there (a 3x3 is
+    the GEMM fills (M >= block_m, N >= block_n) - the split was measured faster than the FMA path only there (a 3x3 is
     slower at every tile: volta.yml). Native operands take the `mm` rows (rows None). The wrappers, their cost and the
     census ask this one function."""
     from nbxtensor._impl.ops.matrix_units import matrix_unit
@@ -265,7 +265,7 @@ def matrix_unit_conv_operands(x: DType, w: DType, M: int, N: int, kh: int, kw: i
 
 def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
-    """`mv_wrapper` on a [N, K] matrix and a [K] vector: the SIMT GEMV's key — the N and K buckets, then the dtype
+    """`mv_wrapper` on a [N, K] matrix and a [K] vector: the SIMT GEMV's key - the N and K buckets, then the dtype
     tags of the matrix, the vector and the output (`matmul_out_dtype` of the matrix at one row)."""
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(GEMV_VEC, (bucket_of("N", N), bucket_of("K", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(out)))]
@@ -273,7 +273,7 @@ def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool,
 
 def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_bf16: bool,
                    force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
-    """`addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias: the key — the N and K buckets (K the kernel's
+    """`addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias: the key - the N and K buckets (K the kernel's
     `M`), then the dtype tags of the matrix, the vector, the bias and the output (`matmul_out_dtype` at one row)."""
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(ADDMV, (bucket_of("N", N), bucket_of("M", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(bias), key_dtype_name(out)))]
@@ -282,7 +282,7 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
 def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`mm` (and `mm_epilogue`): M <= 4 runs one GEMV per row on the operands as `mm_dtypes` casts them (the weight
-    transposed to [N, K], each activation row the vector) — one key; otherwise one key, matrix unit or not — row bands
+    transposed to [N, K], each activation row the vector) - one key; otherwise one key, matrix unit or not - row bands
     above 2^31 output elements keep the whole shape's M bucket."""
     if empty_product(M, N):
         return []
@@ -346,7 +346,7 @@ def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = Fa
 
 
 def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> DType:
-    """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave — never from the copies
+    """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave - never from the copies
     `bmm_dtypes` widens for the launch (an fp16 activation widened in memory on hardware without native bf16 is how
     the kernel computes, not what the caller's product is). The caller's product is its operands' dtype, the widest
     of the two when they differ; on the matrix unit and off it alike (under the fp16 contract the off-unit store
@@ -360,7 +360,7 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
     (M <= 4 launches no autotuned kernel), the M bucket (`bucket_of("M", M)`: exact below the matrix unit's smallest
     tile, bucketed above), and the matrix unit's take-over for the native and the split operand representations
     (no key from there on). A census that walks a token axis (a prompt's length) derives at every breakpoint and
-    bisects between two: the key set at M is a step function of M only between breakpoints — below and above the
+    bisects between two: the key set at M is a step function of M only between breakpoints - below and above the
     keyed band it is empty at both ends, which a bisection alone takes for one class (TinyLlama, 2026-10-19:
     a 31-token prompt's matmul key missed under certified-only). One source: the launcher's own functions."""
     lo, hi = int(lo), int(hi)
@@ -399,7 +399,7 @@ def matmul_route(a_rank: int, b_rank: int) -> str:
 def matmul_launches(a_shape, b_shape, a: DType, b: DType, native_bf16: bool,
                     force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`matmul_wrapper` (and `linear_wrapper`, which calls it with the transposed weight): the
-    launch of the route `matmul_route` names — bmm's key carries no batch."""
+    launch of the route `matmul_route` names - bmm's key carries no batch."""
     route = matmul_route(len(a_shape), len(b_shape))
     if route == "mm":
         return mm_launches(a_shape[0], a_shape[1], b_shape[1], a, b, native_bf16, force_accum, contract_half)
@@ -448,7 +448,7 @@ def lstm_launches(B: int, T: int, I: int, H: int, num_layers: int, bidirectional
 def gated_delta_rule_launches(dk: int, dv: int, q: DType, k: DType, v: DType, g: DType,
                               beta: DType) -> List[Launch]:
     """`gated_delta_rule_wrapper`: ONE launch of the serial scan at any length and batch (the length is the kernel's
-    loop, never its key) — dk and dv, then the dtype tags of q, k, v, g, beta, the state in (float32; the state out
+    loop, never its key) - dk and dv, then the dtype tags of q, k, v, g, beta, the state in (float32; the state out
     stands in for it when the op starts from zeros), the output (v's dtype) and the state out (float32)."""
     return [(GATED_DELTA_RULE, (int(dk), int(dv), key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(g), key_dtype_name(beta), key_dtype_name(F32), key_dtype_name(v),
                                 key_dtype_name(F32)))]
@@ -478,7 +478,7 @@ def gated_delta_rule_op_launches(B: int, L: int, Hk: int, Hv: int, dk: int, dv: 
 
 
 def moe_route_launches(E: int, H: int, top_k: int, hidden: DType, router_weight: DType) -> List[Launch]:
-    """`moe_route`: ONE launch per call, one program per token row — E, H and top_k (n_group is never in the key: the
+    """`moe_route`: ONE launch per call, one program per token row - E, H and top_k (n_group is never in the key: the
     grouped and the ungrouped routing of one geometry share one configuration), then the dtype tags of
     the hidden row, the router weight, the choice bias (float32; the weights out stand in for it when the op has no
     bias), the indices out (int64) and the weights out (float32)."""
@@ -507,7 +507,7 @@ def stft_launches(lead: int, length: int, n_fft: int, hop_length: Optional[int],
                   native_bf16: bool) -> List[Launch]:
     """`stft_wrapper` on a signal of `lead` rows x `length` samples: frames of win_length every
     hop_length (`unfold`, defaults n_fft // 4 and n_fft as the wrapper's), each zero-padded to
-    n_fft, then `fft_r2c_wrapper` over [lead x frames, n_fft] — `dft_r2c_launches`'s rule (a
+    n_fft, then `fft_r2c_wrapper` over [lead x frames, n_fft] - `dft_r2c_launches`'s rule (a
     power-of-two n_fft runs the butterfly: no autotuned key)."""
     hop = (n_fft // 4) if hop_length in (None, 0) else int(hop_length)
     win = n_fft if win_length in (None, 0) else int(win_length)
@@ -532,7 +532,7 @@ def sdpa_operand_dtypes(q: DType, k: DType, v: DType,
                         q_round: Optional[DType] = None, *, alignment: Optional[str] = None):
     """The (q, k, v, q_round) dtypes `scaled_dot_product_attention_wrapper` computes attention
     with: the DtypeEngine's decision (`nbxtensor/dtype/operands.attention_operand_dtypes`) under
-    `alignment` — `precision.attention_operands` of the hardware the attention runs on. The
+    `alignment` - `precision.attention_operands` of the hardware the attention runs on. The
     wrapper and the derived census run ON that hardware and leave it None (the active profile);
     Prism plans for a profile that need not be the process's and passes that profile's answer
     (`Profile.attention_operands`, read by `triton/dtype.profile_attention_operand_alignment`). All three ask this one function, so none holds a rule of
@@ -551,7 +551,7 @@ def sdpa_operand_dtypes(q: DType, k: DType, v: DType,
 
 def decode_vec_takes(headdim: int, headdim_v: int, mask_numel: Optional[int], seqlen_k: int) -> bool:
     """Whether a single-query attention on the math route runs the vector decode kernel
-    (`decode_vec_launches`) — `_try_decode_vec`'s contract: equal head dims, and a mask that is one bias
+    (`decode_vec_launches`) - `_try_decode_vec`'s contract: equal head dims, and a mask that is one bias
     per key (or none). Outside it, the math route's two bmm launches."""
     if headdim != headdim_v:
         return False
@@ -565,7 +565,7 @@ def _pow2(n: int) -> bool:
 def flash_any_head_dim() -> bool:
     """The arch's profile MEASURED the tl.dot flash kernel correct at every head dim (`flash.any_head_dim_correct`):
     a head dim that is not a power of two runs in the kernel's power-of-two head-dim block, the columns past it masked
-    to zero on load (`EVEN_HEADDIM` False), so it routes like a power of two — on the device's scores budget — instead
+    to zero on load (`EVEN_HEADDIM` False), so it routes like a power of two - on the device's scores budget - instead
     of on `sdpa.non_pow2_head_scores_bytes` to the math attention, which writes the scores. An arch that has not
     measured it keeps the math route."""
     from nbxtensor._impl.ops._configs import active_vendor_profile
@@ -581,9 +581,9 @@ def flash_tiles_certified() -> bool:
 
 def flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
                    bias: Optional[DType] = None) -> List[Launch]:
-    """The tl.dot flash where its tile is certified (`flash_tiles_certified`): its autotune key — the query rows'
-    bucket, the keys' bucket, the head dim — then, as Triton appends them, the dtypes of its seven tensors (Q, K, V, the
-    bias — the mask's, or Q's for the zero / causal bias the wrapper builds —, the output like Q, the fp32 log-sum-exp
+    """The tl.dot flash where its tile is certified (`flash_tiles_certified`): its autotune key - the query rows'
+    bucket, the keys' bucket, the head dim - then, as Triton appends them, the dtypes of its seven tensors (Q, K, V, the
+    bias - the mask's, or Q's for the zero / causal bias the wrapper builds -, the output like Q, the fp32 log-sum-exp
     and its fp32 scratch). No key where the profile's hand table chooses the tile."""
     if not flash_tiles_certified():
         return []
@@ -618,7 +618,7 @@ def sdpa_chunk_rows(bound: int, batch: int, nheads: int, Tq: int, Tk: int,
 def flash_headdim_detour(D: int) -> int:
     """The head dim the flash route runs at: a power of two >= 128 is zero-padded by one
     (`scaled_dot_product_attention_wrapper`'s detour around the flash kernel's wrong answers at
-    those dims), and the padded call re-enters the wrapper — routed afresh at D + 1 (and V's head
+    those dims), and the padded call re-enters the wrapper - routed afresh at D + 1 (and V's head
     dim + 1)."""
     if not (D >= 128 and (D & (D - 1)) == 0):
         return D
@@ -698,8 +698,8 @@ def unit_flash(D: int, q: DType, k: DType, v: DType,
                unit: Optional[dict] = None) -> Optional[Tuple[str, dict]]:
     """(representation, tile) of this attention's flash on the profile's matrix unit, or None: the DtypeEngine's
     `matrix_unit_flash_representation` ("native": the three operands are the unit's operand dtype; "split": they are
-    among `fp32_split.operands`, carried as hi + lo) and the first row of `matrix_unit.flash` — or of
-    `matrix_unit.fp32_split.flash` for the split — holding head dim D. The wrapper launches with this function.
+    among `fp32_split.operands`, carried as hi + lo) and the first row of `matrix_unit.flash` - or of
+    `matrix_unit.fp32_split.flash` for the split - holding head dim D. The wrapper launches with this function.
     `unit`: a matrix unit already read (`matrix_units.matrix_unit(vendor_profile)`: Prism, for the device it plans); the
     profile in force's when None."""
     from nbxtensor._impl.ops.matrix_units import matrix_unit
@@ -714,16 +714,16 @@ def unit_flash(D: int, q: DType, k: DType, v: DType,
 
 
 def unit_flash_takes(D: int, q: DType, k: DType, v: DType, unit: Optional[dict] = None) -> bool:
-    """The profile's matrix unit runs this attention's flash (`unit_flash`) — the wrappers' route, the derived
+    """The profile's matrix unit runs this attention's flash (`unit_flash`) - the wrappers' route, the derived
     census and Prism's priced scratch ask this same function."""
     return unit_flash(D, q, k, v, unit) is not None
 
 
 def unit_flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
                         bias: Optional[DType] = None) -> List[Launch]:
-    """The flash on the profile's matrix unit (`unit_flash`, ops/flash_attention_m8n8k4.py): its autotune key — the
-    query rows' bucket, the keys' bucket, the head dim, the split representation — then, as Triton appends them, the
-    dtypes of its six tensors (Q, K, V, the bias — the mask's, or Q's for the zero / causal bias the wrapper builds —,
+    """The flash on the profile's matrix unit (`unit_flash`, ops/flash_attention_m8n8k4.py): its autotune key - the
+    query rows' bucket, the keys' bucket, the head dim, the split representation - then, as Triton appends them, the
+    dtypes of its six tensors (Q, K, V, the bias - the mask's, or Q's for the zero / causal bias the wrapper builds -,
     the output like Q, the fp32 log-sum-exp). Its tile (query rows, keys per step, warps) is certified per key
     (workstream 1: the profile's hand table of tiles per head dim retired). No key where the unit does not take it."""
     got = unit_flash(D, q, k, v)
@@ -738,7 +738,7 @@ def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budge
                unit_flash: bool = False) -> Tuple[str, int]:
     """The attention route: ("math", 0), ("chunked", rows) or ("flash", 0). Math when forced or
     when the value head dim differs; else by the fp32 scores' size against the executing device's
-    budget — a non-power-of-two head dim routes on `sdpa.non_pow2_head_scores_bytes` (config/
+    budget - a non-power-of-two head dim routes on `sdpa.non_pow2_head_scores_bytes` (config/
     tiling.yml) when the arch declares none and has not measured the flash at every head dim (`flash_any_head_dim`);
     over the bound, flash when the profile's matrix unit takes it (`unit_flash_takes`: the
     deterministic m8n8k4 kernel), else chunked when the rows fit the arch's ceiling; otherwise flash."""
@@ -760,7 +760,7 @@ def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budge
 def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int,
                             q: DType, k: DType, v: DType, native_bf16: bool,
                             force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
-    """`_math_attention`: scores = bmm(q as [B*Hk, groups*Tq, D], k^T) — q in its (possibly
+    """`_math_attention`: scores = bmm(q as [B*Hk, groups*Tq, D], k^T) - q in its (possibly
     rounded) dtype, k in its own; then p = softmax(scores) cast to v's dtype and bmm(p, v)."""
     M = (H // Hk) * Tq
     # the scores are the first product's output (`bmm_out`: the caller's product, q's and k's dtype or the widest of
@@ -776,7 +776,7 @@ def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D
                                     q: DType, k: DType, v: DType, native_bf16: bool,
                                     rows: int, force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`_math_attention_chunked`: the math route over query-row chunks of `rows`, the last one the
-    remainder — each chunk forms its own pair of keys."""
+    remainder - each chunk forms its own pair of keys."""
     out: List[Launch] = []
     for c in {min(rows, Tq)} | ({Tq % rows} if Tq % rows else set()):
         out += math_attention_launches(B, H, Hk, c, Tk, D, Dv, q, k, v, native_bf16, force_accum, contract_half)
@@ -804,7 +804,7 @@ def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride
 def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: int, kw: int, stride_w: int,
                               pad_w: int, dil_w: int, groups: int, x: DType, w: DType, kh: int,
                               unit: Optional[dict] = None) -> Optional[Tuple[int, int]]:
-    """(input width, output width) a convolution key is drawn at: the largest input width whose launch forms the key —
+    """(input width, output width) a convolution key is drawn at: the largest input width whose launch forms the key -
     the key's own width for a 2-D convolution (`conv_width_key` keeps its extents), and for a ONE-ROW convolution the
     widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as `gemm_row_representative`
     does for M. At the bucket's top the unit may take the conv (no key): the bucket 65..80 keys in_w 80, M = 74 goes
@@ -840,7 +840,7 @@ def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw) -> Tuple[int, int]:
 def conv2d_route(N: int, in_c: int, out_c: int, out_h: int, out_w: int, dh: int, dw: int, groups: int,
                  x: DType, band_bytes: int, depthwise_enabled: bool = True) -> str:
     """"depthwise" (groups == in_c == out_c at dilation 1), "band" (the output, sized at the
-    input's dtype, over `band_bytes`) or "plain" — the order the wrapper tests them in."""
+    input's dtype, over `band_bytes`) or "plain" - the order the wrapper tests them in."""
     from nbxtensor.dtype.nbx_dtype import dtype_size
     if depthwise_enabled and groups == in_c and groups == out_c and dh == 1 and dw == 1:
         return "depthwise"
@@ -857,8 +857,8 @@ class ConvRowOverBand(ValueError):
 def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int, band_bytes: int) -> int:
     """The output rows of one band of `conv2d_wrapper`'s band streaming (`_conv2d_band_streamed`):
     bands of about `conv2d.band_budget_divisor` of the budget, evenly cut, sized by the
-    TilingEngine (`tiling_sizes.conv2d_band_rows`). A band that cannot be smaller than the output —
-    one row already over the budget — is refused by name: the recursion it would start calls the
+    TilingEngine (`tiling_sizes.conv2d_band_rows`). A band that cannot be smaller than the output -
+    one row already over the budget - is refused by name: the recursion it would start calls the
     same row forever (a 1-row codec conv, found by the derived census 2026-09-29)."""
     band_oh, row_bytes = _ts.conv2d_band_rows(N, out_c, out_h, out_w, out_bytes, band_bytes)
     if band_oh >= out_h:
@@ -912,7 +912,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
 
 
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int):
-    """The bands of Prism's op-level tiled conv — `tiling_sizes.tiled_conv2d_bands`, the one cut the run, the census
+    """The bands of Prism's op-level tiled conv - `tiling_sizes.tiled_conv2d_bands`, the one cut the run, the census
     and Prism's price of the band read."""
     return _ts.tiled_conv2d_bands(IH, out_h, kh, sh, dh, pad_h, tile_factor)
 
@@ -944,7 +944,7 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
     """`conv2d_wrapper` by the weight's rank: a transposed convolution with `groups == 1` derives `mm_launches` (grouped forms no autotuned key); a
     3-D weight is conv1d as conv2d at H = 1; a 5-D weight is conv3d as kt conv2d launches over
     [B*T_out, Cin, H, W] (identical keys). REPRODUCED as the census forms it: the chunked conv3d
-    variant is gated by the driver's free bytes, which a census answers -1 — a live run can chunk
+    variant is gated by the driver's free bytes, which a census answers -1 - a live run can chunk
     and form keys this derivation does not (named)."""
     def _n(v, n):
         v = list(v) if isinstance(v, (list, tuple)) else [v]
@@ -979,7 +979,7 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
         if T_out <= 0:
             return []
         # temporal stride 1: every tap read and written in place, ONE conv2d per batch sample over its frames
-        # [T_out, Cin, H, W] (`wrappers.conv3d_wrapper`, the taps-in-place path) — the key's batch is T_out; other
+        # [T_out, Cin, H, W] (`wrappers.conv3d_wrapper`, the taps-in-place path) - the key's batch is T_out; other
         # strides: the frames of every sample stacked, [B*T_out, Cin, H, W]. Keyed B*T_out for both, a guidance-batch
         # conv3d (SANA-Video's patch embed, B=2) formed a key the census never derived (W1+Apple gate, 2026-10-22).
         return conv2d_launches(T_out if st == 1 else B * T_out, Cin, H, W, Cout, kh, kw, sh, sw, ph, pw, dh, dw,
@@ -1016,14 +1016,14 @@ SOFTMAX_FUSED_MAX_FEAT = 16384
 
 def softmax_feat_bucket(feat: int) -> int:
     """The row length's class in a softmax key: the padded row the program holds (`BLOCK_SIZE_FEAT`, the next power of
-    two) — every config's tile, its register budget and its candidates' pruning are those of the padded row, so one
+    two) - every config's tile, its register budget and its candidates' pruning are those of the padded row, so one
     certified entry serves every length that pads to it (keyed by the exact length, a decoder's KV positions made one
     key per position: 11 504 keys on 16 GB, 2026-10-20)."""
     return 1 << max(0, int(feat) - 1).bit_length()
 
 
 def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType) -> List[Launch]:
-    """`softmax` / `log_softmax` over a row of `feat` (rows = every other element): the single-program kernel's key —
+    """`softmax` / `log_softmax` over a row of `feat` (rows = every other element): the single-program kernel's key -
     the rows' bucket (`bucket_of("M")`), the padded row length (`softmax_feat_bucket`), the log flag, the input's and the output's dtype;
     a row longer than the single program holds (`SOFTMAX_FUSED_MAX_FEAT`) the looped kernel's, keyed alike (workstream
     1: rows per program and warps certified per key; chantier 1: the looped kernel's tile and warps)."""
@@ -1035,10 +1035,10 @@ def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType) -> L
 
 def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, x: DType,
                         w: Optional[DType], b: Optional[DType], out: DType) -> List[Launch]:
-    """`wrappers.native_layer_norm` over rows of `feat` (the normalized extent; every other element a row): the key —
+    """`wrappers.native_layer_norm` over rows of `feat` (the normalized extent; every other element a row): the key -
     the rows' bucket (`bucket_of("M")`), the padded row (`softmax_feat_bucket`: the program holds the next power of
     two, one certified entry per padding), the weight and bias flags (a bias without a weight is not applied, as the
-    wrapper reads it), the statistics always saved — then the dtype tags of its tensor arguments in order: input,
+    wrapper reads it), the statistics always saved - then the dtype tags of its tensor arguments in order: input,
     weight (the input standing in when there is none), bias (likewise), mean and inverse deviation (fp32), output."""
     if rows < 1 or feat < 1:
         return []
@@ -1051,9 +1051,9 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
 
 def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optional[DType],
                       out: DType) -> List[Launch]:
-    """`wrappers.rms_norm` over rows of `feat` (the last dim): the key — the rows' bucket, the padded row, the weight
+    """`wrappers.rms_norm` over rows of `feat` (the last dim): the key - the rows' bucket, the padded row, the weight
     flag, the protected fp16 store (`nbx_tensor._saturating_cast` from fp32, the kernel's accumulator, to the output's
-    dtype) — then the dtype tags of input, weight (the input standing in when there is none), output."""
+    dtype) - then the dtype tags of input, weight (the input standing in when there is none), output."""
     if rows < 1 or feat < 1:
         return []
     from nbxtensor.tensor import _saturating_cast
@@ -1064,7 +1064,7 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
 def elementwise_classes(largest: int) -> List[Launch]:
     """Every element-wise class (`ops/elementwise_launch.ew_bucket`: the profile's `elements` ladder, else its
     `default`) a component can launch: each class whose floor is at most `largest`, the most elements any tensor of
-    the component holds — an element-wise launch writes or reads at most one tensor's elements (an op's output, a
+    the component holds - an element-wise launch writes or reads at most one tensor's elements (an op's output, a
     copy, a cast, a weight converted at load). Keyed as the shared copy is (`ew_launch_kernel`: the class's top and
     its two fp32 operands)."""
     from nbxtensor.ops.autotune_bucket import ladder_for
@@ -1087,8 +1087,8 @@ def elementwise_classes(largest: int) -> List[Launch]:
 def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool, has_bias: bool, x: DType,
                         w: Optional[DType], b: Optional[DType]) -> List[Launch]:
     """`wrappers.group_norm_wrapper` (one program per batch x group, the group's channel x spatial extent walked in
-    chunks): the key — the programs' bucket (`bucket_of("M")`), the group's padded extent (`softmax_feat_bucket`),
-    the weight and bias flags — then the dtype tags of its tensor arguments in order: input, output (the input's),
+    chunks): the key - the programs' bucket (`bucket_of("M")`), the group's padded extent (`softmax_feat_bucket`),
+    the weight and bias flags - then the dtype tags of its tensor arguments in order: input, output (the input's),
     weight and bias (the input standing in for an absent one), mean and inverse deviation (fp32)."""
     if N < 1 or C < 1 or HxW < 1 or groups < 1:
         return []
@@ -1100,8 +1100,8 @@ def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool,
 
 def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launch]:
     """`wrappers.mean_wrapper` / `sum_wrapper` / `amax_wrapper` over rows of `feat` (the reduced elements: one dim, a
-    list flattened by `_reduce_over_dims`, or all of them; every other element a row): the key — the rows' bucket
-    (`bucket_of("M")`), the padded row (`softmax_feat_bucket`) — then the input's dtype tag (after the `dtype` keyword's
+    list flattened by `_reduce_over_dims`, or all of them; every other element a row): the key - the rows' bucket
+    (`bucket_of("M")`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
     cast) and the output's: fp32 for mean and sum (cast after), the input's for amax."""
     if rows < 1 or feat < 1:
         return []
@@ -1114,7 +1114,7 @@ def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter
     their multi-card and expert-store forms): gate and up [hidden -> inter], down [inter -> hidden] with the routing weight
     and no top-k division. Every float operand is in the experts' dtype `w` (the layer casts the hidden states and the
     scores to it), the routing tables int64. The key's length class is the valid (token, expert) pairs' bucket,
-    `tokens * top_k` — the same for every launch of the layer, whatever the routing (the padded extent is not keyed) —
+    `tokens * top_k` - the same for every launch of the layer, whatever the routing (the padded extent is not keyed) -
     and `experts` the pointer table's size (the layer's experts)."""
     if tokens < 1:
         return []
@@ -1127,7 +1127,7 @@ def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter
 
 def moe_align_classes(experts: int, pairs: int) -> Tuple[int, int]:
     """The MoE alignment's padded expert count (a power of two, at least 16) and its key's length class: the layer's
-    (token, expert) pairs in the profile's `elements` ladder — the alignment is integer bookkeeping over a few
+    (token, expert) pairs in the profile's `elements` ladder - the alignment is integer bookkeeping over a few
     thousand ids, launch-dominated as an element-wise launch is (the ladder's own measurement: at or under 65 536
     elements the launch dominates whatever the tile), so its classes are those few, certified at their floor
     (`autotune_bucket.class_floor`); the GEMM's row ladder made ~300 classes of it a memory class."""
@@ -1138,7 +1138,7 @@ def moe_align_classes(experts: int, pairs: int) -> Tuple[int, int]:
 def moe_align_launches(tokens: int, top_k: int, experts: int, w: DType) -> List[Launch]:
     """The four alignment launches of a fused MoE layer (`moe_wrappers.moe_align_block_size`: the chunks' counts, their
     scan, the sentinel fill, the scatter), every buffer int64: at the FMA kernel's block (`moe_wrappers._MOE_BM`) and,
-    on a matrix unit that takes the experts' dtype, at every unit tile's rows (`fused_moe_unit_tiles` — the layer
+    on a matrix unit that takes the experts' dtype, at every unit tile's rows (`fused_moe_unit_tiles` - the layer
     aligns again at the tile its certificate chose, one of these). The count and the scatter name no block."""
     if tokens < 1:
         return []

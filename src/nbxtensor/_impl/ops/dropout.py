@@ -1,4 +1,4 @@
-"""Dropout — pure @triton.jit kernel.
+"""Dropout - pure @triton.jit kernel.
 
 At inference time (train=False), dropout is identity (passthrough).
 This kernel implements the identity passthrough for inference mode.

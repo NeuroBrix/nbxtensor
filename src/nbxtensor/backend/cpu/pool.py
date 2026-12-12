@@ -7,7 +7,7 @@ the pieces run on as many cores as the pool holds. Under a size threshold the th
 the op runs inline; the threshold is MEASURED (inline against split, on this machine, per kind of work), never written
 by hand.
 
-- `threads()`: the pool's size. Default: what this library measures of the machine — on Apple silicon its performance
+- `threads()`: the pool's size. Default: what this library measures of the machine - on Apple silicon its performance
   cores (`hw.perflevel0.physicalcpu`: an efficiency core in a parallel region holds every other thread at its barrier),
   else the physical cores the process may run on (Linux: its CPU affinity and `/sys` topology; macOS:
   `hw.physicalcpu`). An application sets its own (`set_threads`), e.g. from its hardware profile.
@@ -19,7 +19,7 @@ by hand.
   application gives (e.g. from its hardware profile; none given, no time cap). A threshold
   measured here is handed once to `on_measured(fn)`, for the application to keep and give back with
   `set_split_threshold` in its next process; the library writes nothing.
-- the BLAS numpy calls: as many threads as the pool outside it, one per piece inside `parallel_for` — no
+- the BLAS numpy calls: as many threads as the pool outside it, one per piece inside `parallel_for` - no
   oversubscription (`backend.cpu.blas`).
 - `numa_nodes()`: the NUMA nodes and their CPUs (Linux `/sys/devices/system/node`), `{}` where the machine has none to
   report.

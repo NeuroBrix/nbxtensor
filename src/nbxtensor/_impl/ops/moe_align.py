@@ -1,28 +1,28 @@
-"""Device-side MoE token alignment — a stable counting sort, deterministic, linear in the routing's length.
+"""Device-side MoE token alignment - a stable counting sort, deterministic, linear in the routing's length.
 
 Replaces the host moe_align (D2H of topk_ids -> numpy bincount/scatter -> H2D of tables) with Triton kernels so the
 whole routing pipeline stays on device. Two independent wins:
 
-1. Replay eligibility (P-REPLAY-KV-DECODE): the host align was a D2H read of router output per MoE layer per step — a
+1. Replay eligibility (P-REPLAY-KV-DECODE): the host align was a D2H read of router output per MoE layer per step - a
    structural plan-breaker (recorded H2D tables would replay ONE step's expert choice forever). Device-side, the
    recorded launches recompute the tables from the CURRENT router output at every replay.
 2. Sync elimination: 48 D2H round-trips per decode step disappear from the MoE band.
 
 The sort (`launch`, four launches, no atomics):
-1. `moe_align_count_kernel` — grid over chunks of CH flat pairs: each program counts its contiguous chunk per expert.
-2. `moe_align_scan_kernel` — one program: per expert, the exclusive prefix of the chunk counts (each chunk's base
+1. `moe_align_count_kernel` - grid over chunks of CH flat pairs: each program counts its contiguous chunk per expert.
+2. `moe_align_scan_kernel` - one program: per expert, the exclusive prefix of the chunk counts (each chunk's base
    rank per expert), the per-expert totals, padded to the block, and their exclusive prefix (the experts' offsets)
    with the padded total.
-3. `moe_align_stage2_kernel` — the sentinel fill and each block's owning expert (unchanged).
-4. `moe_align_scatter_kernel` — grid over tiles of BLKT pairs: a pair's rank is its chunk's base for its expert plus
+3. `moe_align_stage2_kernel` - the sentinel fill and each block's owning expert (unchanged).
+4. `moe_align_scatter_kernel` - grid over tiles of BLKT pairs: a pair's rank is its chunk's base for its expert plus
    the earlier pairs of the same expert INSIDE its chunk; the pair's index goes to offsets[expert] + rank.
 rank(i) = #{j < i : id_j = id_i} is the unique stable-sort position: the token order inside an expert is the
 routing's order, the host sort's exactly (the byte gate against the kernels this replaced, whose stage 3 counted the
-same number over the WHOLE routing in every program — n^2 compares, 285 ms per launch at n = 229 376 on an M4 Pro).
+same number over the WHOLE routing in every program - n^2 compares, 285 ms per launch at n = 229 376 on an M4 Pro).
 Here every program's work is bounded by its chunk: count O(CH x BE), scatter O(CH x BLKT), scan O(n / CH x BE).
 vLLM's atomic rank assignment is NOT reproduced: atomics permute tokens within an expert run-to-run.
 
-Outputs are sized on the shape-derived worst case min(n * BS, n + E * (BS - 1)) rounded up to BS — the true total lives
+Outputs are sized on the shape-derived worst case min(n * BS, n + E * (BS - 1)) rounded up to BS - the true total lives
 ONLY in the device scalar. All launch tuples are constant per shape class by construction.
 """
 
@@ -91,8 +91,8 @@ def _prune_scatter(configs, named_args, **kwargs):
 @kernel_identity("moe_align.count")
 @triton.jit
 def moe_align_count_kernel(
-    topk_ids_ptr,        # [n] int64 — flat expert index per (token, k)
-    counts_ptr,          # [P, BE] int64 out — pairs of each expert in each chunk
+    topk_ids_ptr,        # [n] int64 - flat expert index per (token, k)
+    counts_ptr,          # [P, BE] int64 out - pairs of each expert in each chunk
     n,
     N_BUCKET,            # the layer's (token, expert) pairs' class (`launch_keys.moe_align_classes`): the key's (unused here)
     BE: tl.constexpr,    # padded expert count (pow2 >= E)
@@ -127,11 +127,11 @@ def moe_align_count_kernel(
 @kernel_identity("moe_align.scan")
 @triton.jit
 def moe_align_scan_kernel(
-    counts_ptr,          # [P, BE] int64 — the chunks' counts
-    base_ptr,            # [P, BE] int64 out — each chunk's base rank per expert (exclusive prefix over chunks)
-    offsets_ptr,         # [E] int64 out — exclusive padded starts
-    padded_ptr,          # [E] int64 out — per-expert padded count
-    num_post_pad_ptr,    # [1] int64 out — total padded entries
+    counts_ptr,          # [P, BE] int64 - the chunks' counts
+    base_ptr,            # [P, BE] int64 out - each chunk's base rank per expert (exclusive prefix over chunks)
+    offsets_ptr,         # [E] int64 out - exclusive padded starts
+    padded_ptr,          # [E] int64 out - per-expert padded count
+    num_post_pad_ptr,    # [1] int64 out - total padded entries
     P,                   # chunks
     N_BUCKET,            # the autotune key's length class (unused in the body)
     BS: tl.constexpr,    # block size (fused kernel BLOCK_SIZE_M)
@@ -173,8 +173,8 @@ def moe_align_scan_kernel(
 def moe_align_stage2_kernel(
     offsets_ptr,         # [E] int64
     padded_ptr,          # [E] int64
-    sorted_ids_ptr,      # [max_total] int64 out — sentinel-filled here
-    expert_ids_ptr,      # [max_blocks] int64 out — expert per block, -1 pad
+    sorted_ids_ptr,      # [max_total] int64 out - sentinel-filled here
+    expert_ids_ptr,      # [max_blocks] int64 out - expert per block, -1 pad
     n,
     max_total,
     N_BUCKET,            # the autotune key's length class (unused in the body)
@@ -219,9 +219,9 @@ def moe_align_stage2_kernel(
 @triton.jit
 def moe_align_scatter_kernel(
     topk_ids_ptr,        # [n] int64
-    base_ptr,            # [P, BE] int64 — each chunk's base rank per expert
+    base_ptr,            # [P, BE] int64 - each chunk's base rank per expert
     offsets_ptr,         # [E] int64
-    sorted_ids_ptr,      # [max_total] int64 — scatter over the sentinels
+    sorted_ids_ptr,      # [max_total] int64 - scatter over the sentinels
     n,
     N_BUCKET,            # the autotune key's length class (unused in the body)
     BE: tl.constexpr,

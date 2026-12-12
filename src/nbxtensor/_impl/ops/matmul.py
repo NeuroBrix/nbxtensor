@@ -1,4 +1,4 @@
-"""Matrix multiplication — pure @triton.jit kernel with autotune.
+"""Matrix multiplication - pure @triton.jit kernel with autotune.
 
 Ported from Triton official tutorial (BSD license)
 https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html
@@ -6,12 +6,12 @@ adapted for NeuroBrix:
   - Tensor inputs (handled by wrappers, kernel sees raw ptrs/strides)
   - Volta-aware static dtype path (PROMOTE_B + IEEE_PRECISION constexpr)
   - @triton.autotune across 18 configs (Phase 1.5, 2026-05): the only
-    proven path to ≥70% cuBLAS HMMA on Sana DiT shapes — see the design guide
+    proven path to ≥70% cuBLAS HMMA on Sana DiT shapes - see the design guide
     "Autotune policy" section for the doctrinal exception that allows
 # PROMOTE_A (and PROMOTE_BIAS) are NOT part of the key: the directory's certified
 # settings are indexed by the shape and the pre-existing flags, and a promotion of
 # an operand on load changes neither the tiles' legality nor the accumulation
-# order — the same setting applies; keying on it made every matmul of the tree a
+# order - the same setting applies; keying on it made every matmul of the tree a
 # miss (5,628 entries unserved, a runtime sweep per key, 2026-09-07 lever 2).
     @triton.autotune on mm/bmm/addmm/conv2d.
   - tl.dot 3-arg HMMA-FMA fused form
@@ -34,7 +34,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 # 0 = none, 1 = silu, 2 = gelu exact, 3 = gelu tanh, 4 = relu, 5 = tanh, 6 = sigmoid. The epilogue is a
 # tl.constexpr NOT in the autotune key: both fused and unfused variants
 # share ONE tuning-cache entry per (M, N, K, IEEE, PROMOTE_B), so the
-# selected config — and therefore the tl.dot accumulation order — is
+# selected config - and therefore the tl.dot accumulation order - is
 # identical by construction (the two-leg byte-exactness contract: the
 # R16 research showed rounding emulation alone is insufficient if the
 # fused and unfused kernels can tune to different BLOCK_K).
@@ -59,7 +59,7 @@ EPILOGUE_GELU_TANH: int = 3
 # blocks (BM≥128 BK≥64 warps=8) saturate SMEM → register spill →
 # catastrophic perf (98-145 ms measured Phase 1.5 Step 2 FlagGems
 # bench). The Volta-viable subspace is restricted to BM∈{32,64},
-# BN∈{32,64,128}, BK∈{32,64}, warps∈{2,4}, stages∈{2..5} — ~20
+# BN∈{32,64,128}, BK∈{32,64}, warps∈{2,4}, stages∈{2..5} - ~20
 # combinations giving the autotuner a denser space of fitting configs.
 # Ampere+ (sm_80+) gates BM/BN/BK larger as the hardware supports it.
 
@@ -85,7 +85,7 @@ _MATMUL_AUTOTUNE_VOLTA = [
     triton.Config({'BLOCK_M': 64, 'BLOCK_N': 128, 'BLOCK_K': 64, 'GROUP_M': 8}, num_stages=3, num_warps=4),
 ]
 
-# Ampere/Hopper subspace (sm_80+) — larger blocks allowed thanks to
+# Ampere/Hopper subspace (sm_80+) - larger blocks allowed thanks to
 # SMEM doubling and tensor-core throughput. Tutorial canonical configs.
 _MATMUL_AUTOTUNE_AMPERE_PLUS = [
     triton.Config({'BLOCK_M': 128, 'BLOCK_N': 256, 'BLOCK_K': 64,  'GROUP_M': 8}, num_stages=3, num_warps=8),
@@ -104,7 +104,7 @@ def _detect_arch_configs():
 
     WHY THIS ASKS THE DRIVER, when R23/R24 put hardware parameters in
     `config/vendors/<vendor>/<arch>.yml`: autotune configs are bound at
-    DECORATION time, which is module import — before `set_hardware_profile()`
+    DECORATION time, which is module import - before `set_hardware_profile()`
     has run at executor construction. There is no profile to read yet. This is
     the documented bootstrap exception, not a licence to query the driver
     elsewhere; every parameter that CAN wait for the profile reads the YAML
@@ -112,17 +112,17 @@ def _detect_arch_configs():
 
     The spaces:
 
-    * sm_80+ (Ampere/Hopper) — tutorial canonical plus the Volta subset.
-    * sm_70 (Volta) — Volta-viable subset only: larger blocks saturate the
+    * sm_80+ (Ampere/Hopper) - tutorial canonical plus the Volta subset.
+    * sm_70 (Volta) - Volta-viable subset only: larger blocks saturate the
       96 KB SMEM, spill registers and collapse throughput (measured, Phase 1.5).
-    * CDNA (gfx*) — the Volta-viable subset. AMD's Triton target reports `arch`
+    * CDNA (gfx*) - the Volta-viable subset. AMD's Triton target reports `arch`
       as a STRING ("gfx90a"), so the old `isinstance(cap, int)` test silently
       dropped every AMD card into the Volta space *by accident*. It lands in the
       same place deliberately now, and for a stated reason: CDNA exposes 64 KB
       of LDS against Volta's 96 KB, so the small-block space is the safe one
       until an MI-series card measures a better one. Named as a first-light
       task, not left as a coincidence.
-    * anything else (Apple, unknown) — the Volta subset as the STARTING space.
+    * anything else (Apple, unknown) - the Volta subset as the STARTING space.
 
     Whichever space is chosen, it is then filtered against the executing
     hardware's `memory.max_shared_memory_per_block`, read from its vendor YAML.
@@ -135,7 +135,7 @@ def _detect_arch_configs():
       run there. Nine of the seventeen Volta configs survive the real budget.
     * **CDNA** landed in the Volta space by accident (a string arch failed an
       `isinstance(cap, int)` test), was later made deliberate, and still had no
-      budget applied — CDNA1/2 declare 64 KB, which excludes the largest Volta
+      budget applied - CDNA1/2 declare 64 KB, which excludes the largest Volta
       tile at 72 KB.
 
     Filtering never empties the space and never invents a budget: with no
@@ -187,7 +187,7 @@ def matmul_kernel(
     Accumulates in fp32 for numerical stability.
     Output dtype determined by output pointer's dtype (in-kernel cast).
 
-    IEEE_PRECISION=True forces `tl.dot(input_precision="ieee")` — required
+    IEEE_PRECISION=True forces `tl.dot(input_precision="ieee")` - required
     when fp32 inputs carry magnitudes > fp16_max on pre-Ampere GPUs,
     because `tl.dot` otherwise lowers through fp16 HMMA tensor cores which
     saturate the inputs to fp16 before the multiply. Set by the wrapper
@@ -195,7 +195,7 @@ def matmul_kernel(
 
     PROMOTE_B=True casts the b tile to a's dtype after load and before
     tl.dot. Triton's type checker rejects `tl.dot(fp32, fp16)` at compile
-    time; the cast is the cheapest way to bridge the mismatch — fused
+    time; the cast is the cheapest way to bridge the mismatch - fused
     with the load, register-level, no heap allocation. Set by the wrapper
     when the activation was upcast fp16→fp32 (step 2) but the weight
     was left fp16 in memory (to save VRAM). The bit-exact fp32 promotion
@@ -203,12 +203,12 @@ def matmul_kernel(
     fp32); the accumulator is fp32 so the final dot product is identical
     to the path that widens the full weight pre-kernel.
 
-# PROMOTE_A / PROMOTE_BIAS are not part of the key — see matmul_kernel above.
+# PROMOTE_A / PROMOTE_BIAS are not part of the key - see matmul_kernel above.
     Phase 1.5 (2026-05): @triton.autotune ENABLED. The autotune key
     includes IEEE_PRECISION + PROMOTE_B so each (Volta-fp32 / Volta-fp16-mixed
     / Ampere+ pure fp16) path gets its own selected config.
     """
-    # tl.assume hints (tutorial pattern) — combined with autotune they
+    # tl.assume hints (tutorial pattern) - combined with autotune they
     # carry through; without autotune they were inactive (rollback 396fef1).
     tl.assume(stride_am > 0); tl.assume(stride_ak > 0)
     tl.assume(stride_bk > 0); tl.assume(stride_bn > 0)
@@ -227,7 +227,7 @@ def matmul_kernel(
     offs_bn = (pid_n * BLOCK_N + tl.arange(0, BLOCK_N)) % N
     offs_k = tl.arange(0, BLOCK_K)
     # Pointer offsets in int64: an int32 row offset times a stride wraps past
-    # 2^31 elements (Mochi's VAE mm, M=1 068 480 x N=2048 — CUDA 700 at every
+    # 2^31 elements (Mochi's VAE mm, M=1 068 480 x N=2048 - CUDA 700 at every
     # attempt since 2026-09-10; test_a_gemm_beyond_two_billion_elements).
     a_ptrs = a_ptr + (offs_am[:, None].to(tl.int64) * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :].to(tl.int64) * stride_bn)
@@ -237,7 +237,7 @@ def matmul_kernel(
         a = tl.load(a_ptrs, mask=offs_k[None, :] < K - k * BLOCK_K, other=0.0)
         b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_K, other=0.0)
         if PROMOTE_A:
-            # The activation tile widened in registers — the same numbers the wrapper
+            # The activation tile widened in registers - the same numbers the wrapper
             # produced by materialising `a.to(float32)` before the call (an exact widening),
             # without that copy per matmul (TinyLlama decode: 143 a token, 2026-09-07).
             a = a.to(tl.float32)
@@ -312,7 +312,7 @@ def addmm_kernel(
     tile cast; enables the wrapper to keep fp16 weights fp16 in memory
     while still running tl.dot with matched dtypes.
 
-    Phase 1.5 (2026-05): @triton.autotune ENABLED — same configs as
+    Phase 1.5 (2026-05): @triton.autotune ENABLED - same configs as
     matmul_kernel. Tutorial pattern adapted with NeuroBrix's bias
     addition + alpha/beta scaling.
     """
@@ -333,7 +333,7 @@ def addmm_kernel(
     offs_bn = (pid_n * BLOCK_N + tl.arange(0, BLOCK_N)) % N
     offs_k = tl.arange(0, BLOCK_K)
     # Pointer offsets in int64: an int32 row offset times a stride wraps past
-    # 2^31 elements (Mochi's VAE mm, M=1 068 480 x N=2048 — CUDA 700 at every
+    # 2^31 elements (Mochi's VAE mm, M=1 068 480 x N=2048 - CUDA 700 at every
     # attempt since 2026-09-10; test_a_gemm_beyond_two_billion_elements).
     a_ptrs = a_ptr + (offs_am[:, None].to(tl.int64) * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :].to(tl.int64) * stride_bn)
@@ -343,7 +343,7 @@ def addmm_kernel(
         a = tl.load(a_ptrs, mask=offs_k[None, :] < K - k * BLOCK_K, other=0.0)
         b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_K, other=0.0)
         if PROMOTE_A:
-            # The activation tile widened in registers — the same numbers the wrapper
+            # The activation tile widened in registers - the same numbers the wrapper
             # produced by materialising `a.to(float32)` before the call (an exact widening),
             # without that copy per matmul (TinyLlama decode: 143 a token, 2026-09-07).
             a = a.to(tl.float32)

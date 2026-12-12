@@ -1,4 +1,4 @@
-"""The state engine's pages — the shared, device-free half of step 2 (docs/design/state-engine.md §4.3 and §4.5).
+"""The state engine's pages - the shared, device-free half of step 2 (docs/design/state-engine.md §4.3 and §4.5).
 
 State is held in fixed-size pages granted as a request grows, never at max_len. This module owns the bookkeeping both
 engines share: which page holds which position (PageTable), who holds a page (reference counts, copy-on-write for a CFG

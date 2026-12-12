@@ -1,4 +1,4 @@
-"""aten::im2col (nn.Unfold) — pure @triton.jit kernel.
+"""aten::im2col (nn.Unfold) - pure @triton.jit kernel.
 
 Extracts sliding local blocks from a batched NCHW tensor into columns:
     input  [N, C, IH, IW]

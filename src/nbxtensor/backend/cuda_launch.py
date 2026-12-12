@@ -1,4 +1,4 @@
-"""A CUDA launch's refusals, its dimensions and its argument cells — shared by `CudaDriver.launch` (the live launch) and
+"""A CUDA launch's refusals, its dimensions and its argument cells - shared by `CudaDriver.launch` (the live launch) and
 `CudaDriver.prepare_launch` (a frozen plan's launch resolved once, `BoundCudaLaunch`)."""
 from __future__ import annotations
 

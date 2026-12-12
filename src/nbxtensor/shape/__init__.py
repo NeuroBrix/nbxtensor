@@ -40,7 +40,7 @@ def contiguous_strides(shape: Sequence[int]) -> Tuple[int, ...]:
 def is_contiguous(shape: Sequence[int], strides: Sequence[int]) -> bool:
     """PyTorch's contiguity: the elements lie row-major without gaps; a dim of extent 1 may carry any stride (it is
     never walked) and an empty tensor is contiguous. Comparing the strides to the canonical ones instead called a
-    decode-step view such as (1, 32, 64, 1) with strides (2048, 64, 1, 64) — a transposed single-token head block —
+    decode-step view such as (1, 32, 64, 1) with strides (2048, 64, 1, 64) - a transposed single-token head block -
     non-contiguous and copied it before every element-wise kernel (NeuroBrix's copy census of 2026-09-07)."""
     expected = 1
     for extent, stride in zip(reversed(shape), reversed(strides)):
@@ -57,7 +57,7 @@ def is_contiguous(shape: Sequence[int], strides: Sequence[int]) -> bool:
 def view_strides(old_shape: Sequence[int], old_strides: Sequence[int],
                  new_shape: Sequence[int]) -> Optional[list]:
     """The strides `new_shape` takes as a VIEW of a tensor laid out as (`old_shape`, `old_strides`), or None when no
-    view exists — ATen's own rule (aten/src/ATen/TensorUtils.cpp `computeStride`): the old dims are walked in chunks
+    view exists - ATen's own rule (aten/src/ATen/TensorUtils.cpp `computeStride`): the old dims are walked in chunks
     of contiguous runs, and a new dim must fall inside one chunk."""
     total = numel(old_shape)
     if total == 0 or not old_shape:
@@ -131,7 +131,7 @@ def broadcast_strides(shape: Sequence[int], strides: Sequence[int],
 
 def slice_bounds(start: Optional[int], stop: Optional[int], size: int, step: Optional[int] = None) -> Tuple[int, int]:
     """(start, stop) of a slice over an axis of `size`, as torch and numpy read it: negative bounds count from the
-    end, and both bounds are CLAMPED to [0, size] — [50:80] over 60 rows is rows 50..59. Unclamped, a stop past the
+    end, and both bounds are CLAMPED to [0, size] - [50:80] over 60 rows is rows 50..59. Unclamped, a stop past the
     extent read past the tensor's storage (CogVideoX's last VAE tiles in NeuroBrix, 2026-10-17). A step other than 1
     is refused by name."""
     if step not in (None, 1):
@@ -148,7 +148,7 @@ def slice_bounds(start: Optional[int], stop: Optional[int], size: int, step: Opt
 
 
 def max_linear_offset(shape: Sequence[int], strides: Sequence[int]) -> int:
-    """The largest element offset a strided layout reaches — what a kernel's index arithmetic must be wide enough
+    """The largest element offset a strided layout reaches - what a kernel's index arithmetic must be wide enough
     for."""
     total = 0
     for extent, stride in zip(shape, strides):

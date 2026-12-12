@@ -210,7 +210,7 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     one bit-reversal, log2(N) butterfly stages and, for the inverse, one 1/N scale.
     Returns (real, imag) in the input's shape. N must be a power of 2.
 
-    The rows were launched one at a time from the host — an STFT of a spoken sentence
+    The rows were launched one at a time from the host - an STFT of a spoken sentence
     is thousands of frames, so thousands of launches per stage: chatterbox's census
     walk spent every py-spy sample inside that loop (2026-09-28), and every live
     Triton run through `aten::stft` paid the same per-frame cost."""
@@ -235,7 +235,7 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
                                                INVERSE=inverse, **_ew_meta(pairs))
     if inverse:
         # 1/N through the house scale kernel (a Tensor has no torch-style in-place
-        # multiply — found by the 2026-09-05 bit gate).
+        # multiply - found by the 2026-09-05 bit gate).
         scale_kernel[_ew._1d_grid(total)](out_real, out_imag, total, 1.0 / N, **_ew_meta(total))
     return out_real.reshape(orig_shape), out_imag.reshape(orig_shape)
 
@@ -317,7 +317,7 @@ def fft_r2c_wrapper(x, dim=-1, norm: str = None,
 
     pow2 N: radix-2 butterfly (_triton_fft_forward), returning the FULL complex
     pair (the old code dropped the imaginary part). non-pow2 N (e.g. iSTFT
-    n_fft=20): DFT-via-matmul (the standard small-N path). Model-agnostic — routes
+    n_fft=20): DFT-via-matmul (the standard small-N path). Model-agnostic - routes
     on N, never on model identity. R33-pure."""
     if isinstance(dim, (list, tuple)):
         dim = dim[0] if dim else -1
@@ -417,7 +417,7 @@ def fft_irfft_wrapper(x, n: int = None, dim: int = -1,
 def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
                  normalized=False, onesided=None, return_complex=True,
                  center=False, pad_mode="reflect") :
-    """aten::stft — framing + window + rfft → complex spectrogram
+    """aten::stft - framing + window + rfft → complex spectrogram
     [.., n_fft//2+1, num_frames]. Built on the existing rfft (fft_r2c_wrapper,
     which already covers pow2 and non-pow2 N); framing via Tensor.unfold.
     `center` is applied upstream by the built graph (an explicit pad op), so the
@@ -456,7 +456,7 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
 def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
                   center=True, normalized=False, onesided=None, length=None,
                   return_complex=False) :
-    """aten::istft — inverse STFT: irfft each frame + windowed overlap-add +
+    """aten::istft - inverse STFT: irfft each frame + windowed overlap-add +
     window-envelope normalisation. Built on fft_c2r_wrapper (irfft) and
     unfold_backward_wrapper (the overlap-add scatter). Model-agnostic, R33-pure.
     Used by the chatterbox/CosyVoice s3gen vocoder (n_fft=16, hop=4)."""
@@ -481,7 +481,7 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     sig_len = (n_frames - 1) * hop_length + win_length
     # overlap-add the windowed frames back into the signal
     signal = _cnv.unfold_backward_wrapper(frames, [batch, sig_len], 1, win_length, hop_length)
-    # window-energy envelope (sum of squared windows at each position) — torch.istft
+    # window-energy envelope (sum of squared windows at each position) - torch.istft
     # divides by this so overlapping windows reconstruct unit gain.
     if window is not None:
         win_sq = _ew.mul(window, window)

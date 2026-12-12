@@ -1,4 +1,4 @@
-"""Triton Memory Pool — arena-based GPU memory allocator.
+"""Triton Memory Pool - arena-based GPU memory allocator.
 
 Pre-allocates one contiguous block per component, sub-allocates inside
 via bump pointer. No individual free, no fragmentation.
@@ -16,7 +16,7 @@ from nbxtensor.memory.device_transfer import parse_device_idxs
 
 
 def release_flow_memory(device=None) -> None:
-    """Flow-boundary memory release — triton-side mirror of the compiled
+    """Flow-boundary memory release - triton-side mirror of the compiled
     `MemoryManager.release_flow_memory` discipline (R30 naming parity,
     separate implementation: R33-pure, DeviceAllocator only, no torch).
 
@@ -28,10 +28,10 @@ def release_flow_memory(device=None) -> None:
     documented in `core/memory/manager.py`. Ordering here:
 
       1. sync every CUDA device named in `device` (the flow's Prism
-         primary-device string — may be compound, e.g. "fgp:cuda:0,cuda:1")
+         primary-device string - may be compound, e.g. "fgp:cuda:0,cuda:1")
          BEFORE any reference can be finalized;
-      2. gc.collect() — drop refs, run finalizers;
-      3. DeviceAllocator.release_cached() — return pool-cached blocks to
+      2. gc.collect() - drop refs, run finalizers;
+      3. DeviceAllocator.release_cached() - return pool-cached blocks to
          the driver (no-op under NBX_ALLOC_POOL=0; individual frees then
          already went straight to cudaFree).
     """
@@ -50,7 +50,7 @@ def release_weights(weights: dict) -> bool:
     """Release a loaded weight set safely: the library's caches that hold weights (the attention-bias tables, the
     pointer tables that pin experts) dropped; then, when the set is the library's (a Tensor in it, or its arenas
     under "_arenas", {device: ComponentArena}), every device holding one synchronised, the dict cleared (the
-    finalizers free) and the pool's cached blocks given back — True. False, the dict untouched: another library's
+    finalizers free) and the pool's cached blocks given back - True. False, the dict untouched: another library's
     weights. A table's ties (`tied.bind_tied`) are kept apart for its reload (`join_weights`): its aliases dropped
     after the synchronisation (the source arenas they kept go with the last), its name withdrawn from the ties it is
     the source of (a loaded consumer keeps its alias and the arenas under it)."""
@@ -79,7 +79,7 @@ def release_weights(weights: dict) -> bool:
 
 def join_weights(held: dict, loaded: dict) -> dict:
     """`loaded` with its arenas ("_arenas") merged into `held`'s, to `update` `held` with: every arena of both loads
-    stays referenced — a weight of the first load points into its arena — a second arena on a device under a distinct
+    stays referenced - a weight of the first load points into its arena - a second arena on a device under a distinct
     key (`release_weights` reads their devices, never their keys). `held`'s ties (`tied.bind_tied`) hold in the result:
     each tied entry the source's tensor again, `held` a table being updated or one `release_weights` released (the
     reload, `self.weights = join_weights(self.weights, loaded)`)."""
@@ -255,7 +255,7 @@ class WeightArenas:
 class HostPinnedArena:
     """One page-locked host block for a component's host-held weights (zero3's block weights, an expert store's
     routed experts), sub-allocated like `ComponentArena`. A pinned allocation per weight cost Qwen3-30B-A3B 18 864
-    page-locking calls — about 40 % of a 447 s load (py-spy, V100 rack, 2026-10-27); one block costs one. Each
+    page-locking calls - about 40 % of a 447 s load (py-spy, V100 rack, 2026-10-27); one block costs one. Each
     weight holds the arena as its `base`, so the block is released when the last of them is."""
 
     ALIGNMENT = ARENA_ALIGNMENT
@@ -264,7 +264,7 @@ class HostPinnedArena:
         """On a backend that page-locks existing memory (`host_register`), the block is ordinary host memory, written
         by the load and page-locked by `pin()` in one call before any transfer reads it: a page-locked allocation
         ran at 1.2 GiB/s on one thread, its threads serialised by the runtime (16 GiB in 13.0 s; 4 or 8 threads,
-        16 s), while 16 GiB written by 16 threads and then registered took 4.9 s (V100 rack, 2026-10-30) — and the
+        16 s), while 16 GiB written by 16 threads and then registered took 4.9 s (V100 rack, 2026-10-30) - and the
         load's own writes are that touch. Elsewhere the block is the backend's page-locked allocation, as before."""
         self._base_ptr = 0
         self._total = aligned(total_bytes, self.ALIGNMENT)

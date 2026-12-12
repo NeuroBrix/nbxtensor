@@ -209,7 +209,7 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 # Block sizes for fused MoE kernel (tuned for decode batch=1)
 _MOE_BM = 16
-#: the row block the grouped kernel runs at — the block a caller aligns the routing by (`moe_align_block_size`)
+#: the row block the grouped kernel runs at - the block a caller aligns the routing by (`moe_align_block_size`)
 MOE_BLOCK_M = _MOE_BM
 _MOE_BN = 64
 _MOE_BK = 32
@@ -217,13 +217,13 @@ _MOE_GROUP = 8
 
 
 def invoke_fused_moe(
-    hidden_states,            # Tensor [M, K] — activations
-    expert_ptrs,              # Tensor [E] int64 — absolute expert weight pointers
-    output,                   # Tensor [M * top_k, N] — pre-allocated output
-    topk_weights,             # Tensor [M * top_k] — flat routing scores
-    sorted_token_ids,         # Tensor [num_tokens_post_padded] — sorted indices
-    expert_ids,               # Tensor [num_blocks] — expert per BLOCK_M group
-    num_tokens_post_padded,   # Tensor [1] — total sorted entries
+    hidden_states,            # Tensor [M, K] - activations
+    expert_ptrs,              # Tensor [E] int64 - absolute expert weight pointers
+    output,                   # Tensor [M * top_k, N] - pre-allocated output
+    topk_weights,             # Tensor [M * top_k] - flat routing scores
+    sorted_token_ids,         # Tensor [num_tokens_post_padded] - sorted indices
+    expert_ids,               # Tensor [num_blocks] - expert per BLOCK_M group
+    num_tokens_post_padded,   # Tensor [1] - total sorted entries
     N, K,                     # output dim, reduction dim
     stride_bk, stride_bn,    # weight strides (shared by all experts)
     top_k,                    # int
@@ -233,20 +233,20 @@ def invoke_fused_moe(
     """Launch fused MoE grouped GEMM kernel (absolute pointer table).
 
     One kernel launch handles ALL experts. Each expert's weight pointer is
-    stored as an absolute int64 in the table — no offset arithmetic.
+    stored as an absolute int64 in the table - no offset arithmetic.
     """
     M = hidden_states.shape[0]
     # num_valid_tokens MUST be the true assignment count (tokens × top_k)
-    # — topk_weights is [M_tokens * top_k] on every pass. Deriving it
+    # - topk_weights is [M_tokens * top_k] on every pass. Deriving it
     # from hidden_states.shape[0] was correct for the gate/up passes
     # (input [M_tokens, K]) but WRONG for the down pass (input
     # `activated` is [padded, N]): the inflated bound turned the
     # sentinel lanes' token_mask TRUE, and the moe_weight load
     # (mul_routed_weight, down pass only) read past the [n] routing
-    # buffer — a layout-dependent Warp Illegal Address, named by the
+    # buffer - a layout-dependent Warp Illegal Address, named by the
     # CUDA coredump at fused_moe.py:107 on the Qwen3-Omni audio leg
     # (immune to every sync barrier, hidden under CUDA_LAUNCH_BLOCKING
-    # because the heap layout — not timing — decided whether the OOB
+    # because the heap layout - not timing - decided whether the OOB
     # page was mapped).
     grid, args, kwargs = _fused_moe_launch(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids,
                                            expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k,
@@ -257,7 +257,7 @@ def invoke_fused_moe(
 
 def _fused_moe_launch(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids,
                       num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight, topk_divide):
-    """(grid, args, kwargs) of `fused_moe_kernel` for this launch — one definition for the launch and for the key its
+    """(grid, args, kwargs) of `fused_moe_kernel` for this launch - one definition for the launch and for the key its
     route reads (`fused_moe_unit_tile`)."""
     M = hidden_states.shape[0]
     num_valid_tokens = topk_weights.shape[0]
@@ -328,8 +328,8 @@ def invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, so
 
 
 def invoke_fused_moe_wna16(
-    hidden_states,            # Tensor [M, K] — activations
-    qw_ptrs, sc_ptrs, mn_ptrs,  # Tensor [E] int64 — triplet tables
+    hidden_states,            # Tensor [M, K] - activations
+    qw_ptrs, sc_ptrs, mn_ptrs,  # Tensor [E] int64 - triplet tables
     output,
     topk_weights,
     sorted_token_ids,
@@ -343,7 +343,7 @@ def invoke_fused_moe_wna16(
     topk_divide=True,
 ):
     """Launch the W4 fused MoE grouped GEMM (int4-g128-asym experts,
-    in-register dequant — byte-gated vs fused_moe_fp32b_kernel).
+    in-register dequant - byte-gated vs fused_moe_fp32b_kernel).
     Same launch contract as invoke_fused_moe; _MOE_BK (32) divides the
     quant group (128) so a K-tile never crosses a group boundary."""
     from nbxtensor._impl.ops.fused_moe import fused_moe_wna16_kernel
@@ -380,7 +380,7 @@ def invoke_fused_moe_wna16(
 # ===========================================================================
 
 def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pairs=None):
-    """Sort tokens by expert, pad to block_size alignment — ON DEVICE.
+    """Sort tokens by expert, pad to block_size alignment - ON DEVICE.
 
     A stable counting sort in constant-tuple Triton kernels (ops/moe_align.py: count per chunk, scan, sentinel
     fill, scatter) replaces a host path (D2H of topk_ids -> numpy sort -> H2D of tables): the routing tables are
@@ -390,22 +390,22 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
     token order, and its cost grows linearly with the pairs.
 
     Outputs are sized on the shape-derived worst case min(n*BS, n + E*(BS-1)) rounded up to BS; the TRUE total lives
-    only in the device scalar (every fused variant early-exits on it — the launch grids depend on host shapes alone,
+    only in the device scalar (every fused variant early-exits on it - the launch grids depend on host shapes alone,
     never on routing data).
 
     Args:
-        topk_ids_flat: Tensor [M * top_k] — flat expert indices
+        topk_ids_flat: Tensor [M * top_k] - flat expert indices
         block_size: BLOCK_SIZE_M for the fused kernel
         num_experts: total number of experts
         device_idx: GPU device for output tensors
-        pairs: the layer's (token, expert) pairs, the key's length class (`launch_keys.moe_align_launches`) — the ids'
+        pairs: the layer's (token, expert) pairs, the key's length class (`launch_keys.moe_align_launches`) - the ids'
             count unless this is one card's share of a layer split across cards
 
     Returns:
-        sorted_token_ids: Tensor [max_total] — token indices sorted by expert (sentinel n beyond each expert's
+        sorted_token_ids: Tensor [max_total] - token indices sorted by expert (sentinel n beyond each expert's
             true count)
-        expert_ids: Tensor [max_blocks] — expert id per block (-1 pad)
-        num_tokens_post_padded: Tensor [1] — total entries after padding
+        expert_ids: Tensor [max_blocks] - expert id per block (-1 pad)
+        num_tokens_post_padded: Tensor [1] - total entries after padding
     """
     from nbxtensor._impl.ops import moe_align as _align
     from nbxtensor.ops.launch_keys import moe_align_classes
@@ -443,7 +443,7 @@ def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scor
     projection with the expert axis on the grid writing router-weighted partials, their fixed-order sum. hidden [1, K]
     -> [1, K] in hidden's dtype. `tables`: the experts' pointer tables and strides per device (`gate_ptrs[dev]`,
     `up_ptrs[dev]`, `down_ptrs[dev]`, `gate_stride_bk/bn[dev]`, `down_stride_bk/bn[dev]`), indexed by what
-    `flat_indices` holds — an expert's number, or its slot."""
+    `flat_indices` holds - an expert's number, or its slot."""
     from nbxtensor._impl.ops.moe_decode_vec import (
         moe_gateup_vec_half_kernel,
         moe_down_split_vec_half_kernel,
@@ -486,7 +486,7 @@ _INT4_BAND_STAGES = 1
 
 def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, split_down):
     """The SIMT decode band for int4-g128 experts (`moe_decode_vec` int4 kernels): gateup with SwiGLU, then the down
-    projection — `split_down`: the expert axis on the grid writing router-weighted partials and their fixed-order sum
+    projection - `split_down`: the expert axis on the grid writing router-weighted partials and their fixed-order sum
     (adopted 2026-08-25); else the first pass's fused down combine. hidden [1, K] -> [1, K] in hidden's dtype;
     `flat_indices` [top_k] int64, `flat_scores` [top_k]; `tables` carries the quantized pointer tables per device
     (`q_tables`). The kernels are imported at each call, so a caller counting their launches sees them."""

@@ -1,7 +1,7 @@
 """The child side of the element-wise tile proof (`ops/ew_proof.py`), and the parent's handling of its children.
 
 The proof runs a variant on SYNTHETIC launches made from the variant alone (`ops/ew_synthetic.py`): the parent writes
-them as a job (`write_job`: each launch's buffers — type, extent, alignment, fill — its scalars, and its grid at every
+them as a job (`write_job`: each launch's buffers - type, extent, alignment, fill - its scalars, and its grid at every
 candidate tile), never a byte of a real launch. A fault on the device (an illegal address) is sticky: the process that
 meets it can launch nothing after. So the candidates run in a worker process (CUDA_LAUNCH_BLOCKING=1; on Metal,
 shader validation on, `memory.metal.SHADER_VALIDATION`). For each candidate, for each synthetic launch, the worker
@@ -16,11 +16,11 @@ THE WORKER'S CARD (the project lead, 24/11/2026; register row 444; qa 24/11: nev
 a context to ask): each worker the proof starts runs on the FREEST OF THE RUN'S OWN CARDS OF THE LAUNCH'S STAMP
 (`proof_device`). The candidates are the cards the APPLICATION DECLARED for this run (`declare_proof_cards`: NeuroBrix
 declares its plan's cards and the run's `--proof-card`), the launch's own card among them; a run that declared none (a
-library test, a tool) has the launch's own card alone — never "every visible card": on a shared machine a visible card
+library test, a tool) has the launch's own card alone - never "every visible card": on a shared machine a visible card
 may be someone else's. Among them, the cards that compile the same binary (the launch card's compute capability, a
 device attribute read without a context), the one with the most free memory, read from NVML (`nvmlDeviceGetMemoryInfo`,
 the card found by its PCI bus id, `cuDeviceGetPCIBusId` of this process's ordinal: NVML numbers the boards, the
-process its visible cards) — no context is opened on any card to ask. Without NVML (no management library, HIP) the
+process its visible cards) - no context is opened on any card to ask. Without NVML (no management library, HIP) the
 launch's own card alone, said once by name. The worker's environment carries the choice (`worker_env`: the backend's
 visibility variable narrowed to that one card), so the worker's context opens there and nowhere else. A model that
 filled its card (deepseek-moe-16b on V100 32 GB: its card at 32 169 MiB used, the other at 709 MiB) no longer puts the
@@ -50,7 +50,7 @@ from nbxtensor.errors import ProofCouldNotRun, DeviceFault
 # process pair writes it.
 
 _CHILD_SECONDS = 600         # a candidate that hangs this long is recorded as a fault, not waited on
-#: THE IDLE BOUND: a worker that receives no job for this many seconds EXITS — its device context (about 300 MB on a
+#: THE IDLE BOUND: a worker that receives no job for this many seconds EXITS - its device context (about 300 MB on a
 #: V100) and anything it held leave the card while the parent runs (Flex.1-alpha, 16 GB V100, 23/11/2026: a worker
 #: kept alive between proofs held 2.2 to 2.7 GB the parent's generation then lacked). A first launch proves its
 #: variants in bursts; the next burst starts a fresh worker.
@@ -93,8 +93,8 @@ class _View:
 # ---------------------------------------------------------------------------
 def write_job(kernel, launches, cands, options: Dict[str, Any], guard: str) -> Tuple[str, int]:
     """(job directory, synthetic bytes): the variant's synthetic launches (`ew_synthetic.synthesise`) written for
-    the worker — each buffer as its description (type, elements, alignment, fill, seed), each scalar and constexpr
-    as its value, each launch's grid evaluated at every candidate tile — with the guard the worker must build."""
+    the worker - each buffer as its description (type, elements, alignment, fill, seed), each scalar and constexpr
+    as its value, each launch's grid evaluated at every candidate tile - with the guard the worker must build."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of
     from nbxtensor._impl.ops.ew_synthetic import Buf
     from nbxtensor._impl.ops.ew_tile import EwTile
@@ -125,8 +125,8 @@ def write_job(kernel, launches, cands, options: Dict[str, Any], guard: str) -> T
 def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
     """{tile: ('fault', text) | ('ran', digests)} over every candidate, and the differ of two digest tuples. A
     candidate is a FAULT only when its worker recorded a device fault (`DeviceFault`, exit DEVICE_EXIT); any other end
-    of a worker on a candidate — an exception it recorded as not run, a signal, a timeout, an exit with nothing
-    recorded — raises ProofCouldNotRun naming it: no verdict on the tile."""
+    of a worker on a candidate - an exception it recorded as not run, a signal, a timeout, an exit with nothing
+    recorded - raises ProofCouldNotRun naming it: no verdict on the tile."""
     results: Dict[tuple, tuple] = {}
     start = 0
     while start < len(cands):
@@ -239,7 +239,7 @@ def _card_free_bytes(ordinals) -> "Dict[int, int] | None":
 
 def proof_device() -> Tuple[int, int]:
     """(visible ordinal, its free bytes or -1 unread) of the card the proof's next worker runs on: the FREEST OF THE
-    RUN'S DECLARED CARDS of the launch's stamp (`declare_proof_cards`; none declared: the launch's own card alone) —
+    RUN'S DECLARED CARDS of the launch's stamp (`declare_proof_cards`; none declared: the launch's own card alone) -
     those whose compute capability is the launch card's, the launch's own card included, the most free memory by NVML
     (`_card_free_bytes`, no context opened), the lowest ordinal on a tie. Without NVML, the launch's own card, said
     once. A declared card this process does not see is refused by name. With one device, that device and its free
@@ -424,7 +424,7 @@ def _child(argv) -> Tuple[int, str]:
 
 def _read_out(where, start, results, cands):
     """The worker's record of a job begun at `start`: its finished candidates entered in `results`, and how it ended
-    on a candidate it did not finish — ('fault', index, text) for a device fault, ('unrun', index, text) for any
+    on a candidate it did not finish - ('fault', index, text) for a device fault, ('unrun', index, text) for any
     other exception it caught, ('open', index, '') for one it began and recorded nothing of; None when it began none."""
     path = os.path.join(where, f"out{start}.jsonl")
     ended = None
@@ -481,7 +481,7 @@ def _child_run(where: str, start: int) -> None:
     """The worker's proof job: every candidate from `start`, each running every synthetic launch on freshly guarded
     buffers (allocated, filled, launched, waited, digested, freed). Its end on a candidate is RECORDED before the
     worker exits: a device fault (`DeviceFault`) as the candidate's fault (exit DEVICE_EXIT), any other exception as
-    "not run" (exit UNRUN_EXIT) — the parent never reads a host error as a fault."""
+    "not run" (exit UNRUN_EXIT) - the parent never reads a host error as a fault."""
     import traceback
     out = open(os.path.join(where, f"out{start}.jsonl"), "a")
     at = None
@@ -539,7 +539,7 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
 
 def _launch_waited(kernel, grid, kw: dict, spec: dict, warps: int, stages: int) -> None:
     """The launch and the synchronize after it; a kernel fault status of either (`faults.KERNEL_FAULTS`: the 700 and
-    its kin) raised as `DeviceFault`. Every other exception — the launcher refusing an argument, a compile error —
+    its kin) raised as `DeviceFault`. Every other exception - the launcher refusing an argument, a compile error -
     goes up as it is: not a device fault."""
     from nbxtensor.backend.faults import DeviceStatusError
     from nbxtensor.backend.launcher import launch

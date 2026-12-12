@@ -1,10 +1,10 @@
-"""`python -m nbxtensor install-metal`: install Triton for the Apple GPU — the project's own wheels (Triton built with
+"""`python -m nbxtensor install-metal`: install Triton for the Apple GPU - the project's own wheels (Triton built with
 TRITON_EXT_ENABLED=1, and triton-ext's AppleGPU backend as `nbx-triton-apple`), downloaded from the release of the
 project's fork, github.com/NeuroBrix/triton-ext. The AppleGPU backend is imperatormk's (triton-lang/triton-ext#126).
 
 PyPI publishes no Triton for macOS, so a Mac has no Triton after `pip install nbxtensor`. The wheels are fetched from
 the URLs written below, each checked against the sha256 written beside it (`pip --require-hashes`), with `--no-deps`:
-never through an extra index and never by a package name pip would look up on PyPI — anyone can publish a package
+never through an extra index and never by a package name pip would look up on PyPI - anyone can publish a package
 named "triton-apple-backend" there (dependency confusion). A machine other than an Apple-silicon Mac, or a Python the
 table does not cover, is refused by name.
 

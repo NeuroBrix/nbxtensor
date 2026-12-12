@@ -4,7 +4,7 @@ Why this file exists, in one sentence: a driver implements ONE backend's launch
 ABI, and triton-ext's is not the fork's.
 
 The fork binds each scalar to its own Metal argument slot. triton-ext packs every
-scalar into a SINGLE device buffer and binds it after the pointers — its own
+scalar into a SINGLE device buffer and binds it after the pointers - its own
 `MetalLauncher` says so:
 
     # Scalars pack into one device buffer, so IR param order is
@@ -128,9 +128,9 @@ class TritonExtDriver(Driver):
         """triton-ext's own threadgroup budget, by the name it actually uses.
 
         This read `getattr(hw_constants, "MAX_THREADGROUP_MEMORY", 32768)` until
-        2026-09-17. **That name does not exist in triton-ext** — the module
+        2026-09-17. **That name does not exist in triton-ext** - the module
         declares `TG_BUDGET_BYTES`, `WARP_SIZE`, `SG_FRAG_DIM`, `TARGET`,
-        `target_arch` and nothing else — so every call took the literal, and the
+        `target_arch` and nothing else - so every call took the literal, and the
         launcher pruned configurations against a number no backend had said.
         The same class as a literal standing in for a runtime value, in the one
         shape that hides best: a `getattr` default that is never not taken.
@@ -146,8 +146,8 @@ class TritonExtDriver(Driver):
         makes it the right thing to ask.
 
         A backend that stops declaring it refuses here, and
-        `max_shared_memory_per_block()` in the launcher turns that into None —
-        "do not prune" — which is the safe answer. Inventing one is not.
+        `max_shared_memory_per_block()` in the launcher turns that into None -
+        "do not prune" - which is the safe answer. Inventing one is not.
         """
         from triton_apple_backend import hw_constants
         budget = getattr(hw_constants, "TG_BUDGET_BYTES", None)
@@ -161,7 +161,7 @@ class TritonExtDriver(Driver):
 
     def block_for(self, metadata):
         """Threads per threadgroup, as their launcher computes it: `lx` is
-        `num_warps * 32`, and ly/lz are 1 — Metal has no second launch axis
+        `num_warps * 32`, and ly/lz are 1 - Metal has no second launch axis
         here."""
         return (32 * int(getattr(metadata, "num_warps", 4)), 1, 1)
 
@@ -184,7 +184,7 @@ class TritonExtDriver(Driver):
 
         We bound neither until 2026-09-17, and `metal_native.packArguments`
         binds the tuple it is handed at indices 0..n-1 without ever comparing
-        the count to what the kernel declares — so the slot simply stayed
+        the count to what the kernel declares - so the slot simply stayed
         unbound. Measured that day (`probe_ki19_driver_protections.py`): a
         `tl.device_assert` that FAILS on every lane ran to completion and raised
         nothing, while the same kernel's ordinary output was correct. A lost
@@ -195,7 +195,7 @@ class TritonExtDriver(Driver):
         precisely to keep such an assert (`embedding`, `index_select` x2,
         `index_put`), so this is not a hypothetical parameter.
 
-        Returns None when the kernel declares neither block — the common case,
+        Returns None when the kernel declares neither block - the common case,
         and then `launch` does exactly what it did before.
         """
         from triton_apple_backend.device_assert import parse_assert_layout
@@ -230,7 +230,7 @@ class TritonExtDriver(Driver):
 
         # The argument list must be exactly what the kernel declares. `zip`
         # below stops at the shorter of the two, so a short list would bind
-        # what it could and launch — silently, with the tail unbound. CUDA has
+        # what it could and launch - silently, with the tail unbound. CUDA has
         # refused this since the launcher existed (`CudaDriver.launch` compares
         # against the cubin's own count); this driver did not, and the
         # launcher contract caught it the first time it was run against a

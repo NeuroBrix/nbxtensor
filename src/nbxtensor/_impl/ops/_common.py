@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from attorch (MIT), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Shared activation element functions — pure @triton.jit, no pointers.
+"""Shared activation element functions - pure @triton.jit, no pointers.
 
 These operate on already-loaded values and compose naturally.
 Ported from attorch (MIT license).

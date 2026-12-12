@@ -1,13 +1,13 @@
 """Device facts the library reads itself, so it runs with no application around it (API.md section 11).
 
-Each answers from the device or from the backend's own documented capability — never from an application's profile.
+Each answers from the device or from the backend's own documented capability - never from an application's profile.
 An application may still provide its own answer through `nbxtensor.host` (NeuroBrix provides the one its hardware
 profile declares); with none provided, the library's reading here is the answer.
 
 - `read(device_index)`: the card's own facts, read from its driver (an application calls it once, at the card's first
-  launch, and keeps the answer), keyed by the hardware-profile key each answers — `state_page_granule_bytes`,
+  launch, and keeps the answer), keyed by the hardware-profile key each answers - `state_page_granule_bytes`,
   `unified_memory`, `shared_memory_per_block_bytes`, `compute_units`, `vmm_granularity_bytes`,
-  `device_memory_budget_bytes`, `max_buffer_bytes` — in THREE maps:
+  `device_memory_budget_bytes`, `max_buffer_bytes` - in THREE maps:
     `facts`: {fact: {"value": int | bool, "source": the driver call}}, what the driver answered now;
     `documented`: {fact: {"value", "source": "documented:<vendor URL> ..."}}, a backend value no driver call answers,
       never mixed with the read facts (`device_files.merged` ranks it below them, with the policies);
@@ -22,7 +22,7 @@ profile declares); with none provided, the library's reading here is the answer.
   framework's calls and never calls nbxtensor (NeuroBrix red line R34).
 - `launch_facts(backend)`: how the library launches on the backend (`async_release`), the backend table's.
 - `host_shares_memory_with_device()`: the current device's `unified_memory`, through the same reader.
-- `kernels_carry_fp64()`: whether the backend's kernels compute float64 — Metal: no (the Metal Shading Language has
+- `kernels_carry_fp64()`: whether the backend's kernels compute float64 - Metal: no (the Metal Shading Language has
   no double type); CUDA and HIP: yes (every NVIDIA and AMD GPU computes it, at whatever rate); XPU (Intel Level
   Zero): resolved dynamically from `profile`, `device_files.in_force()`, or Level Zero `cl_khr_fp64` capability.
 - `memory_gb(memory_mb)` / `device_memory_gb(device_idx)`: a card's memory rounded to GB, the size a certified kernel
@@ -31,7 +31,7 @@ profile declares); with none provided, the library's reading here is the answer.
   (`declare_device_memory`: a census shadow sees no card; a plan made for a profile) or, with none declared, the
   driver's total, read once per device.
 - `certified_dir()`: the default store of certified kernel settings: one directory per user in the platform's cache
-  (`$XDG_CACHE_HOME`, else `~/.cache`), `nbxtensor/certified/` — empty until the autotune fills it.
+  (`$XDG_CACHE_HOME`, else `~/.cache`), `nbxtensor/certified/` - empty until the autotune fills it.
 """
 from __future__ import annotations
 

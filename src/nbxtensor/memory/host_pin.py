@@ -1,7 +1,7 @@
 """Page-lock (pin) a host buffer the application ALREADY holds, so the device reads it by DMA, and give it back.
 
 One responsibility: answer, by name, what pinning one existing host range did on the backend in force. Never raises on
-a backend's or a driver's answer — a refusal (a Windows WDDM limit on page-locked memory, an overlapping registration,
+a backend's or a driver's answer - a refusal (a Windows WDDM limit on page-locked memory, an overlapping registration,
 a backend without the call) is a result, so the caller keeps the bytes pageable and goes on.
 
 Contract
@@ -11,7 +11,7 @@ Contract
   HostPin: status (one of the names below), backend, address, nbytes, code (the runtime's status, 0 none), reason
   (a sentence, "" when pinned); `pinned` (page-locked by this call) and `device_visible` (the device reads the bytes in
   place: pinned, or unified memory). A pin holds its buffer alive and gives its pages back when dropped.
-  Refused by exception only: a caller error (no buffer, both forms, a non-contiguous buffer) — TypeError.
+  Refused by exception only: a caller error (no buffer, both forms, a non-contiguous buffer) - TypeError.
 
 Decision (from the backend's own answers, `DeviceMemory.supports`, never a backend name):
   "host_register"  -> the runtime page-locks the range (CUDA cudaHostRegister / HIP hipHostRegister, flags Default:

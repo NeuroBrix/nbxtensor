@@ -3,8 +3,8 @@ its own stream (the public door: `nbxtensor.profile.kernel_times`).
 
 Why events and not a synchronised timer. A host timer around a launch needs the host to wait for the stream before
 and after it: every figure then carries the submit call and the wait's wake-up (the size of a small kernel), and the
-queue between host and device is gone, so the time the device spends waiting for its next launch — the figure a
-launch-bound step is steered by — is replaced by the wait itself. An event is a marker in the stream, stamped by the
+queue between host and device is gone, so the time the device spends waiting for its next launch - the figure a
+launch-bound step is steered by - is replaced by the wait itself. An event is a marker in the stream, stamped by the
 device when the stream reaches it: the host never waits, the launches queue as they do without the session, and the
 interval between a launch's two events is read on the device's clock.
 
@@ -18,7 +18,7 @@ What the events cost and where they stop, both measured by the session and said 
 
 The time between kernels is the interval from one launch's end event to the next one's start event on the same stream
 of the same device. Events are taken from a pool per device; when it is empty the session waits for that device's last
-events, reads its intervals and reuses them — the gap that holds this read is left out of the time between kernels.
+events, reads its intervals and reuses them - the gap that holds this read is left out of the time between kernels.
 A replay that would run as device graphs runs its launches directly inside a session (`frozen_plan`): a graph is one
 launch to the device, and its kernels could not be told apart.
 """

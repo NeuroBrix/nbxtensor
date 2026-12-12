@@ -1,8 +1,8 @@
 """The two passes of an exact tiled group norm on the Triton engine (`core/strategies/tiled_norm.py`'s Tensor twin):
 the statistics of each (sample, group) over the WHOLE input, then a slice normalised with them.
 
-`group_norm_stats_kernel` is the first pass of `groupnorm.group_norm_forward_kernel` alone — the same fp32 sum and
-sum of squares, var = ss/n - mean^2 — without writing the normalised tensor (a stretch sliced along the axis holds its
+`group_norm_stats_kernel` is the first pass of `groupnorm.group_norm_forward_kernel` alone - the same fp32 sum and
+sum of squares, var = ss/n - mean^2 - without writing the normalised tensor (a stretch sliced along the axis holds its
 input whole, never a whole output beside it). `group_norm_apply_kernel` is its second pass on a slice, reading the
 given statistics. One program per (sample, group); the walk is a fixed chunk (no autotune key: nothing to certify), so
 the summation order is fixed.
@@ -15,7 +15,7 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
 
-#: the chunk a program walks its group by — fixed, so the statistics' summation order is
+#: the chunk a program walks its group by - fixed, so the statistics' summation order is
 TILED_NORM_BLOCK = 4096
 TILED_NORM_WARPS = 8
 

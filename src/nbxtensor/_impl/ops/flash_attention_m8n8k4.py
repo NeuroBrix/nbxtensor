@@ -1,5 +1,5 @@
 # Copyright NeuroBrix, Apache-2.0
-"""Flash-attention forward on the m8n8k4 matrix unit (sm_70 tensor cores) — our Gluon kernel.
+"""Flash-attention forward on the m8n8k4 matrix unit (sm_70 tensor cores) - our Gluon kernel.
 
 The same contract as `flash_attention.py` (the wrapper's flash path): Q is scaled by `softmax_scale` and rounded to
 its own dtype before QK^T, a memory-resident additive bias (the wrapper's "matrix" bias, stride 0 over the query
@@ -20,7 +20,7 @@ power-of-two scale constant along the axis it is reduced over, so the scale fact
 `softmax_scale`) per query row and K per key, both over the whole head dim (DA + DB together); V per head-dim column
 of each key tile; P (in [0, 1]) is split unscaled. S = (Qh Kh + (Ql Kh + Qh Kl) 2^-LO_SHIFT) 2^-sq 2^-sk and the
 tile's P V = (Ph Vh + (Pl Vh + Ph Vl) 2^-LO_SHIFT) 2^-sv; the unit sums at most `block_k` head-dim columns of S
-(BLOCK_N keys of P V) into a zeroed accumulator — it rounds toward zero (Fasi et al. 2021) — and every such partial
+(BLOCK_N keys of P V) into a zeroed accumulator - it rounds toward zero (Fasi et al. 2021) - and every such partial
 is added on the FMA units with round to nearest. lo*lo (< 2^-22 of a product) is not formed (Ootomo & Yokota 2022,
 arXiv 2203.03341). The row statistics, the online softmax and the output are those of the native path, in fp32.
 """
@@ -43,7 +43,7 @@ LOG2E: gl.constexpr = gl.constexpr(1.4426950408889634)
 
 def unit_flash_configs():
     """The tiles the certifier proves per key (workstream 1): 64 or 128 query rows (MB bands of 16), 32 or 64 keys
-    per step (NS), 4 or 8 warps — the six the profile's hand table was chosen from (2026-10-07, flash_tiles4) and the
+    per step (NS), 4 or 8 warps - the six the profile's hand table was chosen from (2026-10-07, flash_tiles4) and the
     pairs it did not try. MB and the warps decide which rows a program owns (bit-identical); NS sets the online
     softmax's accumulation order (proven against the fp64 oracle's tolerance)."""
     import triton
@@ -53,7 +53,7 @@ def unit_flash_configs():
 
 def _prune_unit_flash(configs, named_args, **kwargs):
     """Each warp owns MB / warps whole 16-row bands: a tile whose bands do not divide among its warps is not built; nor
-    one whose tiles staged by name (`staged_shared_bytes`) are over the device's shared memory per block — a tile
+    one whose tiles staged by name (`staged_shared_bytes`) are over the device's shared memory per block - a tile
     within that figure may still be refused by the compiler's scratch, which the launcher then refuses as Triton's
     does (`OutOfResources`). None left is refused by name, never answered with the first config."""
     from nbxtensor.backend.launcher import max_shared_memory_per_block

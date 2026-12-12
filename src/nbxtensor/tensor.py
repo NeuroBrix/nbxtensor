@@ -1,4 +1,4 @@
-"""Tensor — Tensor type for --triton mode.
+"""Tensor - Tensor type for --triton mode.
 
 Wraps raw CUDA device pointers with shape/strides/dtype metadata.
 All metadata ops are pure Python CPU computation.
@@ -17,7 +17,7 @@ import re
 import bisect          # module level, NOT inside the range helpers: they run on the
                       # finalizer path, and at interpreter shutdown `sys.meta_path` is
                       # None, so a function-level import raises ImportError AFTER the
-                      # cudaFree has already happened — aborting the bookkeeping that
+                      # cudaFree has already happened - aborting the bookkeeping that
                       # follows it and printing a traceback that can mask a real
                       # [NBX-CUDA-ERROR] from the same free (observed 2026-09-18).
 import ctypes
@@ -91,14 +91,14 @@ def _get_tl_dtype(nbx_dtype: DType):
 # ============================================================================
 
 # Shape/stride metadata buffers, keyed by (values, device). Never
-# evicted — a frozen replay plan records raw device pointers inside its
+# evicted - a frozen replay plan records raw device pointers inside its
 # recorded kernel launches, so a freed buffer would leave the plan
 # pointing at reclaimed memory. See _upload_int64_array.
 _INT64_ARRAY_CACHE: dict = {}
 
 
 def _saturating_cast(src_dtype, dst_dtype) -> bool:
-    """The protected float16 downcast (clamp finite values to ±65504) —
+    """The protected float16 downcast (clamp finite values to ±65504) -
     the triton mirror of the compiled DtypeEngine's conversion contract,
     decided once here for every cast path (`.to`, `copy_`, `__setitem__`)."""
     return (dst_dtype == DType.float16
@@ -106,8 +106,8 @@ def _saturating_cast(src_dtype, dst_dtype) -> bool:
 
 
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
-    """Copy `src` into `dst` — any strides on either side, `src` broadcast
-    to `dst`'s shape, the dtype converted on the store — in ONE launch.
+    """Copy `src` into `dst` - any strides on either side, `src` broadcast
+    to `dst`'s shape, the dtype converted on the store - in ONE launch.
 
     Real dtypes only: a complex source keeps the contiguous-then-cast
     path (the kernel sees a float pointer, and a complex cast is a pair
@@ -127,7 +127,7 @@ def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     if n == 0:
         return
     if ndim == 0:
-        # a scalar: one element, both offsets 0 — a rank-1 walk of extent 1
+        # a scalar: one element, both offsets 0 - a rank-1 walk of extent 1
         shape, sst, dst_st = (1,), (0,), (0,)
         ndim = 1
     else:
@@ -185,7 +185,7 @@ def _upload_int64_array(values, device_idx: int) -> 'Tensor':
     amortised across a whole forward pass (< 1 ms total)". Measured on
     2026-08-20 that reasoning does not hold: `strided_copy` runs ~757
     times per decode token on the canonical 30B row, so these metadata
-    uploads were **616 host-to-device transfers per token** — costing
+    uploads were **616 host-to-device transfers per token** - costing
     more than every matmul in the model combined. The assumption was
     true when the strided path was rare and false once it became hot.
 
@@ -199,7 +199,7 @@ def _upload_int64_array(values, device_idx: int) -> 'Tensor':
     a buffer between recording and replay would leave the plan pointing
     at freed memory.
 
-    Safe to share because every consumer is read-only — the four call
+    Safe to share because every consumer is read-only - the four call
     sites are `_strided_copy` and `_strided_scatter`, and the kernels
     only `tl.load` these pointers, never `tl.store` to them.
     """
@@ -224,8 +224,8 @@ def _upload_index_array(values, device_idx: int, max_offset: int) -> 'Tensor':
     computation downstream: `tl.load(shape_ptr + dim)` takes its dtype from
     the pointer, and Triton then promotes the flat offset, every `%`, every
     `//` and every stride multiply to match. At int64 that is a 64-bit
-    integer division and modulo per dimension per element, on hardware —
-    Apple's — that has no integer-division instruction at any width and
+    integer division and modulo per dimension per element, on hardware -
+    Apple's - that has no integer-division instruction at any width and
     emulates both.
 
     Measured 2026-09-08 on an M4 Pro, `strided_copy_kernel` over a
@@ -237,7 +237,7 @@ def _upload_index_array(values, device_idx: int, max_offset: int) -> 'Tensor':
         a contiguous copy of the same bytes    0.384 ms   120.3 GB/s
 
     `max_offset` is the largest linear offset the kernel can form from these
-    values — `sum((shape[i] - 1) * stride[i])` at the call site. int32 is
+    values - `sum((shape[i] - 1) * stride[i])` at the call site. int32 is
     used only when that bound and every value fit in it, so the narrower
     buffer computes the SAME offsets rather than nearly the same ones; a
     tensor large enough to overflow keeps int64 and keeps today's behaviour.
@@ -265,7 +265,7 @@ def _index_wide(n_elements: int, *max_offsets: int) -> bool:
     is within a factor of two of 2^31 (a masked lane forms an offset past the extent before its mask drops it; the
     factor covers it). Below it the 32-bit path computes the same offsets. The kernels' flat offset was made 64-bit
     from the program id for tensors past 2^31 elements, and that promoted every `%` and `//` of every copy back to
-    64-bit — emulated on Apple's GPU: the (1,128,9,242,362) bf16 permute copy of a VAE conv3d ran 84 ms (4.8 GB/s)
+    64-bit - emulated on Apple's GPU: the (1,128,9,242,362) bf16 permute copy of a VAE conv3d ran 84 ms (4.8 GB/s)
     against 8.3 ms (48 GB/s) at 32 bits, same bytes (Mac, 2026-10-21); the narrow metadata of `_upload_index_array`
     had stopped mattering."""
     return max([int(n_elements)] + [abs(int(b)) for b in max_offsets]) >= (1 << 30)
@@ -286,7 +286,7 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
     encountered at runtime (first call compiles, subsequent calls hit
     the cache at near-zero overhead). Shape and strides travel via
     small int64 scratch buffers on-device, loaded inside the kernel
-    body — this keeps the kernel text identical regardless of ndim.
+    body - this keeps the kernel text identical regardless of ndim.
 
     History: the prior 5-D-hardcoded kernel silently dropped dims
     beyond 5 (via `[1] * (5 - ndim)` returning `[]` when `ndim > 5`),
@@ -301,11 +301,11 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
     # Complex tensors are stored interleaved [real, imag], but Triton sees the
     # data_ptr as a plain float (no complex dtype). The strided kernel would copy
     # ONE float per element with the per-(complex)-element strides applied as
-    # float offsets — corrupting the imaginary half (chatterbox s3gen stft does
+    # float offsets - corrupting the imaginary half (chatterbox s3gen stft does
     # fft_r2c -> transpose -> contiguous; the transposed-complex contiguous
     # mangled the imag spectrum). Reinterpret both as a float view with a
     # trailing [2] dim (strides * 2 in elements, +1 for the re/imag axis) and
-    # recurse — this copies BOTH floats per complex element with correct strides.
+    # recurse - this copies BOTH floats per complex element with correct strides.
     # Built manually (NOT view_as_real, which calls .contiguous() on strided
     # input → would recurse back into this same broken path).
     if src.is_complex():
@@ -489,7 +489,7 @@ def _device_index(device, door: str) -> int:
 
 def _positional_target(a):
     """What a positional `.to()` argument asks: (the dtype to cast to, or None; True when it names a device or a
-    tensor — the call then returns the tensor as it is). A string is a device ("cuda:0", "cpu") or a dtype name; any
+    tensor - the call then returns the tensor as it is). A string is a device ("cuda:0", "cpu") or a dtype name; any
     other object is read by its text (a device-like object says "cuda", "cpu" or "device")."""
     if isinstance(a, DType):
         return a, False
@@ -546,19 +546,19 @@ class Tensor(_TensorBase):
         self._base = base  # keep parent alive to prevent use-after-free on views
         self._pinned = pinned
         self._numel = math.prod(shape) if shape else 1
-        # C6b: element size cached once — shape/strides/dtype are fixed at
+        # C6b: element size cached once - shape/strides/dtype are fixed at
         # construction (every view/reshape builds a NEW Tensor; __init__
         # is the single construction path). `_elem_size` and `_nbytes` are
         # derived from `dtype` HERE and never again, so assigning `_dtype`
         # after construction leaves a tensor whose declared length belongs
-        # to the old dtype — a buffer overrun when the new dtype is smaller.
+        # to the old dtype - a buffer overrun when the new dtype is smaller.
         # There is no such retag left in the tree: the bf16-bits site
         # (graph_executor._load_constant_triton) declares the dtype to
         # from_numpy instead.
         self._elem_size = dtype_size(dtype)
         self._nbytes = self._numel * self._elem_size
         # C6a: contiguity is a pure function of the (immutable) shape and
-        # strides — compute the flag once instead of per is_contiguous()
+        # strides - compute the flag once instead of per is_contiguous()
         # call in the hot loops.
         self._contig = is_contiguous(self._shape, self._strides)
 
@@ -581,7 +581,7 @@ class Tensor(_TensorBase):
 
     @property
     def nbx_dtype(self) -> DType:
-        """Internal dtype — zero dependency."""
+        """Internal dtype - zero dependency."""
         return self._dtype
 
     @property
@@ -609,7 +609,7 @@ class Tensor(_TensorBase):
     def is_contiguous(self) -> bool:
         """Method for ATen API compat. Returns the flag computed at
         construction (C6a): _shape/_strides are never mutated after
-        __init__ — every view/reshape/slice constructs a new Tensor."""
+        __init__ - every view/reshape/slice constructs a new Tensor."""
         return self._contig
 
     def is_expanded(self) -> bool:
@@ -618,7 +618,7 @@ class Tensor(_TensorBase):
         Expand views have one or more (shape > 1, stride == 0) axes, which
         means `numel * element_size > actual_backing_bytes`. Any caller that
         intends to `memcpy(nbytes)` across a device boundary MUST first
-        materialise via `contiguous()` — otherwise the H2D / D2D read runs
+        materialise via `contiguous()` - otherwise the H2D / D2D read runs
         past the real allocation and copies garbage.
         """
         return any(st == 0 and sh > 1
@@ -626,7 +626,7 @@ class Tensor(_TensorBase):
 
     def spans_densely(self) -> bool:
         """True when the view's elements tile exactly one dense span of
-        `nbytes` starting at data_ptr() — contiguous, or a permutation of a
+        `nbytes` starting at data_ptr() - contiguous, or a permutation of a
         contiguous layout (a transpose). False for an expand view (stride 0
         on a broadcast axis) and for a narrow on an inner axis (gaps between
         rows): a single memcpy of nbytes copies the wrong bytes from those.
@@ -666,7 +666,7 @@ class Tensor(_TensorBase):
         return self._dtype in _COMPLEX_DTYPES
 
     # ========================================================================
-    # COMPLEX SUPPORT — complex64/128 stored as interleaved [real, imag] pairs
+    # COMPLEX SUPPORT - complex64/128 stored as interleaved [real, imag] pairs
     # (numpy '<c8'/'<c16', torch convention). Reinterprets are zero-copy when
     # contiguous: the complex storage IS the float [..,N,2] storage. _offset is
     # in elements of _dtype, so the complex↔float offset converts ×2 / ÷2.
@@ -688,7 +688,7 @@ class Tensor(_TensorBase):
         """float [..,N,2] → complex [..,N] (interleaved real/imag).
 
         complex64 requires fp32 real/imag pairs and complex128 requires fp64
-        pairs — there is no complex32. A half-precision input (fp16/bf16, e.g.
+        pairs - there is no complex32. A half-precision input (fp16/bf16, e.g.
         a rotary-embedding q/k narrowed to the V100 compute dtype) therefore
         CANNOT be reinterpreted as complex64 in place: the storage is half the
         size the complex64 tag implies, so the downstream complex kernels read
@@ -742,7 +742,7 @@ class Tensor(_TensorBase):
         return self._strides
 
     # ========================================================================
-    # __cuda_array_interface__ — standard CUDA interop
+    # __cuda_array_interface__ - standard CUDA interop
     # ========================================================================
 
     @property
@@ -756,7 +756,7 @@ class Tensor(_TensorBase):
         }
 
     # ========================================================================
-    # FACTORY METHODS — raw cudaMalloc
+    # FACTORY METHODS - raw cudaMalloc
     # ========================================================================
 
 
@@ -769,12 +769,12 @@ class Tensor(_TensorBase):
     def from_numpy(arr, dtype: 'Optional[DType]' = None, device=None) -> 'Tensor':
         """Load a NumPy array onto a GPU device, or wrap it on `"cpu"` without a GPU runtime (shares contiguous host memory).
 
-        `device` ("cpu", an index, or "cuda:N"; anything else is refused by name): the device the array is placed on —
+        `device` ("cpu", an index, or "cuda:N"; anything else is refused by name): the device the array is placed on -
         it is SELECTED first. Without it the array lands on the CURRENT device, whatever a call before left
         current; and `.to("cuda:N")` moves nothing afterwards (it answers "already on device" whatever N).
 
         `dtype` names the NBX dtype the BITS in `arr` already are, for the
-        types numpy cannot express — bf16 travels in a uint16 container. It
+        types numpy cannot express - bf16 travels in a uint16 container. It
         is authoritative and must agree with the container's element size:
         the buffer allocated here is `arr.nbytes`, and a tensor whose dtype
         implies a different element size declares a length its own
@@ -784,7 +784,7 @@ class Tensor(_TensorBase):
         22 rotary tables, uint16 bf16 bits mistagged float32 by the fallback
         below, each declared 524288 bytes over a 262144-byte buffer, and
         every consumer that trusts `_nbytes` then ran off the end into
-        whichever allocation followed it — which is why the answer depended
+        whichever allocation followed it - which is why the answer depended
         on the sequence length. Measured 2026-09-07 on Apple.
 
         An unmapped numpy dtype is refused rather than silently called
@@ -882,7 +882,7 @@ class Tensor(_TensorBase):
                          owns_data=owns_data, device_idx=device_idx, base=base)
 
     # ------------------------------------------------------------------
-    # CPU form — zero3 weight offload and similar scenarios where
+    # CPU form - zero3 weight offload and similar scenarios where
     # weights live on host memory between promotions to GPU. Uses numpy
     # for unpinned backing (default) or cudaMallocHost for pinned
     # backing (faster H2D DMA). Zero torch dependency.
@@ -920,7 +920,7 @@ class Tensor(_TensorBase):
                              'cpu', owns_data=True, device_idx=0,
                              pinned=True)
         else:
-            # Numpy backing — keep the array alive via _base.
+            # Numpy backing - keep the array alive via _base.
             import numpy as np
             np_dtype_name = {
                 DType.float32: np.float32,
@@ -968,7 +968,7 @@ class Tensor(_TensorBase):
 
         Handles host→device (kind=1 H2D) and device→device (kind=3 D2D).
         A view whose elements do not tile one dense span (an expand view's
-        stride-0 axis, or a narrow on an inner axis — a stacked expert
+        stride-0 axis, or a narrow on an inner axis - a stacked expert
         slab's gate half) is materialised first: the copy is ONE memcpy of
         nbytes from data_ptr, which is the view's bytes only when they are
         dense.
@@ -990,7 +990,7 @@ class Tensor(_TensorBase):
         """Non-blocking variant of `to_device` (the same `device`), for zero3 pipelining.
 
         Enqueues the memcpy on `stream` instead of running synchronously.
-        Caller is responsible for sequencing — either via stream_wait_event
+        Caller is responsible for sequencing - either via stream_wait_event
         before reading the returned tensor, or via stream_synchronize.
 
         For H2D to actually overlap with compute on the default stream, the
@@ -1028,7 +1028,7 @@ class Tensor(_TensorBase):
         dst = Tensor.empty_host(self._shape, self._dtype, pinned=pinned)
         # The destination is row-major: a source that is not (a transpose, a
         # narrow on an inner axis, an expand) is laid out row-major on its own
-        # side first — one memcpy of nbytes from data_ptr is its elements only
+        # side first - one memcpy of nbytes from data_ptr is its elements only
         # when it already is.
         src = self if self.is_contiguous() else self.contiguous()
         if src._nbytes > 0:
@@ -1045,7 +1045,7 @@ class Tensor(_TensorBase):
         return dst
 
     def numpy(self):
-        """Host numpy array (boundary conversion — copies to CPU). Used at the
+        """Host numpy array (boundary conversion - copies to CPU). Used at the
         triton output boundary (e.g. saving a waveform). float/int dtypes only;
         bf16 has no numpy dtype (cast to float32 first)."""
         import numpy as np
@@ -1056,8 +1056,8 @@ class Tensor(_TensorBase):
         # A view over the host buffer, then one copy. `ctypes.string_at(ptr, n)` hands `n` to
         # PyBytes_FromStringAndSize as a C int: a tensor of 2 GiB or more read back as
         # "Negative size passed to PyBytes_FromStringAndSize" (the certifier on 2026-09-07:
-        # seven census shapes whose fp32 output exceeds 2 GiB — a 4K convolution, a
-        # 1,221,120-row matmul, a 16384² baddbmm — "no config could run").
+        # seven census shapes whose fp32 output exceeds 2 GiB - a 4K convolution, a
+        # 1,221,120-row matmul, a 16384² baddbmm - "no config could run").
         if nbytes == 0:
             return np.empty(tuple(self._shape), dtype=np.dtype(typestr))
         if f._device != 'cpu':
@@ -1078,7 +1078,7 @@ class Tensor(_TensorBase):
 
         No-op if the tensor is already pinned. Used by Zero3Strategy to
         accelerate subsequent H2D transfers during block-wise execution.
-        Raises on non-CPU tensors — pinning a GPU tensor is nonsensical.
+        Raises on non-CPU tensors - pinning a GPU tensor is nonsensical.
         """
         if self._device != 'cpu':
             raise RuntimeError(
@@ -1103,14 +1103,14 @@ class Tensor(_TensorBase):
         return dst
 
     # ========================================================================
-    # METADATA OPS — pure Python, zero data movement
+    # METADATA OPS - pure Python, zero data movement
     # ========================================================================
 
     def view(self, *shape) -> 'Tensor':
         # Match PyTorch's aten::view tolerance: if the source tensor is
         # expanded (stride-0 broadcast) or otherwise non-contiguous, the
         # old path silently re-strode the view as contiguous while the
-        # underlying memory still held the unmaterialized broadcast —
+        # underlying memory still held the unmaterialized broadcast -
         # later kernel launches walked past the end of the backing
         # allocation and got "Pointer argument cannot be accessed from
         # Triton" on the second batch iteration (Janus RoPE bmm). Matches
@@ -1142,7 +1142,7 @@ class Tensor(_TensorBase):
 
     def unflatten(self, dim: int, sizes) -> 'Tensor':
         """Split ONE dim into `sizes` (their product its extent), as torch's `unflatten` does: a pure
-        view on any strides — the split dim walks memory at its own stride, so its parts walk it at
+        view on any strides - the split dim walks memory at its own stride, so its parts walk it at
         that stride times the sizes after them. `reshape` makes a non-contiguous tensor contiguous
         first: a sliced stretch's reading of a strided input copied the WHOLE input for every slice
         (HAT-S at 2048 px, q/k/v views of the 6 912 MB qkv, 3 x 2 304 MB per pass, 2026-10-22)."""
@@ -1162,11 +1162,11 @@ class Tensor(_TensorBase):
         return self.as_strided(shape, strides)
 
     def merge_dims(self, d0: int, d1: int) -> 'Tensor':
-        """Merge two ADJACENT dims into one — as a pure view when the
+        """Merge two ADJACENT dims into one - as a pure view when the
         strides allow it, else via reshape (which materialises).
 
         The merge is a legal view iff stride(d0) == shape(d1)*stride(d1)
-        — the two dims already walk memory as one. This holds on tensors
+        - the two dims already walk memory as one. This holds on tensors
         whose non-contiguity lives in ANOTHER dim: the bucketed KV-cache
         view `buffer[:, :, :padded, :]` is non-contiguous in the T dim,
         so plain `reshape(BH, T, D)` copied the whole padded K/V per
@@ -1261,7 +1261,7 @@ class Tensor(_TensorBase):
         return self.expand(*other._shape if isinstance(other, Tensor) else other.shape)
 
     def repeat(self, *sizes) -> 'Tensor':
-        """aten::repeat — TILE the tensor `sizes[i]` times along each dim
+        """aten::repeat - TILE the tensor `sizes[i]` times along each dim
         (numpy.tile / torch.Tensor.repeat), NOT element-wise repeat_interleave.
         When len(sizes) > ndim, leading singleton dims are prepended. R33-pure:
         view → expand (stride-0 broadcast) → contiguous → reshape; the
@@ -1443,11 +1443,11 @@ class Tensor(_TensorBase):
         explicit slicing via narrow, cat, or index_select_wrapper to
         guarantee numerical and structural parity with torch. Prior to
         this guard, list keys were silently no-op'd, returning the
-        original tensor unchanged — a bomb that masked a real bug in
+        original tensor unchanged - a bomb that masked a real bug in
         the Sana CHI handler (see commit log). The crash is intentional
         and forces the explicit pattern at every call site.
         """
-        # Reject fancy indexing by list — silently no-op'd before, now hard-fails.
+        # Reject fancy indexing by list - silently no-op'd before, now hard-fails.
         if isinstance(key, list):
             raise RuntimeError(
                 "ZERO FALLBACK: Tensor does not support fancy indexing by "
@@ -1522,7 +1522,7 @@ class Tensor(_TensorBase):
                 DeviceAllocator.memcpy(dst.data_ptr(), value.data_ptr(), value._nbytes)
             elif dst._numel > 0:
                 # One launch reads the source by its strides and writes the
-                # view by its own — no contiguous copy of the source first
+                # view by its own - no contiguous copy of the source first
                 # (the KV cache's V arrives as a head-strided view: its write
                 # was a strided copy, a cast and a scatter per layer per token).
                 _copy_nd(value, dst)
@@ -1532,7 +1532,7 @@ class Tensor(_TensorBase):
         return tuple(self.select(dim, i) for i in range(self._shape[dim]))
 
     # ========================================================================
-    # DATA OPS — cudaMemcpy
+    # DATA OPS - cudaMemcpy
     # ========================================================================
 
     def clone(self) -> 'Tensor':
@@ -1571,7 +1571,7 @@ class Tensor(_TensorBase):
 
     def is_same_memory(self, other: 'Tensor') -> bool:
         """Whether `other` reads the very elements `self` does, in the same order: one address, one device, one dtype,
-        one shape and one stride per axis — two views of one layout. Not an overlap test: any difference is False."""
+        one shape and one stride per axis - two views of one layout. Not an overlap test: any difference is False."""
         return self.memory_layout() == other.memory_layout()
 
     def memory_layout(self) -> tuple:
@@ -1607,7 +1607,7 @@ class Tensor(_TensorBase):
 
     def saturated(self, dtype) -> 'Tensor':
         """`self`, unless it is a one-element float32 or float64 tensor holding a finite value beyond the range of the
-        half floating `dtype` (a name or an enum member) — then a new one-element tensor of self's dtype, shape and
+        half floating `dtype` (a name or an enum member) - then a new one-element tensor of self's dtype, shape and
         card holding that value clamped to the range (`dtype.convert.saturate_scalar`): a mask sentinel written for
         one half format holds in the other. The element is read on the host (one element, once)."""
         if self._numel != 1 or self._dtype not in (DType.float32, DType.float64):
@@ -1639,7 +1639,7 @@ class Tensor(_TensorBase):
     def copy_(self, src, non_blocking: bool = False) -> 'Tensor':
         if isinstance(src, Tensor):
             # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
-            # memcpy across a dtype boundary reinterprets the bits — e.g. an
+            # memcpy across a dtype boundary reinterprets the bits - e.g. an
             # fp16 source written into an fp32 destination decodes the fp16
             # bit-pairs as fp32 (≈0), and the byte counts differ (the chatterbox
             # s3gen prompt-feat copy: fp16 src 50240 B into fp32 dst 100480 B).
@@ -1660,7 +1660,7 @@ class Tensor(_TensorBase):
                 # Destination is a STRIDED view, e.g. an in-place slice-assignment
                 # `buf[..., :k] = src` that the builder lowers to slice + copy_.
                 # A flat memcpy of self._nbytes would write the source CONTIGUOUSLY
-                # at self.data_ptr(), ignoring the view's strides — scattering the
+                # at self.data_ptr(), ignoring the view's strides - scattering the
                 # data to the wrong addresses. (Wan RoPE builds the rotated Q/K via
                 # an empty_like buffer + slice-copy; the flat memcpy left the buffer
                 # garbage → zero self-attn Q/K → washed-out VACE.) Scatter the
@@ -1670,7 +1670,7 @@ class Tensor(_TensorBase):
                 # The scatter maps flat src index i -> dst's strided position of
                 # multi-index i, so it requires equal element counts. A broadcast
                 # copy_ (src smaller than dst) into a strided view is unsupported
-                # — surface it loudly rather than silently under-writing. The old
+                # - surface it loudly rather than silently under-writing. The old
                 # flat memcpy was already broken for that case (it read past src),
                 # so this raises no previously-working path.
                 if src._numel != self._numel:
@@ -1755,7 +1755,7 @@ class Tensor(_TensorBase):
             target, as_it_is = _positional_target(args[0])
             if as_it_is:
                 if not explicit_async:
-                    return self               # .to(device) / .to(tensor) — "already on device", whatever it names
+                    return self               # .to(device) / .to(tensor) - "already on device", whatever it names
                 device_arg = args[0]
         if 'dtype' in kwargs:
             d = kwargs['dtype']
@@ -1788,7 +1788,7 @@ class Tensor(_TensorBase):
         # PyTorch itself raises on complex->real .to() (real conversions go via
         # .real / view_as_real). When it appears here it is always a spurious
         # compute-dtype downcast of a complex tensor (e.g. the RoPE frequency
-        # table, stored complex128) by the AMP/Prism dtype pipeline — which would
+        # table, stored complex128) by the AMP/Prism dtype pipeline - which would
         # reinterpret the interleaved real/imag bytes as a single real array and
         # poison the value with NaN. Preserve the complex tensor. complex<->complex
         # casts (complex128<->complex64) still proceed below.
@@ -1810,14 +1810,14 @@ class Tensor(_TensorBase):
                 f"on the host first.")
         # Cast via Triton copy kernel (tl.store auto-converts dtype).
         # Downcasts from wider floats to float16 use the PROTECTED
-        # conversion (clamp finite values to ±65504) — the triton mirror
+        # conversion (clamp finite values to ±65504) - the triton mirror
         # of the compiled DtypeEngine contract; raw tl.store overflows
         # bf16/fp32-range sentinels (finfo.min mask fills) to ±inf.
         _sat = _saturating_cast(self._dtype, target)
         new = empty(self._shape, target, self.device)
         n = self._numel
         if n > 0 and not self.is_contiguous() and not self.is_complex():
-            # a strided source is read in place and cast on the store —
+            # a strided source is read in place and cast on the store -
             # one launch instead of a contiguous copy and a cast of it
             _copy_nd(self, new)
             return new
@@ -1892,7 +1892,7 @@ class Tensor(_TensorBase):
         return zeros(tuple(size) if isinstance(size, list) else size, dtype, device)
 
     def new_ones(self, size, **kwargs) -> 'Tensor':
-        # Must actually FILL ones — the former `empty` returned
+        # Must actually FILL ones - the former `empty` returned
         # uninitialized memory (a leftover TODO). The Allegro/T5 extended
         # attention mask opens with `aten::new_ones([]) & (positions >= 0)`;
         # the uninitialized 0-dim byte read as 0 -> False -> the AND zeroed the
@@ -1911,7 +1911,7 @@ class Tensor(_TensorBase):
         return empty(tuple(size) if isinstance(size, list) else size, dtype, device)
 
     # ========================================================================
-    # STATIC ASSEMBLY — cat, stack (require data copy)
+    # STATIC ASSEMBLY - cat, stack (require data copy)
     # ========================================================================
 
 
@@ -1921,7 +1921,7 @@ class Tensor(_TensorBase):
     # ========================================================================
 
     # ========================================================================
-    # PYTHON OPERATORS — delegate to kernel wrappers
+    # PYTHON OPERATORS - delegate to kernel wrappers
     # ========================================================================
 
     def __add__(self, other):
@@ -2136,13 +2136,13 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # Contiguous-guard (manifesto pattern): the cat copy kernels
     # flat-index their sources; a strided view (e.g. the MLA rope
     # de-interleave slices x[..., 0::2]) fed directly reads wrong
-    # addresses — layout-dependent illegal access at runtime.
+    # addresses - layout-dependent illegal access at runtime.
     # Contiguous inputs short-circuit at zero cost.
     tensors = [t.contiguous() for t in tensors]
-    # Align dtypes — cat_copy_kernel requires all inputs same type
+    # Align dtypes - cat_copy_kernel requires all inputs same type
     target_dtype = tensors[0]._dtype
     tensors = [t.to(target_dtype) if t._dtype != target_dtype else t for t in tensors]
-    # Align devices — all tensors must be on same GPU
+    # Align devices - all tensors must be on same GPU
     target_dev = tensors[0]._device_idx
     aligned = []
     for t in tensors:

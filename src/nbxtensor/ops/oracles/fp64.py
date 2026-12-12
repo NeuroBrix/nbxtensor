@@ -65,7 +65,7 @@ def _distinct(wins: list) -> list:
 
 def row_windows(m: int, n: int, k: int, cap: Optional[int] = None) -> Optional[List[Tuple[int, int]]]:
     """None when an m x n x k product fits the cap (`ORACLE_MAX_MACS` by default); else the row windows its reference
-    is computed on — the first rows, the middle rows, the last rows — each of at most cap/3 multiply-adds."""
+    is computed on - the first rows, the middle rows, the last rows - each of at most cap/3 multiply-adds."""
     cap = ORACLE_MAX_MACS if cap is None else cap
     if m * n * k <= cap:
         return None
@@ -75,8 +75,8 @@ def row_windows(m: int, n: int, k: int, cap: Optional[int] = None) -> Optional[L
 
 def conv_windows(n, oh, ow, ci_g, co, kh, kw) -> Optional[list]:
     """None when a convolution's whole reference fits `ORACLE_MAX_MACS`; else the (batch, r0, r1, c0, c1) windows of
-    its output — the top-left corner of the first batch element, the centre of the middle one, the bottom-right corner
-    of the last — each of at most cap/3 multiply-adds."""
+    its output - the top-left corner of the first batch element, the centre of the middle one, the bottom-right corner
+    of the last - each of at most cap/3 multiply-adds."""
     cap = ORACLE_MAX_MACS
     per_position = ci_g * co * kh * kw
     if n * oh * ow * per_position <= cap:
@@ -287,7 +287,7 @@ def gemv_oracle(mat, vec, bias=None) -> Callable[[], np.ndarray]:
 
 def rownorm_oracle(x, w, b, layer: bool) -> Callable[[], Any]:
     """The reference of a row layer norm (eps 1e-5) or RMS norm (eps 1e-6) of x [rows, feat] with its weight and
-    bias — the wrappers' own default epsilons."""
+    bias - the wrappers' own default epsilons."""
     wf = None if w is None else f64(w)
     bf = None if b is None else f64(b)
 
@@ -373,8 +373,8 @@ def causal_conv1d_oracle(x, weight, bias=None, state=None) -> Tuple[np.ndarray, 
 
 def head_windows(batch: int, heads: int, per_head: int) -> Optional[List[Tuple[int, int, int]]]:
     """None when a reference over `batch` rows of `heads` independent heads, `per_head` multiply-adds each, fits
-    `ORACLE_MAX_MACS`; else its (batch row, h0, h1) windows — the first heads of the first row, the middle heads of the
-    middle row, the last heads of the last row — each of at most cap/3 multiply-adds (at least one head: a recurrence's
+    `ORACLE_MAX_MACS`; else its (batch row, h0, h1) windows - the first heads of the first row, the middle heads of the
+    middle row, the last heads of the last row - each of at most cap/3 multiply-adds (at least one head: a recurrence's
     head is never cut, its whole length is kept)."""
     if batch * heads * per_head <= ORACLE_MAX_MACS:
         return None

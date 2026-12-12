@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Index select — pure @triton.jit kernel.
+"""Index select - pure @triton.jit kernel.
 
 Extracted from FlagGems (FlagOpen/FlagGems) index_select.py.
 2D grid: rows x index blocks, with bounds checking.
@@ -32,13 +32,13 @@ def index_select_kernel(
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
     arithmetic, a hot-path cost (2026-12-03).
     The FlagGems port skipped the store instead, leaving the output
-    element as whatever the allocation held — silent, and invisible to
+    element as whatever the allocation held - silent, and invisible to
     a byte gate whose two sides share the defect
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
 
     (History: a device assert is discarded on Metal, measured 2026-09-10. This
-    kernel never went out of bounds there — its load and its store are
-    both masked by `index_valid_mask` — so what survived was exactly the
+    kernel never went out of bounds there - its load and its store are
+    both masked by `index_valid_mask` - so what survived was exactly the
     FlagGems silence it was written to end: the output element stayed
     whatever the pool held. `FAULT_CODE` closes it. A non-zero code
     makes the kernel report through the fault word, which
@@ -56,7 +56,7 @@ def index_select_kernel(
     indices = tl.load(index + cols_offsets, mask=(cols_offsets < index_len), other=0)
     # torch semantics: a NEGATIVE index counts from the end (index + N).
     # The FlagGems port treated it as invalid and SKIPPED the store, leaving
-    # the output element as whatever the allocation held — zeros on a fresh
+    # the output element as whatever the allocation held - zeros on a fresh
     # cudaMalloc, stale data under the allocator pool (HAT's
     # relative_position_index_OCA carries negative entries; pool gate
     # 2026-09-02: the two HAT upscaler PNGs differed pool on vs off).
@@ -117,13 +117,13 @@ def index_select_mid_kernel(
     (outer, index_len, inner) is written in its final layout, so the wrapper needs neither the
     movedim copy before the gather nor the permute copy after it (the copy lever, 2026-09-07:
     88 strided copies a decode token on TinyLlama for 44 gathers). Same values as the
-    last-axis kernel — a gather moves bytes, it computes nothing. The same out-of-range trap.
+    last-axis kernel - a gather moves bytes, it computes nothing. The same out-of-range trap.
 
     The refusal is the fault word (`backend/faults.fault_channel`), ARMED on every backend: each out-of-range lane stores its
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
     arithmetic, a hot-path cost (2026-12-03). This kernel once arrived carrying only a
-    device assert, which Metal discards — so on Apple this path gathered an
+    device assert, which Metal discards - so on Apple this path gathered an
     out-of-range index in silence while its own docstring promised a trap. It
     was not caught by the merge (no conflict: the two works touched different
     lines) and not by a count (164 against 150 reads like noise). The failure

@@ -22,13 +22,13 @@ _log = logging.getLogger(__name__)
 
 
 # ============================================================================
-# MALLOC CALL-SITE LOGGER — env-gated, zero cost when disabled
+# MALLOC CALL-SITE LOGGER - env-gated, zero cost when disabled
 # ============================================================================
 #
 # When NBX_MALLOC_TRACE=<path> is set, every DeviceAllocator.alloc_device
 # records one row and every free_device records the matching "F" row. The
 # buffer is flushed to <path> at interpreter exit via atexit. When unset,
-# the allocator pays a single module-level `is None` check per call — no
+# the allocator pays a single module-level `is None` check per call - no
 # frame walk, no list append.
 #
 # How to use:
@@ -49,7 +49,7 @@ _log = logging.getLogger(__name__)
 #     "fragmentation" (total freed > 80% but driver rejects next alloc).
 #     In April 2026 this tool killed a wrong hypothesis in ~30 min on
 #     PixArt triton (confirmed _deferred accumulation as root cause,
-#     not workspace leak as initially hypothesised). Kept permanent —
+#     not workspace leak as initially hypothesised). Kept permanent -
 #     same discriminator work will be needed for Qwen3 long-context,
 #     Sana 4Kpx, video upscalers.
 # ============================================================================
@@ -62,7 +62,7 @@ _MALLOC_TRACE_COUNTER: List[int] = [0]
 def _extract_neurobrix_site(max_frames: int = 12) -> str:
     """Return nearest neurobrix/ frame as 'file:line func', skipping this file.
 
-    The logger only fires inside DeviceAllocator — we want the CALLER of the
+    The logger only fires inside DeviceAllocator - we want the CALLER of the
     allocator (a wrapper, the dispatch, the engine's sequence, ...) not the allocator
     itself. Walk the stack until the first frame of the library or the engine
     (`_is_caller_frame`) that is not the allocator's or the tensor's own.
@@ -100,7 +100,7 @@ def _rel_site(fname: str) -> str:
 
 def _record_malloc_site(ptr: int, nbytes: int, dev: int, pooled: bool = True) -> None:
     """One allocation of the trace: kind "M" for a pooled block, "A" for one outside the pool (a weight arena, handed back
-    to the driver whole) — the two the pool's replay (`memory.pool.simulate`) treats apart."""
+    to the driver whole) - the two the pool's replay (`memory.pool.simulate`) treats apart."""
     eid = _MALLOC_TRACE_COUNTER[0]
     _MALLOC_TRACE_COUNTER[0] = eid + 1
     site = _extract_neurobrix_site()
@@ -108,7 +108,7 @@ def _record_malloc_site(ptr: int, nbytes: int, dev: int, pooled: bool = True) ->
 
 
 def _extract_neurobrix_chain(max_frames: int = 40, keep: int = 8) -> str:
-    """The engine frames of the caller, innermost first, ' < '-joined — for
+    """The engine frames of the caller, innermost first, ' < '-joined - for
     a FREE row. A block freed by a finalizer names `free()` as its site,
     which says nothing; the frames above it name what dropped the last
     reference (Ming's arenas freed under live weights, 2026-09-16)."""
@@ -146,7 +146,7 @@ import atexit as _atexit
 _atexit.register(_flush_malloc_trace)
 
 # The floor watchdog stops a run with SIGTERM (5 s grace before SIGKILL),
-# and Python's default SIGTERM action skips atexit — so a floor-stopped
+# and Python's default SIGTERM action skips atexit - so a floor-stopped
 # traced run died with an EMPTY trace (measured: x8@1024, 2026-09-21).
 # When, and only when, the trace is armed, convert SIGTERM to SystemExit
 # so the flush runs inside the grace window. Unarmed runs keep the
@@ -197,11 +197,11 @@ class DeviceAllocator:
 
     Tracks running byte counters per device and for pinned host memory
     so diagnostics (especially for zero3 CPU offload) don't need to
-    round-trip through cudaMemGetInfo or torch.cuda.memory_allocated —
+    round-trip through cudaMemGetInfo or torch.cuda.memory_allocated -
     both of which are unavailable or incorrect for Tensor.
     """
 
-    # Running counters — populated by every alloc_device/free_device and
+    # Running counters - populated by every alloc_device/free_device and
     # malloc_host_pinned/free_host_pinned. Class-level so the accounting
     # is process-wide. Not thread-safe; NeuroBrix runtime is
     # single-threaded per component by convention.
@@ -217,7 +217,7 @@ class DeviceAllocator:
     # A pointer is only meaningful to the runtime that issued it. Normally
     # there is exactly one for the life of the process and this is a constant
     # 0 that never costs a thought. When a runtime IS replaced, every address
-    # it issued dies with it — and the free-list must not outlive it, or a
+    # it issued dies with it - and the free-list must not outlive it, or a
     # later allocation is served an address the current runtime never issued
     # and the first launch that touches it refuses a perfectly good tensor.
     #
@@ -241,12 +241,12 @@ class DeviceAllocator:
     _host_pinned_peak_bytes: int = 0
     _host_pinned_ptr_size: Dict[int, int] = {}       # ptr -> nbytes
 
-    # Phase 2 — caching free-list pool. Per-device map of nbytes → list of
+    # Phase 2 - caching free-list pool. Per-device map of nbytes → list of
     # cached free pointers. On free, the pointer is returned to the pool
     # instead of cudaFree (which would re-fragment the driver heap). On
     # malloc, the pool is checked first (exact size match, then smallest-
     # fit ≥ requested). On cudaMalloc OOM, the entire pool is flushed back
-    # to the driver via cudaFree and the malloc is retried — this gives
+    # to the driver via cudaFree and the malloc is retried - this gives
     # the driver a chance to coalesce its internal heap before declaring
     # failure (analog to torch CachingAllocator's release-cached-blocks
     # path on OOM). Default ON since 2026-09-02 (P-PREFILL-TRITON lever 1:
@@ -259,7 +259,7 @@ class DeviceAllocator:
     # The pool SPLITS and COALESCES (S4a, 2026-10-27; the method of torch's caching allocator): every driver allocation
     # is a SEGMENT made of BLOCKS chained in address order, in one of two SIZE CLASSES (small requests carve small
     # segments, large ones never share a segment with them); a request takes the smallest free block of its class that
-    # holds it and splits off the rest when it is at least `memory.pool.POOL_SPLIT_MIN` — a large block only when the
+    # holds it and splits off the rest when it is at least `memory.pool.POOL_SPLIT_MIN` - a large block only when the
     # rest is at most the request (the half rule, 2026-11-01); a freed block merges with its free neighbours; only a
     # segment wholly free returns to the driver (over the parked cap, on a refused malloc, on a flush). Exact-size
     # parking kept a freed 3 GB block from ever serving a 2 GB request: 2.6-3.7 GB parked beside 6-7 GB live on
@@ -275,7 +275,7 @@ class DeviceAllocator:
     _interceptor: Optional[AllocatorInterceptor] = None
     # Pool observability (NBX_ALLOC_STATS=1 prints it at exit): bytes
     # parked in the free-list per device (+ peak), hit/miss counters,
-    # and the smallest-fit SLACK (allocated − requested) — the pool's
+    # and the smallest-fit SLACK (allocated − requested) - the pool's
     # own contribution to the driver-level watermark.
     # (`_POOL.cached`, `_POOL.cached_peak`, `_POOL.stats`)
     # Parked-bytes cap per device (bytes; 0 = unbounded), resolved once per
@@ -287,7 +287,7 @@ class DeviceAllocator:
     # for, and the allocator holds to it as to a card of that size: a malloc that would carry the bytes it holds from
     # the driver (live and pooled) past the rung less the runtime's own context is refused as such a card refuses it,
     # and takes the same path (the pool flushed, the malloc retried, then a named OOM). device -> bytes, None: no rung.
-    # Measured 2026-10-28: mochi-1-preview triton at the 8 GB rung on a 32 GB card held 10.8 GB — 5.5-6.2 GB live and
+    # Measured 2026-10-28: mochi-1-preview triton at the 8 GB rung on a 32 GB card held 10.8 GB - 5.5-6.2 GB live and
     # 3.0-3.7 GB of pooled free blocks no refused malloc ever asked back.
     _rung_limit_bytes: Dict[int, Optional[int]] = {}
     # The memory limit an application imposes (`set_limit`): device -> the bytes of the card this process holds to, the
@@ -304,7 +304,7 @@ class DeviceAllocator:
     # (`PrismSolver._deferred_drain_mb`), so a refused malloc is raised, not
     # rescued. The one reader left is `wrappers._autotune_headroom_guard`,
     # for the single device allocation the engine does not make and the plan
-    # does not price — the Triton autotuner's benchmark buffer. A hook takes
+    # does not price - the Triton autotuner's benchmark buffer. A hook takes
     # (device_idx, nbytes requested) and returns the bytes it freed.
     _oom_reclaim_hooks: list = []
 
@@ -322,7 +322,7 @@ class DeviceAllocator:
 
     @staticmethod
     def restore_device(previous: int) -> None:
-        """Back to the device that was current before a probe — only when this process had selected it. A device never
+        """Back to the device that was current before a probe - only when this process had selected it. A device never
         selected has no context; "restoring" it would create one (a probe of card 2 from a fresh process left 306 MB on
         card 0, a card its plan did not name, 2026-11-10). The probed device then stays current, as the first device
         the process touched."""
@@ -334,7 +334,7 @@ class DeviceAllocator:
     def set_device(device_id):
         """Set current GPU device for allocations (runtime API only).
 
-        Uses only cudaSetDevice/hipSetDevice — does NOT touch the driver
+        Uses only cudaSetDevice/hipSetDevice - does NOT touch the driver
         context. The driver context is managed solely by ensure_launch_device
         which is called just before Triton kernel launches.
         """
@@ -346,7 +346,7 @@ class DeviceAllocator:
             # An invalid ordinal (a device the process cannot see) must be
             # loud here, not reported by the next unrelated launch check in
             # the process as its own (2026-09-05: torch's, in the compiled
-            # branch — "invalid device ordinal" on an fp16 op).
+            # branch - "invalid device ordinal" on an fp16 op).
             DeviceAllocator.clear_last_error()
             try:                            # the count, said beside the refusal; its own refusal said instead
                 seen = f"the process sees {DeviceAllocator.device_count()} device(s)"
@@ -355,7 +355,7 @@ class DeviceAllocator:
             raise RuntimeError(f"set_device({device_id}) refused by the runtime (error {ret}) — {seen}")
         # C2 cache maintenance: a runtime-only switch to a device other
         # than the cached one breaks the "runtime AND Triton both point
-        # at the cached idx" invariant — invalidate so the next
+        # at the cached idx" invariant - invalidate so the next
         # ensure_launch_device performs the full sync. Switching to the
         # cached device itself keeps the pair coherent (Triton's driver
         # device is untouched here).
@@ -405,7 +405,7 @@ class DeviceAllocator:
         does not see, or a runtime that refuses, raises `DeviceQueryFailed`.
 
         The planner's door to the machine as it IS. `DeviceState.free_mb` was
-        `capacity - used_mb` with `used_mb` the plan's own accounting — on a
+        `capacity - used_mb` with `used_mb` the plan's own accounting - on a
         discrete card nothing ever read what another process holds, so a plan
         that fitted the card whole was accepted while a neighbour held 18 GB
         of it, and died at its first allocation (five of five runs, V100-32GB,
@@ -421,7 +421,7 @@ class DeviceAllocator:
 
         Used by the triton weight loader to place a CPU-staged lazy
         component on the emptiest card (the loop GPU may have just
-        unloaded). Pure runtime-API — cudaGetDeviceCount + cudaSetDevice +
+        unloaded). Pure runtime-API - cudaGetDeviceCount + cudaSetDevice +
         cudaMemGetInfo via ctypes; no torch (R33). The previously-current
         device is restored before returning. 0 on a host with one device or
         none; a device the runtime refuses to describe raises
@@ -445,7 +445,7 @@ class DeviceAllocator:
         """`[(ordinal, total_bytes)]` for every device THIS PROCESS can see.
 
         The ordinals come back usable as-is in `cuda:<i>`, because the whole
-        walk goes through the GPU RUNTIME — so `CUDA_VISIBLE_DEVICES` applies
+        walk goes through the GPU RUNTIME - so `CUDA_VISIBLE_DEVICES` applies
         to it, exactly as it applies to every allocation made afterwards.
 
         That is the entire point of the method. `nvidia-smi` answers the same
@@ -454,10 +454,10 @@ class DeviceAllocator:
         allocates on it is reading one namespace and writing another, and the
         two agree only on an unpinned host. `tests/unit/kernels/
         test_prefill_determinism.py` did exactly that and asked for `cuda:2`
-        under `CUDA_VISIBLE_DEVICES=0` (2026-09-17) — a red that had nothing
+        under `CUDA_VISIBLE_DEVICES=0` (2026-09-17) - a red that had nothing
         to do with its subject, on a card that was simply not there.
 
-        Pure runtime API through ctypes — cudaGetDeviceCount + cudaSetDevice +
+        Pure runtime API through ctypes - cudaGetDeviceCount + cudaSetDevice +
         cudaMemGetInfo, no torch (R33). The previously-current device is
         restored and the fast-path cache invalidated, as in
         `most_free_device`, whose inline copy of this loop this replaces.
@@ -538,8 +538,8 @@ class DeviceAllocator:
         # "No hardware profile yet" (Prism has not stashed it) is NOT
         # "explicitly unbounded": return 0 for this call without caching, so
         # the cap resolves once the profile exists. The readers live one
-        # layer up (kernels/wrappers.py); the import is function-scoped —
-        # no import cycle at load — and the profile global is Prism's.
+        # layer up (kernels/wrappers.py); the import is function-scoped -
+        # no import cycle at load - and the profile global is Prism's.
         try:
             prof = DeviceAllocator._stashed_hardware_profile()
             if prof is None or not getattr(prof, "devices", None):
@@ -552,7 +552,7 @@ class DeviceAllocator:
         if frac > 0:
             total = DeviceAllocator.device_total_bytes(dev)   # a refused read rises: never an unbounded pool (qa)
             # A limit imposed on the process (`set_limit`: an application's rung, a census) is the device the
-            # plan was sized for: the pool parks a fraction of IT, as it would on a card of that size — measured
+            # plan was sized for: the pool parks a fraction of IT, as it would on a card of that size - measured
             # 2026-10-27, mochi-1-preview triton at the 8 GB rung on a 32 GB card parked its 9 GB text encoder
             # arena (cap 16 GB) and peaked at 22.6 GB where a card of 8 GB would have freed it
             limit = DeviceAllocator._imposed_bytes(dev)   # the card the application holds this process to
@@ -641,7 +641,7 @@ class DeviceAllocator:
             return 0
         # an expandable range's free chunks stay mapped: the next component's tensors are their pages, and a driver
         # allocation that needs them (a weight arena, a refused segment) reclaims what it needs at its refusal
-        # (`malloc_direct`). Unmapped here, they were mapped back at once — SANA-Video 16g: 65 calls between its
+        # (`malloc_direct`). Unmapped here, they were mapped back at once - SANA-Video 16g: 65 calls between its
         # phases, 47 737 unmaps and as many maps, +26 s (2026-11-02)
         return DeviceAllocator._pool_flush(dev)
 
@@ -656,8 +656,8 @@ class DeviceAllocator:
 
         The engine proper never calls this: a process has one device runtime
         for its whole life. It exists because test processes legitimately
-        replace one, and because the alternative — a free-list that outlives
-        the runtime it belongs to — surfaced as an order-dependent numeric
+        replace one, and because the alternative - a free-list that outlives
+        the runtime it belongs to - surfaced as an order-dependent numeric
         failure in an unrelated kernel, which is the worst way for it to be
         found.
         """
@@ -675,8 +675,8 @@ class DeviceAllocator:
     def set_limit(nbytes: Optional[int], dev: Optional[int] = None) -> None:
         """Hold this process to a card of `nbytes` on device `dev` (None: every device), or lift the limit (`nbytes`
         None). The allocator then behaves as such a card does: a malloc that would carry what it holds from the driver
-        (live and pooled) past the limit less the runtime's own context is refused as that card refuses it — the pool
-        flushed, the malloc retried, then a named OutOfDeviceMemory — and the pool parks its fraction of the limit, not of
+        (live and pooled) past the limit less the runtime's own context is refused as that card refuses it - the pool
+        flushed, the malloc retried, then a named OutOfDeviceMemory - and the pool parks its fraction of the limit, not of
         the physical card."""
         if nbytes is not None and int(nbytes) < 0:
             raise ValueError(f"set_limit: a memory limit is a byte count >= 0 or None, not {nbytes!r}")
@@ -713,7 +713,7 @@ class DeviceAllocator:
         """The backend's allocation-refused status when `nbytes` more would take this process past the budget its
         device grants (`DeviceMemory.budget`), for a backend whose driver does not refuse there itself
         (`supports("budget_refusal")`: Metal, whose buffers draw on the memory the whole machine shares; its host
-        buffers draw on the same budget); None otherwise. The ONE account decides — the device keeps none."""
+        buffers draw on the same budget); None otherwise. The ONE account decides - the device keeps none."""
         if not dm.supports("budget_refusal"):
             return None
         rc, cap = dm.budget()
@@ -737,7 +737,7 @@ class DeviceAllocator:
         """The expandable pool's chunk on `dev`: the RULE for the card's memory class (`memory.chunk_rule`, its
         `chunk_rule.yml`) when the class has an entry; else the hardware profile's measured `vmm_chunk_bytes` (the
         class measured once at its first launch, `facts_probe.vmm_chunk_bytes`; 0 = the device has no VMM). No profile
-        installed (a tool, a test): 0. A class with no rule whose profile states no measurement: refused by name —
+        installed (a tool, a test): 0. A class with no rule whose profile states no measurement: refused by name -
         never a chunk the code chose."""
         from nbxtensor.memory import chunk_rule
         prof = DeviceAllocator._stashed_hardware_profile()
@@ -760,7 +760,7 @@ class DeviceAllocator:
     @staticmethod
     def use_expandable(dev: int, chunk: int, range_bytes: Optional[int] = None) -> None:
         """Set `dev`'s large class before its first allocation: an expandable range of `chunk` bytes, or the driver
-        segments (`chunk` 0) — the chunk probe's replay (`memory.trace_replay`), which measures each candidate in its
+        segments (`chunk` 0) - the chunk probe's replay (`memory.trace_replay`), which measures each candidate in its
         own process; a run reads the profile's measured fact instead (`_range_vmm`). `range_bytes`: the range's size
         (the replayed card's; a run's is the profile's card). A chunk on a device that cannot map is refused by name."""
         if chunk <= 0:
@@ -849,15 +849,15 @@ class DeviceAllocator:
     @staticmethod
     def _range_map(dev: int, v, pairs) -> bool:
         """Map the (range, chunk) pairs: a physical chunk created and mapped for each, counted live. A card that
-        refuses (the imposed rung, the device budget, the driver) gets ONE reclaim — a synchronisation, then every
-        mapped chunk lying whole inside a free block unmapped and released, and the driver segments flushed — and the
+        refuses (the imposed rung, the device budget, the driver) gets ONE reclaim - a synchronisation, then every
+        mapped chunk lying whole inside a free block unmapped and released, and the driver segments flushed - and the
         mapping is retried; False when it still refuses."""
         reclaimed = False
         dm = _rt.device_memory()
         _t0 = time.perf_counter() if pairs else 0.0
         # the physical chunks this mapping's reclaim took back, KEPT to be mapped again where this mapping needs them: a
         # remap is a map + an access grant, where a release then a create paid the driver's allocation of the bytes
-        # again (SANA-Video 16g: 2 852 chunks of 32 MiB created over a run, 10.6 s of its mapping — vmm_v100.md);
+        # again (SANA-Video 16g: 2 852 chunks of 32 MiB created over a run, 10.6 s of its mapping - vmm_v100.md);
         # whatever this mapping leaves unused goes back to the driver before it returns
         spare: list = []
         try:
@@ -921,7 +921,7 @@ class DeviceAllocator:
     @staticmethod
     def _range_reclaim(dev: int, need: Optional[int] = None, keep: Optional[list] = None) -> int:
         """ONE synchronisation of `dev`, then the mapped chunks lying whole inside free blocks of its ranges unmapped and
-        released (nothing a kernel may still read: the work is drained) — the highest addresses first, until `need`
+        released (nothing a kernel may still read: the work is drained) - the highest addresses first, until `need`
         bytes are given back (None: all of them), the driver segments flushed when the chunks were not enough. The
         bytes given back. `keep`: the handles are appended there instead of released (a range mapping's own reclaim)."""
         DeviceAllocator.device_synchronize(dev)
@@ -941,7 +941,7 @@ class DeviceAllocator:
     @staticmethod
     def _oom(dev: int, nbytes: int, ret: int, dm) -> "OutOfDeviceMemory | DeviceUnreadable":
         """The named refusal of `nbytes` on `dev` (the driver's code `ret`): what was live, what the pool held, what the
-        driver had free — or `DeviceUnreadable` when the driver read is 0/0 (device unreadable / no context)."""
+        driver had free - or `DeviceUnreadable` when the driver read is 0/0 (device unreadable / no context)."""
         DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
         # Diagnostic: how much live + how big the pool was at OOM time.
         live_now = DeviceAllocator._cuda_live_bytes.get(dev, 0)
@@ -1038,7 +1038,7 @@ class DeviceAllocator:
         Default path: synchronous cudaMalloc. The stream-ordered allocator
         (cudaMallocAsync) was prototyped but disabled because its per-
         device memory pools don't grant cross-device peer access by
-        default — freeing a cuda:N pointer from a Python-GC site while
+        default - freeing a cuda:N pointer from a Python-GC site while
         cuda:M is current produced illegal memory accesses on the multi-
         GPU pipeline_parallel path (Qwen3-30B --triton). The synchronous
         path combined with TritonSequence's _deferred batch-release is
@@ -1052,12 +1052,12 @@ class DeviceAllocator:
         CachingAllocator release_cached_blocks → retry).
 
         dev_idx (C3): the CURRENT device index, when the caller already
-        knows it — skips the cudaGetDevice round-trip used purely for
+        knows it - skips the cudaGetDevice round-trip used purely for
         pool/accounting bookkeeping. The caller MUST guarantee the
         runtime current device equals dev_idx (cudaMalloc allocates on
         the current device). None (default) keeps the internal query.
 
-        pooled=False: a block that never enters the pool — taken from the driver (a refusal still flushes the pool and
+        pooled=False: a block that never enters the pool - taken from the driver (a refusal still flushes the pool and
         retries) and handed straight back to it when freed. A component's weight arena (`ComponentArena`): large and
         held for a whole component or segment; pooled, the small tensors that outlive it split it once freed and pin
         it whole (mochi-1-preview triton at the 8 GB rung, 2026-10-28: 3 553 MB of freed blocks held by ~19 MB of
@@ -1070,7 +1070,7 @@ class DeviceAllocator:
         dev = dev_idx if dev_idx is not None else DeviceAllocator.get_device()
 
         # The large class in the device's expandable range (R16, `memory.vmm`): blocks of one reserved address range,
-        # chunks mapped as it grows, whole free chunks unmapped at a refusal — no driver segment, so no remainder a
+        # chunks mapped as it grows, whole free chunks unmapped at a refusal - no driver segment, so no remainder a
         # live neighbour pins keeps its pages (Wan2.1-I2V triton 16g, 2026-11-01).
         if DeviceAllocator._pool_enabled and pooled and DeviceAllocator._POOL.cls(nbytes) == LARGE \
                 and DeviceAllocator._range_vmm(dev) is not None:
@@ -1101,7 +1101,7 @@ class DeviceAllocator:
         # its half rule (memory/pool.py), no segment is pinned by a block smaller than its free remainder, so what a
         # refused malloc flushes is whole. 164e89dc flushed the pool before every growth instead (Sana_1600M_4Kpx
         # triton on a V100-16GB, lot 2026-10-28: 4.5 GB parked in 12 split segments beside 9.4 GB alive refused a
-        # 2.96 GB convolution) — and emptied the small free segments the scalars then carved large blocks for: Allegro
+        # 2.96 GB convolution) - and emptied the small free segments the scalars then carved large blocks for: Allegro
         # triton 16g, gate 2026-11-01, 4.4 GB of free blocks in pinned segments refused a 2.5 GB gelu.
         grown = DeviceAllocator._POOL.grow_size(nbytes) if DeviceAllocator._pool_enabled and pooled else nbytes
         ptr_obj = ctypes.c_void_p()
@@ -1110,8 +1110,8 @@ class DeviceAllocator:
 
         # No reclaim-and-retry of the hot loops' deferred dead-tensor queues here
         # (ZERO FALLBACK, 2026-10-11). That rescue drained the queue on a refused
-        # malloc and retried — `[NBX_OOM_RECLAIM] freed ...` 1 279 times in one
-        # 16 GB Allegro run — so a plan that did not leave room for the queue ran
+        # malloc and retried - `[NBX_OOM_RECLAIM] freed ...` 1 279 times in one
+        # 16 GB Allegro run - so a plan that did not leave room for the queue ran
         # anyway. Prism now PRICES the queue (`PrismSolver._deferred_drain_mb`, the
         # vendor profile's `memory.deferred_drain_cliff_bytes`), and a malloc refused
         # with the queue inside its price is a plan defect, raised below and named
@@ -1177,7 +1177,7 @@ class DeviceAllocator:
         the allocation's own retired-address entry goes), no live byte counted, no interceptor consulted, no driver
         called; logged at debug. Without a generation (an owner that records none) the free is the
         address's, as before: a retired address that no new allocation took is still a no-op (`free_direct`), but a
-        reused one cannot be told from the new block — every owner in the library passes its generation."""
+        reused one cannot be told from the new block - every owner in the library passes its generation."""
         if generation is not None and generation != DeviceAllocator._device_generation.get(device, 0):
             DeviceAllocator._dead_free(ptr, device, generation)
             return
@@ -1230,7 +1230,7 @@ class DeviceAllocator:
         driver's internal heap intact (avoids fragmenting it with the
         churn of small/medium tensors typical of a diffusion forward
         pass). Live byte counters stay unchanged because the block is
-        STILL allocated from the driver's POV — it just sits in the
+        STILL allocated from the driver's POV - it just sits in the
         pool waiting to satisfy the next compatible malloc. cudaFree
         eventually fires from _pool_flush() on OOM-retry or from
         release_cached().
@@ -1246,7 +1246,7 @@ class DeviceAllocator:
         # A pointer issued by a runtime that no longer exists.
         #
         # Its memory went when that runtime did, so there is nothing to give
-        # back — and both of the things this function otherwise does would be
+        # back - and both of the things this function otherwise does would be
         # wrong: parking it hands a dead address to the next allocation, and
         # freeing it asks the CURRENT runtime to release something it never
         # issued, which it correctly refuses and loudly. Drop the bookkeeping
@@ -1286,7 +1286,7 @@ class DeviceAllocator:
             cap = DeviceAllocator._pool_parked_cap(dev)
             if cap and cached > cap:
                 # a range's free chunks stay mapped (they are the next request's pages): they are unmapped only at a
-                # refusal (`_range_reclaim`), as torch's expandable segments release only on an out-of-memory — an unmap
+                # refusal (`_range_reclaim`), as torch's expandable segments release only on an out-of-memory - an unmap
                 # here needed a device synchronisation at every free over the cap (Allegro triton 16g's VAE: 3x slower)
                 DeviceAllocator._POOL.evict(dev, cached - cap, DeviceAllocator._segment_to_driver)
             if not DeviceAllocator._pool_enabled:
@@ -1298,13 +1298,13 @@ class DeviceAllocator:
         alloc_dev = DeviceAllocator._cuda_ptr_device.pop(ptr, None)
         if alloc_dev is None and ptr in DeviceAllocator._retired_ptrs:
             # an address of a device given back, freed by an owner that carries no generation: no record of it is left
-            # (`retire_device`) and no new allocation took it (that would have recorded it), so it is the dead one —
+            # (`retire_device`) and no new allocation took it (that would have recorded it), so it is the dead one -
             # its memory went with the context; the driver of the new one is never asked to free it
             DeviceAllocator._dead_free(ptr, *DeviceAllocator._retired_ptrs[ptr])
             return
         _rc = _rt.device_memory().free(ptr)
         if _rc not in (None, 0):
-            # Finalizer context — raising here cascades through GC; a
+            # Finalizer context - raising here cascades through GC; a
             # LOUD print preserves the sticky-error surfacing site.
             _log.error(f"[NBX-CUDA-ERROR] cudaFree rc={_rc} ptr={ptr:#x} "
                        f"dev={alloc_dev} — sticky async error surfaced at "
@@ -1330,7 +1330,7 @@ class DeviceAllocator:
 
     @staticmethod
     def bind_mapped(ptr: int, nbytes: int) -> None:
-        """Make `nbytes` of a file mapping at host address `ptr` readable by kernels IN PLACE — on a unified
+        """Make `nbytes` of a file mapping at host address `ptr` readable by kernels IN PLACE - on a unified
         device only (one pool: the GPU reads the mapping's pages, nothing is copied). A discrete device has no
         such address space: refused by name. Registered in the range table, so `holds()` knows the range."""
         if _rt.gpu_backend() != "metal":
@@ -1416,7 +1416,7 @@ class DeviceAllocator:
     def register_host_pinned(ptr: int, nbytes: int) -> None:
         """Page-lock `nbytes` of existing host memory at `ptr` (the backend's `host_register`), accounted as a pinned
         allocation is: in `holds()`'s ranges (device-mapped under UVA) and in the pinned live / peak bytes.
-        `unregister_host_pinned` undoes it. A backend without the primitive is refused by name — the caller asks
+        `unregister_host_pinned` undoes it. A backend without the primitive is refused by name - the caller asks
         `supports("host_register")` first."""
         if not _rt.device_memory().supports("host_register"):
             raise RuntimeError(f"host memory registration unsupported on backend {_rt.gpu_backend()!r}")
@@ -1468,7 +1468,7 @@ class DeviceAllocator:
                 DeviceAllocator._raw_free_host_pinned(ptr)
 
     # ------------------------------------------------------------------
-    # Accounting API — use instead of cudaMemGetInfo for per-NeuroBrix
+    # Accounting API - use instead of cudaMemGetInfo for per-NeuroBrix
     # observability (cudaMemGetInfo returns device-wide numbers
     # including other processes, which is useless for debugging a
     # specific zero3 leak).
@@ -1626,7 +1626,7 @@ class DeviceAllocator:
         """Copy memory. kind: 0=H2H, 1=H2D, 2=D2H, 3=D2D.
 
         NOTE (NVIDIA API-sync-behavior spec): for D2D the "synchronous"
-        cudaMemcpy performs NO host-side synchronization — the copy is
+        cudaMemcpy performs NO host-side synchronization - the copy is
         enqueued on the calling device's legacy stream and the host
         returns immediately. Lifetime of src/dst must be guaranteed by
         stream ordering, never by host program order.
@@ -1657,7 +1657,7 @@ class DeviceAllocator:
         """Synchronize current GPU device. Waits for all pending GPU ops.
 
         RAISES on a nonzero return: cudaDeviceSynchronize returns any
-        prior async error (sticky semantics) — discarding it hid the
+        prior async error (sticky semantics) - discarding it hid the
         true poisoning site of the multi-GPU error-700 class behind the
         next checked malloc (R16 research, 2026-07-24)."""
         rt = _rt.gpu_runtime()
@@ -1686,7 +1686,7 @@ class DeviceAllocator:
     #
     # Handles are opaque ctypes.c_void_p values surfaced as Python ints
     # (0 is the default/NULL stream). Keep them in Python state; do not
-    # re-wrap them on each use — ctypes creates a fresh opaque object
+    # re-wrap them on each use - ctypes creates a fresh opaque object
     # each call.
     # ------------------------------------------------------------------
 
@@ -1720,7 +1720,7 @@ class DeviceAllocator:
         """Read-and-reset the runtime's sticky "last error". A refused call
         (an ordering event asked for an interval, a peer pair that cannot be
         enabled) leaves its code there, and the next unrelated launch check
-        in the process — torch's, in the compiled branch — reports it as its
+        in the process - torch's, in the compiled branch - reports it as its
         own (found 2026-09-05: `invalid device ordinal` on an fp16 op after
         the stopwatch refusal test). Every expected refusal clears it."""
         rt = _rt.gpu_runtime()
@@ -1786,7 +1786,7 @@ class DeviceAllocator:
 
     @staticmethod
     def _range_add(base: int, nbytes: int) -> None:
-        """Register a live range for `holds()` — O(log n) insert, kept sorted
+        """Register a live range for `holds()` - O(log n) insert, kept sorted
         so a launch pays one bisect and never a re-sort."""
         if base not in DeviceAllocator._range_size:
             bisect.insort(DeviceAllocator._range_bases, base)
@@ -1901,7 +1901,7 @@ class DeviceAllocator:
         this engine actually wants. It is not a micro-optimisation: recording
         a timing-enabled event costs **9.5 us** on this rig against ~1 us for
         an ordering-only one, because the runtime has to place a clock read
-        in the stream and keep the result addressable. Measured 2026-09-03 —
+        in the stream and keep the result addressable. Measured 2026-09-03 -
         it was 28 % of a cross-GPU collective's entire host cost.
 
         Pass timing=True (the default, kept for compatibility) only when the
@@ -2009,7 +2009,7 @@ class DeviceAllocator:
         the runtime's elapsed-time query is undefined across devices because
         each device has its own clock domain. To time a multi-device
         collective, record both events on one device's stream and make that
-        stream `stream_wait_event` on the other devices' completion events —
+        stream `stream_wait_event` on the other devices' completion events -
         then the interval covers the critical path without ever comparing
         two clocks.
 
@@ -2037,7 +2037,7 @@ class DeviceAllocator:
     def can_access_peer(src_dev: int, dst_dev: int) -> bool:
         """Whether `src_dev` can address `dst_dev`'s memory directly.
 
-        False does not mean a copy will fail — it means the driver will
+        False does not mean a copy will fail - it means the driver will
         stage it through host memory, at host-link speed rather than
         interconnect speed. A runtime that refuses the question is refused by
         name, never read as "no peer": the one door every caller asks through
@@ -2074,7 +2074,7 @@ class DeviceAllocator:
         outcomes are memoised: a rig whose cards have no direct links must
         not re-ask on every hand-off.
 
-        A `False` here is not an error — the copy still works, the driver
+        A `False` here is not an error - the copy still works, the driver
         just routes it through host memory. It is 2.4x slower at 4 KB and
         8.7x slower at 34 MB on this rig (measured 2026-09-03).
         """
@@ -2140,7 +2140,7 @@ class DeviceAllocator:
         """Set GPU device for Triton JIT context. Zero torch. Universal.
 
         Uses cudaSetDevice (runtime) + Triton's own driver API.
-        Does NOT call cuCtxSetCurrent — that conflicts with the runtime
+        Does NOT call cuCtxSetCurrent - that conflicts with the runtime
         context on multi-GPU systems.
 
         C2 fast path: called before every kernel launch, so when the
@@ -2159,7 +2159,7 @@ class DeviceAllocator:
         #    binds the runtime's primary context of the current device at each
         #    launch; only the differential arm (NBX_LAUNCHER=triton) still
         #    drives upstream's launcher, whose driver must be told (and whose
-        #    backend probes import torch — R33, universal since 2026-09-05).
+        #    backend probes import torch - R33, universal since 2026-09-05).
         if os.environ.get("NBX_LAUNCHER", "nbx").lower() == "triton":
             import triton.runtime.driver
             from nbxtensor.backend import c_compiler

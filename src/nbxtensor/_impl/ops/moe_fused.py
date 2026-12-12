@@ -42,13 +42,13 @@ _HALF = (DType.float16, DType.bfloat16)
 
 class StackedSlabPromotion:
     """A `fetch` for a stacked-slab expert reader that brings a host-resident stacked expert slab to the activation's
-    device ONCE and WHOLE — one dense H2D per slab — before the per-expert views are cut from it. Promoting the views
+    device ONCE and WHOLE - one dense H2D per slab - before the per-expert views are cut from it. Promoting the views
     instead (`fused_moe`'s per-weight promotion) would copy each expert's non-dense half on its own: 2E host-side
     strided copies and 3E transfers per call.
 
     `per_call` turns True when a slab was promoted: the views then point into memory that lives for THIS call only,
     and the caller hands that to `fused_moe(weights_per_call=...)` so its zero3 rules stay in charge (no pointer-table
-    cache entry for per-call addresses, the promoted lists released in the call's frame) — a reused address must never
+    cache entry for per-call addresses, the promoted lists released in the call's frame) - a reused address must never
     meet a stale table."""
 
     def __init__(self, fetch, device_idx: int):
@@ -83,7 +83,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     activations' device.
 
     gate_scores: the router's logits [tokens, E], None when the routing is supplied (`topk_indices` and
-    `topk_weights` together, [tokens, top_k]: a multi-gate layer's blend, consumed verbatim — `norm_topk_prob` is then
+    `topk_weights` together, [tokens, top_k]: a multi-gate layer's blend, consumed verbatim - `norm_topk_prob` is then
     not applied). hidden_states: [tokens, K] or [B, S, K]. gate/up/down_weights: one weight per expert ([N, K] /
     [K, N] linear layout, or int4-g128 `QuantizedTensor`s), on devices or on the host (promoted for this call).
     weights_per_call: the caller promoted them for this call (`StackedSlabPromotion`): no cached table, released
@@ -116,7 +116,7 @@ def _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weigh
         raise RuntimeError("MoE fused: hidden_states is None")
     # EVERY path reaches an expert's weights through the [E] int64 pointer table (`memory.pointer_tables`): the SIMT
     # decode bands and the grouped GEMM load an address and bitcast it to a pointer. A backend that cannot read through
-    # such a pointer returns ZEROS with no exception and no warning — measured on triton-ext, where the band's gateup
+    # such a pointer returns ZEROS with no exception and no warning - measured on triton-ext, where the band's gateup
     # stage wrote nothing and the two stages after it faithfully combined nothing. The gate sits above the path choice
     # because every path shares the defect.
     if not backend_loads_pointers_from_memory():
@@ -163,7 +163,7 @@ def _log_memory(c: _Call, stage: str) -> None:
 
 def _promote(c: _Call) -> None:
     """Host experts brought to the activations' device for THIS call (zero3): they must be there before a table bakes
-    their addresses, and their table is built per call — the promoted copies are freed at the call's end and a later
+    their addresses, and their table is built per call - the promoted copies are freed at the call's end and a later
     allocation may reuse their addresses, which a cached table would then serve stale."""
     if c.memory_log:
         _log_memory(c, "pre-promote")
@@ -199,7 +199,7 @@ def _shape_and_route(c: _Call, hidden, gate_scores, topk_indices, topk_weights, 
 
 def _blended_routing(c: _Call, topk_indices, topk_weights):
     """A multi-gate layer's routing as the graph blended it (each gate's softmax, top-k and normalisation already run,
-    blended by per-token modality masks): taken verbatim — a top-k here would discard the modality selection, a
+    blended by per-token modality masks): taken verbatim - a top-k here would discard the modality selection, a
     normalisation would normalise twice. The indices as int64, which the alignment and the split op read."""
     indices = topk_indices
     if indices.nbx_dtype != DType.int64:
@@ -254,7 +254,7 @@ def _host_reader(experts):
 
 
 def _decode_on_card(c: _Call):
-    """One token through a store-served layer: the residency runs on the card (the store's `decode_on_card`) — no
+    """One token through a store-served layer: the residency runs on the card (the store's `decode_on_card`) - no
     routing read back, no host decision, the same launches at every token (the step replays)."""
     sdev = c.store.device_idx
     hidden, scores, indices = _onto(c, sdev, c.hidden, c.flat_scores, c.flat_indices)

@@ -1,9 +1,9 @@
 """The shadow device: the library run with no device in sight, so an application can enumerate every kernel key a
-model forms without running it (the engine's launch census) — moved from the engine's census, M2 and the shadow lot.
+model forms without running it (the engine's launch census) - moved from the engine's census, M2 and the shadow lot.
 
 `install_shadow(devices)` turns the process into a shadow, once: the allocator's direct device operations, streams, events and
 queries answer without a driver (`malloc` hands out addresses that address nothing), the launcher launches nothing,
-an autotuned kernel's `run` is `shadow_launch` here (nothing), and a value read answers a benign value — or, for a small array
+an autotuned kernel's `run` is `shadow_launch` here (nothing), and a value read answers a benign value - or, for a small array
 the tensor was made from on the host, its real one. Nothing is installed by itself, and a real run never records
 anything here.
 
@@ -83,7 +83,7 @@ def _noop(*_a, **_k):
 
 def _dtype_name(d) -> str:
     """A dtype read by its NAME, never by `str()` of it: `DType` is an `IntEnum`, and `str()` of one renders
-    `DType.bool_` on Python 3.10 and `9` on 3.11 — a match on `"bool" in str(dtype)` holds on one interpreter only."""
+    `DType.bool_` on Python 3.10 and `9` on 3.11 - a match on `"bool" in str(dtype)` holds on one interpreter only."""
     return str(getattr(d, "name", d)).lower()
 
 
@@ -100,7 +100,7 @@ def _item_value(dtype):
 def _host_of(t):
     try:
         return _HOST_VALUES.get(int(t.data_ptr()))
-    except Exception:  # noqa: BLE001 — a tensor without a pointer has no host value
+    except Exception:  # noqa: BLE001 - a tensor without a pointer has no host value
         return None
 
 
@@ -191,7 +191,7 @@ def _shadow_allocator(
 ):
     """The direct device operations (an interceptor installed later, a replay recording, still stands in front of
     them as it does in a real run), and the whole driver surface: syncs, streams, events, peer access, host-pinned
-    memory, device queries. A path not listed here fails LOUDLY (no device) — never silently.
+    memory, device queries. A path not listed here fails LOUDLY (no device) - never silently.
     Returns `(saved, saved_rt_dm, saved_pool_cached, prev_current)` read from `vars(DA)` for scoped undo."""
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.pool import SegmentPool
@@ -294,7 +294,7 @@ def _from_numpy_shadow(arr, dtype=None, device=None):
         a = np.asarray(arr)
         if a.nbytes <= _HOST_VALUE_CAP_BYTES:
             _HOST_VALUES[int(t.data_ptr())] = np.array(a, copy=True)
-    except Exception:  # noqa: BLE001 — a value without a pointer is a device value
+    except Exception:  # noqa: BLE001 - a value without a pointer is a device value
         pass
     return t
 

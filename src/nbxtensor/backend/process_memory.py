@@ -1,10 +1,10 @@
-"""What THIS process holds on a device, as the driver attributes it to our context — never the card's free/total, which
+"""What THIS process holds on a device, as the driver attributes it to our context - never the card's free/total, which
 counts every other process (the desktop, a browser, another model) as ours (the maintainer 2026-11-02 09:50: a profile
 fact a neighbour can falsify is not a fact; runtime_growth.json for Allegro-TI2V read 7 430 MB with another run on the
 card, 654 MB alone).
 
 CUDA: NVML's per-process accounting (`nvmlDeviceGetComputeRunningProcesses_v3`, `usedGpuMemory` of our pid), the device
-found by its PCI bus id (`cudaDeviceGetPCIBusId` of the process's ordinal — NVML numbers the physical cards, the runtime
+found by its PCI bus id (`cudaDeviceGetPCIBusId` of the process's ordinal - NVML numbers the physical cards, the runtime
 the visible ones). A backend without such an accounting (HIP, Metal) or a driver that does not report it answers None.
 
 For the one-time hardware-profile context measurement (`measure_runtime_context`), per-process NVML is primary whenever
@@ -129,7 +129,7 @@ def process_device_bytes(device: int) -> Optional[int]:
         if infos[i].pid == me:
             used = int(infos[i].usedGpuMemory)
             # NVML_VALUE_NOT_AVAILABLE (all bits set): the driver does not report it (a container without the pid
-            # namespace, a WDDM device) — no reading, never a guess
+            # namespace, a WDDM device) - no reading, never a guess
             return None if used >= (1 << 64) - 1 else used
     return 0                                     # no context of ours on that device yet
 

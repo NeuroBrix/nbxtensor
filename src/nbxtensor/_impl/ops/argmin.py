@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Argmin — pure @triton.jit kernels. Extracted from FlagGems.
+"""Argmin - pure @triton.jit kernels. Extracted from FlagGems.
 
 Three-kernel approach:
   argmin_kernel_1: per-block min reduction (flat tensor, dim=None)

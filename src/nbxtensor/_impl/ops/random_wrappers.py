@@ -218,7 +218,7 @@ def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
 
 
 # ===========================================================================
-# RNG OPS — Random number generation via Triton kernels
+# RNG OPS - Random number generation via Triton kernels
 # ===========================================================================
 
 def _launch_state_rng(kernel, output: Tensor, n: int, *, stateless_kernel=None) -> None:

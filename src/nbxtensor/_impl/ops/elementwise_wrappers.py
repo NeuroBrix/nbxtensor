@@ -213,7 +213,7 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 # A run of a Triton sequence (both engines say so at entry, `begin_run`): the
 # caches that live for one run empty here. `_ROPE_TABLES`: the step's rotary
-# tables widened ONCE per run — the graph hands every layer its own view of one
+# tables widened ONCE per run - the graph hands every layer its own view of one
 # base tensor, and each layer widened it again (2 × the layer count a token).
 # Keyed by the base object's identity, held strongly for the run so the id
 # cannot be reused; a later view of another base is another entry; nothing
@@ -444,7 +444,7 @@ def _promote_int_unary(x):
     """Float-math unary ops (rsqrt/sqrt/log/exp/reciprocal/...) promote integer
     or bool input to float32, matching PyTorch type promotion. Without it the
     kernel computes in the integer dtype AND Tensor.empty_like keeps the int
-    output — e.g. rsqrt(int64 2) truncates 0.7071 to 0, which silently collapsed
+    output - e.g. rsqrt(int64 2) truncates 0.7071 to 0, which silently collapsed
     the Kokoro AdainResBlk1d residual `(h + sc) * rsqrt(2)` to all-zeros (the
     rsqrt(2) constant was built as an int64 scalar; torch auto-promotes it).
     No-op for tensors already in a floating dtype."""
@@ -475,7 +475,7 @@ def abs_wrapper(x) :
         # abs of a complex tensor is the REAL magnitude sqrt(re^2 + im^2). The
         # element-wise float path below is doubly wrong for complex64: empty_like
         # keeps the complex dtype AND the kernel runs over x.numel() interleaved
-        # [re,im] floats (|interleaved float|, not the magnitude) — half the
+        # [re,im] floats (|interleaved float|, not the magnitude) - half the
         # storage, mis-typed output, heap corruption. Exposed by the Kokoro iSTFT
         # source STFT (abs of _fft_r2c) feeding generator.noise_convs. Computed
         # R33-pure from the stride-2 real/imag views.
@@ -506,10 +506,10 @@ def reciprocal(x) :
 
 
 def pow_wrapper(x, exponent) :
-    # aten::pow has four forms — the base and/or exponent may be a scalar:
+    # aten::pow has four forms - the base and/or exponent may be a scalar:
     #   tensor ** scalar  → fused kernel (fast path)
     #   scalar ** tensor  → e.g. 10000.0 ** (arange/dim), the sinusoidal/RoPE
-    #                       frequency base (Flex DiT) — a**b = exp(b·ln a)
+    #                       frequency base (Flex DiT) - a**b = exp(b·ln a)
     #   tensor ** tensor  → exp(b·ln a)
     #   scalar ** scalar  → constant
     # All non-fast cases route through exp/mul/log (R33-pure, no torch).
@@ -590,7 +590,7 @@ def ceil_wrapper(x):
 
 
 def floor_divide_wrapper(a, b):
-    """aten::floor_divide — floor(a / b), result in a's dtype.
+    """aten::floor_divide - floor(a / b), result in a's dtype.
 
     Two integer operands divide in the integers (`_int_divide`), exact at every magnitude. A
     float operand uses the float division (floor(a/b) is the ATen semantic, no exactness cliff
@@ -653,7 +653,7 @@ def trunc_wrapper(x):
 
 
 # ===========================================================================
-# BINARY ELEMENT-WISE WRAPPERS — use universal launch layer
+# BINARY ELEMENT-WISE WRAPPERS - use universal launch layer
 # ===========================================================================
 
 def _complex_addsub(a, b, alpha: float, is_sub: bool):
@@ -661,7 +661,7 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
 
     The plain float add/sub kernels broadcast the interleaved [re,im] storage of
     a complex tensor on the wrong stride (they treat it as flat floats, so re/im
-    misalign across operands when shapes differ — e.g. the Wan rotary-embedding
+    misalign across operands when shapes differ - e.g. the Wan rotary-embedding
     freqs grid, built by broadcasting complex per-axis freqs [T,1,1,d]+[T,H,W,1]).
     Routing through view_as_real appends the [.,2] real/imag axis (broadcasts as
     2==2), keeping re aligned with re and im with im. R33-pure.
@@ -695,7 +695,7 @@ def add(a, b, alpha: float = 1.0) :
     # kernel that reads `bias[offset % feat_dim]` instead of materializing
     # an 8 GiB contiguous expand of the bias. Sana 4Kpx VAE add::88
     # (`mul::58::out_0 (1, 4096, 4096, 128) + bias (128)`) is the
-    # canonical case — saves an 8 GiB transient that otherwise crowds
+    # canonical case - saves an 8 GiB transient that otherwise crowds
     # out the rms_norm output during the post-pixel_shuffle chain.
     if (not _core._is_scalar(b)
             and hasattr(a, '_dtype') and hasattr(b, '_dtype')
@@ -750,7 +750,7 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     Used by op-level tiling for residual adds where Prism's liveness
     analysis proved that one input has its last use at this op (so its
     buffer can be safely reused as output, avoiding a 3rd allocation).
-    Saves up to N bytes per call where N = output tensor size — on
+    Saves up to N bytes per call where N = output tensor size - on
     Sana 4Kpx VAE residual adds at (1, 128, 4096, 4096) fp32 this is
     8 GiB per call.
 
@@ -772,7 +772,7 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     # `tl.load/store(target_ptr + offset, ...)` which assumes target
     # is contiguous in memory. If target is a non-contiguous view
     # (permute, transpose, slice with stride), flat indexing reads/
-    # writes wrong addresses — silent corruption. The caller's "last-
+    # writes wrong addresses - silent corruption. The caller's "last-
     # use" liveness analysis from Prism does not check contiguity.
     # Pre-fix on Sana 4Kpx VAE: residual adds at op 649+ (add::69
     # onward) showed +1.3% rel divergence introducing horizontal-
@@ -788,7 +788,7 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     # Dtype alignment. In-place semantics require writing into target's
     # buffer, so target's dtype is the result dtype. If `other` is at a
     # different precision, cast it (the cast allocates a transient sized
-    # like other — same VRAM cost as a non-in-place add only when other
+    # like other - same VRAM cost as a non-in-place add only when other
     # < target dtype). If target is NARROWER than other, in-place would
     # lose precision: fall back to the standard non-in-place `add` so the
     # standard `_wider_dtype` upcast path kicks in.
@@ -889,7 +889,7 @@ def div(a, b, rounding_mode=None) :
     # aten::div carries an optional rounding_mode kwarg ("floor"/"trunc",
     # e.g. the SD3-class pos_embed crop offset (max-h)//2 builds as
     # div(rounding_mode=floor) on a 0-dim int64). Routed onto the
-    # existing bricks — floor_divide_wrapper's fp64 int discipline for
+    # existing bricks - floor_divide_wrapper's fp64 int discipline for
     # floor, the same composition with trunc for trunc.
     if rounding_mode == "floor":
         return floor_divide_wrapper(a, b)
@@ -1042,7 +1042,7 @@ def _reduction_2d_tile() -> tuple:
 
     `min` and `max` over a dim return a value AND its index, so their reduce
     carries a pair. A backend may need the whole tile to fit its threadgroup
-    to aggregate one — the same property that governs `argmax` — and the
+    to aggregate one - the same property that governs `argmax` - and the
     threadgroup is `num_warps * 32`, which is why the warp count belongs to
     the tile. Absent key / no profile -> the adopted values.
     """
@@ -1061,7 +1061,7 @@ def _reduction_2d_tile() -> tuple:
 
 def isin_wrapper(elements, test_elements, *, invert: bool = False,
                  assume_unique: bool = False):
-    """aten::isin — elementwise membership test.
+    """aten::isin - elementwise membership test.
 
     elements      : Tensor (any int dtype), shape (...)
     test_elements : Tensor (same dtype), shape (K,) typically small
@@ -1069,7 +1069,7 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
 
     Small-op fast path: D2H both, numpy.isin on host, H2D the bool mask.
     Typical sizes in audio models are elements=(1, S<=2048), test_elements<=4K
-    — a handful of microseconds on CPU. No torch imports.
+    - a handful of microseconds on CPU. No torch imports.
     """
     import numpy as np
     elements_np = _core._nbx_to_numpy(elements.contiguous())
@@ -1077,7 +1077,7 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
     out_np = np.isin(elements_np, test_np,
                      assume_unique=bool(assume_unique),
                      invert=bool(invert))
-    # isin is a boolean membership predicate — return a true bool_ Tensor so
+    # isin is a boolean membership predicate - return a true bool_ Tensor so
     # downstream bool-aware ops recognise it. Staging through uint8 (the earlier
     # workaround) lost the bool-ness: bitwise_not's `nbx_dtype == bool_` guard
     # then missed and did a raw byte complement (~0 -> 255) instead of the LOGICAL
@@ -1118,7 +1118,7 @@ def invoke_silu_and_mul(input_tensor, M, N):
 
 
 def _row_matrix(t):
-    """`t` as an (M, N) matrix over its last dim, WITHOUT a copy when its rows are evenly strided — the last dim
+    """`t` as an (M, N) matrix over its last dim, WITHOUT a copy when its rows are evenly strided - the last dim
     unit-stride and every leading dim mergeable into one row axis, as a split of a fused projection's last dim is (the
     gate and up halves of a SwiGLU: (B, S, N) views of a (B, S, 2N) buffer, row stride 2N). A copy otherwise. The
     kernels reading it take its row stride. Copied unconditionally, the two halves of mochi-1-preview's (2, 7 950,
@@ -1187,7 +1187,7 @@ def swiglu_fused_wrapper(gate, up):
 
 
 def rope_fused_wrapper(q_raw, k_raw, cos, sin):
-    """Fused RoPE (Liger-style rotate_half) — applies to Q and K in one launch.
+    """Fused RoPE (Liger-style rotate_half) - applies to Q and K in one launch.
 
     Replaces the graph chain slice×4 + neg×2 + cat×2 + mul×4 + add×2 (plus
     the per-side _to_copy done downstream) with a single call to
@@ -1212,15 +1212,15 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
         sin = sin.view(sin.shape[0], sin.shape[2], sin.shape[3])
 
     # The kernel computes in Q's dtype. A table WIDER than Q (fp32 tables, fp16 Q:
-    # the decode case) is rounded to it on load — round-to-nearest, the stored
+    # the decode case) is rounded to it on load - round-to-nearest, the stored
     # cast's conversion; the tables lie in [-1, 1], so the protected fp16 clamp
-    # never applied — and the per-layer cast copy this replaces (TinyLlama: 44 a
+    # never applied - and the per-layer cast copy this replaces (TinyLlama: 44 a
     # token) is gone. A table NARROWER than Q (fp16 tables, fp32 Q: Sana's Gemma-2
     # encoder) is widened here, once per run (`_widened_once_per_run`). JUSTIFIED
     # COPY, 2 per run, no longer 2 per layer:
     # widened on load, the fp32 rotation's fused multiply-add moved with the
     # convert before it (1 ulp on a sixth of the elements, 2026-09-07), and an
-    # explicit fma matched the fp32 path but not the fp16 one — the arithmetic
+    # explicit fma matched the fp32 path but not the fp16 one - the arithmetic
     # stays the plain expression, and the values arrive as they did. K is rotated
     # in place, so a K of another dtype than Q needs a buffer of Q's dtype.
     target_dt = q_raw.dtype
@@ -1284,7 +1284,7 @@ def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None) -> Tensor:
     """bfloat16 patterns (a 2-byte integer tensor holding the raw bits) to float16 on the device: the one device
     conversion of the pair, through float32 (`ops/dtype_convert.bf16_to_fp16_kernel`).
 
-    `out`: a float16 tensor of the same number of elements to write into — the SAME buffer as `src` converts in
+    `out`: a float16 tensor of the same number of elements to write into - the SAME buffer as `src` converts in
     place (both are two bytes an element, and each element is read before it is written); none: a new tensor."""
     N = src.numel()
     dst = out if out is not None else _nt.empty(src._shape, DType.float16,
@@ -1317,7 +1317,7 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 
 
 # ===========================================================================
-# PHASE 2 WRAPPERS — Extracted from FlagGems reference
+# PHASE 2 WRAPPERS - Extracted from FlagGems reference
 # ===========================================================================
 
 def le(a, b) :
@@ -1353,7 +1353,7 @@ def remainder_wrapper(a, b) :
 
 
 # ===========================================================================
-# PHASE 3 — Simple element-wise wrappers
+# PHASE 3 - Simple element-wise wrappers
 # ===========================================================================
 
 def exp2_wrapper(x) :
@@ -1411,7 +1411,7 @@ def isnan_wrapper(x) :
 def nan_to_num_wrapper(x, nan: float = 0.0,
                        posinf: float = 3.4028235e+38,
                        neginf: float = -3.4028235e+38, inplace: bool = False) :
-    """`inplace`: write over a contiguous `x` (an element-wise map: each element read once, then written) — the math
+    """`inplace`: write over a contiguous `x` (an element-wise map: each element read once, then written) - the math
     attention's probabilities, whose copy was one more [B*H, Tq, Tk] buffer at its peak."""
     x = x.contiguous()
     output = x if inplace else _nt.empty_like(x)
@@ -1433,7 +1433,7 @@ def threshold_wrapper(x, threshold: float, value: float) :
 
 
 # ===========================================================================
-# PHASE 4 — Full coverage wrappers
+# PHASE 4 - Full coverage wrappers
 # ===========================================================================
 
 # ---------------------------------------------------------------------------
@@ -1474,7 +1474,7 @@ def bitwise_and_wrapper(a, b) :
     # form silently ignored broadcasting: bitwise_and([1,1,S,1], [1,1,1,S])
     # (the T5 extended-attention-mask outer product q_valid & k_valid, Allegro
     # text_encoder) returned the elementwise diagonal [1,1,S,1] instead of
-    # [1,1,S,S] — same numel, so no OOB crash — and the downstream expand
+    # [1,1,S,S] - same numel, so no OOB crash - and the downstream expand
     # stretched the q-valid column over the key axis: NO key masking, every
     # real token attended all pad tokens in every T5 layer (triton cond-branch
     # 35.8% drift vs compiled at native, uncond clean because the empty-prompt
@@ -1522,7 +1522,7 @@ def bitwise_not_wrapper(x) :
 def logical_and_wrapper(a, b) :
     # _prepare_comparison = the universal binary contract with a bool output
     # (dtype align, device align, BROADCAST, contiguous). Same broadcast fix
-    # as bitwise_and_wrapper — the former form silently ignored broadcasting.
+    # as bitwise_and_wrapper - the former form silently ignored broadcasting.
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
@@ -1609,7 +1609,7 @@ def min_wrapper(x, dim=None, keepdim=False):
         set_device(x_perm)
         # The kernel writes the value AND its index (ATen's min.dim returns
         # both); the wrapper passed four arguments to a five-argument kernel
-        # — a latent defect on a path no model of the zoo exercised, found by
+        # - a latent defect on a path no model of the zoo exercised, found by
         # the kernel reference bank (2026-09-05).
         min_kernel[grid](x_perm, out, out_index, M, N,
                          BLOCK_M=_red_bm, BLOCK_N=_red_bn,
@@ -1652,7 +1652,7 @@ def max_wrapper(x, dim=None, keepdim=False):
         set_device(x_perm)
         # The kernel writes the value AND its index (ATen's max.dim returns
         # both); the wrapper passed four arguments to a five-argument kernel
-        # — a latent defect on a path no model of the zoo exercised, found by
+        # - a latent defect on a path no model of the zoo exercised, found by
         # the kernel reference bank (2026-09-05).
         max_kernel[grid](x_perm, out, out_index, M, N,
                          BLOCK_M=_red_bm, BLOCK_N=_red_bn,
@@ -1667,7 +1667,7 @@ def max_wrapper(x, dim=None, keepdim=False):
 
 
 # ---------------------------------------------------------------------------
-# Bincount — small histogram for MoE routing
+# Bincount - small histogram for MoE routing
 # ---------------------------------------------------------------------------
 
 def bincount_wrapper(x, minlength: int = 0):
@@ -1685,7 +1685,7 @@ def bincount_wrapper(x, minlength: int = 0):
 
 
 # ---------------------------------------------------------------------------
-# Sort (radix sort — complex, uses Triton radix sort kernels)
+# Sort (radix sort - complex, uses Triton radix sort kernels)
 # ---------------------------------------------------------------------------
 
 def sort_wrapper(x, dim: int = -1,
@@ -1744,7 +1744,7 @@ def sort_wrapper(x, dim: int = -1,
     ex_cumsum = hist_cumsum.to(DType.int32)
 
     # Double buffers. The sweep kernel CARRIES the associate array (the
-    # argsort indices) through the radix passes — it never synthesizes
+    # argsort indices) through the radix passes - it never synthesizes
     # initial positions, so the buffer must start as arange(n) PER ROW
     # (R33-pure via the triton arange kernel). First live firing (the
     # Ming windowed-ViT argsort) exposed the old init: an empty (0, n)
@@ -1769,14 +1769,14 @@ def sort_wrapper(x, dim: int = -1,
     tile_prefix = _nt.empty((m, num_bins, sweep_grid_n), device=x.device, dtype=DType.int32)
 
     # Stage 2: sweep per radix pass. OUT_N is the STATUS row stride the
-    # kernel indexes with pid_n ∈ [0, sweep_grid_n) — it must be the CTA
+    # kernel indexes with pid_n ∈ [0, sweep_grid_n) - it must be the CTA
     # count along n, never n itself (the old call passed n: every status
     # write past bin 0 landed out of the (m, bins, sweep_grid_n) buffer).
     for i in range(n_passes):
         status.fill_(0)
         set_device(arr_in)
         # THREE launches, not one. The single-kernel form carried a decoupled
-        # lookback — a cross-CTA spin — which Triton does not order and Metal
+        # lookback - a cross-CTA spin - which Triton does not order and Metal
         # does not make co-resident: measured wrong from n=2049 (the first size
         # past one 2048 tile), losing elements. `cumsum_wrapper` in this file
         # already does its cross-tile scan as separate launches and is correct
@@ -1795,7 +1795,7 @@ def sort_wrapper(x, dim: int = -1,
         arr_in, arr_out = arr_out, arr_in
         indices_in, indices_out = indices_out, indices_in
 
-    # Values keep x's shape (clone lineage); indices were built (m, n) —
+    # Values keep x's shape (clone lineage); indices were built (m, n) -
     # fold them back to the input shape for the aten::sort contract.
     return arr_in, indices_in.view(x.shape)
 
@@ -1803,7 +1803,7 @@ def sort_wrapper(x, dim: int = -1,
 def logical_xor_wrapper(a, b) :
     # The universal binary contract (dtype align, device align, BROADCAST,
     # contiguous) like logical_and / logical_or: the former form read a
-    # broadcast operand flat past its end — 34 % of the bank's broadcast
+    # broadcast operand flat past its end - 34 % of the bank's broadcast
     # case was wrong (found by the reference bank, 2026-09-05).
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
@@ -1921,7 +1921,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
     # that hole.
     #
     # Widening the chunk trades the merge tile for stage-1 work, which
-    # is a k-iteration reduction rather than a sort — measured flat at
+    # is a k-iteration reduction rather than a sort - measured flat at
     # 1.1 s up to CHUNK 8192. Partitioning does not change the answer:
     # the top-k of the per-chunk top-k's IS the global top-k for any
     # partition. Only the index chosen among exactly-tied values can
@@ -2010,7 +2010,7 @@ def _select_draw_device(device) -> None:
 
 
 def _stream_draw(kind, shape, dtype, device):
-    """A seeded run's draw (nbxtensor/random/rng_stream: the vendor's CPU stream, continued in consumption order — the same
+    """A seeded run's draw (nbxtensor/random/rng_stream: the vendor's CPU stream, continued in consumption order - the same
     values the compiled branch draws), as a Tensor of `dtype` on `device`; None when the run has no seed."""
     from nbxtensor.random import rng_stream
     if not rng_stream.active():
@@ -2044,11 +2044,11 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
 
 
 # ===========================================================================
-# ANGLE — atan2(imag, real) for complex tensors
+# ANGLE - atan2(imag, real) for complex tensors
 # ===========================================================================
 
 # ===========================================================================
-# SCALED DOT-PRODUCT ATTENTION — Dao-AILab Flash Attention v2 Triton kernel
+# SCALED DOT-PRODUCT ATTENTION - Dao-AILab Flash Attention v2 Triton kernel
 #
 # Reference: Dao-AILab/flash-attention flash_attn_triton.py
 # Kernel: ops/flash_attention.py (extracted from same source)
@@ -2056,12 +2056,12 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
 
 # Cache of zero-bias buffers for the no-mask flash attention path. The
 # kernel always reads bias from memory (BIAS_TYPE="vector"|"matrix" only)
-# to guarantee bit-equivalent MMA selection across configurations — a
+# to guarantee bit-equivalent MMA selection across configurations - a
 # tl.zeros in-register was empirically shown to produce a different MMA
 # than a tl.load on Volta SIMT (and likely on AMD CDNA), so every call
 # without an explicit mask is routed through tl.load via this shared
 # zero buffer. Cache key = (device_idx, seqlen_q, seqlen_k, dtype). One
-# allocation per distinct shape per device — typically caps at 2-4 keys
+# allocation per distinct shape per device - typically caps at 2-4 keys
 # per inference session. Memory: ~4-16 MB total for typical attention
 # shapes, negligible vs model weights.
 _zero_bias_cache: dict = {}
@@ -2074,7 +2074,7 @@ def _get_zero_bias(device_idx, seqlen_q, seqlen_k, dtype):
     [1, seqlen_k] zero row, expanded to [seqlen_q, seqlen_k] with
     stride_q = 0. The kernel reads the bias through its strides and only
     requires unit stride on the KEY axis (offs_n is indexed with implicit
-    stride 1), so the query axis can broadcast freely — exactly the same
+    stride 1), so the query axis can broadcast freely - exactly the same
     trick the wrapper already uses for key-padding masks. A materialized
     [Sq, Sk] zero matrix is fatal at video-native scale: Allegro 720p×88f
     self-attention is 79200×79200 fp32 = 25 GB for a tensor of ZEROS
@@ -2096,7 +2096,7 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     0.0 for positions k <= q + (seqlen_k - seqlen_q), -inf otherwise.
 
     Materialized via memory so the flash kernel reads it through
-    tl.load — same physical path as user-provided explicit masks.
+    tl.load - same physical path as user-provided explicit masks.
     Required for numerical parity: Triton compiles tl.where(constexpr,
     0, -inf) and tl.load(memory) with different IR optimization
     passes, propagating to different MMA selections downstream.
@@ -2130,7 +2130,7 @@ def clear_bias_caches() -> None:
     rows. Both persist for the process lifetime otherwise. In a cold CLI run
     that is negligible (a handful of shapes), but a warm serve that sweeps
     many sequence lengths accumulates one materialized [Sq, Sk] tensor per
-    distinct length — unbounded growth that the runtime never reclaimed
+    distinct length - unbounded growth that the runtime never reclaimed
     (audit #2 F7). This hook is called from the single memory-cleanup
     surface (`MemoryManager.unload_weights`), so eviction rides the same
     phase boundaries as weight unload (encoder→loop→VAE, request teardown).
@@ -2138,7 +2138,7 @@ def clear_bias_caches() -> None:
     within a diffusion loop `unload_weights` is not called per step, so the
     hot reuse of a single bias table is untouched.
 
-    R33-pure: clears two Python dicts of Tensors — no torch, no compute.
+    R33-pure: clears two Python dicts of Tensors - no torch, no compute.
     The dropped Tensor refs trigger their finalizers (cudaFree) once the
     caller's per-device sync in `unload_weights` has completed.
     """
@@ -2189,7 +2189,7 @@ def angle_wrapper(x) :
 
 
 # ===========================================================================
-# FFT — Pure Triton Cooley-Tukey radix-2 implementation
+# FFT - Pure Triton Cooley-Tukey radix-2 implementation
 # ===========================================================================
 
 def _next_power_of_2(n: int) -> int:
@@ -2200,7 +2200,7 @@ def _next_power_of_2(n: int) -> int:
 
 
 # ===========================================================================
-# COMPLEX — tensor creation from real/imag parts
+# COMPLEX - tensor creation from real/imag parts
 # ===========================================================================
 
 def complex_wrapper(real, imag) :
@@ -2220,7 +2220,7 @@ def complex_wrapper(real, imag) :
 
 
 # ============================================================================
-# LSTM — triton-pure aten::lstm (mirror of F.lstm / cuDNN, the compiled ref).
+# LSTM - triton-pure aten::lstm (mirror of F.lstm / cuDNN, the compiled ref).
 # Level-1 R33-pure: Tensor + Triton wrappers only (zero torch, zero NumPy
 # compute). Per-step recurrence assembled from mm/sigmoid/tanh/add/mul; a fused
 # @triton.jit LSTM is the deferred level-2 optimisation. Replaces the parakeet
@@ -2240,7 +2240,7 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
     mm/bmm accumulate in fp32 (Triton tl.dot) → matches cuDNN's fp16 math.
 
     The fp16 precision contract does NOT reach the recurrence: the calibration that grants it observed the graph's
-    ops, and an LSTM is ONE graph op whose internal products it never saw — their state is carried through T steps,
+    ops, and an LSTM is ONE graph op whose internal products it never saw - their state is carried through T steps,
     and fp16 stores there drift the recurrence (Kokoro-82M's predictor, 2026-10-26: the speech became gibberish under
     the contract, correct with it off inside this function only). The products run under the conservative store.
     """

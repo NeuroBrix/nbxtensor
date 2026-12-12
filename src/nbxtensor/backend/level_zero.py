@@ -10,7 +10,7 @@ Sources, read 2026-11-06:
   (`asm["spv"]`, `ZE_MODULE_FORMAT_IL_SPIRV`) built with `metadata.build_flags`, rebuilt once with
   `-cl-intel-256-GRF-per-thread` when the build fails or the kernel spills past 1000 bytes with no GRF mode chosen
   (driver.c, `compileLevelZeroObjects`); the kernel created with ZE_KERNEL_FLAG_FORCE_RESIDENCY; a work-group of
-  `num_warps * threads_per_warp`, refused past the device's `maxTotalGroupSize`; the arguments set by index — the
+  `num_warps * threads_per_warp`, refused past the device's `maxTotalGroupSize`; the arguments set by index - the
   kernel's own, then the global- and profile-scratch pointers, then, when the kernel uses shared local memory, one
   argument of that size and no value (driver.c `_launch`: `sycl::local_accessor`; compute-runtime `setArgSlm` reads
   the size only). Intel launches through a SYCL queue; the Level Zero launch below is that ABI on an in-order
@@ -165,7 +165,7 @@ def result_name(rc: int) -> str:
 class IntelDeviceError(RuntimeError):
     """A Level Zero call the Intel device or its driver refused: `call` (the function), `result` (the ze_result_t by
     name), `log` (the module's build log, when the call built one) and `device` (the runtime's index of the device
-    the call was made on — the one this thread had current — or None when the call belongs to no device). An
+    the call was made on - the one this thread had current - or None when the call belongs to no device). An
     application decides on this TYPE and on `result` what a refusal means for it, never on a message's text."""
 
     def __init__(self, message: str, call: str, rc: int, log: str = "", device: Optional[int] = None) -> None:
@@ -226,14 +226,14 @@ def _gpu_devices(lib) -> list:
 
 def _described(device_id: int) -> bool:
     """Whether a device file lists the PCI id: a GPU none describes has no compile target (a Tiger Lake iGPU: Intel's
-    Triton names none), so it is no device of this runtime — never the backend's device 0, never its probe's answer."""
+    Triton names none), so it is no device of this runtime - never the backend's device 0, never its probe's answer."""
     from nbxtensor.backend import device_files
     return device_files.for_pci_id("intel", int(device_id)) is not None
 
 
 @functools.lru_cache(maxsize=1)
 def level_zero_device_available() -> bool:
-    """Whether the system's Level Zero loader opens and reports at least one GPU — the backend probe
+    """Whether the system's Level Zero loader opens and reports at least one GPU - the backend probe
     (`backend.runtime.gpu_backend`): a loader with no Intel GPU behind it does not name the backend."""
     lib = load_library()
     return lib is not None and bool(_gpu_devices(lib))
@@ -517,7 +517,7 @@ class LevelZeroRuntime:
     def driver_version(self, index: Optional[int] = None) -> str:
         """The driver version as SYCL's Level Zero adapter states it (intel/llvm, unified-runtime level_zero
         common/platform.cpp): Intel's version string (zeIntelGetDriverVersionString) when the driver exports it, else
-        driverVersion read as | 31-24 major | 23-16 minor | 15-0 build | — what Intel's compiler parses (is_lts)."""
+        driverVersion read as | 31-24 major | 23-16 minor | 15-0 build | - what Intel's compiler parses (is_lts)."""
         drv = ctypes.c_void_p(self._drivers[self._current if index is None else index])
         fn = ctypes.c_void_p()
         if self.lib.zeDriverGetExtensionFunctionAddress(drv, b"zeIntelGetDriverVersionString", ctypes.byref(fn)) == 0 \
@@ -536,7 +536,7 @@ class LevelZeroRuntime:
 
     def mem_get_info(self, out_free, out_total) -> int:
         """Total: the device's memory heaps (zeDeviceGetMemoryProperties). Free: the memory the device can still
-        allocate (`ze_device_usablemem_size_ext_properties_t`, chained to its properties) — refused with
+        allocate (`ze_device_usablemem_size_ext_properties_t`, chained to its properties) - refused with
         ZE_RESULT_ERROR_UNSUPPORTED_FEATURE when the driver does not answer it, never a guess."""
         n = ctypes.c_uint32(0)
         rc = self.lib.zeDeviceGetMemoryProperties(self.device(), ctypes.byref(n), None)
@@ -750,7 +750,7 @@ EXTENSION_FACTS = {
 def device_extensions(device_id: int, lib=None) -> list:
     """The OpenCL extensions of the Intel GPU whose PCI device id is `device_id`, asked of the OpenCL ICD
     (clGetDeviceInfo CL_DEVICE_EXTENSIONS, the device matched by CL_DEVICE_ID_INTEL of cl_intel_device_attribute_query)
-    — what Intel's Triton asks through SYCL. Refused by name when the ICD or the device is not there."""
+    - what Intel's Triton asks through SYCL. Refused by name when the ICD or the device is not there."""
     if lib is None:
         for name in OPENCL_LIBS:
             try:
@@ -796,7 +796,7 @@ def device_extensions(device_id: int, lib=None) -> list:
 
 def device_file_for(device_id: int):
     """(name, description) of the library's Intel device file whose `pci_device_ids` hold `device_id`; refused by
-    name when none does — the facts Level Zero does not answer are never guessed."""
+    name when none does - the facts Level Zero does not answer are never guessed."""
     from nbxtensor.backend import device_files
     found = device_files.for_pci_id("intel", device_id)
     if found is not None:

@@ -1,4 +1,4 @@
-"""index_put — pure @triton.jit kernel.
+"""index_put - pure @triton.jit kernel.
 
 Scatter-write `values` into `out` at positions given by a single 1-D
 advanced index tensor on the leading dim (the form decomposed-ATen
@@ -70,14 +70,14 @@ def index_put_kernel(
     code, predicated on that lane, and the word is read at the next sync or device-to-host read. No `debug=True`
     and no `tl.device_assert`: Triton's debug mode also arms its integer-overflow sanitizer over the index
     arithmetic, a hot-path cost (2026-12-03),
-    where torch's index_put raises — the FlagGems-lineage kernel wrote
+    where torch's index_put raises - the FlagGems-lineage kernel wrote
     through it to memory outside the tensor, silently
     (D-GATHER-SCATTER-OOB-SILENT, promoted to correctness 2026-09-02).
 
     (History: a device assert is discarded on Metal, measured 2026-09-10.) Here
     that was not a wrong value, it was the WRITE ITSELF: the store's mask
     was `off < N` alone, so `dst = row * T + t` with an out-of-range row
-    wrote outside the tensor — 8 floats past the end of a 24-float
+    wrote outside the tensor - 8 floats past the end of a 24-float
     tensor in the eight-float reproducer. Two things close it. The
     address is made legal before it is used, so nothing outside the
     tensor is touched in the interval before the refusal arrives (on

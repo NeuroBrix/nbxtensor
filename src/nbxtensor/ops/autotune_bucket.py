@@ -1,14 +1,14 @@
 """The bucket of a request-dependent dimension in an autotune key.
 
-the maintainer's decision (2026-09-21): request-dependent dimensions — a prefill's token count,
-a decode's key length, a convolution's spatial extents and batch — are BUCKETED in the
+the maintainer's decision (2026-09-21): request-dependent dimensions - a prefill's token count,
+a decode's key length, a convolution's spatial extents and batch - are BUCKETED in the
 launcher's key. The bucket selects the configuration; the kernel still runs the true size
 with its masks. Without it a census can only cover the requests it is shown, a 57-token
 prompt meets a key nobody certified, and zero miss at verification can never be true.
 
 The ladder is DATA, on the vendor profile (`autotune.buckets`), chosen by measurement the
 way the tile unit was (`tools/bucket_loss.py`, owed-proofs 2026-09-21): on Volta, both
-memory classes, matmul M and the SDPA scores' batched GEMM — exact under 64 (the batched
+memory classes, matmul M and the SDPA scores' batched GEMM - exact under 64 (the batched
 GEMM's optimum moves with every size there: up to 16.7 % lost inside a 16-wide bucket),
 then 16-step to 256, 32-step to 1024, 128-step to 8192, 512-step beyond: 0.0 % median and
 maximum loss against the per-size optimum, where powers of two lost up to 26.9 %.
@@ -17,8 +17,8 @@ A profile that is BOUND but declares no ladder is REFUSED, not quietly bucketed 
 Answering "exact" there is a silent degradation dressed as a default: it produces a key
 explosion with no error, and it hid for a day that the ladder had been added to
 nvidia/volta.yml alone while all twenty-six other profiles carried none (found 2026-09-22 by
-the schema gate, not by a run). An UNBOUND profile — `{}`, no target matched, the census
-behind its door before `install()` — is a different condition and still keys exact; that one
+the schema gate, not by a run). An UNBOUND profile - `{}`, no target matched, the census
+behind its door before `install()` - is a different condition and still keys exact; that one
 is covered by binding the shadow to its profile, not by a refusal here.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 
 #: Dimensions that are NOT a tensor dimension and never take the profile's `default` ladder: an element-wise launch's
 #: element count is classed by the launch-overhead and bandwidth regimes (four classes on volta and apple_m4_pro), and
-#: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference Apple Silicon host's census, 2026-10-24 12:26) —
+#: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference Apple Silicon host's census, 2026-10-24 12:26) -
 #: five days of certification for one launch tile. A profile without its own ladder for one of these is refused.
 NO_DEFAULT = frozenset({"elements"})
 
@@ -47,7 +47,7 @@ def parse_ladder(rows: Any) -> Ladder:
     """Parsed once per distinct row list: the key of every launch reads the ladder (32 616
     parses in one chatterbox shadow, 2026-09-22)."""
     # the profile hands the same row list on every call: answered by its identity first (the `repr` key below, built
-    # per call, was itself the cost — 2 of 40 decode-step samples of Qwen3-30B-A3B, 2026-10-28); the list is kept so
+    # per call, was itself the cost - 2 of 40 decode-step samples of Qwen3-30B-A3B, 2026-10-28); the list is kept so
     # its id is never reused by another
     hit = _BY_ID.get(id(rows))
     if hit is not None and hit[0] is rows:

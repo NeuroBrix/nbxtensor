@@ -1,19 +1,19 @@
-"""Strided ↔ contiguous copy kernels — N-D scalable, Triton-JIT.
+"""Strided ↔ contiguous copy kernels - N-D scalable, Triton-JIT.
 
 Two operations:
 
-* `strided_copy_kernel`    — read from a non-contiguous (strided) source,
+* `strided_copy_kernel`    - read from a non-contiguous (strided) source,
                              write to a contiguous destination. Used by
                              `Tensor.clone` / `Tensor.contiguous`
                              whenever the source is a view (permute,
                              transpose, narrow, expand, ...).
 
-* `strided_scatter_kernel` — read from a contiguous source, write to a
+* `strided_scatter_kernel` - read from a contiguous source, write to a
                              non-contiguous destination. Used by
                              `Tensor.__setitem__` (KV cache indexed
                              writes into a narrow view).
 
-* `strided_copy_nd_kernel`  — read from a strided source, write to a
+* `strided_copy_nd_kernel`  - read from a strided source, write to a
                              strided destination, converting the dtype on
                              the store with `copy_kernel`'s exact protected
                              fp16 rounding. One launch where `__setitem__`,
@@ -37,7 +37,7 @@ permute all route through the same kernel text.
 Why this matters: the previous version was hardcoded to 5 dims
 (`d0..d4`, `s0..s4`). The wrapper silently dropped higher dims via
 `[1] * (5 - ndim)` returning `[]` for ndim > 5. 6-D PixArt clones
-produced out-of-bounds reads past the source allocation — silently
+produced out-of-bounds reads past the source allocation - silently
 corrupted data (Alpha) or `cudaErrorIllegalAddress` (Sigma), and
 8-D SANA-Video VAE clones had been unreachable entirely.
 """
@@ -143,7 +143,7 @@ def strided_copy_kernel(
     # from the innermost (NDIM-1) outward. At each step, `remaining %
     # d` gives the current-dim index and `remaining // d` feeds the
     # next outer dim. The src_offsets accumulator multiplies each
-    # per-dim index by the source's stride for that dim — this is
+    # per-dim index by the source's stride for that dim - this is
     # what lets the kernel read from a non-contiguous layout while
     # writing contiguously.
     remaining = offsets
@@ -182,7 +182,7 @@ def strided_scatter_kernel(
     Args:
         src_ptr:     Source tensor data pointer (contiguous).
         dst_ptr:     Destination tensor data pointer (may be non-
-                     contiguous — e.g. a narrow view into a KV cache).
+                     contiguous - e.g. a narrow view into a KV cache).
         n_elements:  Total elements to scatter (= dst._numel).
         shape_ptr:   Pointer to NDIM int64 shape values (dst shape).
         stride_ptr:  Pointer to NDIM int64 stride values (dst strides).
@@ -231,7 +231,7 @@ def strided_copy_nd_kernel(
 
     The flat element index is decomposed once into the multi-index and
     each side's offset accumulates its own strides, so any pair of
-    layouts of the same extents copies in one pass — a broadcast source
+    layouts of the same extents copies in one pass - a broadcast source
     (stride 0) included. SATURATE_F16 is the protected float16 downcast
     of `copy_kernel`, the same expression, so a cast through this kernel
     is bit-identical to a cast through `copy_kernel` after `contiguous()`.

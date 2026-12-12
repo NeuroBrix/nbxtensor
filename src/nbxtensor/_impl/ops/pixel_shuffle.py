@@ -1,4 +1,4 @@
-"""Pixel shuffle (sub-pixel convolution) — pure @triton.jit kernel.
+"""Pixel shuffle (sub-pixel convolution) - pure @triton.jit kernel.
 
 Rearranges: [N, C*r*r, H, W] -> [N, C, H*r, W*r]
 
@@ -202,7 +202,7 @@ def pixel_shuffle_broadcast_aware_kernel(
     """
     pid = tl.program_id(0).to(tl.int64)
     # Cast to int64 to support tensors with >= 2^31 elements
-    # (e.g. Sana 4Kpx VAE 1*128*4096*4096 = 2^31 — at INT32_MAX
+    # (e.g. Sana 4Kpx VAE 1*128*4096*4096 = 2^31 - at INT32_MAX
     # boundary; signed int32 multiplication of strides overflows
     # silently and corrupts offsets, producing garbage output).
     idx = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)

@@ -1,29 +1,29 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Vector (SIMT) fp16 GEMV — the decode projection kernel, no tl.dot.
+"""Vector (SIMT) fp16 GEMV - the decode projection kernel, no tl.dot.
 
 Second member of the SIMT decode family (after ops/decode_attn_vec.py,
 adopted 2026-08-23). The FlagGems-ported `mv_kernel` runs the row's
 193 per-token projections at ~280 GB/s effective (7.1 ms/token, 36 us
-per call measured as IN-GRAPH kernel time — launch overhead already
+per call measured as IN-GRAPH kernel time - launch overhead already
 excluded by the CUDA-graph replay, so the cost is kernel structure):
 its (BLOCK_N=64, BLOCK_M=256) fp32 accumulator tile is 64 KB of
 registers per CTA (spill class), and its N/64 grid puts 32 programs on
 80 SMs at N=2048.
 
-The 2026-08-24 web research (R16) says the structure for OUR layout —
+The 2026-08-24 web research (R16) says the structure for OUR layout -
 weights pre-transposed to row-major [N, K], K contiguous per output
-row — is llama.cpp's `mmvf.cu` shape: a program owns a small group of
+row - is llama.cpp's `mmvf.cu` shape: a program owns a small group of
 output rows, its threads stride K with wide vectorized loads, fp32
 scalar accumulators, fixed-order reduction (llama.cpp: warp shuffle +
 smem, deterministic, no atomics; grid = rows). GemLite's Triton GEMV
-splits K across programs and reduces with `tl.atomic_add` — refused
+splits K across programs and reduces with `tl.atomic_add` - refused
 here: run-to-run fp ordering nondeterminism, the exact class the
 replay verify and the drift gate forbid. TRT-LLM's cudaCoreGemm keeps
 all of K inside one block for the same reason.
 
-Triton translation: acc is (BLOCK_N,) — reduced PER K-CHUNK
+Triton translation: acc is (BLOCK_N,) - reduced PER K-CHUNK
 (`tl.sum(a_tile * b_chunk[None, :], 1)`), 256x less register state
 than the (BLOCK_N, BLOCK_K) end-reduced tile; BLOCK_N small (8-16
 rows) so the N-grid alone fills the 80 SMs (N=2048 -> 128-256

@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Product reduction — pure @triton.jit kernels.
+"""Product reduction - pure @triton.jit kernels.
 
 Global reduction via two-pass (mid → result) and dim-specific reduction.
 Extracted from FlagGems (Apache-2.0).

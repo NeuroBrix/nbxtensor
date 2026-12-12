@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Sort — pure @triton.jit radix sort helper kernels.
+"""Sort - pure @triton.jit radix sort helper kernels.
 
 Ported from FlagGems sort (Apache-2.0 license).
 Extracts the uint-conversion helpers and the two main radix sort kernels
@@ -18,16 +18,16 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # --------------------------------------------------------------------------- #
-# Uint conversion helpers — preserve sort order across signed/float types
+# Uint conversion helpers - preserve sort order across signed/float types
 # --------------------------------------------------------------------------- #
 
-# COMPILE-TIME helpers — `@tl.constexpr`, NEVER `@triton.jit`. Upstream
+# COMPILE-TIME helpers - `@tl.constexpr`, NEVER `@triton.jit`. Upstream
 # FlagGems has carried them as constexpr functions since the one-sweep
 # sort's birth commit (e669aee, PR #694); our vendoring delta hardened
 # them into `@triton.jit`, which Triton >= 3.4 structurally rejects (the
 # `_builder`→`_semantic` frontend refactor: a JIT callee compiles as a
 # real typed function, so it can no longer return a dtype object, and
-# `tl.core.get_int_dtype` — a plain undecorated python function — no
+# `tl.core.get_int_dtype` - a plain undecorated python function - no
 # longer resolves from inside JIT). `@tl.constexpr` runs them as plain
 # compile-time python (legal 3.1→3.6), exactly upstream's shape.
 def _unwrap_constexpr(o):
@@ -116,7 +116,7 @@ def convert_to_uint_preserve_order(x, descending: tl.constexpr = False):
 
 
 # --------------------------------------------------------------------------- #
-# Global histogram kernel — counts per-bin occurrences for radix sort
+# Global histogram kernel - counts per-bin occurrences for radix sort
 # --------------------------------------------------------------------------- #
 
 @kernel_identity("sort.radix_sort_histogram")
@@ -135,8 +135,8 @@ def radix_sort_histogram_kernel(
 ):
     """Compute per-bin histograms for radix sort.
 
-    arr_ptr: (m, n) — input data
-    out_ptr: (m, num_passes, r) — histogram output, r = 2^num_bits_per_pass
+    arr_ptr: (m, n) - input data
+    out_ptr: (m, num_passes, r) - histogram output, r = 2^num_bits_per_pass
     """
     pid = tl.program_id(0).to(tl.int64)
     pid_n = pid // m
@@ -170,7 +170,7 @@ def radix_sort_histogram_kernel(
 
 
 # --------------------------------------------------------------------------- #
-# Sweep kernel — scatter elements to sorted positions using decoupled lookback
+# Sweep kernel - scatter elements to sorted positions using decoupled lookback
 # --------------------------------------------------------------------------- #
 
 @kernel_identity("sort.radix_sort_tile_counts")
@@ -194,11 +194,11 @@ def radix_sort_tile_counts_kernel(
     predecessors' flags to learn how many of its bin came before it.
 
     That construction needs forward progress across CTAs and cross-CTA
-    visibility for a `.cg` store, and Triton promises neither — inside a kernel
+    visibility for a `.cg` store, and Triton promises neither - inside a kernel
     it promises nothing about other programs at all. Measured 2026-09-17 on
     triton-ext: correct to exactly 2048 elements (one tile) and wrong from 2049,
     with elements LOST rather than misordered (9 absent at n=2049, 1726 at
-    n=4096) — two tiles computing the same destinations and overwriting each
+    n=4096) - two tiles computing the same destinations and overwriting each
     other, which is what a lookback reading stale flags produces.
 
     The replacement is not a new design. `cumsum_wrapper` in this same tree does
@@ -241,7 +241,7 @@ def radix_sort_tile_prefix_kernel(
 ):
     """Exclusive scan of the per-tile counts, along the TILE axis. Stage 2.
 
-    One program per (batch, bin) row — the rows are independent, and the row is
+    One program per (batch, bin) row - the rows are independent, and the row is
     `num_tiles` long, which is `cdiv(n, 2048)`: small. This is the step the
     lookback was doing inside the scatter, done where Triton actually orders it.
     """
@@ -276,7 +276,7 @@ def radix_sort_scatter_kernel(
     """Scatter elements to their sorted positions. Stage 3.
 
     Identical to the old `radix_sort_sweep_kernel` except that
-    `exclusive_prefix` — how many of this bin lie in EARLIER tiles — is READ
+    `exclusive_prefix` - how many of this bin lie in EARLIER tiles - is READ
     from the scan of stage 2 instead of being discovered by spinning on other
     programs' flags.
     """

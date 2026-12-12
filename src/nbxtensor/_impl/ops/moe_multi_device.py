@@ -6,11 +6,11 @@ whose `device_experts` names the experts each device holds, each device's table 
 
   1. the (token, expert) pairs routed to that device's experts are found on the host, from the routing read back once;
   2. they are aligned by expert on the device, and the aligned ids mapped back to the pairs' positions in the LAYER's
-     flat routing — the kernel reads a pair's score and writes its row at that position;
+     flat routing - the kernel reads a pair's score and writes its row at that position;
   3. the activations and the scores cross to the device, and the three grouped passes run there (gate and up, SwiGLU,
      down weighted by the routing scores) into outputs of the layer's full row count: this device's pairs filled, the
      others zero;
-  4. the device's share of every token — its rows summed over the token's top_k — crosses back and is added on the
+  4. the device's share of every token - its rows summed over the token's top_k - crosses back and is added on the
      activations' device.
 
 The caller decides nothing here but where the experts are (the tables it built from its placement) and passes plain
@@ -95,7 +95,7 @@ def _aligned_at_flat_positions(flat_ids, positions, block_m: int, num_experts: i
 def _swiglu_passes(scores, hidden, tables, dev: int, aligned, dims, dtype):
     """The three grouped passes on one device. The kernel writes a pair's row at its flat position (the sorted id it
     reads) and indexes the scores by it, so the FULL scores are passed and every pass's output holds the layer's
-    `rows` — this device's pairs filled, the others 0. Returns the down pass's [rows, K], weighted by the scores."""
+    `rows` - this device's pairs filled, the others 0. Returns the down pass's [rows, K], weighted by the scores."""
     rows, n_gate, K, top_k = dims
     gate_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
     invoke_fused_moe(hidden, tables.gate_ptrs[dev], gate_out, scores, *aligned, n_gate, K,

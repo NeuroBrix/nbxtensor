@@ -1,4 +1,4 @@
-"""GPU dtype conversion kernels — bf16↔fp16 via bit manipulation.
+"""GPU dtype conversion kernels - bf16↔fp16 via bit manipulation.
 
 Eliminates CPU-side numpy conversion during weight loading.
 Raw bf16 bytes are H2D copied as uint16, then converted on GPU.

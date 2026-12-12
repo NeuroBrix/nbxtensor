@@ -211,7 +211,7 @@ import logging
 _log = logging.getLogger(__name__)
 _POOL_BH, _POOL_BW = 4, 16                # avg_pool2d / max_pool2d
 
-# P-TRITON-LIVE-SET-AUDIT (#37) — conv3d-via-conv2d eager-free threshold.
+# P-TRITON-LIVE-SET-AUDIT (#37) - conv3d-via-conv2d eager-free threshold.
 # The temporal decomposition in _conv3d_via_conv2d materialises several full-
 # resolution copies per temporal-kernel slice (input contiguous-copy, conv2d
 # output, permuted output, accumulator). For large video VAE conv3d (CogVideoX
@@ -222,28 +222,28 @@ _POOL_BH, _POOL_BW = 4, 16                # avg_pool2d / max_pool2d
 # free_device is cudaFree, which blocks until the device is idle for the relevant
 # stream, so dropping a tensor whose producing/consuming kernel just ran is
 # async-safe (no UAF). GATED so small convs (Wan/Mochi/SANA at their validated
-# configs) keep the EXACT prior code path — no relocated free, byte- and
+# configs) keep the EXACT prior code path - no relocated free, byte- and
 # timing-identical. Numerics are unchanged (frees sooner only). 1 GiB default
 # fires only on the multi-GB video-VAE convs.
 _NBX_CONV3D_EAGER_FREE_BYTES = 1 << 30
 
-# Conv3d temporal chunk-streaming — kernel-level tiling INSIDE the wrapper,
+# Conv3d temporal chunk-streaming - kernel-level tiling INSIDE the wrapper,
 # same lever as the conv2d band-streaming above (P-SANA-4KPX Step 1 class).
 # Even with the #37 eager frees, the one-shot temporal decomposition needs
 # several FULL folded transients simultaneously (temporal pad copy, x2 fold,
 # conv2d output incl. band-streaming machinery, permuted copy, accumulator +
-# accumulate transient) — ~4-5x the activation bytes. cuDNN in compiled mode
+# accumulate transient) - ~4-5x the activation bytes. cuDNN in compiled mode
 # needs input + output + a bounded workspace for the same op, so a component
 # Prism correctly sized as "fits" for compiled can OOM in triton only
 # (Allegro-TI2V vae_encoder at 720x1280x12f fp32: 5.66 GB per plane →
 # 30.4 GB live at aten.convolution::1 on a 32 GB V100). Gate, two stages:
-#   1. deterministic floor — the folded transient must exceed
+#   1. deterministic floor - the folded transient must exceed
 #      `tiling_sizes.conv3d_chunk_bytes()` (`conv3d.chunk_bytes`), so
 #      small/validated convs never even query the driver;
-#   2. exact-fit check — the one-shot path's real allocation peak is
+#   2. exact-fit check - the one-shot path's real allocation peak is
 #      compared to driver-free bytes; when it fits, the EXACT one-shot
 #      path runs (byte-identical behavior for every config that is green
-#      today, on any hardware — R23), when it cannot fit (guaranteed OOM)
+#      today, on any hardware - R23), when it cannot fit (guaranteed OOM)
 #      the wrapper streams over temporal output chunks whose per-transient
 #      size is bounded by this same value. (Stage 2 is now Prism's PLAN
 #      decision, `tiling_sizes.conv3d_need` against the op budget.)
@@ -251,7 +251,7 @@ _NBX_CONV3D_EAGER_FREE_BYTES = 1 << 30
 # independent per frame and the per-frame kt accumulation order is
 # preserved, so the math is unchanged.
 
-# Diagnostic trace — when set, every conv2d_wrapper call prints the
+# Diagnostic trace - when set, every conv2d_wrapper call prints the
 # (in_shape, out_shape, kernel, groups, output_MB) so we can see the actual
 # spatial workload arriving in triton mode. Used by P-SANA-4KPX-RUNTIME
 # Step 1 verification on Sana 4Kpx (was the wrapper-internal band-streaming
@@ -261,8 +261,8 @@ _NBX_CONV2D_TRACE = os.environ.get("NBX_CONV2D_TRACE", "0") == "1"
 
 def _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w):
     """The width a convolution's autotune key carries. A convolution whose spatial extent is
-    ONE ROW is a 1-D convolution over a sequence — a vocoder's frames, a mel spectrogram's
-    time axis — and that extent is the request's (a speech of 1 716 tokens and one of 1 856
+    ONE ROW is a 1-D convolution over a sequence - a vocoder's frames, a mel spectrogram's
+    time axis - and that extent is the request's (a speech of 1 716 tokens and one of 1 856
     gave chatterbox's vocoder two different exact keys for every layer, 2026-09-21): it keys
     on the profile's ladder like a GEMM's M, the output width derived from the input's top by
     the convolution's own arithmetic so a certifier synthesising at the top forms the same
@@ -275,7 +275,7 @@ def conv_transpose_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1, output_padding=0, groups=1,
 ):
-    """Transposed convolution — aten::convolution(transposed=True).
+    """Transposed convolution - aten::convolution(transposed=True).
 
     Handles 1D and 2D with groups == 1 via GEMM (`_conv_transpose1d_gemm` /
     `_conv_transpose2d_gemm`) + `col2im1d_kernel` / `col2im2d_kernel`, and
@@ -536,7 +536,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
                 conv2d_wrapper(x2, w2, None, (sh, sw), (ph, pw), (dh, dw), False, 0, groups,
                                out=tap[b].permute(1, 0, 2, 3))
             # each later tap added INTO the sum (the same add kernel, the same order: the same bits): `out + tap` held
-            # the old sum, the tap and the new sum at once — three output-sized buffers where the plan priced one
+            # the old sum, the tap and the new sum at once - three output-sized buffers where the plan priced one
             # (mochi-1-preview's VAE at the 8 GB rung, 1.5 GB each, 2026-10-28)
             out = tap if out is None else _ew.add_inplace_nbx(out, tap)
             tap = None
@@ -602,7 +602,7 @@ def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1
 
 def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
                                dt, dh, dw, groups, frame_bytes):
-    """Temporal chunk-streaming variant of _conv3d_via_conv2d — identical
+    """Temporal chunk-streaming variant of _conv3d_via_conv2d - identical
     math, bounded live set (`tiling_sizes.conv3d_need` is the gate).
 
     Streams the folded batch axis (B*T_out frames) in chunks sized so each
@@ -610,7 +610,7 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
     spatial conv2d is independent and the kt accumulation runs in the same
     kti order with the same operand values as the one-shot path, so the
     result is numerically equivalent (launch shapes differ, which may pick
-    different autotune configs — same class of variation as the conv2d
+    different autotune configs - same class of variation as the conv2d
     band-streaming). Live set: temporal pad copy + final 5D output +
     ~3 chunk-sized transients, vs ~4-5 full folds for the one-shot path.
     R33-pure (Tensor slice/permute/reshape/add + conv2d_wrapper +
@@ -671,13 +671,13 @@ def _conv_bias_inplace(output, bias):
     """Per-channel conv bias, IN PLACE on the wrapper's own fresh output.
 
     Every conv-family wrapper ended with `add(output, bias.view(1,-1,1,1))`
-    — an out-of-place broadcast allocating a SECOND full-size map per
+    - an out-of-place broadcast allocating a SECOND full-size map per
     biased convolution. Measured cost: 2450 MB of the 8008 MB tile peak on
     real-esrgan-x8 @1024 (malloc trace, 2026-09-21). The in-place contract
     holds by construction at all four call sites: `output` is the
     wrapper's own fresh contiguous NCHW allocation with no other consumer.
     The bias is cast to the output's dtype (the standard add's wider-dtype
-    rule would upcast the full map instead — the very copy this removes).
+    rule would upcast the full map instead - the very copy this removes).
     Fixed launch config: no autotune key, nothing for any census.
     """
     from nbxtensor._impl.ops.conv2d import conv2d_bias_inplace_kernel
@@ -723,7 +723,7 @@ def conv2d_wrapper(
     re-enters this same wrapper with a smaller H, so the recursion bottoms
     out automatically. The full output stays allocated for downstream
     consumers."""
-    # Transposed convolutions (1D or 2D) — route BEFORE the 1D delegation, which
+    # Transposed convolutions (1D or 2D) - route BEFORE the 1D delegation, which
     # historically dropped the transposed/output_padding flags (Kokoro F0/N
     # ConvTranspose1d was computed as a regular strided conv → halved instead of
     # doubled the frame axis).
@@ -744,7 +744,7 @@ def conv2d_wrapper(
     assert weight.ndim == 4
 
     # ATen broadcasts single-element stride/padding/dilation lists over
-    # both spatial dims (padding="valid" convs record [0] — the
+    # both spatial dims (padding="valid" convs record [0] - the
     # MiniCPM-o NaViT patch_embedding hit exactly that as an
     # IndexError here; same contract as the builder-side estimator).
     if isinstance(stride, (list, tuple)):
@@ -776,7 +776,7 @@ def conv2d_wrapper(
             f"{tuple(weight.shape)}, stride ({stride_h}, {stride_w}), padding ({pad_h}, "
             f"{pad_w}), dilation ({dil_h}, {dil_w}) -> out_h={out_h}, out_w={out_w}")
 
-    # Self-managed dtype doctrine — VRAM-preserving (different from the
+    # Self-managed dtype doctrine - VRAM-preserving (different from the
     # mm/bmm/addmm doctrine which is accumulation-overflow-protected).
     #
     # mm/bmm/addmm: deep matmul stacks risk fp16 accumulation overflow.
@@ -790,13 +790,13 @@ def conv2d_wrapper(
     #   is VRAM (4096×4096 spatial tensors). We therefore:
     #     - skip Step 1 (no input upcast)
     #     - Step 2 narrows mismatched input/weight to the lowest-precision
-    #       common dtype (opposite of mm widening — VRAM over precision)
+    #       common dtype (opposite of mm widening - VRAM over precision)
     #     - Step 4 sets output dtype = compute_dtype from
     #       Compute.dtype (the per-component Prism dtype set by
     #       TritonSequence.run), mirroring what cuDNN does silently in
     #       compiled mode. Falls back to x.dtype if not set (run outside
     #       a TritonSequence context).
-    # Universal hardware: no Compute.native_bf16 gate — same behavior on
+    # Universal hardware: no Compute.native_bf16 gate - same behavior on
     # Volta and Ampere+ since it operates on dtype tags, not hardware
     # capability. R33-pure: Tensor.to uses a @triton.jit copy kernel.
 
@@ -806,7 +806,7 @@ def conv2d_wrapper(
     # Step 2: dtype alignment NARROWING (opposite of mm widening)
     x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
     w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
-    # `launch_keys.conv_dtypes`: the pair narrowed to the narrowest when they differ — the
+    # `launch_keys.conv_dtypes`: the pair narrowed to the narrowest when they differ - the
     # function the derived census keys with.
     x_to, w_to = _lk.conv_dtypes(x_nbx, w_nbx)
     if x_nbx != x_to:
@@ -826,7 +826,7 @@ def conv2d_wrapper(
     # Falls back to x.dtype when no TritonSequence is active.
     out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
 
-    # P-SANA-4KPX-RUNTIME Step 1 — kernel-level spatial band-streaming.
+    # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
     # 4 GiB), split along H and stream band-by-band. Halo handling mirrors
     # tiled_conv2d: each band re-enters this same wrapper with
@@ -841,7 +841,7 @@ def conv2d_wrapper(
         _log.debug(f"[CONV2D] in=({N},{in_c},{in_h},{in_w}) out=({N},{out_c},{out_h},{out_w}) "
                    f"k=({kh},{kw}) g={groups} out={out_mb:.1f}MB")
 
-    # P-SANA-4KPX-RUNTIME Step 3 — depthwise specialization. The generic
+    # P-SANA-4KPX-RUNTIME Step 3 - depthwise specialization. The generic
     # im2col conv2d_forward_kernel is structurally inefficient for the
     # depthwise pattern (groups == in_c == out_c, weight (C,1,kh,kw)) on
     # Sana 4Kpx VAE: ~4.8 s per call vs cuDNN dedicated path ~2.6 ms,
@@ -898,7 +898,7 @@ def conv2d_wrapper(
             out.copy_(dest)
         return output
 
-    # The key's `fp16` flag names an fp16 INPUT. It compared `x.dtype` — the Triton element type —
+    # The key's `fp16` flag names an fp16 INPUT. It compared `x.dtype` - the Triton element type -
     # to a DType member and was False for every launch (5 378 directory entries carried it).
     # The kernel's only use of the flag casts the loaded blocks to fp16 before tl.dot, a no-op on
     # an fp16 input: TTIR, TTGIR, LLIR and PTX are identical with the flag right (sm_70, three
@@ -1017,7 +1017,7 @@ def _conv2d_band_streamed(
     Halo on internal frontiers: each band's input slice is extended by
     pad_h on the read side (clamped to image edges); the recursive
     conv2d_wrapper call uses the original padding=(pad_h, pad_w), which
-    inserts pad_h zeros on internal frontiers — same engineering trade
+    inserts pad_h zeros on internal frontiers - same engineering trade
     used by `tiled_conv2d` for compiled mode (faint seam at
     band frontiers, accepted as a follow-up halo-correctness workstream).
     """
@@ -1034,7 +1034,7 @@ def _conv2d_band_streamed(
         if ih_end <= ih_start:
             continue
         in_band = x_c[:, :, ih_start:ih_end, :]
-        # Recurse — band's out_h is now small enough to fall through to the
+        # Recurse - band's out_h is now small enough to fall through to the
         # single-launch path. bias is applied once at the end here (not
         # per-band) to avoid double-add when the band path returns.
         conv_band = conv2d_wrapper(
@@ -1108,7 +1108,7 @@ def causal_conv1d_wrapper(x, weight, bias=None, state=None):
 
 def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
                              output_padding=0, groups=1, dilation=1) :
-    """aten::conv_transpose1d — 1D transposed convolution. conv_transpose_wrapper
+    """aten::conv_transpose1d - 1D transposed convolution. conv_transpose_wrapper
     already handles the 1D case (weight.ndim == 3, H=1 unsqueeze); this thin
     adapter only reorders the positional args from the aten signature
     (stride, padding, output_padding, groups, dilation) to the wrapper's keyword
@@ -1121,7 +1121,7 @@ def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
 
 def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0,
                              output_padding=0, groups=1, dilation=1):
-    """aten::conv_transpose2d — 2D transposed convolution. Delegates to
+    """aten::conv_transpose2d - 2D transposed convolution. Delegates to
     `conv_transpose_wrapper`, reordering positional args from the aten signature
     to the wrapper's keyword order."""
     return conv_transpose_wrapper(
@@ -1143,7 +1143,7 @@ def avg_pool2d_wrapper(
     N, C, H, W = x.shape
 
     # ATen broadcast for single-element lists (same contract as
-    # conv2d_wrapper — the latent IndexError class).
+    # conv2d_wrapper - the latent IndexError class).
     if isinstance(kernel_size, int):
         kh, kw = kernel_size, kernel_size
     else:
@@ -1175,7 +1175,7 @@ def avg_pool2d_wrapper(
 
     # Contiguous-guard (manifesto pattern): materialize ONCE and launch
     # with THAT tensor's strides. The previous form passed
-    # x.contiguous() as data but x.stride(...) of the ORIGINAL — a
+    # x.contiguous() as data but x.stride(...) of the ORIGINAL - a
     # non-contiguous input (transpose→unsqueeze chains, e.g. the
     # MiniCPM-o audio pooler) made the kernel read wrong addresses
     # (141% relative error at the first diverging op of the audio
@@ -1256,7 +1256,7 @@ def max_pool2d_wrapper(
     output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
     indices = _nt.empty((N, C, oh, ow), device=x.device, dtype=DType.int64)
 
-    # Contiguous-guard: same fix as avg_pool2d_wrapper — one
+    # Contiguous-guard: same fix as avg_pool2d_wrapper - one
     # materialization, ITS strides.
     xc = x.contiguous()
     grid = (
@@ -1282,7 +1282,7 @@ def max_pool3d_with_indices_wrapper(
     x, kernel_size, stride=None, padding=0,
     dilation=1, ceil_mode=False,
 ):
-    """Max pooling 3D forward — aten::max_pool3d_with_indices.
+    """Max pooling 3D forward - aten::max_pool3d_with_indices.
 
     Returns (values, indices); indices are int64 flattened (T, H, W)
     offsets per (N, C) plane (PyTorch convention). Dedicated
@@ -1341,7 +1341,7 @@ def max_pool3d_wrapper(
     x, kernel_size, stride=None, padding=0,
     dilation=1, ceil_mode=False,
 ):
-    """aten::max_pool3d — values-only variant."""
+    """aten::max_pool3d - values-only variant."""
     return max_pool3d_with_indices_wrapper(
         x, kernel_size, stride, padding, dilation, ceil_mode)[0]
 
@@ -1432,7 +1432,7 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
 
 
 def im2col_wrapper(x, kernel_size, dilation, padding, stride):
-    """aten::im2col / nn.Unfold — sliding local blocks of an NCHW tensor.
+    """aten::im2col / nn.Unfold - sliding local blocks of an NCHW tensor.
 
     x [N, C, IH, IW] -> [N, C*KH*KW, L], L = OH*OW, in PyTorch's channel-major
     column order (c*KH*KW + kh*KW + kw). R33-pure: one @triton.jit kernel that
@@ -1468,7 +1468,7 @@ def im2col_wrapper(x, kernel_size, dilation, padding, stride):
 
 
 def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
-    """aten::col2im / nn.Fold — combine sliding local blocks into a 4D (or 3D unbatched) tensor.
+    """aten::col2im / nn.Fold - combine sliding local blocks into a 4D (or 3D unbatched) tensor.
 
     input [N, C*KH*KW, L] (or [C*KH*KW, L]) -> [N, C, OH, OW] (or [C, OH, OW]).
     Output-stationary gather kernel (`col2im_kernel`) with zero atomics and fp32 accumulation.
@@ -1541,7 +1541,7 @@ def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, strid
 # ---------------------------------------------------------------------------
 # The cost each convolution path declares (M3, nbxtensor/docs/design/COST.md): what it allocates, in its order, read from the
 # same decisions the wrappers take (`launch_keys.conv_dtypes`, `conv2d_route`, `matrix_unit_conv_operands`, the strided read
-# rule) — a planner prices the convolution by it instead of re-deriving it. Operands are `operand.Spec`s; a returned
+# rule) - a planner prices the convolution by it instead of re-deriving it. Operands are `operand.Spec`s; a returned
 # buffer is the op's output.
 # ---------------------------------------------------------------------------
 
@@ -1558,7 +1558,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
                 krsc=False, unit=None, depthwise_enabled=True):
     """`conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s): the operands narrowed to the narrowest of the
     pair when they differ (a copy each), the input made contiguous unless the implicit GEMM reads it where it lies, a
-    weight not stored KRSC made contiguous, then the route — depthwise (a contiguous input, its output), band (the whole
+    weight not stored KRSC made contiguous, then the route - depthwise (a contiguous input, its output), band (the whole
     output, each band's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
     on the matrix unit the input made contiguous and, for a caller's view, a dense result copied into it. The bias is
     added in place. `out_dtype`: the component's compute dtype the wrapper writes (`Compute.dtype`), the input's
@@ -1629,7 +1629,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
 
 def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None):
     """`_conv3d_via_conv2d` on an input `x` [B, Cin, T, H, W] and a weight `w` [Cout, Cin_g, kt, kh, kw]: the temporal
-    pad (a padded copy, alive to the return), then — at temporal stride 1 — each tap's 2-D weight slice, its tap buffer
+    pad (a padded copy, alive to the return), then - at temporal stride 1 - each tap's 2-D weight slice, its tap buffer
     and its per-batch conv2d writing into the tap's view (`conv2d_cost(out_given=True)`: on the matrix unit the
     frames made contiguous and a dense result), the first tap kept as the output and each later one added into it and
     dropped; at a larger stride each tap's frames gathered and folded (a copy), its conv2d output, its result permuted

@@ -17,7 +17,7 @@ Two shapes of load use it:
   latency, not the width's rate, and only counts).
 
 The width never passes `ceiling`, which the caller decides (the reads a plan prices host memory for): the reader holds
-no default. `measured()` says what the load measured — the width reached, the rate at each width, bytes, seconds — for
+no default. `measured()` says what the load measured - the width reached, the rate at each width, bytes, seconds - for
 the caller's launch line. Torch-free."""
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class Reader:
     """Parallel reads of one process's weight loads, their width grown by their own measure (`Growth`) up to
     `ceiling`. One reader serves every load of a process: what it settled on holds for the process's later loads (a
     streamed plan's reloads). `start`: the width an earlier load settled on, as the CALLER kept it (the library keeps
-    nothing): the reader starts there, settled, and goes on measuring it — its draws give the figure's spread.
+    nothing): the reader starts there, settled, and goes on measuring it - its draws give the figure's spread.
     Storing and reusing is the engine's decision (the maintainer, row 167: a measured fact is kept and never paid
     twice; the measuring primitive is the library's)."""
 
@@ -116,7 +116,7 @@ class Reader:
     def read_bytes(self, fd: int, offset: int, nbytes: int):
         """`nbytes` of the file at `offset`, read across the current width (`safetensors.read_bytes`), timed. A width
         is judged on a round of reads, as `map` judges it: as many reads as the width, each one the library's split
-        would cut at the ceiling (`safetensors.spans`: at least a page per read at the most this reader may use) — a
+        would cut at the ceiling (`safetensors.spans`: at least a page per read at the most this reader may use) - a
         smaller read is its latency, not the width's rate, and only counts (the first smoke on Kokoro-82M judged
         width 1 on a 4 KB norm at 0.001 GB/s, 2026-11-19)."""
         from nbxtensor.io import safetensors as _sf

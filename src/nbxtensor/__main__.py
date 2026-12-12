@@ -1,5 +1,5 @@
 """`python -m nbxtensor doctor`: which GPU backend this machine runs, and for every NVIDIA, AMD or Intel GPU on its PCI
-bus whether the runtime library and the Triton backend it needs are installed — with the vendor's install steps when
+bus whether the runtime library and the Triton backend it needs are installed - with the vendor's install steps when
 one is missing (`backend.install_help`); on an Apple-silicon Mac, whether Triton for Metal is installed.
 `python -m nbxtensor install-metal [--dry-run]`: install Triton for the Apple GPU from this version's release
 (`backend.install_metal`)."""

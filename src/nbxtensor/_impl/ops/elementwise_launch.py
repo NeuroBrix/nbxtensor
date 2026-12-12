@@ -4,14 +4,14 @@ An element-wise kernel reads and writes each element once: its time is the memor
 move it. Measured on V100 (2026-10-23, `benchmark records`: add, mul, exp,
 silu, gelu, erf, pow and a copy, fp32 and fp16, 4 096 to 16 777 216 elements, 15 tiles x warps): at 16 M elements the
 best of the 15 is within 0.3 % (max 1.4 %) for every operation of the configuration that is best for the copy; below
-65 536 elements the launch itself dominates. The OPERATION does not move the optimum — the element count does, by
+65 536 elements the launch itself dominates. The OPERATION does not move the optimum - the element count does, by
 class. So the element-wise kernels share ONE key: the class of the launch's element count (`autotune.buckets.elements`,
 the profile's ladder, else its `default`), certified on the copy below, and every element-wise launch reads its tile
-and warps through `ew_meta` — one memoized resolution per class and process, through the autotuner's own door
+and warps through `ew_meta` - one memoized resolution per class and process, through the autotuner's own door
 (`ops/_configs.nbx_autotune`: the census record, the certified directory, the refusal of a confirmation run).
 
 The copy is in fp32 (the widest element a launch of this class commonly moves); a tile changes no bit of any
-element-wise result — each element is computed alone — so its oracle is identity.
+element-wise result - each element is computed alone - so its oracle is identity.
 """
 
 import triton
@@ -40,7 +40,7 @@ def ew_launch_kernel(x_ptr, y_ptr, n_elements, N_BUCKET, BLOCK_SIZE: tl.constexp
     tl.store(y_ptr + offset, tl.load(x_ptr + offset, mask=mask), mask=mask)
 
 
-_MEMO = {}          # {the element count's class: {'BLOCK_SIZE': ..., 'num_warps': ...}} — one resolution per process
+_MEMO = {}          # {the element count's class: {'BLOCK_SIZE': ..., 'num_warps': ...}} - one resolution per process
 
 
 def ew_bucket(n_elements: int) -> int:
@@ -53,8 +53,8 @@ def ew_bucket(n_elements: int) -> int:
 def ew_meta(n_elements: int) -> dict:
     """The tile and warps of an element-wise launch of `n_elements`: its class's certified configuration (a
     confirmation run refuses a class the directory lacks, by name; another run sweeps it once), read once per class
-    and process. The resolution launches the copy above at the class's floor — the fewest elements that form it, so
-    never more than the launch that asks — on a scratch buffer of the current device, through the autotuner's door."""
+    and process. The resolution launches the copy above at the class's floor - the fewest elements that form it, so
+    never more than the launch that asks - on a scratch buffer of the current device, through the autotuner's door."""
     nb = ew_bucket(n_elements)
     hit = _MEMO.get(nb)
     if hit is not None:
@@ -135,7 +135,7 @@ def _tile_of(meta) -> int:
 
 def ew_grid_of(*axes):
     """The grid of a launch carrying a class tile, as a FUNCTION of the tile (Triton's callable form): each axis an int,
-    or a `per_tile(n)` evaluated at the tile the launch is given — the one the call site was handed, a candidate of
+    or a `per_tile(n)` evaluated at the tile the launch is given - the one the call site was handed, a candidate of
     the tile proof, or the class's moved setting (`ops/ew_proof.py`). A grid computed by the caller from the tile it
     was handed is wrong for every other tile (the token bitmask, 23/11/2026)."""
     def grid(meta):

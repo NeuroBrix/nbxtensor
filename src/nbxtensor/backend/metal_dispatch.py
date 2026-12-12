@@ -274,7 +274,7 @@ def dispatch(pipe: Pipeline, stream: int, pointers: Sequence[int], scalars: Opti
 
 
 class BoundLaunch:
-    """One launch resolved once — a frozen plan's, whose addresses never move: its pipeline, each pointer's (buffer,
+    """One launch resolved once - a frozen plan's, whose addresses never move: its pipeline, each pointer's (buffer,
     offset), its packed scalars, its grid. `run(stream)` only encodes (stage A of the Metal replay: the live path's
     lookups, checks and packing cost ~26 us a launch, measured 2026-11-13)."""
 

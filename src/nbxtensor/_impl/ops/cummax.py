@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Cumulative Maximum — pure @triton.jit kernels.
+"""Cumulative Maximum - pure @triton.jit kernels.
 
 Computes running maximum along a dimension, returning both values and indices.
 Uses scan-then-fan algorithm: each block computes a local cummax via
@@ -10,9 +10,9 @@ tl.associative_scan, then partial results are combined across blocks.
 Extracted from FlagGems (Apache 2.0).
 
 Three kernels for the scan-then-fan pipeline:
-1. scan_part_max_kernel — local cummax within each block + partial max
-2. add_base_max_kernel — fan-out: combine partial maxima with local results
-3. cummax_loop_kernel — single-program loop variant for wide reductions
+1. scan_part_max_kernel - local cummax within each block + partial max
+2. add_base_max_kernel - fan-out: combine partial maxima with local results
+3. cummax_loop_kernel - single-program loop variant for wide reductions
 """
 
 import triton

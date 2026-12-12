@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Trace — pure @triton.jit kernel.
+"""Trace - pure @triton.jit kernel.
 
 Sum of diagonal elements of a 2D matrix.
 Single program iterates over the diagonal in blocks, accumulating in
@@ -37,7 +37,7 @@ def trace_kernel(
     Args:
         inp_ptr: input 2D matrix pointer
         out_ptr: scalar output pointer
-        num_diag: min(M, N) — number of diagonal elements
+        num_diag: min(M, N) - number of diagonal elements
         stride0: row stride of input
         stride1: column stride of input
     """

@@ -6,12 +6,12 @@ PageTable per sequence (memory/pages.py, read by the engine's compiled cache too
 kernels/ops/paged_decode_attn.py.
 
 What a recorded replay needs is kept: every buffer a kernel reads has a fixed address for the cache's lifetime, and a
-decode step takes no host input — its append reads the write position from the layer's DEVICE length and the page from
+decode step takes no host input - its append reads the write position from the layer's DEVICE length and the page from
 the block table, and a second launch advances the length (the B3 contract of the contiguous cache). The host keeps the
 lengths as the control-flow authority (split sizing, page growth). A request reserves its pages at prefill for the prompt
 and its decode budget; a sequence that outgrows them is granted more and the block table is rewritten in place.
 
-Each layer's pools and length live on the card that runs the layer (the device of the K it first appends — a plan that
+Each layer's pools and length live on the card that runs the layer (the device of the K it first appends - a plan that
 spreads the decoder over several cards, pipeline_parallel, runs its layers there), and every such card holds its own copy
 of the block table, all rewritten together. One device for the whole cache made a layer on another card read pages on
 the first one: Ming-Lite-Omni-1.5 triton on four V100-16GB, an illegal memory access at its first decode (2026-10-27).
@@ -99,8 +99,8 @@ class PagedKVCache:
         return -(-self.capacity // self.page_tokens)
 
     def _ensure(self, layer_idx: int, k) -> None:
-        """The page pool, at the first prefill: `batch` sequences of `capacity` positions — the plan's initial size
-        (serve plans) or its cache — granted page by page as sequences grow; a request needing more grows them
+        """The page pool, at the first prefill: `batch` sequences of `capacity` positions - the plan's initial size
+        (serve plans) or its cache - granted page by page as sequences grow; a request needing more grows them
         (`_grow`). Then the layer's own buffers on its card (`_ensure_layer`)."""
         batch = int(k.shape[0])
         if self.pool is not None:
@@ -111,7 +111,7 @@ class PagedKVCache:
                 raise RuntimeError(f"ZERO FALLBACK: the paged KV cache holds {self.batch} sequences mid-request "
                                    f"({self.length} positions), and a step brought {batch}")
             # A new request of another batch (a serving process: requests of any batch): the cache holds
-            # no position, so it re-pages for the new batch — pools, tables, lengths and block table rebuilt exactly as
+            # no position, so it re-pages for the new batch - pools, tables, lengths and block table rebuilt exactly as
             # at a first prefill. Addresses move: the generation moves once and every replay plan recorded under the
             # previous one is retired, as `_grow` does (maintainer 2026-10-21 12:15: never refuse what can run).
             self._repage()
@@ -124,7 +124,7 @@ class PagedKVCache:
         self._ensure_layer(layer_idx, k)
 
     def _ensure_layer(self, layer_idx: int, k) -> None:
-        """Layer `layer_idx`'s pools and length on the card of `k` — its card for the cache's lifetime — and that
+        """Layer `layer_idx`'s pools and length on the card of `k` - its card for the cache's lifetime - and that
         card's copy of the block table. A layer whose K arrives on another card than its pages is refused by name."""
         dev = int(k._device_idx)
         have = self.layer_device[layer_idx]
@@ -304,7 +304,7 @@ class PagedKVCache:
         return max(base, self._request_length(prompt_end))
 
     def _request_length(self, prompt_end: int) -> int:
-        """Positions a request reserves at its prefill — the contiguous cache's prompt-aware rule (S1
+        """Positions a request reserves at its prefill - the contiguous cache's prompt-aware rule (S1
         TINYLLAMA-KVCAP, 2026-09-01): the prompt and its decode budget, at least the plan's size; bounded by the
         model's window, and a prompt reaching the window is the model's own limit, refused by name."""
         if self.window_ceiling and prompt_end >= self.window_ceiling:
@@ -486,7 +486,7 @@ class PagedKVCache:
 
     def replay_lens_snapshot(self):
         """Every layer's device lengths as they are now (a host copy): a tail-replay verify (`replay.maybe_run`) rewinds
-        exactly what its replay advanced — `replay_restore` writes the host length to EVERY layer, which also rewound
+        exactly what its replay advanced - `replay_restore` writes the host length to EVERY layer, which also rewound
         the head's layers that ran directly and had already advanced (their next step then overwrote a position)."""
         import ctypes as _c
         if self.pool is None:
@@ -520,7 +520,7 @@ class PagedKVCache:
         return int(b[0]), self.length
 
     def clone_empty(self) -> "PagedKVCache":
-        """An empty cache of this geometry — a decode branch (a CFG negative context)."""
+        """An empty cache of this geometry - a decode branch (a CFG negative context)."""
         twin = PagedKVCache(self.num_layers, self.num_kv_heads, self.k_head_dim, self.v_head_dim,
                                   self.max_cache_len, self.dtype, self.page_tokens, self.async_release,
                                   self.window_ceiling, self.decode_budget, self.initial_cache_len, self.fence,
@@ -626,7 +626,7 @@ class PagedKVCache:
             self._write_lens(0)
 
     def held_bytes(self) -> int:
-        """Bytes the granted pages hold across layers — what the cache costs now (never max_len unless granted)."""
+        """Bytes the granted pages hold across layers - what the cache costs now (never max_len unless granted)."""
         if self.pool is None:
             return 0
         granted = self.pool.num_pages - self.pool.free_pages
@@ -699,7 +699,7 @@ def one_head_per_group(t, kv_heads: int, group: int):
 
 def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict) -> Tensor:
     """A prefill chunk's additive attention mask [rows, keys] (fp32): 0 where key j <= start + i (causal, bottom-right
-    at the cached length), -inf elsewhere — the values the causal bias adds — which also masks the whole pages' keys
+    at the cached length), -inf elsewhere - the values the causal bias adds - which also masks the whole pages' keys
     past the true end. One per device in `memo` (the caller's, per chunk): every layer reads it."""
     m = memo.get(device_idx)
     if m is None:
@@ -746,7 +746,7 @@ def chunk_attention(cache: "PagedKVCache", layer_idx: int, q, start: int, heads:
                     memo: Dict):
     """A prefill chunk of q's rows at cached position `start` (its K/V already appended) attending over the cache's
     keys gathered as WHOLE PAGES: every key read back from the pages (the cache's dtype, widened exactly to the
-    query's), the key length rounded up to whole pages, the explicit 0/-inf mask (`chunk_mask`) — then the existing
+    query's), the key length rounded up to whole pages, the explicit 0/-inf mask (`chunk_mask`) - then the existing
     attention, unchanged. `heads`: the query heads when the graph handed expanded K/V, else the KV heads."""
     from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
     if cache.spilled:
@@ -765,10 +765,10 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
     """A prefill chunk of a sequence whose first `cache.spilled` positions live in host memory (memory/host_spill.py):
     the card's part through the same attention over its own pages, with its rows' log-sum-exp (return_lse); the
     spilled positions (all precede the chunk: no key masked) through the SAME attention on the card, handed back in
-    blocks of at most the card part's own key count, the KV heads unexpanded in the query's dtype — a block never
-    takes more than the card part does — each with its log-sum-exp; the parts merged by log-sum-exp in a fixed order — exact. One
+    blocks of at most the card part's own key count, the KV heads unexpanded in the query's dtype - a block never
+    takes more than the card part does - each with its log-sum-exp; the parts merged by log-sum-exp in a fixed order - exact. One
     sequence. (The spilled part used to be the host partial: 32 x 128 query rows over 14 336 positions cost
-    85-122 ms a layer on a Xeon Gold 6230, 40 threads — half of a 10.5 s chunk of the 79 931-token turn measured
+    85-122 ms a layer on a Xeon Gold 6230, 40 threads - half of a 10.5 s chunk of the 79 931-token turn measured
     2026-11-10; the host partial stays the decode step's, one row.)"""
     from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
     if int(q.shape[0]) != 1:
@@ -791,7 +791,7 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
     host_dtype = {DType.float16: np.float16, DType.float32: np.float32}.get(q._dtype)
 
     def up(x):                             # a block [H_kv, n, D] on the card in q's dtype: the KV heads, unexpanded
-        if host_dtype is not None:         # (the attention reads its groups itself), cast on the host — the bytes
+        if host_dtype is not None:         # (the attention reads its groups itself), cast on the host - the bytes
             return Tensor.from_numpy(np.ascontiguousarray(x[None], dtype=host_dtype), device=dev)
         return Tensor.from_numpy(np.ascontiguousarray(x[None]), device=dev).to(q._dtype)   # numpy has no such dtype
     for kb, vb in cache.host_spill.blocks(layer_idx, keys):

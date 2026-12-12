@@ -1,4 +1,4 @@
-"""Element-wise minimum — pure @triton.jit kernel."""
+"""Element-wise minimum - pure @triton.jit kernel."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher

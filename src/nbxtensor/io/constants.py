@@ -1,4 +1,4 @@
-"""A graph constant's stored bytes as the host array a tensor is built from — no tensor library opens them.
+"""A graph constant's stored bytes as the host array a tensor is built from - no tensor library opens them.
 
 A built graph embeds its small constants (a rotary table, a window, a frequency grid) as the archive `torch.save`
 writes: a ZIP whose `archive/data/<n>` members are the raw storages. `archived_storage` reads the first storage out of

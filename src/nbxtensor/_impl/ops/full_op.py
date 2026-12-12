@@ -1,4 +1,4 @@
-"""Full (fill) — pure @triton.jit kernel.
+"""Full (fill) - pure @triton.jit kernel.
 
 Creates a tensor filled with a scalar value.
 Simple element-wise write: tl.store(out + offset, value, mask=mask).

@@ -1,14 +1,14 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0) and attorch (MIT), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Conv2D forward — pure @triton.jit kernel with autotune.
+"""Conv2D forward - pure @triton.jit kernel with autotune.
 
-From attorch (BobMcDear/attorch) conv_kernels.py — chosen over FlagGems
+From attorch (BobMcDear/attorch) conv_kernels.py - chosen over FlagGems
 for V100 compatibility (proper num_stages handling). Im2col approach
 with tl.dot, fp32 accumulation, groups support.
 
 Phase 1.5 conv2d Step (b) (2026-05): @triton.autotune + cache_results=True
-adoption — same pattern as mm/bmm/addmm/baddbmm (commits d514bdb +
+adoption - same pattern as mm/bmm/addmm/baddbmm (commits d514bdb +
 20ed765). Configs restricted to Volta-viable subspace (BLOCK_BHW ∈
 {32,64,128}, BLOCK_OUTF ∈ {32,64,128}, BLOCK_INF ∈ {16,32,64}, num_warps
 ∈ {2,4}, num_stages ∈ {2,3}). Triton compiler ejects configs that
@@ -147,7 +147,7 @@ def conv2d_forward_kernel(
         # The tile is [OUTF, BHW] with the SPATIAL axis fast: NCHW holds a channel plane contiguous along width, so the
         # input block is loaded [INF, BHW] and the output stored [OUTF, BHW] along it, and the weight block [OUTF, INF]
         # steps the small kh*kw stride. Loaded [BHW, INF] and stored [BHW, OUTF], both fast axes stepped a whole channel
-        # plane: the Metal backend gathered them element by element — CogVideoX-2b's VAE 3x3 (9,128,242x362) 109 ms
+        # plane: the Metal backend gathered them element by element - CogVideoX-2b's VAE 3x3 (9,128,242x362) 109 ms
         # against 55 ms transposed, same values (max |diff| 0), native 31 ms (Mac, 2026-10-21).
         bhw_offset = bhw_pid * BLOCK_SIZE_BHW + tl.arange(0, BLOCK_SIZE_BHW)
         bh_offset = bhw_offset // out_width
@@ -175,7 +175,7 @@ def conv2d_forward_kernel(
                 for c in range(0, in_group_dim, CONV_INF_SUB):
                     # 64-bit like every offset above it when the extents need it: `input_in_feat_stride *
                     # inf_offset` is a product of the channel plane (36 000 000 elements at 6000x6000) and the
-                    # channel index, and past channel 59 it exceeds 2^31 — the 8x upscaler's last conv (64 -> 3, a
+                    # channel index, and past channel 59 it exceeds 2^31 - the 8x upscaler's last conv (64 -> 3, a
                     # 6344x6344 tile) faulted with an illegal address, four of four, 2026-09-20 (register 58's
                     # class; the output being small, the band-streaming that saves the 64 -> 64 convs never engaged).
                     inf_offset = c + tl.arange(0, CONV_INF_SUB)
@@ -236,7 +236,7 @@ def conv2d_forward_kernel(
                     # 64-bit like every offset above it: `input_in_feat_stride *
                     # inf_offset` is a product of the channel plane (36 000 000
                     # elements at 6000x6000) and the channel index, and past channel
-                    # 59 it exceeds 2^31 — the 8x upscaler's last conv (64 -> 3, a
+                    # 59 it exceeds 2^31 - the 8x upscaler's last conv (64 -> 3, a
                     # 6344x6344 tile) faulted with an illegal address, four of four,
                     # 2026-09-20 (register 58's class; the output being small, the
                     # band-streaming that saves the 64 -> 64 convs never engaged).
@@ -306,10 +306,10 @@ _bias_inplace_recipe.description = "conv bias in place: flat over n, bias of C e
 def conv2d_bias_inplace_kernel(out_ptr, bias_ptr, n, HW, C, BLOCK: tl.constexpr):
     """out[i] += bias[(i // HW) % C], in place, flat over a CONTIGUOUS NCHW
     output. The conv wrapper's bias epilogue: the out-of-place `add` here
-    allocated a second full-size output per biased convolution — 2450 MB of
+    allocated a second full-size output per biased convolution - 2450 MB of
     the measured 8008 MB tile peak on real-esrgan-x8 @1024 (malloc trace,
     2026-09-21). Elementwise same-offset read/write, so aliasing the input
-    as the output is exact by construction. Fixed launch config — this
+    as the output is exact by construction. Fixed launch config - this
     kernel takes no autotune key and adds nothing to any census."""
     i = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
     m = i < n

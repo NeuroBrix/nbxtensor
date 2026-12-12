@@ -1,4 +1,4 @@
-"""The memory primitives of one device backend — what the allocator's account (`memory.allocator.DeviceAllocator`) asks
+"""The memory primitives of one device backend - what the allocator's account (`memory.allocator.DeviceAllocator`) asks
 a backend for, and nothing else: no byte is counted here (the account counts), no policy is decided here (the account
 decides: the pool, the rung, the OOM report).
 
@@ -18,7 +18,7 @@ from typing import Tuple
 
 #: The devices this process has selected through the runtime (`set_device`). Selecting a device makes the runtime create
 #: its context there (CUDA: ~306 MB on a V100, measured 2026-11-10), so a probe that "restores the previous device"
-#: when none was ever selected creates a context on device 0 — a card the plan may not name. A restore reads this set
+#: when none was ever selected creates a context on device 0 - a card the plan may not name. A restore reads this set
 #: (`DeviceAllocator.restore_device`).
 SELECTED: set = set()
 

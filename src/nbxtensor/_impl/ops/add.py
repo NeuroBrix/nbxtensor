@@ -1,4 +1,4 @@
-"""Add — pure @triton.jit kernel (tensor + tensor, tensor + scalar)."""
+"""Add - pure @triton.jit kernel (tensor + tensor, tensor + scalar)."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -64,12 +64,12 @@ def add_scalar_dev_kernel(
     host path computes `float(s) * alpha` in Python float64 then
     narrows to the f32 kernel argument; here the same math runs
     in-register (load -> f64 -> *alpha -> f32). Replaces the host
-    .item() sync so the scalar stays device-resident — the replay
+    .item() sync so the scalar stays device-resident - the replay
     device-scalar increment (Ming timestep class, 2026-08-15).
 
     Bit-exactness constraint: `alpha` binds as an f32 runtime arg, so
     the f64 multiply sees f32(alpha) where the host path sees the full
-    f64 alpha — a 1-ulp double-rounding risk for alpha values not
+    f64 alpha - a 1-ulp double-rounding risk for alpha values not
     exactly representable in f32. Every ATen call site passes alpha=±1
     (exact); a non-representable alpha would need an f64-carried arg.
     """
@@ -83,7 +83,7 @@ def add_scalar_dev_kernel(
 
 def _bias_recipe(S):
     """The synthetic launch of `add_bias_broadcast_kernel` (`ops/ew_synthetic.py`): x and out of the ladder's count,
-    a bias of `feat_dim` elements (a small width honouring its specialization) — the kernel reads bias[i % feat_dim]."""
+    a bias of `feat_dim` elements (a small width honouring its specialization) - the kernel reads bias[i % feat_dim]."""
     from nbxtensor._impl.ops.ew_synthetic import WIDE
     feat = S.int("feat_dim", 7)
     reads = feat if feat < WIDE else S.n                # a wide feat_dim (past 2^31): lane i < n reads bias[i]
@@ -110,12 +110,12 @@ def add_bias_broadcast_kernel(
     broadcasts against `x`'s last dim. Avoids materializing the 8 GiB
     contiguous broadcast view of bias on Sana 4Kpx VAE add::88
     (`mul::58::out_0 (1, 4096, 4096, 128) + bias (128)`). Reads bias
-    directly via `offset % feat_dim` indexing — same effect as a
+    directly via `offset % feat_dim` indexing - same effect as a
     stride-0 broadcast but compatible with the kernel's flat 1D
     addressing.
     """
     pid = tl.program_id(0).to(tl.int64)
-    # Cast to int64 — tensors >= 2^31 elements (e.g. Sana 4Kpx VAE
+    # Cast to int64 - tensors >= 2^31 elements (e.g. Sana 4Kpx VAE
     # add::88 input 1x4096x4096x128 = 2^31) overflow int32 offset
     # arithmetic silently and corrupt `offset % feat_dim`, producing
     # garbage output. P-SANA-4KPX-RUNTIME 2026-05-07.

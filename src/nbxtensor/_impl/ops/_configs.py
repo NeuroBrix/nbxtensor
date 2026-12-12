@@ -1,7 +1,7 @@
 """Shared autotune configurations for Triton kernels.
 
 V100 safety: _safe_num_stages() clamps num_stages to 2 on pre-Ampere GPUs.
-V100 (sm_70) lacks cp.async — Triton's software pipelining with num_stages > 2
+V100 (sm_70) lacks cp.async - Triton's software pipelining with num_stages > 2
 emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 """
 from __future__ import annotations
@@ -55,7 +55,7 @@ def nbx_autotune(*args, **kwargs):
         raise TypeError(f"triton.autotune of Triton {getattr(triton, '__version__', '?')} exposes no signature to "
                         f"check the keywords {sorted(kwargs)} against: {e}") from e
     # Triton's own on-disk autotune cache (`cache_results`) keys its files by
-    # `make_backend(driver.active.get_current_target()).hash()` — the driver
+    # `make_backend(driver.active.get_current_target()).hash()` - the driver
     # probe that imports torch (R33, universal since 2026-09-05). The library
     # persists its sweeps itself (ops/autotune_cache.py seeds the tuner's
     # cache from the replay cache), so the upstream file cache is
@@ -118,13 +118,13 @@ def _announce_first_sweep(tuned):
 
     A first `whisper-large-v3-turbo` transcription spends **247 seconds**
     autotuning before it produces a word, and said nothing at all while it did
-    — measured 2026-09-03,
+    - measured 2026-09-03,
     `validation_outputs/audio_launch_census_2026_09_03/VERDICT.md`. The second
     run of the same command takes 7.9 s. A user whose first run looks hung for
     four minutes concludes the engine is broken, and they are not being
     unreasonable: nothing on screen distinguished it from a hang.
 
-    The cost is not a defect — it buys ~12 % throughput per the autotune policy
+    The cost is not a defect - it buys ~12 % throughput per the autotune policy
     and it is paid once per shape per machine. Being silent about it was.
 
     The wrapper REMOVES ITSELF once it has spoken, restoring the class method,
@@ -132,7 +132,7 @@ def _announce_first_sweep(tuned):
     an announcement that has already happened.
     """
     cache = getattr(tuned, "cache", None)
-    if cache is None:                 # not an Autotuner — nothing to watch
+    if cache is None:                 # not an Autotuner - nothing to watch
         return tuned
     launch = tuned.run
     from nbxtensor.ops.launch_observer import launch_observer
@@ -147,7 +147,7 @@ def _announce_first_sweep(tuned):
             _seed(tuned)
         # The certified directory (owner directive 2026-09-06, the engine
         # component): a shape the directory certifies for the profile in
-        # force, this kernel and its dtype is applied here — no sweep, no
+        # force, this kernel and its dtype is applied here - no sweep, no
         # screen. A shape it does not know sweeps at runtime with the
         # consensus screen, is said in clear, and lands in the local replay
         # cache, never in the directory.
@@ -161,8 +161,8 @@ def _announce_first_sweep(tuned):
                 raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
                                             f"({type(exc).__name__}: {exc}) — nothing to look up, never a sweep") from exc
             key = None
-        # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms — served
-        # from the directory, swept, or replayed — written as the certifier reads it, one door
+        # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms - served
+        # from the directory, swept, or replayed - written as the certifier reads it, one door
         # for the live proof target and for the shadow census. NBX_KEY_RECORD=<path>.
         if key is not None:
             _census.record(tuned, key)     # every launch offers its key; the observer of this call
@@ -171,15 +171,15 @@ def _announce_first_sweep(tuned):
             qual = _atc.qual_of(tuned)
             try:
                 # the card this launch executes on: its tensor's device, read in
-                # the Prism profile — its memory class's own proof is served
+                # the Prism profile - its memory class's own proof is served
                 # first, the profile's other class's otherwise (`lookup`)
                 mcls = _cert.executing_memory_gb(args)
                 # its own key; then an operand widened on load keyed by its computed dtype, or the kernel's
-                # certified default (a q < Tk flash: the square key) — never a sweep for a served shape
+                # certified default (a q < Tk flash: the square key) - never a sweep for a served shape
                 applied = _cert.apply(qual, tuned, key, memory_gb=mcls) or any(
                     _cert.apply(qual, tuned, key, lookup_key=k, memory_gb=mcls)
                     for k in _cert.lookup_keys(qual, tuned, key, kwargs))
-            except Exception as exc:            # the directory is an optimisation, never a failure source —
+            except Exception as exc:            # the directory is an optimisation, never a failure source -
                 if _confirm:                    # except in a confirmation run, where it is the only source
                     raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
                                                 f"at {key}: {exc}") from exc
@@ -195,7 +195,7 @@ def _announce_first_sweep(tuned):
                 _cert.announce_missing(qual, tuned, key)
         before = len(cache)
         # A launch whose key the tuner does not hold sweeps first: what the sweep allocates (candidates, screening
-        # copies, the bench's flush scratch) is freed when it ends and is not the step's memory — kept out of the
+        # copies, the bench's flush scratch) is freed when it ends and is not the step's memory - kept out of the
         # watermark a replay slab is sized from (`memory.slab.unmeasured`), else the slab holds it for the plan's life.
         sweeps = key is None or key not in cache
         try:
@@ -239,7 +239,7 @@ def _announce_first_sweep(tuned):
             if _census.active():
                 # THE DOOR: a shadow benches nothing, so a grown tuner cache here means a
                 # kernel was defined before the census installed and ran a bench on events
-                # that answer 0 ms — its config must never reach the machine's live replay
+                # that answer 0 ms - its config must never reach the machine's live replay
                 # cache. Refused, never captured.
                 raise RuntimeError(
                     "census shadow: the autotuner cache grew during a shadow run — a kernel "
@@ -265,7 +265,7 @@ def _announce_first_sweep(tuned):
 
 def every_candidate_refused(tuned, key, exc: BaseException):
     """The named refusal to raise when the sweep just run scored EVERY candidate infinite (each refused by the backend:
-    out of shared memory, a compile assertion, ...) and the launch of the one Triton then picked failed — or None when
+    out of shared memory, a compile assertion, ...) and the launch of the one Triton then picked failed - or None when
     the failure is something else. Triton takes `min` over all-infinite timings and launches an arbitrary config, whose
     own error names that one config and hides that none runs here (the matrix-unit split flash at head dim 192 on a
     V100: each tile over the 96 KB of shared memory once compiled, 2026-10-30)."""
@@ -300,18 +300,18 @@ def _safe_num_stages(n: int) -> int:
 
     The budget is a HARDWARE CAPABILITY and is read from
     `config/vendors/<vendor>/<arch>.yml` `pipelining.max_num_stages`
-    (R23/R24) — never decided in code, never queried from the driver in a
+    (R23/R24) - never decided in code, never queried from the driver in a
     hot path. Volta's 2 is measured: sm_70 has no cp.async, and Triton's
     pipelining above 2 stages emits async copies that fault with
     CUDA_ERROR_MISALIGNED_ADDRESS in any kernel using tl.dot. Ampere and
     Hopper carry a cap above the widest config space, so it never binds.
     The CDNA profiles carry a conservative 2 pending first light.
 
-    Fallback path — a bare process with no hardware profile (unit tests):
+    Fallback path - a bare process with no hardware profile (unit tests):
     the driver is the only signal available. Note that
     `get_device_capability()` on ROCm returns the *gfx* version
     (gfx90a -> (9, 0)), which is not an NVIDIA compute capability and must
-    never be compared against 8 — doing so silently cleared unvalidated
+    never be compared against 8 - doing so silently cleared unvalidated
     pipelining on every CDNA card. ROCm is clamped explicitly instead.
     """
     try:
@@ -326,7 +326,7 @@ def _safe_num_stages(n: int) -> int:
     # Ask the TRITON target, not torch. This module is imported by every
     # triton kernel (rmsnorm, softmax, conv2d, matmul, baddbmm,
     # depthwise_conv2d), so a module-level `import torch` here pulled torch
-    # into the process on the branch that exists to contain none — the widest
+    # into the process on the branch that exists to contain none - the widest
     # torch surface under kernels/ (R33 inventory, 2026-09-03). The same
     # question is answerable from the Triton runtime, which is the documented
     # bootstrap mechanism already used by `matmul._detect_arch_configs`.
@@ -344,7 +344,7 @@ def _safe_num_stages(n: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# SHARED-MEMORY BUDGET — the physical limit on which autotune tiles can run
+# SHARED-MEMORY BUDGET - the physical limit on which autotune tiles can run
 # ---------------------------------------------------------------------------
 #
 # Every vendor profile has declared `memory.max_shared_memory_per_block` since
@@ -369,7 +369,7 @@ def smem_bytes_for_config(config, dtype_bytes: int = 2) -> int:
 
     A blocked matmul stages an `[BLOCK_M, BLOCK_K]` slab of A and a
     `[BLOCK_K, BLOCK_N]` slab of B per pipeline stage. That working set is what
-    saturates and spills — the measured Phase 1.5 collapse to 98-145 ms on
+    saturates and spills - the measured Phase 1.5 collapse to 98-145 ms on
     Volta was this quantity exceeding 96 KB.
 
     Returns 0 for a config that names no tile (element-wise spaces), which the
@@ -393,7 +393,7 @@ def _profiles_for(wanted: str, facts=None, backend=None):
     Lifted verbatim out of `arch_smem_budget` on 2026-09-17 so that the
     profile can be resolved from an arch ALONE. It used to be reachable
     only through `launcher.target()`, which also builds the selected Metal
-    backend's NAME — and the Metal seam reads its own declaration out of
+    backend's NAME - and the Metal seam reads its own declaration out of
     the profile. Profile needs target, target needs backend, backend needs
     profile: on a cold process the declaration therefore could not be read,
     and the seam fell through to 'the single installed backend' and
@@ -415,7 +415,7 @@ def _profiles_for(wanted: str, facts=None, backend=None):
     for vendor, name, path in device_files.names():
         try:
             cfg = device_files.merged((vendor, name))    # a key written in both halves is refused, never skipped
-        except yaml.YAMLError:                            # pragma: no cover — an unparsable file describes nothing
+        except yaml.YAMLError:                            # pragma: no cover - an unparsable file describes nothing
             continue
         declared = str(cfg.get("compute_capability", "")).strip().lower()
         if not declared:
@@ -458,12 +458,12 @@ def _profiles_for(wanted: str, facts=None, backend=None):
             # the Triton Metal target reports the Metal DEVICE NAME
             # ("apple-m4-pro"), so no Apple profile could ever match on
             # `compute_capability` alone and the budget resolved to None on
-            # every real Mac — the 32 KB filter silently not applying.
+            # every real Mac - the 32 KB filter silently not applying.
             #
             # It stays DATA: the prefixes live in the profile beside the
             # budget they select, so a new chip family is a YAML line rather
             # than a branch here. Profiles that declare none are unaffected,
-            # which is every NVIDIA and AMD profile — their exact and
+            # which is every NVIDIA and AMD profile - their exact and
             # major-family matches are reached before this and are unchanged.
             same_family, via = int(budget), "prefix"
     if exact is None and same_family is not None:
@@ -489,7 +489,7 @@ _DEVICE_FACTS: dict = {}
 
 
 def _device_facts():
-    """(backend, the current card's `device_facts.read` answer), read once per process — only when no device file
+    """(backend, the current card's `device_facts.read` answer), read once per process - only when no device file
     states what the picker needs (a file that states it is never second-guessed by a driver call here)."""
     if "answer" not in _DEVICE_FACTS:
         from nbxtensor.backend import device_facts
@@ -506,7 +506,7 @@ def _device_facts():
 
 def _read_budget(wanted: str) -> Optional[int]:
     """The shared memory per block of the card in force when no device file states it for `wanted`: its file resolved
-    with the card's read facts, else — a card no file covers, or a minor no file of its major documents — the card's
+    with the card's read facts, else - a card no file covers, or a minor no file of its major documents - the card's
     own read answer (`device_files.merged({}, facts)`), said once. None when the driver answered nothing (its refusal
     kept for `fits_shared_memory` to name)."""
     from nbxtensor.backend import device_files
@@ -533,7 +533,7 @@ def _read_budget(wanted: str) -> Optional[int]:
 _READ_ANNOUNCED: set = set()
 
 
-#: {capability: [the files of its major that do not document it]} — the reason a budget resolved to None. Kept per
+#: {capability: [the files of its major that do not document it]} - the reason a budget resolved to None. Kept per
 #: capability: `fits_shared_memory`'s refusal names only the capability in force (`_IN_FORCE`), never another one a
 #: process resolved earlier.
 _UNDOCUMENTED: dict = {}
@@ -543,7 +543,7 @@ _IN_FORCE: dict = {}
 
 def vendor_profile_for_arch(arch) -> dict:
     """The hardware profile for an arch string, resolved WITHOUT a Triton
-    target — so a caller the target itself depends on can still read it.
+    target - so a caller the target itself depends on can still read it.
 
     The Metal seam is that caller: it must read `metal_backend:` out of the
     profile, and building the target asks the seam which backend is in
@@ -597,7 +597,7 @@ def arch_smem_budget() -> Optional[int]:
     # libyaml C extension with "partially initialized module 'yaml' has no
     # attribute 'error'". That exception is not an ImportError, so it escaped the
     # guard below, `arch_smem_budget` returned nothing and `_ACTIVE_PROFILE` was
-    # CACHED EMPTY — the Apple profile's `metal_backend`,
+    # CACHED EMPTY - the Apple profile's `metal_backend`,
     # `autotune_screen_max_bytes` and smem budget silently unread, and
     # `selected_metal_backend()` inferring the backend instead of reading the
     # declaration. Importing yaml first removes the order dependency outright.
@@ -616,8 +616,8 @@ def arch_smem_budget() -> Optional[int]:
         # loud correct stop became a quiet wrong answer: measured 2026-09-17,
         # the moment the Apple profile declared a backend this venv did not
         # have, the Metal seam's refusal was caught here, the whole profile
-        # resolved EMPTY and was cached empty — smem budget, screen bytes and
-        # the declared backend all silently unread — and the seam's next
+        # resolved EMPTY and was cached empty - smem budget, screen bytes and
+        # the declared backend all silently unread - and the seam's next
         # refusal then reported "the profile declares none" about a profile
         # that declares one. A circle of silence, each half explaining the
         # other.
@@ -625,7 +625,7 @@ def arch_smem_budget() -> Optional[int]:
         # Asked BY TYPE, never by message: the seam names its refusal
         # (`metal_backend.BackendSelectionRefused`) precisely so this does not
         # become text matching. Inert on CUDA and on any machine without a
-        # Metal backend — the import below fails there and the old behaviour
+        # Metal backend - the import below fails there and the old behaviour
         # stands exactly as it was.
         try:
             from nbxtensor.backend.metal_backend import BackendSelectionRefused
@@ -651,10 +651,10 @@ def _announce_family_fallback(wanted: str, via: str = "prefix") -> None:
     """Say, out loud and once, which profile a chip without a file of its own reads, and how.
 
     `via` "documented": the file of its major lists the capability in `memory.by_capability` with its own figures
-    (an A10's 8.6 in ampere.yml) — the chip reads its own documented numbers, said once at info level, no fallback.
-    `via` "prefix": the profile declares a prefix that covers the chip — what follows.
+    (an A10's 8.6 in ampere.yml) - the chip reads its own documented numbers, said once at info level, no fallback.
+    `via` "prefix": the profile declares a prefix that covers the chip - what follows.
 
-    An unknown chip must RUN — correctly if not optimally — because refusing
+    An unknown chip must RUN - correctly if not optimally - because refusing
     would contradict a cascade that never refuses. But running on a family
     profile is a different fact from running on the chip's own, and the
     difference shows up as performance nobody can explain later. It is said
@@ -685,7 +685,7 @@ _ACTIVE_PROFILE: dict = {}
 
 def _remember_profile(declared: str, wanted: str, cfg: dict, path=None) -> None:
     """Record the best profile seen so far, exact match winning. The profile's
-    NAME is its file's — `<vendor>/<profile>.yml` — kept as `_vendor` and
+    NAME is its file's - `<vendor>/<profile>.yml` - kept as `_vendor` and
     `_profile`, the only names the certified autotune directory is allowed to
     use (nothing there names a backend)."""
     names = {"_vendor": path.parent.name, "_profile": path.stem} if path is not None else {}
@@ -739,14 +739,14 @@ def sdpa_block_ceiling(seqlen_q: int, head_dim: int):
     """`(block_m, block_n)` the hardware profile allows here, or `(None, None)`.
 
     A CEILING, not an instruction. The wrapper's own cascade stays the
-    proposer — it carries measurements the profiles do not, notably that
+    proposer - it carries measurements the profiles do not, notably that
     BLOCK_M=64 is the floor of CORRECTNESS on Volta at head_dim<128 while
-    volta.yml declares 128 — and this only clamps what it proposes.
+    volta.yml declares 128 - and this only clamps what it proposes.
 
     Why it exists: the cascade decides between a 128-row and a 64-row Q tile
     on `Compute.native_bf16`, which distinguishes Volta from Ampere and
     means nothing off CUDA. On an Apple GPU it therefore took the Ampere
-    branch and asked for BLOCK_M=128 — four times what
+    branch and asked for BLOCK_M=128 - four times what
     `apple_silicon.yml` declares (32) for this shape, and more than the
     Metal backend will lower at all. The profile has said 32 since the file
     was written; nothing read it.
@@ -827,7 +827,7 @@ def largest_tile_within_smem(candidates, cost, budget: Optional[int]):
     guessed budget silently deletes configurations that work.
 
     `budget=None` means the hardware did not say. The caller's proposal is then
-    returned untouched — the same rule, for the same reason.
+    returned untouched - the same rule, for the same reason.
 
     Why this exists. A user running 0.5.3 on two A40s (sm_86) could not start a
     single language model on the Triton branch: the flash kernel asked for
@@ -835,7 +835,7 @@ def largest_tile_within_smem(candidates, cost, budget: Optional[int]):
     same number in both Triton modes and unmoved by sequence length. The tile
     was chosen at `wrappers.py` on `Compute.native_bf16`, a flag that
     separates Volta from Ampere and nothing else, so sm_86 took the branch
-    written for sm_80 — 163 KB of shared memory against its own 99. The engine
+    written for sm_80 - 163 KB of shared memory against its own 99. The engine
     had already written `compute_capability: '8.6'` into the profile it
     generated by itself for that card. The information was present and unused.
 
@@ -875,7 +875,7 @@ def flash_tile_within_bound(candidates, compiled_shared, budget: Optional[int], 
     ordered = list(candidates)
     try:
         sel = largest_tile_within_smem(ordered, cost, budget)
-    except Exception as exc:                       # noqa: BLE001 — a probe that cannot run, said
+    except Exception as exc:                       # noqa: BLE001 - a probe that cannot run, said
         (say or _log.debug)(f"[flash] shared-memory probe unavailable ({type(exc).__name__}: {exc}); "
                             f"the tile is not checked against the device")
         return ordered[0], read
@@ -896,7 +896,7 @@ def configs_within_smem_budget(configs, budget: Optional[int],
     a config that was never offered can never be chosen.
 
     The smallest tile is always kept even if it exceeds the budget, so the
-    space is never emptied — an empty autotune list is an import-time crash,
+    space is never emptied - an empty autotune list is an import-time crash,
     and a wrong-but-present config is a slow kernel.
     """
     if not budget:
@@ -928,11 +928,11 @@ def warps_configs() -> List[triton.Config]:
 
 #: The widest feature tile one program of a row reduction holds at once. A reduction that sized its
 #: tile to the whole row (`next_power_of_2(feat_dim)`) kept every element in registers: at 4 warps a
-#: 224 640-element row is 2 048 fp32 values per thread, which spill to local memory — and the driver
+#: 224 640-element row is 2 048 fp32 values per thread, which spill to local memory - and the driver
 #: reserves local memory for EVERY thread the card can hold, outside any allocator: +2 062 MB on a
 #: V100 for one such sum (op-level probe, 2026-10-03), +4.3 GB at Wan2.1-I2V's CFG batch, the memory
-#: its 480x832 run lacked at SDPA::0. 4 096 elements is 32 fp32 values per thread at 4 warps — inside
-#: the register file on every NVIDIA and AMD part — and the cap `batch_norm`'s spatial tile already
+#: its 480x832 run lacked at SDPA::0. 4 096 elements is 32 fp32 values per thread at 4 warps - inside
+#: the register file on every NVIDIA and AMD part - and the cap `batch_norm`'s spatial tile already
 #: uses. A row wider than one tile is walked in tiles; a row that fits one tile is reduced exactly as
 #: before (one tile, no added term), so its bytes do not move.
 REDUCTION_FEAT_TILE = 4096
@@ -945,9 +945,9 @@ def reduction_feat_tile(args: Dict) -> int:
 
 def row_program_configs() -> List[triton.Config]:
     """The candidates the certifier proves for a row kernel holding its whole padded row (softmax, layer norm, RMS
-    norm — certified per key since 2026-10-19 instead of a hand table): rows per program x warps. The configuration such a kernel ran before
+    norm - certified per key since 2026-10-19 instead of a hand table): rows per program x warps. The configuration such a kernel ran before
     it was certified is among them (`batch_block_heuristic`: 1 row for a row of 64 or more, up to 128 rows for a short
-    one; 4 warps) — a certified winner equal to it changes no bit. Rows per program partition independent rows and
+    one; 4 warps) - a certified winner equal to it changes no bit. Rows per program partition independent rows and
     change no bit; the warps split a row's reduction and can."""
     import triton
     return [triton.Config({'BLOCK_SIZE_BATCH': rows}, num_warps=warps)
@@ -973,7 +973,7 @@ def fits_thread_registers(elements: int, num_warps: int) -> bool:
 def prune_row_programs(configs, named_args, **kwargs):
     """A program holds rows x the padded row: one row whatever its length, more only while the tile stays within the
     backend's reduce-tile cap (`nbx_tensor.reduce_tile_max`, where the lowering refuses beyond) AND within the
-    registers of one block (`memory.max_registers_per_block` of the profile: an fp32 element a register) — a tile past
+    registers of one block (`memory.max_registers_per_block` of the profile: an fp32 element a register) - a tile past
     them spills and its compile alone ran tens of minutes per config (the first norm certification, 2026-10-22: no key
     done in 94 min on two cards); never more rows than exist."""
     from nbxtensor.backend.capabilities import reduce_tile_max
@@ -994,9 +994,9 @@ def prune_row_programs(configs, named_args, **kwargs):
 
 def gemv_vec_configs() -> List[triton.Config]:
     """The candidates the certifier proves for the SIMT GEMV (`gemv_vec_kernel`, the decode projection of every
-    language model — workstream 1, small-M GEMM): output rows per program x K chunk x warps x stages. The tiles it
+    language model - workstream 1, small-M GEMM): output rows per program x K chunk x warps x stages. The tiles it
     ran before it was certified are among them (8 x 256, 4 warps, 1 stage; Apple's 8 x 128). Every config reduces all
-    of K inside one program in a fixed chunk order — no split-K, no atomics: the chunk width moves the summation
+    of K inside one program in a fixed chunk order - no split-K, no atomics: the chunk width moves the summation
     order and so can move bits, rows per program cannot."""
     import triton
     return [triton.Config({'BLOCK_N': bn, 'BLOCK_K': bk}, num_warps=w, num_stages=st)
@@ -1005,7 +1005,7 @@ def gemv_vec_configs() -> List[triton.Config]:
 
 def prune_gemv_vec(configs, named_args, **kwargs):
     """A program's tile is BLOCK_N x BLOCK_K: at most the backend's reduce-tile cap (`nbx_tensor.reduce_tile_max`,
-    where its lowering refuses beyond — Metal's 1024-thread threadgroup) and, on a backend that stages the reduce one
+    where its lowering refuses beyond - Metal's 1024-thread threadgroup) and, on a backend that stages the reduce one
     element per thread, a K chunk within the program's threads (`nbx_tensor.reduced_extent_max`); never a chunk wider
     than K's next power of two nor more rows than N's but the smallest candidate."""
     from nbxtensor.backend.capabilities import reduce_tile_max, reduced_extent_max
@@ -1057,7 +1057,7 @@ def prune_addmv(configs, named_args, **kwargs):
 
 
 def row_reduce_configs() -> List[triton.Config]:
-    """The candidates the certifier proves for a looped row reduction (sum, mean, amax — chantier 1): rows per program x
+    """The candidates the certifier proves for a looped row reduction (sum, mean, amax - chantier 1): rows per program x
     the feature tile the row is walked by x warps. What such a kernel ran before it was certified is among them
     (`batch_block_heuristic` rows, `reduction_feat_tile` tile, 4 warps)."""
     import triton
@@ -1068,7 +1068,7 @@ def row_reduce_configs() -> List[triton.Config]:
 def prune_row_reduce(configs, named_args, **kwargs):
     """No more rows than exist, no tile wider than the padded row (it only masks), and a rows x tile block within the
     backend's reduce-tile cap (`nbx_tensor.reduce_tile_max`), the registers of one block (`memory.max_registers_per_
-    block`: an fp32 element a register — a 128 x 4 096 block spilled and ptxas took minutes per candidate, the c1rest
+    block`: an fp32 element a register - a 128 x 4 096 block spilled and ptxas took minutes per candidate, the c1rest
     certification, 2026-10-23 17:57) and the per-thread bound (`reduced_extent_max`)."""
     from nbxtensor.backend.capabilities import reduce_tile_max, reduced_extent_max
     from nbxtensor._impl.ops.wrappers import _arch_param
@@ -1141,7 +1141,7 @@ def matmul_configs() -> List[triton.Config]:
 # `matmul.py` calls `triton.runtime.driver.active.get_current_target()` at
 # MODULE IMPORT to choose its autotune space. That question makes Triton probe
 # every registered backend, and upstream's AMD probe runs `import torch`
-# inside its own `is_active()` — so importing a kernel module pulled torch
+# inside its own `is_active()` - so importing a kernel module pulled torch
 # into the process, on a CUDA box as much as on a Mac.
 #
 # `gpu_backend()` answers the same question with three torch-free
@@ -1151,7 +1151,7 @@ def matmul_configs() -> List[triton.Config]:
 # makes the ordering reliable rather than accidental.
 #
 # Wrapped: on a machine with no GPU at all this raises, and a kernel module
-# must still be importable — the refusal belongs at the call site, not at
+# must still be importable - the refusal belongs at the call site, not at
 # import.
 try:                                          # pragma: no cover - env-dependent
     from nbxtensor.backend.runtime import gpu_backend as _r33_pin_backend

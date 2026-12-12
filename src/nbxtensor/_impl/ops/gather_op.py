@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Gather along dim — pure @triton.jit kernel.
+"""Gather along dim - pure @triton.jit kernel.
 
 Approach from FlagGems: work on flattened index space. For each element in the
 index tensor, compute its multi-dim position, load the gather index, then load
@@ -110,7 +110,7 @@ def gather_kernel(
     FAULT_CODE: tl.constexpr,
     BLOCK_SIZE: tl.constexpr,
 ):
-    """Gather kernel — works for any tensor rank via pre-computed strides.
+    """Gather kernel - works for any tensor rank via pre-computed strides.
 
     The wrapper reshapes the problem into (outer, dim, inner) where:
     - outer = product of dims before gather dim

@@ -1,8 +1,8 @@
-"""The proof of an element-wise class's TILE on each compiled variant it reaches — a function of the VARIANT alone.
+"""The proof of an element-wise class's TILE on each compiled variant it reaches - a function of the VARIANT alone.
 
 A class setting (`elementwise_launch.ew_meta`) is swept on a copy and handed to every element-wise kernel of its
-class. It is proven on a VARIANT — one binary: the kernel, its specialization (pointer dtypes and alignment, integer
-widths and divisibility, every constexpr), its options — before that binary runs on it: the launcher hands every
+class. It is proven on a VARIANT - one binary: the kernel, its specialization (pointer dtypes and alignment, integer
+widths and divisibility, every constexpr), its options - before that binary runs on it: the launcher hands every
 first resolution of a variant carrying a class tile (`ops/ew_tile.EwTile`) to `settle`, once per compiled variant,
 never per launch.
 
@@ -11,20 +11,20 @@ The proof (coordinator rulings 23/11/2026 12:5x-13:1x; the synthetic cure, the p
     (`ops/ew_synthetic.py`): a fixed ladder of counts that always holds masked tails (n = 1, s - 1, L - 1, L + 1,
     2L + 3 for the class's smallest tile s and largest L, each kept in the count's own specialization), layouts drawn
     from the rank (contiguous and permuted), buffers of each pointer's dtype and alignment filled deterministically,
-    scalars drawn deterministically. NOTHING of the launch that first met the variant enters the proof — not its
-    count, its grid, its shapes nor what memory lay after its buffers — so the record, keyed by the variant, holds
+    scalars drawn deterministically. NOTHING of the launch that first met the variant enters the proof - not its
+    count, its grid, its shapes nor what memory lay after its buffers - so the record, keyed by the variant, holds
     for every launch of it. A kernel whose signature does not determine its synthetic launch declares its recipe
     where it is defined (`ew_tile.synthetic`), or is refused by name;
   * EVERY BUFFER lies against a GUARD (`memory.guarded`): on CUDA its end at the end of the mapped pages of a VMM
     range whose next granule is unmapped (an access past the extent is an illegal address, every time); on Metal its
     end at the end of a dedicated MTLBuffer, in a worker with shader validation on (an access past it is reported).
-    A device where no guard can be made proves NOTHING: the variant is refused by name ("unguarded") — nothing says
+    A device where no guard can be made proves NOTHING: the variant is refused by name ("unguarded") - nothing says
     proven for a tail no run met; what guard such a device offers is a census question when it arrives, never a
     default. Before a run's first proof a CANARY (`canary`: one deliberate overrun) must be seen by the guard, or the
     device is unguarded the same way;
   * a tile FAULTS only on a DEVICE fault in the worker: a kernel fault status at its launch or at the synchronize
     after it on CUDA (`backend.faults.KERNEL_FAULTS`: the 700 and its kin), a shader-validation report on Metal. Any
-    other end — a refusal of the launcher, an exception before the launch, a signal, a timeout, an unexplained exit —
+    other end - a refusal of the launcher, an exception before the launch, a signal, a timeout, an unexplained exit -
     means the proof COULD NOT RUN: the variant is refused by name and nothing is written;
   * the candidates run in a CHILD process (`ops/ew_proof_child.py`; one worker serves a burst of proofs, empties
     its pool back to the driver after each job and EXITS after `ew_proof_child.IDLE_SECONDS` (2 s) without a job, so
@@ -36,10 +36,10 @@ The proof (coordinator rulings 23/11/2026 12:5x-13:1x; the synthetic cure, the p
     to the agreeing set: more than half of the non-faulting candidates AND at least three (FLOOR). A candidate outside
     that set is recorded with its first differing element and both values. A kernel that declares itself
     tile-dependent is proven by the absence of a fault alone, and the record names it;
-  * fewer than three non-faulting candidates, or no agreeing set: the variant is not proven — a named error, never a
+  * fewer than three non-faulting candidates, or no agreeing set: the variant is not proven - a named error, never a
     silent use of the unproven setting.
 
-The cost is the synthetic buffers' bytes — kilobytes to megabytes, the same for every launch of a variant, never the
+The cost is the synthetic buffers' bytes - kilobytes to megabytes, the same for every launch of a variant, never the
 launch's bytes.
 
 WHAT THIS CANNOT SEE: a defect every candidate shares (in the source, or emitted the same for every tile) passes it;
@@ -49,7 +49,7 @@ not of the kernel; the kernel's own tests are the proof of its values. It is no 
 The table names what it was proven with: the device class (as the certified directory: vendor / profile), the
 compiler (`autotune_certified.generator_identity`), the assembler build (ptxas's version on CUDA; the Metal backend's
 hash is in the generator identity) and the proof METHOD (`ew_synthetic.METHOD`). A proof made with another assembler
-or another method is not read — the fault this exists for was the assembler's, and a proof of another method is
+or another method is not read - the fault this exists for was the assembler's, and a proof of another method is
 another fact. Shipped proofs: `<certified directory>/<vendor>/<profile>/ew_tile_proof.json`;
 proofs a run made: the replay cache's `ew_tile_proof.json`, kept per stamp.
 
@@ -59,8 +59,8 @@ candidate NEAREST the winner on the class's own ordered ladder (`elementwise_lau
 configs in order; a tie to the earlier one) among those every proven variant of the class passes: read, never timed,
 so two homes pick the same tile (C17: a timing measured per fresh replay cache re-picked 512x8, 2048x8 or 1024x4 run
 to run on the reference GPU host, a search the maintainer's reset forbids). A confirmation run (`--certified-only`)
-proves an unproven variant the same way and keeps it (ruling 06/12/2026 01:40): the proof is no search — no model
-data, no timing, the move is read from the ladder — and `--certified-only` keeps forbidding every timing sweep
+proves an unproven variant the same way and keeps it (ruling 06/12/2026 01:40): the proof is no search - no model
+data, no timing, the move is read from the ladder - and `--certified-only` keeps forbidding every timing sweep
 (`ops/_configs.nbx_autotune`). The Prism arena probe child, a confirmation run, proves and keeps the same way.
 """
 from __future__ import annotations
@@ -126,8 +126,8 @@ def stamp_key(st: dict) -> str:
 # the variant
 # ---------------------------------------------------------------------------
 def variant_of(kernel, specialization, options, tiles) -> Tuple[str, Tuple[int, int, int]]:
-    """(variant id, tile) of a launch: the id holds everything that changes the binary except the tile — the
-    kernel, each specialized parameter (class tiles written by role), the options other than warps and stages —
+    """(variant id, tile) of a launch: the id holds everything that changes the binary except the tile - the
+    kernel, each specialized parameter (class tiles written by role), the options other than warps and stages -
     and the tile is (block, warps, stages)."""
     spec = [("tile", v.role) if _is_tile(v) else (str(t), repr(v)) for t, v in specialization]
     rest = sorted((k, repr(v)) for k, v in options.items() if k not in ("num_warps", "num_stages"))
@@ -280,7 +280,7 @@ def table() -> _Table:
 # ---------------------------------------------------------------------------
 def settle(kernel, grid, bound: Dict[str, Any], specialization, options: Dict[str, Any], tiles: dict):
     """None: this launch runs as asked (its tile is proven on its variant). Else (grid, kwargs) of the same launch at
-    the class's moved setting. Raises TileUnproven by name where no proven setting exists — a variant refused (fewer
+    the class's moved setting. Raises TileUnproven by name where no proven setting exists - a variant refused (fewer
     than three candidates ran, no agreeing set, no guard on this device, no synthetic recipe) is refused at every
     launch. The proof itself reads nothing of this launch but its variant (`specialization`, `options`); `grid` and
     `bound` serve only the moved launch."""
@@ -325,7 +325,7 @@ _SAID: set = set()      # (class, tile) of every move this process has said
 def _moved(kernel, grid, bound, options, tiles, tab, vid=None, tile=None):
     """The class's winner failed this variant: move the class to the best common candidate, and this launch. The
     move is said in ONE line per class and tile it moves to, per process (never per launch): the tile the class now
-    runs on, the tile it leaves, and why — the variant (kernel and id) whose record fails it, and its fault."""
+    runs on, the tile it leaves, and why - the variant (kernel and id) whose record fails it, and its fault."""
     cls = tiles["tile"].ew_class
     best = tab.class_winner(cls, (int(tiles["tile"]), int(tiles.get("warps", options.get("num_warps", 0)))))
     if best is None:
@@ -344,7 +344,7 @@ def _moved(kernel, grid, bound, options, tiles, tab, vid=None, tile=None):
 
 
 def move_line(cls, kernel_name: str, vid, left, best, why: str) -> str:
-    """The one line a class's move is said in: the tile the class now runs on, and why — the tile it leaves and the
+    """The one line a class's move is said in: the tile the class now runs on, and why - the tile it leaves and the
     variant (kernel, short id) whose record fails it, with what that record says (its fault)."""
     variant = stamp_key({"v": vid}) if vid is not None else "?"
     stages = f" stages {left[2]}" if len(left) > 2 and left[2] is not None else ""
@@ -375,7 +375,7 @@ def at_tile(bound: Dict[str, Any], block) -> Dict[str, Any]:
 def prove(kernel, specialization, options, tiles, vid) -> dict:
     """The variant's record: every candidate of the class run on the variant's synthetic launches
     (`ew_synthetic.synthesise`), every buffer guarded, in the worker process; judged (`judge`). A variant that
-    cannot be proven here without measuring anything — no guard on this device, no synthetic recipe — gets a refusal
+    cannot be proven here without measuring anything - no guard on this device, no synthetic recipe - gets a refusal
     marked `unkept` (said this run, never written to a table: a later library or device may prove it)."""
     from nbxtensor.memory.guarded import guard_kind
     from nbxtensor._impl.ops import ew_proof_child, ew_synthetic
@@ -423,7 +423,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
 def remedy(kernel_name: str, vid) -> str:
     """What a variant whose proof could not run needs, said with its refusal: room for the worker on a card of the
     launch's class (the worker ran on the freest of the cards the run declared, `ew_proof_child.declare_proof_cards`),
-    or the variant's line in the shipped table — named by its signature as the record line prints it (`variant <key>`),
+    or the variant's line in the shipped table - named by its signature as the record line prints it (`variant <key>`),
     its stamp and the table's path."""
     from nbxtensor._impl.ops.ew_proof_child import _WORKER
     st = stamp()
@@ -472,7 +472,7 @@ _CANARY_UNRUN: set = set()          # the guards whose canary could not run (its
 
 
 def canary(guard: str) -> str:
-    """'' when the guard is SEEN on this device, else why not — once per process, before its first proof: the
+    """'' when the guard is SEEN on this device, else why not - once per process, before its first proof: the
     canary kernel (`ops/ew_canary.py`), which writes one element past its output, runs on its synthetic launches
     against the guard in the worker, and must end as a device fault (a 700 on CUDA, a validation report on Metal).
     Once per process and not per worker: a fault ends the worker that meets it (a CUDA fault is sticky), and what is

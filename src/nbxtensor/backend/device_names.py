@@ -1,11 +1,11 @@
 """The names a device is known by.
 
 - The arch string: the key its device file and its certified kernel settings are found under. A device reports a model
-  name ("Apple M4 Pro", "Tesla V100-SXM2-16GB"); the arch string is that name lowercased with spaces hyphenated —
+  name ("Apple M4 Pro", "Tesla V100-SXM2-16GB"); the arch string is that name lowercased with spaces hyphenated -
   "apple-m4-pro". One rule, owned by the library (it was a service the application provided, `nbxtensor.host`), read
   by the Metal backend and by any application keying its own files the same way.
 - A placement's device name ("cuda:1", "hip:0", "mps:0", "cpu"): which accelerator it names (`accelerator_index`), a
-  tensor moved there (`to_named_device`), that device waited for (`synchronize_named`) — read once for every backend.
+  tensor moved there (`to_named_device`), that device waited for (`synchronize_named`) - read once for every backend.
 """
 from __future__ import annotations
 

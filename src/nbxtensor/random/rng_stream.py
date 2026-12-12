@@ -22,21 +22,21 @@ Zero torch, zero device state: pure Python integers.
 
 THE ONE DRAW (owner, 2026-10-13 02:05): a model's initial noise is ONE draw, data-driven (the run's
 seed), identical between the compiled and the Triton branch and to the vendor at equal seed. Both
-engines take it from `init_draw(shape)` below — the vendor's CPU draw reproduced torch-free
+engines take it from `init_draw(shape)` below - the vendor's CPU draw reproduced torch-free
 (`nbxtensor/random/mt19937.py`: MT19937 + ATen's `NormalFill16`, bit-equal to `torch.randn(generator=cpu)`)
-— as the first draw of the run's seeded stream, then the next for every further `init: randn`
+: as the first draw of the run's seeded stream, then the next for every further `init: randn`
 variable, in consumption order. The per-draw Philox seeds above still serve the Triton random
 kernels of the hot loop (scheduler noise); the compiled branch's scheduler draws keep its generator.
 Cross-engine bit-equality of the INITIAL draw is the contract from here on.
 
-EVERY DRAW OF A SEEDED RUN (2026-10-14): the vendor threads ONE generator through every draw of a run — an
+EVERY DRAW OF A SEEDED RUN (2026-10-14): the vendor threads ONE generator through every draw of a run - an
 image encoder's posterior sample (`retrieve_latents(vae.encode(x), generator)`), the initial noise, each
 ancestral step's noise (`EulerAncestralDiscreteScheduler.step(..., generator)`). Measured on Allegro-TI2V at
 its gate request: the two engines rendered the same clip at one step (mean |a - b| under 1 of 255 per frame)
 and different content at ten, the ancestral noise being the only difference (torch's device generator in the
 compiled branch, Philox in the Triton branch); on CogVideoX-5b-I2V the first op that departs between the
 kernel oracle and the Triton branch is the posterior sample `vae_encoder/aten.randn_like::0`. So every draw of a
-seeded run — graph random ops and scheduler noise, in both engines — is the run stream's next normal
+seeded run - graph random ops and scheduler noise, in both engines - is the run stream's next normal
 (`next_normal`) or uniform (`next_uniform`) values, in consumption order. The per-draw Philox seeds
 (`next_seed`) serve only what is not a seeded run's draw.
 """
@@ -85,7 +85,7 @@ def next_uniform(shape):
 
 
 def init_draw(shape, dtype="float32"):
-    """The run's next initial-noise draw as a host numpy array of `shape` and `dtype` — the vendor's CPU draw for
+    """The run's next initial-noise draw as a host numpy array of `shape` and `dtype` - the vendor's CPU draw for
     the run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines. Refused when no seed is
     armed: a seedless run draws unseeded in each engine (the historical behaviour), and that is said."""
     global _MT

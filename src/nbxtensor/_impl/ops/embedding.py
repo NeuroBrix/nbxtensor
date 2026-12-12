@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Embedding lookup — pure @triton.jit kernel. Ported from FlagGems (Apache 2.0)."""
+"""Embedding lookup - pure @triton.jit kernel. Ported from FlagGems (Apache 2.0)."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -39,7 +39,7 @@ def embedding_kernel(
     word existed.)
 
     The address is also made LEGAL before it is used. That is not a
-    fallback and it does not rescue the run — the run refuses at the
+    fallback and it does not rescue the run - the run refuses at the
     next observation either way. It is there because the refusal is
     asynchronous on every backend, and a kernel must not corrupt memory in
     the interval before it arrives.

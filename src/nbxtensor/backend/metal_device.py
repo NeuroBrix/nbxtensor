@@ -2,17 +2,17 @@
 
 Step 5 of the Metal adoption plan. `cuda` and `hip` are two symbol tables over
 one C ABI, so `_GPU_BACKENDS` can hold both as rows that differ only by name.
-**Metal cannot be a third row** — it is an Objective-C API with `MTLDevice`
-and `MTLBuffer` and there is no `metalMalloc` to name — and
+**Metal cannot be a third row** - it is an Objective-C API with `MTLDevice`
+and `MTLBuffer` and there is no `metalMalloc` to name - and
 `test_device_backend_seam.py` pins exactly that, both in its contract
 assertion (`set(backends) == {"cuda", "hip"}`) and in its own docstring:
 *"it will be a second implementation behind this class rather than a third
 row in the dict."*
 
 This module is that second implementation. It presents the **call contract**
-the seam already uses — a runtime object whose entry points take `ctypes`
+the seam already uses - a runtime object whose entry points take `ctypes`
 arguments, write results through `ctypes.byref`, and return an integer status
-— so every one of the 49 runtime touches inside `DeviceAllocator` works
+: so every one of the 49 runtime touches inside `DeviceAllocator` works
 unchanged. The ctypes shape is the seam's existing convention, not a pretence
 that Metal has a C ABI.
 
@@ -32,7 +32,7 @@ work:
   copy. That is a correct mapping, not a fallback.
 * **Peer access does not apply.** `MTLCopyAllDevices()` returns one device on
   this hardware, and the key is simply absent, which makes
-  `DeviceAllocator.enable_peer_access` answer False — true, not silent.
+  `DeviceAllocator.enable_peer_access` answer False - true, not silent.
 
 ## Zero fallback
 
@@ -48,8 +48,8 @@ a missing key into an explicit
 `RuntimeError("... unsupported on backend 'metal'")`, so omission is the
 loud refusal and a no-op stub would have been the silent wrong.
 
-R33 preserved — no torch, at the boundary included.
-R34 preserved — nothing here is keyed on a model name.
+R33 preserved - no torch, at the boundary included.
+R34 preserved - nothing here is keyed on a model name.
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def _drop_base(bases: list, address: int) -> None:
     """Remove one base from the sorted index, in log time.
 
     A freed base left in the index would let a later interior lookup resolve
-    into memory the allocator no longer owns — the exact opposite of what the
+    into memory the allocator no longer owns - the exact opposite of what the
     ownership rule is for.
     """
     index = bisect.bisect_left(bases, address)
@@ -116,7 +116,7 @@ def _deref(arg):
 
 
 def _declared_dispatch_fact(key: str) -> int:
-    """A `dispatch.<key>` the device file must state, positive — refused by name otherwise (ZERO FALLBACK: it was 32 / 512
+    """A `dispatch.<key>` the device file must state, positive - refused by name otherwise (ZERO FALLBACK: it was 32 / 512
     written here under a bare `except`, the reference GPU host's reading 2026-11-05 01:20; every Apple device file declares both)."""
     from nbxtensor._impl.ops.wrappers import _arch_dispatch_param
     value = _arch_dispatch_param(key, None)
@@ -132,7 +132,7 @@ def _as_int(value) -> int:
 
 
 #: The `new*` selectors this runtime calls through pyobjc. Every one returns an object the caller
-#: OWNS (+1, the Cocoa "new" family — for instance methods too, per clang's ownership rules).
+#: OWNS (+1, the Cocoa "new" family - for instance methods too, per clang's ownership rules).
 _NEW_FAMILY_SELECTORS = (b"newBufferWithLength:options:", b"newCommandQueue", b"newSharedEvent")
 _NEW_FAMILY_DECLARED = False
 
@@ -148,7 +148,7 @@ def declare_new_family_ownership() -> None:
     2026-09-26 on an M4 Pro with pyobjc 12.2.2: a new buffer had retainCount 2, and after `del`
     `MTLDevice.currentAllocatedSize()` did not move; declared as below, retainCount 1 and the
     allocation returns to 0 at `del`. The process footprint grew by every freed buffer the GPU
-    had written — about 60 MB per key in a certifier sweep, into swap in a long render.
+    had written - about 60 MB per key in a certifier sweep, into swap in a long render.
 
     The declaration must be made after `import Metal` (loading the framework wrapper installs its
     own metadata) and before the first call of each selector (pyobjc resolves a selector's
@@ -220,9 +220,9 @@ class MetalRuntime:
 
         # The VM page size, read from the system. Every allocation is rounded
         # up to a multiple of it, and that is not a micro-optimisation:
-        # `MTLDevice.newBufferWithBytesNoCopy:length:options:deallocator:` —
+        # `MTLDevice.newBufferWithBytesNoCopy:length:options:deallocator:` -
         # which is how the Triton Metal backend turns one of our pointers
-        # into a buffer it can bind — requires a PAGE-ALIGNED pointer and a
+        # into a buffer it can bind - requires a PAGE-ALIGNED pointer and a
         # page-multiple length. Metal sub-allocates buffers smaller than a
         # page inside one, so `contents()` for them lands mid-page. Measured
         # 2026-09-05: of twelve sizes from 1 byte to 64 KB, the eight below
@@ -262,14 +262,14 @@ class MetalRuntime:
         #
         # `newSharedEvent` is not an unlimited resource: an autotune sweep
         # times every candidate config of every op with a fresh pair, and a
-        # long run exhausted the device — `newSharedEvent` began returning
+        # long run exhausted the device - `newSharedEvent` began returning
         # nil, which surfaced as "event create failed (error 1)" in the middle
         # of a matmul. Destroying them was not enough; the objects are
         # released but a run that never returns to the event loop does not
         # necessarily reclaim them.
         #
-        # A shared event is reusable by construction — signalling is a
-        # monotonically increasing value on the same object — so a retired one
+        # A shared event is reusable by construction - signalling is a
+        # monotonically increasing value on the same object - so a retired one
         # goes back on this list with its counter intact and the next create
         # takes it. The peak count is what a run actually holds at once, which
         # for the timing path is two.
@@ -280,7 +280,7 @@ class MetalRuntime:
         # A launch used to commit its buffer and block on
         # `waitUntilCompleted()` before returning, so every kernel cost a full
         # host round trip. Measured 2026-09-07 on TinyLlama decode: 598 us per
-        # launch across 10,695 launches, 1,337 of them per decode step —
+        # launch across 10,695 launches, 1,337 of them per decode step -
         # 799 ms of an 857 ms step, 93% of it, spent waiting for a GPU that
         # had already been given the work.
         #
@@ -289,8 +289,8 @@ class MetalRuntime:
         # engine correct. What it does NOT keep is the accident that made
         # every host read of device memory safe: `memcpy` here is a memmove on
         # shared memory and orders against nothing. So the wait moves to the
-        # places where the host actually looks — `memcpy`, `memset`, `sync`,
-        # `stream_sync` — and to `free`, because a buffer referenced by
+        # places where the host actually looks - `memcpy`, `memset`, `sync`,
+        # `stream_sync` - and to `free`, because a buffer referenced by
         # pending work must not be released.
         #
         # The list is bounded: Metal blocks in `commandBuffer()` once a queue
@@ -308,14 +308,14 @@ class MetalRuntime:
         #
         # A NeuroBrix stream means ordered work that synchronises when it is
         # asked to, and on Metal that is one command buffer with one
-        # serialised compute encoder — opened at the first launch, committed
+        # serialised compute encoder - opened at the first launch, committed
         # at a synchronisation point, an event, or a host read. It is the
         # same contract a CUDA stream keeps; this is where it is kept here.
         #
         # It was one command buffer per LAUNCH until 2026-09-07, which put
         # 1,505 of them in a single decode step: 501 ms of the step's 593 ms
         # was draining them, and Metal's own GPUStartTime/GPUEndTime summed to
-        # 806 ms across those buffers — more than the step itself, because
+        # 806 ms across those buffers - more than the step itself, because
         # what that sum measures at this granularity is residency, not work.
         #
         # `_open` holds (command_buffer, encoder, kind, dispatches). A request
@@ -334,8 +334,8 @@ class MetalRuntime:
         #   -[_MTLCommandEncoder dealloc]:134: failed assertion
         #   'Command encoder released without endEncoding'
         # The encode paths already close their stream when encoding raises.
-        # What none of them covers is an error that escapes ALL the way out —
-        # a compile-time refusal, most of all — leaving a stream open with a
+        # What none of them covers is an error that escapes ALL the way out -
+        # a compile-time refusal, most of all - leaving a stream open with a
         # live encoder for the interpreter to free at teardown.
         #
         # Measured 2026-09-09 on the whole `stt` family: after a `tt.dot`
@@ -345,13 +345,13 @@ class MetalRuntime:
         # the family with it.
         #
         # So the encoders are ended at interpreter shutdown too. Ending is all
-        # that is needed — the buffers are not committed, because at exit
+        # that is needed - the buffers are not committed, because at exit
         # there is nothing left to read their results.
         import atexit as _atexit
         _atexit.register(self._end_open_encoders)
 
         # `DeviceAllocator.event_elapsed_ms` sets `.restype` on the entry
-        # point before calling it — a ctypes idiom that a bound method
+        # point before calling it - a ctypes idiom that a bound method
         # rejects. A function object accepts attributes, so this one entry
         # point is exposed as a closure rather than a method. The seam's
         # convention, honoured rather than worked around.
@@ -376,7 +376,7 @@ class MetalRuntime:
     def arch_name(self) -> str:
         """The Triton target arch string for this GPU.
 
-        The Metal device name, lowercased and hyphenated — "apple-m4-pro".
+        The Metal device name, lowercased and hyphenated - "apple-m4-pro".
         Computed here rather than imported from the Metal backend's driver:
         that module carries torch imports, and R33 does not make an exception
         for Apple. The rule is one line of string handling, and the profile
@@ -409,7 +409,7 @@ class MetalRuntime:
     # `MTLDevice.currentAllocatedSize()`, which is the obvious candidate:
     # measured 2026-09-05, that counter does not come back down. Four cycles
     # of allocating 2 GiB and releasing it read 2048 / 4096 / 6144 / 8192 MB
-    # while the process RSS stayed flat at ~2.3 GB — so the memory really is
+    # while the process RSS stayed flat at ~2.3 GB - so the memory really is
     # released and reused, and the counter is cumulative rather than live.
     # Using it as a budget gauge would have produced an allocator that OOMs
     # permanently after enough churn, on a device with nothing allocated.
@@ -421,8 +421,8 @@ class MetalRuntime:
         (`memory.allocator.DeviceAllocator`, `memory.metal.MetalMemory.budget`), and that is deliberate.
         `recommendedMaxWorkingSetSize` is a recommendation: Metal will keep handing out buffers past it,
         backed by a memory the whole machine is sharing, until the system starts paging or the process
-        is killed. An allocator that never says no turns "fill the device until it refuses" — which is
-        how the engine's own OOM-reclaim path is exercised — into an unbounded claim on the user's RAM.
+        is killed. An allocator that never says no turns "fill the device until it refuses" - which is
+        how the engine's own OOM-reclaim path is exercised - into an unbounded claim on the user's RAM.
         Apple's number is the honest ceiling and it is read from the device, never guessed.
         """
         Metal = self._Metal
@@ -487,7 +487,7 @@ class MetalRuntime:
         return _OK
 
     def malloc_host(self, out_ptr, size) -> int:
-        """`cudaMallocHost(&ptr, size)` — a shared buffer, and that is exact.
+        """`cudaMallocHost(&ptr, size)` - a shared buffer, and that is exact.
 
         `cudaMallocHost` exists to page-lock host memory so a DMA engine can
         stream it to the device. Apple Silicon has no such transfer: the
@@ -549,7 +549,7 @@ class MetalRuntime:
                 return start
             if entry is not None:                     # a neighbour's buffer starts on this page: cover both
                 end = max(end, start + entry[2])
-        # PyObjC takes the bytes as a buffer object, not an integer: a ctypes array AT the address (no copy —
+        # PyObjC takes the bytes as a buffer object, not an integer: a ctypes array AT the address (no copy -
         # checked: the buffer's contents() is the mapping's own address)
         region = (ctypes.c_char * (end - start)).from_address(start)
         buffer = self._device.newBufferWithBytesNoCopy_length_options_deallocator_(
@@ -579,7 +579,7 @@ class MetalRuntime:
     # -- copies -------------------------------------------------------------
 
     def memcpy(self, dst, src, size, kind=None) -> int:
-        """`cudaMemcpy(dst, src, n, kind)` — one address space, so one copy.
+        """`cudaMemcpy(dst, src, n, kind)` - one address space, so one copy.
 
         `kind` is accepted and ignored on purpose: H2D, D2H, D2D and H2H are
         the same operation when host and device share the memory. `memmove`
@@ -594,7 +594,7 @@ class MetalRuntime:
             return _ERR_BAD_ARGUMENT
         # Device to device is STREAM-ORDERED by contract, not host-ordered:
         # "for D2D the synchronous cudaMemcpy performs NO host-side
-        # synchronization — the copy is enqueued on the calling device's
+        # synchronization - the copy is enqueued on the calling device's
         # legacy stream and the host returns immediately" (the allocator says
         # so in nbx_tensor.memcpy). Doing it as a host memmove made it
         # host-ordered, and once the launch path stopped waiting that turned
@@ -647,7 +647,7 @@ class MetalRuntime:
     def mem_get_info(self, out_free, out_total) -> int:
         """`cudaMemGetInfo(&free, &total)`, read from the device.
 
-        `total` is `recommendedMaxWorkingSetSize()` — Apple's own budget for
+        `total` is `recommendedMaxWorkingSetSize()` - Apple's own budget for
         this device, which on unified memory is the meaningful ceiling rather
         than installed RAM, because that RAM is shared with everything else
         running. `free` is that budget minus `currentAllocatedSize()`, so it
@@ -723,7 +723,7 @@ class MetalRuntime:
         """The open encoder of this stream, opening one if there is none.
 
         Returns `(command_buffer, encoder)`. The caller encodes and then calls
-        `note_dispatch`; it must not commit — the stream owns that. Inside a
+        `note_dispatch`; it must not commit - the stream owns that. Inside a
         kernel-time session (`metal_profile`) every launch gets its own timed
         encoder (a launch names it after: `metal_profile.Session.name`).
         """
@@ -909,7 +909,7 @@ class MetalRuntime:
         drains this queue before every kernel).
 
         Returns `_OK` when it was enqueued, or None when either end is not
-        memory this allocator handed out — in which case the caller falls
+        memory this allocator handed out - in which case the caller falls
         back to the host copy, because a blit can only address MTLBuffers.
         """
         dst = self.buffer_for_pointer(dst_addr)
@@ -931,7 +931,7 @@ class MetalRuntime:
 
         This is the seam the launch path traded its per-kernel wait for: the
         host may read device memory only after it, and every entry point that
-        does — memcpy, memset, sync, stream_sync, free — goes through it.
+        does - memcpy, memset, sync, stream_sync, free - goes through it.
         """
         # Work still being encoded has not been committed, so waiting on the
         # pending list alone would return before it ran. The stream is closed
@@ -954,14 +954,14 @@ class MetalRuntime:
 
         The launch path's drain exists for ONE crossing: our queue writes and
         triton-ext's kernel reads. Only two things on this queue write memory a
-        kernel could read — a blit still being encoded (an open stream), and a
+        kernel could read - a blit still being encoded (an open stream), and a
         buffer already committed and not yet retired (`_pending`). Both are
         counted here.
 
         `event_record` and `stream_wait_event` also commit buffers and are NOT
         counted, deliberately: they encode a signal and a wait, and neither
         writes device memory. They are also not tracked in `_pending`, so a
-        caller that needs to wait for them must not use this — which is why this
+        caller that needs to wait for them must not use this - which is why this
         is named for GPU WRITES and not for emptiness, and why `sync()` below is
         left alone with its full device-synchronize semantics.
         """
@@ -1036,7 +1036,7 @@ class MetalRuntime:
     #
     # A CUDA event is a marker placed in a stream. Metal's equivalent is an
     # `MTLSharedEvent` signalled from a command buffer, and the command
-    # buffer also carries `GPUEndTime`, which is a GPU-timeline timestamp —
+    # buffer also carries `GPUEndTime`, which is a GPU-timeline timestamp -
     # so both halves of the CUDA event API map onto real Metal machinery and
     # neither is faked. `timing=False` events skip nothing on Metal (the
     # timestamp comes free with the command buffer) but they still REFUSE to
@@ -1187,10 +1187,10 @@ class MetalRuntime:
     def buffer_for_pointer(self, address: int):
         """The `MTLBuffer` backing an address this allocator handed out.
 
-        How a launch path SHOULD bind our memory. The alternative — wrapping
+        How a launch path SHOULD bind our memory. The alternative - wrapping
         the raw address with
         `newBufferWithBytesNoCopy:length:options:deallocator:`, which is what
-        the Triton Metal driver does — asks Metal to take over pages it
+        the Triton Metal driver does - asks Metal to take over pages it
         already owns, requires page alignment to be defined at all, and was
         observed returning nil under memory pressure. The buffer already
         exists; the registry can simply hand it back.
@@ -1199,7 +1199,7 @@ class MetalRuntime:
         sub-allocates. `ComponentArena` takes ONE block per component and
         bump-allocates every weight inside it, so a weight pointer is a base
         plus an offset, and that is the normal path for every model on every
-        backend — not an Apple special case.
+        backend - not an Apple special case.
 
         This looked up the exact address until 2026-09-06, which is the same
         as answering "no" for every weight tensor in the engine. The first
@@ -1208,7 +1208,7 @@ class MetalRuntime:
         allocator had never handed it out.
 
         Returns `(None, 0)` for an address genuinely outside every live
-        allocation — the caller decides, and is not handed something that
+        allocation - the caller decides, and is not handed something that
         merely looks right.
         """
         with self._lock:
@@ -1268,7 +1268,7 @@ class MetalRuntime:
 # a key present in one row and missing from the other is a crash on that
 # hardware alone. Metal is a different API, so it gets a different table.
 #
-# Keys ABSENT here are absent on purpose — Metal has no honest equivalent —
+# Keys ABSENT here are absent on purpose - Metal has no honest equivalent -
 # and the seam turns each into an explicit refusal naming the backend:
 #   memcpy_async
 #       there is no asynchronous copy to make: the copy is a CPU memmove
@@ -1309,7 +1309,7 @@ _RUNTIME_LOCK = threading.Lock()
 def runtime() -> MetalRuntime:
     """The process-wide Metal runtime. Raises if Metal is unusable.
 
-    Under NBX_CENSUS=1 the Metal device is deliberately UNREACHABLE — the
+    Under NBX_CENSUS=1 the Metal device is deliberately UNREACHABLE - the
     honest analogue of the census's `CUDA_VISIBLE_DEVICES=` on a discrete
     card. The census forms the keys the launcher WOULD form for a profile
     (shapes, dtypes, block sizes, all data), and must touch no device; a
@@ -1348,17 +1348,17 @@ def host_reads() -> None:
 def metal_device_available() -> bool:
     """True when a Metal device can actually be opened.
 
-    A probe, so it answers False instead of raising — but it opens the real
+    A probe, so it answers False instead of raising - but it opens the real
     device rather than checking for the import, because a machine with the
     bindings and no usable GPU must not be reported as ready.
 
     Under NBX_CENSUS the device is deliberately UNREACHABLE (`runtime()`
-    refuses), but the backend must still be NAMEABLE — the exact analogue of a
+    refuses), but the backend must still be NAMEABLE - the exact analogue of a
     CUDA rack where `libcudart` loads and names the backend though
     `CUDA_VISIBLE_DEVICES=` leaves no device visible. The backend resolver
     (`nbx_tensor` `_resolve_backend`) calls this to decide whether to name
     metal; answering False under census made every op that resolves the
-    backend — `aten::embedding` first — fail with "No GPU runtime found",
+    backend - `aten::embedding` first - fail with "No GPU runtime found",
     though the same census completes on CUDA (the reference GPU host's 9ea81cd2 covers the
     rack, not Apple). So answer True here (naming) while `runtime()` stays
     unreachable (opening): keys are pure data and need no open device.
@@ -1383,7 +1383,7 @@ def device_limits() -> Dict[str, int]:
     against 19 069 665 280).
 
     For hardware detection, before any device is selected: it asks `Metal.MTLCreateSystemDefaultDevice()` and nothing
-    else — the library's Metal runtime (`runtime()`) is not opened, no queue, no allocator. Never a guess: when the
+    else - the library's Metal runtime (`runtime()`) is not opened, no queue, no allocator. Never a guess: when the
     bindings do not import, no device answers, or the device raises, the refusal is `BackendUnavailable` and its
     text is the reason alone ("MTLCreateSystemDefaultDevice() returned no device", or the exception's type and text),
     for the caller to state in its own words. The values are returned as the device states them."""
@@ -1453,7 +1453,7 @@ def device_limit(key: str) -> int:
 
 
 def reset_runtime_for_tests() -> None:
-    """Drop the cached runtime — and everything compiled against it.
+    """Drop the cached runtime - and everything compiled against it.
 
     A compiled kernel captures the runtime it was built with: that runtime's
     device, its pipelines, and its registry of which addresses the allocator
@@ -1463,7 +1463,7 @@ def reset_runtime_for_tests() -> None:
     "which the Metal allocator did not hand out".
 
     Measured 2026-09-05: this made `test_cumsum_is_correct[128]` fail in the
-    full kernels suite and pass in every smaller selection — the contaminating
+    full kernels suite and pass in every smaller selection - the contaminating
     file was `test_metal_allocator.py`, the only caller of this function.
     Tests only, but the invariant is general: the caches and the runtime have
     the same lifetime.
@@ -1471,7 +1471,7 @@ def reset_runtime_for_tests() -> None:
     global _RUNTIME
 
     # BEFORE dropping it, hand everything the old runtime owns back to the
-    # old runtime — while it is still the one a free would reach.
+    # old runtime - while it is still the one a free would reach.
     #
     #   * the allocator's free pool parks blocks for reuse. A block parked
     #     under the old runtime and handed out after the reset is an address
@@ -1487,7 +1487,7 @@ def reset_runtime_for_tests() -> None:
     #   * `metal_dispatch._ASSERT_BLOCKS` (and `_PENDING`) hold each asserting
     #     kernel's status block, kept per pipeline: the same refusal at the
     #     first asserting launch after the reset. The pipelines themselves
-    #     stay — they are built on the system's one `MTLDevice`, the very
+    #     stay - they are built on the system's one `MTLDevice`, the very
     #     object the next runtime is handed (checked 2026-11-24).
     from nbxtensor import tensor as nbx_tensor
     import nbxtensor.memory.allocator as _nbx_allocator
@@ -1534,8 +1534,8 @@ def reset_runtime_for_tests() -> None:
     # holds its compiled functions in Triton's own cache, which this
     # function's callers already clear.
 
-    # The launcher caches a driver-produced handle per specialisation — a
-    # Metal pipeline here — so it holds the runtime as surely as the driver
+    # The launcher caches a driver-produced handle per specialisation - a
+    # Metal pipeline here - so it holds the runtime as surely as the driver
     # does, one layer up.
     from nbxtensor.backend import launcher
     launcher.reset_caches()

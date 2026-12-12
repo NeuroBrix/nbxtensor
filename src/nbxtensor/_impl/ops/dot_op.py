@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Dot product — pure @triton.jit kernels.
+"""Dot product - pure @triton.jit kernels.
 
 Ported from FlagGems dot (Apache-2.0 license).
 Two-phase reduction for large N: partial sums then final reduce.

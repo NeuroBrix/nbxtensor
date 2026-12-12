@@ -4,10 +4,10 @@
 single `numpy.RandomState`, so the PyTorch and Triton engines produce IDENTICAL
 noise when they execute the same DAG (same op order + shapes). Two uses:
 
-1. Diagnostic — pin the noise so an op-by-op cross-engine diff is meaningful
+1. Diagnostic - pin the noise so an op-by-op cross-engine diff is meaningful
    past the first random op (otherwise every downstream op "diverges" purely
    because each engine drew different noise, masking real kernel bugs).
-2. Shared-seeded determinism — the production way to make a stochastic vocoder
+2. Shared-seeded determinism - the production way to make a stochastic vocoder
    (e.g. chatterbox s3gen CFM + NSF/SineGen source) reproducible and equal
    across all four execution modes, same discipline as the openaudio dual_ar /
    VibeVoice diffusion seeded noise.

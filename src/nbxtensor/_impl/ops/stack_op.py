@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Stack — pure @triton.jit kernel.
+"""Stack - pure @triton.jit kernel.
 
 Stack = unsqueeze + cat along new dim. Copies up to 4 input tensors
 per kernel launch into the output tensor at their respective offsets.
@@ -62,7 +62,7 @@ def stack_copy_kernel(
 
     # The per-input scalars are selected OUTSIDE the pointer branches, by tl.where,
     # which unifies their types: Triton specialises a Python int as int32 when it
-    # fits, int64 when it does not, and as a constexpr when it equals 1 — so one
+    # fits, int64 when it does not, and as a constexpr when it equals 1 - so one
     # input past 2^31 elements beside a small one made the if/elif branches
     # disagree (`Mismatched type for total_elements`, Open-Sora-v2 VAE decode,
     # 2026-09-25), and a `.to(tl.int64)` inside the branches broke on the

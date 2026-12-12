@@ -1,13 +1,13 @@
-"""The TilingEngine's sizing half — torch-free, imported by Prism, the launch keys, the Triton
+"""The TilingEngine's sizing half - torch-free, imported by Prism, the launch keys, the Triton
 wrappers and the TilingEngine's executor.
 
 One module for every caller: the Triton branch (the wrappers, the launch keys and the derived census through them)
-and NeuroBrix's PyTorch branch (Prism, the core executors and the TilingEngine) alike — the engine keeps no copy.
+and NeuroBrix's PyTorch branch (Prism, the core executors and the TilingEngine) alike - the engine keeps no copy.
 
 Every size a memory split is cut by is computed here, from the library's `nbxtensor/ops/tiling.yml` (engine-wide
 values, each with its source) and from the values the caller reads in the active hardware
 profile (per-architecture values stay there). Pure arithmetic: Prism prices with it at plan time,
-the launch keys and the census derive with it, the wrappers and the executor cut with it — one
+the launch keys and the census derive with it, the wrappers and the executor cut with it - one
 definition each, so the plan, the key and the run agree.
 
 What it owns:
@@ -81,7 +81,7 @@ def _triple(v) -> Tuple[int, int, int]:
 def conv3d_need(x_shape: Sequence[int], w_shape: Sequence[int], stride, padding, dilation,
                 in_bytes: int, out_bytes: int) -> Tuple[int, int]:
     """(bytes the ONE-SHOT path holds at its peak, folded bytes per output frame). `need` is 0 when
-    no fold exceeds `conv3d_chunk_bytes()` — the one-shot path is taken whatever the budget. The
+    no fold exceeds `conv3d_chunk_bytes()` - the one-shot path is taken whatever the budget. The
     peak: the temporal pad copy, then the larger of (input fold + output fold [+ a band when the
     output bands] [+ the kt accumulator]) and (two output folds [+ the accumulator]), and a fixed
     slack (`conv3d.slack_bytes`). The wrapper runs conv3d as kt conv2d launches over the folded
@@ -110,7 +110,7 @@ def conv3d_one_shot_peak(x_shape: Sequence[int], w_shape: Sequence[int], stride,
     """The bytes the one-shot conv3d path (`_conv3d_via_conv2d`) holds at its peak BESIDE its input: the temporal pad
     copy, then the larger of (input fold + output fold [+ a band] [+ the kt accumulator]) and (two output folds [+ the
     accumulator]), and the slack. Its result is among them (one output fold). `conv3d_need` decides the chunking from
-    it; Prism's activation profile prices the op's in-op figure from it on the Triton engines — measured 2026-10-17 on
+    it; Prism's activation profile prices the op's in-op figure from it on the Triton engines - measured 2026-10-17 on
     Wan2.1-T2V's VAE: 5,276 MB beside a 1,755 MB output, the formula's 3 x 1,755."""
     B, Cin, T, H, W = (int(d) for d in x_shape)
     Cout, _Cg, kt, kh, kw = (int(d) for d in w_shape)
@@ -134,7 +134,7 @@ def conv3d_one_shot_peak(x_shape: Sequence[int], w_shape: Sequence[int], stride,
 
 def residual_chain_bands(H: int, tile_factor: int, halo: int):
     """The bands a band-streamed residual chain runs over its spatial axis: [(h_start, h_end, h_in_start, h_in_end)]
-    — the output rows of each band and the input rows it reads (the band plus `halo` rows each side, cut at the
+    - the output rows of each band and the input rows it reads (the band plus `halo` rows each side, cut at the
     edges). ONE function for the chain that runs them (`kernels/ops/residual_chain.py`) and the census that records
     the conv keys they form (a 418-row band of Sana 4K's VAE met no certified key, 2026-10-17): the recorded key is
     the launcher's key."""
@@ -160,7 +160,7 @@ def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int,
                      band_bytes: int) -> Tuple[int, int]:
     """(output rows of one band, bytes of one output row) of conv2d band streaming: bands of
     about `band_bytes / conv2d.band_budget_divisor`, evenly cut. A band >= `out_h` means one row
-    is already over the budget — the caller refuses it."""
+    is already over the budget - the caller refuses it."""
     band_target = max(1, band_bytes // int(_value("conv2d", "band_budget_divisor")))
     row_bytes = N * out_c * out_w * out_bytes
     rows_per_band = max(1, band_target // max(1, row_bytes))
@@ -170,7 +170,7 @@ def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int,
 
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int):
     """The bands of Prism's op-level tiled conv (real halo): per band (oh_start, oh_end, in_start, in_end, pad_top,
-    pad_bot, skip) — the output rows, the input rows read (clamped), the image-edge padding added, the band's leading
+    pad_bot, skip) - the output rows, the input rows read (clamped), the image-edge padding added, the band's leading
     conv rows to skip. ONE cut for the run (`nbxtensor/_impl/ops/fused_upsample_conv.tiled_conv2d` and its torch
     twin), the derived census (`launch_keys.tiled_conv2d_launches`) and Prism's price of the band
     (`tiled_conv2d_band_bytes`). The image-edge padding is `max(0, -read_start)` alone: `read_start` already carries
@@ -198,7 +198,7 @@ def tiled_conv2d_band_bytes(x_shape: Sequence[int], w_shape: Sequence[int], stri
                             tile_factor: int, in_bytes: int, out_bytes: int) -> int:
     """What a tiled 2-D conv holds BESIDE its input and its whole output while its largest band runs: the band's input
     rows copied into one buffer at the conv's compute width `in_bytes` (padded by the image-edge rows, and by pad_w on
-    both sides whenever any padding applies — one buffer, the slice copied into its interior) and the band's output at
+    both sides whenever any padding applies - one buffer, the slice copied into its interior) and the band's output at
     `out_bytes`, before it is copied into the whole output (`kernels/ops/fused_upsample_conv._tiled_conv2d_spatial_*`,
     both engines). Unpriced, HAT-L x4 at 2048 px on a 16 GB card ran out of memory asking a band's 482 MiB beside the
     1 446 MiB band input (2026-10-22)."""
@@ -275,7 +275,7 @@ def sdpa_chunk_plan(bound: int, batch: int, nheads: int, Tq: int, Tk: int,
 
 def sdpa_device_scores_budget(base_bytes: int, device_fraction: float, device_memory_mb) -> int:
     """The scores budget on one device: min(the arch's byte budget, `device_fraction` of THIS
-    device's memory) — the 2026-08-31 xlong-prefill OOM proved a per-arch byte budget alone is
+    device's memory) - the 2026-08-31 xlong-prefill OOM proved a per-arch byte budget alone is
     wrong on heterogeneous rigs. No fraction, or no device memory known: the arch's budget."""
     if not base_bytes:
         return 0

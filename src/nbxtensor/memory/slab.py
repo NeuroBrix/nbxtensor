@@ -17,7 +17,7 @@ from nbxtensor.memory.allocator import AllocatorInterceptor, DeviceAllocator
 
 ALIGN = 512       # matches typical device allocation granularity
 
-# Slabs with outstanding carved allocations — the free path consults this PERMANENTLY (not only while recording): a
+# Slabs with outstanding carved allocations - the free path consults this PERMANENTLY (not only while recording): a
 # slab-carved tensor may die on any later run when its arena slot is overwritten, and its finalizer must return the
 # range to the slab, never free a slab-interior pointer to the driver.
 ACTIVE_SLABS: List["SlabAllocator"] = []
@@ -56,8 +56,8 @@ def _give_back(free_list: List[Tuple[int, int]], off: int, sz: int) -> List[Tupl
 
 
 def first_fit_extent(events: List[Tuple[int, int, int]]) -> int:
-    """The slab a run needs: the highest offset `SlabAllocator`'s first fit reaches when it serves `events` — the run's
-    pooled allocations and frees in order, (+1, key, aligned bytes) and (-1, key, 0) — from a slab without end. It is
+    """The slab a run needs: the highest offset `SlabAllocator`'s first fit reaches when it serves `events` - the run's
+    pooled allocations and frees in order, (+1, key, aligned bytes) and (-1, key, 0) - from a slab without end. It is
     at least the live peak and at most the sum: a first fit leaves holes a later, larger block cannot use. Sized from
     the live peak alone, Allegro-TI2V's encoder tile (9.0 GB live) was short by 22.6 GB at its recording, the retry
     then took 31.7 GB of a 32 GB card for a run that never holds more than 8.6 GB (2026-11-04)."""
@@ -143,14 +143,14 @@ class StepSlab(SlabAllocator):
     """Per-sequence slab RECYCLED at every decode step (P-REPLAY-KV-
     DECODE B1). reset() returns the whole range to the free list so
     the next step's allocations carve IDENTICAL addresses (the decode
-    graph's allocation order is structurally constant — census-
+    graph's allocation order is structurally constant - census-
     proven); allocations from previous steps become 'stale' and their
     later finalizer frees are absorbed silently (the range is already
-    recycled — safe because each step's consumers run before the next
+    recycled - safe because each step's consumers run before the next
     step begins in the synchronous decode timeline)."""
 
     #: what a step slab adds to the bytes a measured step carved: a quarter more, and 64 MiB (the decode stabilizer's
-    #: own margin since its introduction — a measured step's carve sequence may vary by a few allocations)
+    #: own margin since its introduction - a measured step's carve sequence may vary by a few allocations)
     MARGIN_RATIO, MARGIN_BYTES = 1.25, 64 << 20
 
     def __init__(self, nbytes: int, dev_idx: Optional[int]) -> None:
@@ -165,12 +165,12 @@ class StepSlab(SlabAllocator):
         return cls(int(carved_bytes * cls.MARGIN_RATIO) + cls.MARGIN_BYTES, dev_idx)
 
     def malloc(self, nbytes: int) -> int:
-        """PURE BUMP carving — mid-step frees are absorbed without
+        """PURE BUMP carving - mid-step frees are absorbed without
         recycling (see free below), so placement is a pure function of
         the allocation-size sequence (measured identical step-to-step)
         and IMMUNE to free-timing nondeterminism (GC-cycle finalizers
         fire at variable points; first-fit reuse turned that into
-        per-step placement churn — measured: identical size sequences,
+        per-step placement churn - measured: identical size sequences,
         differing offsets)."""
         self.carve_sizes.append(int(nbytes))
         need = (int(nbytes) + ALIGN - 1) // ALIGN * ALIGN
@@ -206,13 +206,13 @@ class SlabInterceptor(AllocatorInterceptor):
     """The allocator's interceptor for slab-served runs. Its state is read and set by the replayer that owns it:
 
     * `recording` with `slabs` (one per device) or `slab`: every pooled allocation is carved from the slab of the
-      REQUESTED device (serving a device-1 tensor from device 0's slab yields a pointer into the wrong card's memory —
+      REQUESTED device (serving a device-1 tensor from device 0's slab yields a pointer into the wrong card's memory -
       a wrong result or an illegal access, never a clear error); a slab that cannot serve it, or a device without
       one, refuses the recording through `slab_refused(reason)` and the allocator serves it.
     * `stab_slab`: the recycled per-step slab in force; an allocation over it is served by the allocator (address
       stability degrades for that tensor only).
     * `measuring`: the allocator serves, and the aligned bytes are counted per pointer and device (`live`,
-      `high_water`, `live_by_dev`, `high_water_by_dev`, `total_measured`) — what a slab is sized from. An allocation
+      `high_water`, `live_by_dev`, `high_water_by_dev`, `total_measured`) - what a slab is sized from. An allocation
       made inside `unmeasured()` (a runtime sweep) is served and not counted; a counted pointer freed there still
       leaves the count.
 

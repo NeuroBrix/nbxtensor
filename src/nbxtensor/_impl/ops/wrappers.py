@@ -1,4 +1,4 @@
-"""Triton Kernel Wrappers — triton mode execution layer.
+"""Triton Kernel Wrappers - triton mode execution layer.
 
 Each wrapper:
   1. Receives Tensor
@@ -41,7 +41,7 @@ from nbxtensor.backend import launcher as _nbx_launcher
 #
 # `kernels/dispatch.py` already calls install(), and for a full engine run
 # that is enough. It is not enough for anything that reaches a wrapper
-# WITHOUT going through dispatch — a unit test, a tool, a probe — which then
+# WITHOUT going through dispatch - a unit test, a tool, a probe - which then
 # silently runs upstream Triton's launch path instead of the engine's, and
 # on a backend whose upstream driver cannot load our artifacts it simply
 # fails. Worse, whether it happened depended on whether some earlier import
@@ -67,7 +67,7 @@ def _announce_floor_over_ceiling(clamped, taken, floor) -> None:
 
     Once per pair and not per call: attention wrappers run thousands of times
     a decode, and a line repeated thousands of times is a line the next
-    reader has learned to skip — the same rule as the autotune exclusions.
+    reader has learned to skip - the same rule as the autotune exclusions.
     """
     token = (clamped, floor)
     if token in _FLOOR_CONFLICTS_SAID:
@@ -86,7 +86,7 @@ def _autotune_headroom_guard(launch):
     benchmark buffer (its L2-flush cache, a 256 MiB torch allocation,
     taken once per never-seen key). On an edge row the allocator pool
     and the deferred dead-tensor queues may hold the headroom that
-    allocation needs — the pool flushes on OUR malloc failures only.
+    allocation needs - the pool flushes on OUR malloc failures only.
     On an out-of-memory failure of the launch, return the pool to the
     driver, drain the registered reclaimers, say so once, and retry the
     launch ONCE; a second failure raises unchanged. Zero cost on the
@@ -523,12 +523,12 @@ def _prepare_binary(a, b):
 
 def _prepare_binary_strided(a, b):
     """The two-tensor case read by strides: (a, b, output, n, shape_buf, a_strides_buf,
-    b_strides_buf, NDIM) with both operands broadcast to the common shape as VIEWS —
+    b_strides_buf, NDIM) with both operands broadcast to the common shape as VIEWS -
     no `expand(...).contiguous()` transient. Returns (None, a, b) when the flat path
     applies (both contiguous at the same shape: the flat kernel's indexing is cheaper),
     with a and b ALREADY aligned in dtype and device so the caller's `_prepare_binary`
     casts nothing twice (the first form did: 45 casts a token on TinyLlama, 2026-09-08).
-    The dtype cast stays a copy (an in-kernel widen moves the compiler's contraction —
+    The dtype cast stays a copy (an in-kernel widen moves the compiler's contraction -
     the RoPE lesson, 2026-09-07)."""
     if _is_scalar(a) or _is_scalar(b) or not (hasattr(a, "_dtype") and hasattr(b, "_dtype")):
         return None, a, b
@@ -562,7 +562,7 @@ def _prepare_binary_strided(a, b):
 
 def _prepare_scalar_strided(a, b):
     """The tensor-and-host-scalar case with a strided tensor: (tensor, scalar, output, n,
-    shape_buf, strides_buf, NDIM), the tensor read in place by the strided scalar kernel —
+    shape_buf, strides_buf, NDIM), the tensor read in place by the strided scalar kernel -
     or None when the flat path applies (a contiguous tensor, or a device-resident 0-d
     scalar, whose kernel reads it in-register). A chunk of an adaLN vector, `1 + scale` on a
     (2, 1, 1152) slice of (2, 6, 1152), used to be copied contiguous per modulation."""
@@ -641,7 +641,7 @@ def _is_integer_operand(x):
 def _int_division_widening_dtype(a, b):
     """The float dtype an integer division widens through: float64 where the backend has it
     (exact below 2^53), float32 where it has none (Metal; exact below 2^24, and REFUSED by name
-    above, because a float64 element there is misread, not computed — `backend_has_fp64`,
+    above, because a float64 element there is misread, not computed - `backend_has_fp64`,
     2026-09-28). The magnitude check is one reduction per integer division, a rare op."""
     from nbxtensor.backend.capabilities import backend_has_fp64
     if backend_has_fp64():
@@ -678,7 +678,7 @@ def _nbx_to_numpy(t):
         t = t.to(DType.float32)
         np_dtype = np.float32
     arr = np.empty(t.shape, dtype=np_dtype)
-    import ctypes as _ct  # noqa: F401 — force DeviceAllocator path
+    import ctypes as _ct  # noqa: F401 - force DeviceAllocator path
     DeviceAllocator.memcpy(arr.ctypes.data, t.data_ptr(), arr.nbytes, kind=2)
     return arr
 
@@ -699,14 +699,14 @@ def _reduction_dtype(op, dtype):
 
 
 # ===========================================================================
-# CONV2D WRAPPER — Extracted from FlagGems
+# CONV2D WRAPPER - Extracted from FlagGems
 # ===========================================================================
 
 # Spatial band-streaming threshold for conv2d. When the per-launch output
 # tensor would exceed `tiling_sizes.conv2d_band_bytes()` (`conv2d.band_bytes` in
 # nbxtensor/ops/tiling.yml), conv2d_wrapper transparently splits along the H dimension
 # and streams band-by-band. This is the kernel-level tiling lever
-# (P-SANA-4KPX-RUNTIME, Step 1 — internal to the wrapper, not a Prism op-level
+# (P-SANA-4KPX-RUNTIME, Step 1 - internal to the wrapper, not a Prism op-level
 # interceptor). The TilingEngine's sizing half is the one definition Prism, the
 # launch keys and this wrapper share.
 from nbxtensor.ops import tiling_sizes as _ts
@@ -716,19 +716,19 @@ import math
 
 
 def _arch_param(section: str, key: str, default):
-    """One `<section>.<key>` value of the executing device's description — its device file merged with the
+    """One `<section>.<key>` value of the executing device's description - its device file merged with the
     application's half (`device_files.param`) under the application's hardware profile, the device file of the
     launch target alone without one; `default` when no description holds the key, or the loader fails (R23: hardware
     params come from the yml, never from code, and never from a driver query in a hot path).
 
-    Shared reader for every per-architecture knob — the memory policy
+    Shared reader for every per-architecture knob - the memory policy
     (`memory.sdpa_math_min_chunk_rows`, `memory.alloc_pool_parked_cap_fraction`,
     …) and the pipelining budget (`pipelining.max_num_stages`)."""
     prof = get_hardware_profile()
     devices = getattr(prof, "devices", None) if prof is not None else None
     if not devices:
         # the library alone, no application profile: the device the launch target names, read from its device file
-        # (`device_files.in_force`) — the facts the kernels read are the library's own (the maintainer 2026-11-04 06:00:
+        # (`device_files.in_force`) - the facts the kernels read are the library's own (the maintainer 2026-11-04 06:00:
         # an application's profile only lies over them); the conformance suite's reductions were refused here on CUDA
         from nbxtensor.backend.device_files import in_force
         sec = in_force().get(section)
@@ -747,7 +747,7 @@ def _arch_param(section: str, key: str, default):
 def _arch_dispatch_param(key: str, default):
     """One `dispatch.<key>` value for the executing hardware profile.
 
-    The launch path's own knobs live here — how many command buffers a queue
+    The launch path's own knobs live here - how many command buffers a queue
     may hold in flight, and anything else about how work reaches the device.
     They belong to the device, so they are read from its profile rather than
     written into the driver."""
@@ -761,8 +761,8 @@ def _arch_memory_param(key: str, default):
     return _arch_param("memory", key, default)
 
 # the families cut out of this module (M2), reached through their module
-from nbxtensor._impl.ops import elementwise_wrappers as _ew  # noqa: E402 — the cut's families (M2)
-from nbxtensor._impl.ops import reduction_wrappers as _red  # noqa: E402 — the cut's families (M2)
+from nbxtensor._impl.ops import elementwise_wrappers as _ew  # noqa: E402 - the cut's families (M2)
+from nbxtensor._impl.ops import reduction_wrappers as _red  # noqa: E402 - the cut's families (M2)
 
 
 #: the family modules of the wrappers, in the order a name is looked up (`function`)

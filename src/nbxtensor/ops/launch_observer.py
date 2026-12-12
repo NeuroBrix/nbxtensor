@@ -2,8 +2,8 @@
 
 An application may install ONE observer (`set_launch_observer`). Every autotuned launch hands its key to
 `record(tuned, key)`, live or dry (an application's record of the keys a run forms). While `active()` answers True the
-library runs dry: an autotuned kernel launches nothing — it calls `shadow_run(...)` in place of the benchmark and the
-launch — and a count the library would read back from the device is taken from the operation's own contract instead
+library runs dry: an autotuned kernel launches nothing - it calls `shadow_run(...)` in place of the benchmark and the
+launch - and a count the library would read back from the device is taken from the operation's own contract instead
 (`index_wrappers.nonzero_1d_wrapper`). This is how an application enumerates the kernel keys a model forms without a
 device (NeuroBrix: its certification census).
 

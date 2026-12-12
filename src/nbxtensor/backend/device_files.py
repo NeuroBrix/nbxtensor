@@ -1,5 +1,5 @@
 """The library's device files: the kernel-relevant description of each device, one file per device
-(`devices/<vendor>/<name>.yml`, beside this module) — API.md section 11.
+(`devices/<vendor>/<name>.yml`, beside this module) - API.md section 11.
 
 What a kernel reads of a device lives here: its identification (`compute_capability`, `compute_capability_matches`,
 `architecture`), the tiles, the shared memory and registers, the warp size, the matrix unit, the dispatch limits, the
@@ -167,7 +167,7 @@ def merged(file, facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict
     `policies`: {dotted key: policy} the application states (`_policy_value`), its own data; they are applied over the
     library's own (`backend_constants.POLICIES`), an application's policy replacing the library's for the same key.
 
-    A pure function: no driver call, no framework, no cache — everything it decides from is passed in (or is the
+    A pure function: no driver call, no framework, no cache - everything it decides from is passed in (or is the
     library's backend table), so an application's other branch can mirror it line for line from its own reads. It
     serves the library and the Triton branch of an application only (a PyTorch branch never calls nbxtensor: NeuroBrix
     red line R34)."""
@@ -229,14 +229,14 @@ def _described(vendor: str, name: str) -> Dict[str, Any]:
 
 
 def describe(vendor: str, name: str) -> Dict[str, Any]:
-    """Device `vendor/name` whole, refused by name when nothing describes it — the reader a kernel
+    """Device `vendor/name` whole, refused by name when nothing describes it - the reader a kernel
     asks for its device's facts. Cached once per process; a copy is handed out."""
     return copy.deepcopy(_described(vendor, name))
 
 
 def param(vendor: str, name: str, section: str, key: str, default):
     """One `<section>.<key>` of device `vendor/name`, `default` when the device states no such key (the device
-    itself is refused by name when nothing describes it) — the per-op reader: no copy of the whole description."""
+    itself is refused by name when nothing describes it) - the per-op reader: no copy of the whole description."""
     value = (_described(vendor, name).get(section) or {}).get(key, _ABSENT)
     if value is _ABSENT:
         return default
@@ -248,7 +248,7 @@ _ABSENT = object()
 
 def in_force() -> Dict[str, Any]:
     """The description of the device the launch target names (both halves merged), `{}` when no device file matches
-    it — what every kernel setting reads, resolved once per process."""
+    it - what every kernel setting reads, resolved once per process."""
     from nbxtensor._impl.ops import _configs
     return _configs.active_vendor_profile()
 
