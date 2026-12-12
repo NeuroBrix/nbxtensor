@@ -43,6 +43,7 @@ from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.layout import aligned
 from nbxtensor.shape import numel
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 class ExpertSlotStore:
@@ -83,7 +84,7 @@ class ExpertSlotStore:
         proj_bytes = [aligned(numel(s) * dtype_size(d)) for s, d in self._shape]
         stride = sum(proj_bytes)
         self._arena = _nt.empty((stride * self.residency.n_slots,), dtype=DType.uint8,
-                                      device=f"cuda:{self.device_idx}")
+                                      device=f"{_gpu_backend()}:{self.device_idx}")
         base = self._arena.data_ptr()
         for k in range(self.residency.n_slots):
             off = base + k * stride
@@ -215,8 +216,8 @@ class ExpertSlotStore:
         DA.ensure_launch_device(dev)
         S = self.residency.n_slots
         base = self.layer_index[layer] * self.n_experts
-        slot_ids = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
-        miss = _nt.empty((top_k,), dtype=DType.int64, device=f"cuda:{dev}")
+        slot_ids = _nt.empty((top_k,), dtype=DType.int64, device=f"{_gpu_backend()}:{dev}")
+        miss = _nt.empty((top_k,), dtype=DType.int64, device=f"{_gpu_backend()}:{dev}")
         ids = flat_indices if flat_indices.nbx_dtype == DType.int64 else flat_indices.to(DType.int64)
         expert_slot_assign_kernel[(1,)](ids, self._slot_of, self._owner, self._stamp, self._clock, slot_ids, miss,
                                         base, S, TOP_K=top_k, BLOCK_S=_tr.next_power_of_2(S), num_warps=4)

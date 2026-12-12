@@ -22,6 +22,7 @@ from typing import Dict, Optional, Sequence, Tuple, Union
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size, parse_dtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 STATE_KINDS = ("recurrent", "conv")
 BATCH = "batch"
@@ -247,13 +248,13 @@ def _devices(declaration: StateDeclaration, devices) -> Tuple[int, ...]:
 
 def _zeros(shape, dtype: DType, device_idx: int) -> Tensor:
     DeviceAllocator.set_device(device_idx)
-    return _nt.zeros(shape, dtype=dtype, device=f"cuda:{device_idx}")
+    return _nt.zeros(shape, dtype=dtype, device=f"{_gpu_backend()}:{device_idx}")
 
 
 def _twin(t: Tensor) -> Tensor:
     """An uninitialised buffer of `t`'s shape and dtype on `t`'s card (every byte of it is written next)."""
     DeviceAllocator.set_device(t._device_idx)
-    return _nt.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"cuda:{t._device_idx}")
+    return _nt.empty(tuple(t.shape), dtype=t.nbx_dtype, device=f"{_gpu_backend()}:{t._device_idx}")
 
 
 def _bytes(dst: Tensor, src: Tensor) -> None:

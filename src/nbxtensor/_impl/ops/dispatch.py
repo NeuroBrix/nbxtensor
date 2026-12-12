@@ -18,6 +18,7 @@ import triton
 
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import view_strides
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 # Diagnostic (default-off): log when the metadata expand/view runtime-resolution
 # fixes actually fire. Used for R23 footprint screening (does a fix fire on a
@@ -346,7 +347,7 @@ def _meta_fill(x, value):
         # Default to 0 here so both triton paths match the native 0-default (HAT
         # OCAB counter; the value is a build-time artefact, not runtime data).
         value = 0
-    out = _nt.empty(x._shape, x._dtype, f"cuda:{x._device_idx}")
+    out = _nt.empty(x._shape, x._dtype, f"{_gpu_backend()}:{x._device_idx}")
     return out.fill_(value)
 
 def _meta_as_strided(x, size, stride, storage_offset=None):
@@ -606,7 +607,7 @@ def _extract_creation_args(args, kwargs):
     if isinstance(size, (int, float)):
         size = (int(size),)
     dtype = kwargs.get('dtype')
-    device = kwargs.get('device', 'cuda')
+    device = kwargs.get('device', _gpu_backend())
     return size, dtype, device
 
 
@@ -655,8 +656,8 @@ def _create_full(*args, **kwargs):
     size = args[0] if args else kwargs.get('size', ())
     fill_value = args[1] if len(args) > 1 else kwargs.get('fill_value', 0)
     dtype = kwargs.get('dtype')
-    device = kwargs.get('device', 'cuda')
-    out = _nt.empty(size, dtype=dtype, device=device or 'cuda')
+    device = kwargs.get('device', _gpu_backend())
+    out = _nt.empty(size, dtype=dtype, device=device or _gpu_backend())
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -670,8 +671,8 @@ def _create_scalar_tensor(value=0, **kwargs):
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
     dtype = kwargs.get('dtype')
-    device = kwargs.get('device', 'cuda')
-    out = _nt.empty((1,), dtype=dtype, device=device or 'cuda')
+    device = kwargs.get('device', _gpu_backend())
+    out = _nt.empty((1,), dtype=dtype, device=device or _gpu_backend())
     set_device(out)
     fill_kernel[_1d_grid_fixed(1)](out, float(value) if value is not None else 0.0, 1, **_ew(1))
     return out
@@ -702,7 +703,7 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
     if dtype is None:
         from nbxtensor.dtype.nbx_dtype import DType
         dtype = DType.int64 if whole else DType.float32
-    out = _nt.empty((size,), dtype=dtype, device=device or 'cuda')
+    out = _nt.empty((size,), dtype=dtype, device=device or _gpu_backend())
     if size > 0:
         BLOCK_SIZE = 128
         grid = (triton.cdiv(size, BLOCK_SIZE),)
@@ -773,7 +774,7 @@ def _create_linspace(start, end, steps, *, dtype=None, layout=None,
     start = float(start)
     end = float(end)
     out = _nt.empty((steps,), dtype=dtype if dtype is not None else DType.float32,
-                          device=device or 'cuda')
+                          device=device or _gpu_backend())
     if steps <= 0:
         return out
     BLOCK_SIZE = 128

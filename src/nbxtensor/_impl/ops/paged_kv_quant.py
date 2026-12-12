@@ -22,6 +22,7 @@ from nbxtensor._impl.ops.paged_decode_attn import (
     PAGED_DECODE_TILE_CANDIDATES,
     paged_decode_splits,
 )
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 VALID_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
 
@@ -439,7 +440,7 @@ def paged_decode_attention_quant(
     block_d = max(triton.next_power_of_2(max_d // 2 if is_int4 else max_d), _fa_min_tile())
     split = paged_decode_splits(max(int(max_seq_len), 1))
     q2 = q.reshape(bhq, headdim)
-    dev = f"cuda:{q._device_idx}"
+    dev = f"{_gpu_backend()}:{q._device_idx}"
     cols = split + (host_partial is not None)
     opart = _nt.empty((bhq, cols, v_head_dim), dtype=DType.float32, device=dev)
     mpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
@@ -494,7 +495,7 @@ def paged_kv_gather_quant(
     groups = heads // num_kv_heads
     is_int4 = kv_quant == "int4_asymmetric"
     block_d = max(16, triton.next_power_of_2(head_dim // 2 if is_int4 else head_dim))
-    dev = f"cuda:{pool._device_idx}"
+    dev = f"{_gpu_backend()}:{pool._device_idx}"
     out = _nt.empty((batch, heads, int(positions), head_dim), dtype=parse_dtype(out_dtype), device=dev)
     zp_arg = zp if zp is not None else scale
     set_device(pool)
