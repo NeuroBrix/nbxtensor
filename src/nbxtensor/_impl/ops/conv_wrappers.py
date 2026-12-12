@@ -12,6 +12,7 @@ from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -288,10 +289,9 @@ def conv_transpose_wrapper(
     groups=512) that stays on the single-launch scatter path.
     """
     is_1d = (weight.ndim == 3)
-    _d = lambda v: v[0] if isinstance(v, (list, tuple)) else v        # noqa: E731
     if is_1d and groups == 1:
         return _conv_transpose1d_gemm(
-            x, weight, bias, _d(stride), _d(padding), _d(output_padding), _d(dilation),
+            x, weight, bias, _first1(stride), _first1(padding), _first1(output_padding), _first1(dilation),
         )
     if not is_1d and groups == 1:
         sh, sw = _pair2(stride)
@@ -302,10 +302,10 @@ def conv_transpose_wrapper(
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
-        sh, sw = 1, _d(stride)
-        ph, pw = 0, _d(padding)
-        dh, dw = 1, _d(dilation)
-        oph, opw = 0, _d(output_padding)
+        sh, sw = 1, _first1(stride)
+        ph, pw = 0, _first1(padding)
+        dh, dw = 1, _first1(dilation)
+        oph, opw = 0, _first1(output_padding)
     else:
         sh, sw = _pair2(stride); ph, pw = _pair2(padding)
         dh, dw = _pair2(dilation); oph, opw = _pair2(output_padding)
@@ -362,7 +362,15 @@ def _ct2d_imports():
     return _CT2D_IMPORTS
 
 
+def _first1(v):
+    if type(v) is int:
+        return v
+    return v[0] if isinstance(v, (list, tuple)) else v
+
+
 def _pair2(v):
+    if type(v) is int:
+        return (v, v)
     if isinstance(v, (list, tuple)):
         return (v[0], v[1] if len(v) > 1 else v[0])
     return (v, v)
@@ -419,19 +427,23 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
 def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1):
     """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
     _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
-    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
-    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    x_nbx = x._dtype if hasattr(x, "_dtype") else x.dtype
+    w_nbx = weight._dtype if hasattr(weight, "_dtype") else weight.dtype
     if x_nbx != w_nbx:
         _order = (DType.float16, DType.bfloat16, DType.float32)
         narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
         x = x.to(narrowest) if x_nbx != narrowest else x
         weight = weight.to(narrowest) if w_nbx != narrowest else weight
+        x_nbx = narrowest
     N, C_in, IH, IW = x.shape
     _, C_out, KH, KW = weight.shape
     OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
-    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
-    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=out_dtype)
+    hw_out = OH * OW
+    comp_dt = _core._compute().dtype
+    out_dtype = comp_dt if comp_dt is not None else x_nbx
+    dev = x._device_idx if hasattr(x, "_device_idx") else x.device
+    output = _nt.empty((N, C_out, OH, OW), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
     w_c = weight if getattr(weight, "_contig", False) else weight.contiguous()
     if N == 1:
@@ -441,17 +453,20 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     w_2d = w_c.reshape(C_in, C_out * KH * KW)
     y = _matmul(x_2d, w_2d)
     gw, sw_prime, inv_dw, taps_w = _col2im_congruence(sw, dw, KW)
-    meta = _ew_meta(N * C_out * OH * OW)
-    set_device(y)
+    meta = _ew_meta(N * C_out * hw_out)
+    if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
+        set_device(y)
     if N == 1 and IH == 1 and KH == 1 and sh == 1 and ph == 0 and oph == 0 and dh == 1:
-        col2im1d_kernel[ew_grid_of(C_out, per_tile(OW))](
+        _nbx_launcher.launch(
+            col2im1d_kernel, ew_grid_of(C_out, per_tile(OW)),
             y, output, C_out, KW, IW, OW, sw, pw, dw, gw, sw_prime, inv_dw,
             TAPS=taps_w, **meta,
         )
     else:
         gh, sh_prime, inv_dh, taps_h = _col2im_congruence(sh, dh, KH)
-        col2im2d_kernel[ew_grid_of(N * C_out, per_tile(OH * OW))](
-            y, output, C_out, KH, KW, IH, IW, OW, OH * OW,
+        _nbx_launcher.launch(
+            col2im2d_kernel, ew_grid_of(N * C_out, per_tile(hw_out)),
+            y, output, C_out, KH, KW, IH, IW, OW, hw_out,
             sh, sw, ph, pw, dh, dw, gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
             TAPS_H=taps_h, TAPS_W=taps_w, **meta,
         )
