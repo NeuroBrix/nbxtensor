@@ -87,7 +87,6 @@ def fused_residual_rms_norm(
         return out_t, res_out
 
     import triton
-    from nbxtensor.backend import launcher as _nbx_launcher
     from nbxtensor.tensor import empty as _empty
     from nbxtensor._impl.ops import wrappers as _core
     from nbxtensor._impl.ops.fused_ops import fused_residual_rms_norm_kernel
@@ -109,9 +108,9 @@ def fused_residual_rms_norm(
     has_weight = weight is not None
     w_round = _rms_weight_round_code(weight_dtype if weight_dtype is not None else weight.nbx_dtype) if has_weight else 0
     grid = lambda META: (triton.cdiv(batch_dim, META["BLOCK_SIZE_BATCH"]),)
-    _nbx_launcher.launch(
-        fused_residual_rms_norm_kernel,
-        grid,
+    from nbxtensor.backend.runtime import set_device
+    set_device(x_2d)
+    fused_residual_rms_norm_kernel[grid](
         x_2d,
         r_2d,
         weight if has_weight else x_2d,
