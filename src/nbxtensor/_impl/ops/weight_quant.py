@@ -267,13 +267,6 @@ def quantized_matmul_gpu(
     from nbxtensor.backend.runtime import set_device
     if a_2d._dtype not in (DType.float16, DType.bfloat16, DType.float32):
         raise ValueError(f"ZERO FALLBACK: quantized_matmul_gpu requires float16/bfloat16/float32 activation, got {a_2d._dtype}")
-    if a_2d._dtype == DType.bfloat16:
-        from nbxtensor.backend.launcher import _compute_capability
-        cc = _compute_capability()
-        if cc < 80:
-            raise ValueError(
-                f"ZERO FALLBACK: bfloat16 quantized_matmul_gpu requires CUDA compute capability >= 8.0 (got sm_{cc})"
-            )
     m_dim, k_dim = int(a_2d.shape[0]), int(a_2d.shape[1])
     n_dim, w_k = int(orig_shape[0]), int(orig_shape[1])
     if k_dim != w_k:

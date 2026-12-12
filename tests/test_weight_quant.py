@@ -183,15 +183,3 @@ def test_save_quantized_weight_atomic_failure_leaves_target_intact(tmp_path, mon
     assert target.read_bytes() == sentinel
     assert list(tmp_path.glob("*.tmp")) == []
 
-
-def test_quantized_matmul_gpu_refuses_bfloat16_on_sm70(monkeypatch):
-    from types import SimpleNamespace
-    from nbxtensor._impl.ops import weight_quant as impl_wq
-    from nbxtensor.backend import launcher
-
-    monkeypatch.setattr(launcher, "_compute_capability", lambda: 70)
-    fake_a = SimpleNamespace(_dtype=DType.bfloat16, shape=(4, 64))
-    fake_w = SimpleNamespace()
-    fake_s = SimpleNamespace()
-    with pytest.raises(ValueError, match="ZERO FALLBACK.*sm_70"):
-        impl_wq.quantized_matmul_gpu(fake_a, fake_w, fake_s, "int8", (8, 64), 64, False, False)
