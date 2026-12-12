@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import numpy as np
 import triton
-import nbxtensor._impl.ops._launch_seam  # noqa: F401
 import triton.language as tl
 
+import nbxtensor._impl.ops._launch_seam  # noqa: F401
 from nbxtensor import tensor as _nt
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.decode_attn_vec import _round_q
 from nbxtensor._impl.ops.fixed_order import col_dot_fixed_order, row_dot_fixed_order, row_sum_fixed_order
 from nbxtensor._impl.ops.paged_decode_attn import (
     PAGED_DECODE_SPLIT_ALIGN,
     PAGED_DECODE_TILE_CANDIDATES,
-    _round_q,
     paged_decode_splits,
 )
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend, set_device
@@ -30,6 +30,8 @@ VALID_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
 def validate_kv_quant_mode(mode: str, k_head_dim: int = 0, v_head_dim: int = 0) -> str:
     """Validate `kv_quant`, refusing `2-bit`/`int2`, `fp8`, and odd head dims for `int4_asymmetric`."""
     norm = str(mode or "none").strip().lower()
+    if norm in ("2-bit", "int2", "2bit"):
+        raise ValueError("ZERO FALLBACK: 2-bit / int2 KV quantization is not supported")
     if norm == "fp8":
         raise ValueError("ZERO FALLBACK: fp8 KV quantization is not supported (no native float8_e4m3fn KV pool)")
     if norm not in VALID_KV_QUANT_MODES:
@@ -56,7 +58,6 @@ def paged_kv_append_quant_kernel(
     stride_sp, stride_sh, stride_ss,
     BLOCK_D: tl.constexpr,
     D: tl.constexpr,
-    IS_INT4: tl.constexpr,
 ):
     """Quantize `[N_tok, H_kv, D]` into packed `uint8` (`int4_asymmetric`) + `scale_ptr` + `zp_ptr`."""
     pid_t = tl.program_id(0).to(tl.int64)
@@ -144,7 +145,6 @@ def paged_kv_append_step_quant_kernel(
     D_K: tl.constexpr,
     D_V: tl.constexpr,
     NUM_KV_HEADS: tl.constexpr,
-    IS_INT4: tl.constexpr,
 ):
     """Quantize one decode step of K/V tokens into `int4_asymmetric` packed pools and advance `lens`."""
     pid_b = tl.program_id(0).to(tl.int64)
@@ -268,7 +268,6 @@ def paged_decode_attn_split_quant_kernel(
     Q_SATURATE: tl.constexpr = False,
     q_scale=1.0,
     HAS_Q_SCALE: tl.constexpr = False,
-    IS_INT4: tl.constexpr = False,
 ):
     """Split-KV decode attention over `int4_asymmetric` pools (fixed config, no autotune)."""
     pid_q = tl.program_id(0).to(tl.int64)
@@ -457,7 +456,6 @@ def paged_kv_gather_quant_kernel(
     GQA_GROUPS: tl.constexpr,
     BLOCK_D: tl.constexpr,
     D: tl.constexpr,
-    IS_INT4: tl.constexpr,
 ):
     """Gather and dequantize `[B, H_out, positions, D]` from `int4_asymmetric` KV pools."""
     pid_b = tl.program_id(0).to(tl.int64)
@@ -527,7 +525,7 @@ def paged_kv_append_quant(new_kv: Tensor, pool: Tensor, scale: Tensor, zp: Tenso
             new_kv.stride(0), new_kv.stride(1),
             pool.stride(0), pool.stride(1), pool.stride(2),
             scale.stride(0), scale.stride(1), scale.stride(2),
-            BLOCK_D=block_d, D=head_dim, IS_INT4=True, num_warps=1,
+            BLOCK_D=block_d, D=head_dim, num_warps=1,
         )
     else:
         paged_kv_append_quant_int8_kernel[(n_tok, n_kv)](
@@ -565,7 +563,7 @@ def paged_kv_append_step_quant(
             v_scale.stride(0), v_scale.stride(1), v_scale.stride(2),
             block_table.stride(0),
             BLOCK_D=block_d, D_K=k_head_dim, D_V=v_head_dim,
-            NUM_KV_HEADS=num_kv_heads, IS_INT4=True, num_warps=1,
+            NUM_KV_HEADS=num_kv_heads, num_warps=1,
         )
     else:
         paged_kv_append_step_quant_int8_kernel[(batch, 1)](
@@ -640,7 +638,7 @@ def paged_decode_attention_quant(
             GQA_GROUPS=groups, BLOCK_D=block_d, D=headdim, D_V=v_head_dim,
             SPLIT_ALIGN=PAGED_DECODE_SPLIT_ALIGN, Q_TO=q_to, Q_SATURATE=q_saturate,
             q_scale=float(q_scale) if has_q_scale else 1.0, HAS_Q_SCALE=has_q_scale,
-            IS_INT4=True, num_warps=4,
+            num_warps=4,
         )
     else:
         paged_decode_attn_split_quant_int8_kernel[(bhq, split)](
@@ -694,7 +692,7 @@ def paged_kv_gather_quant(
             scale.stride(0), scale.stride(1), scale.stride(2),
             block_table.stride(0),
             out.stride(0), out.stride(1), out.stride(2),
-            GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, IS_INT4=True, num_warps=1,
+            GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
         )
     else:
         paged_kv_gather_quant_int8_kernel[(batch, heads, int(positions))](
