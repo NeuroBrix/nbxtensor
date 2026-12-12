@@ -70,6 +70,8 @@ def test_paged_kv_quant_uses_active_backend(monkeypatch):
             return _noop
     monkeypatch.setattr(_paged_kv_quant, "paged_decode_attn_split_quant_kernel", _KernelStub())
     monkeypatch.setattr(_paged_kv_quant, "paged_kv_gather_quant_kernel", _KernelStub())
+    monkeypatch.setattr(_paged_kv_quant, "paged_decode_attn_split_quant_int8_kernel", _KernelStub())
+    monkeypatch.setattr(_paged_kv_quant, "paged_kv_gather_quant_int8_kernel", _KernelStub())
     from nbxtensor._impl.ops import attention_wrappers as _aw
     monkeypatch.setattr(_aw, "decode_reduce", lambda *_a, **_kw: None)
 
