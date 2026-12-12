@@ -14,10 +14,10 @@ from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
-# 32-bit FMA word / 4-byte weight-read amortization threshold (hardware-word bandwidth-vs-Tensor-Core
-# boundary, not tuned on a single V100): dispatch Split-K GEMV when M * quant_bits <= 32
-# (int4: M <= 8, int8: M <= 4). Because M_BATCH executes per-row dequant/accumulate (cost grows
-# linearly with M on wide N), cutover to Tensor-Core tl.dot happens at M * quant_bits > 32.
+# 32-bit FMA word-width (M * quant_bits <= 32) boundary measured on V100: dispatch Split-K GEMV
+# when M * quant_bits <= 32 (int4: M <= 8, int8: M <= 4). Because M_BATCH executes per-row
+# dequant/accumulate (cost grows linearly with M on wide N), cutover to Tensor-Core tl.dot
+# happens at M * quant_bits > 32.
 _GEMV_MAX_BITS_PER_M_STEP = 32
 _QUANT_BITS_BY_MODE = {"int4": 4, "int8": 8}
 _GEMV_MIN_K = 256             # Minimum reduction length where Split-K launch amortizes reduce kernel
@@ -454,12 +454,11 @@ def quantized_matmul_gpu(
 ) -> Tensor:
     """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`M * quant_bits <= 32, K >= 256`) or `tl.dot` matmul.
 
-    Roofline dispatch: `32` is the 32-bit FMA word / 4-byte weight-read amortization threshold
-    (a hardware-word bandwidth-vs-Tensor-Core boundary, not tuned on a single V100). While
-    `M * quant_bits <= 32` (`int4`: `M <= 8`; `int8`: `M <= 4`), Split-K GEMV avoids `tl.dot`
-    M-padding and shares weight loads across `M_BATCH` rows; because `M_BATCH` executes per-row
-    dequant/accumulate (cost grows linearly with `M` on wide `N`), Tensor-Core `tl.dot` takes over
-    above `32` (`int8` `M > 4`, `int4` `M > 8`).
+    Roofline dispatch: `32` is the 32-bit FMA word-width (`M * quant_bits <= 32`) boundary
+    measured on V100. While `M * quant_bits <= 32` (`int4`: `M <= 8`; `int8`: `M <= 4`),
+    Split-K GEMV avoids `tl.dot` M-padding and shares weight loads across `M_BATCH` rows; because
+    `M_BATCH` executes per-row dequant/accumulate (cost grows linearly with `M` on wide `N`),
+    Tensor-Core `tl.dot` takes over above `32` (`int8` `M > 4`, `int4` `M > 8`).
     Note on batch invariance: Split-K accumulates in fp32 without fp16 rounding of `w*s`, while `tl.dot`
     uses the fixed-config Tensor-Core path, producing small numeric differences across the dispatch boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
@@ -508,8 +507,6 @@ def quantized_matmul_gpu(
                 int(partial.stride(0)), int(partial.stride(1)), int(partial.stride(2)),
                 M_BATCH=m_dim, M_PAD=m_pad, BLOCK_N=gemv_bn, BLOCK_K=gemv_bk, num_warps=4,
             )
-        else:
-            raise ValueError(f"ZERO FALLBACK: unsupported mode {mode!r} in quantized_matmul_gpu")
         grid_red = ((n_dim + red_bn - 1) // red_bn, m_dim)
         _splitk_reduce_kernel[grid_red](
             partial, out, n_dim,
