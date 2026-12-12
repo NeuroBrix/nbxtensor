@@ -348,6 +348,7 @@ def _conv_transpose2d_ref_fp64(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw
         (1, 3, 4, 5, 6, 3, 3, 1, 1, 0, 0, 0, 0, 1, 1),
         (2, 4, 3, 4, 5, 4, 3, 2, 2, 1, 1, 1, 0, 1, 1),
         (1, 3, 2, 3, 4, 5, 4, 3, 2, 1, 2, 0, 1, 2, 1),
+        (1, 4, 3, 1, 8, 1, 4, 1, 2, 0, 1, 0, 0, 1, 1),
     ],
 )
 def test_conv_transpose2d_gemm_math_matches_float64_oracle(

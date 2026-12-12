@@ -226,7 +226,7 @@ def _col2im2d_recipe(S):
     from nbxtensor.errors import NotSynthesisable
     taps_h = int(S.attr("TAPS_H")[1])
     taps_w = int(S.attr("TAPS_W")[1])
-    N = int(S.int("N", 1))
+    N = 1
     C_out = int(S.int("C_out", 2))
     sh_vals = [v for v in range(1, 64) if holds(S.attr("sh"), v)][:8]
     sw_vals = [v for v in range(1, 64) if holds(S.attr("sw"), v)][:8]
@@ -241,9 +241,12 @@ def _col2im2d_recipe(S):
     n = int(S.n)
     per_nc = max(1, n // max(1, N * C_out))
     ow_cand = int(S.int("OW", max(1, int(per_nc ** 0.5))))
-    oh_cand = max(1, -(-per_nc // max(1, ow_cand)))
-    OH = oh_cand if holds(S.attr("OH"), oh_cand) else next(v for v in range(1, per_nc + 64) if holds(S.attr("OH"), v))
     OW = ow_cand if holds(S.attr("OW"), ow_cand) else next(v for v in range(1, per_nc + 64) if holds(S.attr("OW"), v))
+    oh_cand = max(1, -(-per_nc // max(1, OW)))
+    if holds(S.attr("hw_out"), oh_cand * OW):
+        OH = oh_cand
+    else:
+        OH = next((v for v in range(max(1, oh_cand - 16), oh_cand + 32) if holds(S.attr("hw_out"), v * OW)), oh_cand)
     ih_rel = max(1, (OH + 2 * ph - KH) // sh + 1)
     iw_rel = max(1, (OW + 2 * pw - KW) // sw + 1)
     IH = ih_rel if holds(S.attr("IH"), ih_rel) else next(v for v in range(1, ih_rel + 64) if holds(S.attr("IH"), v))
@@ -252,8 +255,8 @@ def _col2im2d_recipe(S):
     args = {
         name: S.carry(name, v)
         for name, v in (
-            ("N", N), ("C_out", C_out), ("KH", KH), ("KW", KW),
-            ("IH", IH), ("IW", IW), ("OH", OH), ("OW", OW),
+            ("C_out", C_out), ("KH", KH), ("KW", KW),
+            ("IH", IH), ("IW", IW), ("OW", OW),
             ("sh", sh), ("sw", sw), ("ph", ph), ("pw", pw),
         )
     }
@@ -275,7 +278,7 @@ _col2im2d_recipe.description = "col2im2d: Y [N*IH*IW, C_out*KH*KW], out [N*C_out
 @triton.jit
 def col2im2d_kernel(
     y_ptr, out_ptr,
-    N, C_out, KH, KW, IH, IW, OH, OW, hw_out,
+    C_out, KH, KW, IH, IW, OW, hw_out,
     sh, sw, ph, pw, dh, dw,
     gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
     BLOCK_SIZE: tl.constexpr, TAPS_H: tl.constexpr, TAPS_W: tl.constexpr,
@@ -285,7 +288,7 @@ def col2im2d_kernel(
     n = pid0 // C_out
     c = pid0 % C_out
     o = tl.program_id(1).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
-    o_ok = (o < hw_out) & (n < N)
+    o_ok = o < hw_out
     oh = o // OW
     ow = o % OW
     oph = oh + ph
