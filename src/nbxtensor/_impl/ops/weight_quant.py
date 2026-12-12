@@ -2,56 +2,16 @@
 from __future__ import annotations
 
 import math
-from typing import Optional, Tuple
+from typing import Tuple
 
-import numpy as np
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
 
-from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor import tensor as _nt
+from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
-
-VALID_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
-
-
-def parse_weight_quant_mode(mode: Optional[str]) -> Tuple[str, bool]:
-    """Validate and parse weight quantization mode into `(base_mode, hadamard)`."""
-    if mode is None or str(mode).strip() == "":
-        return "none", False
-    norm = str(mode).strip().lower()
-    if norm == "none":
-        return "none", False
-    if norm == "int8":
-        return "int8", False
-    if norm == "int4":
-        return "int4", False
-    if norm == "int4_hadamard":
-        return "int4", True
-    if norm in ("2-bit", "int2"):
-        raise ValueError(f"ZERO FALLBACK: 2-bit/int2 weight quantization is not supported ({mode!r})")
-    raise ValueError(f"ZERO FALLBACK: unsupported weight quant mode {mode!r}; expected one of {VALID_WEIGHT_QUANT_MODES}")
-
-
-def fwht_last_dim_numpy(x: np.ndarray, group_size: int = 64) -> np.ndarray:
-    """Apply orthonormal block-`group_size` Walsh-Hadamard transform via O(K log g) butterfly."""
-    if group_size <= 0 or (group_size & (group_size - 1)) != 0:
-        raise ValueError(f"ZERO FALLBACK: FWHT group_size must be a positive power of 2, got {group_size}")
-    if x.shape[-1] % group_size != 0:
-        raise ValueError(f"ZERO FALLBACK: last dim {x.shape[-1]} not divisible by FWHT group_size={group_size}")
-    orig_shape = x.shape
-    y = np.asarray(x, dtype=np.float32).reshape(*orig_shape[:-1], orig_shape[-1] // group_size, group_size).copy()
-    h = 1
-    while h < group_size:
-        y = y.reshape(*y.shape[:-1], group_size // (2 * h), 2, h)
-        a = y[..., 0, :]
-        b = y[..., 1, :]
-        y = np.stack([a + b, a - b], axis=-2).reshape(*orig_shape[:-1], orig_shape[-1] // group_size, group_size)
-        h *= 2
-    y *= 1.0 / math.sqrt(float(group_size))
-    return y.reshape(orig_shape)
 
 
 @kernel_identity("weight_quant_fwht_block")
@@ -59,7 +19,6 @@ def fwht_last_dim_numpy(x: np.ndarray, group_size: int = 64) -> np.ndarray:
 def _fwht_block_kernel(
     x_ptr,
     out_ptr,
-    n_groups,
     inv_sqrt_g,
     GROUP_SIZE: tl.constexpr,
     LOG2_G: tl.constexpr,
@@ -86,7 +45,6 @@ def _dequant_int8_kernel(
     w_ptr,
     s_ptr,
     out_ptr,
-    N,
     K,
     stride_wn,
     stride_wk,
@@ -112,7 +70,6 @@ def _dequant_int4_kernel(
     w_ptr,
     s_ptr,
     out_ptr,
-    N,
     K_HALF,
     stride_wn,
     stride_wk,
@@ -157,13 +114,14 @@ def _quant_matmul_int8_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
-    """Fixed-config int8 weight-only matmul `A[M, K] @ W[N, K].T` with fp32 accumulator."""
+    """Fixed-config int8 weight-only matmul `A[M, K] @ W[N, K].T` in `a_ptr` dtype with fp32 accumulator."""
     pid_m = tl.program_id(0).to(tl.int64)
     pid_n = tl.program_id(1).to(tl.int64)
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     mm = offs_m < M
     mn = offs_n < N
+    dot_ty = a_ptr.dtype.element_ty
 
     s = tl.load(s_ptr + offs_n * stride_sn, mask=mn, other=1.0).to(tl.float32)
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
@@ -171,10 +129,10 @@ def _quant_matmul_int8_kernel(
         offs_k = k0 + tl.arange(0, BLOCK_K)
         mk = offs_k < K
         a = tl.load(a_ptr + offs_m[:, None] * stride_am + offs_k[None, :] * stride_ak,
-                    mask=mm[:, None] & mk[None, :], other=0.0).to(tl.float16)
+                    mask=mm[:, None] & mk[None, :], other=0.0).to(dot_ty)
         wq = tl.load(w_ptr + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk,
                      mask=mn[:, None] & mk[None, :], other=0).to(tl.float32)
-        w = (wq * s[:, None]).to(tl.float16)
+        w = (wq * s[:, None]).to(dot_ty)
         acc = tl.dot(a, tl.trans(w), acc)
 
     tl.store(c_ptr + offs_m[:, None] * stride_cm + offs_n[None, :] * stride_cn,
@@ -203,7 +161,7 @@ def _quant_matmul_int4_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
-    """Fixed-config int4 weight-only matmul `A[M, K] @ W[N, K].T` with `BLOCK_K == group_size`."""
+    """Fixed-config int4 weight-only matmul `A[M, K] @ W[N, K].T` in `a_ptr` dtype with `BLOCK_K == group_size`."""
     pid_m = tl.program_id(0).to(tl.int64)
     pid_n = tl.program_id(1).to(tl.int64)
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -212,6 +170,7 @@ def _quant_matmul_int4_kernel(
     mn = offs_n < N
     half_k: tl.constexpr = BLOCK_K // 2
     k_half_total = K // 2
+    dot_ty = a_ptr.dtype.element_ty
 
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     n_groups = K // BLOCK_K
@@ -221,13 +180,13 @@ def _quant_matmul_int4_kernel(
         mk = offs_k < K
         mh = offs_h < k_half_total
         a = tl.load(a_ptr + offs_m[:, None] * stride_am + offs_k[None, :] * stride_ak,
-                    mask=mm[:, None] & mk[None, :], other=0.0).to(tl.float16)
+                    mask=mm[:, None] & mk[None, :], other=0.0).to(dot_ty)
         s = tl.load(s_ptr + offs_n * stride_sn + g_idx * stride_sg, mask=mn, other=1.0).to(tl.float32)
         pk = tl.load(w_ptr + offs_n[:, None] * stride_wn + offs_h[None, :] * stride_wk,
                      mask=mn[:, None] & mh[None, :], other=0).to(tl.int32)
         w_lo = ((pk & 15) - 8).to(tl.float32) * s[:, None]
         w_hi = (((pk >> 4) & 15) - 8).to(tl.float32) * s[:, None]
-        w = tl.reshape(tl.join(w_lo, w_hi), (BLOCK_N, BLOCK_K)).to(tl.float16)
+        w = tl.reshape(tl.join(w_lo, w_hi), (BLOCK_N, BLOCK_K)).to(dot_ty)
         acc = tl.dot(a, tl.trans(w), acc)
 
     tl.store(c_ptr + offs_m[:, None] * stride_cm + offs_n[None, :] * stride_cn,
@@ -249,7 +208,7 @@ def fwht_last_dim_gpu(x: Tensor, group_size: int = 64) -> Tensor:
     inv_sqrt_g = 1.0 / math.sqrt(float(group_size))
     set_device(xc)
     _fwht_block_kernel[(n_groups,)](
-        xc, out, n_groups, inv_sqrt_g,
+        xc, out, inv_sqrt_g,
         GROUP_SIZE=group_size, LOG2_G=log2_g, num_warps=1,
     )
     return out
@@ -275,7 +234,7 @@ def dequantize_weight_gpu(
         block_k = 128
         grid_k = (k_dim + block_k - 1) // block_k
         _dequant_int8_kernel[(n_dim, grid_k)](
-            data, scale, out_n_k, n_dim, k_dim,
+            data, scale, out_n_k, k_dim,
             s_n, s_k, int(scale.stride(0)),
             int(out_n_k.stride(0)), int(out_n_k.stride(1)),
             BLOCK_K=block_k, num_warps=4,
@@ -284,7 +243,7 @@ def dequantize_weight_gpu(
         sc_n, sc_g = (int(scale.stride(1)), int(scale.stride(0))) if pretransposed else (int(scale.stride(0)), int(scale.stride(1)))
         n_groups = k_dim // group_size
         _dequant_int4_kernel[(n_dim, n_groups)](
-            data, scale, out_n_k, n_dim, k_dim // 2,
+            data, scale, out_n_k, k_dim // 2,
             s_n, s_k, sc_n, sc_g,
             int(out_n_k.stride(0)), int(out_n_k.stride(1)),
             GROUP_SIZE=group_size, num_warps=2,
@@ -306,6 +265,8 @@ def quantized_matmul_gpu(
 ) -> Tensor:
     """Execute `a_2d @ W.T` on GPU using fixed-config quantized matmul Triton kernels."""
     from nbxtensor.backend.runtime import set_device
+    if a_2d._dtype not in (DType.float16, DType.bfloat16, DType.float32):
+        raise ValueError(f"ZERO FALLBACK: quantized_matmul_gpu requires float16/bfloat16/float32 activation, got {a_2d._dtype}")
     m_dim, k_dim = int(a_2d.shape[0]), int(a_2d.shape[1])
     n_dim, w_k = int(orig_shape[0]), int(orig_shape[1])
     if k_dim != w_k:

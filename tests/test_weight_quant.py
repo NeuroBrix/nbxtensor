@@ -142,3 +142,23 @@ def test_save_and_load_quantized_weight_nbxq1_roundtrip(tmp_path: Path):
     bad_file.write_bytes(b"NOPE012345")
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         load_quantized_weight(bad_file)
+
+
+def test_weight_quant_zero_fallback_dtype_and_mixed_device_refusals(monkeypatch):
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        quantize_weight_2d(np.ones((8, 64), dtype=np.int64), mode="int8")
+
+    qw = quantize_weight_2d(np.ones((8, 64), dtype=np.float16), mode="int8")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        dequantize_weight_2d(qw, out_dtype=DType.bfloat16)
+
+    x_cpu = Tensor.from_numpy(np.ones((2, 64), dtype=np.float32), device="cpu")
+    from nbxtensor import weight_quant as wq_mod
+    monkeypatch.setattr(wq_mod, "_is_cpu_tensor", lambda t: t is x_cpu)
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_linear(x_cpu, qw)
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_matmul(x_cpu, qw)
+    b_cpu = Tensor.from_numpy(np.ones((8,), dtype=np.float32), device="cpu")
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_addmm(b_cpu, x_cpu, qw)

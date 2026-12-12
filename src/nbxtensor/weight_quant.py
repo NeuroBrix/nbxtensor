@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,9 +11,30 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-import math
+from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
+from nbxtensor.tensor import Tensor
+
+__all__ = [
+    "QuantizedWeight",
+    "dequantize_weight_2d",
+    "load_quantized_weight",
+    "parse_weight_quant_mode",
+    "quantize_weight_2d",
+    "quantized_addmm",
+    "quantized_linear",
+    "quantized_matmul",
+    "save_quantized_weight",
+]
 
 VALID_WEIGHT_QUANT_MODES = ("none", "int8", "int4", "int4_hadamard")
+_FLOAT_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
+_NBXQ1_MAGIC = b"NBXQ1"
+_NP_DTYPE_BY_NAME = {
+    "int8": np.int8,
+    "uint8": np.uint8,
+    "float16": np.float16,
+    "float32": np.float32,
+}
 
 
 def parse_weight_quant_mode(mode: Optional[str]) -> Tuple[str, bool]:
@@ -49,20 +72,6 @@ def _fwht_last_dim_numpy(x: np.ndarray, group_size: int = 64) -> np.ndarray:
         h *= 2
     y *= 1.0 / math.sqrt(float(group_size))
     return y.reshape(orig_shape)
-from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
-from nbxtensor.tensor import Tensor
-
-__all__ = [
-    "QuantizedWeight",
-    "dequantize_weight_2d",
-    "parse_weight_quant_mode",
-    "quantize_weight_2d",
-    "quantized_addmm",
-    "quantized_linear",
-    "load_quantized_weight",
-    "quantized_matmul",
-    "save_quantized_weight",
-]
 
 
 def _is_cpu_tensor(t: Tensor) -> bool:
@@ -143,7 +152,7 @@ def quantize_weight_2d(
     group_size: int = 64,
     hadamard: bool = False,
 ) -> QuantizedWeight:
-    """Quantize a 2D weight tensor `[N, K]` into `none`, `int8`, `int4`, or `int4_hadamard`."""
+    """Quantize a 2D float weight tensor `[N, K]` into `none`, `int8`, `int4`, or `int4_hadamard`."""
     base_mode, mode_hadamard = parse_weight_quant_mode(mode)
     use_hadamard = bool(hadamard or mode_hadamard)
     if base_mode == "none" and use_hadamard:
@@ -154,15 +163,26 @@ def quantize_weight_2d(
     if isinstance(tensor, Tensor):
         if tensor.ndim != 2:
             raise ValueError(f"ZERO FALLBACK: quantize_weight_2d expects 2D tensor, got shape {tuple(tensor.shape)}")
+        if tensor._dtype not in _FLOAT_DTYPES:
+            raise ValueError(
+                f"ZERO FALLBACK: quantize_weight_2d requires float16/bfloat16/float32 input, got {tensor._dtype}"
+            )
         dev = _device_str(tensor)
         orig_dtype = tensor._dtype
-        w_np = tensor.numpy()
+        w_np = (tensor.to(DType.float32) if orig_dtype == DType.bfloat16 else tensor).numpy()
     else:
         w_np = np.asarray(tensor)
         if w_np.ndim != 2:
             raise ValueError(f"ZERO FALLBACK: quantize_weight_2d expects 2D array, got shape {w_np.shape}")
+        if w_np.dtype == np.float16:
+            orig_dtype = DType.float16
+        elif w_np.dtype == np.float32:
+            orig_dtype = DType.float32
+        else:
+            raise ValueError(
+                f"ZERO FALLBACK: quantize_weight_2d requires float16 or float32 numpy array, got {w_np.dtype}"
+            )
         dev = "cpu"
-        orig_dtype = DType.float16 if w_np.dtype == np.float16 else DType.float32
 
     n_dim, k_dim = int(w_np.shape[0]), int(w_np.shape[1])
     if base_mode == "none":
@@ -214,6 +234,8 @@ def quantize_weight_2d(
 def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = None) -> Tensor:
     """Dequantize a `QuantizedWeight` back into a dense 2D `Tensor`."""
     dt = parse_dtype(out_dtype) if out_dtype is not None else qw.orig_dtype
+    if dt not in _FLOAT_DTYPES:
+        raise ValueError(f"ZERO FALLBACK: unsupported out_dtype {dt} in dequantize_weight_2d")
     if qw.mode == "none":
         return qw.data.to(dt) if qw.data._dtype != dt else qw.data
 
@@ -228,7 +250,9 @@ def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = No
                 out = out.t().contiguous()
         return out
 
-    # Host CPU path
+    if dt not in (DType.float16, DType.float32):
+        raise ValueError(f"ZERO FALLBACK: host CPU dequantize_weight_2d does not support {dt} (no native numpy dtype)")
+
     n_dim, k_dim = qw.orig_shape
     d_np = qw.data.numpy()
     s_np = qw.scale.numpy()
@@ -254,13 +278,28 @@ def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = No
     return Tensor.from_numpy(np.ascontiguousarray(out_np), device="cpu")
 
 
+def _require_same_device_family(x: Tensor, other: Tensor, role: str) -> None:
+    """Refuse mixed host-CPU / GPU operands explicitly with ZERO FALLBACK."""
+    if _is_cpu_tensor(x) != _is_cpu_tensor(other):
+        raise ValueError(
+            f"ZERO FALLBACK: device mismatch between activation ({_device_str(x)}) and {role} ({_device_str(other)})"
+        )
+
+
 def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional[Tensor] = None) -> Tensor:
     """Compute `x @ weight.T (+ bias)` using native quantized weight kernels on GPU."""
     from nbxtensor.functional.linear import matmul as _matmul
 
     if not isinstance(weight, QuantizedWeight):
+        _require_same_device_family(x, weight, "weight")
+        if bias is not None:
+            _require_same_device_family(x, bias, "bias")
         out = _matmul(x, weight.t())
         return out + bias if bias is not None else out
+
+    _require_same_device_family(x, weight.data, "weight")
+    if bias is not None:
+        _require_same_device_family(x, bias, "bias")
 
     if weight.mode == "none":
         w_t = weight.data if weight.pretransposed else weight.data.t()
@@ -272,7 +311,7 @@ def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional
     m_dim = int(x.numel()) // k_dim
     x_2d = x.reshape(m_dim, k_dim)
 
-    if not _is_cpu_tensor(x_2d) and not _is_cpu_tensor(weight.data):
+    if not _is_cpu_tensor(x_2d):
         from nbxtensor._impl.ops.weight_quant import quantized_matmul_gpu
         out_2d = quantized_matmul_gpu(
             x_2d, weight.data, weight.scale, weight.mode,
@@ -283,6 +322,8 @@ def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional
             out = out + bias
         return out
 
+    if x._dtype not in (DType.float16, DType.float32):
+        raise ValueError(f"ZERO FALLBACK: host CPU quantized_linear does not support activation dtype {x._dtype}")
     x_np = x_2d.numpy().astype(np.float32)
     if weight.hadamard:
         x_np = _fwht_last_dim_numpy(x_np, group_size=weight.group_size)
@@ -298,7 +339,7 @@ def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional
     np_dt = np.float16 if x._dtype == DType.float16 else np.float32
     return Tensor.from_numpy(
         np.ascontiguousarray(res_np.reshape(*x_shape[:-1], int(weight.orig_shape[0])).astype(np_dt)),
-        device=_device_str(x),
+        device="cpu",
     )
 
 
@@ -307,7 +348,9 @@ def quantized_matmul(a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
     from nbxtensor.functional.linear import matmul as _matmul
 
     if not isinstance(b, QuantizedWeight):
+        _require_same_device_family(a, b, "weight")
         return _matmul(a, b)
+    _require_same_device_family(a, b.data, "weight")
     if b.mode == "none":
         b_mat = b.data if b.pretransposed else b.data.t()
         return _matmul(a, b_mat)
@@ -319,17 +362,8 @@ def quantized_addmm(bias: Tensor, a: Tensor, b: QuantizedWeight | Tensor) -> Ten
     return quantized_linear(a, b, bias=bias)
 
 
-_NBXQ1_MAGIC = b"NBXQ1"
-_NP_DTYPE_BY_NAME = {
-    "int8": np.int8,
-    "uint8": np.uint8,
-    "float16": np.float16,
-    "float32": np.float32,
-}
-
-
 def save_quantized_weight(qw: QuantizedWeight, path: str | Path) -> Path:
-    """Serialize a `QuantizedWeight` in NBXQ1 binary format using `.numpy().tobytes()`."""
+    """Serialize a `QuantizedWeight` atomically in NBXQ1 binary format using `.numpy().tobytes()`."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     data_raw = np.ascontiguousarray(qw.data.numpy()).tobytes()
@@ -349,13 +383,22 @@ def save_quantized_weight(qw: QuantizedWeight, path: str | Path) -> Path:
         "scale_nbytes": len(scale_raw),
     }
     hdr_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
-    with open(out_path, "wb") as fh:
-        fh.write(_NBXQ1_MAGIC)
-        fh.write(struct.pack("<I", len(hdr_bytes)))
-        fh.write(hdr_bytes)
-        fh.write(data_raw)
-        if scale_raw:
-            fh.write(scale_raw)
+    tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_path, "wb") as fh:
+            fh.write(_NBXQ1_MAGIC)
+            fh.write(struct.pack("<I", len(hdr_bytes)))
+            fh.write(hdr_bytes)
+            fh.write(data_raw)
+            if scale_raw:
+                fh.write(scale_raw)
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     return out_path
 
 
