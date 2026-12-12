@@ -6,7 +6,7 @@ autotuner, which swept at runtime inside a run that promised to serve the certif
 nothing else (found reading the door, 2026-11-03, the list of what remains, 1.1).
 
 What this test would do if the code were wrong: with the refusal removed, `key_of` raising lets the
-fake autotuner run — `test_an_unformable_key_fails_a_confirmation_run` sees the call and fails (seen red).
+fake autotuner run - `test_an_unformable_key_fails_a_confirmation_run` sees the call and fails (seen red).
 The control: the same unformable key outside a confirmation run still reaches the autotuner.
 """
 from __future__ import annotations

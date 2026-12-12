@@ -1,6 +1,6 @@
 """The device runtime is reachable from ONE class, and that is what makes a port possible.
 
-Porting the library to a new GPU runtime — ROCm yesterday, Metal next — is
+Porting the library to a new GPU runtime - ROCm yesterday, Metal next - is
 bounded only because every call into the device runtime goes through
 `DeviceAllocator`. Measured 2026-09-03: **49 runtime touches inside the
 class, 0 outside**. A single raw `gpu_runtime()` call added anywhere else
@@ -10,7 +10,7 @@ So it is pinned here rather than trusted.
 
 The second pin is the backend contract itself. `cuda` and `hip` are two
 symbol tables over the same C ABI, so a key present in one and missing from
-the other is a crash on that hardware alone — the hardest class of bug to
+the other is a crash on that hardware alone - the hardest class of bug to
 see, because the machine that would catch it is the one nobody has.
 
 Metal does not fit that table: it is an Objective-C API with `MTLDevice`
@@ -79,7 +79,7 @@ def test_every_runtime_touch_is_inside_the_allocator():
 
     If this fails, someone reached the GPU runtime from outside the one class
     that is meant to own it. Move the call into `DeviceAllocator` and expose
-    it as a method — that is the seam a Metal or ROCm backend replaces."""
+    it as a method - that is the seam a Metal or ROCm backend replaces."""
     strays = []
     for path in SEAM_FILES:        # every module tensor.py was cut into, each against its own spans
         source = path.read_text()
@@ -104,8 +104,8 @@ def _docstring_lines(text: str) -> set:
     Only docstrings, never every string literal: the name this gate hunts appears as a
     string literal in the load it is hunting (`CDLL("libcudart.so")`), so skipping all
     strings would blind it to the one thing it exists to catch. A grep gate that fires on
-    prose is a false-positive generator — this one did, on a sentence in `metal_device.py`
-    describing the CUDA rack (2026-09-22) — and a gate people learn to ignore is worse than
+    prose is a false-positive generator - this one did, on a sentence in `metal_device.py`
+    describing the CUDA rack (2026-09-22) - and a gate people learn to ignore is worse than
     no gate.
     """
     import ast as _ast
@@ -207,7 +207,7 @@ _SELECTION_CONDITIONS = {
 def test_backend_selection_is_data_not_branching():
     """Selection walks the backend TABLE (the vendor runtime libraries each
     entry names) and the device probes' table, and never asks Triton's driver
-    — whose backend probes import torch (backend isolation, universal since 2026-09-05).
+    - whose backend probes import torch (backend isolation, universal since 2026-09-05).
     Adding a backend is adding data: every condition selection tests is named
     above, so a new one fails here instead of growing in silence."""
     import textwrap

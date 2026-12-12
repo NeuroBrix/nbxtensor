@@ -3,7 +3,7 @@
 Register row 444 (the reference GPU host pair, 24/11/2026): deepseek-moe-16b-chat, a Triton `run` on two V100 32 GB
 (CUDA_VISIBLE_DEVICES=2,3). The plan put the whole model on card 2 (32 169 MiB used of 32 510); card 3 held 709 MiB.
 The proof of variant 863fce847ea79e39 (mul_scalar_strided_nd_kernel) could not run on card 2: "cuLaunchKernel failed
-(2: out of memory)" — its worker inherited the launch's environment and opened its context on the process's first
+(2: out of memory)" - its worker inherited the launch's environment and opened its context on the process's first
 visible card, the full one. The worker must start on card 3.
 
 The device facts (count, current card, free bytes, compute capability) are patched, the run's cards declared (the
@@ -63,7 +63,7 @@ def _started_env(monkeypatch):
 
 
 def test_row_444_the_worker_starts_on_the_empty_card_never_on_the_launch_s_full_one(monkeypatch):
-    """Register row 444: card 2 (the launch's own, ordinal 0) at 32 169 MiB used, card 3 at 709 MiB, both sm_70 —
+    """Register row 444: card 2 (the launch's own, ordinal 0) at 32 169 MiB used, card 3 at 709 MiB, both sm_70 -
     the worker's environment names card 3 alone. Red on eaf453205d83: the worker inherited "2,3" and opened on 2."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
     _cards(monkeypatch, [32169, 709], [70, 70], own=0)

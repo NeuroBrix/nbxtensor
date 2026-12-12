@@ -2,7 +2,7 @@
 1.3 s on the V100 rack) in a daemon thread, so a run's first compile finds it computed. Measured at the entry point, Kokoro-82M
 --triton on a V100-16GB alone, three runs each (2026-11-06): 10.47 s mean without, 9.12 s with, the same output sha. What this
 test does if the code were wrong: the key not computed, or computed on the caller's thread (blocking the start it exists to
-overlap) — red."""
+overlap) - red."""
 import threading
 
 from nbxtensor.backend import launcher

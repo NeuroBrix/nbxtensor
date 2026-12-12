@@ -6,17 +6,17 @@ trace_allegro/replay.py) named the mechanism: a request takes "the smallest free
 takes a freed 2.5 GB block, splits it and pins the rest alive; a 632 MB request does the same to the next one. Two
 rules of torch's caching allocator end it, replayed on three real traces (Allegro 16g, mochi-1-preview 32g, Kokoro):
 
-1. two size classes — a request of at most `POOL_SMALL_BYTES` is served only from small segments of
+1. two size classes - a request of at most `POOL_SMALL_BYTES` is served only from small segments of
    `POOL_SMALL_SEGMENT_BYTES`, a larger one only from large segments (kSmallSize / kSmallBuffer);
-2. the half rule — in the large class a free block is split only when what is left is at most the request, so a block
+2. the half rule - in the large class a free block is split only when what is left is at most the request, so a block
    is never pinned by something smaller than its remainder.
 
 With them a wholly free segment may stay parked across a growth (it is the next request's block) and returns to the
 driver when a malloc is refused, as before 164e89dc; the pinned remainders that commit flushed around no longer form.
 
 What each test would do if the code were wrong: the scalar carves the parked 2.5 GB block and the second request grows
-the driver by another 2.5 GB (peak 5 GB — red); the 632 MB request pins 1.9 GB (red); a request over half the block
-refused the split (a second driver growth — red)."""
+the driver by another 2.5 GB (peak 5 GB - red); the 632 MB request pins 1.9 GB (red); a request over half the block
+refused the split (a second driver growth - red)."""
 from nbxtensor.memory.pool import POOL_SMALL_BYTES, POOL_SMALL_SEGMENT_BYTES, SegmentPool, simulate
 
 MB = 1 << 20

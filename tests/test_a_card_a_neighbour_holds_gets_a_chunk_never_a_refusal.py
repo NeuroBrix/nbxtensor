@@ -1,6 +1,6 @@
 """The chunk rule on a card another process holds (C18, the reference GPU host 23/11: a granite-3.1-1b Triton server, and a
 PixArt-XL run, refused with "the carried trace sana-video-2b-720p.16g... peaks at 14559087916 live bytes, at or over
-the room this card leaves (13505 MiB)" — the room was total less free, a neighbour's memory read as this card's
+the room this card leaves (13505 MiB)" - the room was total less free, a neighbour's memory read as this card's
 context, and a reference run that did not fit refused the user's model).
 
 What this test does if the code is wrong:
@@ -9,7 +9,7 @@ What this test does if the code is wrong:
 2. where the reference run truly does not fit the room, the run is refused instead of taking the driver segments for
    THIS RUN ONLY (`ThisRunOnly(0)`), or the allocator then refuses for lack of a measure;
 3. that run-only answer reads as "no rule" (None) to the library, which would sweep and keep a chunk measured under a
-   neighbour: nothing is kept — the run-only answer is not None, so no sweep is owed;
+   neighbour: nothing is kept - the run-only answer is not None, so no sweep is owed;
 4. a class the rule answers runs without its measured context (null or absent), or a class it does not answer reads
    the card;
 5. a device file states no memory.runtime_context_mb.

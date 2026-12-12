@@ -1,5 +1,5 @@
 """The functional names (`nbxtensor.zeros`, `cat`, `topk`, `quantile`, ...) on a device: each computes what its op
-of the op map computes, and the values torch gives — exact where the answer is exact (creation, joins, selection,
+of the op map computes, and the values torch gives - exact where the answer is exact (creation, joins, selection,
 padding, bytes). `quantile` is bit for bit its ops (`sort`, `narrow`, `lerp`) and torch 2.14's answer
 (`_lot2_quantile_goldens.json`, recorded on the CPU by campagnes/2026-12-07_sep_a/lot2/goldens.py) to the last
 rounding of the interpolation: that rounding is the `lerp` op's, and torch's own CPU and Metal answers differ there

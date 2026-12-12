@@ -18,7 +18,7 @@ What this test does if the code is wrong, a long kernel (milliseconds) writing 3
    refused by name;
 6. triton-ext's launch metadata is honoured as its own launcher honours it: threadgroup memory (`shared`), the
    pipeline's thread limit, Metal's 31-entry buffer table, and a grid-barrier kernel's co-residency
-   (`cross_tg_barrier`, against this GPU's core count) — each refused by name before anything is encoded.
+   (`cross_tg_barrier`, against this GPU's core count) - each refused by name before anything is encoded.
 
 Run: python -m pytest nbxtensor/tests/test_a_metal_kernel_runs_on_nbxtensors_own_stream.py
 """

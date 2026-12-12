@@ -1,7 +1,7 @@
 """Flat-indexed kernels address every element of a tensor past 2^31 elements.
 
 The GEMM epilogue was the first site (register 58, Mochi's VAE); the same
-int32 offset form sat in 129 flat-indexed kernels — fill, the strided copy
+int32 offset form sat in 129 flat-indexed kernels - fill, the strided copy
 that materialises a view, the elementwise family. This exercises three of
 them on one 2 252 800 000-element fp16 tensor (4.5 GB; a 32 GB card):
 `fill` writes it, a transposed view is materialised by the strided copy, and
@@ -52,7 +52,7 @@ def _require_room():
 
     This was `@pytest.mark.skipif(_cuda_free_bytes() < 10 * 2 ** 30, ...)`, and it
     was wrong in both of its terms. The call is a DECORATOR ARGUMENT, so it ran at
-    collection — it measured an empty card and answered a question about a moment
+    collection - it measured an empty card and answered a question about a moment
     that had not happened yet. And 10 GB is below what the test holds: three fp16
     tensors of 2 252 800 000 elements is 13.5 GB. On a 16 GB card the guard
     therefore neither skipped nor passed; it reported a card-capacity fact as a
@@ -65,7 +65,7 @@ def _require_room():
     # them. So a previous test's tensors read as "not free" while the allocator
     # could serve this test from them immediately. Measured 2026-09-18 on a 16 GB
     # card: after dropping two 4.2 GB tensors the driver reported 7.07 GB free with
-    # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` — the same 8.4 GB, parked.
+    # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` - the same 8.4 GB, parked.
     # Flushing first makes the question answerable by the driver again, and
     # releasing the cache before a multi-gigabyte allocation is right anyway.
     try:

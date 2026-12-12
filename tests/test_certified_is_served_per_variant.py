@@ -7,8 +7,8 @@ directory the same way, with no new code: this machine resolves
 `apple/apple_m4_pro/`, and an M1 resolves `apple/apple_m1/`.
 
 That is the property worth pinning, because it is the one that would rot
-quietly. If a variant file ever stopped being the exact match — a renamed
-key, a `compute_capability` that no longer equals the reported target — the
+quietly. If a variant file ever stopped being the exact match - a renamed
+key, a `compute_capability` that no longer equals the reported target - the
 engine would fall back to the family profile and start serving `apple_silicon`
 entries to every Apple Silicon machine, which is precisely the averaging this cut removed. The
 numbers would still be plausible.

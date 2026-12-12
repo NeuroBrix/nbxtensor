@@ -1,5 +1,5 @@
 """A conv3d decomposed into temporal taps (`_conv3d_via_conv2d`) reads each tap's frames as a strided view and writes
-its result through a view of the [B, C, T, H, W] output — no permute copy either way — and still computes the
+its result through a view of the [B, C, T, H, W] output - no permute copy either way - and still computes the
 definition: against a float64 conv3d built from the per-tap fp64 conv2d reference, a batch of two, temporal and
 spatial padding, a dilated and a strided case."""
 import numpy as np

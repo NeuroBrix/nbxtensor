@@ -4,7 +4,7 @@ Before (the reference Apple Silicon host, 2026-11-12, TinyLlama --triton): every
 triton-ext's type name, because its kernel object kept the function name without exposing it: no per-kernel ranking
 on Metal. Now the kernel object is nbxtensor's own pipeline (`metal_dispatch.Pipeline`), which carries its name.
 
-What this test does if the code is wrong: a kernel loaded as `rms_norm_forward_kernel` is named `MetalKernel` — red.
+What this test does if the code is wrong: a kernel loaded as `rms_norm_forward_kernel` is named `MetalKernel` - red.
 
 Run: python -m pytest nbxtensor/tests/test_the_sync_counter_names_each_metal_kernel.py
 """

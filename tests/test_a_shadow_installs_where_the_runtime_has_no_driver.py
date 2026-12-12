@@ -8,7 +8,7 @@ Before (2026-11-14): `install_shadow` let the count's `DeviceQueryFailed` throug
 shadow, built to run with no card, refused on a CPU host that has the runtime wheel and no driver.
 
 What these tests do if the code is wrong: the driverless shadow raises `DeviceQueryFailed` instead of answering its count,
-or a refusing driver that loads (or a table with no driver library) is read as "no device" and the shadow installs —
+or a refusing driver that loads (or a table with no driver library) is read as "no device" and the shadow installs -
 red.
 
 Each case runs in its own interpreter (a shadow rewires the allocator for the whole process); the runtime's refusal and

@@ -1,13 +1,13 @@
-"""`Tensor.is_same_memory`: two view objects of one layout are the same elements — a copy between them would write
+"""`Tensor.is_same_memory`: two view objects of one layout are the same elements - a copy between them would write
 nothing, and the library's replay asks before it launches one.
 
 A served model's weights are bound as views (a transposed weight); after a request's fresh bind the view OBJECT is
-rebuilt over the same card memory, and the replay's scan — which compares objects — copied each of them onto itself
+rebuilt over the same card memory, and the replay's scan - which compares objects - copied each of them onto itself
 with a strided-copy launch: ~100 launches a token (Qwen3-Coder-30B-A3B served, 2026-11-11: 18 of 50 stacks of a
 decode in that copy). No card: host tensors.
 
 What this test would do if the code were wrong: `is_same_memory` true for a transposed view, a narrower view or
-another dtype — a copy skipped that had to be made — RED; false for a rebuilt view of the same layout — the launch
+another dtype - a copy skipped that had to be made - RED; false for a rebuilt view of the same layout - the launch
 kept."""
 import numpy as np
 

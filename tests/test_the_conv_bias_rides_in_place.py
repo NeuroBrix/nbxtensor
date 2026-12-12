@@ -1,7 +1,7 @@
 """A biased convolution allocates ONE output, not two.
 
 The malloc trace of real-esrgan-x8 @1024 (2026-09-21) showed the tile peak
-at 8008 MB with three full maps live at once — and one of the three was the
+at 8008 MB with three full maps live at once - and one of the three was the
 conv wrapper's bias epilogue: `add(output, bias.view(1,-1,1,1))`, an
 out-of-place broadcast born at `_prepare_binary_strided`, 2450 MB beside
 the 2450 MB conv output it was about to replace. The input's last use IS
@@ -9,7 +9,7 @@ that add, the output is the wrapper's own fresh allocation, so the bias now
 rides in place (`_conv_bias_inplace`), and this test holds both halves:
 
 RED before the fix: two output-sized allocations per biased conv.
-GREEN after: exactly one — and bit-agreement with the out-of-place law.
+GREEN after: exactly one - and bit-agreement with the out-of-place law.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def test_a_biased_conv_allocates_one_output_not_two():
     out_nbytes = 8 * 48 * 48 * 4          # the conv output's size
 
     # Warm the shape first: an uncertified conv sweeps at first touch and
-    # the sweep's candidate buffers are output-sized — the counter below
+    # the sweep's candidate buffers are output-sized - the counter below
     # must see the EPILOGUE's behavior, not autotune's.
     _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
 

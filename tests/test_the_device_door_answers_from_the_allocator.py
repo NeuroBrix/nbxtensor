@@ -7,7 +7,7 @@ files: the library's allocator class used as the library's device API (the red l
 the library through its public names).
 
 What this test does if the code is wrong: a name calls another method, drops or changes its argument, or swallows a
-refusal — red.
+refusal - red.
 
 Run: python -m pytest nbxtensor/tests/test_the_device_door_answers_from_the_allocator.py
 """

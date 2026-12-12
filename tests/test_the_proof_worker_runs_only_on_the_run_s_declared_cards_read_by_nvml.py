@@ -1,7 +1,7 @@
 """The element-wise proof's worker runs only on the cards the RUN WAS GIVEN, their free memory read from NVML, card-less.
 
 qa 24/11/2026 on 45f30438 (major): the worker's card was chosen among every VISIBLE card, each card's free memory asked
-with `set_device` + `mem_get_info` — a parent CUDA context opened on every visible card (about 300 MB left on each),
+with `set_device` + `mem_get_info` - a parent CUDA context opened on every visible card (about 300 MB left on each),
 and on a shared machine a visible card may be someone else's. The cure:
   * the candidates are the cards the application declared for the run (`ew_proof_child.declare_proof_cards`), the
     launch's own card among them; a run that declared none has the launch's own card alone;
@@ -132,8 +132,8 @@ def _started_env(monkeypatch):
 
 
 def test_the_candidates_are_only_the_cards_the_run_declared(host, monkeypatch):
-    """Undeclared, the launch's own card alone (board 2), though board 3 beside it is nearly empty — it may be
-    someone else's — and its worker is refused there by name, as board 2 is full; the run declares visible 0 and 2 (boards 2 and 0): board 0 is chosen, never the undeclared
+    """Undeclared, the launch's own card alone (board 2), though board 3 beside it is nearly empty - it may be
+    someone else's - and its worker is refused there by name, as board 2 is full; the run declares visible 0 and 2 (boards 2 and 0): board 0 is chosen, never the undeclared
     emptier board 3. Red on 45f30438: every visible card was a candidate."""
     # its own card's free memory is read by NVML (the 512 MiB refusal before a worker starts), no other card's
     own_free = TOTAL - BOARDS[2][1] * MIB
@@ -172,7 +172,7 @@ def test_the_free_memory_is_nvml_s_and_no_context_is_opened_to_ask(host, monkeyp
 
 def test_a_visible_ordinal_reaches_nvml_by_its_pci_bus_id(host):
     """Visible 0..3 are boards 2, 3, 0, 1: NVML numbers the boards, so each card is found by its bus id, never by
-    the ordinal — the free bytes come back keyed by the process's ordinals."""
+    the ordinal - the free bytes come back keyed by the process's ordinals."""
     drv, _nvml = host
     assert drv.pci_bus_id_of(1) == "0000:3D:00.0" and drv.pci_bus_id_of(2) == "0000:1A:00.0"
     free = ew_proof_child._card_free_bytes([0, 1, 2, 3])

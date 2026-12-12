@@ -5,7 +5,7 @@ itself, in a dozen places.
 
 What this test would do if the code were wrong: a block a tensor holds missing from `blocks_in_use` or listed at a
 size other than its own, a freed block still listed as in use, the parked bytes not following the free, the counters
-handed out as the live dict a caller could corrupt, the switch read before the allocator read it — RED."""
+handed out as the live dict a caller could corrupt, the switch read before the allocator read it - RED."""
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator as DA

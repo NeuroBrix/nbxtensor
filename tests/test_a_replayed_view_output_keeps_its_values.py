@@ -2,10 +2,10 @@
 (`nbxtensor.backend.frozen_plan.heap_copy` / `copy_into`, moved from the library 2026-11-12).
 
 Allegro-TI2V's encoder ends on a permute to frames-first. The replay handed its outputs over by copying the view's
-STORAGE bytes into a contiguous tensor of the view's shape — the values in the wrong order: every replayed tile of the
+STORAGE bytes into a contiguous tensor of the view's shape - the values in the wrong order: every replayed tile of the
 I2V conditioning came back scrambled, the 88-frame video a mosaic of tiles (2026-11-04).
 
-What this test would do if the code were wrong: a storage copy for the hand-over, or into a recorded buffer — red at
+What this test would do if the code were wrong: a storage copy for the hand-over, or into a recorded buffer - red at
 the values. One card (skipped, said, without one)."""
 import nbxtensor.tensor as _nt
 import numpy as np

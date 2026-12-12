@@ -3,20 +3,20 @@
 `screen_oracle.provider` returns the fp64 reference cast to the OUTPUT buffer's
 dtype so the screen can compare it, byte-for-byte length, against each
 candidate's output. bfloat16 is not a numpy dtype, so the cast table (`_NP`)
-has no entry for it — and the fall-through was `np.float32`, four bytes per
+has no entry for it - and the fall-through was `np.float32`, four bytes per
 element against the buffer's two. The reference then measured exactly DOUBLE
 the output buffer, the size check rejected it, and the provider announced
 "no oracle" and fell back to the bare consensus vote.
 
 Measured 2026-09-14 on `conv2d_forward_kernel` at (1,180,448,448) bf16: the
 fp64 conv oracle was wired and computing, yet the reference (144506880 bytes)
-did not match the bf16 output (72253440), so every upscaler convolution — and
-any bf16-output kernel — was seated UNSCREENED, a silent-wrong-in-waiting on a
+did not match the bf16 output (72253440), so every upscaler convolution - and
+any bf16-output kernel - was seated UNSCREENED, a silent-wrong-in-waiting on a
 public path, while the oracle sat unused.
 
 This pins the fix: for a bf16 output the provider rounds the reference to
 bf16 bits (round-to-nearest-even, the buffer's width) so it matches and the
-oracle is consulted. A dtype property, not a backend one — so this runs
+oracle is consulted. A dtype property, not a backend one - so this runs
 without a GPU.
 """
 from __future__ import annotations
@@ -84,7 +84,7 @@ def test_bf16_conv_output_gets_a_matching_width_reference():
     ref = S.provider(_Tuner(), ("conv-bf16-key",), buffers, meta=named)
 
     # The oracle must be CONSULTED, not discarded to the vote: a reference is
-    # returned, one buffer, and it is the bf16 width of the output — not the
+    # returned, one buffer, and it is the bf16 width of the output - not the
     # fp32 double that the missing `_NP["bf16"]` entry used to produce.
     assert ref is not None, (
         "provider fell back to the consensus vote for a bf16 conv output — the "

@@ -1,6 +1,6 @@
 """An element-wise class tile is proven on each compiled variant it reaches before that binary runs on it
 (`ops/ew_tile.py`, `ops/ew_proof.py`; coordinate rulings 23/11/2026 12:5x-13:1x). PixArt-XL on a V100: the class
-setting BLOCK_SIZE 4096 / 2 warps, swept on the copy, faulted (700) in `mul_scalar_strided_nd_kernel` fp32 — the
+setting BLOCK_SIZE 4096 / 2 warps, swept on the copy, faulted (700) in `mul_scalar_strided_nd_kernel` fp32 - the
 assembler's -O3 build of that tile.
 
 What each test would do on the base: `ops.ew_tile` / `ops.ew_proof` do not exist (ImportError, red); the CUDA cell
@@ -88,7 +88,7 @@ def test_a_tile_dependent_kernel_is_proven_by_fault_alone():
 
 
 def test_the_grid_is_a_function_of_the_tile_on_every_axis():
-    """The token bitmask's grid (rows, cdiv(vocab, tile)): its TILE axis is axis 1 — a grid computed once by the
+    """The token bitmask's grid (rows, cdiv(vocab, tile)): its TILE axis is axis 1 - a grid computed once by the
     caller, or rescaled on axis 0, ran the candidates and the moved launch on a wrong grid (V100, 23/11)."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(2, per_tile(151936))
@@ -230,7 +230,7 @@ def _fresh_proofs(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("vocab", [32000, 151936])
 def test_the_token_bitmask_runs_at_2048x8_and_after_a_forced_move(vocab, monkeypatch, tmp_path):
-    """The regression of the V100 rerun (23/11): (rows, cdiv(vocab, tile)) at the class tile 2048 x 8 — 32000 had no
+    """The regression of the V100 rerun (23/11): (rows, cdiv(vocab, tile)) at the class tile 2048 x 8 - 32000 had no
     agreeing set, 151936 left its row untouched after a move. Every candidate agrees on the right grid; after a move
     the masked logits are -inf over the whole row, the allowed ones keep their bytes."""
     _accelerator()

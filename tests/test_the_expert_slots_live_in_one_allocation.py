@@ -3,7 +3,7 @@
 Measured 2026-10-14 on Qwen3-Omni-30B-A3B-Instruct (32 GB V100, triton): the store's 2 163 slots
 were 6 489 separate 3 MiB cudaMallocs (gate, up, down per slot), the driver rounds every allocation
 to its 2 MiB granularity (measured on the rig: a 3 MiB block costs 4 MiB, a 9 MiB block 10 MiB), and
-the card carried 6.3 GB no table knew about — 31.6 GB used for 24.8 GB allocated, the
+the card carried 6.3 GB no table knew about - 31.6 GB used for 24.8 GB allocated, the
 "untracked" gap of every Omni run. The plan priced the cache at 19 475 MB; the driver held 25 956.
 
 One arena of n_slots x slot_bytes (each projection 256-byte aligned), carved into slot views, is
@@ -11,7 +11,7 @@ rounded once: the store's device bytes equal the caller's figure to within one g
 granularity of the platform, with no number of the platform written anywhere.
 
 What this test does if the code is wrong: the one-allocation cell fails on the previous store (three
-mallocs per slot — red before this change); the carving cell fails if two slots overlap, a slot
+mallocs per slot - red before this change); the carving cell fails if two slots overlap, a slot
 leaves the arena, or a projection is not 256-byte aligned; the geometry cell fails if the slots do not
 carry the experts' own shape and dtype; the release cell fails if the arena is still referenced once
 the store is released.

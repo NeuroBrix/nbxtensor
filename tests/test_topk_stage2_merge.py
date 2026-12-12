@@ -1,4 +1,4 @@
-"""Unit test — top-k stage-2 bitonic merge (P-TOPK-STAGE2-MERGE).
+"""Unit test - top-k stage-2 bitonic merge (P-TOPK-STAGE2-MERGE).
 
 Permanent differential microtest for `wrappers.topk_wrapper` against an
 EXTERNAL reference (numpy), never against a recorded NeuroBrix baseline.
@@ -25,7 +25,7 @@ bugs made those pads lethal:
      overflowed to -inf (measured directly).
   2. `_compare_and_swap` permuted with a masked SUM (`y * (1 - mask)`).
      `0 * -inf` is NaN, NaN loses every comparison, and the sort network
-     collapsed — real values dropped out and pad slots surfaced carrying
+     collapsed - real values dropped out and pad slots surfaced carrying
      their INT32_MIN sentinel index.
 
 Trigger: pads exist iff `chunk_num * k` is not already a power of two.
@@ -34,7 +34,7 @@ why an early bisection that varied only V found a contradictory answer.
 
 MoE expert routing was mostly, but not universally, immune. A router with
 `num_experts <= 256` (or exactly 1024) lands on `chunk_num == 1`, and the
-wrapper returns stage 1 directly without ever entering the merge — which
+wrapper returns stage 1 directly without ever entering the merge - which
 is why 64/128/160 experts measured exact while sampling was corrupt. That
 immunity belongs to the chunk heuristic, not to routing: widths in
 257..1023 DO enter the merge and were exposed. Both sides of that window
@@ -165,27 +165,27 @@ def _assert_topk(x16: np.ndarray, k: int, label: str) -> None:
     got_v, got_i, ref = _run(x16, k)
     want_v = np.sort(ref)[::-1][:k]
 
-    # 1. VALUES — the multiset must be the true top-k. Compared after a
+    # 1. VALUES - the multiset must be the true top-k. Compared after a
     #    sort so this assertion is independent of ordering, which #4
     #    checks on its own.
     assert np.array_equal(np.sort(got_v)[::-1], want_v), (
         f"{label}: wrong VALUES\n  got  {got_v[:8]}\n  want {want_v[:8]}")
 
-    # 2. INDICES — in range and distinct. A pad slot leaking through the
+    # 2. INDICES - in range and distinct. A pad slot leaking through the
     #    merge shows up here as INT32_MIN.
     assert got_i.min() >= 0 and got_i.max() < x16.shape[-1], (
         f"{label}: index out of range (pad sentinel leaked?) {got_i[:8]}")
     assert len(np.unique(got_i)) == k, (
         f"{label}: duplicate indices {got_i[:8]}")
 
-    # 3. COHERENCE — each index must actually carry its value. This is
+    # 3. COHERENCE - each index must actually carry its value. This is
     #    the check that a values-only comparison cannot make, and the one
     #    the shipped defect would have failed.
     assert np.array_equal(ref[got_i], got_v), (
         f"{label}: index/value incoherent\n"
         f"  x[idx] {ref[got_i][:8]}\n  vals   {got_v[:8]}")
 
-    # 4. ORDER — sorted=True is part of the contract.
+    # 4. ORDER - sorted=True is part of the contract.
     assert np.all(np.diff(got_v) <= 0), f"{label}: not descending {got_v[:8]}"
 
     # 5. No non-finite output for finite input.
@@ -224,7 +224,7 @@ def test_topk_fp32_input(V: int, k: int) -> None:
 
 @pytest.mark.parametrize("n_experts,k", _MOE)
 def test_topk_moe_routing(n_experts: int, k: int) -> None:
-    """MoE router widths. Expert routing has no tolerance — a wrong index
+    """MoE router widths. Expert routing has no tolerance - a wrong index
     sends the token to the wrong expert.
 
     Most router widths bypass the merge entirely (chunk_num == 1) and so

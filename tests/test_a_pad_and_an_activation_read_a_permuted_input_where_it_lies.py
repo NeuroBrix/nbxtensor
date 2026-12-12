@@ -1,10 +1,10 @@
-"""The replication pad and the element-wise activations read a permuted input where it lies, with one allocation —
+"""The replication pad and the element-wise activations read a permuted input where it lies, with one allocation -
 the result. mochi-1-preview's VAE at the 8 GB rung (2026-10-28): its silu copied a 3 GB permute output contiguous
 first, and its replication pad held that copy plus one output-sized tensor per padded axis (narrow + expand + cat),
 none priced by the plan.
 
-What this test would do if the code were wrong: a copy beside the result (more than one allocation — red); an edge
-not repeated, or a value at the wrong place for a permuted input (numpy disagrees — red)."""
+What this test would do if the code were wrong: a copy beside the result (more than one allocation - red); an edge
+not repeated, or a value at the wrong place for a permuted input (numpy disagrees - red)."""
 import numpy as np
 import pytest
 

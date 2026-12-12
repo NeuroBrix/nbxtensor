@@ -1,6 +1,6 @@
 """`ops.tiles`: a tensor computed tile by tile (the library's TilingEngine, whose tile blend and tile read moved here
 2026-11-12). A tile is read as a contiguous window, its edge replicated where it runs off the tensor; results are
-crossfaded across their overlaps — weights that sum to 1 at every overlapped element — and divided once. What this
+crossfaded across their overlaps - weights that sum to 1 at every overlapped element - and divided once. What this
 would do if wrong: a strided interior tile (a grid of wrong tile interiors, Sana 4Kpx conv::55), a box average (a line
 at every tile stride, CogVideoX-2b / Wan2.1-T2V, 2026-09-27)."""
 import numpy as np

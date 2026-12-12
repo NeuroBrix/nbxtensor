@@ -30,7 +30,7 @@ from nbxtensor.tensor import Tensor
 
 
 # ---------------------------------------------------------------------------
-# Helpers — CPU-only deterministic mock backends
+# Helpers - CPU-only deterministic mock backends
 # ---------------------------------------------------------------------------
 
 class FakeHostBackend:

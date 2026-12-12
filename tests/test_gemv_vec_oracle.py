@@ -4,13 +4,13 @@ Third member of the SIMT decode family (decode_attn_vec, adopted;
 this one under judgment). Shapes are the REAL five call sites of the
 canonical row's decode, censused via NBX_MM_SHAPES on 2026-08-24:
 K/V proj (512, 2048) x2/layer, Q proj (4096, 2048), O proj
-(2048, 4096), lm_head (151936, 2048) — 193 calls/token, ~2.43
+(2048, 4096), lm_head (151936, 2048) - 193 calls/token, ~2.43
 GB/token of fp16 weight reads (lm_head alone 26%).
 
 Five proofs (the family rule): float64 correctness on the real
 shapes + ragged K; determinism x3; masked tail (K not a BLOCK_K
 multiple contributes exactly its elements); COUNTED route activation
-(every mv reaches the kernel); mixed-dtype contract (fp16 weights x fp32 activation — the
+(every mv reaches the kernel); mixed-dtype contract (fp16 weights x fp32 activation - the
 Volta AMP shape).
 
 Runnable two ways:
@@ -107,7 +107,7 @@ def test_gemv_vec_matches_float64(N, K) -> None:
 
 
 def test_gemv_vec_is_deterministic() -> None:
-    """Three calls, identical bytes — replay-engine requirement (all of
+    """Three calls, identical bytes - replay-engine requirement (all of
     K inside one program, fixed chunk order, no atomics)."""
     if not _has_gpu():
         pytest.skip("no GPU")
@@ -139,7 +139,7 @@ def test_gemv_vec_masked_tail_inert() -> None:
 
 
 def test_every_mv_launches_gemv_vec() -> None:
-    """COUNTED: every mv reaches gemv_vec_kernel — its one kernel since the FlagGems mv kernel and the env switch that
+    """COUNTED: every mv reaches gemv_vec_kernel - its one kernel since the FlagGems mv kernel and the env switch that
     restored it were removed (workstream 1: the tile is the certified configuration of the key)."""
     if not _has_gpu():
         pytest.skip("no GPU")

@@ -5,7 +5,7 @@ autotuning before producing a word, and printed nothing while it did. The
 second run of the identical command takes 7.9 s. Measured 2026-09-03,
 `validation_outputs/audio_launch_census_2026_09_03/VERDICT.md`.
 
-The cost is legitimate — it buys ~12 % throughput per the autotune policy and
+The cost is legitimate - it buys ~12 % throughput per the autotune policy and
 is paid once per shape per machine. The silence was not: nothing on screen
 distinguished four minutes of tuning from a hang, which is the same class of
 defect as the CUDA/Volta mismatch that 0.5.3 was published to fix.

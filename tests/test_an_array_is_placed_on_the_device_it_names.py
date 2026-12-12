@@ -1,9 +1,9 @@
 """`Tensor.from_numpy(arr, device=...)`: an array placed on a NAMED device selects that device first. Without the
-argument it lands on the current device — whatever a call before left current — and `.to("cuda:N")` moves nothing
+argument it lands on the current device - whatever a call before left current - and `.to("cuda:N")` moves nothing
 afterwards (it answers "already on device" whatever N), so `from_numpy(x).to(device=...)`, written in five places,
 was right only by the luck of the call before it (the reference GPU host reading the contract, 2026-11-10).
 What this would do if the code were wrong: on a plan across two cards, a table or a block uploaded to the other card
-and read as its own — a wrong result with no error."""
+and read as its own - a wrong result with no error."""
 import numpy as np
 import pytest
 
@@ -47,7 +47,7 @@ def test_a_device_that_names_no_index_is_refused_never_read_as_device_0(order, d
 
 def _moved_after_upload(tree):
     """Lines of `<...>.from_numpy(...).to(<a device>)`: the `.to` of a from_numpy call that names a device by keyword
-    or hands a positional that is not a dtype (a variable holding "cuda:N" is one — the form the first version of
+    or hands a positional that is not a dtype (a variable holding "cuda:N" is one - the form the first version of
     this test, a pattern on `device=` and literals, did not see: five tables of the expert store)."""
     import ast
     for node in ast.walk(tree):

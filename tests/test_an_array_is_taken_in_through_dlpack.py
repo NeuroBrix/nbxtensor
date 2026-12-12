@@ -5,7 +5,7 @@ Before (audit 2026-11-12): the library converted foreign tensors in four places,
 transposed or reversed view arrived in its buffer's order instead of the order it shows.
 
 What this test does if the code is wrong: a transposed, a reversed or a sliced view reads back in the wrong order; a
-dtype arrives as another; an empty array fails; a capsule taken twice is not refused — red.
+dtype arrives as another; an empty array fails; a capsule taken twice is not refused - red.
 
 Run: python -m pytest nbxtensor/tests/test_an_array_is_taken_in_through_dlpack.py
 """

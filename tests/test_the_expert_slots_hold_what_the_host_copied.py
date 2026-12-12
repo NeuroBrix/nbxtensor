@@ -1,15 +1,15 @@
 """An expert slot store moves the bytes its caller's residency decides: a routed expert that missed is copied into the
 slot it was given, an unrouted entry points at a routed slot, a copy made ahead is waited for by its call, the card's
-own map says what the host put in the slots — and the experts of whole layers held on another device are there, bit
+own map says what the host put in the slots - and the experts of whole layers held on another device are there, bit
 for bit, in one arena.
 
 The residency here is a stand-in that answers the store's protocol (`memory.expert_slots`): the library needs nothing
 of an engine to hold experts.
 
-What this test would do if the code were wrong: a miss copied into another slot, or from another expert — RED on the
-slot's bytes; a slot rewritten by the second call still read as its first expert — RED; a prefetch's event left behind
-— RED; the card's map written at another size than its arrays, or from another order than the residency's — RED on the
-map read back; a held expert's projection off by one aligned step — RED on its bytes.
+What this test would do if the code were wrong: a miss copied into another slot, or from another expert - RED on the
+slot's bytes; a slot rewritten by the second call still read as its first expert - RED; a prefetch's event left behind
+: RED; the card's map written at another size than its arrays, or from another order than the residency's - RED on the
+map read back; a held expert's projection off by one aligned step - RED on its bytes.
 
 Device test: one card nobody else uses. Run: CUDA_VISIBLE_DEVICES=<free card> python -m pytest <this file>
 """

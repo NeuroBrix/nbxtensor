@@ -6,7 +6,7 @@ The table was cached by `id(kernel)`; Python gives a freed object's id to the ne
 (a test's local kernel, an application's generated one) could launch with a dead kernel's parameter names.
 
 What it would do if the claim were wrong: among kernels built and freed one after another, one reads the names of a
-kernel before it — red."""
+kernel before it - red."""
 from nbxtensor.backend import launcher
 
 

@@ -1,9 +1,9 @@
-"""E7 unit test — fused W4 MoE grouped-GEMM vs the tier's byte oracle.
+"""E7 unit test - fused W4 MoE grouped-GEMM vs the tier's byte oracle.
 
 fused_moe_wna16_kernel (in-register per-expert dequant) must be
 BYTE-IDENTICAL to dequantize-then-grouped-GEMM: the oracle chain is
 the family's standalone dequant kernel (per expert, to dense fp32)
-feeding fused_moe_fp32b_kernel — a textual twin of the W4 kernel
+feeding fused_moe_fp32b_kernel - a textual twin of the W4 kernel
 minus the unpack (same pid mapping, same K-loop, same fp32 tl.dot,
 same routed-weight epilogue). One pinned config for both.
 

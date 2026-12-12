@@ -4,14 +4,14 @@ The suite's `test_sort_random` parametrises 16 … 4096 and caught this only at
 4096. Bisected 2026-09-17 on triton-ext, the boundary is exact:
 
     n <= 2048   correct
-    n == 2049   WRONG, and not merely misordered — 9 of 2049 values ABSENT
+    n == 2049   WRONG, and not merely misordered - 9 of 2049 values ABSENT
     n == 4096   WRONG, 1726 absent
 
 2048 is `SWEEP_TILE` in `sort_wrapper`. The scatter kernel carried a DECOUPLED
 LOOKBACK: each tile published its per-bin count with `cache_modifier=".cg"` and
 then spun on its predecessors' flags (`volatile=True`) to learn how many of its
 bin came earlier. That needs forward progress across CTAs and cross-CTA
-visibility for those cache hints — Triton promises neither inside a kernel, and
+visibility for those cache hints - Triton promises neither inside a kernel, and
 Metal does not make threadgroups co-resident. The spin read stale flags rather
 than blocking, two tiles computed the same destinations, and elements were
 overwritten.
@@ -24,7 +24,7 @@ Triton orders kernel launches; it orders nothing between CTAs.
 
 Two things this file pins that the parametrised test does not:
 
-  * the BOUNDARY itself — one element either side of a tile;
+  * the BOUNDARY itself - one element either side of a tile;
   * PERMUTATION, which is the property that broke. "Sorted" alone would pass a
     result that dropped a thousand values and sorted what was left.
 """

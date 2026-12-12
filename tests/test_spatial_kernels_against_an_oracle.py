@@ -8,15 +8,15 @@ and took the COLUMN index, so every thread of a row addressed the same
 element. `conv2d_forward_kernel` returned an array of the right shape and
 plausible magnitude that was 99% wrong. Nothing refused, nothing warned.
 
-A sweep of `kernels/ops/` for that same address shape — a range reaching a
-broadcast through integer division — found six kernels:
+A sweep of `kernels/ops/` for that same address shape - a range reaching a
+broadcast through integer division - found six kernels:
 
     adaptive_avg_pool2d   conv1d   conv2d
     depthwise_conv2d      dequant_gemv   moe_decode_vec
 
 `conv2d` is fixed and swept per config. `conv1d` delegates to `conv2d`.
 `dequant_gemv` and `moe_decode_vec` already have oracle tests. **The other
-two had no numerical test on any vendor** — `adaptive_avg_pool2d` had no test
+two had no numerical test on any vendor** - `adaptive_avg_pool2d` had no test
 at all, `depthwise_conv2d` only an import guard. They are exactly the shape
 of defect that was just found: an output nothing was looking at.
 
@@ -25,7 +25,7 @@ backend, so the same assertions are the verdict wherever the wrapper
 dispatches.
 
 The oracles are computed in float64 in numpy and compared at the tolerance
-the output dtype allows — not against another implementation of the same
+the output dtype allows - not against another implementation of the same
 idea, which would share its mistakes.
 """
 
@@ -103,7 +103,7 @@ def test_conv_depthwise2d_matches_an_fp64_oracle(N, C, IH, IW, KH, KW, stride, p
 
     A depthwise convolution with `padding=1` must read ZERO outside the
     image. An address that collapses reads a real neighbour there instead,
-    which changes the border and leaves the interior intact — a difference
+    which changes the border and leaves the interior intact - a difference
     that averages away in any summary statistic and shows up only per element.
     """
     rng = np.random.default_rng(1)

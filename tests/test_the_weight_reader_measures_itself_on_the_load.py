@@ -43,7 +43,7 @@ def test_no_ceiling_no_reader(bad):
 
 class _Clock:
     """A clock the reads advance (deterministic: no sleep, no scheduler): a read of `units` at width w takes
-    units / min(w, saturation) — a store that gives no more past `saturation` readers."""
+    units / min(w, saturation) - a store that gives no more past `saturation` readers."""
 
     def __init__(self, saturation):
         self.t, self.saturation, self.lock = 0.0, saturation, threading.Lock()

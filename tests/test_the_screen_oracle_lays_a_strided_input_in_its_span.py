@@ -1,10 +1,10 @@
 """The screen's oracle hands back every buffer in the bytes of the SPAN the screen snapshots, not in logical order.
 
-The screen (`_writable_buffers`) keeps a dense permutation of a buffer — a conv input read NHWC as NCHW, a transposed
-matmul operand — and snapshots the span from its `data_ptr()`: its PHYSICAL bytes. The provider answered an input
+The screen (`_writable_buffers`) keeps a dense permutation of a buffer - a conv input read NHWC as NCHW, a transposed
+matmul operand - and snapshots the span from its `data_ptr()`: its PHYSICAL bytes. The provider answered an input
 with `ascontiguousarray(numpy())`, its LOGICAL bytes. For a contiguous tensor they are one thing; for a permutation
 they are the same elements in another order, so every candidate "changed" an input it only read, and the screen
-refused the whole space of a correct kernel — measured on an fp32 conv2d whose input had strides (2048, 65536, 32, 1)
+refused the whole space of a correct kernel - measured on an fp32 conv2d whose input had strides (2048, 65536, 32, 1)
 (2026-10-29: "the fp64 oracle contradicts EVERY candidate"; the kernel itself agreed with the fp64 reference to 8e-08
 on that very input).
 

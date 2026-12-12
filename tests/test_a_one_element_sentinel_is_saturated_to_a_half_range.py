@@ -5,7 +5,7 @@ in the library (triton/dtype.py `_saturated_one_element`) until 2026-11-12.
 
 What this test would do if the code were wrong: -3.39e38 kept (a -inf after the cast to float16), a value already in
 range or an infinity rewritten, a tensor of more than one element or of a half dtype read, the dtype or shape of the
-result changed — RED."""
+result changed - RED."""
 import numpy as np
 import pytest
 

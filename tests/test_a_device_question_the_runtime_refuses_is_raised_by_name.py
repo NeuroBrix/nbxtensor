@@ -12,7 +12,7 @@ driver (the engine's own test holds that guard now, not this library's); `mem_ge
 RuntimeError; an interrupt in the walk skipped the restore.
 
 What this test does if the code is wrong: a refusal comes back as 0, None, -1, a smaller list or another device, or the
-current device is not restored after a failed or interrupted read — red.
+current device is not restored after a failed or interrupted read - red.
 
 Run: python -m pytest nbxtensor/tests/test_a_device_question_the_runtime_refuses_is_raised_by_name.py
 """

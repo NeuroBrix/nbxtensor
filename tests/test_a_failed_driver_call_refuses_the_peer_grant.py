@@ -1,14 +1,14 @@
 """The access grant of an expandable range is built from the answers of the allocator's one peer door, and a question
-that fails is refused by name — never read as "no peer".
+that fails is refused by name - never read as "no peer".
 
 A chunk mapped into a card's expandable range is readable only from the devices its grant names (`memory.vmm.Vmm`).
 Before: a failing `cuDeviceGetCount` or peer question (status != 0) left the grant at the owning card alone, in
-silence — the card-to-card copy of any tensor of the range then failed far from its cause ("cudaMemcpy failed rc=1
+silence - the card-to-card copy of any tensor of the range then failed far from its cause ("cudaMemcpy failed rc=1
 (kind=3)"). The peer question is asked through `DeviceAllocator.can_access_peer` alone (the allocator is the one door
 to the device), and that door refuses a runtime error by name.
 
-What this test would do if the code were wrong: a failing call builds a one-entry grant and raises nothing — RED on
-the refusals; a device the door says is no peer refused, or a peer left out of the grant — RED on the two controls.
+What this test would do if the code were wrong: a failing call builds a one-entry grant and raises nothing - RED on
+the refusals; a device the door says is no peer refused, or a peer left out of the grant - RED on the two controls.
 No card: the driver library and the runtime are stood in for."""
 import ctypes
 

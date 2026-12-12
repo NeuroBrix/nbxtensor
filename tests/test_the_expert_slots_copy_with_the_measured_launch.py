@@ -1,9 +1,9 @@
 """The expert slot store's miss copy launches as this machine measured it (the copy is 75-93 % of a mixture-of-experts
 decode's GPU time on a V100): the profile's `measured.expert_copy` (block, warps), measured by
-`nbxtensor._impl.ops.moe_device_residency.measure_miss_copy` — the fixed 4096 x 4 the store once launched gave 3.35 GB/s where
+`nbxtensor._impl.ops.moe_device_residency.measure_miss_copy` - the fixed 4096 x 4 the store once launched gave 3.35 GB/s where
 the grid's best gave 3.98-4.09 on a quiet V100 (2026-11-03). What this test would do if the code were wrong: a launch
-that ignores the profile (a constant in the store) — RED; a profile without the fact served anyway — RED (no refusal);
-a launch carried from another card — RED. No card."""
+that ignores the profile (a constant in the store) - RED; a profile without the fact served anyway - RED (no refusal);
+a launch carried from another card - RED. No card."""
 from __future__ import annotations
 
 import types

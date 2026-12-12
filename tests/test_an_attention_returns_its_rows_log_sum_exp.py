@@ -1,5 +1,5 @@
 """scaled_dot_product_attention_wrapper(return_lse=True): every route returns, beside its output, each query row's
-natural-log log-sum-exp over its keys [B, H, T_q] fp32 (scaled and masked scores; -inf for a fully masked row) — what
+natural-log log-sum-exp over its keys [B, H, T_q] fp32 (scaled and masked scores; -inf for a fully masked row) - what
 a caller merging this attention with another over other keys needs (the KV spill's prefill chunk, point 10 step 3).
 Each route against an fp64 oracle, forced where the dispatch would not take it here; then the merge of two key halves
 by their LSE equals the attention over all keys. What this test would do if the code were wrong: a log2 LSE, the LSE of

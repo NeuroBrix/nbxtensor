@@ -1,12 +1,12 @@
-"""Prove element-wise variants on the synthetic ladder alone — no model, no launch of a caller (`ops/ew_proof.py`).
+"""Prove element-wise variants on the synthetic ladder alone - no model, no launch of a caller (`ops/ew_proof.py`).
 
 Each case is ONE variant, its specialization written out below so its id matches a proof table's record:
 
   mul_scalar_strided_nd  `binary_strided.mul_scalar_strided_nd_kernel` (*fp32 D, *fp32 D, i32 D, fp32, *i64 D,
-                         *i64 D, tile, constexpr NDIM 3), debug False — variant 24cf11a4df0be65c (6be93ab046480f3a when ids held the module path); the red cell of a
+                         *i64 D, tile, constexpr NDIM 3), debug False - variant 24cf11a4df0be65c (6be93ab046480f3a when ids held the module path); the red cell of a
                          V100: (4096, 2, 3) FAULTS and (256, 2, 3) PASSES (the register's records).
   add_strided_nd         `binary_strided.add_strided_nd_kernel` (*fp16 D, *fp16 D, *fp16 D, i32 D, fp32, *i64 D,
-                         *i64 D, *i64 D, tile, constexpr NDIM 4), debug False — variant e12e614ff0850e36 (6859212e3972bf7a when ids held the module path): CLEAN, all
+                         *i64 D, *i64 D, tile, constexpr NDIM 4), debug False - variant e12e614ff0850e36 (6859212e3972bf7a when ids held the module path): CLEAN, all
                          15 tiles pass (its old "2 of 15" record of Flex.1-alpha's launch was the proof worker's memory
                          on a full card: Flex's real launch, run through --layout on a V100, is clean 15 of 15; the
                          red expectation is withdrawn, project lead 24/11 00:32).

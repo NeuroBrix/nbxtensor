@@ -1,4 +1,4 @@
-# What to install for each GPU vendor when its runtime library or its Triton backend is missing — read by
+# What to install for each GPU vendor when its runtime library or its Triton backend is missing - read by
 # backend/install_help.py. The vendors' own commands, read 2026-11-06 (Ubuntu 24.04):
 #   amd: ROCm quick start, rocm.docs.amd.com (amdgpu-install from repo.radeon.com); the PyPI Triton carries the AMD
 #        backend (its entry points: amd, nvidia)

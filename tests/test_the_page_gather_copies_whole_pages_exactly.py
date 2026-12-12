@@ -4,9 +4,9 @@ a tolerance: the gathered bytes are the pool's bytes, page by page, in the table
 
 What each test would do if the code were wrong:
   1. a SHUFFLED table: a kernel reading pages in pool order, or mis-addressing a position inside a page, copies other
-     positions — the bytes differ, red; pages the table does not name are NaN, so a read through them shows;
+     positions - the bytes differ, red; pages the table does not name are NaN, so a read through them shows;
   2. heads re-expanded to the query heads (GQA groups 4): a kernel taking head h instead of h // groups reads another
-     KV head or past the pool — red;
+     KV head or past the pool - red;
   3. a widening to fp32 is exact (every fp16 value is an fp32 value): the gathered fp32 equals the host's widening;
   4. positions that are not whole pages, more pages than the table names, or heads that are not a multiple of the KV
      heads are refused by name before any launch.

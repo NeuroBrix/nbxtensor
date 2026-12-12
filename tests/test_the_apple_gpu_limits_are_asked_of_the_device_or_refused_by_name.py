@@ -5,7 +5,7 @@ detection before any device is selected, without opening the library's Metal run
 What this test would catch if the code were wrong: a limit guessed (a fraction of the host's memory, a table) instead
 of read, the two limits swapped, a working set above the machine's memory, the runtime opened by a mere question, a
 missing Metal answered with numbers or with an anonymous error instead of `BackendUnavailable` and its reason, or
-the question importing heavy modules (Triton, the Objective-C bridge) on its way to a refusal — RED."""
+the question importing heavy modules (Triton, the Objective-C bridge) on its way to a refusal - RED."""
 import importlib.abc
 import os
 import sys

@@ -2,7 +2,7 @@
 
 A truncated shard (or a corrupt header) declares a tensor past the end of the file: a slice of the read-only map past
 its end is silently short or empty, so the scan counted the declared elements as scanned, checked none of the missing
-values, and answered `fits=True` — a caller then loads the model in float16 on a verdict nobody read. What each test
+values, and answered `fits=True` - a caller then loads the model in float16 on a verdict nobody read. What each test
 would do if the code were wrong: the truncated file answers `fits` (red); offsets that run backwards or start before
 the payload answer `fits` (red); a file whose last tensor ends exactly at the end of the file is refused (red)."""
 import json

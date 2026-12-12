@@ -1,8 +1,8 @@
 """`ops.oracles.attention_fp64`: the attention family's float64 reference, on query-row windows.
 
-What this test does if the code is wrong: a window's rows that are not softmax(q k^T * scale + mask) v of THOSE rows —
+What this test does if the code is wrong: a window's rows that are not softmax(q k^T * scale + mask) v of THOSE rows -
 red (a wrong scale, a mask not added, the softmax over the wrong axis, a window shifted); the operands not read through
-the caller's `widen` — red. Card-less."""
+the caller's `widen` - red. Card-less."""
 import numpy as np
 
 from nbxtensor.ops.oracles.attention_fp64 import attention_fp64

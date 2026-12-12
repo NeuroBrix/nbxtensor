@@ -1,4 +1,4 @@
-"""The expert store's host residency takes over from the card's only after reading whether the CARD moved its slots —
+"""The expert store's host residency takes over from the card's only after reading whether the CARD moved its slots -
 by the card's own clock (`ExpertSlotStore._card_moved_slots`), never by a flag the host's code sets. The clock is read
 at the size of the word it is read into (`nbytes`), no byte count written in the code.
 
@@ -11,10 +11,10 @@ replay off, eleven requests were right.
 What this test does if the code is wrong (a store whose card residency is armed, its clock a real device word on
 card 0; the residency stood in for, counting resets):
 1. the card's clock advanced on the card (what a replayed step's `expert_slot_assign_kernel` does) and no Python flag
-   set: the host does not reset its map — red on main;
-2. the clock unchanged since the host wrote the map: the host resets it — red (every chunk of one prefill would copy
+   set: the host does not reset its map - red on main;
+2. the clock unchanged since the host wrote the map: the host resets it - red (every chunk of one prefill would copy
    its experts again);
-3. a direct step's flag still resets it, and the card's map is marked invalid after a take-over — red.
+3. a direct step's flag still resets it, and the card's map is marked invalid after a take-over - red.
 
 Device test: one card nobody else uses. Run: CUDA_VISIBLE_DEVICES=<free card> python -m pytest <this file>
 """

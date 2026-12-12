@@ -1,6 +1,6 @@
 """The element-wise tile proof is a function of the VARIANT alone (`ops/ew_proof.py`, `ops/ew_synthetic.py`,
-`memory/guarded.py`; the project lead's cure, 23/11/2026): every candidate runs the variant on synthetic launches —
-a fixed ladder of counts with masked tails, contiguous and permuted layouts — with every buffer against a guard.
+`memory/guarded.py`; the project lead's cure, 23/11/2026): every candidate runs the variant on synthetic launches -
+a fixed ladder of counts with masked tails, contiguous and permuted layouts - with every buffer against a guard.
 
 The fault it cures: variant 6be93ab046480f3a (`mul_scalar_strided_nd_kernel` fp32, NDIM 3, V100) faulted at tile
 (4096, 2, 3) on one launch's snapshot and passed on another's, and the record, keyed by the variant, then served every

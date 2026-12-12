@@ -1,10 +1,10 @@
 """`replay_graph.CapturedPlan`: a plan recorded on ONE card carries the SETDEV record that names it
 (`frozen_plan.SETDEV`, emitted when the device changes), and may carry a device SYNC on that card. Neither makes a graph
 node: the plan is captured on that card, one stream orders every node. Until 2026-11-14 the SETDEV fell into the
-memset branch ("not enough values to unpack (expected 3, got 1)") and every single-card capture was refused to the direct replay — measured on a V100, TinyLlama with NBX_REPLAY_GRAPH=1: two
+memset branch ("not enough values to unpack (expected 3, got 1)") and every single-card capture was refused to the direct replay - measured on a V100, TinyLlama with NBX_REPLAY_GRAPH=1: two
 refusals, zero graph launches, the same 24 341 copies and 92 877 launches as the direct replay.
 What this would do if the code were wrong: the graph replay silently never runs on one card (slower, no error); or a
-plan that crosses cards captured as one graph on one card — kernels on the wrong card: wrong bytes, no error."""
+plan that crosses cards captured as one graph on one card - kernels on the wrong card: wrong bytes, no error."""
 import ctypes
 
 import pytest

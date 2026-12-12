@@ -9,7 +9,7 @@ Before (2026-11-13): the library's census reached into `memory.shadow` (`install
 
 What these tests do if the code is wrong: a door is missing, a shadow does not answer its count or current device, a
 visible device or a count of zero is accepted, a target carries the wrong backend, capability or warp, the device
-description is not read again, or a malformed capability is bound — red.
+description is not read again, or a malformed capability is bound - red.
 
 A shadow rewires the allocator for the whole process, so each shadow case runs in its own interpreter; the runtime's
 device count is answered by a stand-in there (a host with no card, or one in sight), never asked of a driver.

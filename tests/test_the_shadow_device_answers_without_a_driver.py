@@ -1,7 +1,7 @@
 """`nbxtensor.memory.shadow.install_shadow` turns a process into a device that is not there: allocations hand out addresses
 that address nothing, streams and events are handles, the launcher launches nothing, `shadow_launch` (what stands behind an
-autotuned kernel's run) answers None, a value born on the host answers its real value — whatever the arguments
-`from_numpy` was given (a stand-in that dropped `device` killed every walked census, 2026-11-12) — a value nobody
+autotuned kernel's run) answers None, a value born on the host answers its real value - whatever the arguments
+`from_numpy` was given (a stand-in that dropped `device` killed every walked census, 2026-11-12) - a value nobody
 knows answers its benign read, and the shadow refuses to install while a device is visible.
 
 `install_shadow` rewires the allocator and the tensor class for the whole process, so each case runs in its own interpreter
@@ -9,7 +9,7 @@ with no device in sight (`CUDA_VISIBLE_DEVICES=`; on an Apple host `NBX_CENSUS=1
 
 What these tests would do if the code were wrong: a launch or a device operation reaches the driver (no device: an
 error); `from_numpy(arr, dtype, device)` raises a TypeError; a host-born count reads 1 instead of its value; the
-device `set_device` named is forgotten; a visible device is accepted — RED."""
+device `set_device` named is forgotten; a visible device is accepted - RED."""
 import nbxtensor.tensor as _nt
 import os
 import subprocess

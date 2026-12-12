@@ -1,10 +1,10 @@
 """A real Triton kernel compiled for AMD targets on a machine with no AMD card, then launched through the HIP driver over
-a stand-in libamdhip64 — the whole launch path a ROCm machine runs, short of the card.
+a stand-in libamdhip64 - the whole launch path a ROCm machine runs, short of the card.
 
 Triton 3.8 emits a code object for gfx90a, gfx942, gfx950, gfx1100 and gfx1201 here (read 2026-11-06). What this test
 does if the code were wrong: the code object not the one handed to hipModuleLoadData, the block not warp size x
 num_warps, an argument count other than the code object's own `.args` (the kernel's then the two scratch pointers), a
-second module load for the same binary, the contract surface (`compile`) launching through another driver — red."""
+second module load for the same binary, the contract surface (`compile`) launching through another driver - red."""
 import ctypes
 
 import pytest
@@ -17,7 +17,7 @@ from nbxtensor.backend import launcher as L  # noqa: E402
 
 def _kernel():
     """A fresh jit function per target: one process compiles for one target, so the launcher's compiled-kernel cache
-    is keyed without it — each arch here starts from its own function."""
+    is keyed without it - each arch here starts from its own function."""
     @triton.jit
     def _add(x, y, o, n, BLOCK: tl.constexpr):
         i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)

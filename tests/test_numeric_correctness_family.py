@@ -1,4 +1,4 @@
-"""CORRECTNESS ORACLE — the numeric kernel family beyond attention.
+"""CORRECTNESS ORACLE - the numeric kernel family beyond attention.
 
 Companion to `test_numeric_correctness_oracle.py`, which covers
 attention. That file exists because a systematically wrong kernel passes
@@ -9,7 +9,7 @@ surfaced only by accident.
 **The expectation going in is that attention is not the only one.** This
 file audits the rest of the numeric family against independently written
 float64 references, kernel by kernel, and says of each whether it is
-right — not whether it repeats itself.
+right - not whether it repeats itself.
 
 === HOW A BOUND IS DERIVED HERE ===
 

@@ -9,7 +9,7 @@ context itself (some hundreds of MB on a card) stayed with the process until it 
 What this test does if the code is wrong: the reset is called before the library dropped its own blocks and module
 handles (they would dangle), or on another device, or not at all; a host with no backend, or Metal, raises instead of
 answering "nothing_held"; a context the process never opened is reset anyway; a pointer a tensor still holds on the
-released device is parked or freed through the driver after the release — RED.
+released device is parked or freed through the driver after the release - RED.
 
 Card-less: the driver is a stand-in table.
 

@@ -8,7 +8,7 @@ pointers then one shared-local-memory argument of its size and no value, a work-
 the grid as group count). What this test does if the code were wrong: a structure of another type or layout, a module
 of another format, a lost build flag or retry, an argument at another index or size, the shared-memory argument with a
 value, a group size or count from elsewhere, a count mismatch launched, a target fact guessed, a GPU-less loader naming
-the backend — red."""
+the backend - red."""
 import ctypes
 import types
 
@@ -390,7 +390,7 @@ def test_a_kernel_is_created_once_per_module_and_name(drv):
 
 def test_the_structures_are_the_published_bindings_layouts():
     # sizes and the offset of the last field, as the loader's own ctypes bindings lay them out (oneapi-src/level-zero
-    # include/ze.py, v1.20-r1.20.41, compared field by field on 2026-11-06) — independent of the stand-ins above,
+    # include/ze.py, v1.20-r1.20.41, compared field by field on 2026-11-06) - independent of the stand-ins above,
     # which share this module's assumptions. A field added, dropped or retyped here moves one of these numbers.
     published = {'_Desc': (24, 16), '_QueueDesc': (40, 32), '_QueueGroupProps': (40, 32),
                  '_DeviceMemAllocDesc': (24, 20), '_UsableMem': (24, 16), '_DeviceProps': (368, 112),
@@ -404,7 +404,7 @@ def test_the_structures_are_the_published_bindings_layouts():
 
 
 def test_a_level_zero_failure_is_a_typed_refusal_naming_the_call_and_the_result(drv):
-    """Every Level Zero failure — a module that does not build (both attempts), a call of the runtime or of the driver —
+    """Every Level Zero failure - a module that does not build (both attempts), a call of the runtime or of the driver -
     raises IntelDeviceError: the call, the ze_result_t by NAME and the build log when there is one, as attributes, so a
     caller decides on the type and never on a message's text (the experimental backend's policy: a named refusal, then
     the CPU). It stays a RuntimeError. Red if a failure were raised untyped or lost its cause."""

@@ -6,7 +6,7 @@ Prepared for AMD Instinct and Radeon cards. Its launch follows Triton 3.8's own 
 `GPUTarget("hip", <gfx arch>, <warp size>)` (`driver.py`, `get_current_target`), its binary `hsaco` (`compiler.py`).
 What this test does if the driver were wrong: a library opened by another name, a missing library or symbol defaulted
 instead of refused, a launch whose grid, block, shared memory, stream or argument array differ from upstream's order,
-a large shared-memory ask launched without opting in, an error without HIP's own string — red."""
+a large shared-memory ask launched without opting in, an error without HIP's own string - red."""
 import ctypes
 
 import pytest
@@ -87,7 +87,7 @@ def test_a_launch_passes_upstreams_order(held):
 
 def test_shared_memory_past_the_devices_block_maximum_is_refused_never_opted_in(held):
     # a module function takes its LDS at launch up to attribute 74; hipFuncSetAttribute takes a host stub and Triton's
-    # AMD launcher calls none — past the maximum the config cannot run (OutOfResources, an autotune scores it inf)
+    # AMD launcher calls none - past the maximum the config cannot run (OutOfResources, an autotune scores it inf)
     lib = FakeHip(attrs={74: 65536, 75: 65536, 87: 64})
     d = L.HipDriver(lib=lib)
     d.load(b"hsaco", "k", 65536)

@@ -1,6 +1,6 @@
 """The device-memory primitives of a C-ABI runtime (`nbxtensor.memory.device_memory.AbiMemory`): each primitive calls the
 runtime symbol its table names, with the runtime's own argument shapes, and returns the runtime's status code beside the
-value; a primitive the table does not name is not supported. Checked against a fake runtime that records its calls —
+value; a primitive the table does not name is not supported. Checked against a fake runtime that records its calls -
 no device."""
 import ctypes
 

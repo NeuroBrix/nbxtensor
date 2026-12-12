@@ -1,4 +1,4 @@
-"""CORRECTNESS ORACLE — int4 dequant-GEMV, the published model's core.
+"""CORRECTNESS ORACLE - int4 dequant-GEMV, the published model's core.
 
 This kernel executes every expert matmul of the int4 artifact published
 to the hub, whose card claims a quality inside its class band. That claim
@@ -9,7 +9,7 @@ rests on this kernel being right.
 `test_dequant_gemv_parity.py` is a good BYTE gate and says so: it proves
 the fused kernel is byte-identical to dequantise-then-GEMV built from the
 family's own kernels. It also checks the dequantised weights against a
-numpy mirror and against the original weights' RTN bound — but at ONE
+numpy mirror and against the original weights' RTN bound - but at ONE
 shape (K=1024, N=256).
 
 Its float64 cross-check is the gap:
@@ -18,7 +18,7 @@ Its float64 cross-check is the gap:
 
 `dense` is the output of OUR OWN dequant kernel. A reference built from
 the thing under test cannot fail when the thing under test is wrong in a
-way both halves share — a misapplied scale, a swapped group index, a
+way both halves share - a misapplied scale, a swapped group index, a
 nibble order read consistently backwards. The byte gate would stay green
 and so would that check.
 
@@ -126,7 +126,7 @@ def _pack_int4_g128(w: np.ndarray):
 
 def _dequant_float64(packed, scales, mins) -> np.ndarray:
     """THE INDEPENDENT REFERENCE. Unpack and dequantise in float64 from
-    the packed bytes alone — no NeuroBrix kernel touches this path."""
+    the packed bytes alone - no NeuroBrix kernel touches this path."""
     Kp, N = packed.shape
     K = Kp * PACK
     q = np.zeros((K, N), dtype=np.uint32)
@@ -139,7 +139,7 @@ def _dequant_float64(packed, scales, mins) -> np.ndarray:
 
 
 def _run_fused(x_np, packed, scales, mins, K, N):
-    """Launch ONLY the fused kernel — the thing under test."""
+    """Launch ONLY the fused kernel - the thing under test."""
     import triton
     from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
@@ -225,7 +225,7 @@ def test_dequant_weights_match_float64(K, N) -> None:
     got = _dl(dense, np.float32).astype(np.float64)
     ref = _dequant_float64(packed, scales, mins)
     err = float(np.abs(got - ref).max() / max(np.abs(ref).max(), 1e-9))
-    # dequant is q*scale+min in fp32 vs float64 — one rounding, no
+    # dequant is q*scale+min in fp32 vs float64 - one rounding, no
     # accumulation, so this bound is much tighter than the GEMV's.
     assert err <= 1e-06, (
         f"K={K} N={N}: dequantised weights differ from an independent "

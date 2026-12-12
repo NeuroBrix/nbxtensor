@@ -11,7 +11,7 @@ The int32 index wrap past two billion elements (register 58/59) is the same fami
 
 What this test does if the code is wrong: it compiles each kernel through Triton's
 warmup with one count above 2^31 and the others below, on a CUDA device with only
-1-element tensors — the compile itself fails (seen red before the cast, 2026-09-25).
+1-element tensors - the compile itself fails (seen red before the cast, 2026-09-25).
 
 Run: python -m pytest tests/test_a_concat_branch_agrees_on_its_count_type.py
 """

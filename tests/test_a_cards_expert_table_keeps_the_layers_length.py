@@ -5,7 +5,7 @@ The grouped GEMM reads a table at the expert's number in the layer, and its laun
 packed: a read at another expert's entry, or past the table's end (Qwen3-Coder-30B-A3B on two V100-32GB, 2026-11-11),
 and a key per split count that no certified store can hold.
 
-What this test would do if the code were wrong: a packed table for experts {1, 3} of 4 has two entries — RED on the
+What this test would do if the code were wrong: a packed table for experts {1, 3} of 4 has two entries - RED on the
 length and on the entry read at number 3."""
 import numpy as np
 

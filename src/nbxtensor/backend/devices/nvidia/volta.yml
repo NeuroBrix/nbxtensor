@@ -8,7 +8,7 @@ compute_capability: "7.0"
 # Scaled Dot-Product Attention block size thresholds.
 #
 # Schema: each entry is a (BLOCK_M, BLOCK_N) selection rule. Optional
-# constraints — first entry whose constraints all match AND whose
+# constraints - first entry whose constraints all match AND whose
 # footprint fits the SMEM budget wins. Decode entries (seqlen_q ≤ 16)
 # come first so they take precedence over prefill entries on the
 # autoregressive hot path.
@@ -34,7 +34,7 @@ flash:
 # mma.sync.aligned.m8n8k4.row.col.f32.f16.f16.f32 (PTX ISA, sm_70; fragment from CUTLASS mma_traits_sm70.hpp).
 # The flash tiles are MEASURED on V100-SXM2 at 1290 MHz, per head dim, the best of six (64|128 query rows x 32|64
 # keys per step x 4|8 warps) at T 79 200 D 96, T 32 760 D 128, T 16 384 D 64 (2026-10-07, flash_tiles4): D 64 at
-# 128 x 64 / 4 warps 45.7 TFLOP/s, D 96 at 128 x 32 / 4 warps 48.2, D 128 at 64 x 32 / 4 warps 42.9 — against
+# 128 x 64 / 4 warps 45.7 TFLOP/s, D 96 at 128 x 32 / 4 warps 48.2, D 128 at 64 x 32 / 4 warps 42.9 - against
 # 2.46 for the FMA flash at D 96 (tools/tensor_cores_m8n8k4/step3_scan1.txt).
 # Absent on an arch = the unit is not declared and every kernel keeps tl.dot.
 matrix_unit:
@@ -80,7 +80,7 @@ matrix_unit:
       # faster than the FMA path (2026-11-03, V100-SXM2-32GB card 2, the census's fp32 conv2d classes, certified FMA
       # baseline): 1x1 at 128x64x16 w4x1 x1.26-1.95 (384->1152 0.77 vs 1.50 ms, 256->256 at 12x160x160 5.17 vs 8.92 ms,
       # 512->256 6.72 vs 10.29 ms), even at 192->384 (1.01); a 3x3 is SLOWER at every tile (best 128x64x32 w4x1:
-      # x0.90-0.99) and has no row — it keeps the FMA path. A row is taken only where its tile fills: M >= block_m and
+      # x0.90-0.99) and has no row - it keeps the FMA path. A row is taken only where its tile fills: M >= block_m and
       # the output channels per group >= block_n (16 channels in a 64-column tile: x0.36).
       - kernel: [1, 1]
         block_m: 128
@@ -97,7 +97,7 @@ matrix_unit:
       # every tile that loads, error vs the FMA flash <= 1.3e-5 (splitfix/bench.json): D160 64x16 w4 0.231 s 5.9 TFLOP/s
       # (64x32 w4 0.329, 32x16 w2 0.307, 32x32 w2 0.388; FMA 1.616 s: x7.0); D192 64x16 w4 0.375 s 4.4 TFLOP/s (32x16 w2
       # 0.528, 32x32 w2 0.543; every 64x32 refused, shared memory beyond the opt-in; FMA 1.125 s: x3.0); D256 32x16 w2
-      # 1.523 s 1.4 TFLOP/s, the only tile that loads (FMA 1.699 s: x1.1 — the split's gain there is accuracy parity on
+      # 1.523 s 1.4 TFLOP/s, the only tile that loads (FMA 1.699 s: x1.1 - the split's gain there is accuracy parity on
       # the unit, not speed).
       - head_dim_le: 96
         block_m: 128
@@ -110,7 +110,7 @@ matrix_unit:
         warps_m: 4
         block_k: 32
       # No row past 160 (2026-10-30): the tiles the certifier proves per key (unit_flash_configs: 64 or 128 query rows,
-      # 32 or 64 keys a step) do not fit this card's 96 KB of shared memory at head dim 192 or 256 in the split — once
+      # 32 or 64 keys a step) do not fit this card's 96 KB of shared memory at head dim 192 or 256 in the split - once
       # COMPILED, the one tile the staged-bytes prune keeps asks 102 400 bytes at 192 and 135 168 at 256 against the
       # card's 98 304 (V100-SXM2, the launcher's compiled figure). The smaller tiles that loaded there on 2026-10-12
       # (64x16, 32x16) left with the hand table; a fp32 attention at those head dims runs the FMA flash.
@@ -151,7 +151,7 @@ sdpa_thresholds:
 
 # The bucket ladder of a request-dependent autotune-key dimension (kernels/autotune_bucket.py):
 # measured 2026-09-21 on both memory classes (tools/bucket_loss.py, owed-proofs): exact under
-# 64, then 16-step to 256, 32-step to 1024, 128-step to 8192, 512-step beyond — 0.0 % median
+# 64, then 16-step to 256, 32-step to 1024, 128-step to 8192, 512-step beyond - 0.0 % median
 # and maximum loss against the per-size optimum on matmul M and the SDPA scores' batched
 # GEMM, where powers of two lost up to 26.9 % and a 16-step ladder under 64 up to 16.7 %.
 # `default` serves every dimension that has no row of its own.
@@ -165,13 +165,13 @@ autotune:
   # nbx-atelier/campagnes/2026-12-05_alias_gate/hang1748/attempts.log (a1_cp314, a2_cp315 out.log): slowest completing launch 4.45 s), to be replaced by this class's own
   completion_bound_s: 60
   buckets:
-    # M — the rows of a GEMM (a prefill's token count; the SDPA scores' batched GEMM): classes of EIGHT below the
+    # M - the rows of a GEMM (a prefill's token count; the SDPA scores' batched GEMM): classes of EIGHT below the
     # matrix unit's 64-row tile, where the ladder measured on 2026-09-21 keyed every row exactly. Decision
     # 2026-10-19 (a census gap: prompt lengths with no certified key): under certified-only every prompt
     # length is a key, and an exact row count made ~60 classes per decoder (TinyLlama, 16 GB: 838 census rows
-    # where there were 14) — eight classes instead, one re-certification of the keys below 64. The GEMV bound
+    # where there were 14) - eight classes instead, one re-certification of the keys below 64. The GEMV bound
     # (M <= 4) and the unit's take-over at 64 are the launcher's and unchanged; the rows above 64 are `default`'s.
-    # OWED: the loss of the 8-step against the per-row optimum (tools/bucket_loss.py, both classes) — recorded in
+    # OWED: the loss of the 8-step against the per-row optimum (tools/bucket_loss.py, both classes) - recorded in
     # owed-proofs when measured; the padded class is proven exact by identity first (M=31 keyed 32 vs 31).
     M:
       - {up_to: 64, step: 8}
@@ -187,7 +187,7 @@ autotune:
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
       - {up_to: null, step: 524288}
-    # elements — an element-wise launch's element count (`kernels/ops/elementwise_launch.py`): FOUR classes. Measured
+    # elements - an element-wise launch's element count (`kernels/ops/elementwise_launch.py`): FOUR classes. Measured
     # 2026-10-23 on V100-SXM2 (benchmark records, 8 operations x fp32/fp16 x
     # 15 tiles x warps): at or under 65 536 elements the launch dominates (13 us whatever the tile); at 1 M the
     # copy's best is within 2.4 % (mean) of each operation's own; at 16 M within 0.3 % (max 1.4 %). The class is
@@ -205,7 +205,7 @@ autotune:
       # Above 8 192 a QUARTER-OCTAVE, not a 512-step. The 512 tail was decided by a sweep
       # that ran to about 4 096 and never met a request-scale dimension: a vocoder's batched
       # GEMM keys on the WAVEFORM and reaches 1 963 520, which a 512-step cuts into some four
-      # thousand buckets — 1 400 of one model's 1 522 distinct M values sat above 8 192.
+      # thousand buckets - 1 400 of one model's 1 522 distinct M values sat above 8 192.
       # Measured 2026-09-22 on both classes, two shapes (the vocoder's B=1,N=1,K=9 and a
       # GEMM at N=K=512), each octave bucket carrying three or four measured values with its
       # TOP as representative: 0.0 % median loss, 0.2 % max at ONE octave bucket. The rows
@@ -213,7 +213,7 @@ autotune:
       # The first three octaves above the knee keep a NARROW step. Measured directly on the
       # rows as shipped (the upscalers' N=360, K=180; three sizes inside each bucket with
       # its TOP among them, 2026-09-22): a quarter-octave there cost 0.0 % median but
-      # **5.2 %** at the 10 240 bucket and 1.2 % at 16 384 — the loss lives just above the
+      # **5.2 %** at the 10 240 bucket and 1.2 % at 16 384 - the loss lives just above the
       # knee, where a quarter of an OCTAVE is still a quarter of the VALUE. Beyond 65 536
       # the same sweep measured 0.0 % median and at most 0.6 %, so the quarter-octave stands.
       # The convolution-width ladder below keeps its quarter-octave: its own sweep measured
@@ -229,7 +229,7 @@ autotune:
       - {up_to: null, step: 524288}
     # The width of a ONE-ROW convolution (a 1-D convolution over a sequence: a vocoder's
     # samples, a mel spectrogram's frames) is the request's length, unbounded by any
-    # resolution — chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the
+    # resolution - chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the
     # GEMM ladder it steps by a quarter-octave (≤ 25 % of the value), so a census meets every
     # class of a speech length in ~100 runs instead of ~1 000; the loss of that step is owed a
     # measurement on both classes (bucket_loss.py) before the ladder is called final.
@@ -242,7 +242,7 @@ autotune:
       # classes in it. W8 (these rows) against the 128-step and a quarter-octave, 38 widths across the
       # buckets, 1x1 and 1x7 one-row convs at 128 and 512 channels: W8 equal to the 128-step on every
       # shape (median 0.0 %, max identical), the quarter-octave up to +15.6 % (512 ch, 1x1) and
-      # +11.4 % (512 ch, 1x7, 32 GB) — above the run-to-run spread (p95 3.1 %, max 8.6 %). 24 classes
+      # +11.4 % (512 ch, 1x7, 32 GB) - above the run-to-run spread (p95 3.1 %, max 8.6 %). 24 classes
       # instead of 56. The measurement: docs/reference/owed-proofs.md, 2026-09-28.
       - {up_to: 2048, step: 128}
       - {up_to: 4096, step: 256}
@@ -276,14 +276,14 @@ memory:
   # The Dao-AILab flash Triton kernel is non-deterministic on pre-Ampere
   # SIMT. The deterministic _math_attention path is routed for pow2
   # head_dim only when its [B*H,Tq,Tk] scores tensor is within this
-  # budget (non-pow2 head_dim is routed unconditionally — preserved
+  # budget (non-pow2 head_dim is routed unconditionally - preserved
   # PixArt/Sana path).
   #
   # 2026-07-27 (D6 root cause): the sm_70 flash race is not just
-  # nondeterministic NOISE — it is STRUCTURALLY BIASED. Measured on
+  # nondeterministic NOISE - it is STRUCTURALLY BIASED. Measured on
   # Wan2.1-T2V-1.3B block-0 self-attention ([2,12,4096,128], scores
   # 1.61 GiB): bit-equal-input microtest flash-vs-math shows rel 9.4%
-  # concentrated 374x on tokens ≡ 9-15 (mod 32) — a tile-aligned
+  # concentrated 374x on tokens ≡ 9-15 (mod 32) - a tile-aligned
   # corruption window that CFG (x5 on a 0.26-cancellation guided term)
   # and short-schedule iteration amplify into the recorded vertical
   # pixel band (cols 127-269) at 13f/10s. NBX_FORCE_MATH_ATTENTION=1
@@ -291,7 +291,7 @@ memory:
   # 128 MiB -> 2 GiB so V100-32G-feasible diffusion self-attention
   # (Wan-class 4096-token video DiT included) takes the deterministic
   # math path; video-native token counts (Allegro 79200² ~ 1.2 TB,
-  # CogVideoX-class >> 2 GiB) stay on flash — no OOM regression. LLM
+  # CogVideoX-class >> 2 GiB) stay on flash - no OOM regression. LLM
   # prefill between the old and new bound (seqlen ~1152-4600 @ 32
   # heads) moves to math: deterministic, and on sm_70 the flash kernel
   # holds no perf advantage (structural ~10% cuBLAS ceiling; the Wan
@@ -311,7 +311,7 @@ memory:
   # Per-DEVICE cap: budget = min(bytes above, fraction x device memory_mb
   # from the Prism profile). The auto profile (config/hardware/default.yml,
   # generated from nvidia-smi memory.total) records memory_mb 16384 for
-  # V100-16G rows and 32768 for V100-32G rows — verified 2026-09-01
+  # V100-16G rows and 32768 for V100-32G rows - verified 2026-09-01
   # against the file the runtime loads. 0.066 x 32768 MiB =
   # 2,267,742,732 bytes > 2 GiB -> min() keeps the 32G budget at the
   # 2 GiB base (zero route change there); 0.066 x 16384 MiB =
@@ -325,8 +325,8 @@ memory:
   # (where the exact D>=128 pad-by-one detour lands) is
   # NON-DETERMINISTIC (kernel-level: 3 distinct outputs in 5 identical
   # calls at the 4,164-token prefill shape). CHUNKED math splits the
-  # query rows so every chunk's scores fit the budget — deterministic
-  # by construction — bounded by this chunk-count ceiling. 16 covers
+  # query rows so every chunk's scores fit the budget - deterministic
+  # by construction - bounded by this chunk-count ceiling. 16 covers
   # LLM-class prefills to ~16k context (4k ctx -> 2 chunks); video-
   # scale shapes (30-500+ chunks, prohibitive) keep their existing
   # path and are the REGISTERED residual non-deterministic class on
@@ -360,7 +360,7 @@ pipelining:
 # Autotune correctness screen. The engine runs every candidate config once and
 # compares its result against a reference config's before timing any of them,
 # because an autotuner that ranks on speed alone selects whichever WRONG
-# kernel is fastest — a kernel that writes half its output does half the
+# kernel is fastest - a kernel that writes half its output does half the
 # stores and wins. Measured on Apple 2026-09-07: fp16 mm [64,32]@[32,64] chose
 # a config that left half the columns zero.
 #
@@ -371,7 +371,7 @@ pipelining:
 # gap between those two is several orders of magnitude, and these sit in it.
 #
 # Relative to the reference's own magnitude: max|a - b| / max|b|. Integer
-# and boolean results are compared BIT-IDENTICALLY and ignore this table —
+# and boolean results are compared BIT-IDENTICALLY and ignore this table -
 # there is no valid reordering that changes an integer.
 autotune_screen_rtol:
   float16: 2.0e-2
@@ -383,7 +383,7 @@ autotune_screen_rtol:
 # Above this many bytes of buffer, the autotune correctness screen does not
 # run. Screening copies every argument out and back once per candidate, so a
 # very large tensor turns a tuning step into hundreds of megabytes of traffic
-# — and on unified memory that pressure is the machine's, not a card's.
+# - and on unified memory that pressure is the machine's, not a card's.
 # MEASURED 2026-09-07: unbounded screening of a 151936-wide softmax perturbed
 # six unrelated tests in the same process. A skipped screen is announced, not
 # silent.

@@ -6,7 +6,7 @@ the table was built; CUDA then read freed memory and every config of fused_moe_k
 moe_down_split_vec_half_kernel diverged from the fp64 oracle with inf (main, which kept them in a local, passed).
 Metal's capture pins hid it.
 
-What this test does if the code is wrong: the experts uploaded inside the call are collected after it — red.
+What this test does if the code is wrong: the experts uploaded inside the call are collected after it - red.
 
 Run: python -m pytest nbxtensor/tests/test_an_expert_table_keeps_its_experts_alive.py
 """

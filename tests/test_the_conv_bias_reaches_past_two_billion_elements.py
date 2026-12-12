@@ -8,7 +8,7 @@ boundary. The source gate (`test_flat_offsets_are_64_bit`) was RED on main for
 this one site (kernel_units.log, 2026-09-25); this test holds the arithmetic on
 a card, which a source gate cannot.
 
-Shape: one map of 64 channels of 6000x6000 fp16 — 2 304 000 000 elements,
+Shape: one map of 64 channels of 6000x6000 fp16 - 2 304 000 000 elements,
 4.6 GB. 2^31 / 36 000 000 = 59.65, so channels 60 to 63 lie past the boundary.
 The output holds 1.0, the bias of channel c is c/64 (exact in fp16); after the
 epilogue channel c holds 1 + c/64 at its first and last element, before and past

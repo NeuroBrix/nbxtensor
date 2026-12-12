@@ -2,9 +2,9 @@
 (`ops/elementwise_launch.ew_meta`, the shared copy's autotuner), the key the census derives for every class a
 component can launch (`launch_keys.elementwise_classes`).
 
-What this test would do if the code were wrong: a wrapper launching at a fixed tile never asks the shared copy —
-red at `_Launched`; a census that misses the class of some count up to the largest tensor — red at the coverage
-assertion; a class floor that does not form its class — red at the inverse assertion."""
+What this test would do if the code were wrong: a wrapper launching at a fixed tile never asks the shared copy -
+red at `_Launched`; a census that misses the class of some count up to the largest tensor - red at the coverage
+assertion; a class floor that does not form its class - red at the inverse assertion."""
 from __future__ import annotations
 
 import numpy as np

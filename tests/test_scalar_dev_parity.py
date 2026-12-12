@@ -1,4 +1,4 @@
-"""Unit test — device-scalar binary path parity (device-scalar increment).
+"""Unit test - device-scalar binary path parity (device-scalar increment).
 
 `_prepare_binary` routes a 0-d CUDA Tensor scalar operand to the
 `*_scalar_dev` kernels ("dev" marker) instead of a host `.item()`
@@ -10,7 +10,7 @@ syncs per Ming t2i request and made the denoiser bucket replay-eligible
 Contract validated here:
   - ACTIVATION PROOF first: `_prepare_binary` must return the "dev"
     marker for a true 0-d CUDA scalar. A byte-equal result without this
-    proof is vacuous — both historical false-greens (numpy
+    proof is vacuous - both historical false-greens (numpy
     ascontiguousarray flattening 0-d to (1,); Tensor.device
     returning self) made the equivalence tests pass while the dev path
     never ran (feedback_byte_gate_needs_activation_proof).
@@ -107,7 +107,7 @@ def test_byte_parity_hot_ops():
 
 
 def test_byte_parity_cold_ops():
-    """maximum/minimum/remainder host-extract on "dev" — exact old
+    """maximum/minimum/remainder host-extract on "dev" - exact old
     behavior preserved."""
     from nbxtensor import Tensor
     from nbxtensor._impl.ops import wrappers as w

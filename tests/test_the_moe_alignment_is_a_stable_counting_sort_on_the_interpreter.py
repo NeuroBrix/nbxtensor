@@ -17,10 +17,10 @@ sparse (most experts empty) and out of range (ids < 0 or >= E, skipped by both);
 multiple of the chunk, with the library's chunk and with chunks of 128 and 32 (many chunks: the scan crosses its row tiles); every
 census key's (block, experts, length class) the certified directories hold for the kernels replaced (Apple M4 Pro and
 Volta, the library's `config/autotune/*/moe_align_stage1_kernel.int64.json`: blocks 16/64/128, experts 32/64/128,
-classes 65 536 / 1 048 576 / 16 777 216 — the class is carried, never read by the bodies, so the interpreter draws a
+classes 65 536 / 1 048 576 / 16 777 216 - the class is carried, never read by the bodies, so the interpreter draws a
 small n under it; the device test draws at the class floors).
 
-The complexity guard (no interpreter needed): in the counting and scattering kernels no loop runs from 0 to n — each
+The complexity guard (no interpreter needed): in the counting and scattering kernels no loop runs from 0 to n - each
 program's work is bounded by its chunk, never by the whole routing; the same check flags the replaced stage 3.
 
 Needs torch for the interpreter's buffers (the library never imports it): without it the interpreter part skips by

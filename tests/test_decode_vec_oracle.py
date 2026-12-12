@@ -3,7 +3,7 @@
 The kernel (ops/decode_attn_vec.py) is born under the correctness-oracle
 gate class (a byte gate proves we repeat ourselves; an
 oracle proves we are right) and under the route-activation rule
-(2026-08-23 lesson: a route-dependent claim needs the route pinned —
+(2026-08-23 lesson: a route-dependent claim needs the route pinned -
 the first strided-KV equivalence was vacuous because the test process
 silently took another path).
 
@@ -12,12 +12,12 @@ Five proofs:
      head-dim hazard triple D = 127/128/129 AND the canonical row
      shapes (GQA 32/8, bucketed long row, batch 2, MHA).
   2. DETERMINISM: three identical calls, identical bytes (replay
-     requirement — the fixed-order reduce is shared with flash_decode).
+     requirement - the fixed-order reduce is shared with flash_decode).
   3. MASKED TAIL bitwise inert (the bias contract).
   4. ROUTE ACTIVATION: the armed flag actually reaches
      `_decode_attn_vec` (counted), and unarmed it does not.
   5. STRIDED K/V: the bucketed cache's prefix-slice views produce the
-     same bytes as materialised K/V — consumed by strides, zero
+     same bytes as materialised K/V - consumed by strides, zero
      K/V-sized copies (the kernel's contract with the strided-KV lot).
 
 Runnable two ways:
@@ -86,7 +86,7 @@ def _t(x):
 
 def _ref_float64(qn, kn, vn, bias, scale):
     """Independent decode attention in float64 (mirror of the
-    flash-decode oracle's reference — GQA by repetition)."""
+    flash-decode oracle's reference - GQA by repetition)."""
     B, H, _, D = qn.shape
     H_kv = kn.shape[1]
     g = H // H_kv
@@ -106,7 +106,7 @@ def _ref_float64(qn, kn, vn, bias, scale):
 
 
 def _run(B, H, H_kv, T_k, D, bias_len=None, seed=0):
-    """Arms NBX_DECODE_VEC for the call — this oracle tests THE KERNEL."""
+    """Arms NBX_DECODE_VEC for the call - this oracle tests THE KERNEL."""
     _os.environ["NBX_DECODE_VEC"] = "1"
     try:
         rng = np.random.default_rng(seed)
@@ -158,7 +158,7 @@ def test_decode_vec_matches_float64(B, H, H_kv, T_k, D, live) -> None:
 
 @pytest.mark.parametrize("D", [127, 128, 129])
 def test_decode_vec_is_deterministic(D) -> None:
-    """Three calls, identical bytes — a replay-engine requirement."""
+    """Three calls, identical bytes - a replay-engine requirement."""
     if not _has_gpu():
         pytest.skip("no GPU")
     outs = [_run(1, 32, 8, 1024, D, 900, seed=5)[1].tobytes()
@@ -205,7 +205,7 @@ def test_decode_vec_routing_three_states(needs_device, declared_profile) -> None
         n0, m0 = calls["n"], calls["math"]
         one_call()                   # default (unset): the vec kernel ON THE MATH ROUTE
         # the vec kernel is the default INSIDE the math route (`launch_keys.sdpa_route`): a profile that routes this
-        # decode to flash (no `sdpa_math_max_scores_bytes` in its vendor file — Apple, Ampere+, vendor capability) takes neither;
+        # decode to flash (no `sdpa_math_max_scores_bytes` in its vendor file - Apple, Ampere+, vendor capability) takes neither;
         # what must never happen is the math chain at Tq=1 without the vec kernel
         assert calls["n"] == n0 + 1 or calls["math"] == m0, (
             "default (unset) ran the math chain at Tq=1 without routing it to the vec kernel")
@@ -234,7 +234,7 @@ def test_decode_vec_routing_three_states(needs_device, declared_profile) -> None
 
 def test_masked_tail_contributes_nothing() -> None:
     """Changing key values BEYOND the live length must not change the
-    output at all — the bias contract, checked bitwise."""
+    output at all - the bias contract, checked bitwise."""
     if not _has_gpu():
         pytest.skip("no GPU")
     _os.environ["NBX_DECODE_VEC"] = "1"

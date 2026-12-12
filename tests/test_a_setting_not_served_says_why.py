@@ -2,7 +2,7 @@
 running one, or on another memory class this card's class refuses by size (a proof of one class otherwise serves the
 other, owner 2026-12-05). the reference Apple Silicon host's new-user run on the published Metal wheels (2026-11-07): every Apple
 entry was proven under the development environment's generator, none was served, and the line said "certified for
-18 GB, this card is 18 GB, not served (register 56)" — the memory class matched and the cause was not named.
+18 GB, this card is 18 GB, not served (register 56)" - the memory class matched and the cause was not named.
 
 What this test would do if the code were wrong: a generator mismatch reported as a memory class (red), a memory-class
 miss reported as a generator (red)."""

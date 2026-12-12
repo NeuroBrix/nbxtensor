@@ -1,10 +1,10 @@
-"""Unit test — the flash forward on the m8n8k4 matrix unit holds the wrapper's whole flash contract.
+"""Unit test - the flash forward on the m8n8k4 matrix unit holds the wrapper's whole flash contract.
 
 Where the hardware profile declares `matrix_unit` (volta.yml), the SDPA wrapper's flash route runs
 `kernels/ops/flash_attention_m8n8k4.py` instead of the `tl.dot` kernel. That kernel re-implements every
-clause of the contract — Q scaled and rounded to its dtype, the additive memory-resident bias (no mask,
+clause of the contract - Q scaled and rounded to its dtype, the additive memory-resident bias (no mask,
 key padding, causal), GQA groups, query and key tails, a head dim cut into two powers of two, and a
-fully-masked row left to the wrapper's guard — so each clause is proven here against an fp64 oracle
+fully-masked row left to the wrapper's guard - so each clause is proven here against an fp64 oracle
 computed in-test, and the route is asserted TAKEN (a test that ran the `tl.dot` kernel would prove
 nothing about this one). Skipped where the profile declares no matrix unit.
 
@@ -92,7 +92,7 @@ def test_m8n8k4_flash_matches_fp64(B, H, Hk, Tq, Tk, D, mask, monkeypatch):
 
 def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(monkeypatch):
     """No route forced: once the fp32 scores exceed the device's budget, `sdpa_route` gives the unit's flash
-    (`unit_flash_takes`) instead of the chunked math — and the kernel is deterministic by construction (no atomics,
+    (`unit_flash_takes`) instead of the chunked math - and the kernel is deterministic by construction (no atomics,
     a fixed reduction order), the property the math route exists for on this arch: three runs, byte-identical.
     The budget is set small so a test-sized call is over it (the data the route reads, not the route)."""
     from nbxtensor.ops import launch_keys as LK

@@ -7,29 +7,29 @@ part reduce, ADOPTED 2026-08-25; `split_down=False` = the fused down combine)
 against
 an INDEPENDENT float64 reference computed FROM THE PACKED BYTES
 (numpy nibble unpack + q*scale+qmin dequant + SwiGLU + router-weighted
-combine — the dequant-GEMV audit pattern: no NeuroBrix kernel in the
+combine - the dequant-GEMV audit pattern: no NeuroBrix kernel in the
 reference path).
 
 Shapes are the canonical row's real per-expert shapes: gate/up qweight
 int32 [256, 768] (K=2048 packed /8, N=768, G=16 groups of 128), down
 [96, 2048] (K=768, G=6). E=16 synthetic experts (the kernel walks a
-pointer table — expert COUNT only sizes the table), top_k=8.
+pointer table - expert COUNT only sizes the table), top_k=8.
 
 Five proofs (the family rule):
   1. CORRECTNESS vs float64-from-packed-bytes, incl. ragged edges via
      a second shape set.
-  2. DETERMINISM x3 (fixed-order in-kernel combine — the reason the
+  2. DETERMINISM x3 (fixed-order in-kernel combine - the reason the
      GemLite/vLLM atomicAdd combine was refused).
   3. ROUTER-WEIGHT contract: scaling one expert's routing weight
      scales exactly its contribution.
   4. COUNTED route activation (ADOPTED default): `int4_band` True
      reaches the vec pass, False restores the grouped path; M>1 and
-     non-quantized tables never route (the zoo guard — fp16 MoEs keep
+     non-quantized tables never route (the zoo guard - fp16 MoEs keep
      the proven path).
   5. M>1 keeps the grouped path (prefill unaffected by construction).
   6. COUNTED down path (ADOPTED default): `split_down` True launches
      the split pair (down_split + part_reduce), False the fused combine
-     — the same activation-proof discipline as the band's own switch.
+     - the same activation-proof discipline as the band's own switch.
 
 The two switches are the caller's (the NeuroBrix engine reads them from
 NBX_MOE_VEC and NBX_MOEV_DSPLIT); the band's launch settings are the
@@ -62,7 +62,7 @@ from nbxtensor._impl.ops import moe_wrappers as MW
 from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
 
 
-# Every test below asserts ARITHMETIC — a float64 oracle, a router-weight
+# Every test below asserts ARITHMETIC - a float64 oracle, a router-weight
 # contract, agreement with the grouped band. All of it reaches its experts
 # through the [E] int64 pointer table, and a backend that cannot read through a
 # pointer loaded from memory produces zeros there with nothing raised (measured
@@ -84,13 +84,13 @@ _WHY = ("this backend cannot read through a pointer loaded from a tensor, so "
 # The SECOND Metal door, and it is the library's own. Every cell below builds int4-g128-asym
 # expert tables, and `memory.pointer_tables.build_ptr_tables` refuses them on Metal by design:
 #
-#   ZERO FALLBACK: quantized (int4) expert tables are not proven on Metal — the pinned-table
+#   ZERO FALLBACK: quantized (int4) expert tables are not proven on Metal - the pinned-table
 #   contract was measured for the dense bf16 grouped GEMM only. Adding the quantized path is
 #   proving its triplet tables the same way, not assuming them.
 #
 # The door above covers a different Metal limitation (pointer loading) and does not open for
 # this one, so on an Apple machine these cells asserted a path the engine states it will not
-# take — six red cells that named a capability gap as a failure. Measured 2026-09-23 on a
+# take - six red cells that named a capability gap as a failure. Measured 2026-09-23 on a
 # QUIET host, after a first reading of them was spoiled by a concurrent model run whose
 # contention showed up as a 26.6 % witness drift.
 #
@@ -99,7 +99,7 @@ _WHY = ("this backend cannot read through a pointer loaded from a tensor, so "
 def _metal_refuses_quantized_experts() -> bool:
     # The SAME import the table builder uses, not a guess at where it lives: an import that
     # misses defaults this door to False, the cells run, and they fail with the builder's
-    # refusal — which is the safe direction but hides why.
+    # refusal - which is the safe direction but hides why.
     from nbxtensor.backend.runtime import gpu_backend
     return gpu_backend() == "metal"
 
@@ -233,7 +233,7 @@ def test_moe_vec_is_deterministic() -> None:
 @pytest.mark.skipif(_QUANT_REFUSED, reason=_WHY_QUANT)
 def test_moe_vec_router_weight_contract() -> None:
     """Doubling one expert's routing weight (pre-normalization scaling
-    via its logit is nonlinear — instead compare two runs whose only
+    via its logit is nonlinear - instead compare two runs whose only
     difference is the top-1 logit, checked against float64 both times)."""
     if not _has_gpu():
         pytest.skip("no GPU")
@@ -289,7 +289,7 @@ def test_moe_vec_route_activation_and_guards() -> None:
 def test_moe_vec_dsplit_three_state() -> None:
     """COUNTED sub-path contract: the default and `split_down=True`
     launch the split pair (down_split + part_reduce); False launches the
-    fused combine. Patches the kernels MODULE attributes — the pass's
+    fused combine. Patches the kernels MODULE attributes - the pass's
     function-local import re-reads them at every call."""
     if not _has_gpu():
         pytest.skip("no GPU")
@@ -330,7 +330,7 @@ def test_moe_vec_dsplit_three_state() -> None:
 @pytest.mark.skipif(_QUANT_REFUSED, reason=_WHY_QUANT)
 def test_moe_vec_agrees_with_grouped_path() -> None:
     """Cross-implementation: the vec band vs the proven grouped band on
-    the same inputs — both within the float64 bound, and within a tight
+    the same inputs - both within the float64 bound, and within a tight
     mutual tolerance (different fp orders, same math)."""
     if not _has_gpu():
         pytest.skip("no GPU")

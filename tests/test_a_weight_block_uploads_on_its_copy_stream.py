@@ -7,7 +7,7 @@ half uploads real bytes and reads them back, on whatever device this host has (s
 
 What these tests would do if the code were wrong: an upload on a stream that records no event (the compute stream would
 read half-copied weights), an event recorded for a synchronous upload, a device tensor copied again, a wait on the copy
-stream instead of the compute stream (0), a stream left open, or bytes that differ after the round trip — RED."""
+stream instead of the compute stream (0), a stream left open, or bytes that differ after the round trip - RED."""
 import numpy as np
 import pytest
 

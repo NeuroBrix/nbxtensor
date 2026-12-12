@@ -4,8 +4,8 @@ the half-precision decode band's 256 x 64 fp32 block asked 65 536 bytes and the 
 with an abort no candidate exclusion can catch.
 
 What this test would do if the code were wrong: a band kernel without its prune, or a prune that reads another block
-than the one the kernel stages — a 64 KB config kept at a 32 KB budget, red; a prune too eager — a fitting config lost
-at the V100's 96 KB, red; a profile with no budget answered by a guess — red at the refusal. Card-less."""
+than the one the kernel stages - a 64 KB config kept at a 32 KB budget, red; a prune too eager - a fitting config lost
+at the V100's 96 KB, red; a profile with no budget answered by a guess - red at the refusal. Card-less."""
 from __future__ import annotations
 
 import pytest

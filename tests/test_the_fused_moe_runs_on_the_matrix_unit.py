@@ -4,8 +4,8 @@ the down projection), written at the pair; padding and sentinel rows are written
 oracle at the profile's unit tiles, the routing aligned at the tile's rows, both projections' flags.
 
 What this test would do if the code were wrong: a wrong expert pointer, a wrong activation row (the top-k division),
-a row written at the block's slot instead of the pair, the routed weight missing or doubled — RED at the parity; a
-sentinel row written — RED at the untouched rows (NaN-poisoned). Needs a device whose profile declares the unit."""
+a row written at the block's slot instead of the pair, the routed weight missing or doubled - RED at the parity; a
+sentinel row written - RED at the untouched rows (NaN-poisoned). Needs a device whose profile declares the unit."""
 from __future__ import annotations
 
 import numpy as np

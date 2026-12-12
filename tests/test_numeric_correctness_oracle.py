@@ -1,4 +1,4 @@
-"""CORRECTNESS ORACLE — the gate class a byte gate cannot be.
+"""CORRECTNESS ORACLE - the gate class a byte gate cannot be.
 
 === WHY THIS FILE EXISTS ===
 
@@ -8,7 +8,7 @@ that is systematically wrong passes all of them, because both arms carry
 the same error.
 
 That is not hypothetical. `scaled_dot_product_attention_wrapper` served
-head dimension 128 — Qwen3's, and most modern models' — with a relative
+head dimension 128 - Qwen3's, and most modern models' - with a relative
 error of 3.4e-01 against the exact answer, for weeks, through every
 full-zoo byte gate. It surfaced only because the error also made the
 kernel non-deterministic, and only then because a long-context row
@@ -22,7 +22,7 @@ are right. Both are required.**
 For each numeric kernel: compare against a float64 reference computed
 independently (numpy, on CPU), over a SWEPT input space, with a declared
 error bound justified by the dtype and the accumulation depth. The test
-fails when the error exceeds the bound — **even if the result is
+fails when the error exceeds the bound - **even if the result is
 perfectly reproducible**.
 
 The bound is not a knob to widen when a test fails. It is derived, stated
@@ -36,8 +36,8 @@ sequence in an fp32 accumulator, so the dominant term is the input
 rounding rather than the accumulation, and error grows roughly with
 sqrt(T) of that unit in the worst case, not with T.
 
-Measured on the paths known good — head dims 16, 32, 64, 96, 127, 129,
-160, 192, 255 — the relative error against float64 sits in
+Measured on the paths known good - head dims 16, 32, 64, 96, 127, 129,
+160, 192, 255 - the relative error against float64 sits in
 1.9e-04 .. 5.0e-04 across T from 64 to 512. **The bound is set at 2e-03**,
 roughly four times the worst observed value on a correct path: loose
 enough that fp16 rounding and reduction-order differences never trip it,
@@ -103,7 +103,7 @@ def _attention_float64(qn, kn, vn, causal=True):
     """Independent reference: exact softmax attention in float64 on CPU.
 
     Deliberately written from the definition rather than by calling any
-    NeuroBrix code — an oracle that shares an implementation with the
+    NeuroBrix code - an oracle that shares an implementation with the
     thing it checks is not an oracle.
     """
     Q, K, V = (x.astype(np.float64) for x in (qn, kn, vn))
@@ -145,7 +145,7 @@ _HEAD_DIMS = [16, 32, 64, 80, 96, 112, 127, 128, 129, 160, 192, 255, 256]
 # Head dims known wrong at some point. EMPTIED 2026-08-21 when
 # P-FLASH-D128-CORRECTNESS landed its exact zero-pad detour: 128 went
 # from 4.2e-01 to 3.7e-04 and 256 from 4.1e-01 to 4.1e-04, both inside
-# the bound. The mechanism worked as designed — the entries asserted
+# the bound. The mechanism worked as designed - the entries asserted
 # themselves broken, the fix made those assertions fail, and the failure
 # forced this list to be revisited rather than letting a fix pass
 # unnoticed. Kept as a named set so the next defect has somewhere to go.
@@ -198,7 +198,7 @@ def test_attention_correct_across_shapes(B, H, T, D) -> None:
 
 
 def test_non_causal_is_correct() -> None:
-    """Non-causal at D=128 — currently the WORST case measured (1.9e-01).
+    """Non-causal at D=128 - currently the WORST case measured (1.9e-01).
 
     Asserted broken for the same reason as the causal cells: hiding it
     would let a fix go unnoticed."""

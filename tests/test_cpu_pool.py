@@ -1,4 +1,4 @@
-"""The CPU pool (nbxtensor.backend.cpu.pool): the cut, the inline path, the measured size and threshold — card-less."""
+"""The CPU pool (nbxtensor.backend.cpu.pool): the cut, the inline path, the measured size and threshold - card-less."""
 import numpy as np
 import pytest
 

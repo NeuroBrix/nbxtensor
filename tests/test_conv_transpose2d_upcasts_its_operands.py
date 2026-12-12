@@ -14,7 +14,7 @@ kernel family for that shape after Metal verification reported theirs.
 
 THIS KERNEL IS MEASURED CLEAN ON METAL. Apple Metal ran it there in bf16 against an fp64
 reference written from the definition, deliberately scaling up first because depthwise was
-clean at 8x8 and only broke from 16x16 — size was the trap there:
+clean at 8x8 and only broke from 16x16 - size was the trap there:
 
     shape               stride2 pad1   stride1 pad1
     8/8    at 16x16     0.002891       0.003019
@@ -30,7 +30,7 @@ WHY IT IS CLEAN, AND THE SHARPER RULE THAT CAME OUT OF IT
 ---------------------------------------------------------
 The source shape alone is not sufficient to trigger the Metal miscompile. In
 `depthwise_conv2d` BOTH factors were blocks: a masked `(BLOCK_HW, BLOCK_C)` load times a
-`(BLOCK_C,)` vector. Here the weight is a SCALAR, loaded unmasked — the file's own comment
+`(BLOCK_C,)` vector. Here the weight is a SCALAR, loaded unmasked - the file's own comment
 says so, "one weight element for the whole output block". So what miscompiles appears to
 need a masked BLOCK times another block or vector, not a block times a scalar. That is
 narrower and more testable than "native bf16 arithmetic on a masked operand", and it is what
@@ -51,7 +51,7 @@ THE GATE IS THE INVARIANT, NOT THE IMPROVEMENT
 ----------------------------------------------
 Padding must not move a dtype's error floor. The floor is the mantissa's; padding adds masked
 taps contributing zero. A dtype whose pad=1 and pad=0 disagree is one the kernel treats
-differently from the others — which is how the Metal defect was finally located, after an
+differently from the others - which is how the Metal defect was finally located, after an
 error map and a dtype table had both failed to name it.
 
 The before/after numbers are context, NOT the gate: they would look the same if the kernel
@@ -61,7 +61,7 @@ door are what actually hold.
 THE SWEEP, and how both of its halves were wrong before they were right
 -----------------------------------------------------------------------
 The Metal regex reported 12 sites across 7 files. Reading the files showed the upcast in six
-of them sits on the `tl.load` line, where the pattern could not see it — including
+of them sits on the `tl.load` line, where the pattern could not see it - including
 `conv_depthwise2d.py`, which already upcasts both loads and had been named as the one to
 check first. One site, not twelve. My own looser first pass said 32 files, most of it integer
 index arithmetic in gather/scatter/index_select where native dtype is correct; that number
@@ -92,7 +92,7 @@ pytestmark = pytest.mark.skipif(not _dev_ok(), reason="no accelerator visible")
 
 
 def _reference(x, w, pad):
-    """float64 transposed convolution from the definition — no library conv, so it
+    """float64 transposed convolution from the definition - no library conv, so it
     cannot share a defect with the kernel under test."""
     x = x.astype(np.float64); w = w.astype(np.float64)
     _, ci, h, wd = x.shape

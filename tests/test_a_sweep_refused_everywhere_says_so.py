@@ -1,4 +1,4 @@
-"""When the backend refuses EVERY candidate of a sweep, the error says so — not the error of the one config Triton
+"""When the backend refuses EVERY candidate of a sweep, the error says so - not the error of the one config Triton
 then launched.
 
 Triton takes `min` over all-infinite timings and launches an arbitrary config; its OutOfResources named that config

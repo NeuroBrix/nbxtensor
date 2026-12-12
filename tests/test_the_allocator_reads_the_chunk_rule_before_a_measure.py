@@ -1,6 +1,6 @@
 """The allocator reads the chunk RULE (`memory.chunk_rule`) for a memory class it knows, where the hardware profile
 states no first-launch measure: no sweep is owed on that class. Red on the base: the allocator refuses by name
-(ZERO FALLBACK, no measured `vmm_chunk_bytes`) — the sweep was the only source. A class with no rule keeps its measure,
+(ZERO FALLBACK, no measured `vmm_chunk_bytes`) - the sweep was the only source. A class with no rule keeps its measure,
 or is refused, as before."""
 import pytest
 from types import SimpleNamespace

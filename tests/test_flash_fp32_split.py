@@ -1,4 +1,4 @@
-"""Unit test — an fp32 attention on the m8n8k4 matrix unit through the hi + lo split keeps the fp32 path's accuracy.
+"""Unit test - an fp32 attention on the m8n8k4 matrix unit through the hi + lo split keeps the fp32 path's accuracy.
 
 Where the hardware profile declares `matrix_unit.fp32_split.flash` (volta.yml), the DtypeEngine
 (`nbxtensor/dtype/operands.matrix_unit_flash_representation`) carries an fp32 attention to the fp16 unit as hi + lo (Q, K, V and
@@ -74,8 +74,8 @@ def test_a_split_flash_row_without_a_power_of_two_block_k_is_refused(monkeypatch
 def test_a_flash_row_over_the_profiles_shared_memory_never_loads(monkeypatch):
     """The door of 2026-10-12: a row the kernel cannot stage within `memory.max_shared_memory_per_block` is refused
     by name when the profile is read, not by the compiler at the first launch that reaches it. The split doubles the
-    staged tiles (Q, K, V as hi + lo): head dim 256 at 64 x 16 stages 4 x 256 x (64 + 32) = 98 304 bytes — the whole
-    V100 budget — and 64 x 32 is over it; the native row at the same tile is half that."""
+    staged tiles (Q, K, V as hi + lo): head dim 256 at 64 x 16 stages 4 x 256 x (64 + 32) = 98 304 bytes - the whole
+    V100 budget - and 64 x 32 is over it; the native row at the same tile is half that."""
     from nbxtensor._impl.ops import _configs as C
     from nbxtensor._impl.ops.flash_attention_m8n8k4 import head_parts, staged_shared_bytes
     assert head_parts(256) == (256, 0) and head_parts(96) == (64, 32) and head_parts(80) == (64, 16)
@@ -254,13 +254,13 @@ def test_a_bfloat16_attention_through_the_split_is_fp32_level_inside(L, D):
     relative) half the elements would differ. Bound: at most 1 % of the elements differ, each by at most one ulp
     of the binade the oracle OR the result lies in (a value rounded up into the next binade is one ulp of THAT
     binade away) plus the inside's fp32-level error taken against the UNCANCELLED weighted sum sum_k p_k |v_k| /
-    sum p — a dot product's error scales with that sum, not with its result, so an element that cancels to near
+    sum p - a dot product's error scales with that sum, not with its result, so an element that cancels to near
     zero keeps the row's absolute error, far above its own ulp (first measurements 2026-10-12: 0.02-0.04 % off,
-    maxima exactly 2.00 'ulp' and 10 'ulp' on a near-zero element — the first because the gate's ulp constant was
+    maxima exactly 2.00 'ulp' and 10 'ulp' on a near-zero element - the first because the gate's ulp constant was
     2^-8 where bfloat16's spacing is 2^-7 (7 stored bits), so every one-ulp element read as two; the second the
     cancellation above). The FMA path (unit withheld) on the same bf16 inputs is the Dao kernel with bf16 operands: it
     rounds the scaled Q and the probabilities P to bf16 before their products (ops/flash_attention.py, `p = p.to(v.dtype)`),
-    as the vendor's own bf16 attention does on this hardware (the math path: bf16 scores, bf16 P) — a bf16-level inside,
+    as the vendor's own bf16 attention does on this hardware (the math path: bf16 scores, bf16 P) - a bf16-level inside,
     so about half its elements differ from the correctly rounded oracle (measured 2026-10-12: 51.6 %, max 478 ulp of a
     cancelling element's binade). It is held to THAT inside: one ulp plus 2^-8 of the uncancelled sum, no fraction
     clause. The split path is the one that is fp32-level inside."""

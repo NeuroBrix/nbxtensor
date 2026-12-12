@@ -2,7 +2,7 @@
 peak and restarts it without naming `DeviceAllocator`. Runs on a CPU (the counters are plain tables).
 
 What this test would do if the code were wrong: the functions missing from `nbxtensor.memory`, a peak read for the
-wrong device, a reset that leaves the old peak or touches another device — RED."""
+wrong device, a reset that leaves the old peak or touches another device - RED."""
 from nbxtensor import memory
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 

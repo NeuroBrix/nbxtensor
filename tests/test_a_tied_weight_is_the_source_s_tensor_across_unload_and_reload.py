@@ -4,7 +4,7 @@ really makes (`release_weights`, `join_weights`, and the library's own bind agai
 
 The sources here are the real thing: a safetensors shard written by the test, read through the library's own
 placement (`io.safetensors.place_in_arena`) into a `ComponentArena` sized by `WeightArenas`, the table's "_arenas"
-the arena's only reference — exactly the library's loader. A weight there is a Tensor over a sub-allocation that
+the arena's only reference - exactly the library's loader. A weight there is a Tensor over a sub-allocation that
 holds NO reference to its arena, so a tie that kept only the tensor would read freed memory once the source's table
 lets go of "_arenas". Each cell checks that fact, not luck: the alias's address lies inside a block the allocator
 still holds (`blocks_in_use`), and its values are the shard's after a same-size allocation filled with a sentinel.
@@ -16,7 +16,7 @@ its source both released and reloaded; a tie inside one component; a consumer's 
 
 What this test would do if the code were wrong: the source's arena freed under a loaded alias, an arena kept after
 its last alias went, a stale tensor aliased after the source's reload, a refusal where the source can come back, a
-replaced dict kept or written, a tie counted twice or not at all — RED."""
+replaced dict kept or written, a tie counted twice or not at all - RED."""
 import gc
 import json
 import struct

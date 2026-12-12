@@ -1,6 +1,6 @@
 """A fusion is an optimisation, never a change of meaning (project lead 23/11/2026): a matmul with its activation fused
 as an epilogue (`linalg_wrappers.mm(a, b, _epilogue)` / `addmm(..., _epilogue)`, the fusion_vertical pass) equals, bit
-for bit, the chain it replaces — the matmul's stored result, then silu / gelu / gelu-tanh rounded at their own store —
+for bit, the chain it replaces - the matmul's stored result, then silu / gelu / gelu-tanh rounded at their own store -
 on many rows (the fused kernel) and one row (the decode path), in bf16 and fp32."""
 import numpy as np
 import pytest

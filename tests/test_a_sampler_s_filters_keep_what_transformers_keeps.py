@@ -6,7 +6,7 @@ the last two) until 2026-11-12.
 What this test would do if the code were wrong: a seen id penalised twice or the wrong way round, a half row read at
 the wrong width or left in float32, the most probable token masked by a peaked row, a token outside the nucleus or
 under min-p drawn, a draw not greedy at temperature 0, two seeded draws that differ, a float32 row computed in another
-dtype — RED."""
+dtype - RED."""
 import numpy as np
 import pytest
 

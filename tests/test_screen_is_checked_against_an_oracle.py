@@ -2,14 +2,14 @@
 
 `screen_configs` decides by CONSENSUS among the candidate configurations: it
 runs each once, clusters them by agreement, and keeps the largest cluster. That
-was the right answer to the 2026-09-07 incident — anchoring on a nominated
+was the right answer to the 2026-09-07 incident - anchoring on a nominated
 reference inverts the moment that reference is the broken one, and `matmul`'s
 first config was one of three that wrote half the output. But consensus is a
 VOTE, and a vote has two failure modes nothing here covers:
 
-  * the majority cluster is wrong in the same way — the minority is excluded
+  * the majority cluster is wrong in the same way - the minority is excluded
     and the wrong kernel is seated;
-  * **every** candidate agrees and all are wrong — `len(clusters) == 1` returns
+  * **every** candidate agrees and all are wrong - `len(clusters) == 1` returns
     the whole space, silently.
 
 Neither is hypothetical on hardware nobody has looked at. Our certified
@@ -22,7 +22,7 @@ never explore, with a majority we have never seen.
 The report that prompted this: on sm_86, greedy decode, the Triton branch
 returned 98 tokens against 31 compiled and collapsed into repetition. At
 temperature zero there is no sampling, so the divergence is in the forward and
-not in the draw. **This is a framing, not a cause** — it is not reproduced here
+not in the draw. **This is a framing, not a cause** - it is not reproduced here
 and nothing below asserts it is that.
 
 One neighbouring fact, recorded as framing and not as a cause: the Metal agent
@@ -34,7 +34,7 @@ take.
 
 So the rule this file pins: **when an oracle is available, a configuration the
 oracle contradicts is never seated, whatever the vote says.** Exercised against
-a simulated foreign space — a majority that is wrong — because that is the space
+a simulated foreign space - a majority that is wrong - because that is the space
 we cannot run.
 
 Run: PYTHONPATH=src python -m pytest tests/test_screen_is_checked_against_an_oracle.py
@@ -48,7 +48,7 @@ import pytest
 def _no_hardware_profile() -> bool:
     """True when no hardware profile resolves in this process.
 
-    The screen reads its tolerance from the profile and REFUSES to invent one —
+    The screen reads its tolerance from the profile and REFUSES to invent one -
     correct library behaviour, and it makes the premise of every cell below "the
     profile says what the tolerance is". With no device visible the profile is
     empty and four cells failed on that refusal instead of saying their premise
@@ -70,7 +70,7 @@ def _f32(values):
 
 
 # One tile of a MoE decode row: the oracle's answer, and the two ways a kernel
-# gets it wrong — half the output left unwritten (the 2026-09-07 shape), and a
+# gets it wrong - half the output left unwritten (the 2026-09-07 shape), and a
 # value that is merely far.
 ORACLE = _f32([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
 CORRECT = _f32([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
@@ -104,7 +104,7 @@ def test_a_unanimous_wrong_space_is_refused_entirely():
 
 
 def test_the_correct_space_is_untouched():
-    """The control. A screen that refuses everything is not a screen — this
+    """The control. A screen that refuses everything is not a screen - this
     must not become a rule that empties a healthy space."""
     from nbxtensor.backend.launcher import configs_agreeing_with_oracle
 
@@ -124,7 +124,7 @@ def test_a_merely_distant_value_is_judged_by_the_profile_tolerance():
 
 def test_no_oracle_seats_nothing_new_and_says_so():
     """The honest degradation: with no oracle the function refuses to pretend.
-    It returns None so the caller keeps the consensus it had — and knows that is
+    It returns None so the caller keeps the consensus it had - and knows that is
     what it has."""
     from nbxtensor.backend.launcher import configs_agreeing_with_oracle
 

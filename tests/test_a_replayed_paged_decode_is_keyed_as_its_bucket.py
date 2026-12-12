@@ -3,11 +3,11 @@ sequence makes (`paged_decode_attn.paged_decode_splits`).
 
 The key was the length's own bucket (`bucket_of("N", ...)`, exact below 64 positions, 16 or 32 apart above): a decode
 step replayed in the bucket of its split count met, at the verify pass, a launch the certificate keyed at another
-length — another configuration, other bytes — and the plan was rejected; TinyLlama's decode stopped replaying, 25 -> 135
+length - another configuration, other bytes - and the plan was rejected; TinyLlama's decode stopped replaying, 25 -> 135
 ms a token (2026-11-04).
 
-What this test would do if the code were wrong: the key back on the length's bucket — the key changes between two
-lengths of one split (red at the first assert); the replay bucket computed by another rule — red at the second."""
+What this test would do if the code were wrong: the key back on the length's bucket - the key changes between two
+lengths of one split (red at the first assert); the replay bucket computed by another rule - red at the second."""
 from __future__ import annotations
 
 import types

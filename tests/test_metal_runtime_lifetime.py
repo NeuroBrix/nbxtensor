@@ -11,7 +11,7 @@ Three caches hold the Metal runtime:
 
 Clearing any subset is worse than clearing none. The tensors then come from
 one runtime and the kernels from another, and a launch refuses a perfectly
-good tensor with "which the Metal allocator did not hand out" — a loud,
+good tensor with "which the Metal allocator did not hand out" - a loud,
 correct refusal of a situation that should never have arisen.
 
 Measured 2026-09-05: this showed up as `test_cumsum_is_correct[128]` failing
@@ -87,7 +87,7 @@ def test_resetting_the_runtime_clears_every_cache_that_holds_it():
     # The archived fork's driver held its own kernel/library caches and this
     # test read them. It went with the fork on 2026-09-17; the invariant did
     # not. What holds a driver-produced handle now is the LAUNCHER's binder
-    # cache — one `_Prepared` per specialisation, each carrying a Metal
+    # cache - one `_Prepared` per specialisation, each carrying a Metal
     # function bound to the runtime that built it.
     assert L._binders, "no compiled kernel to invalidate"
     assert _nbx_runtime.gpu_runtime.cache_info().currsize == 1
@@ -110,7 +110,7 @@ def test_a_tensor_alive_across_the_reset_does_not_poison_the_free_list():
     handle a tensor that is still ALIVE at that moment: that one is freed
     afterwards, and a free parks the block for reuse. The address then
     belongs to a runtime that no longer exists, and the next allocation to
-    take it is handed something the current runtime never issued — the first
+    take it is handed something the current runtime never issued - the first
     launch that touches it refuses a perfectly good tensor.
 
     Measured 2026-09-07 as `test_cumsum_is_correct[128]` failing in the full
@@ -131,7 +131,7 @@ def test_a_tensor_alive_across_the_reset_does_not_poison_the_free_list():
 
     metal_device.reset_runtime_for_tests()
 
-    # Its free lands AFTER the reset — the case the flush cannot reach.
+    # Its free lands AFTER the reset - the case the flush cannot reach.
     del survivor
 
     # Whatever the next allocations get, it must not be that address, and the

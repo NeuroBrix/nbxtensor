@@ -6,8 +6,8 @@ the kernel modules already imported. A serving daemon imports its paged decode a
 at its first request: ten kernels never received their 357 stored entries, and every new daemon measured them again
 ("measuring kernel configurations once" on every daemon, the artifact growing by nothing).
 
-What this test does if the code is wrong: the late tuner gets nothing — red; it is seeded twice, or a non-member of
-its declared space is seeded — red; the launch door stops offering a late tuner its settings — red. Card-less."""
+What this test does if the code is wrong: the late tuner gets nothing - red; it is seeded twice, or a non-member of
+its declared space is seeded - red; the launch door stops offering a late tuner its settings - red. Card-less."""
 from types import SimpleNamespace
 
 from nbxtensor.ops import autotune_cache as A

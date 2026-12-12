@@ -1,12 +1,12 @@
 """`oom_advice.held_memory_report` and `Arena.census`: after a refused allocation, the lines that say who holds the
-device's memory — the blocks in use by size, the tensors alive on the large ones (named by the application, or ORPHAN)
-with what refers to them, the autotuners still holding tensors — and what an arena holds by region. The engine's
+device's memory - the blocks in use by size, the tensors alive on the large ones (named by the application, or ORPHAN)
+with what refers to them, the autotuners still holding tensors - and what an arena holds by region. The engine's
 NBX_LIVE_DUMP_ON_OOM dump walked the allocator's private tables and the garbage collector itself (330 lines) until
 2026-11-12.
 
 What this test would do if the code were wrong: a large block left out of its device's line, a named tensor called an
 orphan or an orphan given a name, its holder not said, a small tensor listed as large, a slot counted in the wrong
-region, a large intermediate missed or a weight listed as one — RED."""
+region, a large intermediate missed or a weight listed as one - RED."""
 import numpy as np
 import pytest
 

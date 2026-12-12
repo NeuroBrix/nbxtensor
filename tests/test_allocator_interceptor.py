@@ -3,7 +3,7 @@
 the direct operation passed in, one interceptor at a time; the slab interceptor carves a recording's pooled allocations
 from the slab of the requested device, refuses by name what no slab can serve, leaves a block outside the pool to the
 allocator, returns a freed carved pointer to its slab, and measures the watermark between recordings. Checked against
-direct operations replaced by fakes — no device.
+direct operations replaced by fakes - no device.
 
 What this test would do if the code were wrong: a public operation that skips the interceptor, a second interceptor
 accepted beside the first, a recording allocation served by the wrong device's slab or by the allocator in silence, a

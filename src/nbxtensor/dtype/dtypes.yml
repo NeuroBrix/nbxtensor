@@ -11,7 +11,7 @@
 #   numpy          the numpy dtype name, when numpy has one
 #   aliases        other spellings a caller may name it by (torch's `half`, `float`, `double`, `int`,
 #                  `long`, `byte`)
-#   kind           float, int, uint, bool or complex — the class the promotion rule reads
+#   kind           float, int, uint, bool or complex - the class the promotion rule reads
 #                  (nbxtensor.dtype.promotion)
 #   max            a float's largest finite value: (2 - 2^(1-p)) x 2^emax for an IEEE-style format of p
 #                  significant bits (binary64, binary32, binary16; bfloat16 = binary32's exponent with
@@ -22,7 +22,7 @@
 #   min_exp        a float's smallest normal exponent emin (binary64 -1022, binary32 / bfloat16 / TF32 -126,
 #                  binary16 -14, OFP8 E4M3 -6 and E5M2 -14): its smallest normal value is 2^emin
 #   safetensors    the dtype code a safetensors header writes for it (spec:
-#                  https://github.com/huggingface/safetensors — `Dtype`), when it has one
+#                  https://github.com/huggingface/safetensors - `Dtype`), when it has one
 #   autotune_keys  the spellings a launch key / certified directory carries for it
 #                  (`kernels/autotune_certified._DTYPES`)
 #   without_fp64   what a store with no float64 holds in its place (the device's or the engine's

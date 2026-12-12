@@ -1,5 +1,5 @@
 """nbxtensor.dtype.nbx_dtype: the enum's tables come from the one dtype table, and are the tables the tensor carried
-when they were written by hand (tensor.py before M2) — the derivation changes no width, name or type string."""
+when they were written by hand (tensor.py before M2) - the derivation changes no width, name or type string."""
 from nbxtensor.dtype import nbx_dtype as N
 
 D = N.DType

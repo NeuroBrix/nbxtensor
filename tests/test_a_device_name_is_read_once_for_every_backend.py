@@ -4,7 +4,7 @@ the engine's Triton strategies (NeuroBrix `core/strategies/triton/base.py`, `val
 
 What this test would do if the code were wrong: an AMD, Apple or Intel name read as no accelerator (the engine's old
 `startswith("cuda")`), an ordinal dropped, a compound placement moved somewhere, the host name moving nothing, the
-current device left on the waited one or not restored when the wait raises — RED."""
+current device left on the waited one or not restored when the wait raises - RED."""
 import numpy as np
 import pytest
 
