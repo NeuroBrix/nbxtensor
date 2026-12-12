@@ -1,0 +1,185 @@
+import ast
+from pathlib import Path
+import numpy as np
+import pytest
+
+import nbxtensor
+from nbxtensor import (
+    QuantizedWeight,
+    dequantize_weight_2d,
+    parse_weight_quant_mode,
+    quantize_weight_2d,
+    quantized_addmm,
+    quantized_linear,
+    quantized_matmul,
+)
+from nbxtensor.dtype import DType
+from nbxtensor.tensor import Tensor
+
+
+def test_parse_weight_quant_mode_and_zero_fallback_refusals():
+    assert parse_weight_quant_mode(None) == ("none", False)
+    assert parse_weight_quant_mode("none") == ("none", False)
+    assert parse_weight_quant_mode("int8") == ("int8", False)
+    assert parse_weight_quant_mode("int4") == ("int4", False)
+    assert parse_weight_quant_mode("int4_hadamard") == ("int4", True)
+
+    for bad in ("2-bit", "int2", "fp8", "unknown"):
+        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+            parse_weight_quant_mode(bad)
+
+    w_odd = np.ones((8, 66), dtype=np.float32)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        quantize_weight_2d(w_odd, mode="int4", group_size=64)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        quantize_weight_2d(np.ones((8, 64), dtype=np.float32), mode="none", hadamard=True)
+
+
+def test_quantize_dequantize_int8_int4_and_int4_hadamard_accuracy():
+    rng = np.random.default_rng(7)
+    w = rng.normal(0.0, 0.5, size=(32, 128)).astype(np.float32)
+    fp16_bytes = w.shape[0] * w.shape[1] * 2
+
+    qw_none = quantize_weight_2d(w, mode="none")
+    assert qw_none.mode == "none"
+    assert qw_none.nbytes_total() == w.nbytes
+
+    qw_i8 = quantize_weight_2d(w, mode="int8")
+    assert qw_i8.mode == "int8" and not qw_i8.hadamard
+    assert fp16_bytes / qw_i8.nbytes_total() > 1.9
+    rec_i8 = dequantize_weight_2d(qw_i8, out_dtype=DType.float32).numpy()
+    assert float(np.max(np.abs(rec_i8 - w.astype(np.float64)))) < 0.02
+
+    qw_i4 = quantize_weight_2d(w, mode="int4", group_size=64)
+    assert qw_i4.mode == "int4" and not qw_i4.hadamard
+    assert fp16_bytes / qw_i4.nbytes_total() > 3.5
+    rec_i4 = dequantize_weight_2d(qw_i4, out_dtype=DType.float32).numpy()
+    assert float(np.mean(np.abs(rec_i4 - w.astype(np.float64)))) < 0.08
+
+    # Outlier-heavy weight where FWHT spreads outlier energy before int4 quantization
+    w_out = w.copy()
+    w_out[:, 0] *= 15.0
+    qw_i4h = quantize_weight_2d(w_out, mode="int4_hadamard", group_size=64)
+    assert qw_i4h.mode == "int4" and qw_i4h.hadamard is True
+    assert fp16_bytes / qw_i4h.nbytes_total() > 3.5
+    rec_i4h = dequantize_weight_2d(qw_i4h, out_dtype=DType.float32).numpy()
+    assert float(np.mean(np.abs(rec_i4h - w_out.astype(np.float64)))) < 0.12
+
+
+def test_quantized_linear_matmul_addmm_and_pretransposed_cpu():
+    rng = np.random.default_rng(19)
+    x_np = rng.normal(0.0, 0.5, size=(4, 128)).astype(np.float32)
+    w_np = rng.normal(0.0, 0.25, size=(48, 128)).astype(np.float32)
+    bias_np = rng.normal(0.0, 0.1, size=(48,)).astype(np.float32)
+
+    ref = x_np.astype(np.float64) @ w_np.astype(np.float64).T
+    ref_bias = ref + bias_np.astype(np.float64)
+
+    x_t = Tensor.from_numpy(x_np, device="cpu")
+    b_t = Tensor.from_numpy(bias_np, device="cpu")
+
+    for mode, mae_lim in (("int8", 0.02), ("int4", 0.25), ("int4_hadamard", 0.25)):
+        qw = quantize_weight_2d(w_np, mode=mode, group_size=64)
+        out_lin = quantized_linear(x_t, qw, bias=b_t).numpy()
+        assert float(np.mean(np.abs(out_lin - ref_bias))) < mae_lim
+
+        qw_t = qw.with_pretransposed(True)
+        assert qw_t.pretransposed is True
+        out_mm = quantized_matmul(x_t, qw_t).numpy()
+        assert float(np.mean(np.abs(out_mm - ref))) < mae_lim
+
+        out_addmm = quantized_addmm(b_t, x_t, qw_t).numpy()
+        assert float(np.mean(np.abs(out_addmm - ref_bias))) < mae_lim
+
+
+def test_weight_quant_red_lines_ast_docstrings_zero_torch_zero_assert():
+    assert hasattr(nbxtensor, "QuantizedWeight") and QuantizedWeight is not None
+    for rel in (
+        "src/nbxtensor/_impl/ops/weight_quant.py",
+        "src/nbxtensor/weight_quant.py",
+    ):
+        src = Path(rel).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith("torch")
+            elif isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("torch")
+            elif isinstance(node, ast.Assert):
+                raise AssertionError(f"Runtime assert found in {rel}:{node.lineno}")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                assert ast.get_docstring(node), f"Missing docstring on {rel}:{node.name}"
+            if isinstance(node, ast.FunctionDef):
+                for dec in node.decorator_list:
+                    assert "autotune" not in ast.unparse(dec)
+
+
+def test_save_and_load_quantized_weight_nbxq1_roundtrip(tmp_path: Path):
+    from nbxtensor import load_quantized_weight, save_quantized_weight
+
+    rng = np.random.default_rng(31)
+    w = rng.normal(0.0, 0.5, size=(16, 128)).astype(np.float32)
+    for mode in ("none", "int8", "int4", "int4_hadamard"):
+        qw = quantize_weight_2d(w, mode=mode, group_size=64)
+        if mode != "none":
+            qw = qw.with_pretransposed(True)
+        out_file = tmp_path / f"w_{mode}.nbxq1"
+        save_quantized_weight(qw, out_file)
+        loaded = load_quantized_weight(out_file, device="cpu")
+        assert loaded.mode == qw.mode
+        assert loaded.orig_shape == qw.orig_shape
+        assert loaded.orig_dtype == qw.orig_dtype
+        assert loaded.group_size == qw.group_size
+        assert loaded.hadamard == qw.hadamard
+        assert loaded.pretransposed == qw.pretransposed
+        assert loaded.nbytes_total() == qw.nbytes_total()
+        np.testing.assert_array_equal(loaded.data.numpy(), qw.data.numpy())
+        if qw.scale is not None:
+            np.testing.assert_array_equal(loaded.scale.numpy(), qw.scale.numpy())
+
+    bad_file = tmp_path / "bad.nbxq1"
+    bad_file.write_bytes(b"NOPE012345")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        load_quantized_weight(bad_file)
+
+
+def test_weight_quant_zero_fallback_dtype_and_mixed_device_refusals(monkeypatch):
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        quantize_weight_2d(np.ones((8, 64), dtype=np.int64), mode="int8")
+
+    qw = quantize_weight_2d(np.ones((8, 64), dtype=np.float16), mode="int8")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        dequantize_weight_2d(qw, out_dtype=DType.bfloat16)
+
+    x_cpu = Tensor.from_numpy(np.ones((2, 64), dtype=np.float32), device="cpu")
+    from nbxtensor import weight_quant as wq_mod
+    monkeypatch.setattr(wq_mod, "_is_cpu_tensor", lambda t: t is x_cpu)
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_linear(x_cpu, qw)
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_matmul(x_cpu, qw)
+    b_cpu = Tensor.from_numpy(np.ones((8,), dtype=np.float32), device="cpu")
+    with pytest.raises(ValueError, match="ZERO FALLBACK.*device mismatch"):
+        quantized_addmm(b_cpu, x_cpu, qw)
+
+
+def test_save_quantized_weight_atomic_failure_leaves_target_intact(tmp_path, monkeypatch):
+    import os
+    from nbxtensor import save_quantized_weight
+
+    qw = quantize_weight_2d(np.ones((8, 64), dtype=np.float16), mode="int8")
+    target = tmp_path / "existing.nbxq1"
+    sentinel = b"SENTINEL_ORIGINAL_BYTES"
+    target.write_bytes(sentinel)
+
+    def _fail_replace(_src, _dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", _fail_replace)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        save_quantized_weight(qw, target)
+
+    assert target.read_bytes() == sentinel
+    assert list(tmp_path.glob("*.tmp")) == []
+
