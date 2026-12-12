@@ -183,3 +183,222 @@ def test_save_quantized_weight_atomic_failure_leaves_target_intact(tmp_path, mon
     assert target.read_bytes() == sentinel
     assert list(tmp_path.glob("*.tmp")) == []
 
+
+def test_quantized_gemv_shapes_pretranspose_and_determinism_cpu():
+    """Verify CPU quantized matmul accuracy and determinism across decode/prefill shapes."""
+    rng = np.random.default_rng(42)
+    for k_dim in (256, 320):
+        n_dim = 73
+        w_np = rng.normal(0.0, 0.2, size=(n_dim, k_dim)).astype(np.float32)
+        for mode, mae_lim in (("int8", 0.02), ("int4", 0.25), ("int4_hadamard", 0.25)):
+            qw = quantize_weight_2d(w_np, mode=mode, group_size=64)
+            qw_t = qw.with_pretransposed(True)
+            for m_dim in (1, 2, 4, 5, 8, 16, 33):
+                x_np = rng.normal(0.0, 0.5, size=(m_dim, k_dim)).astype(np.float32)
+                ref = x_np.astype(np.float64) @ w_np.astype(np.float64).T
+                x_t = Tensor.from_numpy(x_np, device="cpu")
+                for w_obj in (qw, qw_t):
+                    out1 = quantized_matmul(x_t, w_obj).numpy()
+                    out2 = quantized_matmul(x_t, w_obj).numpy()
+                    np.testing.assert_array_equal(out1, out2)
+                    assert float(np.mean(np.abs(out1 - ref))) < mae_lim
+
+
+def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
+    """Verify Split-K GEMV vs tl.dot dispatch thresholds and grid shapes."""
+    import nbxtensor._impl.ops.weight_quant as wq_impl
+
+    calls = []
+
+    class _FakeKernel:
+        def __init__(self, name):
+            self.name = name
+
+        def __getitem__(self, grid):
+            def _launch(*args, **kwargs):
+                calls.append((self.name, grid, kwargs))
+            return _launch
+
+    monkeypatch.setattr(wq_impl, "_quant_gemv_int8_splitk_kernel", _FakeKernel("gemv_int8"))
+    monkeypatch.setattr(wq_impl, "_quant_gemv_int4_splitk_kernel", _FakeKernel("gemv_int4"))
+    monkeypatch.setattr(wq_impl, "_splitk_reduce_kernel", _FakeKernel("reduce"))
+    monkeypatch.setattr(wq_impl, "_quant_matmul_int8_kernel", _FakeKernel("matmul_int8"))
+    monkeypatch.setattr(wq_impl, "_quant_matmul_int4_kernel", _FakeKernel("matmul_int4"))
+    monkeypatch.setattr(wq_impl, "fwht_last_dim_gpu", lambda x, group_size=64: x)
+    import nbxtensor.backend.runtime as rt_mod
+    monkeypatch.setattr(rt_mod, "set_device", lambda _t: None)
+    monkeypatch.setattr(wq_impl, "_UNIFIED_MEMORY_CACHE", {})
+    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", lambda: False)
+    monkeypatch.setattr(wq_impl._nt, "empty", lambda shape, dtype, device: Tensor.from_numpy(np.zeros(shape, dtype=np.float32), device="cpu"))
+
+    w_i8 = Tensor.from_numpy(np.ones((73, 1024), dtype=np.int8), device="cpu")
+    s_i8 = Tensor.from_numpy(np.ones((73,), dtype=np.float32), device="cpu")
+    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (4, 1024, 8), (5, 1024, None), (8, 1024, None)):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, k_dim), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        w_in = w_i8 if k_dim == 1024 else Tensor.from_numpy(np.ones((73, k_dim), dtype=np.int8), device="cpu")
+        wq_impl.quantized_matmul_gpu(a, w_in, s_i8, "int8", (73, k_dim), 64, False, False)
+        if expect_splitk is not None:
+            assert [c[0] for c in calls] == ["gemv_int8", "reduce"]
+            assert calls[0][1] == (5, expect_splitk)
+            assert calls[0][2]["M_BATCH"] == m_dim
+            assert calls[0][2]["M_PAD"] == 1 << (m_dim - 1).bit_length()
+            assert calls[1][1] == (1, m_dim)
+            assert calls[1][2]["SPLIT_K"] == expect_splitk
+        else:
+            assert [c[0] for c in calls] == ["matmul_int8"]
+
+    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (4, 1024, 8), (8, 1024, 8), (9, 1024, None), (16, 1024, None)):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, k_dim), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        w_i4 = Tensor.from_numpy(np.ones((73, k_dim // 2), dtype=np.uint8), device="cpu")
+        s_i4 = Tensor.from_numpy(np.ones((73, k_dim // 64), dtype=np.float32), device="cpu")
+        wq_impl.quantized_matmul_gpu(a, w_i4, s_i4, "int4", (73, k_dim), 64, False, False)
+        if expect_splitk is not None:
+            assert [c[0] for c in calls] == ["gemv_int4", "reduce"]
+            assert calls[0][1] == (5, expect_splitk)
+            assert calls[0][2]["M_BATCH"] == m_dim
+            assert calls[0][2]["M_PAD"] == 1 << (m_dim - 1).bit_length()
+            assert calls[1][1] == (1, m_dim)
+            assert calls[1][2]["SPLIT_K"] == expect_splitk
+        else:
+            assert [c[0] for c in calls] == ["matmul_int4"]
+
+    # On unified-memory GPUs, int8 Split-K stays enabled while int4 routes to tl.dot,
+    # and the unified-memory fact is cached per (backend, device_idx) across hot-path calls.
+    unified_reads = 0
+
+    def _unified_true():
+        nonlocal unified_reads
+        unified_reads += 1
+        return True
+
+    monkeypatch.setattr(wq_impl, "_UNIFIED_MEMORY_CACHE", {})
+    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", _unified_true)
+    for m_dim in (1, 4):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, 1024), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        wq_impl.quantized_matmul_gpu(a, w_i8, s_i8, "int8", (73, 1024), 64, False, False)
+        assert [c[0] for c in calls] == ["gemv_int8", "reduce"]
+
+    w_i4 = Tensor.from_numpy(np.ones((73, 512), dtype=np.uint8), device="cpu")
+    s_i4 = Tensor.from_numpy(np.ones((73, 16), dtype=np.float32), device="cpu")
+    for m_dim in (1, 4, 8):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, 1024), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        wq_impl.quantized_matmul_gpu(a, w_i4, s_i4, "int4", (73, 1024), 64, False, False)
+        assert [c[0] for c in calls] == ["matmul_int4"]
+    assert unified_reads == 1
+
+
+def test_quantized_matmul_scale_sensitivity_cpu():
+    """Verify quantized_matmul scales linearly with QuantizedWeight.scale so scale-drop mutants fail."""
+    rng = np.random.default_rng(77)
+    w_np = rng.normal(0.0, 20.0, size=(32, 256)).astype(np.float32)
+    x_np = rng.normal(0.0, 0.5, size=(4, 256)).astype(np.float32)
+    x_t = Tensor.from_numpy(x_np, device="cpu")
+    for mode in ("int8", "int4", "int4_hadamard"):
+        qw = quantize_weight_2d(w_np, mode=mode, group_size=64)
+        out_base = quantized_matmul(x_t, qw).numpy()
+        qw_scaled = QuantizedWeight(
+            mode=qw.mode,
+            data=qw.data,
+            scale=Tensor.from_numpy(qw.scale.numpy() * 0.25, device="cpu"),
+            orig_shape=qw.orig_shape,
+            orig_dtype=qw.orig_dtype,
+            group_size=qw.group_size,
+            hadamard=qw.hadamard,
+            pretransposed=qw.pretransposed,
+        )
+        out_scaled = quantized_matmul(x_t, qw_scaled).numpy()
+        np.testing.assert_allclose(out_scaled, out_base * 0.25, rtol=1e-4, atol=1e-4)
+
+
+def test_quantized_matmul_gpu_splitk_accuracy_determinism_and_cuda_graph():
+    """Card-tier GPU test: accuracy, bit-determinism, and CUDA graph replay for Split-K GEMV vs reference."""
+    from nbxtensor.backend.runtime import gpu_backend
+    try:
+        _probe = Tensor.from_numpy(np.zeros((1,), dtype=np.float16), device=f"{gpu_backend()}:0")
+        del _probe
+    except Exception as exc:
+        pytest.skip(f"card-tier GPU test skipped card-less: {exc}")
+    import os
+    if os.environ.get("NBX_CARD_TEST") != "1":
+        pytest.skip("card-tier GPU test runs on cardq / GPU CI (set NBX_CARD_TEST=1)")
+
+    import nbxtensor
+    from nbxtensor import dequantize_weight_2d
+
+    dev = f"{gpu_backend()}:0"
+    rng = np.random.default_rng(123)
+    cases = [
+        (1, 256, 73, "int8", False, DType.float16, 0.03),
+        (2, 320, 73, "int4", True, DType.float16, 0.30),
+        (5, 384, 73, "int4_hadamard", False, DType.bfloat16, 0.30),
+        (8, 1024, 256, "int8", True, DType.float32, 0.03),
+        (15, 1024, 256, "int8", False, DType.float16, 0.03),
+        (16, 1024, 256, "int8", False, DType.float16, 0.05),
+        (1, 4096, 32000, "int8", False, DType.float16, 0.03),
+    ]
+    for m_dim, k_dim, n_dim, mode, pretrans, dt, mae_lim in cases:
+        w_np = rng.normal(0.0, 0.15, size=(n_dim, k_dim)).astype(np.float16)
+        x_np = rng.normal(0.0, 0.4, size=(m_dim, k_dim)).astype(np.float16)
+        qw = quantize_weight_2d(Tensor.from_numpy(w_np, device=dev), mode=mode, group_size=64)
+        if pretrans:
+            qw = qw.with_pretransposed(True)
+        x_t = Tensor.from_numpy(x_np, device=dev).to(dt)
+        ref_w = dequantize_weight_2d(qw, out_dtype=DType.float32).numpy()
+        if pretrans:
+            ref = x_t.to(DType.float32).numpy() @ ref_w
+        else:
+            ref = x_t.to(DType.float32).numpy() @ ref_w.T
+        out1 = quantized_matmul(x_t, qw).to(DType.float32).numpy()
+        out2 = quantized_matmul(x_t, qw).to(DType.float32).numpy()
+        np.testing.assert_array_equal(out1, out2)
+        assert float(np.mean(np.abs(out1 - ref))) < mae_lim
+
+    # CUDA graph capture and replay determinism on M=1 decode shape
+    if hasattr(nbxtensor, "cuda_graph_capture"):
+        w_np = rng.normal(0.0, 0.15, size=(2048, 2048)).astype(np.float16)
+        x_np = rng.normal(0.0, 0.4, size=(1, 2048)).astype(np.float16)
+        qw = quantize_weight_2d(Tensor.from_numpy(w_np, device=dev), mode="int8")
+        x_t = Tensor.from_numpy(x_np, device=dev)
+        eager = quantized_matmul(x_t, qw).numpy()
+        g = nbxtensor.cuda_graph_capture()
+        out_g = quantized_matmul(x_t, qw)
+        g.end()
+        g.launch()
+        np.testing.assert_array_equal(out_g.numpy(), eager)
+
+
+def test_quantized_matmul_gpu_splitk_applies_weight_scale():
+    """Card-tier GPU test: non-unit weight scales must be applied in Split-K GEMV (catches scale-drop mutants)."""
+    from nbxtensor.backend.runtime import gpu_backend
+    try:
+        _probe = Tensor.from_numpy(np.zeros((1,), dtype=np.float16), device=f"{gpu_backend()}:0")
+        del _probe
+    except Exception as exc:
+        pytest.skip(f"card-tier GPU test skipped card-less: {exc}")
+    import os
+    if os.environ.get("NBX_CARD_TEST") != "1":
+        pytest.skip("card-tier GPU test runs on cardq / GPU CI (set NBX_CARD_TEST=1)")
+
+    from nbxtensor import dequantize_weight_2d
+
+    dev = f"{gpu_backend()}:0"
+    rng = np.random.default_rng(99)
+    # Non-unit magnitude (~25.0) ensures scale != 1.0 so dropping `* s` causes >10x error
+    w_np = rng.normal(0.0, 25.0, size=(64, 512)).astype(np.float16)
+    x_np = rng.normal(0.0, 0.25, size=(4, 512)).astype(np.float16)
+    x_t = Tensor.from_numpy(x_np, device=dev)
+    for mode in ("int8", "int4", "int4_hadamard"):
+        qw = quantize_weight_2d(Tensor.from_numpy(w_np, device=dev), mode=mode, group_size=64)
+        ref_w = dequantize_weight_2d(qw, out_dtype=DType.float32).numpy()
+        ref = x_t.to(DType.float32).numpy() @ ref_w.T
+        out = quantized_matmul(x_t, qw).to(DType.float32).numpy()
+        rel_mae = float(np.mean(np.abs(out - ref))) / (float(np.mean(np.abs(ref))) + 1e-6)
+        assert rel_mae < 0.05, f"mode={mode} rel_mae={rel_mae}"
