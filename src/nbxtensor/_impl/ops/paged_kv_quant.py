@@ -93,10 +93,13 @@ def paged_kv_append_quant_kernel(
         offs_d = tl.arange(0, BLOCK_D)
         mask_d = offs_d < D
         x = tl.load(new_ptr + pid_t * stride_nt + pid_h * stride_nh + offs_d, mask=mask_d, other=0.0).to(tl.float32)
-        abs_max = tl.max(tl.where(mask_d, tl.abs(x), 0.0), 0)
+        x_max = tl.max(tl.where(mask_d, x, -1e30), 0)
+        x_min = tl.min(tl.where(mask_d, x, 1e30), 0)
+        abs_max = tl.maximum(x_max, -x_min)
         scale = tl.maximum(abs_max / 127.0, 1e-8)
-        q_u8 = tl.minimum(tl.maximum(tl.floor(x / scale + 128.5), 1.0), 255.0).to(tl.uint8)
-        tl.store(pool_ptr + page * stride_pp + pid_h * stride_ph + pos * stride_ps + offs_d, q_u8, mask=mask_d)
+        q_f = tl.floor(x / scale + 0.5)
+        q_i8 = tl.minimum(tl.maximum(q_f, -127.0), 127.0).to(tl.int8)
+        tl.store(pool_ptr + page * stride_pp + pid_h * stride_ph + pos * stride_ps + offs_d, q_i8, mask=mask_d)
         tl.store(scale_ptr + page * stride_sp + pid_h * stride_sh + pos * stride_ss, scale)
 
 
@@ -162,14 +165,16 @@ def paged_kv_append_step_quant_kernel(
         mv = offs < D_V
         for h in range(0, NUM_KV_HEADS):
             k = tl.load(k_new_ptr + pid_b * stride_kb + h * stride_kh + offs, mask=mk, other=0.0).to(tl.float32)
-            k_s = tl.maximum(tl.max(tl.where(mk, tl.abs(k), 0.0), 0) / 127.0, 1e-8)
-            kq = tl.minimum(tl.maximum(tl.floor(k / k_s + 128.5), 1.0), 255.0).to(tl.uint8)
+            k_abs = tl.maximum(tl.max(tl.where(mk, k, -1e30), 0), -tl.min(tl.where(mk, k, 1e30), 0))
+            k_s = tl.maximum(k_abs / 127.0, 1e-8)
+            kq = tl.minimum(tl.maximum(tl.floor(k / k_s + 0.5), -127.0), 127.0).to(tl.int8)
             tl.store(k_pool_ptr + page * stride_kp + h * stride_kph + slot * stride_ks + offs, kq, mask=mk)
             tl.store(k_scale_ptr + page * stride_ksp + h * stride_ksh + slot * stride_kss, k_s)
 
             v = tl.load(v_new_ptr + pid_b * stride_vb + h * stride_vh + offs, mask=mv, other=0.0).to(tl.float32)
-            v_s = tl.maximum(tl.max(tl.where(mv, tl.abs(v), 0.0), 0) / 127.0, 1e-8)
-            vq = tl.minimum(tl.maximum(tl.floor(v / v_s + 128.5), 1.0), 255.0).to(tl.uint8)
+            v_abs = tl.maximum(tl.max(tl.where(mv, v, -1e30), 0), -tl.min(tl.where(mv, v, 1e30), 0))
+            v_s = tl.maximum(v_abs / 127.0, 1e-8)
+            vq = tl.minimum(tl.maximum(tl.floor(v / v_s + 0.5), -127.0), 127.0).to(tl.int8)
             tl.store(v_pool_ptr + page * stride_vp + h * stride_vph + slot * stride_vs + offs, vq, mask=mv)
             tl.store(v_scale_ptr + page * stride_vsp + h * stride_vsh + slot * stride_vss, v_s)
     tl.store(lens_ptr + pid_b, (pos + 1).to(tl.int32))
@@ -294,8 +299,8 @@ def paged_decode_attn_split_quant_kernel(
 
             k_s = tl.load(k_scale_ptr + page * stride_ksp + h_kv * stride_ksh + in_page * stride_kss,
                           mask=mask_n, other=1.0).to(tl.float32)
-            k_q = (tl.load(k_pool_ptr + page * stride_kp + h_kv * stride_kh + in_page[:, None] * stride_ks + offs_d[None, :],
-                           mask=mask_n[:, None] & mask_d[None, :], other=128).to(tl.int32) - 128).to(tl.float32)
+            k_q = tl.load(k_pool_ptr + page * stride_kp + h_kv * stride_kh + in_page[:, None] * stride_ks + offs_d[None, :],
+                          mask=mask_n[:, None] & mask_d[None, :], other=0).to(tl.float32)
             k_tile = k_q * k_s[:, None]
             s = row_dot_fixed_order(tl.broadcast_to(q[None, :], (SPLIT_ALIGN, BLOCK_D)), k_tile, SPLIT_ALIGN, BLOCK_D) * sm_scale
             s = tl.where(mask_n, s, float("-inf"))
@@ -308,8 +313,8 @@ def paged_decode_attn_split_quant_kernel(
 
             v_s = tl.load(v_scale_ptr + page * stride_vsp + h_kv * stride_vsh + in_page * stride_vss,
                           mask=mask_n, other=1.0).to(tl.float32)
-            v_q = (tl.load(v_pool_ptr + page * stride_vp + h_kv * stride_vh + in_page[:, None] * stride_vs + offs_d[None, :],
-                           mask=mask_n[:, None] & mask_dv[None, :], other=128).to(tl.int32) - 128).to(tl.float32)
+            v_q = tl.load(v_pool_ptr + page * stride_vp + h_kv * stride_vh + in_page[:, None] * stride_vs + offs_d[None, :],
+                          mask=mask_n[:, None] & mask_dv[None, :], other=0).to(tl.float32)
             v_tile = v_q * v_s[:, None]
             acc = tl.fma(acc, corr, col_dot_fixed_order(tl.broadcast_to(p[:, None], (SPLIT_ALIGN, BLOCK_D)),
                                                         v_tile, SPLIT_ALIGN, BLOCK_D))
@@ -359,7 +364,7 @@ def paged_kv_gather_quant_kernel(
     else:
         offs_d = tl.arange(0, BLOCK_D)
         md = offs_d < D
-        x_q = (tl.load(pool_ptr + page * stride_pp + h_kv * stride_ph + pos * stride_ps + offs_d, mask=md, other=128).to(tl.int32) - 128).to(tl.float32)
+        x_q = tl.load(pool_ptr + page * stride_pp + h_kv * stride_ph + pos * stride_ps + offs_d, mask=md, other=0).to(tl.float32)
         tl.store(out_ptr + pid_b * stride_ob + pid_h * stride_oh + pid_t * stride_ot + offs_d,
                  (x_q * scale).to(out_ptr.dtype.element_ty), mask=md)
 
