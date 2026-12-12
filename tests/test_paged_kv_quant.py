@@ -101,3 +101,82 @@ def test_paged_kv_quant_zero_torch_and_zero_autotune():
             for dec in node.decorator_list:
                 dec_src = ast.unparse(dec)
                 assert "autotune" not in dec_src
+
+
+@pytest.mark.parametrize("mode", ["int8", "int4_asymmetric"])
+def test_quantized_tier_offload_and_restore_multilayer_bit_exact(monkeypatch, mode):
+    import ctypes
+    from nbxtensor.memory import paged_kv as pk_mod
+    from nbxtensor.memory.kv_host_pages import HostPages
+
+    class _FakeTen:
+        def __init__(self, arr: np.ndarray):
+            self.arr = np.ascontiguousarray(arr)
+            self.shape = self.arr.shape
+
+        def data_ptr(self) -> int:
+            return int(self.arr.ctypes.data)
+
+        def numel(self) -> int:
+            return int(self.arr.size)
+
+        def element_size(self) -> int:
+            return int(self.arr.dtype.itemsize)
+
+    monkeypatch.setattr(pk_mod.DeviceAllocator, "set_device", staticmethod(lambda dev: None))
+    monkeypatch.setattr(pk_mod.DeviceAllocator, "sync_device", staticmethod(lambda: None))
+    monkeypatch.setattr(
+        pk_mod.DeviceAllocator,
+        "memcpy",
+        staticmethod(lambda dst, src, nbytes, kind: ctypes.memmove(int(dst), int(src), int(nbytes))),
+    )
+
+    num_layers, num_pages, h_kv, page_tokens, d = 2, 3, 4, 16, 32
+    c = PagedKVCache(num_layers, h_kv, d, d, num_pages * page_tokens, DType.float16, page_tokens, False, kv_quant=mode)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        c.tier_offload([0], None, [0])
+
+    rng = np.random.default_rng(11 if mode == "int8" else 22)
+    is_int4 = mode == "int4_asymmetric"
+    pool_dt = np.uint8 if is_int4 else np.int8
+    pool_d = d // 2 if is_int4 else d
+
+    orig = []
+    for i in range(num_layers):
+        c.layer_device[i] = 0
+        kp = rng.integers(0 if is_int4 else -127, 255 if is_int4 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
+        vp = rng.integers(0 if is_int4 else -127, 255 if is_int4 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
+        ks = rng.uniform(0.01, 0.5, size=(num_pages, h_kv, page_tokens)).astype(np.float32)
+        vs = rng.uniform(0.01, 0.5, size=(num_pages, h_kv, page_tokens)).astype(np.float32)
+        kz = rng.uniform(0.0, 15.0, size=(num_pages, h_kv, page_tokens)).astype(np.float32) if is_int4 else None
+        vz = rng.uniform(0.0, 15.0, size=(num_pages, h_kv, page_tokens)).astype(np.float32) if is_int4 else None
+
+        c.k_pools[i], c.v_pools[i] = _FakeTen(kp.copy()), _FakeTen(vp.copy())
+        c.k_scales[i], c.v_scales[i] = _FakeTen(ks.copy()), _FakeTen(vs.copy())
+        c.k_zps[i] = _FakeTen(kz.copy()) if kz is not None else None
+        c.v_zps[i] = _FakeTen(vz.copy()) if vz is not None else None
+        orig.append((kp, vp, ks, vs, kz, vz))
+
+    layers, kb, vb = c.tier_layout()
+    host = HostPages(2, 2, layers, kb, vb, pinned=False)
+    try:
+        host.grow()
+        c.tier_offload([0, 2], host, [0, 1])
+        # Corrupt pages 0 and 2 on device, leaving page 1 untouched
+        for i in range(num_layers):
+            for ten in (c.k_pools[i], c.v_pools[i], c.k_scales[i], c.v_scales[i], c.k_zps[i], c.v_zps[i]):
+                if ten is not None:
+                    ten.arr[0] = 0
+                    ten.arr[2] = 0
+        c.tier_restore(host, [0, 1], [0, 2])
+        for i in range(num_layers):
+            kp0, vp0, ks0, vs0, kz0, vz0 = orig[i]
+            assert np.array_equal(c.k_pools[i].arr, kp0)
+            assert np.array_equal(c.v_pools[i].arr, vp0)
+            assert np.array_equal(c.k_scales[i].arr, ks0)
+            assert np.array_equal(c.v_scales[i].arr, vs0)
+            if is_int4:
+                assert np.array_equal(c.k_zps[i].arr, kz0)
+                assert np.array_equal(c.v_zps[i].arr, vz0)
+    finally:
+        host.close()

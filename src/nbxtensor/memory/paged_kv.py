@@ -549,28 +549,36 @@ class PagedKVCache:
                                f"spilled mid-decode — a spilled conversation is not parked")
         return self.length
 
+    def _require_all_layers_placed(self) -> None:
+        """Refuse host-tier access if any layer has not been prefilled onto a device."""
+        if any(d is None or kp is None for d, kp in zip(self.layer_device, self.k_pools)):
+            raise RuntimeError("ZERO FALLBACK: the KV host tier accessed a page before every layer prefilled")
+
     def tier_offload(self, pages, host, host_pages) -> None:
         """Copy device KV pages (and quantization metadata) to host tier pages."""
         if self.kv_quant == "none":
-            from nbxtensor.memory.kv_host_pages import offload_gathered
-            offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)
+            from nbxtensor.memory.kv_host_pages import offload_gathered       # faster than per-layer copies on both
+            offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)   # kinds of card (measured 2026-11-09)
             return
-        for dev in {d for d in self.layer_device if d is not None}:
+        self._require_all_layers_placed()
+        for dev in sorted({int(d) for d in self.layer_device}):
             DeviceAllocator.set_device(dev)
             DeviceAllocator.sync_device()
+        # per-layer/per-tensor copies (unmeasured vs gathered)
         for dev_p, hp in zip(pages, host_pages):
-            view = host.page_view(hp)
-            off = 0
             for i in range(self.num_layers):
-                if self.layer_device[i] is None:
-                    continue
                 DeviceAllocator.set_device(self.layer_device[i])
-                for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
-                    if ten is None:
-                        continue
-                    nb = self._page_bytes(ten)
-                    DeviceAllocator.memcpy(view[off:off + nb].ctypes.data, ten.data_ptr() + int(dev_p) * nb, nb, 2)
-                    off += nb
+                for which, tensors in (
+                    ("k", (self.k_pools[i], self.k_scales[i], self.k_zps[i])),
+                    ("v", (self.v_pools[i], self.v_scales[i], self.v_zps[i])),
+                ):
+                    addr = host.address(hp, i, which)
+                    for ten in tensors:
+                        if ten is None:
+                            continue
+                        nb = self._page_bytes(ten)
+                        DeviceAllocator.memcpy(addr, ten.data_ptr() + int(dev_p) * nb, nb, 2)
+                        addr += nb
 
     def tier_restore(self, host, host_pages, pages) -> None:
         """Restore host tier pages (and quantization metadata) back onto device KV pools."""
@@ -578,21 +586,24 @@ class PagedKVCache:
             from nbxtensor.memory.kv_host_pages import restore_scattered
             restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
             return
+        self._require_all_layers_placed()
         if self.fence is not None:
             self.fence.drain(self)
+        # per-layer/per-tensor copies (unmeasured vs gathered)
         for hp, dev_p in zip(host_pages, pages):
-            view = host.page_view(hp)
-            off = 0
             for i in range(self.num_layers):
-                if self.layer_device[i] is None:
-                    continue
                 DeviceAllocator.set_device(self.layer_device[i])
-                for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
-                    if ten is None:
-                        continue
-                    nb = self._page_bytes(ten)
-                    DeviceAllocator.memcpy(ten.data_ptr() + int(dev_p) * nb, view[off:off + nb].ctypes.data, nb, 1)
-                    off += nb
+                for which, tensors in (
+                    ("k", (self.k_pools[i], self.k_scales[i], self.k_zps[i])),
+                    ("v", (self.v_pools[i], self.v_scales[i], self.v_zps[i])),
+                ):
+                    addr = host.address(hp, i, which)
+                    for ten in tensors:
+                        if ten is None:
+                            continue
+                        nb = self._page_bytes(ten)
+                        DeviceAllocator.memcpy(ten.data_ptr() + int(dev_p) * nb, addr, nb, 1)
+                        addr += nb
 
     def tier_resume(self, length: int) -> None:
         """The sequence holds `length` positions restored from the host: their pages granted, the lengths moved."""
