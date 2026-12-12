@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 import numpy as np
 import pytest
 
@@ -11,63 +12,9 @@ from nbxtensor import (
     Tensor,
     fused_geglu,
     fused_residual_rms_norm,
-    fused_rms_norm_cast,
     fused_swiglu,
 )
 from nbxtensor import nn
-
-
-def _ref_rms_norm(x_f32: np.ndarray, w_f32: np.ndarray, eps: float) -> np.ndarray:
-    inv_rms = 1.0 / np.sqrt(np.mean(x_f32 * x_f32, axis=-1, keepdims=True) + eps)
-    return (x_f32 * inv_rms) * w_f32
-
-
-@pytest.mark.parametrize("dtype", [DType.float16, DType.float32])
-def test_cpu_fused_residual_rms_norm_and_cast(dtype):
-    rng = np.random.default_rng(11)
-    x_np = rng.normal(0.0, 0.4, size=(4, 64)).astype(np.float16 if dtype == DType.float16 else np.float32)
-    r_np = rng.normal(0.0, 0.4, size=(4, 64)).astype(x_np.dtype)
-    w_np = rng.normal(1.0, 0.1, size=(64,)).astype(x_np.dtype)
-
-    x_t = Tensor.from_numpy(x_np, device="cpu")
-    r_t = Tensor.from_numpy(r_np, device="cpu")
-    w_t = Tensor.from_numpy(w_np, device="cpu")
-
-    out, res_out = fused_residual_rms_norm(x_t, r_t, w_t, eps=1e-5, out_dtype=DType.float16)
-    ref_res = x_np.astype(np.float32) + r_np.astype(np.float32)
-    ref_norm = _ref_rms_norm(ref_res, w_np.astype(np.float32), 1e-5)
-
-    assert out.nbx_dtype == DType.float16
-    assert res_out.nbx_dtype == dtype
-    np.testing.assert_allclose(res_out.to(DType.float32).numpy(), ref_res, rtol=1e-2, atol=1e-2)
-    np.testing.assert_allclose(out.to(DType.float32).numpy(), ref_norm, rtol=1e-2, atol=1e-2)
-
-    casted = fused_rms_norm_cast(x_t, w_t, eps=1e-5, out_dtype=DType.float16)
-    assert casted.nbx_dtype == DType.float16
-    np.testing.assert_allclose(
-        casted.to(DType.float32).numpy(),
-        _ref_rms_norm(x_np.astype(np.float32), w_np.astype(np.float32), 1e-5),
-        rtol=1e-2,
-        atol=1e-2,
-    )
-
-
-@pytest.mark.parametrize("approx", ["none", "tanh"])
-def test_cpu_fused_swiglu_and_geglu(approx):
-    rng = np.random.default_rng(17)
-    g_np = rng.normal(0.0, 0.5, size=(3, 48)).astype(np.float32)
-    u_np = rng.normal(0.0, 0.5, size=(3, 48)).astype(np.float32)
-    g_t = Tensor.from_numpy(g_np, device="cpu")
-    u_t = Tensor.from_numpy(u_np, device="cpu")
-
-    sw = fused_swiglu(g_t, u_t)
-    ref_sw = (g_np / (1.0 + np.exp(-g_np))) * u_np
-    np.testing.assert_allclose(sw.numpy(), ref_sw, rtol=1e-5, atol=1e-5)
-
-    ge = fused_geglu(g_t, u_t, approximate=approx)
-    assert ge.shape == g_t.shape
-    assert np.isfinite(ge.numpy()).all()
-    assert hasattr(nbxtensor, "fused_residual_rms_norm") and hasattr(nbxtensor, "fused_rms_norm_cast")
 
 
 def test_fused_ops_zero_fallback_refusals():
@@ -78,9 +25,50 @@ def test_fused_ops_zero_fallback_refusals():
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         fused_geglu(a, a, approximate="bad")
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        fused_rms_norm_cast(a, None, out_dtype=None)
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
         fused_residual_rms_norm(a, b)
+    # CPU tensors are refused by name (no separate NumPy implementation)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        fused_swiglu(a, a)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        fused_geglu(a, a)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        fused_residual_rms_norm(a, a)
+    assert hasattr(nbxtensor, "fused_residual_rms_norm")
+
+
+def test_conv_transpose1d_batched_col2im2d_arg_mapping(monkeypatch):
+    import nbxtensor._impl.ops.conv_wrappers as cw
+    from nbxtensor.backend import launcher as nbx_launcher
+
+    captured = []
+    monkeypatch.setattr(
+        cw,
+        "_ct2d_imports",
+        lambda: (
+            lambda x2d, w2d: SimpleNamespace(shape=(x2d.shape[0], w2d.shape[1]), _device_idx=0, device="cpu"),
+            "col2im1d",
+            "col2im2d",
+            lambda n, t: (n, t),
+            lambda n: 1,
+        ),
+    )
+    monkeypatch.setattr(cw, "_ew_meta", lambda _n: {"BLOCK_SIZE": 64})
+    monkeypatch.setattr(cw, "set_device", lambda _t: None)
+    monkeypatch.setattr(cw._rt, "_cached_device_idx", lambda: 0)
+    monkeypatch.setattr(cw._nt, "empty", lambda shape, **_kw: SimpleNamespace(shape=shape))
+    monkeypatch.setattr(nbx_launcher, "launch", lambda k, grid, *args, **kw: captured.append((k, grid, args, kw)))
+
+    x = Tensor.from_numpy(np.zeros((2, 4, 8), dtype=np.float16), device="cpu")
+    w = Tensor.from_numpy(np.zeros((4, 6, 3), dtype=np.float16), device="cpu")
+    out = cw._conv_transpose1d_gemm(x, w, None, stride=2, padding=1, output_padding=1, dilation=1)
+    assert out.shape == (2, 6, 16)
+    assert len(captured) == 1
+    k, grid, args, kw = captured[0]
+    assert k == "col2im2d"
+    assert grid == (12, 1)
+    # args[2:18] = C_out, KH=1, KW=3, IH=1, IW=8, OW=17, hw_out=17, sh=1, sw=2, ph=0, pw=1, dh=1, dw=1
+    assert args[2:15] == (6, 1, 3, 1, 8, 16, 16, 1, 2, 0, 1, 1, 1)
+    assert kw["TAPS_H"] == 1 and kw["TAPS_W"] == 2
 
 
 @pytest.mark.skipif(os.environ.get("NBX_CARD_TEST") != "1", reason="GPU card test requires NBX_CARD_TEST=1")
@@ -106,10 +94,6 @@ def test_gpu_fused_ops_and_conv_transpose1d_parity(dtype):
     np.testing.assert_allclose(res_out.to(DType.float32).numpy(), sep_res.to(DType.float32).numpy(), rtol=tol, atol=tol)
     np.testing.assert_allclose(out.to(DType.float32).numpy(), sep_norm.to(DType.float32).numpy(), rtol=tol, atol=tol)
 
-    casted = fused_rms_norm_cast(x, w, eps=1e-5, out_dtype=DType.float16)
-    ref_cast = nn.functional.rms_norm(x, (128,), weight=w, eps=1e-5, out_dtype=DType.float16)
-    np.testing.assert_allclose(casted.to(DType.float32).numpy(), ref_cast.to(DType.float32).numpy(), rtol=tol, atol=tol)
-
     sw = fused_swiglu(g, u)
     ref_sw = nn.functional.silu(g) * u
     np.testing.assert_allclose(sw.to(DType.float32).numpy(), ref_sw.to(DType.float32).numpy(), rtol=tol, atol=tol)
@@ -119,7 +103,6 @@ def test_gpu_fused_ops_and_conv_transpose1d_parity(dtype):
         ref_ge = nn.functional.gelu(g, approximate=approx) * u
         np.testing.assert_allclose(ge.to(DType.float32).numpy(), ref_ge.to(DType.float32).numpy(), rtol=tol, atol=tol)
 
-    # conv_transpose1d N=1 and N=2 parity against grouped scatter fallback / CPU
     for batch in (1, 2):
         cx = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(batch, 16, 12)).astype(np.float16), device="cuda:0")
         cw = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(16, 32, 4)).astype(np.float16), device="cuda:0")

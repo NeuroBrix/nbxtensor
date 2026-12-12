@@ -38,7 +38,6 @@ _LAZY = {
     "save_quantized_weight": "nbxtensor.weight_quant",
     "load_quantized_weight": "nbxtensor.weight_quant",
     "fused_residual_rms_norm": "nbxtensor.fused_ops",
-    "fused_rms_norm_cast": "nbxtensor.fused_ops",
     "fused_swiglu": "nbxtensor.fused_ops",
     "fused_geglu": "nbxtensor.fused_ops",
 }
