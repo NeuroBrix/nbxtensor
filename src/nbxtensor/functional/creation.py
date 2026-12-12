@@ -60,35 +60,56 @@ def _scalar_dtype(value):
     return DType.float32
 
 
+_NP_MOD = None
+_DENSE_ENTRY_FN = None
+_PY_KINDS = {"b": "bool", "i": "int64", "u": "int64", "f": "float32", "c": "complex64"}
+
+
 def tensor(data, dtype=None, device=None):
     """A new tensor holding a copy of `data` (a Python scalar, a nested list, or a NumPy array) on `device`. Without
     `dtype`, a NumPy array keeps its dtype and Python data takes torch's (bool -> bool, int -> int64, float ->
     float32, complex -> complex64). A dtype NumPy cannot hold (bfloat16, the float8 formats) is reached from the
     float32 values by the library's cast, as torch converts a Python float through float32 to them. A Tensor is
     refused (`.clone()` copies one)."""
-    import numpy as np
-    from nbxtensor.dtype.itemsize import _dense_entry
-    from nbxtensor.tensor import Tensor
-    if isinstance(data, Tensor):
+    global _NP_MOD, _DENSE_ENTRY_FN, _TENSOR_CLS
+    np = _NP_MOD
+    if np is None:
+        import numpy as np
+        _NP_MOD = np
+    tensor_cls = _TENSOR_CLS
+    if tensor_cls is None:
+        from nbxtensor.tensor import Tensor as tensor_cls
+        _TENSOR_CLS = tensor_cls
+    if isinstance(data, tensor_cls):
         raise TypeError("nbxtensor.tensor: data is already a Tensor; .clone() copies it, .to(dtype) casts it")
     where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.tensor")
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
-        arr = np.array(data, copy=True)
+        # CPU tensors share host memory, so copy on CPU; GPU tensors already copy via H2D memcpy.
+        if where is not None and where.kind == "cpu":
+            arr = np.array(data, copy=True)
+        else:
+            arr = data if data.flags.c_contiguous else np.ascontiguousarray(data)
     else:
         arr = np.asarray(data)
-        kinds = {"b": "bool", "i": "int64", "u": "int64", "f": "float32", "c": "complex64"}
-        if arr.dtype.kind not in kinds:
+        if arr.dtype.kind not in _PY_KINDS:
             raise TypeError(f"nbxtensor.tensor: {type(data).__name__} data of NumPy kind {arr.dtype.kind!r} holds no "
                             f"number")
-        arr = arr.astype(kinds[arr.dtype.kind])
+        arr = arr.astype(_PY_KINDS[arr.dtype.kind])
     if want is not None:
-        numpy_name = _dense_entry(want.name)[1].get("numpy")
+        dense_entry = _DENSE_ENTRY_FN
+        if dense_entry is None:
+            from nbxtensor.dtype.itemsize import _dense_entry as dense_entry
+            _DENSE_ENTRY_FN = dense_entry
+        numpy_name = dense_entry(want.name)[1].get("numpy")
         if numpy_name is None:                                   # bfloat16, float8: through float32, then the cast
-            out = Tensor.from_numpy(np.ascontiguousarray(arr, dtype=np.float32), device=where)
+            out = tensor_cls.from_numpy(np.ascontiguousarray(arr, dtype=np.float32), device=where)
             return out.to(dtype=want)
-        arr = arr.astype(numpy_name)
-    return Tensor.from_numpy(np.ascontiguousarray(arr), device=where)
+        if str(arr.dtype) != numpy_name:
+            arr = arr.astype(numpy_name)
+    if not arr.flags.c_contiguous:
+        arr = np.ascontiguousarray(arr)
+    return tensor_cls.from_numpy(arr, device=where)
 
 
 def from_numpy(arr, device=None, dtype=None):

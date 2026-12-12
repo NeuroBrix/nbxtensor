@@ -269,3 +269,189 @@ def test_conv_transpose2d_and_fold_on_device():
     cols = nF.unfold(img, kernel_size=(2, 2), stride=(2, 2))
     reconstructed = nF.fold(cols, output_size=(6, 8), kernel_size=(2, 2), stride=(2, 2))
     _assert_close_and_log("fold_unfold_identity", reconstructed.numpy(), img_np, rtol=1e-5, atol=1e-5)
+
+
+def _col2im2d_gemm_emulation_fp64(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw):
+    """Exact fp64 emulation of `_conv_transpose2d_gemm` + `col2im2d_kernel`."""
+    import math
+    N, C_in, IH, IW = x.shape
+    _, C_out, KH, KW = weight.shape
+    OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
+    OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
+    x2 = x.transpose(0, 2, 3, 1).reshape(N * IH * IW, C_in)
+    w2 = weight.reshape(C_in, C_out * KH * KW)
+    y = x2 @ w2
+    out = np.zeros((N, C_out, OH, OW), dtype=np.float64)
+    gh, gw = math.gcd(sh, dh), math.gcd(sw, dw)
+    sh_p, sw_p = sh // gh, sw // gw
+    inv_dh = 0 if sh_p == 1 else pow(dh // gh, -1, sh_p)
+    inv_dw = 0 if sw_p == 1 else pow(dw // gw, -1, sw_p)
+    taps_h, taps_w = -(-KH // sh_p), -(-KW // sw_p)
+    for n in range(N):
+        for c in range(C_out):
+            for oh in range(OH):
+                oph_i = oh + ph
+                if oph_i % gh != 0:
+                    continue
+                rh = ((oph_i // gh) * inv_dh) % sh_p
+                for ow in range(OW):
+                    opw_i = ow + pw
+                    if opw_i % gw != 0:
+                        continue
+                    rw = ((opw_i // gw) * inv_dw) % sw_p
+                    acc = 0.0
+                    for jh in range(taps_h):
+                        kh = rh + jh * sh_p
+                        num_h = oph_i - kh * dh
+                        ih = num_h // sh
+                        if kh < KH and num_h >= 0 and ih < IH:
+                            for jw in range(taps_w):
+                                kw = rw + jw * sw_p
+                                num_w = opw_i - kw * dw
+                                iw = num_w // sw
+                                if kw < KW and num_w >= 0 and iw < IW:
+                                    acc += y[((n * IH + ih) * IW + iw), c * (KH * KW) + kh * KW + kw]
+                    out[n, c, oh, ow] = acc
+    if bias is not None:
+        out += bias.reshape(1, C_out, 1, 1)
+    return out
+
+
+def _conv_transpose2d_ref_fp64(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw):
+    """Direct scatter reference for 2-D transposed convolution."""
+    N, C_in, IH, IW = x.shape
+    _, C_out, KH, KW = weight.shape
+    OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
+    OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
+    out = np.zeros((N, C_out, OH, OW), dtype=np.float64)
+    for n in range(N):
+        for ci in range(C_in):
+            for ih in range(IH):
+                for iw in range(IW):
+                    xv = x[n, ci, ih, iw]
+                    for co in range(C_out):
+                        for kh in range(KH):
+                            oh = ih * sh - ph + kh * dh
+                            if 0 <= oh < OH:
+                                for kw in range(KW):
+                                    ow = iw * sw - pw + kw * dw
+                                    if 0 <= ow < OW:
+                                        out[n, co, oh, ow] += xv * weight[ci, co, kh, kw]
+    if bias is not None:
+        out += bias.reshape(1, C_out, 1, 1)
+    return out
+
+
+@pytest.mark.parametrize(
+    "N,C_in,C_out,IH,IW,KH,KW,sh,sw,ph,pw,oph,opw,dh,dw",
+    [
+        (1, 3, 4, 5, 6, 3, 3, 1, 1, 0, 0, 0, 0, 1, 1),
+        (2, 4, 3, 4, 5, 4, 3, 2, 2, 1, 1, 1, 0, 1, 1),
+        (1, 3, 2, 3, 4, 5, 4, 3, 2, 1, 2, 0, 1, 2, 1),
+        (1, 4, 3, 1, 8, 1, 4, 1, 2, 0, 1, 0, 0, 1, 1),
+    ],
+)
+def test_conv_transpose2d_gemm_math_matches_float64_oracle(
+    N, C_in, C_out, IH, IW, KH, KW, sh, sw, ph, pw, oph, opw, dh, dw
+):
+    """Modular congruence col2im2d + GEMM math matches direct transposed-conv scatter in fp64."""
+    rng = np.random.default_rng(123)
+    x = rng.standard_normal((N, C_in, IH, IW), dtype=np.float64)
+    w = rng.standard_normal((C_in, C_out, KH, KW), dtype=np.float64)
+    b = rng.standard_normal((C_out,), dtype=np.float64)
+    got = _col2im2d_gemm_emulation_fp64(x, w, b, sh, sw, ph, pw, oph, opw, dh, dw)
+    ref = _conv_transpose2d_ref_fp64(x, w, b, sh, sw, ph, pw, oph, opw, dh, dw)
+    np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-12)
+
+
+def test_col2im2d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
+    """_col2im2d_recipe provides every non-constexpr param of col2im2d_kernel."""
+    import inspect
+    from nbxtensor._impl.ops.conv_transpose2d import _col2im2d_recipe, col2im2d_kernel
+    from nbxtensor._impl.ops import elementwise_launch as el
+
+    monkeypatch.setattr(el, "per_tile", lambda n, times=1: max(1, (n + 255) // 256))
+    expected = {
+        p.name for p in inspect.signature(col2im2d_kernel.fn).parameters.values()
+        if p.name not in ("BLOCK_SIZE", "TAPS_H", "TAPS_W")
+    }
+
+    class _DummySpec:
+        n = 1024
+
+        def attr(self, name):
+            if name in ("TAPS_H", "TAPS_W"):
+                return (name, 2)
+            return ""
+
+        def int(self, name, default=1):
+            return default
+
+        def carry(self, name, v):
+            return v
+
+        def buf(self, name, size):
+            return (name, size)
+
+    args, grid = _col2im2d_recipe(_DummySpec())
+    assert set(args.keys()) == expected
+    assert len(grid) == 2
+
+
+def test_tensor_cpu_copies_while_gpu_avoids_redundant_host_copy(monkeypatch):
+    """nt.tensor copies on CPU to isolate mutations, but skips extra host copy before GPU H2D memcpy."""
+    import nbxtensor as nt
+    from nbxtensor.tensor import Tensor
+
+    src = np.arange(16, dtype=np.float32).reshape(4, 4)
+    t_cpu = nt.tensor(src, device="cpu")
+    src[0, 0] = 999.0
+    assert float(t_cpu.numpy()[0, 0]) == 0.0
+
+    seen = []
+    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, dtype=None, device=None: seen.append((arr, device)) or "OK"))
+    gpu_arr = np.ones((4, 4), dtype=np.float16)
+    res = nt.tensor(gpu_arr, device="cuda:0")
+    assert res == "OK"
+    assert seen[0][0] is gpu_arr
+
+
+_ORACLE_CASES = [
+    (1, 3, 4, 5, 6, 3, 3, 1, 1, 0, 0, 0, 0, 1, 1),
+    (2, 4, 3, 4, 5, 4, 3, 2, 2, 1, 1, 1, 0, 1, 1),
+    (1, 3, 2, 3, 4, 5, 4, 3, 2, 1, 2, 0, 1, 2, 1),
+    (1, 4, 3, 1, 8, 1, 4, 1, 2, 0, 1, 0, 0, 1, 1),
+]
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA device required")
+@pytest.mark.parametrize("dtype_name,atol,rtol", [
+    ("float32", 1e-4, 1e-4),
+    ("float16", 2e-2, 2e-2),
+    ("bfloat16", 5e-2, 5e-2),
+])
+@pytest.mark.parametrize("N,C_in,C_out,IH,IW,KH,KW,sh,sw,ph,pw,oph,opw,dh,dw", _ORACLE_CASES)
+def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
+    dtype_name, atol, rtol,
+    N, C_in, C_out, IH, IW, KH, KW, sh, sw, ph, pw, oph, opw, dh, dw,
+):
+    """Real nF.conv_transpose2d kernel matches fp64 reference across fp32/fp16/bf16, dilation/stride inv_d, output_padding, N=2, and 1xW."""
+    rng = np.random.default_rng(123)
+    x_np = rng.standard_normal((N, C_in, IH, IW), dtype=np.float64)
+    w_np = rng.standard_normal((C_in, C_out, KH, KW), dtype=np.float64)
+    b_np = rng.standard_normal((C_out,), dtype=np.float64)
+    ref = _conv_transpose2d_ref_fp64(x_np, w_np, b_np, sh, sw, ph, pw, oph, opw, dh, dw)
+
+    nbx_dt = getattr(nt.DType, dtype_name)
+    src_dt = np.float16 if dtype_name == "float16" else np.float32
+    x = nt.from_numpy(x_np.astype(src_dt)).to("cuda").to(nbx_dt)
+    w = nt.from_numpy(w_np.astype(src_dt)).to("cuda").to(nbx_dt)
+    b = nt.from_numpy(b_np.astype(src_dt)).to("cuda").to(nbx_dt)
+
+    y = nF.conv_transpose2d(
+        x, w, b,
+        stride=(sh, sw), padding=(ph, pw), output_padding=(oph, opw),
+        groups=1, dilation=(dh, dw),
+    )
+    got = y.to(nt.DType.float32).numpy()
+    np.testing.assert_allclose(got, ref, rtol=rtol, atol=atol)

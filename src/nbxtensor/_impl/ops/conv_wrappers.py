@@ -1,6 +1,7 @@
 """Convolution and pooling wrappers: conv1d/2d/3d (strided, depthwise, transposed, chunked), im2col, pooling. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
+import functools
 import nbxtensor.tensor as _nt
 import os
 import triton
@@ -275,8 +276,9 @@ def conv_transpose_wrapper(
 ):
     """Transposed convolution — aten::convolution(transposed=True).
 
-    Handles 1D (groups == 1 via GEMM + `col2im1d_kernel`, groups > 1 via H=1
-    unsqueeze + scatter kernel) and 2D (4D tensors via scatter kernel). Weight
+    Handles 1D and 2D with groups == 1 via GEMM (`_conv_transpose1d_gemm` /
+    `_conv_transpose2d_gemm`) + `col2im1d_kernel` / `col2im2d_kernel`, and
+    grouped (`groups > 1`) 1D/2D via `conv_transpose2d_kernel` (scatter). Weight
     layout matches PyTorch ConvTranspose: (C_in, C_out/groups, *K). fp32
     accumulation, R33-pure: Tensor + Triton only.
 
@@ -291,22 +293,22 @@ def conv_transpose_wrapper(
         return _conv_transpose1d_gemm(
             x, weight, bias, _d(stride), _d(padding), _d(output_padding), _d(dilation),
         )
+    if not is_1d and groups == 1:
+        sh, sw = _pair2(stride)
+        ph, pw = _pair2(padding)
+        dh, dw = _pair2(dilation)
+        oph, opw = _pair2(output_padding)
+        return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw)
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
-        def _s(v):
-            return v[0] if isinstance(v, (list, tuple)) else v
-        sh, sw = 1, _s(stride)
-        ph, pw = 0, _s(padding)
-        dh, dw = 1, _s(dilation)
-        oph, opw = 0, _s(output_padding)
+        sh, sw = 1, _d(stride)
+        ph, pw = 0, _d(padding)
+        dh, dw = 1, _d(dilation)
+        oph, opw = 0, _d(output_padding)
     else:
-        def _hw(v):
-            if isinstance(v, (list, tuple)):
-                return (v[0], v[1] if len(v) > 1 else v[0])
-            return (v, v)
-        sh, sw = _hw(stride); ph, pw = _hw(padding)
-        dh, dw = _hw(dilation); oph, opw = _hw(output_padding)
+        sh, sw = _pair2(stride); ph, pw = _pair2(padding)
+        dh, dw = _pair2(dilation); oph, opw = _pair2(output_padding)
 
     # dtype alignment NARROWING (mirror conv2d_wrapper; fp32 accum in-kernel)
     x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
@@ -347,9 +349,37 @@ def conv_transpose_wrapper(
     return output
 
 
+_CT2D_IMPORTS = None
+
+
+def _ct2d_imports():
+    global _CT2D_IMPORTS
+    if _CT2D_IMPORTS is None:
+        from nbxtensor.functional.linear import matmul
+        from nbxtensor._impl.ops.conv_transpose2d import col2im1d_kernel, col2im2d_kernel
+        from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
+        _CT2D_IMPORTS = (matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile)
+    return _CT2D_IMPORTS
+
+
+def _pair2(v):
+    if isinstance(v, (list, tuple)):
+        return (v[0], v[1] if len(v) > 1 else v[0])
+    return (v, v)
+
+
+@functools.lru_cache(maxsize=256)
+def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int, int, int]:
+    g = math.gcd(stride, dilation)
+    s_prime = stride // g
+    inv_d = 0 if s_prime == 1 else pow(dilation // g, -1, s_prime)
+    taps = -(-ksize // s_prime)
+    return (g, s_prime, inv_d, taps)
+
+
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1):
     """A 1-D transposed convolution (groups 1) as a GEMM and an overlap-add: Y = x^T [L_in, C_in] @
-    W [C_in, C_out * K] through `mm` (the matrix unit where the profile declares one) — the length on the GEMM's rows,
+    W [C_in, C_out * K] through `matmul` (the matrix unit where the profile declares one) — the length on the GEMM's rows,
     the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the
     reference Apple Silicon host 2026-11-03) — then `col2im1d_kernel` gathers each output position's valid taps for
     any `stride >= 1`, `padding >= 0`, `output_padding >= 0`, and `dilation >= 1`. The scatter kernel looped over every
@@ -357,9 +387,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     (768 -> 384 channels, K 16, stride 8: 103 ms against 0.34 ms; torch eager 0.21 ms — the kernel-level benchmark,
     2026-11-03). Same narrowing and output dtype as `conv_transpose_wrapper`; `launch_keys.conv_launches` derives the
     GEMM's keys."""
-    from nbxtensor._impl.ops.linalg_wrappers import mm
-    from nbxtensor._impl.ops.conv_transpose2d import col2im1d_kernel
-    from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
+    _matmul, col2im1d_kernel, _col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
     x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
     w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
     if x_nbx != w_nbx:
@@ -372,22 +400,63 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
     out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
     output = _nt.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
-    w_2d = weight.contiguous().reshape(C_in, C_out * K)
-    x_c = x.contiguous()
-    g = math.gcd(stride, dilation)
-    s_prime = stride // g
-    d_prime = dilation // g
-    inv_d = 0 if s_prime == 1 else pow(d_prime, -1, s_prime)
-    taps = -(-K // s_prime)
+    w_c = weight if getattr(weight, "_contig", False) else weight.contiguous()
+    w_2d = w_c.reshape(C_in, C_out * K)
+    x_c = x if getattr(x, "_contig", False) else x.contiguous()
+    g, s_prime, inv_d, taps = _col2im_congruence(stride, dilation, K)
     meta = _ew_meta(C_out * L_out)          # a gather of TAPS loads per element: the element-wise class's certified tile
     for n in range(N):
-        y = mm(x_c[n].t().contiguous(), w_2d)                           # [L_in, C_out * K]
+        y = _matmul(x_c[n].t().contiguous(), w_2d)                      # [L_in, C_out * K]
         set_device(y)
         col2im1d_kernel[ew_grid_of(C_out, per_tile(L_out))](
             y, output[n], C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
             TAPS=taps, **meta)
     if bias is not None:
         output = _conv_bias_inplace(output.unsqueeze(2), bias).squeeze(2)
+    return output
+
+
+def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1):
+    """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
+    _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
+    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
+    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    if x_nbx != w_nbx:
+        _order = (DType.float16, DType.bfloat16, DType.float32)
+        narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
+        x = x.to(narrowest) if x_nbx != narrowest else x
+        weight = weight.to(narrowest) if w_nbx != narrowest else weight
+    N, C_in, IH, IW = x.shape
+    _, C_out, KH, KW = weight.shape
+    OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
+    OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
+    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=out_dtype)
+    x_c = x if getattr(x, "_contig", False) else x.contiguous()
+    w_c = weight if getattr(weight, "_contig", False) else weight.contiguous()
+    if N == 1:
+        x_2d = x_c.reshape(C_in, IH * IW).transpose(0, 1).contiguous()
+    else:
+        x_2d = x_c.reshape(N, C_in, IH * IW).transpose(1, 2).contiguous().reshape(N * IH * IW, C_in)
+    w_2d = w_c.reshape(C_in, C_out * KH * KW)
+    y = _matmul(x_2d, w_2d)
+    gw, sw_prime, inv_dw, taps_w = _col2im_congruence(sw, dw, KW)
+    meta = _ew_meta(N * C_out * OH * OW)
+    set_device(y)
+    if N == 1 and IH == 1 and KH == 1 and sh == 1 and ph == 0 and oph == 0 and dh == 1:
+        col2im1d_kernel[ew_grid_of(C_out, per_tile(OW))](
+            y, output, C_out, KW, IW, OW, sw, pw, dw, gw, sw_prime, inv_dw,
+            TAPS=taps_w, **meta,
+        )
+    else:
+        gh, sh_prime, inv_dh, taps_h = _col2im_congruence(sh, dh, KH)
+        col2im2d_kernel[ew_grid_of(N * C_out, per_tile(OH * OW))](
+            y, output, C_out, KH, KW, IH, IW, OW, OH * OW,
+            sh, sw, ph, pw, dh, dw, gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
+            TAPS_H=taps_h, TAPS_W=taps_w, **meta,
+        )
+    if bias is not None:
+        output = _conv_bias_inplace(output, bias)
     return output
 
 
