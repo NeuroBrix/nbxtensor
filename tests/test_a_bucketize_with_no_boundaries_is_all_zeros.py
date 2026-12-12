@@ -1,7 +1,7 @@
 """A bucketize over an empty boundary vector answers all zeros, as torch.bucketize does, and launches nothing.
 
 For a vision-tower position-bucketing key over `cu_seqlens[1:-1]` (inner frame boundaries): a 5-frame video has 4,
-while a one-image request has none — a (0,) tensor whose address is 0, where the Metal driver refused the
+while a one-image request has none - a (0,) tensor whose address is 0, where the Metal driver refused the
 null pointer ("Failed at aten.bucketize::0 ... handed a null pointer parameter"). Before the fix the empty cases
 fail on Metal; every case checks numpy's searchsorted, which bucketize is.
 """

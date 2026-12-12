@@ -1,8 +1,8 @@
 """No weight copy after load (the copy lever, 2026-09-07). The matmul wrapper walks a
 pre-transposed weight by its strides instead of materialising it once per prefill; the GEMV
 wrapper takes a row-contiguous matrix and a strided vector as they are, and copies a matrix
-whose rows are strided exactly once, saying why; RoPE's per-layer cast of the step's tables stays, justified in its line. Every path stays byte-identical to the copying one — the same tile math on the same
-numbers — which is what these tests measure, with the launcher counted."""
+whose rows are strided exactly once, saying why; RoPE's per-layer cast of the step's tables stays, justified in its line. Every path stays byte-identical to the copying one - the same tile math on the same
+numbers - which is what these tests measure, with the launcher counted."""
 from __future__ import annotations
 
 import ctypes
@@ -139,10 +139,10 @@ def _act16(M, K, seed=5):
 @pytest.mark.parametrize("M", [1, 4, 16, 64])
 def test_fp16_activation_is_widened_in_registers_not_materialised(M, monkeypatch):
     """On a card without native bf16 the fp16 activation used to be copied to fp32 before every
-    matmul; the kernels widen it on load now — the same numbers, no copy. The reference is the
+    matmul; the kernels widen it on load now - the same numbers, no copy. The reference is the
     same kernel handed the pre-widened activation (the former path, still reachable).
     The same numbers AT THE SAME LAUNCH CONFIG: the two activations are two autotune keys, and on a cache that holds
-    neither (no certified setting at this test's shape) each was swept on its own and could seat another config —
+    neither (no certified setting at this test's shape) each was swept on its own and could seat another config -
     another summation order, one ulp apart (M = 1 and 4). The GEMV is held to one candidate."""
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel
     monkeypatch.setattr(gemv_vec_kernel, "configs", gemv_vec_kernel.configs[:1])
@@ -258,7 +258,7 @@ def test_a_cast_of_a_strided_source_is_one_launch():
 
 def test_copy_into_a_strided_view_broadcasts_the_source():
     """`buf[:, :3] = row` with a (3,) row: torch's copy_ semantics, the source broadcast by a
-    stride 0 — no read past the source, one launch."""
+    stride 0 - no read past the source, one launch."""
     buf = Tensor.from_numpy(np.zeros((4, 8), dtype=np.float32))
     row = Tensor.from_numpy(np.array([1.0, 2.0, 3.0], dtype=np.float32))
     # warm: a fresh process proves an element-wise variant at its first launch, a launch of its own;
@@ -304,7 +304,7 @@ def test_decode_attention_reads_a_wider_q_in_the_cache_dtype_without_a_copy(monk
     """The KV cache asks for Q in its dtype: on the vector decode route the kernel rounds the
     fp32 Q on load; the bytes are those of casting Q to fp16 first, with no copy launched.
     The same bytes AT THE SAME LAUNCH CONFIG: an fp32 Q and an fp16 Q are two autotune keys, and on a cache that holds
-    neither each was swept on its own and could seat another config — another summation order, one ulp apart (V100
+    neither each was swept on its own and could seat another config - another summation order, one ulp apart (V100
     16 GB, 2026-11-15: 8 warps against 4, one element of 512). The vector decode kernel is held to one candidate, as the
     fp16-widening cell holds the GEMV."""
     from nbxtensor._impl.ops.decode_attn_vec import decode_attn_vec_split_kernel
@@ -331,8 +331,8 @@ def test_decode_attention_reads_a_wider_q_in_the_cache_dtype_without_a_copy(monk
 @pytest.mark.parametrize("op", ["add", "mul", "sub", "div"])
 def test_a_broadcast_or_strided_binary_operand_is_read_by_its_strides(op):
     """A conv bias (C,) over an (N, C, H, W) image, an adaLN vector (B, 1, D) over (B, S, D),
-    and a transposed operand: the strided kernels read them in place — no expand+contiguous
-    transient, no copy launched — with the bytes of the flat kernel on materialised operands."""
+    and a transposed operand: the strided kernels read them in place - no expand+contiguous
+    transient, no copy launched - with the bytes of the flat kernel on materialised operands."""
     from nbxtensor._impl.ops.add import add_forward_kernel
     from nbxtensor._impl.ops.mul import mul_forward_kernel
     from nbxtensor._impl.ops.sub import sub_forward_kernel
@@ -373,8 +373,8 @@ def test_a_broadcast_or_strided_binary_operand_is_read_by_its_strides(op):
 @pytest.mark.parametrize("M", [16, 64])
 def test_addmm_takes_the_activation_weight_and_bias_as_they_are(M):
     """addmm on the card without native bf16: the fp16 activation is widened in registers, the
-    pre-transposed fp16 weight walked by its strides, the fp16 bias widened on load — no copy
-    launched — with the bytes of the path that copied all three beforehand."""
+    pre-transposed fp16 weight walked by its strides, the fp16 bias widened on load - no copy
+    launched - with the bytes of the path that copied all three beforehand."""
     N, K = 96, 80
     a = _act(M, K).to(DType.float16)                     # an fp16 activation
     w = _weight(N, K)                                       # (N, K) fp16, the loader's layout
@@ -397,7 +397,7 @@ def test_addmm_takes_the_activation_weight_and_bias_as_they_are(M):
 
 def test_a_mixed_dtype_contiguous_add_casts_exactly_once():
     """An fp16 residual added to an fp32 stream (the same shape, both contiguous) takes the flat
-    path after ONE widening cast — the strided preparation hands its aligned operands on instead
+    path after ONE widening cast - the strided preparation hands its aligned operands on instead
     of the caller casting again (45 extra casts a token on TinyLlama, 2026-09-08)."""
     rng = np.random.default_rng(10)
     a = Tensor.from_numpy(rng.standard_normal((4, 64)).astype(np.float32))
@@ -457,7 +457,7 @@ def test_rms_norm_stores_fp16_through_the_protected_conversion():
 
 @pytest.mark.parametrize("op", ["add", "mul"])
 def test_a_strided_tensor_with_a_host_scalar_is_read_by_its_strides(op):
-    """`1 + scale` on a chunk of the adaLN vector — a (2, 1, 48) slice of (2, 6, 48) — used to be
+    """`1 + scale` on a chunk of the adaLN vector - a (2, 1, 48) slice of (2, 6, 48) - used to be
     copied contiguous first; the strided scalar kernel reads it in place, with the flat scalar
     kernel's bytes. A scalar on the left is normalised the same way."""
     from nbxtensor._impl.ops.add import add_scalar_kernel

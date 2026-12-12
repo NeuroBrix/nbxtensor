@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""The device-key census: every key of a vendor file the nbxtensor LIBRARY reads — the list that splits a vendor file
+"""The device-key census: every key of a vendor file the nbxtensor LIBRARY reads - the list that splits a vendor file
 into the library's device file (`nbxtensor/backend/devices/<vendor>/<arch>.yml`) and the engine's policy file
 (`config/vendors/<vendor>/<arch>.yml`), one key list for every vendor (API.md section 11).
 
 Three passes, unioned:
-- static: the library's code read with `ast` — `_arch_param("section", "key", ...)`, `vendor_param(v, a, "section",
+- static: the library's code read with `ast` - `_arch_param("section", "key", ...)`, `vendor_param(v, a, "section",
   "key", ...)`, and chains `.get("a").get("b")` / `["a"]["b"]` on a vendor configuration;
 - named: every key of a vendor file (top level, or a section's key) whose name the library's code spells as a string
-  literal — a reader the tests do not reach, or one that copies a section before reading it;
+  literal - a reader the tests do not reach, or one that copies a section before reading it;
 - dynamic: the keys the library actually read while a test run went through it (`device_key_trace.py`).
 
     python3 nbxtensor/tools/device_key_census.py --vendors src/neurobrix/config/vendors --trace <trace file> \\
@@ -66,14 +66,14 @@ def static_keys() -> set:
 
 
 def _vendor_files(vendors_dir: Path):
-    """Every vendor file of both halves: the application's (`vendors_dir`) and the library's device files — a key the
+    """Every vendor file of both halves: the application's (`vendors_dir`) and the library's device files - a key the
     split already moved is still a key the library reads, so the census never shrinks as the split goes."""
     return sorted(vendors_dir.glob("*/*.yml")) + sorted((LIB / "backend" / "devices").glob("*/*.yml"))
 
 
 def vendor_sections(vendors_dir: Path) -> set:
     """Every top-level key some vendor file carries (a static chain whose first key is none of them read another
-    configuration — a launch config's `num_warps`, a call's `kwargs`)."""
+    configuration - a launch config's `num_warps`, a call's `kwargs`)."""
     import yaml
     tops = set()
     for f in _vendor_files(vendors_dir):

@@ -1,6 +1,6 @@
 """The small-M GEMM runs its certified configuration (workstream 1): the key the SIMT GEMV (`mv_wrapper`, which
 `mm` and `matmul` reach at M <= 4 and on a vector) and `addmv_wrapper` (which `addmm` reaches at M <= 4) form at the
-launch (`triton/autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes —
+launch (`triton/autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes -
 the functions the derived census calls. On the device: every route, shape and dtype pair below.
 
 Injection (seen red, then restored green, 2026-10-22): `mm_launches` keyed on the activation where the GEMV reads the
@@ -90,7 +90,7 @@ def test_the_small_m_addmm_launch_is_its_key(monkeypatch, M, K, N, a_dt, b_dt, b
 def test_under_the_fp16_contract_the_small_m_launch_and_its_key_store_fp16(monkeypatch, M, K, N):
     """The derived census's key function takes the component's contract (`contract_half`), as the launch does
     through the active flag: under it an fp16 GEMM stores fp16 on hardware without native bf16 (the aligned Triton
-    branch, 2026-10-26). Seen red on e5aa3894: the census keyed fp32 stores while the runtime launched fp16 ones —
+    branch, 2026-10-26). Seen red on e5aa3894: the census keyed fp32 stores while the runtime launched fp16 ones -
     17 gate cells refused their keys (KeyNotCertified)."""
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel as K_
     seen = _capture(monkeypatch, K_)

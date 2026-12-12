@@ -6,7 +6,7 @@ Before (2026-11-13): the certifier built `<backend>-<arch>` from `backend.launch
 read `DeviceAllocator.pool_stats` directly (the red line: the library asks the library through its public names).
 
 What this test does if the code is wrong: a door missing, a name built from another field, a counter set handed out
-as the pool's own dict, or a driver's refusal swallowed — red.
+as the pool's own dict, or a driver's refusal swallowed - red.
 
 Run: python -m pytest nbxtensor/tests/test_the_compile_target_and_the_pool_s_counters_are_read_through_the_doors.py
 """

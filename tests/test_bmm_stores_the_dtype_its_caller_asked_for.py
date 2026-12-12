@@ -8,7 +8,7 @@ caller's product: fp16 under the contract above the decode rows, as `mm` and `ad
 already do. The census key (`bmm_launches`) and the wrapper ask the same function, `bmm_out`.
 
 What it would do if the claim were wrong: under no native bf16 and the contract, a (B, 5, K) fp16 product is stored
-fp32 — red, both on the rule and on the wrapper's real output."""
+fp32 - red, both on the rule and on the wrapper's real output."""
 import dataclasses
 
 import numpy as np

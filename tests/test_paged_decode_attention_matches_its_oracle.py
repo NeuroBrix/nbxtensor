@@ -3,10 +3,10 @@
 The kernels are born under the correctness-oracle gate class (an oracle proves we are right; a byte gate only that we
 repeat ourselves). What each test would do if the code were wrong:
   1. the read through a SHUFFLED page table equals the float64 attention over the sequence's own positions: a kernel
-     that ignored the table (read pages in order) or mis-addressed a tile inside a page reads other positions — red;
+     that ignored the table (read pages in order) or mis-addressed a tile inside a page reads other positions - red;
   2. pages the table does not name are filled with NaN: a read past a sequence's length or through a -1 entry turns the
-     output NaN — red;
-  3. a batch of different lengths in one launch: a kernel that read the longest length for every row reads NaN pages —
+     output NaN - red;
+  3. a batch of different lengths in one launch: a kernel that read the longest length for every row reads NaN pages -
      red;
   4. every declared tile candidate (each divides the page) gives the oracle's answer; a tile that does not divide the
      page is refused by name before any launch;
@@ -158,7 +158,7 @@ def test_the_append_writes_exactly_the_slots_the_mapping_names():
 def test_a_launch_sized_at_an_earlier_length_still_reads_every_position():
     """A replayed decode re-launches the kernel with the arguments its recorded step had: the length the host passed
     then (`max_seq_len`) is stale while the device's `seq_lens` has grown. The split count only moves every
-    PAGED_DECODE_SPLIT_POSITIONS positions, so the read must size its splits from the device lengths — sized from the
+    PAGED_DECODE_SPLIT_POSITIONS positions, so the read must size its splits from the device lengths - sized from the
     stale figure, the newest positions fell past the last split and a replayed TinyLlama stopped attending to them
     (2026-10-28). Red on a kernel that takes the split length from the host."""
     from nbxtensor._impl.ops.paged_decode_attn import (PAGED_DECODE_SPLIT_POSITIONS, PAGED_DECODE_MAX_SPLITS,

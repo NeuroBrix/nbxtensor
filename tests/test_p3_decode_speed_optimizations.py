@@ -23,7 +23,7 @@ from nbxtensor.backend import replay_graph as RG
 
 
 # ---------------------------------------------------------------------------
-# 1. CUDA Graph Replay — GPU-side event synchronization (mocked driver API)
+# 1. CUDA Graph Replay - GPU-side event synchronization (mocked driver API)
 # ---------------------------------------------------------------------------
 
 
@@ -306,7 +306,7 @@ def test_frozen_plan_direct_actions_uses_metal_batch_when_enabled(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 3. Generic Fused Primitives (F1 / F3 / F4) — AST/signature + CPU reference
+# 3. Generic Fused Primitives (F1 / F3 / F4) - AST/signature + CPU reference
 # ---------------------------------------------------------------------------
 
 

@@ -5,7 +5,7 @@ an arena's slots dropped after their devices drain. The NeuroBrix engine did eac
 
 What this test would do if the code were wrong: a device left unsynchronised before the references drop, another
 library's weights cleared, the pool not emptied, a second load's arenas replacing the first's (or an empty one doing
-so), an arena cleared before its devices synchronise — RED."""
+so), an arena cleared before its devices synchronise - RED."""
 import gc
 
 import numpy as np

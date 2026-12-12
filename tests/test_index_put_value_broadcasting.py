@@ -106,7 +106,7 @@ def cpu_index_put(monkeypatch):
 @pytest.mark.parametrize(
     "x_shape, idx_arr, val_shape, accumulate",
     [
-        # (tail,) -> (N, tail) — exact Z-Image-Turbo_v2 pattern
+        # (tail,) -> (N, tail) - exact Z-Image-Turbo_v2 pattern
         ((10, 8), np.array([1, 4, 7], dtype=np.int64), (8,), False),
         ((10, 8), np.array([1, 4, 7], dtype=np.int64), (8,), True),
         # (1, tail) -> (N, tail)

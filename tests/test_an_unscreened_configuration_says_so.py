@@ -1,7 +1,7 @@
 """A configuration seated without an oracle is recorded as what it is.
 
 The owner's ruling, 2026-09-12: the bare consensus screen may go on ranking by
-speed — the library must never refuse to run — but it may no longer produce a
+speed - the library must never refuse to run - but it may no longer produce a
 verdict that reads as a validation. The distinction to hold is between *"this
 configuration was validated"* and *"this configuration was the fastest among
 candidates nobody verified"*. Until this record existed the two were written the
@@ -9,7 +9,7 @@ same way and read the same way.
 
 Three things this pins, because the ruling has three parts:
 
-* the seating still happens — nothing here refuses to run;
+* the seating still happens - nothing here refuses to run;
 * the provenance is recorded and says plainly what it is;
 * it cannot reach the certified directory, which is a different path filled only
   by certified tuning and its own fp64 oracle.
@@ -143,7 +143,7 @@ def test_the_provider_sees_the_launch_kwargs_not_only_the_positional_arguments()
 
     # and the real provider merges them: a conv key whose constexprs come only
     # through meta reaches the reference (which then refuses on the fake
-    # operands — the point is that it got past the KeyError)
+    # operands - the point is that it got past the KeyError)
     calls = []
     orig = S.ORACLES["conv2d.forward"]
     S.ORACLES["conv2d.forward"] = ((lambda named: calls.append(sorted(named)) or None), orig[1])
@@ -178,7 +178,7 @@ def test_the_screen_deduplicates_by_the_shape_key_not_the_constexpr_key():
     # `screen_configs` is a thin wrapper since 2026-09-17 (it releases the
     # allocator pool in a `finally` after every sweep); the dedup lives in the
     # body it delegates to. Inspecting the wrapper found none of this and the
-    # test failed while the behaviour was unchanged — so it reads the body, and
+    # test failed while the behaviour was unchanged - so it reads the body, and
     # asserts the wrapper really is only a wrapper.
     body = getattr(launcher, "_screen_configs", launcher.screen_configs)
     src = inspect.getsource(body)

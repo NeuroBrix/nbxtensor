@@ -1,4 +1,4 @@
-"""A windowed oracle refuses to compute the whole float64 reference — that is what stopped a
+"""A windowed oracle refuses to compute the whole float64 reference - that is what stopped a
 certifier holding 155 GB of host memory (2026-09-21 23:32). It was still handed the whole
 RESULT: the windows were cut after the crossing, so every candidate configuration copied the
 kernel's entire output to the host so that three small windows could be read out of it. On a
@@ -7,7 +7,7 @@ certifier's own record shows it: `runs` 37.9 s against `bench` 2.7 s on keys who
 takes milliseconds.
 
 The windows are now cut on the tensor where it lives. This test pins that the cut is the SAME
-one — the comparison must not change, only where the bytes are read — and that a window cut
+one - the comparison must not change, only where the bytes are read - and that a window cut
 wrongly is loud rather than silent.
 
 What this test would do if the code were wrong: a device cut at the wrong offset yields values
@@ -15,7 +15,7 @@ that do not match the reference, so the deviation leaves the tolerance and the l
 fails; a cut of the wrong SHAPE makes the comparison return inf and the first cases fail.
 
 Shapes: the convolution window is [1, 8, 4, 5] out of a 3x8x16x20 output, taken at the last
-batch element's bottom-right corner — the corner is where a wrong tiling shows and where an
+batch element's bottom-right corner - the corner is where a wrong tiling shows and where an
 off-by-one in the cut would be invisible if the window were taken at the origin. The matrix
 windows are rows 0-2 and 5-7 of an 8x6 product, and the same rows of a batched 4x8x6 one,
 because the row cut is the one that has to know its tensor's rank.

@@ -1,12 +1,12 @@
 """A host-resident stacked expert slab crosses to the device ONCE and WHOLE when the op's caller fetches it through
 `ops.moe_fused.StackedSlabPromotion`, which then says the call's weights live for this call only; and a call whose
-weights live for it alone never enters — nor is served from — the pointer-table cache
+weights live for it alone never enters - nor is served from - the pointer-table cache
 (`memory.pointer_tables.tables_for_call`): a reused address meeting a stale table reads another tensor's memory (zeros
 on Metal, in silence).
 
 What this test would do if the code were wrong: a promotion that copies per view, or not at all, or forgets to say
-`per_call` — RED on the transfers or the flag; a resident slab promoted — RED; a per-call table cached, or a per-call
-call served the cached table — RED on the cache. No card: host memory stands in for the device allocator, in a
+`per_call` - RED on the transfers or the flag; a resident slab promoted - RED; a per-call table cached, or a per-call
+call served the cached table - RED on the cache. No card: host memory stands in for the device allocator, in a
 subprocess (the fake addresses must never reach the real allocator's free).
 """
 from __future__ import annotations

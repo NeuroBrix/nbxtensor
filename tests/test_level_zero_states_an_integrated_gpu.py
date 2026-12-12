@@ -1,13 +1,13 @@
 """What an Intel GPU states of itself through Level Zero, asked card-less against a stand-in loader: whether it is
 integrated with the host (ZE_DEVICE_PROPERTY_FLAG_INTEGRATED = ZE_BIT(0), ze_api.h v1.20-r1.20.41), the memory its heaps
-hold, its largest single allocation (maxMemAllocSize) and its PCI id — what an application's first-launch detection
+hold, its largest single allocation (maxMemAllocSize) and its PCI id - what an application's first-launch detection
 describes a unified device with. The device file of a PCI id is found without raising (`device_files.for_pci_id`), the
 display controllers of the PCI bus are listed for any vendor (`install_help.pci_display_devices`), and the unified fact
 of the current Level Zero device is the device's (`device_facts.host_shares_memory_with_device`).
 
 What this test does if the code were wrong: the integrated flag read from another bit, the heaps not summed, the
 allocation limit from another field, a loader-less machine answered with [] instead of None, a PCI id matched to no file
-or to the wrong one, a display class other than 0x0300 dropped — red."""
+or to the wrong one, a display class other than 0x0300 dropped - red."""
 import pytest
 
 from nbxtensor.backend import device_files, install_help

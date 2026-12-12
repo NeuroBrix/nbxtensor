@@ -4,7 +4,7 @@ or values whose heads were repeated for grouped-query attention read back as the
 interceptor called its own copies (triton/kv_cache.py) until 2026-11-12.
 
 What this test would do if the code were wrong: a recorded layout overridden by the shape, a square K guessed, a K
-already in order transposed, a group read at another head than its first or a head of another group — RED."""
+already in order transposed, a group read at another head than its first or a head of another group - RED."""
 import numpy as np
 import pytest
 

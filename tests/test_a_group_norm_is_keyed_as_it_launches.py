@@ -1,10 +1,10 @@
 """The group norm runs its certified configuration (chantier 1): `group_norm_wrapper` launches
-`group_norm_forward_kernel` with the key `launch_keys.group_norm_launches` computes from shapes, flags and dtypes —
-the function the derived census calls — and its result is the fp64 group norm's.
+`group_norm_forward_kernel` with the key `launch_keys.group_norm_launches` computes from shapes, flags and dtypes -
+the function the derived census calls - and its result is the fp64 group norm's.
 
-What this test would do if the code were wrong: the wrapper launching a fixed chunk never asks the tuner — red at
-`_Launched`; a key formed on another extent than the group's (C x HxW / groups) or with the dtypes out of order —
-red at the comparison; a chunk that drops part of a group — red at the values."""
+What this test would do if the code were wrong: the wrapper launching a fixed chunk never asks the tuner - red at
+`_Launched`; a key formed on another extent than the group's (C x HxW / groups) or with the dtypes out of order -
+red at the comparison; a chunk that drops part of a group - red at the values."""
 from __future__ import annotations
 
 import numpy as np

@@ -4,7 +4,7 @@ In a shadow (`nbxtensor.memory.shadow`) no VALUE means anything: `install_shadow
 replaces `Tensor.item` so a guard's `all(isfinite(x))` reads healthy (True)
 and an integer token id reads 0. The dtype was inspected as
 `str(self._dtype)`, but DType is an IntEnum, so `str(<DType.bool_: 9>)`
-is "9" — "bool" never matched. Two silent failures followed:
+is "9" - "bool" never matched. Two silent failures followed:
 
   - a bool guard answered 0.0 → `bool(...)` False → the always-on diffusion
     loop-state NaN gate raised at step 1 and the shadow harvested no

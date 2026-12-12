@@ -1,13 +1,13 @@
 """The fixed-order reduce after both split decodes (`flash_decode_reduce_kernel`, through
 `attention_wrappers.decode_reduce`) runs its certified configuration: the key it forms at the launch
-(`autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes — the
+(`autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes - the
 second launch of `decode_vec_launches` and `paged_decode_launches`, the functions the derived census calls; and the
 certifier's synthesis forms that same key and matches its fp64 oracle. Its warps were a literal 4 before 2026-11-04.
 
 What this test would do if the code were wrong: the census keyed on another split rule than the wrapper's (the bucket
 instead of the splits, the paged rule for the vector decode), the reduce's output dtype taken from Q where the
-wrapper writes the cache's, or the reduce left out of the launch lists — red at the key; a synthesis that forms
-another key, or an oracle that is not the log-sum-exp combine — red at the certification. Needs a device."""
+wrapper writes the cache's, or the reduce left out of the launch lists - red at the key; a synthesis that forms
+another key, or an oracle that is not the log-sum-exp combine - red at the certification. Needs a device."""
 from __future__ import annotations
 
 import numpy as np

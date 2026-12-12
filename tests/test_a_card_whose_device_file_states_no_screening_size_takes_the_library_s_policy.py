@@ -7,7 +7,7 @@ whose last level holds the library's own policy (`backend_constants.POLICIES`): 
 file states, volta's 32 MiB, with its source. A stated value always wins (the M4 Pro states 1 GiB).
 
 What this test would do if the code were wrong: a description without the key resolving to nothing, the launcher's
-screen read refusing it or taking another value, a policy without its source, a stated value replaced — RED."""
+screen read refusing it or taking another value, a policy without its source, a stated value replaced - RED."""
 import pytest
 
 from nbxtensor.backend import backend_constants, device_files, launcher

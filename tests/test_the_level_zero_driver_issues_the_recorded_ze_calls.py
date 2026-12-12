@@ -1,11 +1,11 @@
 """The exact Level Zero calls the launch driver issues for a load and a launch, with their arguments and their order,
 RECORDED on main (02b1a38cf) against the stand-in loader. No Intel card exists in the lab: a regroup
 of the driver and its runtime (who knows a ze struct, who issues a ze call) is proven by reproducing this recording
-with this file untouched — never by a run. The paths a regroup most easily breaks are here by name: the build log read
+with this file untouched - never by a run. The paths a regroup most easily breaks are here by name: the build log read
 and destroyed on a failed build, the spilling kernel and its module destroyed IN THAT ORDER when the rebuilt one
 replaces them, nothing destroyed that was never created.
 What this would do if the code were wrong: on a real chip, a leaked module or build log per failed build, a kernel
-destroyed after its module, or arguments bound in another order — and no machine here to say so."""
+destroyed after its module, or arguments bound in another order - and no machine here to say so."""
 import ctypes
 import importlib.util
 from pathlib import Path
@@ -142,7 +142,7 @@ def scenarios(monkeypatch):
     return out
 
 
-#: recorded on main (02b1a38cf), 2026-11-10 — handles are the stand-in's counter
+#: recorded on main (02b1a38cf), 2026-11-10 - handles are the stand-in's counter
 RECORDED = {'a plain load': [('zeModuleCreate', 0, 9, b'-cl-opt-disable', '0x0', 20496, 0),
                   ('zeKernelCreate', 20496, 1, b'k', 20512),
                   ('zeKernelGetProperties', 20512, 7, 0)],

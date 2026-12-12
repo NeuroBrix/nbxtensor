@@ -6,7 +6,7 @@ each behind a 256 MB clear; a new user's first long request on Metal (kernel con
 10 minutes.
 
 What this test does if the code is wrong: with a fast kernel and a slow flush, thousands of repetitions run instead
-of a few — red.
+of a few - red.
 
 Run: python -m pytest nbxtensor/tests/test_a_benchmark_spends_its_time_budget_not_more.py
 """

@@ -8,7 +8,7 @@ that rule written out pair by pair for this test.
 
 What this test would do if the code were wrong: a held fp32 weight kept 4 bytes wide under a half compute, a bf16 weight
 narrowed on the host instead of widened on the device, a KRSC weight placed in its stored order, an arena sized from the
-held bytes instead of the target's, a weight placed with no target named — RED."""
+held bytes instead of the target's, a weight placed with no target named - RED."""
 import ctypes
 from concurrent.futures import ThreadPoolExecutor
 

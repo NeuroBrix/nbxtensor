@@ -1,10 +1,10 @@
-"""`nbxtensor.inspection`: a tensor's values read on the host for a diagnostic — the non-finite scan, the value record
+"""`nbxtensor.inspection`: a tensor's values read on the host for a diagnostic - the non-finite scan, the value record
 a per-op dump keeps, the last position's row and a digest of the bytes. They lived in the library
 (triton/sequence.py: `_maybe_trace_nan`, `nbx_tid_stats`, `_fingerprint`, `_maybe_fingerprint`) until 2026-11-12.
 
 What this test would do if the code were wrong: a complex tensor scanned or measured on its real parts alone, a NaN
 behind an infinity reported as "Inf", a bf16 value decoded inexactly, a last-position window past its row, a digest
-over a strided view's storage instead of its elements — RED."""
+over a strided view's storage instead of its elements - RED."""
 import hashlib
 
 import numpy as np

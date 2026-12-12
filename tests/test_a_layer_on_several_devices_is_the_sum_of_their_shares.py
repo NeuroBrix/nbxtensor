@@ -6,16 +6,16 @@ found on a 128-expert coding model on two V100-32GB, 2026-11-11 (89 experts of a
 "cudaMemcpy rc=700" on a run, a wrong text served):
 
   * each card held a pointer table of ITS experts only, packed in ascending order, and the kernel reads a table at
-    the expert's number in the LAYER — right only for a card holding experts 0..n-1. A card's table keeps the layer's
+    the expert's number in the LAYER - right only for a card holding experts 0..n-1. A card's table keeps the layer's
     length (`memory.pointer_tables`), which also keeps the launch's key the layer's;
   * the kernel writes a pair's row at its flat position in the layer's routing, and the three outputs were sized by
-    the card's own padded count — rows written past the buffer when a card receives few of the layer's pairs;
+    the card's own padded count - rows written past the buffer when a card receives few of the layer's pairs;
   * the combine read row i as the pair of sorted id i, where row p is the pair at flat position p.
 
 What this test would do if the code were wrong: with experts {0, 2} on the first card and {1, 3} on the second, a
-token routed to expert 1 is computed with expert 3's weights — O(1) against the fp64 oracle (case `in_table`); a token
+token routed to expert 1 is computed with expert 3's weights - O(1) against the fp64 oracle (case `in_table`); a token
 routed to expert 2 or 3 reads past a two-entry table (case `every_expert`). `one_device` runs the same op with every
-expert on one device — the op's own arithmetic (the routing read back, the positions mapped, the full-row outputs,
+expert on one device - the op's own arithmetic (the routing read back, the positions mapped, the full-row outputs,
 the per-token sum) against the oracle, on a machine with one card. The last cell holds, on one card too, what the
 split stands on: a device's pairs keep their positions in the layer's routing."""
 from __future__ import annotations
@@ -94,7 +94,7 @@ def test_one_devices_pairs_keep_their_positions_in_the_layers_routing():
     """What the split stands on, on ONE card: the pairs routed to a device's experts are aligned by expert there, and
     the aligned ids name the pairs' positions in the LAYER's flat routing (the kernel reads a pair's score and writes
     its row at that position); the padding is the layer's pair count, the kernel's sentinel. If the ids stayed the
-    device's own 0..n-1, a pair would read another pair's score and write another pair's row — RED here."""
+    device's own 0..n-1, a pair would read another pair's score and write another pair's row - RED here."""
     from nbxtensor._impl.ops.moe_multi_device import _aligned_at_flat_positions
     from nbxtensor._impl.ops.moe_wrappers import MOE_BLOCK_M
     if DeviceAllocator.device_count() == 0:

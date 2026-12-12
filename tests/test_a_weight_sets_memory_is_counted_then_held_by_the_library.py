@@ -7,7 +7,7 @@ Before (2026-11-13): the library's Triton loader counted the aligned bytes, buil
 goes).
 
 What this test does if the code is wrong: a total is not aligned or lands on another device, a device with no bytes
-gets an arena, the host block is made without host bytes, allocation runs twice, or the pin is skipped — red.
+gets an arena, the host block is made without host bytes, allocation runs twice, or the pin is skipped - red.
 
 Run: python -m pytest nbxtensor/tests/test_a_weight_sets_memory_is_counted_then_held_by_the_library.py
 """

@@ -1,12 +1,12 @@
 """group_norm addresses every element of an input past 2^31 elements.
 
 Mochi's VAE decoder, after the GEMM and the flat kernels were widened: the
-op-by-op run died at `aten.native_group_norm::26` (2026-09-14 07:33) —
+op-by-op run died at `aten.native_group_norm::26` (2026-09-14 07:33) -
 `chan_start * HW` and `batch_idx * C * HW` in int32, the tile form of the
 same class (register 58). Every program id is now widened at its source.
 Shape: N=1, C=64, HW=40 000 000 → 2 560 000 000 fp16 elements (5.1 GB in,
 5.1 GB out); the group starting at channel 56 has base offset 2.24e9, past
-2^31 (the first form used HW=35.2e6, whose last group started at 1.97e9 —
+2^31 (the first form used HW=35.2e6, whose last group started at 1.97e9 -
 below the boundary, green on the old tree, a vacuous test caught by running
 it where it had to fail). Channels 0, 55, 56 and 63 are read back.
 Seen RED on the tree of 7ee3d7c, GREEN after. Skipped, and said, without
@@ -21,7 +21,7 @@ from nbxtensor._impl.ops import wrappers as W
 from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor import Tensor
 
-N, C, HW, GROUPS = 1, 64, 40_000_000, 8      # chan_start is a multiple of 8: 56 * HW = 2.24e9 > 2^31 (the first form, HW=35.2e6, never crossed it: 56 * 35.2e6 = 1.97e9 — a test green on the old tree, vacuous)
+N, C, HW, GROUPS = 1, 64, 40_000_000, 8      # chan_start is a multiple of 8: 56 * HW = 2.24e9 > 2^31 (the first form, HW=35.2e6, never crossed it: 56 * 35.2e6 = 1.97e9 - a test green on the old tree, vacuous)
 
 
 def _cuda_free_bytes():

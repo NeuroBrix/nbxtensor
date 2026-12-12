@@ -1,5 +1,5 @@
 """nbxtensor.io.read_rate: a profile's cpu.io_workers is the SMALLEST worker count whose measured rate is within
-5 % of the best — a worker past it holds a shard in host memory for nothing (Prism counts one per worker)."""
+5 % of the best - a worker past it holds a shard in host memory for nothing (Prism counts one per worker)."""
 from pathlib import Path
 
 import pytest

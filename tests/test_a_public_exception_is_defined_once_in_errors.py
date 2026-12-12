@@ -3,7 +3,7 @@ class of the same name beside it. Two definitions are two classes: the library r
 user's `except nbxtensor.errors.<Name>`.
 
 What it would do if the claim were wrong: a second `class <Name>` anywhere under src, or a raise site whose class is
-not the one in errors — red, naming the file."""
+not the one in errors - red, naming the file."""
 import ast
 from pathlib import Path
 

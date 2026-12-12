@@ -1,4 +1,4 @@
-"""`NBXDtype` is an IntEnum and `NBXDtype.float16` is its member 0 — falsy. A `dtype` argument
+"""`NBXDtype` is an IntEnum and `NBXDtype.float16` is its member 0 - falsy. A `dtype` argument
 tested by truthiness (`dtype if dtype else other._dtype`, `dtype or NBXDtype.float32`) drops an
 explicit fp16 request and keeps the template's dtype (or fp32).
 
@@ -9,7 +9,7 @@ carries its bias as 'uint8' (a bool tensor) where the width pass derives 'fp16'.
 a masked -inf stored in a bool reads back as 1: an additive mask that adds +1 instead of masking.
 
 Injection: this test is RED on the tree before the fix (the four sites tested `dtype` by
-truthiness) — the fix's own proof; restoring any one site turns its case RED."""
+truthiness) - the fix's own proof; restoring any one site turns its case RED."""
 import nbxtensor.tensor as _nt
 from types import SimpleNamespace
 

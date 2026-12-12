@@ -1,6 +1,6 @@
 """The GEMV and addmv candidates a backend can stage (workstream 1): on a backend whose lowering stages a 2-D reduce
-one element per thread (Metal, measured 2026-09-07), a config's reduced extent — the GEMV's K chunk, the addmv's
-reduction tile — never exceeds its program's threads (`nbx_tensor.reduced_extent_max`), and its tile never the
+one element per thread (Metal, measured 2026-09-07), a config's reduced extent - the GEMV's K chunk, the addmv's
+reduction tile - never exceeds its program's threads (`nbx_tensor.reduced_extent_max`), and its tile never the
 backend's reduce-tile cap; on cuda every candidate within the shapes stays. The rule moved from the Apple profiles'
 hand tiles into the configs' prune.
 

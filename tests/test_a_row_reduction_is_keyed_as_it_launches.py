@@ -1,9 +1,9 @@
 """Sum, mean and amax run their certified configuration (chantier 1): each wrapper launches its kernel with the key
-`launch_keys.row_reduce_launches` computes — the reduced elements a row (one dim, several, or all), every other
-element a row's index, the input after the `dtype` keyword's cast — and the values are the reductions'.
+`launch_keys.row_reduce_launches` computes - the reduced elements a row (one dim, several, or all), every other
+element a row's index, the input after the `dtype` keyword's cast - and the values are the reductions'.
 
-What this test would do if the code were wrong: a fixed launch never asks the tuner — red at `_Launched`; rows and
-row length swapped, or the cast's dtype ignored — red at the comparison; a tile that drops elements — red at the
+What this test would do if the code were wrong: a fixed launch never asks the tuner - red at `_Launched`; rows and
+row length swapped, or the cast's dtype ignored - red at the comparison; a tile that drops elements - red at the
 values."""
 from __future__ import annotations
 

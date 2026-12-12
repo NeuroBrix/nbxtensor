@@ -1,7 +1,7 @@
 """Why the chunk probe replays a recorded run under its card's size (`card_mb`), never under the record's own peak.
 
 The question (launch-time cure, 2026-11-19): the replay maps chunks up to the whole 16 GB card (30 722 map calls at a
-2 MiB chunk on the carried SANA-Video trace) — does the record bound that itself, by its peak live bytes? It does not.
+2 MiB chunk on the carried SANA-Video trace) - does the record bound that itself, by its peak live bytes? It does not.
 The run held MORE from the driver than its peak live bytes (the large class fragments: 18.9 GB uncapped against a
 13.9 GB live peak), so under its live peak the same events are REFUSED (10 refusals: the replay is no longer the run)
 and map more (32 038 calls), not fewer; and with no cap at all nothing is ever reclaimed, which is the very cost the

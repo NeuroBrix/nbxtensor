@@ -7,7 +7,7 @@ since 2026-09-10 (D-MOCHI-CUDA-700-AT-MM); two `compute-sanitizer` runs of
 `CUDA_LAUNCH_BLOCKING=1` named the op in 19 minutes (2026-09-14 05:34). The
 kernel computed `stride_cm * offs_cm` with `offs_cm` an int32 arange: past
 row 2^31 / N the offset wraps negative and the store goes to an address the
-allocation does not own. A build at M=33 264 can never see it — the shape is
+allocation does not own. A build at M=33 264 can never see it - the shape is
 part of the test, and this one is chosen so M*N exceeds 2^31 by a margin
 while the tensors fit a 32 GB card (C fp16 = 4.5 GB, A = 141 MB):
 M = 1 100 000, N = 2048, K = 64 → 2 252 800 000 elements; the first row
@@ -36,11 +36,11 @@ def _device_free_bytes():
     """Free device memory, asked of the ENGINE rather than of CUDA.
 
     This was `ctypes.CDLL("libcudart.so")`, which does not exist off CUDA. On Apple the load
-    raised, the helper returned 0, and `_require_room` skipped with "0.0 GB free" — a reason
+    raised, the helper returned 0, and `_require_room` skipped with "0.0 GB free" - a reason
     that reads as a busy card and is really "this probe cannot see this machine". So the gate
     for a defect that IS PRESENT on Metal could never run there (measured 2026-09-23: a matmul
     whose C holds 2 201 600 000 elements deviates 1.0 from the fp64 oracle on an M4 Pro, while
-    2 048 000 000 elements deviates 0.002141 — the same bracket this file exists to hold).
+    2 048 000 000 elements deviates 0.002141 - the same bracket this file exists to hold).
 
     `DeviceAllocator.device_free_bytes` answers on every backend the library supports, which is
     the right authority for a question about the library's own device.
@@ -61,7 +61,7 @@ def _require_room():
     """Refuse at entry, at the moment the memory is actually wanted.
 
     The former `@pytest.mark.skipif(_cuda_free_bytes() < 8 * 2 ** 30, ...)` ran as
-    a DECORATOR ARGUMENT — at collection, against an empty card — and so could not
+    a DECORATOR ARGUMENT - at collection, against an empty card - and so could not
     see that by the time this test runs, earlier tests in the same process still
     hold their allocations. On 2026-09-18 it let the test start on a 16 GB card and
     the 4.5 GB output failed to allocate, which the merge gate reported as a
@@ -72,7 +72,7 @@ def _require_room():
     # them. So a previous test's tensors read as "not free" while the allocator
     # could serve this test from them immediately. Measured 2026-09-18 on a 16 GB
     # card: after dropping two 4.2 GB tensors the driver reported 7.07 GB free with
-    # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` — the same 8.4 GB, parked.
+    # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` - the same 8.4 GB, parked.
     # Flushing first makes the question answerable by the driver again, and
     # releasing the cache before a multi-gigabyte allocation is right anyway.
     try:

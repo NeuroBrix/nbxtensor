@@ -4,7 +4,7 @@ product's whole fp64 oracle in numpy (2.2 TFLOP through OpenBLAS's pool) held on
 155 GB of host RSS with its card at 0 % while four of them drove the load to 74 on 80 cores.
 
 Shapes: a product 8 x 8 x 8 (512 MACs) stays whole under a cap of 1 000; 40 x 8 x 8 (2 560 MACs)
-is windowed at rows 0-13, 13-26, 27-40 — the first rows, the middle, the last: the masked edges
+is windowed at rows 0-13, 13-26, 27-40 - the first rows, the middle, the last: the masked edges
 a wrong tiling shows at, and the interior. The batched form windows the bias by the same rows.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 from nbxtensor.ops.oracles import fp64 as CF
 
 #: The oracle computes `a @ b` in float64 and the test computes the same product the same
-#: way — but not necessarily through the same BLAS path: the windowed oracle multiplies a
+#: way - but not necessarily through the same BLAS path: the windowed oracle multiplies a
 #: SLICE of `a`, and a slice takes a different kernel and a different summation order from
 #: the whole matrix. The difference is fp64 round-off, not disagreement. Asserting `== 0.0`
 #: made this cell fail on Apple's Accelerate at 7.4e-17 while passing on the rack's OpenBLAS,

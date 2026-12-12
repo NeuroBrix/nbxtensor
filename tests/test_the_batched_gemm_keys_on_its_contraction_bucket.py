@@ -1,6 +1,6 @@
 """The batched GEMM's autotune key names the CONTRACTION's bucket, not the contraction: in the
 attention's second product (probs @ V) the contraction is the key length, which a decode walks
-one value at a time — openaudio's census recorded 2 049 distinct K in one request (2026-09-21),
+one value at a time - openaudio's census recorded 2 049 distinct K in one request (2026-09-21),
 each an exact key nobody could certify. Measured on both V100 classes (M=1, N=64, B=32, 135
 sizes): 0.0 % median loss on the ladder, 10.5 % / 20.0 % at worst in three 16-step buckets.
 

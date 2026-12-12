@@ -1,4 +1,4 @@
-"""Unit test — math attention must not change when K^T stops being copied.
+"""Unit test - math attention must not change when K^T stops being copied.
 
 `_math_attention` used to build `k.transpose(-2,-1).contiguous()`, copying
 the whole K tile on every layer of every decode step to serve a
@@ -14,7 +14,7 @@ form, recomputed inside the test, so the oracle is the code that was
 replaced rather than a recorded baseline.
 
 Covers the shapes the library actually produces:
-  - decode  (T_q == 1) at several bucket depths — the case that motivated it
+  - decode  (T_q == 1) at several bucket depths - the case that motivated it
   - prefill (T_q == T_k) with and without the causal bias
   - GQA (H != H_kv), where K and V are broadcast before the matmul
   - an explicit additive mask
@@ -75,7 +75,7 @@ def _reference_copying_kt(q, k, v, attn_mask=None, is_causal=False):
     """The pre-change path: materialise K^T, then bmm.
 
     A transcription of what `_math_attention` did before, limited to the
-    scores half — which is the only half the change touches. Everything
+    scores half - which is the only half the change touches. Everything
     downstream is shared, so comparing scores compares the change.
     """
     B, H, T_q, D = q.shape
@@ -101,7 +101,7 @@ def _rand(shape, seed, dt=np.float16):
 
 
 @pytest.mark.parametrize("B,H,T_q,T_k,D", [
-    (1, 32, 1, 256, 128),    # canonical decode bucket — the motivating shape
+    (1, 32, 1, 256, 128),    # canonical decode bucket - the motivating shape
     (1, 32, 1, 512, 128),    # a deeper bucket
     (1, 32, 1, 1024, 128),
     (1, 8, 1, 128, 64),      # small head dim

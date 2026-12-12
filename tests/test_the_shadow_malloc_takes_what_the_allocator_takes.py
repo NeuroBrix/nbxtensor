@@ -1,6 +1,6 @@
 """The census shadow replaces `DeviceAllocator.malloc_direct` with `nbxtensor.memory.shadow.malloc` (kernels/census.py)
 and must take every argument the real one takes: a weight arena asks for a block outside the pool (`pooled=False`, 2026-10-28) and the shadow without it
-raised inside the arena's constructor — the 8 GB census of mochi-1-preview died at its VAE (rc 139).
+raised inside the arena's constructor - the 8 GB census of mochi-1-preview died at its VAE (rc 139).
 
 What this test would do if the code were wrong: a parameter of the real allocator missing from the shadow (red)."""
 import inspect

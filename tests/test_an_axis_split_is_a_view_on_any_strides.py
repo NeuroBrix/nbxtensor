@@ -1,7 +1,7 @@
 """`Tensor.unflatten` splits one dim as a VIEW on any strides (torch's `unflatten`), and a sliced stretch's
 `take_slice` therefore copies its SLICE of a strided input, never the whole input. HAT-S at 2048 px on 16 GB
 (2026-10-22): the stretch read q, k, v as views of the 6 912 MB qkv, and the `reshape` the slicing did made each whole
-input contiguous first — 3 x 2 304 MB beside the qkv on every pass, unpriced. Needs a CUDA device.
+input contiguous first - 3 x 2 304 MB beside the qkv on every pass, unpriced. Needs a CUDA device.
 
 Injection (seen red, then restored green, 2026-10-22): `take_slice` back to `x.reshape(...)` -> the peak cell red."""
 from __future__ import annotations

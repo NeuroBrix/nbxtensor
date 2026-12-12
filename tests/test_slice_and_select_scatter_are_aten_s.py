@@ -2,7 +2,7 @@
 
 They are the functional form the container builder records for an in-place write into a slice / select view
 (`GraphBuilder.write_back_view`): Swin's shifted-window mask `img_mask[:, h, w, :] = cnt` reached the containers as a
-fill nothing read — an all-zero mask (2026-10-21). The compiled engine runs ATen's own ops; this holds the Triton
+fill nothing read - an all-zero mask (2026-10-21). The compiled engine runs ATen's own ops; this holds the Triton
 metadata ops (ops/dispatch.py `_meta_slice_scatter`, `_meta_select_scatter`) to them, at the bounds the build
 records: a negative start, a negative end, Python's open end (the int64 maximum), a step of two, a negative index.
 

@@ -3,7 +3,7 @@ whatever the weight set is, and a release that fails is raised, never swallowed.
 library (the library's unload hands its weights to `release_weights`): this is the library's half of that contract.
 
 What this test would do if the code were wrong: a pinning table left cached after the release (its experts and arena
-wraps kept alive), a table that pins nothing dropped, or a failing release swallowed — RED."""
+wraps kept alive), a table that pins nothing dropped, or a failing release swallowed - RED."""
 import pytest
 
 from nbxtensor.memory import memory_pool, pointer_tables

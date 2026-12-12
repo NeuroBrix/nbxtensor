@@ -2,8 +2,8 @@
 here until 2026-09-17 and was removed with the bledden triton-msl fork: it
 asserted that the emitted MSL carried that emitter's COOPERATIVE STAGED FILL,
 which is a property of its codegen and of nothing else. triton-ext emits this
-shape by another route — measured the same day, its MSL carries no such
-construct — and that is a different emitter, not a defect.
+shape by another route - measured the same day, its MSL carries no such
+construct - and that is a different emitter, not a defect.
 
 What mattered underneath survives and still runs here:
 `test_the_output_agrees_with_the_fp64_oracle` says the numbers are right on
@@ -194,7 +194,7 @@ def _run_pinned(x32, w32, blocks=None):
         warnings.simplefilter("always")
         # `in_width_key`/`out_width_key` are the two arguments the BUCKETED autotune key
         # added to this kernel's signature (a 1-row convolution keys its width on the
-        # profile's ladder, a 2-D one keeps its exact extents — `_conv_width_key`). This cell
+        # profile's ladder, a 2-D one keeps its exact extents - `_conv_width_key`). This cell
         # was calling the jit function positionally and was never updated, so every config
         # died with "missing argument 'output_height_stride'": the strides were landing two
         # positions early. The wrapper passes them here and so does this call now.
@@ -291,8 +291,8 @@ def test_the_output_agrees_with_the_fp64_oracle(blocks):
         #
         # It therefore FAILS rather than skipping. Skipping on any exception is
         # precisely how a kernel that dies wears a refusal's clothes, which the
-        # comment above forbids. The gap is real and belongs upstream — a named
-        # refusal type in triton-ext — not hidden behind a green skip here.
+        # comment above forbids. The gap is real and belongs upstream - a named
+        # refusal type in triton-ext - not hidden behind a green skip here.
         from nbxtensor.backend.metal_backend import is_backend_refusal
 
         assert is_backend_refusal(exc), (

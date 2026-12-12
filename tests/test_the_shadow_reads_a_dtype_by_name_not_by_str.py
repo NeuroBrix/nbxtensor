@@ -2,13 +2,13 @@
 Python 3.10 gives `DType.bool_`, Python 3.11 gives `9`. The census shadow decided what a
 value-read answers by matching `"bool" in str(dtype)`, so on 3.11 a guard's
 `all(isfinite(x))` read 0.0, every diffusion shadow's step-boundary NaN gate ended the run at
-step 1, and no post-loop key was harvested — the reference Apple Silicon host measured PixArt-XL going 16 -> 33 keys
+step 1, and no post-loop key was harvested - the reference Apple Silicon host measured PixArt-XL going 16 -> 33 keys
 once the name was read instead (2026-09-21). On this rack's 3.10.12 the old form matched,
 which is precisely why nothing here ever reported it: a census that silently harvests fewer
 keys looks exactly like a census. (Moved from the library's census with the shadow.)
 
 What this test would do if the code were wrong: it hands the reader a dtype whose `str()` is
-a bare number — the 3.11 rendering — and a real `DType`; matching on `str()` returns the
+a bare number - the 3.11 rendering - and a real `DType`; matching on `str()` returns the
 float answer for the numeric one and the case fails. It therefore fails on 3.10 too, where
 the defect itself cannot be reproduced, which is the point of pinning the NAME.
 """

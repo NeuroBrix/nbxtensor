@@ -3,7 +3,7 @@ allocation counted once. The engine's memory ledger (NBX_LIVE_WATERMARK_TRACE) s
 arena's private list until 2026-11-12.
 
 What this test would do if the code were wrong: a view counted beside the tensor it views, a weight counted with the
-intermediates, a tensor of another device counted, an empty slot read — RED."""
+intermediates, a tensor of another device counted, an empty slot read - RED."""
 import numpy as np
 import pytest
 

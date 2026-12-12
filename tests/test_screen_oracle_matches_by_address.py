@@ -2,7 +2,7 @@
 
 The first version of this provider matched the output by BYTE LENGTH. For a
 matmul at (19, 2048, 2048) the operand `a` and the output `c` are both
-19x2048 fp32 — the same 155648 bytes — so the oracle landed on `a`, an INPUT.
+19x2048 fp32 - the same 155648 bytes - so the oracle landed on `a`, an INPUT.
 Every candidate then "disagreed" with it and the screen refused all ten
 candidates of a shape whose certified deviation is 1.7e-06.
 
@@ -45,7 +45,7 @@ class _Tensor:
 
 class _Tuner:
     def __init__(self, name, nargs):
-        # `type("fn", (), {"__name__": name})` makes a class NAMED "fn" —
+        # `type("fn", (), {"__name__": name})` makes a class NAMED "fn" -
         # Python overrides the attribute with the class's own name. The
         # provider then read "fn" and found no oracle, and three tests failed
         # on the fixture rather than on the code.

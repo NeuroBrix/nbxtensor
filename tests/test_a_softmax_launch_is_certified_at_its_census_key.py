@@ -1,5 +1,5 @@
 """Workstream 1: the softmax kernel's rows per program and warps are certified per key, the key derived from the graph
-(`launch_keys.softmax_launches`, read by the census and by the wrapper's autotuner key) — and the candidates a key
+(`launch_keys.softmax_launches`, read by the census and by the wrapper's autotuner key) - and the candidates a key
 sweeps never hold more than the kernel already holds for one row (a wider tile compiled for minutes per candidate)."""
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor._impl.ops import softmax as S
@@ -18,7 +18,7 @@ def test_every_length_that_pads_to_one_tile_shares_its_key():
 
 
 def test_a_row_past_the_fused_kernel_forms_the_looped_kernel_s_key():
-    """Chantier 1: the looped kernel is certified too — a long row forms its key, keyed as the fused one's."""
+    """Chantier 1: the looped kernel is certified too - a long row forms its key, keyed as the fused one's."""
     (kernel, key), = LK.softmax_launches(8, LK.SOFTMAX_FUSED_MAX_FEAT + 1, False, "fp32", "fp32")
     assert kernel == LK.SOFTMAX_LOOPED and key[1] == 2 * LK.SOFTMAX_FUSED_MAX_FEAT
 

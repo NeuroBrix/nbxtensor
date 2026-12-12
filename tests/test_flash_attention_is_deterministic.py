@@ -23,7 +23,7 @@ compiler bug and is not needed to compute the value.
 Why it took controls to attribute: the output was FULLY written either way (a
 sentinel poked into Out immediately before the driver launch left 0 survivors),
 the kernel has no atomics and no split-K, and a DIFFERENT kernel through the
-same tensors, launcher, driver and runtime was deterministic over 25 launches —
+same tensors, launcher, driver and runtime was deterministic over 25 launches -
 which is what isolated the kernel as the single differing variable.
 
 Whisper is the symptom this protects: six runs against one pinned autotune cache
@@ -69,9 +69,9 @@ def test_repeated_identical_calls_return_identical_bytes():
         try:
             out = _nbx_nn_f.scaled_dot_product_attention(tq, tk, tv).numpy()
         except Exception as exc:                       # noqa: BLE001
-            # The bledden fork refuses this kernel outright — "a 2-D axis reduce
+            # The bledden fork refuses this kernel outright - "a 2-D axis reduce
             # whose loop-carried result is BOTH stored 1-D and broadcast back to
-            # 2-D" — and falls back to CPU. A backend that cannot run the kernel
+            # 2-D" - and falls back to CPU. A backend that cannot run the kernel
             # cannot answer a question about the kernel's determinism, so skip
             # BY NAME rather than fail or silently pass.
             from nbxtensor.backend.metal_backend import is_backend_refusal

@@ -1,9 +1,9 @@
 """A probe of one card restores the previous device only when the process had selected it: selecting a device makes the
-runtime create its context there, and "restoring" device 0 in a fresh process left 306 MB on card 0 — a card the plan
+runtime create its context there, and "restoring" device 0 in a fresh process left 306 MB on card 0 - a card the plan
 did not name (the rack, 2026-11-10: a run on a profile naming card 2).
 
 What these tests would do if the code were wrong: the restore is called for a device never selected (card-less: the
-recorded calls show set_device(0)); on two cards, a fresh process probing card 1 holds a context on card 0 — RED."""
+recorded calls show set_device(0)); on two cards, a fresh process probing card 1 holds a context on card 0 - RED."""
 import subprocess
 import sys
 import textwrap

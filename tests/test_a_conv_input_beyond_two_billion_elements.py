@@ -14,7 +14,7 @@ channel, 2 304 000 000 in all, 4.6 GB); 2^31 / 36 000 000 = 59.65, so channels 6
 to 63 lie entirely past the boundary. They hold 2.0 and the others 1.0; a 3x3
 kernel of 1/(64*9) makes every interior output pixel (60*1 + 4*2)/64 = 1.0625.
 Read wrongly, those four channels are garbage or a fault (or 1.0 if the read lands
-on a plane of ones); read right, 1.0625. (First written as 1.125 — an arithmetic
+on a plane of ones); read right, 1.0625. (First written as 1.125 - an arithmetic
 slip caught by the green run's own value, which is the point of a value gate.)
 Seen RED before the widening (the launch faulted), GREEN after.
 

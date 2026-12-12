@@ -3,14 +3,14 @@
 An autotuner ranks configs by speed. That is safe only while every config
 computes the same thing. On a backend where one does not, speed is exactly
 the wrong tiebreak: a kernel that writes half its output does half the
-stores, so it is genuinely faster, so it wins — silently, with a full-shape
+stores, so it is genuinely faster, so it wins - silently, with a full-shape
 finite plausible tensor as the result.
 
 Measured on Apple 2026-09-07: `mm` in fp16 at [64,32]@[32,64] selected a
 config that left 32 of the 64 output columns zero.
 
 So the launcher screens for correctness BEFORE timing anything. The screen is
-vendor-agnostic — it names no backend, and its tolerance is read from the
+vendor-agnostic - it names no backend, and its tolerance is read from the
 hardware profile rather than written here, because what separates "a
 different summation order" from "a different answer" is a property of the
 device's arithmetic.
@@ -19,7 +19,7 @@ Agreement is decided by CONSENSUS rather than against a nominated reference.
 That is not a refinement of taste: the first version anchored on `configs[0]`,
 and on this machine `configs[0]` was one of the broken ones, so it excluded
 the seven correct configs and kept the three wrong ones. There is no way to
-know in advance which config is right — that is the whole problem.
+know in advance which config is right - that is the whole problem.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def _has_gpu():
     failed at their first allocation with `cudaErrorNoDevice` instead of skipping.
     A capability probe allocates, frees, and reports what happened.
 
-    The module may legitimately be absent; a NAME inside it may not — hence the
+    The module may legitimately be absent; a NAME inside it may not - hence the
     split between importorskip and the attribute read."""
     nbx = pytest.importorskip("nbxtensor.tensor")
     empty, f32 = nbx.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
@@ -54,7 +54,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="no GPU backend")
 
 def test_the_screen_names_no_backend():
     """One screen for every backend. A branch on a vendor here would be the
-    first crack in that, and the defect it catches is not Apple-specific —
+    first crack in that, and the defect it catches is not Apple-specific -
     any backend can have a config that computes the wrong thing."""
     import ast
     import inspect
@@ -217,7 +217,7 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     """The real defect, end to end, through the library's own wrapper.
 
     `mm` in fp16 at [64,32]@[32,64] is the shape where this backend's
-    `BLOCK_N=32` configs write only the first N tile — 32 of 64 output
+    `BLOCK_N=32` configs write only the first N tile - 32 of 64 output
     columns left zero, deterministically, with no error raised. The autotuner
     preferred one of them because it does half the stores.
 
@@ -226,7 +226,7 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     the upstream fix it is correct because the screen excluded the broken
     configs; after it, because there are none to exclude. So the assertion on
     exclusions is not "there are some" but "whatever was excluded belongs to
-    the family we know is broken" — which fails loudly if the screen ever
+    the family we know is broken" - which fails loudly if the screen ever
     starts throwing out configs for the wrong reason.
     """
     from nbxtensor.tensor import Tensor

@@ -1,6 +1,6 @@
 """The certifier synthesizes a flash key's K in the standard layout (B, H, tk, hd) and must say so to the attention
 wrapper: where tk == hd (64 x 64, 128 x 128) K is square, its layout cannot be read from its shape, and the wrapper
-refuses to guess — four Apple flash keys failed that way on main 779b084cf + c3-attention-price (Mac, 2026-10-24 21:28).
+refuses to guess - four Apple flash keys failed that way on main 779b084cf + c3-attention-price (Mac, 2026-10-24 21:28).
 What this test would do if the code were wrong: the wrapper called without `k_pre_transposed=False` -> red."""
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor._impl.ops import attention_wrappers as AW

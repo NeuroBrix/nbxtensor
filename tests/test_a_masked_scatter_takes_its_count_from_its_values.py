@@ -1,4 +1,4 @@
-"""x[mask] = vals: the number of rows written is the mask's True count, and the op's own contract states it — vals has
+"""x[mask] = vals: the number of rows written is the mask's True count, and the op's own contract states it - vals has
 one row per True element. A census shadow launches nothing and reads no value, so it takes that count from vals; the
 read it replaced returned a count the shadow never computed, and Qwen3-VL's DeepStack write (vals [196, 2048]) formed
 one row: every Qwen3-VL coverage cell stood rc 1, its keys never checked (filtered out of every proof's summary). A real

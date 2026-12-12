@@ -12,7 +12,7 @@ What this test would catch if the code were wrong: a fact answered with None or 
 offer present anyway, a driver failure answered with a number or dropping the other facts, the Metal heap alignment
 taken from one length when it varies, a documented constant among the read facts or without its vendor page, a
 per-chip value stated as a backend constant, the unified-memory question answered by a second reader, a torch import on
-the way — RED."""
+the way - RED."""
 import ctypes
 import os
 import subprocess

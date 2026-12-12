@@ -1,4 +1,4 @@
-"""CORRECTNESS ORACLE — convolution and the index/scatter family.
+"""CORRECTNESS ORACLE - convolution and the index/scatter family.
 
 Completes the numeric-kernel audit opened by the attention defect. Those
 two families are the last uncovered ones named in the family oracle's own
@@ -10,8 +10,8 @@ Two different kinds of check, deliberately:
   matmul family: an independently written float64 reference, swept
   inputs, a derived bound.
 - **index / scatter / gather** are DATA MOVEMENT, not arithmetic. Their
-  correct output is bit-exact by definition — there is no rounding to
-  tolerate — so a bound would be the wrong instrument. They are checked
+  correct output is bit-exact by definition - there is no rounding to
+  tolerate - so a bound would be the wrong instrument. They are checked
   for **exact equality** against a numpy reference, which is a stricter
   contract than any tolerance.
 
@@ -129,7 +129,7 @@ def test_conv2d_matches_float64(N, C, H, Wd, O, k, stride, pad) -> None:
 
 
 # ======================================================================
-# index / scatter / gather — EXACT, not toleranced
+# index / scatter / gather - EXACT, not toleranced
 # ======================================================================
 
 @pytest.mark.parametrize("rows,cols,picks", [(64, 32, 16), (1024, 8, 500),

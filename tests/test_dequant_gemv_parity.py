@@ -1,4 +1,4 @@
-"""E7 unit test — fused int4 dequant-GEMV vs the tier's own byte oracle.
+"""E7 unit test - fused int4 dequant-GEMV vs the tier's own byte oracle.
 
 The quantized tier contract (scoping 2026-08-16, clause 1): the fused
 kernel must be BYTE-IDENTICAL to dequantize-then-GEMV with the same
@@ -69,7 +69,7 @@ def quantize_int4_g128(w: np.ndarray):
 def dequant_int4_np(packed: np.ndarray, scales: np.ndarray,
                     mins: np.ndarray) -> np.ndarray:
     """Numpy dequant mirror of the CANONICAL form: PURE fp32
-    (llama.cpp dmmv default dfloat=float — no fp16 materialization;
+    (llama.cpp dmmv default dfloat=float - no fp16 materialization;
     q*scale exact in fp32 -> contraction-immune). The fp16 round-trip
     variant was REJECTED by measurement: the compiler elides
     f32->f16->f32 in the fused kernel, so an fp16-dense oracle can
@@ -102,7 +102,7 @@ def _dl(t, np_dtype):
 def _run_family(x_np, w_np, block_n=None):
     """Run oracle chain + fused kernel on GPU; return (dense_fp32,
     oracle_out_fp32, fused_out_fp32) as numpy arrays. `block_n`
-    overrides the pinned parity BLOCK_N — oracle AND fused run the
+    overrides the pinned parity BLOCK_N - oracle AND fused run the
     SAME width (the tier contract holds at every width; the wrapper's
     occupancy rule adapts it at small N)."""
     import triton
@@ -197,7 +197,7 @@ def test_fused_byte_equals_oracle():
 def test_fused_byte_equals_oracle_at_occupancy_widths():
     """The occupancy rule's parity proof at the EXPLICIT widths the
     V100 rule selects (router N=128 -> BLOCK_N=1; full-int4
-    projection N=2048 -> BLOCK_N=8) — fused == oracle byte-for-byte
+    projection N=2048 -> BLOCK_N=8) - fused == oracle byte-for-byte
     and matches the float64 reference at every width. Explicit widths,
     not the rule's output, so the proof can never go vacuous when the
     process has no stashed hardware profile."""

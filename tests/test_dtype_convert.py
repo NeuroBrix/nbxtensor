@@ -25,7 +25,7 @@ def test_rounding_is_nearest_even():
 
 def test_every_nan_becomes_torchs_quiet_nan():
     """torch/headeronly/util/BFloat16.h round_to_nearest_even: `if (std::isnan(src)) return UINT16_C(0x7FC0);`
-    — the sign of a NaN is not kept."""
+    - the sign of a NaN is not kept."""
     nans = np.array([0x7FC00000, 0xFFC00000, 0x7F800001, 0xFF800001], dtype=np.uint32).view(np.float32)
     assert C.f32_to_bf16_bits(nans).tolist() == [0x7FC0] * 4
 

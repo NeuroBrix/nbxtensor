@@ -1,6 +1,6 @@
 """The horizontal fusion (engine pass fusion_horizontal, OPT-IN today: NBX_OPTIM_FUSION_HORIZONTAL=1) runs sibling
 projections as ONE wider mm over their concatenated weights and hands each consumer its column band. A fusion computes
-what its chain computes (project lead 23/11/2026): each band must equal, bit for bit, the member's own mm — many rows
+what its chain computes (project lead 23/11/2026): each band must equal, bit for bit, the member's own mm - many rows
 and one, bf16 and fp32. A size-2 group of the q/k/v class (out widths 1024 + 512)."""
 import numpy as np
 import pytest

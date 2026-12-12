@@ -1,7 +1,7 @@
 """`Tensor.to("cuda:N")` moves nothing, whatever N. Before that contract changes, the calls that name ANOTHER
 device than the tensor's are counted (memory/to_device_census.py): off unless NBX_TO_DEVICE_CENSUS names a file,
 then one JSON line a process, by caller. It measures; it changes no result.
-What this would do if the code were wrong: a count that misses the callers a refusal would break — or an instrument
+What this would do if the code were wrong: a count that misses the callers a refusal would break - or an instrument
 that costs a run something when nobody asked for it."""
 import json
 

@@ -3,7 +3,7 @@ takes its slice of such a value with a host `contiguous()` (`Tensor._contiguous_
 mochi-1-preview's census at the 8 GB rung died there with a segmentation fault (2026-10-28). The shadow answers the copy
 unread, as every value read.
 
-What this test would do if the code were wrong: the copy reads the shadow address — the subprocess dies by signal (red)."""
+What this test would do if the code were wrong: the copy reads the shadow address - the subprocess dies by signal (red)."""
 import os
 import subprocess
 import sys

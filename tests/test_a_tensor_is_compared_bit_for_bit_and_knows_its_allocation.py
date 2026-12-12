@@ -4,8 +4,8 @@ memory). They lived in the library (triton/sequence.py `_nbx_bits` / `_nbx_same_
 2026-11-12.
 
 What this test would do if the code were wrong: `same_bits` true for +0.0 against -0.0, for another shape, dtype or a
-single flipped bit — a kept result reused for other inputs — RED; false for one NaN against the same NaN, or for a
-strided copy of equal bits — a reuse lost; `shares_storage` false for a view of a narrowed root, or true for two
+single flipped bit - a kept result reused for other inputs - RED; false for one NaN against the same NaN, or for a
+strided copy of equal bits - a reuse lost; `shares_storage` false for a view of a narrowed root, or true for two
 allocations of equal values."""
 import numpy as np
 import pytest

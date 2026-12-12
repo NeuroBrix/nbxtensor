@@ -3,7 +3,7 @@
 
 What this test would catch if the code were wrong: a public name that is a copy (two functions, two classes, drifting
 apart), a library caller still bound to a private second definition, a test's replacement of the one decision point
-that the tile choices or the launch keys do not see, or a `Spec` the cost declarations do not accept as their own —
+that the tile choices or the launch keys do not see, or a `Spec` the cost declarations do not accept as their own -
 RED."""
 import importlib
 

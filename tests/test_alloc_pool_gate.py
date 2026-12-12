@@ -8,7 +8,7 @@ temporaries, and the first attention chunk's autotune benchmark (a
 256 MiB allocation the library does not own) found 121 MiB free on a
 32 GB card.
 
-Pins (CPU-only — no device, no driver):
+Pins (CPU-only - no device, no driver):
   1. Default semantics: the pool is on unless NBX_ALLOC_POOL=0.
   2. Observability: the free-list push / exact-hit / smallest-fit
      accounting (`_pool_cached_bytes`, peak, slack) matches the bytes
@@ -228,7 +228,7 @@ def test_parked_cap_evicts_whole_segments_largest_first_and_never_parks_an_over_
 def test_a_parked_segment_survives_a_growth_and_leaves_at_a_refusal(monkeypatch):
     """A malloc the pool cannot serve grows the device and the parked segments stay (the next request of their size
     takes them whole: 164e89dc's flush before every growth emptied the small free segments and the scalars then carved
-    large blocks — Allegro triton 16g, gate 2026-11-01); a malloc the driver refuses sends them back and is retried."""
+    large blocks - Allegro triton 16g, gate 2026-11-01); a malloc the driver refuses sends them back and is retried."""
     with _PoolState():
         _reinit(None)
         drv = _with_driver(monkeypatch)
@@ -274,10 +274,10 @@ if __name__ == "__main__":
 
 def test_a_refused_growth_is_retried_at_the_size_the_pool_records(monkeypatch):
     """A small request grows the device by a small SEGMENT (`grow_size`: 2 MiB for a 1 KiB request); when the driver
-    refuses and the flushed pool lets the retry through, the retry must ask the driver for that segment too — the pool
+    refuses and the flushed pool lets the retry through, the retry must ask the driver for that segment too - the pool
     records the segment's size and carves later small blocks from it. Before (54aab11a .. 2026-11-02): the retries
     asked for the REQUEST's bytes, so the pool carved 2 MiB of blocks out of a 1 KiB driver allocation.
-    What this test would do if the code were wrong: the driver's allocation smaller than the pool's segment — RED."""
+    What this test would do if the code were wrong: the driver's allocation smaller than the pool's segment - RED."""
     with _PoolState():
         _reinit(None)
         drv = _with_driver(monkeypatch)

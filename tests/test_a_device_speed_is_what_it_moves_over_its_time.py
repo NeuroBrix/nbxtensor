@@ -4,7 +4,7 @@ and copy speeds and a file's cold read, measured by the library. They lived in t
 
 What this test would do if the code were wrong: a GEMM rate not 2*n^3 over the timed milliseconds, a GEMV rate over
 anything but the weight's bytes, a device-to-device copy counted once instead of read plus write, a copy rate taken
-from the wrong direction's time, an empty file refused by the eviction, a cold read that does not evict — RED."""
+from the wrong direction's time, an empty file refused by the eviction, a cold read that does not evict - RED."""
 import os
 
 import pytest

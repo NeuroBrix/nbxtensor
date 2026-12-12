@@ -2,17 +2,17 @@
 
 `configs_agreeing_with_oracle` was written on 2026-09-10 with six passing tests
 and could not be called from the screen: it takes ONE buffer, and a screened
-result is a SNAPSHOT — a list of buffers with a dtype each. Nothing carried a
+result is a SNAPSHOT - a list of buffers with a dtype each. Nothing carried a
 snapshot to it. Every test green, no seam, and the promised overrule
 did not exist in the running library.
 
 So this file does not test the predicate again. It drives `screen_configs`
 itself and pins the two failure modes consensus cannot see:
 
-  * a MAJORITY WRONG IN THE SAME WAY — the vote seats it, the oracle must not,
+  * a MAJORITY WRONG IN THE SAME WAY - the vote seats it, the oracle must not,
     and the disagreement must be REPORTED as a finding rather than quietly
     corrected;
-  * a UNANIMOUS WRONG SPACE — `len(clusters) == 1` returns the whole space and
+  * a UNANIMOUS WRONG SPACE - `len(clusters) == 1` returns the whole space and
     says nothing; with an oracle it must seat none and say why.
 
 Plus the control that matters most for a guard installed on a hot path: with no
@@ -31,7 +31,7 @@ from nbxtensor.backend import launcher as L
 #: The screen refuses to invent a tolerance, so the fake profile carries the
 #: real one's shape: a budget and a per-dtype rtol. The engine's own refusal
 #: (`autotune_screen_rtol` absent -> RuntimeError) is what makes this necessary,
-#: and it is the right refusal — a screen that guessed a tolerance could not
+#: and it is the right refusal - a screen that guessed a tolerance could not
 #: tell a reordered sum from a wrong answer.
 _PROFILE = {
     "autotune_screen_max_bytes": 1 << 30,
@@ -95,7 +95,7 @@ def screen(monkeypatch):
         try:
             configs = [_Config(n) for n in produces]
             # The screen runs each candidate once, in order, from the same
-            # restored starting state — so the fake kernel simply hands back
+            # restored starting state - so the fake kernel simply hands back
             # what that config is defined to produce.
             order = iter([c.name for c in configs])
             tuner.fn.run = lambda *a, **kw: state.update(out=produces[next(order)])
@@ -131,7 +131,7 @@ def test_a_healthy_space_is_untouched_by_the_overrule(screen, library_log):
 
 
 def test_without_a_provider_the_consensus_decides_exactly_as_before(screen, library_log):
-    """The hot path pays one `is None`. With no oracle the majority wins — the
+    """The hot path pays one `is None`. With no oracle the majority wins - the
     behaviour the library has shipped since 2026-09-07, unchanged."""
     produces = {"m0": WRONG, "m1": WRONG, "m2": WRONG, "ok0": RIGHT, "ok1": RIGHT}
     kept = screen(produces, None)

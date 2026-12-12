@@ -5,7 +5,7 @@ commit that removed `libdevice` from these kernels (`85c6426a`). They are MINE:
 replacing a vendor intrinsic means reimplementing its whole domain, and I
 reimplemented the interesting part and not the edges.
 
-  * `pow`: `tl.where(x > 0, mag, tl.where(x < 0, neg, 0.0))` — the `x == 0` lane
+  * `pow`: `tl.where(x > 0, mag, tl.where(x < 0, neg, 0.0))` - the `x == 0` lane
     returns 0.0 for EVERY exponent. C99/IEEE says `pow(±0, 0) = 1`,
     `pow(±0, e<0) = ±inf`, and only `pow(±0, e>0)` is a zero.
   * `round`: `floor(x + 0.5)` maps every x in (-0.5, 0] to `+0.0`, losing the
@@ -13,7 +13,7 @@ reimplemented the interesting part and not the edges.
     and so must `round(-0.3)` and `round(-0.0)`.
 
 The oracle is numpy in float64, which is not the library and does not share its
-code — an external instrument, per R29.
+code - an external instrument, per R29.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _dev_or_skip():
 
 
 def _same(got: np.ndarray, want: np.ndarray, where: str) -> None:
-    """Equal value AND equal sign of zero AND equal infinity — nan == nan."""
+    """Equal value AND equal sign of zero AND equal infinity - nan == nan."""
     bad = []
     for i, (g, w) in enumerate(zip(got.ravel(), want.ravel())):
         if np.isnan(w):
@@ -72,7 +72,7 @@ def _same(got: np.ndarray, want: np.ndarray, where: str) -> None:
 # torch gives -0 for e=0.5 and +0 for e=1.5 and e=2.5. No rule produces that;
 # it is an artifact of however torch decomposes the power. A contract cannot be
 # written against it, so this file asserts the spec, which is self-consistent
-# and which numpy and torch BOTH match on every case that matters — 0**0,
+# and which numpy and torch BOTH match on every case that matters - 0**0,
 # 0**(negative), and every integer exponent, including the two a CUDA host
 # measured. The divergence is confined to a signed zero under a non-integer
 # exponent, which no model in the catalogue produces.

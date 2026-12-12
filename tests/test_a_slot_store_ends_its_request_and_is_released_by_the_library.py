@@ -6,7 +6,7 @@ Before (2026-11-13): the library's executor chose which regions to clear and rea
 (`seq._arena.clear_intermediates()`, `.clear_inputs()`, `.release()`): the slot memory's lifecycle was the library's.
 
 What this test does if the code is wrong: a request's end drops a weight or keeps an input, a release drops the slots
-before the devices are synchronised, or the figures read another region — red.
+before the devices are synchronised, or the figures read another region - red.
 
 Run: python -m pytest nbxtensor/tests/test_a_slot_store_ends_its_request_and_is_released_by_the_library.py
 """

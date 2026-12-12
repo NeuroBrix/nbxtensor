@@ -7,7 +7,7 @@ sample inside that loop (2026-09-28, three samples of three), and every live Tri
 `aten::stft` / `aten::istft` (chatterbox, MiniCPM-o-4_5) paid the same.
 
 What each test would do if the code were wrong: a row offset missing from the batched kernels makes
-every row after the first read the first row's data — the bit-identity assertion fails on row 1; a
+every row after the first read the first row's data - the bit-identity assertion fails on row 1; a
 wrong twiddle sign or bit reversal fails the numpy comparison; the inverse without its 1/N scale
 fails the round trip. (Seen red: the row offset removed from `fft_stage_rows_kernel`.)
 The byte identity against the one-row kernels this replaces is `tools/bare_return_bitgate.py`

@@ -1,10 +1,10 @@
 """The grouped GEMM reads every expert of a projection through ONE stride pair, taken from expert 0
-(`memory.pointer_tables.build_ptr_tables`). Stacked-slab views share it by construction; a list mixing layouts — a
-per-expert [F, H] matrix beside a transposed view of a slab — would be read through the wrong strides in silence. The
+(`memory.pointer_tables.build_ptr_tables`). Stacked-slab views share it by construction; a list mixing layouts - a
+per-expert [F, H] matrix beside a transposed view of a slab - would be read through the wrong strides in silence. The
 table builder refuses it by name before any table is built.
 
-What this test would do if the code were wrong: without the door the builder goes on toward the device — which this
-test replaces by a sentinel that raises "past the door" — and never names the mismatch: the `pytest.raises` fails. No
+What this test would do if the code were wrong: without the door the builder goes on toward the device - which this
+test replaces by a sentinel that raises "past the door" - and never names the mismatch: the `pytest.raises` fails. No
 card: the refusal happens before any allocation.
 """
 from __future__ import annotations

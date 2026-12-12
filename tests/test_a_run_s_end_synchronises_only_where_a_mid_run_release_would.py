@@ -1,5 +1,5 @@
 """nbxtensor.memory.deferred_frees.DeferredFrees.finish: a run's end frees its deferred tensors and synchronises first
-only where a mid-run release would — several devices, or the allocator's pool off. On one device under the pool the
+only where a mid-run release would - several devices, or the allocator's pool off. On one device under the pool the
 replayed decode step had recorded the end's synchronisation as a full device wait at every token.
 
 What this test does if the code were wrong: the one-device cell fails when finish() synchronises under the pool; the

@@ -1,20 +1,20 @@
-"""The runtime screen of an uncertified key is bounded by its windows — for every kernel family.
+"""The runtime screen of an uncertified key is bounded by its windows - for every kernel family.
 
 Previously, at 2048x1024, a large convolution was not certified at that size, so the launcher screens
 its candidates at runtime. The screen's budget test counted the buffers' DEVICE bytes, and the
 row windows (`NBX_SCREEN_WINDOWS`) existed only for the matrix kernels, so a convolution was
 screened whole or not at all: its 537 MB bf16 input became 2.1 GB of float64 on the host before
-the first tap — a 27.5 GB footprint on a 24 GB machine and a kill. On this rack the same key was
+the first tap - a 27.5 GB footprint on a 24 GB machine and a kill. On this rack the same key was
 seated UNSCREENED ("the output could not be row-windowed"), which is the other face of the same
 absence: nothing verified it.
 
 Three things hold now, and this file holds each:
 
 * the convolution family's reference is computed on FLAT OUTPUT ROWS of `[N*Cout*Ho, Wo]`,
-  reading only the rows' receptive field through a slab cut on the device — equal, row for
+  reading only the rows' receptive field through a slab cut on the device - equal, row for
   row, to the whole reference (CPU cells, every geometry class: stride, padding, dilation,
   groups, depthwise);
-* the full screen is refused when its float64 footprint — not the device bytes — exceeds the
+* the full screen is refused when its float64 footprint - not the device bytes - exceeds the
   budget, and the windowed screen takes it (CPU cell);
 * the target conv2d key itself, on a card: screened by the fp64 oracle on named windows, host peak
   under a bound an order of magnitude below the whole input in float64, and the kernel's rows
@@ -73,7 +73,7 @@ def test_the_flat_row_reference_equals_the_whole_reference_on_every_window(geom)
         got = C.conv2d_rows(named, slab, wt.reshape(-1), (r0, r1))
         assert got is not None and got.shape == (r1 - r0, ow), (r0, r1)
         np.testing.assert_allclose(got, flat[r0:r1], rtol=0, atol=1e-12)
-        # EVERY window — the ones straddling a channel or a batch element included — reads a
+        # EVERY window - the ones straddling a channel or a batch element included - reads a
         # slab bounded by its own rows and their halo, never the whole input: a window
         # that crosses a channel used to be widened to every row of the element,
         # which for a large conv2d key is the whole 2.1 GB input.
@@ -128,7 +128,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
     """A conv2d key with 12 MB of output, 537 MB of input on the device, and 2.2 GB of float64 for the
     reference. The device bytes were what the budget saw. This drives the launcher's own
     decision: a buffer set UNDER the budget in device bytes and OVER it in float64 must be
-    windowed — delete the footprint term and this cell is red."""
+    windowed - delete the footprint term and this cell is red."""
     from nbxtensor.backend import launcher as L
     from nbxtensor._impl.ops import screen_oracle as S
     budget = 32 * 1024 * 1024
@@ -151,7 +151,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
 # ───────────────────────────── conv2d key, on a card ─────────────────────────────
 
 N_, CIN, H_, W_, COUT, K_ = 1, 128, 2048, 1024, 3, 3
-#: What the whole input costs in float64 — the footprint the windows exist to avoid.
+#: What the whole input costs in float64 - the footprint the windows exist to avoid.
 WHOLE_INPUT_F64 = N_ * CIN * H_ * W_ * 8
 #: The bound the windowed screen must stay under on the host: an order of magnitude below.
 HOST_PEAK_BOUND = WHOLE_INPUT_F64 // 8
@@ -179,7 +179,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     from nbxtensor.ops import autotune_cache as atc
     # The fresh directory alone does not make the sweep fresh: an earlier cell's first launch in
     # this PROCESS seeds the Autotuners' memory from the default replay cache, which holds this key
-    # once any run on the machine swept it — the key was then served with no screen (red after
+    # once any run on the machine swept it - the key was then served with no screen (red after
     # test_attention_gqa_grouped.py, on 9d060716 too, 2026-10-07).
     for qual, at in atc._autotuners():
         if qual == "conv2d.forward":
@@ -217,7 +217,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
                                     f"{HOST_PEAK_BOUND / 2 ** 20:.0f} MiB (the whole input in float64 is "
                                     f"{WHOLE_INPUT_F64 / 2 ** 20:.0f} MiB)")
 
-    # the kernel's own rows on the LAST window equal the reference — the window anchored at the
+    # the kernel's own rows on the LAST window equal the reference - the window anchored at the
     # final row, where an index that wraps shows or nowhere
     M = N_ * COUT * H_
     r0, r1 = M - 5, M

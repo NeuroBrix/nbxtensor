@@ -1,9 +1,9 @@
-"""Strided K/V consumption in the decode attention path — bit-equality
+"""Strided K/V consumption in the decode attention path - bit-equality
 plus activation proof.
 
 Copies-at-source (2026-08-23): the bucketed KV cache hands out
-prefix-slice views `buffer[:, :, :padded, :]` — non-contiguous in the
-T dim — and the SDPA wrapper's unconditional `.contiguous()` copied the
+prefix-slice views `buffer[:, :, :padded, :]` - non-contiguous in the
+T dim - and the SDPA wrapper's unconditional `.contiguous()` copied the
 ENTIRE padded K and V per layer, per decode step (24 MB/token at bucket
 256, scaling with context). The fix consumes the views directly on the
 math path: `Tensor.merge_dims(0, 1)` keeps the (B, H) merge a pure
@@ -14,11 +14,11 @@ Three layers of proof here:
   1. `merge_dims` unit semantics: view when legal (same data_ptr, no
      copy), reshape-fallback when not, values always equal reshape.
   2. BIT-equality: the full SDPA wrapper on bucketed-view K/V vs the
-     same values pre-materialised — byte-identical output on the
+     same values pre-materialised - byte-identical output on the
      canonical row's exact geometry (GQA 32/8 heads, D=128, bucket 256
      inside a larger buffer, additive pad mask).
   3. ACTIVATION proof (feedback_byte_gate_needs_activation_proof): the
-     strided path must actually run — no strided-copy of K/V's size may
+     strided path must actually run - no strided-copy of K/V's size may
      occur during the wrapper call, else the equivalence is vacuous
      (the copy would just have moved).
 
@@ -46,7 +46,7 @@ def _gpu_available() -> bool:
     """Whether the ENGINE has a GPU, asked of the library.
 
     This shelled out to `nvidia-smi`, which is not a question about whether the
-    engine has a GPU — it is a question about whether one vendor's tool is
+    engine has a GPU - it is a question about whether one vendor's tool is
     installed. On an Apple machine it does not return False, it raises
     FileNotFoundError, and the test fails rather than adapting. The same
     correction was already written into
@@ -103,7 +103,7 @@ def test_merge_dims_semantics() -> None:
     assert _download(mv.contiguous()) == ref.tobytes()
 
     # 1c. Illegal merge (transposed first two dims) falls back to
-    #     reshape semantics — values still correct.
+    #     reshape semantics - values still correct.
     t = a.transpose(0, 1)  # [3, 2, 4, 5], strides swapped
     mt = t.merge_dims(0, 1)
     assert tuple(mt.shape) == (6, 4, 5)
@@ -127,10 +127,10 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
     from nbxtensor import Tensor
     from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
 
-    # Pin the MATH route — the route decode takes on Volta via the
+    # Pin the MATH route - the route decode takes on Volta via the
     # vendor-yml scores budget. A bare test process has no hardware
     # profile loaded, so without this the wrapper routes to FLASH,
-    # whose entry legitimately materialises K/V — the first run of this
+    # whose entry legitimately materialises K/V - the first run of this
     # test proved exactly that (2 K/V-sized copies, equivalence
     # vacuous). The strided-consumption claim is a MATH-path claim.
     os.environ["NBX_FORCE_MATH_ATTENTION"] = "1"
@@ -152,7 +152,7 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
     v_view = vb[:, :, :PAD, :]
     assert not k_view.is_contiguous(), "precondition: the bucketed view is strided"
 
-    # Arm A — strided views straight in, counting K/V-sized strided
+    # Arm A - strided views straight in, counting K/V-sized strided
     # copies (activation proof: there must be NONE).
     kv_numel = B * H_k * PAD * D
     copies = {"kv_sized": 0}
@@ -170,7 +170,7 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
     finally:
         NT._strided_copy = orig_sc
 
-    # Arm B — the pre-fix data flow: K/V materialised first.
+    # Arm B - the pre-fix data flow: K/V materialised first.
     out_dense = scaled_dot_product_attention_wrapper(
         q, k_view.contiguous(), v_view.contiguous(),
         attn_mask=mask, is_causal=False)

@@ -1,15 +1,15 @@
 """An oracle that builds its reference from non-finite operands vouches for nothing.
 
 Measured on swin2SR-classical-sr-x2-64 (M4 Pro, triton-ext, 2026-09-17): a
-convolution whose activation input carried 63181 NaN and 356 Inf — absmax
-3.39e+38, FLT_MAX — made the fp64 screen report
+convolution whose activation input carried 63181 NaN and 356 Inf - absmax
+3.39e+38, FLT_MAX - made the fp64 screen report
 
     the fp64 oracle contradicts EVERY candidate (18 of 18)
 
 NaN compares unequal to everything, itself included, so every candidate
 "disagrees" with such a reference. Two outcomes, both wrong: the screen refuses
 the entire space and the run dies, or a candidate slips through and the cache
-records `screened: true, screened_by: fp64 oracle` — a stamp earned against
+records `screened: true, screened_by: fp64 oracle` - a stamp earned against
 garbage. The caches this campaign collected carry exactly that stamp.
 
 So the screen must decline to screen, not screen badly. Declining routes the key
@@ -91,7 +91,7 @@ def test_the_launcher_records_that_reason_rather_than_a_generic_one():
     """The record has to say WHY, or `screened: false` reads as "no oracle"."""
     from nbxtensor.backend import launcher as L
     # A provider must be INSTALLED for the launcher to consult the oracle's own
-    # refusal: with none, it answers "no oracle provider is installed" first —
+    # refusal: with none, it answers "no oracle provider is installed" first -
     # which is what a CUDA rig reads at import (the provider is installed by the
     # certifier's run, not at import). Measured 2026-09-20 on the merged tree.
     _before = L._SCREEN_ORACLE

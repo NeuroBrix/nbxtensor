@@ -10,9 +10,9 @@ call wider than its slots is cut into runs of whole experts; a slot store answer
     `on_routed` and `on_enqueued` keep nothing.
 
 What this test would do if the code were wrong: a refusal moved after the first device call meets the sentinel that
-replaces `DeviceAllocator.set_device` and raises "past the door" instead of the refusal — the `pytest.raises` match
-fails; a run holding more experts than slots, an expert split across two runs, or a block in no run — RED on the runs;
-a store answering True for a layer its card's map does not hold — RED. No card.
+replaces `DeviceAllocator.set_device` and raises "past the door" instead of the refusal - the `pytest.raises` match
+fails; a run holding more experts than slots, an expert split across two runs, or a block in no run - RED on the runs;
+a store answering True for a layer its card's map does not hold - RED. No card.
 """
 from __future__ import annotations
 

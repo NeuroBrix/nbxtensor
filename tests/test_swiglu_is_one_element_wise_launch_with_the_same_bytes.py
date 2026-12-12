@@ -35,7 +35,7 @@ import triton
 
 
 def _chain(gate, up):
-    """The chain of ops the fusion replaces: silu(gate), rounded at its store, then mul(., up) — the library's own two
+    """The chain of ops the fusion replaces: silu(gate), rounded at its store, then mul(., up) - the library's own two
     element-wise launches."""
     import nbxtensor as _nbx
     import nbxtensor.nn.functional as _nbx_nn_f

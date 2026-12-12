@@ -1,6 +1,6 @@
 """A fusion is an optimisation, never a change of meaning (project lead 23/11/2026): the fused SwiGLU
 (`elementwise_wrappers.swiglu_fused_wrapper` -> `fused_moe.silu_mul_split_kernel`) equals, bit for bit, the traced
-chain it replaces — silu(gate) then mul(·, up), each op rounded to the stored dtype — on many rows and one row, in the
+chain it replaces - silu(gate) then mul(·, up), each op rounded to the stored dtype - on many rows and one row, in the
 traced dtype (bf16) and a wider one (fp32: a one-row projection's store)."""
 import numpy as np
 import pytest

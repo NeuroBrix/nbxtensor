@@ -2,14 +2,14 @@
 
 the reference Apple Silicon host's RUN 40 (2026-11-05, Allegro-TI2V triton on an M4 Pro): at the replay's entry Metal held 7 098 MB, our allocator
 7 097 (the 6 275 MB slab and 822 beside); 4 s later, at the 23rd replayed action, Metal held 27 998 MB and our allocator
-still 7 097 — and the command buffer died "Insufficient Memory"; the same launches without the replay passed. The Metal
+still 7 097 - and the command buffer died "Insufficient Memory"; the same launches without the replay passed. The Metal
 driver binds a pointer by wrapping memory and asks the launcher for each tensor's extent (`wants_extents`), wrapping the
 rest of the allocation without it; the recorder kept the parameters and dropped the extents, so every replayed interior
 pointer was wrapped to the end of the slab (~0.9 GB per action, held resident by the open command buffer).
 
-What this test does if the code were wrong: the recorder not handed the extents, or the adapter not replaying them —
+What this test does if the code were wrong: the recorder not handed the extents, or the adapter not replaying them -
 the driver sees no `extents` (red at the first test); two launches of one kernel with different tensors sharing one
-adapter — the second replays the first's extents (red at the second); a driver that binds by address (CUDA) handed an
+adapter - the second replays the first's extents (red at the second); a driver that binds by address (CUDA) handed an
 `extents` it does not take (red at the third). Card-less."""
 from __future__ import annotations
 

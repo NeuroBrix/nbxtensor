@@ -1,4 +1,4 @@
-"""nbxtensor._impl.ops._cost: what an op declares it allocates, moves and computes — card-less."""
+"""nbxtensor._impl.ops._cost: what an op declares it allocates, moves and computes - card-less."""
 import pytest
 
 from nbxtensor._impl.ops._cost import (

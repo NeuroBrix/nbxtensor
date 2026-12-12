@@ -2,8 +2,8 @@
 buffer, row stride 2N, never copied. Copied, mochi-1-preview's (2, 7 950, 16 384) fp32 projection cost 2 x 497 MB the
 graph never priced and its transformer overran the 8 GB rung by them (2026-10-28).
 
-What this test would do if the code were wrong: a copy of either half (three allocations instead of one — red); the
-second half read from the first's offset (values differ from silu(gate) * up — red)."""
+What this test would do if the code were wrong: a copy of either half (three allocations instead of one - red); the
+second half read from the first's offset (values differ from silu(gate) * up - red)."""
 import numpy as np
 import pytest
 

@@ -5,7 +5,7 @@ over its arena or its store. It lived in the library twice (triton/sequence.py a
 
 What this test would do if the code were wrong: a strided view of a freed weight left in place (it would read freed
 memory), a view of a kept tensor copied for nothing, a freed entry itself replaced, a None or a non-tensor entry
-touched — RED."""
+touched - RED."""
 import numpy as np
 import pytest
 

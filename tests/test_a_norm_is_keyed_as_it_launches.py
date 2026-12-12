@@ -1,5 +1,5 @@
 """Layer norm and RMS norm run their certified configuration (workstream 1): the key their wrapper forms at the launch
-(`triton/autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes — the
+(`triton/autotune_cache.key_of`, the launcher's own) IS the key `launch_keys` computes from shapes and dtypes - the
 function the derived census calls. On the device: every shape, flag and dtype below, wrapper against key function.
 
 Injection (seen red, then restored green, 2026-10-22): the layer norm's key built without the bias flag -> red."""

@@ -42,7 +42,7 @@ def _cpu_tensor(arr: np.ndarray) -> Tensor:
 
 
 def _raw_flat_view(t: Tensor) -> np.ndarray:
-    """Read `t.numel()` elements linearly from `t.data_ptr()` — exactly what the
+    """Read `t.numel()` elements linearly from `t.data_ptr()` - exactly what the
     Triton kernels (`tl.load(index + i)`) do on GPU! If `t` is non-contiguous,
     this intentionally exposes the wrong strided elements."""
     np_dt = np.int32 if t._dtype == DType.int32 else (
@@ -150,7 +150,7 @@ def test_index_select_mid_noncontiguous_select_index_complex64(cpu_index_select,
 
     table_t = _cpu_tensor(table_c64)
     pos_t = _cpu_tensor(pos_ids_np)
-    col_idx = pos_t.select(1, axis_col)  # shape (19,), stride (3,) — non-contiguous!
+    col_idx = pos_t.select(1, axis_col)  # shape (19,), stride (3,) - non-contiguous!
     assert not col_idx.is_contiguous()
     assert tuple(col_idx.stride()) == (3,)
 

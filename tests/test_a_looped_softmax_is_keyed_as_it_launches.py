@@ -1,6 +1,6 @@
 """The looped softmax runs its certified configuration (chantier 1): a row longer than the single program holds
 (`launch_keys.SOFTMAX_FUSED_MAX_FEAT`) launches `softmax_forward_looped_kernel` with the key `launch_keys.softmax_launches`
-computes from shapes and dtypes — the function the derived census calls; at or under it, the single-program kernel's.
+computes from shapes and dtypes - the function the derived census calls; at or under it, the single-program kernel's.
 
 What this test would do if the code were wrong: the census still saying "no key" for a long row, or keying it on the
 exact length instead of its class -> red at the key comparison; the wrapper launching a fixed tile -> no tuner run,

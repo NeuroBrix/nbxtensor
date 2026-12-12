@@ -1,8 +1,8 @@
 """A batched GEMM's BIAS is an attention MASK on some models, and a mask is an integer.
 MiniCPM-o's is `uint8`: a judged run on 2026-09-22 forms
 `(64, 1024, 128, True, False, True, 'fp16','fp16','fp16','uint8')` and misses on it, so the
-key is REAL and reachable. The certification had called it UNREACHABLE — "the wrapper computed
-key (…,'fp16') for inputs synthesized from (…,'uint8')" — because the synthesis table knew
+key is REAL and reachable. The certification had called it UNREACHABLE - "the wrapper computed
+key (…,'fp16') for inputs synthesized from (…,'uint8')" - because the synthesis table knew
 only the float dtypes and `.get(name, np.float32)` turned every other one into float32 in
 silence. The wrapper then keyed the float bias as fp16, the keys disagreed, and a real miss
 read as a key nobody would ever ask for.
@@ -32,7 +32,7 @@ def test_the_array_carries_the_dtype_the_key_names(name, want):
 
 @pytest.mark.parametrize("name", sorted(_INTEGRAL))
 def test_an_integral_operand_is_a_mask_not_a_rounded_gaussian(name):
-    """Zeros and ones — what a mask carries, and what an oracle can reproduce exactly. A
+    """Zeros and ones - what a mask carries, and what an oracle can reproduce exactly. A
     gaussian scaled by 0.1 and cast to uint8 is all zeros, which makes every masked GEMM look
     identical whatever the kernel does."""
     a = np.asarray(_arr(np.random.default_rng(29), (64, 64), name))

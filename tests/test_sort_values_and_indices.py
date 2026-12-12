@@ -1,4 +1,4 @@
-"""Unit test — sort_wrapper values AND indices (contaminated-oracle class).
+"""Unit test - sort_wrapper values AND indices (contaminated-oracle class).
 
 `sort_wrapper` is the second of the four wrappers in `wrappers.py` that
 return a (values, indices) pair, and until this file it had no test that
@@ -95,12 +95,12 @@ def _check(x: np.ndarray, descending: bool, label: str) -> None:
     if descending:
         want = want[..., ::-1]
 
-    # 1. VALUES — the sorted sequence itself.
+    # 1. VALUES - the sorted sequence itself.
     assert np.array_equal(got_v, want), (
         f"{label}: wrong VALUES\n  got  {got_v.ravel()[:8]}\n"
         f"  want {want.ravel()[:8]}")
 
-    # 2. INDICES — each row must be a permutation of range(n). This is
+    # 2. INDICES - each row must be a permutation of range(n). This is
     #    what catches a pad or sentinel slot leaking into the output,
     #    which is how the sibling top-k defect presented.
     flat_i = got_i.reshape(-1, n)
@@ -109,7 +109,7 @@ def _check(x: np.ndarray, descending: bool, label: str) -> None:
             f"{label}: row {r} indices are not a permutation "
             f"(min={row.min()} max={row.max()} unique={len(np.unique(row))})")
 
-    # 3. COHERENCE — every index must carry the value it was returned
+    # 3. COHERENCE - every index must carry the value it was returned
     #    with. A kernel can sort the values correctly and still permute
     #    the indices independently; only this catches that.
     assert np.array_equal(np.take_along_axis(ref, got_i, axis=-1), got_v), (
@@ -138,7 +138,7 @@ def test_sort_batched(shape) -> None:
 
 @pytest.mark.parametrize("descending", [True, False])
 def test_sort_signed_and_zero(descending: bool) -> None:
-    """The sign bit and negative zero — where an order-preserving bit
+    """The sign bit and negative zero - where an order-preserving bit
     transform fails if it flips the wrong bits."""
     if not _has_gpu():
         pytest.skip("no GPU")
@@ -171,7 +171,7 @@ def test_sort_all_equal() -> None:
 
 
 def test_sort_already_sorted() -> None:
-    """Sorted and reverse-sorted input — the degenerate cases a
+    """Sorted and reverse-sorted input - the degenerate cases a
     partitioning bug survives on random data."""
     if not _has_gpu():
         pytest.skip("no GPU")

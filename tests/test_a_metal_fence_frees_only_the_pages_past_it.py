@@ -3,7 +3,7 @@ handed in; a page released under a fence returns to its pool only once that fenc
 stand-in backend, no card. It was the library's triton/state_fence.py until 2026-11-12.
 
 What this test would do if the code were wrong: a backend without a fence accepted (pages released while a kernel may
-still read them), a page freed before its fence completed, or never freed after — RED."""
+still read them), a page freed before its fence completed, or never freed after - RED."""
 import pytest
 
 from nbxtensor.memory.pages import MetalStateFence, PagePool, PageTable

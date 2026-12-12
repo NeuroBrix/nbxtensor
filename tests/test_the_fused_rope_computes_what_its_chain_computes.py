@@ -1,6 +1,6 @@
 """A fusion is an optimisation, never a change of meaning (project lead 23/11/2026): the fused rotary embedding
 (`elementwise_wrappers.rope_fused_wrapper` -> `rope.rope_forward_kernel`) equals, bit for bit, the traced chain it
-replaces — mul(x, cos) + mul(rotate_half(x), sin), each op rounded to the stored dtype — on a prefill (81 rows) and a
+replaces - mul(x, cos) + mul(rotate_half(x), sin), each op rounded to the stored dtype - on a prefill (81 rows) and a
 one-row launch, with a Q of the traced dtype (bf16) and a Q wider than it (fp32: a one-row projection's store).
 
 Red on the base: the kernel's plain expression rounded once where the chain rounds three times (bf16: one ulp off) and

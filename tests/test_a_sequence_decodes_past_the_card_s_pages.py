@@ -124,7 +124,7 @@ def _run_decode(cache, seed, steps):
 
 def test_a_chunk_reads_the_spilled_positions_through_the_card_in_blocks_no_larger_than_its_own_keys(monkeypatch):
     """A prefill chunk's many rows over the spilled positions are the card's work: the host partial (the decode step's
-    one row) is not asked, and every block handed back holds at most the positions the card part itself reads — so a
+    one row) is not asked, and every block handed back holds at most the positions the card part itself reads - so a
     block's scores never exceed the chunk's priced ones (the 79 931-token turn, 2026-11-10: the host partial was half
     of each spilled chunk's 10.5 s)."""
     from nbxtensor.memory.paged_kv import chunk_attention

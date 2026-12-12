@@ -4,7 +4,7 @@ The first launch on the 4-card rack (2026-11-19, py-spy) spent 1024 s in 48 repl
 candidate replayed three times to the end, a 2 MiB replay 75-85 s against an R16 OFF bound near 4 s. Now a candidate's
 replays stop once more than half lie on one side of OFF's bound (the median is then settled), and with an odd count
 each replay stops at the bound itself. What each test would do if the code were wrong: a decision that differs from
-the full sweep on any draw (red — the chunk would move), the recorded rack's chunk moving (red), a stopped sweep
+the full sweep on any draw (red - the chunk would move), the recorded rack's chunk moving (red), a stopped sweep
 running as many replays as the full one (red), a replay stopped short of the bound or not at all (red)."""
 import itertools
 import random
@@ -76,7 +76,7 @@ def test_ties_at_the_bound_decide_the_same():
 
 
 # the child seconds the rack's first launch took per candidate (py-spy, 2026-11-19: window/fl4b.txt, three replays
-# each; device 0 is a 16 GB card, device 2 a 32 GB one) — wall seconds of each child, the order they ran in
+# each; device 0 is a 16 GB card, device 2 a 32 GB one) - wall seconds of each child, the order they ran in
 RACK = {
     "16g": {0: [2.6, 3.2, 4.2], 2: [77.8, 84.7, 84.9], 4: [38.3, 42.2, 44.8], 8: [19.4, 23.8, 24.2],
             16: [11.9, 12.6, 12.9], 32: [6.8, 7.2, 8.8], 64: [4.9, 5.0, 5.5], 128: [3.2, 3.5, 4.2]},

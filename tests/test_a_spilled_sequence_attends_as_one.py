@@ -77,7 +77,7 @@ def test_an_empty_host_part_is_neutral_and_refusals_are_named():
 @pytest.mark.parametrize("total, spilled, page_tokens, heads, kv_heads", [(300, 128, 64, 8, 2), (130, 64, 64, 4, 4)])
 def test_the_card_s_paged_decode_takes_the_host_partial_as_its_last_split(total, spilled, page_tokens, heads, kv_heads):
     """On the accelerator: the card's pages (the newest positions) through the paged split kernel, the spilled ones'
-    partial from the host as the reduce's last split — equal to one piece."""
+    partial from the host as the reduce's last split - equal to one piece."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.attention_wrappers import paged_decode_attention
@@ -103,7 +103,7 @@ def test_the_card_s_paged_decode_takes_the_host_partial_as_its_last_split(total,
 
 def test_bounded_scores_walk_the_positions_in_blocks_with_the_same_partial():
     """scores_bytes bounds the scores held at once (a prefill chunk's rows over a long spill): the positions are walked
-    in blocks merged as they go — the same partial; a bound below one position a thread refused by name."""
+    in blocks merged as they go - the same partial; a bound below one position a thread refused by name."""
     rng = np.random.default_rng(3)
     q = rng.standard_normal((32, 64)).astype(np.float32)
     k, v = (rng.standard_normal((4, 5000, 64)).astype(np.float32) for _ in range(2))

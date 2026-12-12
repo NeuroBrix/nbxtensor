@@ -1,12 +1,12 @@
 """R16: on a device with virtual memory management, the pool's large class grows
-in ONE reserved address range — chunks mapped as it grows — and a refusal unmaps every chunk lying whole inside a free
+in ONE reserved address range - chunks mapped as it grows - and a refusal unmaps every chunk lying whole inside a free
 block before it retries, so a free remainder beside a live block gives its pages back (Wan2.1-I2V triton 16g: 1.1 GB of
 48 MB remainders pinned in driver segments refused a 731 MB attention product).
 
 Card-less: the driver and the VMM are fakes; the card is the imposed rung (`memory.set_limit`).
 
 What each test would do if the code were wrong: the request refused though whole free chunks were mappable (red); a
-chunk of a LIVE block unmapped (the fake refuses to unmap a chunk under a live block — red); a profile that states no
+chunk of a LIVE block unmapped (the fake refuses to unmap a chunk under a live block - red); a profile that states no
 chunk silently planned with one (red); a device whose chunk is 0 (no VMM) growing a range (red)."""
 from types import SimpleNamespace
 
@@ -112,7 +112,7 @@ def test_a_free_remainder_beside_a_live_block_gives_its_pages_back_at_a_refusal(
 
 
 def test_a_mapping_s_reclaim_maps_the_chunks_it_took_back_without_creating_them_again(card):
-    """The same refusal: the 10 MB request's 5 chunks — the 2 the card still holds are created, then the refusal's
+    """The same refusal: the 10 MB request's 5 chunks - the 2 the card still holds are created, then the refusal's
     reclaim takes back the 3 still needed from the free remainder and they are MAPPED AGAIN, not released and created:
     creations = the request's chunks - the chunks reclaimed; and no physical chunk outlives the call unmapped (every
     handle held is a mapped one). Red before the reuse: 5 creations (SANA-Video 16g: 2 852 creations of 32 MiB over a
@@ -128,7 +128,7 @@ def test_a_mapping_s_reclaim_maps_the_chunks_it_took_back_without_creating_them_
 
 
 def test_the_same_remainder_in_a_driver_segment_refuses_the_request(card, monkeypatch):
-    """The control: the device measured without VMM (chunk 0) keeps driver segments — the remainder is pinned by B in
+    """The control: the device measured without VMM (chunk 0) keeps driver segments - the remainder is pinned by B in
     its segment, the refusal's flush returns nothing, the 10 MB request is refused (Wan2.1-I2V's failure, small)."""
     DA._VMM.clear()
     prof = SimpleNamespace(devices=[SimpleNamespace(index=0, memory_mb=64, measured={"vmm_chunk_bytes": 0})])
@@ -169,7 +169,7 @@ def test_a_profile_without_the_measured_chunk_is_refused_by_name(card, monkeypat
 
 def test_a_process_without_the_driver_api_needs_no_chunk_fact(card, monkeypatch):
     """No driver library that loads (a process that sees no card, a backend without the API): the capability is read
-    BEFORE the fact, so a profile that measured no chunk is no refusal — the device keeps its driver segments. Red on
+    BEFORE the fact, so a profile that measured no chunk is no refusal - the device keeps its driver segments. Red on
     bf108a8d, which read the fact first: every pool test of a card-less run refused."""
     DA._VMM.clear()
     _a_device_that_can_map(monkeypatch, False)

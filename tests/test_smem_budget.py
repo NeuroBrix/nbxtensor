@@ -9,7 +9,7 @@ That reasoning is false in both directions:
 
 * **Apple** has 32 KB of threadgroup memory against Volta's 96 KB. The largest
   Volta tile wants 72 KB and cannot run on an Apple GPU at all.
-* **CDNA1/2** declare 64 KB, so the same 72 KB tile is out of reach there too —
+* **CDNA1/2** declare 64 KB, so the same 72 KB tile is out of reach there too -
   and CDNA reached the Volta space by accident in the first place (a string
   arch failing an `isinstance(cap, int)` test), which the selection docstring
   already flagged as a first-light task.
@@ -102,7 +102,7 @@ def test_the_working_set_is_both_operand_slabs_times_the_stage_count():
 def test_a_config_with_no_tile_declares_no_constraint():
     """Element-wise spaces name BLOCK_SIZE, not a tile. They must pass the
     filter untouched rather than be measured with a formula that does not
-    describe them — which is also why conv2d's BLOCK_BHW space is not
+    describe them - which is also why conv2d's BLOCK_BHW space is not
     filtered here."""
     import triton
 
@@ -123,7 +123,7 @@ def test_the_largest_volta_tile_cannot_run_on_apple():
 
 
 def test_cdna_excludes_the_tile_it_used_to_inherit():
-    """CDNA1/2 declare 64 KB, so the 72 KB tile was never viable there — it was
+    """CDNA1/2 declare 64 KB, so the 72 KB tile was never viable there - it was
     offered only because the space was chosen by name."""
     kept = configs_within_smem_budget(_MATMUL_AUTOTUNE_VOLTA,
                                       _budget("amd", "cdna2"))
@@ -166,7 +166,7 @@ def test_every_profile_declares_the_budget(path):
 def test_every_profile_is_findable_by_its_compute_capability(path):
     """Resolution is data, not a mapping table: the budget is found by matching
     the Triton target against `compute_capability`. A profile that omits it is
-    unreachable, and the failure would be invisible — no filtering, no error."""
+    unreachable, and the failure would be invisible - no filtering, no error."""
     cfg = _vendor_file(path)
     assert str(cfg.get("compute_capability", "")).strip(), (
         f"{path.parent.name}/{path.name} declares no compute_capability, so no "
@@ -314,7 +314,7 @@ def test_every_profile_declares_what_the_reference_declares(path):
     while every other profile called the same concept `memory.warp_size`. No
     consumer existed yet, which is exactly what made it dangerous: the first
     reader of `memory.warp_size` would have got nothing on AMD and fallen back
-    to 32 — wrong by 2x, silently, on every CDNA card.
+    to 32 - wrong by 2x, silently, on every CDNA card.
 
     A schema whose key names depend on the vendor forces every consumer to
     branch on vendor to find a value, which is the anti-pattern the data-driven
@@ -377,7 +377,7 @@ def test_capability_resolution_covers_more_than_three_cards(monkeypatch):
 
 def test_an_unknown_capability_still_declines_to_guess(monkeypatch):
     """A major with no profile at all, on a card whose driver answers nothing, must return None, not the nearest
-    number — filtering on an invented budget deletes working configs. (A card no device file covers runs on its own
+    number - filtering on an invented budget deletes working configs. (A card no device file covers runs on its own
     driver's answer, `_read_budget`: a reading, not a guess; so the test states that the driver answers nothing.)"""
     from nbxtensor._impl.ops import _configs
     from nbxtensor.backend import launcher

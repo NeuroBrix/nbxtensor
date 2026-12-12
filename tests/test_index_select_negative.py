@@ -3,7 +3,7 @@
 HAT's `relative_position_index_OCA` buffer carries negative entries; torch's
 advanced indexing counts them from the end. The Triton kernel treated them
 as invalid and skipped the store, so those output elements kept whatever
-the allocation held — zeros on fresh device memory, stale data under the
+the allocation held - zeros on fresh device memory, stale data under the
 allocator pool: the pool-on/off byte gate caught the two HAT upscaler
 PNGs, the per-op fingerprint named `aten.index::13`, and the op dump
 showed rows of zeros (off) vs stale values (on) at the negative indices.

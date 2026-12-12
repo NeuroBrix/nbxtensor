@@ -51,7 +51,7 @@ _CORRECTED = {frozenset({"uint8", "int8"}): "int16", frozenset({"float16", "bflo
 
 def test_the_binary_result_is_the_wrappers_former_table_but_its_three_defects():
     """The table the Triton wrappers and Prism's width pass each kept (`_DTYPE_PRIORITY`, `_RANK`): the higher rank,
-    the first operand on a tie — now one rule read from the dtype table's kind and width, the Array API's; it differs
+    the first operand on a tie - now one rule read from the dtype table's kind and width, the Array API's; it differs
     from the former table on the three pairs `_CORRECTED` names, and nowhere else."""
     from nbxtensor.dtype.promotion import binary_result
     for a in _OLD_PRIORITY:

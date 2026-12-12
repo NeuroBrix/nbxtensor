@@ -4,7 +4,7 @@ project lead, 24/11/2026).
 The red (V100, Sana-4K at 4096, the VAE decode's pixel shuffle through a broadcast view): "element-wise variant
 pixel_shuffle_broadcast_aware_kernel is not proven: its synthetic launch at count 16 (contiguous) specialises otherwise
 than the variant [('stride_out_n', ('i32', "'D'"), ('i64', "'D'"))]". At 4096 the output's batch stride is 2^31, which
-Triton's binder types i64; the recipe's small dimensions made it i32 — another binary — and the variant, legitimate,
+Triton's binder types i64; the recipe's small dimensions made it i32 - another binary - and the variant, legitimate,
 was refused. The class: ANY integer a recipe draws for a variant specialised i64.
 
 The cure, in one helper: an i64 integer is carried past 2^31 (its small value + 2^31, the same divisibility), a count
@@ -246,7 +246,7 @@ def _bases(name, k, node):
 
 def test_every_class_tiled_kernel_reproduces_every_width_of_its_integers_or_is_refused_by_name():
     """For every class-tiled kernel and its recipe, from each base variant: each integer i64 (with every integer at
-    least as large in the base's own geometry — a size past 2^31 makes every size above it wide too), with and without
+    least as large in the base's own geometry - a size past 2^31 makes every size above it wide too), with and without
     the count i64, and every integer i64 at once. Each such variant is reproduced exactly (the binder's view of every
     synthetic launch, `ew_synthetic.check`) or refused by name as a wide form that cannot be proven on small buffers;
     every other outcome is listed as a failure, by kernel."""

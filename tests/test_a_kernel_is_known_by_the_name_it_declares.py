@@ -4,7 +4,7 @@ its code or porting it touches no data.
 
 What it would do if the claim were wrong: an undeclared kernel answered with its module path, a name taken twice, a
 malformed or backend-naming name accepted, a wrapper hiding the name, or an autotune identity or certificate file
-still carrying a module path — each red."""
+still carrying a module path - each red."""
 import pytest
 
 from nbxtensor._impl import kernel_identity as K

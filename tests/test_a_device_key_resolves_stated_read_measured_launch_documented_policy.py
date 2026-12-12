@@ -7,7 +7,7 @@ by the current card's `device_facts.read`, so a card no device file covers runs 
 What this test would catch if the code were wrong: a read fact ignored by the picker (a card with no file refused for
 want of a number its driver gives), a read value overriding a stated one (or a mismatch kept silent), a documented
 value ranked above a read or measured one, a policy applied over a fact, a key nothing answers handed a default
-instead of a refusal by name, a driver call inside merged, the Volta or M4 Pro descriptions changed by the move — RED.
+instead of a refusal by name, a driver call inside merged, the Volta or M4 Pro descriptions changed by the move - RED.
 """
 import ctypes
 import json

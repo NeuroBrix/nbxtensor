@@ -8,7 +8,7 @@ card is ever refused for a value we can source, so the walk below reads the refu
 to keep up to date.
 
 What this test would do if the code were wrong: a shipped device file without a refused key, or a scan that no
-longer sees the refusals it is built on — RED."""
+longer sees the refusals it is built on - RED."""
 import ast
 from pathlib import Path
 

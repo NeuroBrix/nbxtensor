@@ -11,7 +11,7 @@ certificate (every key swept) against 1 MB under one with certificates, and the 
 The rule checked here: allocations made inside a sweep (`slab.unmeasured()`, entered by `_configs.run_with_notice` when
 the launch sweeps) are neither counted in the watermark nor in the extent a slab is sized from; what the step allocates
 around the sweep is, and a step tensor freed inside the sweep still leaves the count. Fakes for the direct operations
-and for the tuner — no device.
+and for the tuner - no device.
 
 What this test would do if the code were wrong: the sweep's flush counted in `high_water` (the slab 256 MiB too big,
 held for the plan's life) -> red; a step tensor freed inside the sweep kept in the count -> red; a launch that serves a
