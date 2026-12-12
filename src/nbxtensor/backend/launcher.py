@@ -1929,17 +1929,22 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             in_ptr_slots = [-1] * len(in_tensors)
             out_ptr_slot = -1
             out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
+            has_extra_ptr = False
             if out_p not in in_ptrs:
                 for slot_i, p in enumerate(ptrs):
                     pi = int(p)
                     if pi == out_p and out_ptr_slot < 0:
                         out_ptr_slot = slot_i
                     else:
+                        matched = False
                         for k, ip in enumerate(in_ptrs):
                             if in_ptr_slots[k] < 0 and pi == ip:
                                 in_ptr_slots[k] = slot_i
+                                matched = True
                                 break
-                if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
+                        if not matched and pi != 0:
+                            has_extra_ptr = True
+                if not has_extra_ptr and out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                     _NATIVE.register_metal_op_plan(
                         op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                         list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
@@ -1958,6 +1963,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             in_ptr_slots = [-1] * len(in_tensors)
             out_ptr_slot = -1
             out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
+            has_extra_ptr = False
             storage = []
             for slot_i, (tag, src_idx, cval) in enumerate(zip(tags, srcs, cvals)):
                 val = args[src_idx] if src_idx >= 0 else cval
@@ -1966,10 +1972,14 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                     if (val is out or vp == out_p) and out_ptr_slot < 0:
                         out_ptr_slot = slot_i
                     else:
+                        matched = False
                         for k, t in enumerate(in_tensors):
                             if in_ptr_slots[k] < 0 and (val is t or vp == in_eff_ptrs[k]):
                                 in_ptr_slots[k] = slot_i
+                                matched = True
                                 break
+                        if not matched and vp != 0:
+                            has_extra_ptr = True
                     storage.append(vp)
                 elif tag in (1, 6):
                     storage.append(int(val))
@@ -1982,7 +1992,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                     storage.append(struct.unpack("<I", struct.pack("<f", float(val)))[0])
                 elif tag == 5:
                     storage.append(1 if val else 0)
-            if out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
+            if not has_extra_ptr and out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                 _NATIVE.register_op_plan(
                     op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                     list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),

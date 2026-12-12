@@ -117,3 +117,67 @@ def test_no_hardcoded_cuda_alloc_strings_in_memory_or_ops():
                 if pattern.search(line):
                     hits.append(f"{py.relative_to(root)}:{lineno}: {line.strip()}")
     assert not hits, "Hardcoded cuda: device strings found:\n" + "\n".join(hits)
+
+
+def test_record_op_plan_rejects_extra_temporary_pointers(monkeypatch):
+    """record_op_plan must not freeze temporary scratch/LSE pointers in Metal or CUDA/HIP op plans."""
+    from types import SimpleNamespace
+    import nbxtensor.backend.launcher as _launcher
+
+    class _FakeTensor(_launcher._NATIVE.NativeTensorBase):
+        def __init__(self, ptr):
+            self._data_ptr = ptr
+            self._offset = 0
+            self._elem_size = 4
+            self._owns_data = True
+            self._base = None
+            self._shape = (1, 4)
+            self._strides = (4, 1)
+            self._numel = 4
+            self._nbytes = 16
+            self._dtype = 0
+            self._device = "metal:0"
+
+    t_in = _FakeTensor(0x1000)
+    t_out = _FakeTensor(0x2000)
+    t_tmp = _FakeTensor(0x3000)
+
+    metal_calls = []
+    op_calls = []
+    monkeypatch.setattr(_launcher._NATIVE, "register_metal_op_plan", lambda *a: metal_calls.append(a))
+    monkeypatch.setattr(_launcher._NATIVE, "register_op_plan", lambda *a: op_calls.append(a))
+
+    # Metal branch: extra non-null temporary pointer (e.g. LSE) must NOT register
+    def _metal_with_tmp():
+        _launcher._OP_PLAN_RECORDER.append(("metal", object(), 1, 0, [0x1000, 0x2000, 0x3000], b"", (1, 1, 1), (32, 1, 1)))
+        return t_out
+
+    _launcher.record_op_plan(1, 0, 0, (), [t_in], _metal_with_tmp)
+    assert metal_calls == []
+
+    # Metal branch: only in + out pointers -> MUST register
+    def _metal_clean():
+        _launcher._OP_PLAN_RECORDER.append(("metal", object(), 1, 0, [0x1000, 0x2000], b"", (1, 1, 1), (32, 1, 1)))
+        return t_out
+
+    _launcher.record_op_plan(1, 0, 0, (), [t_in], _metal_clean)
+    assert len(metal_calls) == 1
+
+    # CUDA/HIP branch: extra non-null temporary pointer must NOT register
+    def _cuda_with_tmp():
+        spec = (1, 42, 32, 1, 1, 0, [0, 0, 0], [0, 1, 2], [None, None, None])
+        _launcher._OP_PLAN_RECORDER.append((SimpleNamespace(), (1, 1, 1), [t_in, t_out, t_tmp], (), spec))
+        return t_out
+
+    _launcher.record_op_plan(1, 0, 0, (), [t_in], _cuda_with_tmp)
+    assert op_calls == []
+
+    # CUDA/HIP branch: only in + out pointers -> MUST register
+    def _cuda_clean():
+        spec = (1, 42, 32, 1, 1, 0, [0, 0], [0, 1], [None, None])
+        _launcher._OP_PLAN_RECORDER.append((SimpleNamespace(), (1, 1, 1), [t_in, t_out], (), spec))
+        return t_out
+
+    _launcher.record_op_plan(1, 0, 0, (), [t_in], _cuda_clean)
+    assert len(op_calls) == 1
+
