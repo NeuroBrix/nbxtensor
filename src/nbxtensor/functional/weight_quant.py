@@ -1,0 +1,279 @@
+"""Public functional API for native runtime weight quantization (`QuantizedWeight`, `quantized_linear`, ...)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+import numpy as np
+
+from nbxtensor._impl.ops.weight_quant import (
+    dequantize_weight_gpu,
+    fwht_last_dim_gpu,
+    fwht_last_dim_numpy,
+    parse_weight_quant_mode,
+    quantized_matmul_gpu,
+)
+from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
+from nbxtensor.tensor import Tensor
+
+__all__ = [
+    "QuantizedWeight",
+    "dequantize_weight_2d",
+    "parse_weight_quant_mode",
+    "quantize_weight_2d",
+    "quantized_addmm",
+    "quantized_linear",
+    "quantized_matmul",
+]
+
+
+def _is_cpu_tensor(t: Tensor) -> bool:
+    """Return True if `t` resides on host CPU rather than a GPU device."""
+    return str(getattr(t, "device", "")).startswith("cpu")
+
+
+def _device_str(t: Tensor) -> str:
+    """Return the device string (`cpu` or `cuda:<idx>`) for `t`."""
+    return "cpu" if _is_cpu_tensor(t) else f"cuda:{int(t._device_idx)}"
+
+
+@dataclass
+class QuantizedWeight:
+    """Container for quantized 2D weight buffers (`none`, `int8`, or `int4`) on host or device."""
+
+    mode: str
+    data: Tensor
+    scale: Optional[Tensor]
+    orig_shape: Tuple[int, int]
+    orig_dtype: DType
+    group_size: int = 64
+    hadamard: bool = False
+    pretransposed: bool = False
+
+    def nbytes_total(self) -> int:
+        """Return total byte footprint of `data` plus `scale` buffers."""
+        total = int(self.data.numel()) * int(self.data.element_size())
+        if self.scale is not None:
+            total += int(self.scale.numel()) * int(self.scale.element_size())
+        return total
+
+    def to(self, device) -> "QuantizedWeight":
+        """Move `data` and `scale` buffers to `device` and return a new `QuantizedWeight`."""
+        new_data = self.data.to(device)
+        new_scale = self.scale.to(device) if self.scale is not None else None
+        return QuantizedWeight(
+            mode=self.mode,
+            data=new_data,
+            scale=new_scale,
+            orig_shape=self.orig_shape,
+            orig_dtype=self.orig_dtype,
+            group_size=self.group_size,
+            hadamard=self.hadamard,
+            pretransposed=self.pretransposed,
+        )
+
+    def with_pretransposed(self, flag: bool = True) -> "QuantizedWeight":
+        """Return a `QuantizedWeight` with `pretransposed=flag`, transposing buffers if toggled."""
+        target = bool(flag)
+        if target == self.pretransposed:
+            return self
+        if _is_cpu_tensor(self.data):
+            new_data = Tensor.from_numpy(np.ascontiguousarray(self.data.numpy().T), device="cpu")
+            new_scale = (
+                Tensor.from_numpy(np.ascontiguousarray(self.scale.numpy().T), device="cpu")
+                if (self.scale is not None and self.scale.ndim == 2) else self.scale
+            )
+        else:
+            new_data = self.data.t().contiguous()
+            new_scale = self.scale.t().contiguous() if (self.scale is not None and self.scale.ndim == 2) else self.scale
+        return QuantizedWeight(
+            mode=self.mode,
+            data=new_data,
+            scale=new_scale,
+            orig_shape=self.orig_shape,
+            orig_dtype=self.orig_dtype,
+            group_size=self.group_size,
+            hadamard=self.hadamard,
+            pretransposed=target,
+        )
+
+
+def quantize_weight_2d(
+    tensor: Tensor | np.ndarray,
+    mode: str = "int8",
+    *,
+    group_size: int = 64,
+    hadamard: bool = False,
+) -> QuantizedWeight:
+    """Quantize a 2D weight tensor `[N, K]` into `none`, `int8`, `int4`, or `int4_hadamard`."""
+    base_mode, mode_hadamard = parse_weight_quant_mode(mode)
+    use_hadamard = bool(hadamard or mode_hadamard)
+    if base_mode == "none" and use_hadamard:
+        raise ValueError("ZERO FALLBACK: hadamard=True requires int4 mode, got mode=none")
+    if base_mode == "int8" and use_hadamard:
+        raise ValueError("ZERO FALLBACK: hadamard=True is only supported for int4 mode, got mode=int8")
+
+    if isinstance(tensor, Tensor):
+        if tensor.ndim != 2:
+            raise ValueError(f"ZERO FALLBACK: quantize_weight_2d expects 2D tensor, got shape {tuple(tensor.shape)}")
+        dev = _device_str(tensor)
+        orig_dtype = tensor._dtype
+        w_np = tensor.numpy()
+    else:
+        w_np = np.asarray(tensor)
+        if w_np.ndim != 2:
+            raise ValueError(f"ZERO FALLBACK: quantize_weight_2d expects 2D array, got shape {w_np.shape}")
+        dev = "cpu"
+        orig_dtype = DType.float16 if w_np.dtype == np.float16 else DType.float32
+
+    n_dim, k_dim = int(w_np.shape[0]), int(w_np.shape[1])
+    if base_mode == "none":
+        data_t = tensor if isinstance(tensor, Tensor) else Tensor.from_numpy(np.ascontiguousarray(w_np), device=dev)
+        return QuantizedWeight(
+            mode="none", data=data_t, scale=None, orig_shape=(n_dim, k_dim),
+            orig_dtype=orig_dtype, group_size=int(group_size), hadamard=False, pretransposed=False,
+        )
+
+    w_f32 = np.asarray(w_np, dtype=np.float32)
+    if base_mode == "int8":
+        amax = np.max(np.abs(w_f32), axis=-1, keepdims=True)
+        scale_np = np.maximum(amax / 127.0, 1e-8).astype(np.float32)
+        q_np = np.clip(np.rint(w_f32 / scale_np), -127.0, 127.0).astype(np.int8)
+        return QuantizedWeight(
+            mode="int8",
+            data=Tensor.from_numpy(np.ascontiguousarray(q_np), device=dev),
+            scale=Tensor.from_numpy(np.ascontiguousarray(scale_np[:, 0]), device=dev),
+            orig_shape=(n_dim, k_dim),
+            orig_dtype=orig_dtype,
+            group_size=int(group_size),
+            hadamard=False,
+            pretransposed=False,
+        )
+
+    g = int(group_size)
+    if k_dim % 2 != 0 or k_dim % g != 0:
+        raise ValueError(f"ZERO FALLBACK: K={k_dim} must be divisible by 2 and group_size={g} for int4")
+    if use_hadamard:
+        w_f32 = fwht_last_dim_numpy(w_f32, group_size=g)
+    w_grp = w_f32.reshape(n_dim, k_dim // g, g)
+    amax = np.max(np.abs(w_grp), axis=-1, keepdims=True)
+    scale_np = np.maximum(amax / 7.0, 1e-8).astype(np.float32)
+    q_signed = np.clip(np.rint(w_grp / scale_np), -8.0, 7.0).astype(np.int8)
+    q_u4 = (q_signed + 8).astype(np.uint8).reshape(n_dim, k_dim)
+    packed = (q_u4[:, 0::2] | (q_u4[:, 1::2] << 4)).astype(np.uint8)
+    return QuantizedWeight(
+        mode="int4",
+        data=Tensor.from_numpy(np.ascontiguousarray(packed), device=dev),
+        scale=Tensor.from_numpy(np.ascontiguousarray(scale_np[:, :, 0]), device=dev),
+        orig_shape=(n_dim, k_dim),
+        orig_dtype=orig_dtype,
+        group_size=g,
+        hadamard=use_hadamard,
+        pretransposed=False,
+    )
+
+
+def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = None) -> Tensor:
+    """Dequantize a `QuantizedWeight` back into a dense 2D `Tensor`."""
+    dt = parse_dtype(out_dtype) if out_dtype is not None else qw.orig_dtype
+    if qw.mode == "none":
+        return qw.data.to(dt) if qw.data._dtype != dt else qw.data
+
+    if not _is_cpu_tensor(qw.data):
+        out = dequantize_weight_gpu(
+            qw.data, qw.scale, qw.mode, qw.orig_shape, qw.group_size, qw.pretransposed, dt,
+        )
+        if qw.hadamard:
+            out = fwht_last_dim_gpu(out.t().contiguous() if qw.pretransposed else out, group_size=qw.group_size)
+            if qw.pretransposed:
+                out = out.t().contiguous()
+        return out
+
+    # Host CPU path
+    n_dim, k_dim = qw.orig_shape
+    d_np = qw.data.numpy()
+    s_np = qw.scale.numpy()
+    if qw.pretransposed:
+        d_np = d_np.T
+        if s_np.ndim == 2:
+            s_np = s_np.T
+    if qw.mode == "int8":
+        rec = d_np.astype(np.float32) * s_np[:, None]
+    elif qw.mode == "int4":
+        pk = d_np.astype(np.int32)
+        lo = ((pk & 15) - 8).astype(np.float32)
+        hi = (((pk >> 4) & 15) - 8).astype(np.float32)
+        unpacked = np.stack([lo, hi], axis=-1).reshape(n_dim, k_dim // qw.group_size, qw.group_size)
+        rec = (unpacked * s_np[:, :, None]).reshape(n_dim, k_dim)
+        if qw.hadamard:
+            rec = fwht_last_dim_numpy(rec, group_size=qw.group_size)
+    else:
+        raise ValueError(f"ZERO FALLBACK: unsupported mode {qw.mode!r}")
+
+    np_dt = np.float16 if dt == DType.float16 else np.float32
+    out_np = rec.T.astype(np_dt) if qw.pretransposed else rec.astype(np_dt)
+    return Tensor.from_numpy(np.ascontiguousarray(out_np), device="cpu")
+
+
+def quantized_linear(x: Tensor, weight: QuantizedWeight | Tensor, bias: Optional[Tensor] = None) -> Tensor:
+    """Compute `x @ weight.T (+ bias)` using native quantized weight kernels on GPU."""
+    from nbxtensor.functional.linear import matmul as _matmul
+
+    if not isinstance(weight, QuantizedWeight):
+        out = _matmul(x, weight.t())
+        return out + bias if bias is not None else out
+
+    if weight.mode == "none":
+        w_t = weight.data if weight.pretransposed else weight.data.t()
+        out = _matmul(x, w_t)
+        return out + bias if bias is not None else out
+
+    x_shape = tuple(int(d) for d in x.shape)
+    k_dim = x_shape[-1]
+    m_dim = int(x.numel()) // k_dim
+    x_2d = x.reshape(m_dim, k_dim)
+
+    if not _is_cpu_tensor(x_2d) and not _is_cpu_tensor(weight.data):
+        out_2d = quantized_matmul_gpu(
+            x_2d, weight.data, weight.scale, weight.mode,
+            weight.orig_shape, weight.group_size, weight.hadamard, weight.pretransposed,
+        )
+        out = out_2d.reshape(*x_shape[:-1], int(weight.orig_shape[0]))
+        if bias is not None:
+            out = out + bias
+        return out
+
+    x_np = x_2d.numpy().astype(np.float32)
+    if weight.hadamard:
+        x_np = fwht_last_dim_numpy(x_np, group_size=weight.group_size)
+    qw_no_unrot = QuantizedWeight(
+        mode=weight.mode, data=weight.data, scale=weight.scale,
+        orig_shape=weight.orig_shape, orig_dtype=DType.float32,
+        group_size=weight.group_size, hadamard=False, pretransposed=weight.pretransposed,
+    )
+    w_np = dequantize_weight_2d(qw_no_unrot, out_dtype=DType.float32).numpy()
+    res_np = (x_np @ w_np) if weight.pretransposed else (x_np @ w_np.T)
+    if bias is not None:
+        res_np = res_np + bias.numpy().astype(np.float32)
+    np_dt = np.float16 if x._dtype == DType.float16 else np.float32
+    return Tensor.from_numpy(
+        np.ascontiguousarray(res_np.reshape(*x_shape[:-1], int(weight.orig_shape[0])).astype(np_dt)),
+        device=_device_str(x),
+    )
+
+
+def quantized_matmul(a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
+    """Compute matrix product `a @ b` where `b` may be a `QuantizedWeight` (pretransposed or `[N, K]`)."""
+    from nbxtensor.functional.linear import matmul as _matmul
+
+    if not isinstance(b, QuantizedWeight):
+        return _matmul(a, b)
+    if b.mode == "none":
+        b_mat = b.data if b.pretransposed else b.data.t()
+        return _matmul(a, b_mat)
+    return quantized_linear(a, b, bias=None)
+
+
+def quantized_addmm(bias: Tensor, a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
+    """Compute `bias + a @ b` where `b` may be a `QuantizedWeight`."""
+    return quantized_linear(a, b, bias=bias)
