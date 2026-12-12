@@ -229,13 +229,14 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
     monkeypatch.setattr(rt_mod, "set_device", lambda _t: None)
     monkeypatch.setattr(wq_impl._nt, "empty", lambda shape, dtype, device: Tensor.from_numpy(np.zeros(shape, dtype=np.float32), device="cpu"))
 
-    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (8, 1024, 8), (15, 1024, 8), (16, 1024, None)):
+    w_i8 = Tensor.from_numpy(np.ones((73, 1024), dtype=np.int8), device="cpu")
+    s_i8 = Tensor.from_numpy(np.ones((73,), dtype=np.float32), device="cpu")
+    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (4, 1024, 8), (5, 1024, None), (8, 1024, None)):
         calls.clear()
         a = Tensor.from_numpy(np.ones((m_dim, k_dim), dtype=np.float32), device="cpu")
         a._device_idx = 0
-        w_i8 = Tensor.from_numpy(np.ones((73, k_dim), dtype=np.int8), device="cpu")
-        s_i8 = Tensor.from_numpy(np.ones((73,), dtype=np.float32), device="cpu")
-        wq_impl.quantized_matmul_gpu(a, w_i8, s_i8, "int8", (73, k_dim), 64, False, False)
+        w_in = w_i8 if k_dim == 1024 else Tensor.from_numpy(np.ones((73, k_dim), dtype=np.int8), device="cpu")
+        wq_impl.quantized_matmul_gpu(a, w_in, s_i8, "int8", (73, k_dim), 64, False, False)
         if expect_splitk is not None:
             assert [c[0] for c in calls] == ["gemv_int8", "reduce"]
             assert calls[0][1] == (5, expect_splitk)
@@ -245,6 +246,23 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
             assert calls[1][2]["SPLIT_K"] == expect_splitk
         else:
             assert [c[0] for c in calls] == ["matmul_int8"]
+
+    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (4, 1024, 8), (8, 1024, 8), (9, 1024, None), (16, 1024, None)):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, k_dim), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        w_i4 = Tensor.from_numpy(np.ones((73, k_dim // 2), dtype=np.uint8), device="cpu")
+        s_i4 = Tensor.from_numpy(np.ones((73, k_dim // 64), dtype=np.float32), device="cpu")
+        wq_impl.quantized_matmul_gpu(a, w_i4, s_i4, "int4", (73, k_dim), 64, False, False)
+        if expect_splitk is not None:
+            assert [c[0] for c in calls] == ["gemv_int4", "reduce"]
+            assert calls[0][1] == (5, expect_splitk)
+            assert calls[0][2]["M_BATCH"] == m_dim
+            assert calls[0][2]["M_PAD"] == 1 << (m_dim - 1).bit_length()
+            assert calls[1][1] == (1, m_dim)
+            assert calls[1][2]["SPLIT_K"] == expect_splitk
+        else:
+            assert [c[0] for c in calls] == ["matmul_int4"]
 
 
 def test_quantized_matmul_scale_sensitivity_cpu():

@@ -14,7 +14,8 @@ from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
-_GEMV_TENSOR_CORE_MIN_M = 16  # Hardware Tensor-Core tl.dot minimum M-tile size; below this, Split-K GEMV avoids padding
+_GEMV_MAX_BITS_PER_M_STEP = 32  # Roofline 32-bit FMA word / 4 weight-bytes amortization: Split-K when M * quant_bits <= 32 (int4: M<=8, int8: M<=4)
+_QUANT_BITS_BY_MODE = {"int4": 4, "int8": 8}
 _GEMV_MIN_K = 256             # Minimum reduction length where Split-K launch amortizes reduce kernel
 _GEMV_SPLITK_LARGE_K = 1024   # K threshold to use 8-way Split-K instead of 4-way
 _GEMV_SPLITK_LARGE = 8        # Split-K factor for K >= 1024
@@ -437,10 +438,13 @@ def quantized_matmul_gpu(
     hadamard: bool,
     pretransposed: bool,
 ) -> Tensor:
-    """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`1<=M<16, K>=256`) or `tl.dot` matmul.
+    """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`M * quant_bits <= 32, K >= 256`) or `tl.dot` matmul.
 
-    Note on batch invariance: `M < 16` accumulates in fp32 without fp16 rounding of `w*s`, while `M >= 16`
-    uses the fixed-config `tl.dot` path, producing small numeric differences across the `M=15/16` boundary.
+    Roofline dispatch: Split-K GEMV avoids `tl.dot` M-padding while `M * quant_bits <= 32`
+    (`int4`: `M <= 8`; `int8`: `M <= 4`); above that threshold, Tensor-Core `tl.dot` amortizes the
+    higher weight-byte traffic (`int8` reads 2x weight bytes per element vs `int4`).
+    Note on batch invariance: Split-K accumulates in fp32 without fp16 rounding of `w*s`, while `tl.dot`
+    uses the fixed-config Tensor-Core path, producing small numeric differences across the dispatch boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
     at fixed addresses under CUDA graph / FrozenPlan replay.
     """
@@ -456,7 +460,10 @@ def quantized_matmul_gpu(
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(a_in)
-    if 1 <= m_dim < _GEMV_TENSOR_CORE_MIN_M and k_dim >= _GEMV_MIN_K:
+    quant_bits = _QUANT_BITS_BY_MODE.get(mode)
+    if quant_bits is None:
+        raise ValueError(f"ZERO FALLBACK: unsupported mode {mode!r} in quantized_matmul_gpu")
+    if m_dim >= 1 and m_dim * quant_bits <= _GEMV_MAX_BITS_PER_M_STEP and k_dim >= _GEMV_MIN_K:
         split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
         gemv_bn = _GEMV_BLOCK_N
         red_bn = _GEMV_REDUCE_BLOCK_N
