@@ -29,6 +29,7 @@ from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_ta
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 class PagedKVCache:
@@ -166,7 +167,7 @@ class PagedKVCache:
 
     def _new_pools(self, num_pages: int, device: int):
         """Allocate K/V device pools and optional quantization scale and zero-point tensors."""
-        dev = f"cuda:{device}"
+        dev = f"{_gpu_backend()}:{device}"
         if self.kv_quant == "none":
             return (_nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype, device=dev),
                     _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype, device=dev),

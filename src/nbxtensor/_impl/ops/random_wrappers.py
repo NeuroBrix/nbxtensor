@@ -202,6 +202,7 @@ import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import wrappers as _core
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
@@ -258,7 +259,7 @@ def rand_wrapper(*args, **kwargs) :
         size = size.tolist()
     dtype = _resolve_dtype(kwargs.get('dtype'), DType.float32)
     raw_dev = kwargs.get('device')
-    device = str('cuda') if raw_dev is None else raw_dev
+    device = _gpu_backend() if raw_dev is None else raw_dev
     if pinned_seed() is not None:
         _ew._select_draw_device(device)
         out = Tensor.from_numpy(pinned_uniform(size))
@@ -283,7 +284,7 @@ def randn_wrapper(*args, **kwargs) :
         size = size.tolist()
     dtype = _resolve_dtype(kwargs.get('dtype'), DType.float32)
     raw_dev = kwargs.get('device')
-    device = str('cuda') if raw_dev is None else raw_dev
+    device = _gpu_backend() if raw_dev is None else raw_dev
     drawn = _ew._stream_draw("normal", size, dtype, device)
     if drawn is not None:
         return drawn

@@ -18,6 +18,7 @@ import numpy as np
 
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 _H2D, _D2H = 1, 2
 
@@ -277,7 +278,7 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
         if to_host:
             DeviceAllocator.device_synchronize(dev)          # queued kernels may still write the pages
         stage = _nt.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
-                         device=f"cuda:{dev}")
+                         device=f"{_gpu_backend()}:{dev}")
         page_ids = _T.from_numpy(np.asarray(list(pages), dtype=np.int64))
         tables, pins = [], []
         try:

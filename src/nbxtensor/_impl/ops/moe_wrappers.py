@@ -199,6 +199,7 @@ from nbxtensor._impl.ops.repeat_interleave import repeat_interleave_tensor_kerne
 from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid as _ew_grid
 from nbxtensor.ops import tiling_sizes as _ts
 import math
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 
@@ -420,7 +421,7 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
     chunks = triton.cdiv(n, _align.CHUNK)
 
     DeviceAllocator.set_device(device_idx)
-    dev = f"cuda:{device_idx}"
+    dev = f"{_gpu_backend()}:{device_idx}"
     sorted_ids = _nt.empty((max_total,), dtype=DType.int64, device=dev)
     expert_ids = _nt.empty((max_blocks,), dtype=DType.int64, device=dev)
     num_post_pad = _nt.empty((1,), dtype=DType.int64, device=dev)
@@ -451,9 +452,9 @@ def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
-    part = _nt.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
-    out32 = _nt.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
+    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
+    part = _nt.empty((top_k, K), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
+    out32 = _nt.empty((K,), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
     set_device(h)
     # the tiles are each key's certified configuration (`moe_decode_vec._HALF_VEC_CONFIGS`, `_PART_REDUCE_CONFIGS`)
     moe_gateup_vec_half_kernel[lambda META: (top_k, triton.cdiv(N_gate, META["BLOCK_N"]))](
@@ -498,12 +499,12 @@ def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scor
 
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
-    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"cuda:{dev}")
-    out32 = _nt.empty((K,), dtype=DType.float32, device=f"cuda:{dev}")
+    h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
+    out32 = _nt.empty((K,), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
     set_device(h)
     _int4_gateup(moe_gateup_vec_kernel, x, flat_indices, tables, dev, h, (top_k, K, N_gate))
     if split_down:
-        part = _nt.empty((top_k, K), dtype=DType.float32, device=f"cuda:{dev}")
+        part = _nt.empty((top_k, K), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
         _int4_down(moe_down_split_vec_kernel, (top_k, triton.cdiv(K, _INT4_BAND_DOWN_BLOCK_N)), {},
                    (h, flat_indices, flat_scores), tables, dev, part, (N_gate, K))
         moe_part_reduce_kernel[lambda META: (triton.cdiv(K, META['BLOCK_N']),)](part, out32, K, TOP_K=top_k)

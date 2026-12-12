@@ -53,6 +53,7 @@ from nbxtensor.backend import launcher as _nbx_launcher
 # routing of those sites belongs with them.
 from nbxtensor.backend.launcher import install as _install_launcher
 import logging
+from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _log = logging.getLogger(__name__)
 
 _install_launcher()
@@ -432,7 +433,7 @@ def _transfer_to_device(tensor, target_device_idx: int):
     if not hasattr(tensor, '_device_idx') or tensor._device_idx == target_device_idx:
         return tensor
     src = tensor.contiguous()
-    dst = _nt.empty(src._shape, src._dtype, f"cuda:{target_device_idx}")
+    dst = _nt.empty(src._shape, src._dtype, f"{_gpu_backend()}:{target_device_idx}")
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
     return dst
 
@@ -552,7 +553,7 @@ def _prepare_binary_strided(a, b):
     a_st = tuple(a._strides) or (0,)
     b_st = tuple(b._strides) or (0,)
     set_device(a)
-    output = _nt.empty(tuple(out_shape), a._dtype, f"cuda:{a._device_idx}")
+    output = _nt.empty(tuple(out_shape), a._dtype, f"{_gpu_backend()}:{a._device_idx}")
     n = output.numel()
     return (a, b, output, n,
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(a_st, a._device_idx),
@@ -577,7 +578,7 @@ def _prepare_scalar_strided(a, b):
     shape = tuple(a.shape) or (1,)
     st = tuple(a._strides) or (0,)
     set_device(a)
-    output = _nt.empty(tuple(a.shape), a._dtype, f"cuda:{a._device_idx}")
+    output = _nt.empty(tuple(a.shape), a._dtype, f"{_gpu_backend()}:{a._device_idx}")
     return (a, _to_scalar(b), output, output.numel(),
             _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(st, a._device_idx), ndim)
 
