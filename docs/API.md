@@ -5545,3 +5545,12 @@ def backend_table() -> dict       # the backend's entry-point name table (CUDA a
 def set_device(tensor) -> None    # bind the driver's current device to the tensor's before a launch
 def device_memory()               # the memory primitives of the backend in force (memory.device_memory.DeviceMemory)
 ```
+
+### `nbxtensor` / `nbxtensor.nn.functional` — universal fused operations
+
+```python
+def fused_residual_rms_norm(x: Tensor, residual: Tensor, weight: Optional[Tensor] = None, eps: float = 1e-6, *, out_dtype: Optional[DType] = None, weight_dtype: Optional[DType] = None) -> tuple[Tensor, Tensor]
+def fused_rms_norm_cast(x: Tensor, weight: Optional[Tensor] = None, eps: float = 1e-6, *, out_dtype: DType, weight_dtype: Optional[DType] = None) -> Tensor
+def fused_swiglu(gate: Tensor, up: Tensor) -> Tensor
+def fused_geglu(gate: Tensor, up: Tensor, *, approximate: str = "none") -> Tensor
+```
