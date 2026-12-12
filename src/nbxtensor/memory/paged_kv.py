@@ -42,6 +42,7 @@ class PagedKVCache:
                  dtype: DType, page_tokens: int, async_release: bool, window_ceiling: int = 0,
                  decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None,
                  kv_quant: str = "none"):
+        """Initialize paged KV cache storage, optional host spill, and KV quantization mode."""
         if page_tokens <= 0 or max_cache_len <= 0:
             raise ValueError(f"PagedKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
         self.num_layers = int(num_layers)
@@ -164,6 +165,7 @@ class PagedKVCache:
             self.on_reallocate(uid, old_gen)
 
     def _new_pools(self, num_pages: int, device: int):
+        """Allocate K/V device pools and optional quantization scale and zero-point tensors."""
         dev = f"cuda:{device}"
         if self.kv_quant == "none":
             return (_nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype, device=dev),
@@ -530,6 +532,7 @@ class PagedKVCache:
     # -- the host tier's protocol (memory/kv_host_tier.py, kv_host_pages.py; one sequence: a serving session) ---------
     @staticmethod
     def _page_bytes(t) -> int:
+        """Return byte size of a single page slice in a pool, scale, or zero-point tensor."""
         return 0 if t is None else (t.numel() // int(t.shape[0]) * t.element_size())
 
     def tier_layout(self):
@@ -547,6 +550,7 @@ class PagedKVCache:
         return self.length
 
     def tier_offload(self, pages, host, host_pages) -> None:
+        """Copy device KV pages (and quantization metadata) to host tier pages."""
         if self.kv_quant == "none":
             from nbxtensor.memory.kv_host_pages import offload_gathered
             offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)
@@ -569,6 +573,7 @@ class PagedKVCache:
                     off += nb
 
     def tier_restore(self, host, host_pages, pages) -> None:
+        """Restore host tier pages (and quantization metadata) back onto device KV pools."""
         if self.kv_quant == "none":
             from nbxtensor.memory.kv_host_pages import restore_scattered
             restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
