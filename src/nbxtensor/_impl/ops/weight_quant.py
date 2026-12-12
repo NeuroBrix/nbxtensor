@@ -12,6 +12,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor import tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.device_facts import host_shares_memory_with_device as _host_shares_memory_with_device
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 # 32-bit FMA word-width (M * quant_bits <= 32) boundary measured on V100: dispatch Split-K GEMV
@@ -455,10 +456,14 @@ def quantized_matmul_gpu(
     """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`M * quant_bits <= 32, K >= 256`) or `tl.dot` matmul.
 
     Roofline dispatch: `32` is the 32-bit FMA word-width (`M * quant_bits <= 32`) boundary
-    measured on V100. While `M * quant_bits <= 32` (`int4`: `M <= 8`; `int8`: `M <= 4`),
-    Split-K GEMV avoids `tl.dot` M-padding and shares weight loads across `M_BATCH` rows; because
-    `M_BATCH` executes per-row dequant/accumulate (cost grows linearly with `M` on wide `N`),
-    Tensor-Core `tl.dot` takes over above `32` (`int8` `M > 4`, `int4` `M > 8`).
+    measured on discrete-VRAM GPUs (V100). While `M * quant_bits <= 32` (`int4`: `M <= 8`;
+    `int8`: `M <= 4`), Split-K GEMV avoids `tl.dot` M-padding and shares weight loads across
+    `M_BATCH` rows; because `M_BATCH` executes per-row dequant/accumulate (cost grows linearly
+    with `M` on wide `N`), Tensor-Core `tl.dot` takes over above `32` (`int8` `M > 4`,
+    `int4` `M > 8`). On unified-memory GPUs (`host_shares_memory_with_device()`), `int4`
+    Split-K is slower than `tl.dot` due to nibble-unpacking ALU and second-kernel reduce
+    launch overhead (measured 0.59x-0.94x on M4 Pro 2048x2048 fp16, vs 2.45x-13.56x on V100),
+    so `int4` routes to `tl.dot` there while `int8` Split-K (`M <= 4`) stays enabled on all GPUs.
     Note on batch invariance: Split-K accumulates in fp32 without fp16 rounding of `w*s`, while `tl.dot`
     uses the fixed-config Tensor-Core path, producing small numeric differences across the dispatch boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
@@ -479,7 +484,12 @@ def quantized_matmul_gpu(
     quant_bits = _QUANT_BITS_BY_MODE.get(mode)
     if quant_bits is None:
         raise ValueError(f"ZERO FALLBACK: unsupported mode {mode!r} in quantized_matmul_gpu")
-    if m_dim >= 1 and m_dim * quant_bits <= _GEMV_MAX_BITS_PER_M_STEP and k_dim >= _GEMV_MIN_K:
+    use_splitk = m_dim >= 1 and m_dim * quant_bits <= _GEMV_MAX_BITS_PER_M_STEP and k_dim >= _GEMV_MIN_K
+    if use_splitk and mode == "int4" and _host_shares_memory_with_device():
+        # Unified-memory GPUs share host memory with lower tl.dot overhead and pay higher
+        # nibble-unpacking ALU + second-kernel reduce launch cost on int4 Split-K.
+        use_splitk = False
+    if use_splitk:
         split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
         gemv_bn = _GEMV_BLOCK_N
         red_bn = _GEMV_REDUCE_BLOCK_N

@@ -227,6 +227,7 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
     monkeypatch.setattr(wq_impl, "fwht_last_dim_gpu", lambda x, group_size=64: x)
     import nbxtensor.backend.runtime as rt_mod
     monkeypatch.setattr(rt_mod, "set_device", lambda _t: None)
+    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", lambda: False)
     monkeypatch.setattr(wq_impl._nt, "empty", lambda shape, dtype, device: Tensor.from_numpy(np.zeros(shape, dtype=np.float32), device="cpu"))
 
     w_i8 = Tensor.from_numpy(np.ones((73, 1024), dtype=np.int8), device="cpu")
@@ -263,6 +264,24 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
             assert calls[1][2]["SPLIT_K"] == expect_splitk
         else:
             assert [c[0] for c in calls] == ["matmul_int4"]
+
+    # On unified-memory GPUs, int8 Split-K stays enabled while int4 routes to tl.dot.
+    monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", lambda: True)
+    for m_dim in (1, 4):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, 1024), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        wq_impl.quantized_matmul_gpu(a, w_i8, s_i8, "int8", (73, 1024), 64, False, False)
+        assert [c[0] for c in calls] == ["gemv_int8", "reduce"]
+
+    w_i4 = Tensor.from_numpy(np.ones((73, 512), dtype=np.uint8), device="cpu")
+    s_i4 = Tensor.from_numpy(np.ones((73, 16), dtype=np.float32), device="cpu")
+    for m_dim in (1, 4, 8):
+        calls.clear()
+        a = Tensor.from_numpy(np.ones((m_dim, 1024), dtype=np.float32), device="cpu")
+        a._device_idx = 0
+        wq_impl.quantized_matmul_gpu(a, w_i4, s_i4, "int4", (73, 1024), 64, False, False)
+        assert [c[0] for c in calls] == ["matmul_int4"]
 
 
 def test_quantized_matmul_scale_sensitivity_cpu():
