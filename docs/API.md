@@ -528,6 +528,10 @@ def quantized_matmul(a, b) -> Tensor
 def quantized_addmm(bias, a, b) -> Tensor
 def save_quantized_weight(qw, path) -> Path             # serialize QuantizedWeight to NBXQ1 binary format
 def load_quantized_weight(path, *, device="cpu") -> QuantizedWeight
+def fused_residual_rms_norm(x, residual, weight=None, eps=1e-6, *, out_dtype=None, weight_dtype=None) -> tuple[Tensor, Tensor]
+def fused_rms_norm_cast(x, weight=None, eps=1e-6, *, out_dtype, weight_dtype=None) -> Tensor
+def fused_swiglu(gate, up) -> Tensor
+def fused_geglu(gate, up, *, approximate="none") -> Tensor
 def apply_token_bitmask(logits, bitmask) -> None
     # Mask disallowed token logits in place from a packed bitmask (op `apply_token_bitmask`).
 def outside_nucleus(cumulative, top_p: float)
@@ -5544,13 +5548,4 @@ def gpu_runtime()                 # that backend's runtime: Metal's runtime obje
 def backend_table() -> dict       # the backend's entry-point name table (CUDA and HIP share one C ABI; Metal has its own)
 def set_device(tensor) -> None    # bind the driver's current device to the tensor's before a launch
 def device_memory()               # the memory primitives of the backend in force (memory.device_memory.DeviceMemory)
-```
-
-### `nbxtensor` / `nbxtensor.nn.functional` — universal fused operations
-
-```python
-def fused_residual_rms_norm(x: Tensor, residual: Tensor, weight: Optional[Tensor] = None, eps: float = 1e-6, *, out_dtype: Optional[DType] = None, weight_dtype: Optional[DType] = None) -> tuple[Tensor, Tensor]
-def fused_rms_norm_cast(x: Tensor, weight: Optional[Tensor] = None, eps: float = 1e-6, *, out_dtype: DType, weight_dtype: Optional[DType] = None) -> Tensor
-def fused_swiglu(gate: Tensor, up: Tensor) -> Tensor
-def fused_geglu(gate: Tensor, up: Tensor, *, approximate: str = "none") -> Tensor
 ```

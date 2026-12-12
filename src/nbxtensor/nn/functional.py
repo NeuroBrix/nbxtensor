@@ -28,7 +28,7 @@ from nbxtensor.functional.creation import conv3d, pad
 from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d, conv_transpose2d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
-__all__ = ["adaptive_avg_pool2d", "fused_geglu", "fused_residual_rms_norm", "fused_rms_norm_cast", "fused_swiglu", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
+__all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
            "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding",
            "fold", "fused_moe",
            "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
@@ -548,22 +548,3 @@ def conv3d_chunked(*args, **kwargs):
     from nbxtensor._impl.ops.conv_wrappers import conv3d_chunked_wrapper
     return conv3d_chunked_wrapper(*args, **kwargs)
 
-
-def fused_residual_rms_norm(input, residual, weight=None, eps=1e-6, *, out_dtype=None, weight_dtype=None):
-    from nbxtensor.fused_ops import fused_residual_rms_norm as _fn
-    return _fn(input, residual, weight=weight, eps=eps, out_dtype=out_dtype, weight_dtype=weight_dtype)
-
-
-def fused_rms_norm_cast(input, weight=None, eps=1e-6, *, out_dtype, weight_dtype=None):
-    from nbxtensor.fused_ops import fused_rms_norm_cast as _fn
-    return _fn(input, weight=weight, eps=eps, out_dtype=out_dtype, weight_dtype=weight_dtype)
-
-
-def fused_swiglu(gate, up):
-    from nbxtensor.fused_ops import fused_swiglu as _fn
-    return _fn(gate, up)
-
-
-def fused_geglu(gate, up, *, approximate="none"):
-    from nbxtensor.fused_ops import fused_geglu as _fn
-    return _fn(gate, up, approximate=approximate)

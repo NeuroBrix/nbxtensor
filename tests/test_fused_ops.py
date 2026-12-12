@@ -67,7 +67,6 @@ def test_cpu_fused_swiglu_and_geglu(approx):
     ge = fused_geglu(g_t, u_t, approximate=approx)
     assert ge.shape == g_t.shape
     assert np.isfinite(ge.numpy()).all()
-    assert hasattr(nn.functional, "fused_swiglu") and hasattr(nn.functional, "fused_geglu")
     assert hasattr(nbxtensor, "fused_residual_rms_norm") and hasattr(nbxtensor, "fused_rms_norm_cast")
 
 
