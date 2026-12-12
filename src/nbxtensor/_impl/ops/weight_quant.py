@@ -28,16 +28,15 @@ _GEMV_SPLITK_SMALL = 4        # Split-K factor for 256 <= K < 1024
 _GEMV_BLOCK_N = 16            # Output columns per GEMV CTA for high SM occupancy on decode
 _GEMV_BLOCK_K_INT8 = 128      # Coalesced 128-byte int8 load width per GEMV iteration
 _GEMV_REDUCE_BLOCK_N = 128    # Output columns per Split-K fp32 reduction CTA
-_UNIFIED_MEMORY_CACHE: dict[tuple[str, int, object], bool] = {}
+_UNIFIED_MEMORY_CACHE: dict[tuple[str, int], bool] = {}
 
 
 def _host_shares_memory(backend: str, device_idx: int) -> bool:
     """Return cached `host_shares_memory_with_device()` for `(backend, device_idx)`."""
-    reader = _host_shares_memory_with_device
-    key = (backend, device_idx, reader)
+    key = (backend, device_idx)
     cached = _UNIFIED_MEMORY_CACHE.get(key)
     if cached is None:
-        cached = bool(reader())
+        cached = bool(_host_shares_memory_with_device())
         _UNIFIED_MEMORY_CACHE[key] = cached
     return cached
 

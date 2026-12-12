@@ -227,6 +227,7 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
     monkeypatch.setattr(wq_impl, "fwht_last_dim_gpu", lambda x, group_size=64: x)
     import nbxtensor.backend.runtime as rt_mod
     monkeypatch.setattr(rt_mod, "set_device", lambda _t: None)
+    monkeypatch.setattr(wq_impl, "_UNIFIED_MEMORY_CACHE", {})
     monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", lambda: False)
     monkeypatch.setattr(wq_impl._nt, "empty", lambda shape, dtype, device: Tensor.from_numpy(np.zeros(shape, dtype=np.float32), device="cpu"))
 
@@ -274,6 +275,7 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
         unified_reads += 1
         return True
 
+    monkeypatch.setattr(wq_impl, "_UNIFIED_MEMORY_CACHE", {})
     monkeypatch.setattr(wq_impl, "_host_shares_memory_with_device", _unified_true)
     for m_dim in (1, 4):
         calls.clear()
