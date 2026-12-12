@@ -68,7 +68,7 @@ def _visible_bus_ids(count=None, bus_of=None):
             def bus_of(i):
                 buf = ctypes.create_string_buffer(64)
                 return buf.value.decode() if getattr(lib, fn)(buf, 64, int(i)) == 0 else None
-    except Exception:                      # noqa: BLE001 — no runtime: the bus is all this module can read
+    except Exception:                      # noqa: BLE001 - no runtime: the bus is all this module can read
         return None
     keys = {_bus_key(bus_of(i)) for i in range(int(count))}
     return None if None in keys else (backend, keys)
@@ -81,7 +81,7 @@ def _pci_gpus_at(root: str) -> List[Tuple[str, int, int, str]]:
 
 def pci_display_devices(root: str = "/sys/bus/pci/devices") -> List[Tuple[int, int, str]]:
     """[(vendor id, device id, PCI address)] of every display controller on the bus, any vendor: PCI base class 0x03
-    (VGA 0x0300, 3D 0x0302, other 0x0380 — the class an Alder Lake-P integrated GPU may report), read from sysfs (the
+    (VGA 0x0300, 3D 0x0302, other 0x0380 - the class an Alder Lake-P integrated GPU may report), read from sysfs (the
     kernel's sysfs-bus-pci ABI: `class`, `vendor`, `device` of each function); [] where there is none (not Linux)."""
     out = []
     for dev in sorted(glob.glob(os.path.join(root, "*"))):
@@ -121,7 +121,7 @@ def _triton_backends() -> List[str]:
     try:
         from triton.backends import backends
         return sorted(backends)
-    except Exception:                      # noqa: BLE001 — no Triton, or one that does not import: none registered
+    except Exception:                      # noqa: BLE001 - no Triton, or one that does not import: none registered
         return []
 
 
@@ -175,7 +175,7 @@ def report(root: str = "/sys/bus/pci/devices", visible=None) -> str:
 
 
 def no_runtime_message(root: str = "/sys/bus/pci/devices") -> str:
-    """The refusal when no GPU runtime answers: which runtimes were tried, and — when a GPU IS in the machine — what to
+    """The refusal when no GPU runtime answers: which runtimes were tried, and - when a GPU IS in the machine - what to
     install for it, never a bare trace."""
     head = "No GPU runtime found (tried CUDA, ROCm/HIP, Level Zero and Metal)."
     if not pci_gpus(root):
@@ -186,7 +186,7 @@ def no_runtime_message(root: str = "/sys/bus/pci/devices") -> str:
 def hidden_gpus(root: str = "/sys/bus/pci/devices"):
     """(variable, its value, the GPUs of the backend's vendor on the PCI bus) when the variable the backend's runtime
     reads to hide devices (its table's `visible_env`) leaves this process fewer devices than the bus holds; None
-    otherwise — read from the environment and this library's own listings, never from an error's text."""
+    otherwise - read from the environment and this library's own listings, never from an error's text."""
     import os
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.allocator import DeviceAllocator
@@ -203,7 +203,7 @@ def compiler_missing(exc: BaseException):
     """The one line to say when `exc` came from a machine with no C (or C++) compiler for Triton to build a kernel with;
     None for any other failure. torch compiles some of its kernels with Triton at their first use (torch 2.14.1 sends
     `aten::bmm` to its Triton kernel), and Triton builds each one with the machine's compiler: `triton/runtime/build.py`,
-    `_find_compiler`, raises RuntimeError("Failed to find C compiler ...") where none is found — read here from a frame of
+    `_find_compiler`, raises RuntimeError("Failed to find C compiler ...") where none is found - read here from a frame of
     that function in the failure's chain, never from the message's text (a `python:3.10-slim` container has none)."""
     seen, stack = set(), [exc]
     while stack:
@@ -235,7 +235,7 @@ def visible_env_read(table: dict, env) -> tuple:
     """(the backend's visibility variables outermost first, the innermost one its runtime READS in `env` or None):
     the one a child is narrowed on. A variable is read when it is set; among the table's `visible_env_either` (names
     the runtime reads as alternatives, in their order of precedence: ROCm's HIP_ then CUDA_), only the first set and
-    non-empty one is — the others are ignored by the runtime, so narrowing them would show the child every card."""
+    non-empty one is - the others are ignored by the runtime, so narrowing them would show the child every card."""
     names = tuple(table.get("visible_env") or ())
     either = tuple(table.get("visible_env_either") or ())
     chosen = next((n for n in either if env.get(n)), None)

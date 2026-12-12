@@ -325,7 +325,7 @@ def rename_records(directory: Union[str, os.PathLike], apply: bool = False) -> D
     Any other string, even one equal to a recorded name, is never touched; a file of no record format is listed,
     never read for names. Returns {"files": [(old, new)], "rewritten": [(file, positions moved)], "unmatched":
     [certificates named after no kernel of the library, and `<file>: <n> rows of <kernel>` for the rows and chunk
-    launches of a census or register that name no kernel of the library — left under their old names, listed so the
+    launches of a census or register that name no kernel of the library - left under their old names, listed so the
     data that retires them has the list], "other": [files of no record format]}. Every target and
     every position is checked before a single byte is written: a rename onto an existing file, two files onto one, a
     kernel token found outside its position, or two keys of one object made equal is refused by name."""

@@ -43,16 +43,16 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
                           narrowed: bool, built: Optional[str] = None) -> str:
     """The OUTPUT dtype (a name) of an op computed in float32 inside under the half compute dtype `compute_dtype`.
 
-    * bfloat16 on a bfloat16 graph (`graph_dtype`, the dtype the model was built in): bfloat16 — a float32 result
-      always fits bfloat16's range, and the model's own forward returns its input's dtype there — except an op
+    * bfloat16 on a bfloat16 graph (`graph_dtype`, the dtype the model was built in): bfloat16 - a float32 result
+      always fits bfloat16's range, and the model's own forward returns its input's dtype there - except an op
       `built` in float32 (the model's own float32 island: a recurrent decay), which keeps float32 unless `narrowed`,
       exactly as under float16: a bfloat16 decay has lost the precision the recurrence needs.
     * bfloat16 on a graph of another floating dtype (a float32 model computed in bfloat16): float32, the dtype the
       model's forward returned. A graph dtype that is no floating dtype is refused by name.
-    * float16 on a half graph: float16 only under the precision contract — `safe` (narrows every such op) or
+    * float16 on a half graph: float16 only under the precision contract - `safe` (narrows every such op) or
       `narrowed` (this op is in the narrowed set); float32 otherwise. An op `built` in float32 inside a half graph is
       the model's own float32 island: only `narrowed` brings it to float16, never `safe`.
-    * float16 on a WIDER graph (a float32 model computed in float16): float32 unless `narrowed`, as under bfloat16 —
+    * float16 on a WIDER graph (a float32 model computed in float16): float32 unless `narrowed`, as under bfloat16 -
       the model's forward returned float32 there. `safe` is a RANGE fact (every value fits float16); it says nothing
       of the precision a float32 model needs: Kokoro-82M's harmonic source is a running phase (a cumulative sum
       reaching thousands of radians) that float16 stores to a few radians, and the voice became noise (the maintainer's

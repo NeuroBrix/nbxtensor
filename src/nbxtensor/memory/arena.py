@@ -1,4 +1,4 @@
-"""Triton Arena — Tensor slot storage for compiled execution.
+"""Triton Arena - Tensor slot storage for compiled execution.
 
 Memory layout: [weights | inputs | intermediates]
 All slots hold Tensor. Zero torch dependency.
@@ -61,7 +61,7 @@ class Arena:
 
     def bytes_on(self, device_idx: int) -> tuple:
         """(weights, the rest): the bytes the slots hold on device `device_idx`, each allocation counted once by its
-        address — the weight slots apart from the inputs and the intermediates."""
+        address - the weight slots apart from the inputs and the intermediates."""
         seen, held = set(), [0, 0]
         for i, t in enumerate(self._slots):
             if t is None or not hasattr(t, "data_ptr") or getattr(t, "_device_idx", device_idx) != device_idx:

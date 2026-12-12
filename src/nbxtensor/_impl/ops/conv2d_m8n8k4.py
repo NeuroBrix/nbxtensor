@@ -1,5 +1,5 @@
 # Copyright NeuroBrix, Apache-2.0
-"""Convolution on the m8n8k4 matrix unit — `conv2d` where the hardware profile declares `matrix_unit`.
+"""Convolution on the m8n8k4 matrix unit - `conv2d` where the hardware profile declares `matrix_unit`.
 
 An implicit GEMM over the operands in place: per group g, C[m, n] = sum_k A[m, k] B[n, k] with
 m = (batch, oh, ow), n = the group's output channel and k = (c, r, s) flattened in the weight's own order, so a
@@ -7,19 +7,19 @@ contiguous weight [OC, IC/g, KH, KW] is a k-contiguous B read in place (no copy,
 from the input through its four strides (padding, stride and dilation are masks and index arithmetic). Same contract
 as `conv2d_forward_kernel` (ops/conv2d.py): fp32
 accumulation (one K tile in the unit, which rounds toward zero, the tiles summed on the FMA units with round to
-nearest — ops/matmul_m8n8k4.py), int64 offsets, every tail masked, the output cast to C's dtype; the bias, when given, is added to the
+nearest - ops/matmul_m8n8k4.py), int64 offsets, every tail masked, the output cast to C's dtype; the bias, when given, is added to the
 fp32 accumulator before that single rounding (the product of two fp16 values is exact in fp32, so the sums are the
 tl.dot kernel's in another order). The tile is the profile's (`matrix_unit.mm`), never tuned at run time: no
 autotune key, nothing to certify.
 
 An operand the DtypeEngine carries SPLIT (SPLIT_A / SPLIT_B: `nbxtensor/dtype/operands.matrix_unit_representation`, the
-profile's `matrix_unit.fp32_split` — the video VAEs' fp32 convolutions) is staged as the GEMM stages it
+profile's `matrix_unit.fp32_split` - the video VAEs' fp32 convolutions) is staged as the GEMM stages it
 (ops/matmul_m8n8k4.py `_stage_split`): hi + lo of the unit's operand dtype under a power-of-two scale per row of A
 (an output position) or column of B (an output channel) of each K tile, three MMAs into two accumulators, the tile's
 sum rescaled and added to the fp32 accumulator on the FMA units.
 
 A is loaded with consecutive lanes on consecutive output rows (consecutive `ow`: coalesced at stride 1), each lane
-holding 4 consecutive k — one 8-byte store into the [k-step x rows, 4] staging of ops/mma_m8n8k4.py.
+holding 4 consecutive k - one 8-byte store into the [k-step x rows, 4] staging of ops/mma_m8n8k4.py.
 """
 
 import functools

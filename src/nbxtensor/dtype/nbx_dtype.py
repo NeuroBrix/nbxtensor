@@ -71,6 +71,6 @@ def parse_dtype(d) -> DType:
     if isinstance(d, str):
         s = d.replace('torch.', '')
         return _DTYPE_FROM_STR[s]
-    # Unknown type — try string conversion
+    # Unknown type - try string conversion
     s = str(d).replace('torch.', '')
     return _DTYPE_FROM_STR[s]

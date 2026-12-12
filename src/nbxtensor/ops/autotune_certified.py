@@ -1,13 +1,13 @@
-"""The certified autotune directory — an engine component.
+"""The certified autotune directory - an engine component.
 
 The settings the autotuner would otherwise discover by sweeping at runtime
 live WITH the engine, versioned with it, under
 ``src/neurobrix/config/autotune/<vendor>/<profile>/<kernel>.<dtype>.json``:
 one file per kernel and per dtype of the buffer the kernel writes, indexed
 inside by the shape key the launcher already computes (``autotune_cache.key_of``
-— the Autotuner's own key). Each entry carries the setting retained and its
-PROOF — the date, the engine and backend versions, the shape, the deviation
-measured against the fp64 oracle, the profile's tolerance, the machine — and
+: the Autotuner's own key). Each entry carries the setting retained and its
+PROOF - the date, the engine and backend versions, the shape, the deviation
+measured against the fp64 oracle, the profile's tolerance, the machine - and
 the settings excluded with their deviation.
 
 The directory is filled by ``neurobrix autotune certify --profile <profile>``
@@ -15,7 +15,7 @@ The directory is filled by ``neurobrix autotune certify --profile <profile>``
 certified setting up for the profile Prism detected, the kernel, the dtype and
 the shape; if it exists it is applied without a sweep and without the screen;
 if it is missing the runtime sweeps with the consensus screen as before, SAYS
-SO, and keeps the result in the machine's local replay cache — never in this
+SO, and keeps the result in the machine's local replay cache - never in this
 directory. A file without a proof, or whose proof does not re-read, is refused
 here with its reason and the runtime falls back to the sweep.
 
@@ -67,7 +67,7 @@ BITS_EPOCH = 1
 #: other machine certified before it existed are proven work, and discarding
 #: them over a field that did not exist when they were written would be
 #: destroying a measurement to tidy a schema. What `/1` cannot say is said
-#: instead — `built_unknown_formats` names them to the caller.
+#: instead - `built_unknown_formats` names them to the caller.
 _FORMATS = ("nbx-autotune-certified/1", "nbx-autotune-certified/2")
 
 #: Which proof fields each format requires.
@@ -85,7 +85,7 @@ _REQUIRED = {
 #: DROPPED the unknown name instead of refusing it, so a key ending
 #: `('fp16','fp16','fp16','uint8')` returned three dtypes, the bias index fell off the
 #: end, and `synthesize` built an fp16 bias for a uint8 key. The wrapper then computed
-#: an fp16 key — correctly — and the certifier reported the census key UNREACHABLE.
+#: an fp16 key - correctly - and the certifier reported the census key UNREACHABLE.
 #: A real miss on MiniCPM-o was read for a day as "the engine cannot produce this key".
 #: Same shape as `autotune_harness.NP_DTYPES` (once `_NP` in the certifier), which did not know an integer dtype and
 #: made it float32 in silence: the same bug written twice is a missing brick.
@@ -95,7 +95,7 @@ _DTYPES = ("fp16", "bf16", "fp32", "fp64",
 #: `built` says the kernel actually COMPILED on the device during the
 #: certifying run. It is required because the screen cannot answer it: a CPU
 #: fallback computes correctly, so its deviation against the fp64 oracle is
-#: excellent — an entry certified on one would record a configuration chosen
+#: excellent - an entry certified on one would record a configuration chosen
 #: for a path that never runs, and nothing in the proof would say so.
 _PROOF_FIELDS = ("date", "engine_version", "backend", "shape", "deviation",
                  "tolerance", "machine", "oracle", "built")
@@ -104,7 +104,7 @@ _PROOF_FIELDS = ("date", "engine_version", "backend", "shape", "deviation",
 
 def format_for(entries: Dict[str, Dict]) -> str:
     """The format a file of these entries may claim: `/2` only when EVERY
-    certification in it — primary and variants — carries `built`; `/1`
+    certification in it - primary and variants - carries `built`; `/1`
     otherwise. A writer that stamped `/2` over a `/1` file's entries made the
     gate refuse the whole file (three files, 6 344 entries, 2026-09-13 22:40):
     the stamp is a claim about every entry, and the claim was false."""
@@ -180,7 +180,7 @@ def key_dtypes(key: tuple) -> List[str]:
     ZERO FALLBACK on an unknown name. Every string the launcher puts in a key is a
     dtype (`key_of` appends `str(arg.dtype)` per tensor argument, after the `keys`
     values, which are the bucket integers). So a string this table does not know is
-    not a thing to skip — skipping it SHIFTS every operand after it, and the caller
+    not a thing to skip - skipping it SHIFTS every operand after it, and the caller
     then synthesises the wrong dtype for the wrong argument and blames the kernel.
     """
     out: List[str] = []
@@ -200,7 +200,7 @@ def key_dtypes(key: tuple) -> List[str]:
 
 
 def output_dtype(tuner, key: tuple) -> str:
-    """The dtype of the buffer the kernel WRITES — the file's dtype and the
+    """The dtype of the buffer the kernel WRITES - the file's dtype and the
     tolerance's. `key_of` appends one dtype per tensor argument in the
     kernel's argument order, so the i-th dtype belongs to the i-th pointer
     argument; the output pointer is the one named for it (`o_ptr`, the gated delta rule's: read without it, the serial
@@ -220,7 +220,7 @@ def output_dtype(tuner, key: tuple) -> str:
     return dts[-1]
 
 
-#: Key positions that are TENSOR EXTENTS or divisors — every one of them must be at least 1
+#: Key positions that are TENSOR EXTENTS or divisors - every one of them must be at least 1
 #: for the key to name a launch that can exist. A padding may be 0 and is not listed; a
 #: negative value is impossible anywhere. The positions mirror what the certifier unpacks to
 #: synthesise a shape (`autotune_harness.synthesize`), and a test pins the two together: a key
@@ -245,7 +245,7 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]:
 
     A key is refused ONLY on a position this table names: a kernel not listed is answered
     None rather than guessed at, because refusing a legitimate key would shrink a census in
-    silence — the failure mode this whole register exists to stop."""
+    silence - the failure mode this whole register exists to stop."""
     positions = EXTENT_POSITIONS.get(qual)
     if not positions:
         return None
@@ -272,7 +272,7 @@ def parse_key(text: str) -> Optional[tuple]:
 
 
 def describe_key(tuner, key: tuple) -> str:
-    """`M=1500 N=1280 K=1280 IEEE_PRECISION=True … fp32,fp16,fp32` — readable in a log line."""
+    """`M=1500 N=1280 K=1280 IEEE_PRECISION=True … fp32,fp16,fp32` - readable in a log line."""
     names = list(getattr(tuner, "keys", []) or [])
     parts = [f"{n}={v}" for n, v in zip(names, key)]
     rest = [str(v) for v in key[len(names):]]
@@ -332,7 +332,7 @@ def refused_path(vendor: str, profile: str, memory_class: int, root: Optional[Pa
 def read_refused(path: Path) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """THE one public reader of a size-refusal register (`refused_path`): {(kernel qual, key text): its refusal}. The
     key text is `key_repr` of the launcher key, the text entries are filed under. An absent register is an empty one;
-    a line that does not parse is refused by name (`<path>:<line>`) — a register that silently dropped a line would
+    a line that does not parse is refused by name (`<path>:<line>`) - a register that silently dropped a line would
     serve, retry or skip the wrong key."""
     out: Dict[Tuple[str, str], Dict[str, Any]] = {}
     path = Path(path)
@@ -373,9 +373,9 @@ def size_refused(vendor: str, profile: str, kernel_qual: str, ktext: str, memory
 def proof_backend(proof: Optional[Dict[str, Any]]) -> Optional[str]:
     """The code generator a proof was made with, as one label: `triton <version>`
     plus the backend name when it is not cuda (e.g. `triton 3.7.0 metal`). A
-    setting stays correct under any generator — the oracle proved the source,
+    setting stays correct under any generator - the oracle proved the source,
     not the compiler; what a newer generator may age is its RANK, by a few
-    percent — so the directory is re-proven under a new one as an optimisation
+    percent - so the directory is re-proven under a new one as an optimisation
     pass and the document reads each rank with its generator's date (owner,
     2026-09-16).
 
@@ -408,7 +408,7 @@ def proof_backend(proof: Optional[Dict[str, Any]]) -> Optional[str]:
 # A certification (an entry's primary, or a class variant) is a configuration and its PROOF. Two generators whose
 # compiled kernels are byte-identical (the macOS 14 and 15 Metal wheels, 2026-11-08: .ttir/.ttgir/.msl/.metallib
 # identical on 235-236 kernels x 4 builds) must BOTH be served, so a certification carries its first proof in `proof`
-# and the proofs of the SAME configuration under other generators in `also_proven` — one per generator. A generator
+# and the proofs of the SAME configuration under other generators in `also_proven` - one per generator. A generator
 # under which the stored configuration failed the oracle, and whose sweep chose another, files that other
 # certification of the same memory class in the head's `alternates` (a list of certifications, each with its own
 # `proof` and `also_proven`), so the generators still served by the head keep their configuration. Both fields are
@@ -464,7 +464,7 @@ def epoch_refusal(entries: Any) -> Optional[str]:
 
 def certification_for_generator(cert: Optional[Dict[str, Any]], gen: Optional[str]) -> Optional[Dict[str, Any]]:
     """The certification of ONE memory class (`cert` is that class's head, as `entry_for_memory_gb` answers it) that a
-    proof under `gen` names — the head or one of its alternates — or None. When the naming proof is not the
+    proof under `gen` names - the head or one of its alternates - or None. When the naming proof is not the
     certification's own `proof`, the answer is a view whose `proof` is that generator's (its date, timings and
     witness are the ones the running generator measured); the configuration is the certification's."""
     if cert is None or gen is None:
@@ -535,7 +535,7 @@ def running_generator() -> Optional[str]:
         # Triton missing, or the target/backend cannot be identified
         # (generator_identity raises rather than answer a wrong "cuda"): the
         # engine cannot say which generator it is, so it refuses NOTHING for
-        # not matching — serving on an unanswerable question beats refusing all.
+        # not matching - serving on an unanswerable question beats refusing all.
         return None
 
 
@@ -554,12 +554,12 @@ def say_once(msg: str) -> None:
 
 def _out_of_tree_backend_hash() -> Optional[str]:
     """The source hash of the Triton backend that will ACTUALLY generate code,
-    but ONLY when that backend is out of tree — its version does not travel in
+    but ONLY when that backend is out of tree - its version does not travel in
     the `triton` distribution metadata.
 
     `generator_identity`'s `triton` field is the DISTRIBUTION version, which
     tracks the IN-TREE compiler (nvidia/amd): move the Triton pin and it moves.
-    An out-of-tree backend — the Metal backend under triton-ext, target `mps` —
+    An out-of-tree backend - the Metal backend under triton-ext, target `mps` -
     is a separately built shared library whose distribution metadata is a
     static `0.1.0` and does NOT move when triton-ext is rebuilt from a new head
     (5439436 -> b9d5c06d), so a stamp built from the distribution version alone
@@ -569,7 +569,7 @@ def _out_of_tree_backend_hash() -> Optional[str]:
 
     triton's OWN backend `hash()` folds in the compiled `PLUGIN_LIBRARY`'s stat
     and the compiler source, and is exactly what triton puts in its kernel
-    cache key — so reusing it means the identity moves precisely when triton
+    cache key - so reusing it means the identity moves precisely when triton
     would recompile. One canonical hash, not a second spelling. The active
     backend is resolved by triton's own `make_backend` (matches `supports_target`),
     so nothing here hardcodes the mps/apple mapping. Returns None for an
@@ -578,11 +578,11 @@ def _out_of_tree_backend_hash() -> Optional[str]:
     from nbxtensor.backend.launcher import target as _target
     try:
         tgt = _target()
-    except Exception as exc:  # noqa: BLE001 — no driver to ask: see below
+    except Exception as exc:  # noqa: BLE001 - no driver to ask: see below
         # There is no target to name because there is no device to ask (a CPU-only
         # machine, a census behind `CUDA_VISIBLE_DEVICES=`, a build host). The
         # question "which OUT-OF-TREE backend will generate the code" is then
-        # unanswerable, and an unanswerable question refuses nothing — the rule the
+        # unanswerable, and an unanswerable question refuses nothing - the rule the
         # generator gate is built on. It is said once rather than swallowed, because
         # an out-of-tree backend that silently lost its hash would serve entries to a
         # generator that had moved, which is the defect this hash exists to stop.
@@ -641,19 +641,19 @@ def generator_identity() -> Dict[str, Any]:
     Two halves, each chosen for a measured reason:
 
     * **The version comes from the DISTRIBUTION metadata, not `__version__`.**
-      Moving the Triton pin 5a495ee2 -> 4a15f415 — 114 commits, 92 C++ files —
+      Moving the Triton pin 5a495ee2 -> 4a15f415 - 114 commits, 92 C++ files -
       left `triton.__version__` at a bare `3.8.0` on BOTH sides, so a label
       built from it served all 964 certified entries to a compiler that had
       moved, and the gate never knew (measured 2026-09-20; the re-sweep found 0
       oracle refusals and 562 rank changes, so the serving was correct and up
-      to 58% stale in rank — but the gate's job is to KNOW, not to be lucky).
+      to 58% stale in rank - but the gate's job is to KNOW, not to be lucky).
       `importlib.metadata.version("triton")` reads `3.8.0+git<pin>`, which
       moves when the compiler does. `__version__` remains the fallback for an
       install with no distribution metadata.
 
     * **The name is the TRITON TARGET's backend** (`mps` under triton-ext,
       `cuda` on the rack), not the engine's own name (`metal` here either way)
-      and not `nbx_tensor.BACKEND_NAME`, a symbol that never existed — reading
+      and not `nbx_tensor.BACKEND_NAME`, a symbol that never existed - reading
       it defaulted every machine to "cuda" and refused all 945 Apple entries
       (fixed 2026-09-19). It no longer defaults to "cuda" at all: a target that
       cannot be read RAISES (ZERO FALLBACK). `autotune_certify._current_backend()`
@@ -664,7 +664,7 @@ def generator_identity() -> Dict[str, Any]:
       above tracks the IN-TREE compiler; the Metal backend (target `mps`) is a
       separately built library whose distribution metadata is a static `0.1.0`,
       so without this a triton-ext move (5439436 -> b9d5c06d) would change the
-      compiled kernels while the identity stayed put — the same vacuous-gate
+      compiled kernels while the identity stayed put - the same vacuous-gate
       class as the bare `__version__`. The hash is triton's own backend
       `hash()`, the one it puts in its kernel cache key. See
       `_out_of_tree_backend_hash`.
@@ -701,7 +701,7 @@ def generator_identity() -> Dict[str, Any]:
 
 def entry_for_generator(entry: Optional[Dict[str, Any]],
                         gen: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The certification proven under THIS generator — the entry when its own
+    """The certification proven under THIS generator - the entry when its own
     proof names it, a variant that does, or None.
 
     A setting is a property of the compiler that produced it (where the
@@ -730,8 +730,8 @@ def generator_refusals() -> Dict[str, int]:
 def serving_heads(entry: Optional[Dict[str, Any]], cls: Optional[int], other_class: bool = True,
                        refused: bool = False) -> List[Dict[str, Any]]:
     """The class heads (the primary, a variant) that serve a card of memory class `cls`, in SERVING ORDER: the head
-    proven at `cls` first, then — with `other_class` and unless `refused` (the key is in `cls`'s size-refusal
-    register) — the heads proven at the profile's other classes (one file = one profile = one die), primary first,
+    proven at `cls` first, then - with `other_class` and unless `refused` (the key is in `cls`'s size-refusal
+    register) - the heads proven at the profile's other classes (one file = one profile = one die), primary first,
     variants by slot. A head whose proof names no class serves none. Empty for an unknown class: an engine that cannot
     say which card it is on cannot say it is covered."""
     if not isinstance(entry, dict) or cls is None:
@@ -756,8 +756,8 @@ def entry_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int], oth
 
     Strict (the default, the certifier's question "what has THIS class proven"): the entry itself when its primary
     proof was made at that class, the variant filed under it otherwise. With `other_class` (the SERVING question): the
-    running class's own proof first, else a proof of the same profile's other class — one profile is one die at one
-    clock, and a proof made on one memory class serves the other (owner 2026-12-05, reversing register 56) — unless
+    running class's own proof first, else a proof of the same profile's other class - one profile is one die at one
+    clock, and a proof made on one memory class serves the other (owner 2026-12-05, reversing register 56) - unless
     `refused`: the key is in the running class's size-refusal register (`size_refused`), and no other class's proof
     is served for it. Which generator the served proof must name is asked after (`served_for_memory_gb`).
     None for an unknown class."""
@@ -778,14 +778,14 @@ def served_for_memory_gb(entry: Optional[Dict[str, Any]], cls: Optional[int], ge
 
 def proof_records_regime(proof: Optional[Dict[str, Any]]) -> bool:
     """True when the proof records the stability regime its timings were measured
-    under — EITHER the clock every card was held to (`machine.clocks_mhz`, an
+    under - EITHER the clock every card was held to (`machine.clocks_mhz`, an
     NVIDIA lock) OR the witness that proved the GPU held still across the sweep
     (`stability_witness`, Apple, where the clock cannot be locked).
 
     5 628 proofs of 2026-09-07 record neither: made before the door, at a regime
-    nothing recorded — their timings read 1.176× those of a proof taken under a
+    nothing recorded - their timings read 1.176× those of a proof taken under a
     known one (2026-09-14, register 56). A witness and a lock are two proofs of
-    the same fact — the sweep was comparable — so either satisfies this.
+    the same fact - the sweep was comparable - so either satisfies this.
     """
     p = proof or {}
     return bool((p.get("machine") or {}).get("clocks_mhz") or p.get("stability_witness"))
@@ -801,9 +801,9 @@ def entry_covers(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional[i
     """`--only-missing`'s question, asked per PROFILE: a proof of any memory class of the file covers the key on
     every class, as the runtime serves it (`serving_heads`; owner 2026-12-05), so no key is swept on one class
     while the other class holds a proof. With `need_clock` (`--reprove-unclocked`) a certification whose proof
-    records no clock does not count as coverage — it is re-proven at the protocol clock; with `need_generator`
+    records no clock does not count as coverage - it is re-proven at the protocol clock; with `need_generator`
     (`--reprove-generator`, the running code generator's label, e.g. `triton 3.8.0`) a certification proven under
-    another generator does not count either — a Triton upgrade changes the code it emits, so every setting is
+    another generator does not count either - a Triton upgrade changes the code it emits, so every setting is
     re-proven under the new one (owner, 2026-09-16). `cls` None (an unknown card) is never covered."""
     certs = serving_heads(entries.get(ktext), cls, other_class=True)
     if need_generator is not None:
@@ -817,7 +817,7 @@ def coverage_asked(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional
                    reprove_unclocked: bool, reprove_generator: bool, running_generator: Optional[str]) -> bool:
     """The certifier's one question before a key: is it covered already, for what the flags ask? Asked per profile:
     a proof of either memory class covers the key on both (`entry_covers`). `--only-missing`
-    asks for a certification THE RUNTIME SERVES — the running code generator's (`entry_for_generator`): an entry
+    asks for a certification THE RUNTIME SERVES - the running code generator's (`entry_for_generator`): an entry
     proven under a retired generator is not served, so it is missing, not present (the reference Apple Silicon host, 2026-10-25 02:43: 17
     addmm fp32 entries under a retired generator counted present and withheld HAT's cells). `--reprove-unclocked`
     adds the clock; `--reprove-generator` asks the same generator question and re-proves the stored configuration."""
@@ -830,16 +830,16 @@ def coverage_asked(entries: Dict[str, Dict[str, Any]], ktext: str, cls: Optional
 def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dict[str, Any]) -> None:
     """Place a fresh certification in a file's entries by the class its proof
     names: the primary slot when the key is new or the class is the primary's,
-    a variant slot otherwise. A proof that cannot say its card is refused — an
+    a variant slot otherwise. A proof that cannot say its card is refused - an
     entry no card is ever served is not worth writing. A legacy primary whose
     class is unknown (a rig-wide proof) is REPLACED by the fresh one: it served
-    no card, and its config, deviation and timings leave with it — said here
+    no card, and its config, deviation and timings leave with it - said here
     because a discarded measurement should be discarded on purpose.
 
     Within a class already held, the fresh certification is placed per code
     generator (`_merge_into_class`): a proof of another generator is never
-    replaced — the same configuration gains the fresh proof in `also_proven`,
-    another configuration becomes an alternate of the class — and a proof of
+    replaced - the same configuration gains the fresh proof in `also_proven`,
+    another configuration becomes an alternate of the class - and a proof of
     the same generator is replaced.
 
     Every proof placed carries the library's `BITS_EPOCH`, and an entry the
@@ -903,11 +903,11 @@ def _with_proofs(cert: Dict[str, Any], proofs: List[Dict[str, Any]]) -> Dict[str
 def _merge_into_class(head: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
     """One memory class's certifications with a fresh one placed in it; the new head (alternates inside).
 
-    The rule, per generator: the fresh proof names generator G. Every earlier proof of G in the class — and every
-    proof naming no generator, which no gate can tell from G — leaves (a re-proof of G replaces G's proof); the proofs
+    The rule, per generator: the fresh proof names generator G. Every earlier proof of G in the class - and every
+    proof naming no generator, which no gate can tell from G - leaves (a re-proof of G replaces G's proof); the proofs
     of every OTHER generator stay. The fresh proof then joins the certification of the same configuration and matrix
     unit choice when the class has one (a re-proof of the stored configuration under a new generator ADDS its proof
-    beside the others); otherwise it is a certification of its own — in the place of the one that lost its last
+    beside the others); otherwise it is a certification of its own - in the place of the one that lost its last
     proof to it, else after the others (an alternate), so the head the published readers serve stays where it was
     for every generator that still holds it. A certification left without a proof leaves."""
     gen = proof_backend(body["proof"])
@@ -962,7 +962,7 @@ def certifying(on: Optional[bool] = None) -> bool:
 
 def unit_choice(tuner, args, kwargs) -> Optional[Tuple[str, Optional[Dict[str, int]]]]:
     """What the certificate of this FMA launch NAMES on the executing card's class: ("unit", tile) when it carries a
-    matrix-unit tile, ("fma", None) when it carries none, None when no certificate serves the key — read at the key the
+    matrix-unit tile, ("fma", None) when it carries none, None when no certificate serves the key - read at the key the
     door forms (`autotune_cache.key_of`), and at its computed twin as the door does. A reading, never a decision: which
     unit a launch runs is the RULE's (`ruled_unit_tile`), and a certificate that names the other one is refused there."""
     from nbxtensor.ops import autotune_cache as _atc
@@ -1032,7 +1032,7 @@ def ruled_unit_tile(tuner, args, kwargs, rule_tile: Dict[str, int], rows: List[D
 def executing_memory_gb(args=None, device_idx: Optional[int] = None) -> Optional[int]:
     """The memory (GB) of the card a launch executes on: the device of its first device-resident tensor argument (or
     the index given), as the application declared it or the driver reports it (`device_facts.device_memory_gb`, read
-    once per device — never a driver query in the hot path). Without an index: the size every declared device shares;
+    once per device - never a driver query in the hot path). Without an index: the size every declared device shares;
     on a rig of mixed sizes, or with nothing declared and no card, None."""
     if device_idx is None and args:
         for a in args:
@@ -1078,7 +1078,7 @@ def _validate_proof(where: str, proof: Dict[str, Any], fmt: str, expected_tol, k
 def _validate_class(where: str, head: Dict[str, Any], fmt: str, expected_tol, key, stem_dtype, spaces: set,
                     problems: List[str]) -> None:
     """A memory class's alternates (each a certification of the head's class, none nesting further), and that no two
-    proofs of the class name one generator — the server would have two answers for it."""
+    proofs of the class name one generator - the server would have two answers for it."""
     alts = head.get(ALTERNATES)
     if alts is not None:
         if not isinstance(alts, list) or not all(isinstance(a, dict) for a in alts):
@@ -1388,9 +1388,9 @@ _LOADED_CLASS: Dict[tuple, Optional[Mapping[str, Dict]]] = {}   # (vendor, profi
 
 
 def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, memory_gb: int):
-    """{key text: the certification this memory class is served} of one certified file — its own class's proof, else
+    """{key text: the certification this memory class is served} of one certified file - its own class's proof, else
     the other class's unless the class's size-refusal register names the key (`entry_for_memory_gb(...,
-    other_class=True)`) — read from its compiled index (`ops.certified_index`) when one matches the fingerprint of the
+    other_class=True)`) - read from its compiled index (`ops.certified_index`) when one matches the fingerprint of the
     file and of the class's register; else the file is parsed and validated once (`_load`) and the index written.
     None when the file is absent or refused."""
     from nbxtensor._impl.ops import certified_index as CI
@@ -1419,7 +1419,7 @@ def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, 
 def _served_under_generator(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, key_text: str,
                             memory_gb: int, cert: Dict[str, Any], gen: str) -> Optional[Dict[str, Any]]:
     """The certification served under `gen` on class `memory_gb`: the indexed head's own (`cert`, the first head in
-    serving order), else the next head in serving order that names `gen` — read from the file's entry, asked only when
+    serving order), else the next head in serving order that names `gen` - read from the file's entry, asked only when
     the first does not name it (`served_for_memory_gb`, with the class's size-refusal register)."""
     matched = certification_for_generator(cert, gen)
     if matched is not None:
@@ -1437,9 +1437,9 @@ def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
     size-refusal register names the key (`entry_for_memory_gb(...,
     other_class=True)`); `memory_gb` None means the card
     is unknown, and unknown is served nothing. `any_class`: the raw entry
-    whatever its class — for a report that must name what exists, never to
+    whatever its class - for a report that must name what exists, never to
     serve. `ignore_switch`: read the directory even when
-    NBX_AUTOTUNE_CERTIFIED=off — the switch stops APPLYING a certification,
+    NBX_AUTOTUNE_CERTIFIED=off - the switch stops APPLYING a certification,
     never REPORTING against one."""
     if not enabled() and not ignore_switch:
         return None
@@ -1459,7 +1459,7 @@ def lookup(kernel_qual: str, tuner, key: tuple, ignore_switch: bool = False,
     # THE GENERATOR, asked here for the same reason the memory class is: a
     # setting is a property of the compiler that produced it as much as of the
     # shape. `NBX_AUTOTUNE_ANY_GENERATOR=1` is the one opening, named so it
-    # reads as deliberate — it serves a setting proven under another compiler,
+    # reads as deliberate - it serves a setting proven under another compiler,
     # which the maintainer's 2026-09-16 note allows as still CORRECT while no longer
     # necessarily the FASTEST.
     import os as _os_gen
@@ -1500,12 +1500,12 @@ _ASK = object()
 
 def served_certification(vendor: str, profile: str, kernel_qual: str, dtype: str, key_text: str,
                          memory_gb: Optional[int], generator: Any = _ASK) -> Optional[Dict[str, Any]]:
-    """The certification the directory serves one key on a memory class — what `lookup` serves a launch — read by a
+    """The certification the directory serves one key on a memory class - what `lookup` serves a launch - read by a
     PLANNER that holds no kernel tuner (a prefill chunk priced from the certified times, before any kernel is
     loaded): the file `<kernel>.<dtype>.json` of `vendor/profile`, validated as the engine validates it, the class's
     certification, the generator's own entry. None when the key is not served there (an unknown class: none).
     `generator`: the running generator (`running_generator()`) when the caller prices many keys and has asked it
-    once — on a process with no card visible every ask probes the driver again (cuInit), thousands of times a plan."""
+    once - on a process with no card visible every ask probes the driver again (cuInit), thousands of times a plan."""
     if memory_gb is None:
         return None
     served = _load_class(vendor, profile, kernel_qual, dtype, None, int(memory_gb))
@@ -1527,7 +1527,7 @@ def served_certification(vendor: str, profile: str, kernel_qual: str, dtype: str
 
 # A promotion flag that widens a pointer's tile on load: the kernel computes
 # that operand in fp32 whatever its memory dtype, so the key that names the
-# COMPUTATION carries fp32 for it — the directory's entries were certified
+# COMPUTATION carries fp32 for it - the directory's entries were certified
 # with the operand widened in memory (the copy the promotion replaced), and
 # the same setting applies. PROMOTE_B is NOT here: it was keyed by the memory
 # dtype from the first certification (`fp32,fp16,fp32`), and stays so.
@@ -1536,7 +1536,7 @@ _KEYED_AS_COMPUTED = {"PROMOTE_A": "a_ptr", "PROMOTE_BIAS": "bias_ptr"}
 
 def _promotions_by_policy(tuner, tags: List[str]) -> Dict[str, bool]:
     """Which operands the wrappers widen on load for a key, read from the dtype
-    tags under the hardware profile's rule — the same rule `mm`/`addmm` apply:
+    tags under the hardware profile's rule - the same rule `mm`/`addmm` apply:
     on a card without native bf16 a narrow activation computes in fp32, and a
     narrow bias too whenever the activation computes in fp32. Used where no
     call is at hand (the local replay cache's keys at load)."""
@@ -1556,7 +1556,7 @@ def _promotions_by_policy(tuner, tags: List[str]) -> Dict[str, bool]:
 
 def computed_key(tuner, key: tuple, kwargs: Optional[Dict[str, Any]] = None) -> Optional[tuple]:
     """The key with every pointer a set promotion flag widens on load tagged
-    fp32 — the dtype the kernel computes it in — or None when no tag changes.
+    fp32 - the dtype the kernel computes it in - or None when no tag changes.
     `kwargs` are the call's; None reads the flags from the profile's rule."""
     names = [n for n in getattr(tuner, "arg_names", []) if n.endswith("_ptr") or n.endswith("_pointer")]
     nkeys = len(list(getattr(tuner, "keys", []) or []))
@@ -1583,14 +1583,14 @@ def lookup_keys(kernel_qual: str, tuner, key: tuple, kwargs: Optional[Dict[str, 
 
 def apply(kernel_qual: str, tuner, key: tuple, lookup_key: Optional[tuple] = None,
           memory_gb: Optional[int] = None) -> bool:
-    """Put the certified config in the tuner's cache for `key` — no sweep, no
+    """Put the certified config in the tuner's cache for `key` - no sweep, no
     screen. False when the directory has nothing for it ON THIS CARD's memory
     class. `lookup_key`: the key the directory is read at when it differs from
     the tuner's (a promoted operand keyed by its computed dtype,
     `computed_key`). `memory_gb`: the executing card's, from
     `executing_memory_gb(args)` at a launch site; None here means "the
-    class every device of the profile in force shares", which is None — served
-    nothing — on a heterogeneous rig where the launch site did not say."""
+    class every device of the profile in force shares", which is None - served
+    nothing - on a heterogeneous rig where the launch site did not say."""
     if memory_gb is None:
         memory_gb = executing_memory_gb()
     entry = lookup(kernel_qual, tuner, lookup_key or key, memory_gb=memory_gb)
@@ -1608,7 +1608,7 @@ def apply(kernel_qual: str, tuner, key: tuple, lookup_key: Optional[tuple] = Non
 def _seeded_entry(qual: str, tuner, key: tuple) -> Tuple[Optional[Dict[str, Any]], Optional[tuple]]:
     """The directory's entry for a seeded key, any class, and the key it was read at (None: the key's own): its own
     key, then a widened operand's or the kernel's certified default (`lookup_keys`). (None, None) when none serves,
-    and — said once per key — when the directory cannot be read at the key (`UnreadableKey`: a replay cache written
+    and - said once per key - when the directory cannot be read at the key (`UnreadableKey`: a replay cache written
     with a dtype name this library does not know): its local setting stays. Any other error is raised."""
     try:
         for twin in [None] + lookup_keys(qual, tuner, key):
@@ -1629,7 +1629,7 @@ _UNREADABLE_SEEDS: set = set()   # (kernel, key) the seed said it could not read
 def override_seeded(tuners=None) -> int:
     """The directory first, even on a warm machine: every key the local replay
     cache seeded into a tuner that the directory certifies takes the certified
-    config instead (no sweep, no screen). Returns how many were overridden —
+    config instead (no sweep, no screen). Returns how many were overridden -
     counted as certified, no longer as local. Without this the seed ran before
     the lookup and a warm machine never applied a certified setting (Flex.1 on
     2026-09-07: 2,717 entries in the directory, 0 served, 5,547 from the cache)."""
@@ -1642,8 +1642,8 @@ def override_seeded(tuners=None) -> int:
     # force shares one memory class (a pinned card, a homogeneous rig) the
     # class is that one and the directory is applied here. On a heterogeneous
     # rig it is None: a seeded key the directory certifies for SOME class is
-    # then EVICTED, its local config remembered, so the launch site — which
-    # knows the tensor's card — decides: the certified setting for that
+    # then EVICTED, its local config remembered, so the launch site - which
+    # knows the tensor's card - decides: the certified setting for that
     # card's class, or the local config put back (`reseed_evicted`).
     mcls = executing_memory_gb()
     n = 0
@@ -1683,7 +1683,7 @@ def served_evicted(kernel_qual: str, key: tuple) -> None:
 
 def reseed_evicted(kernel_qual: str, tuner, key: tuple) -> bool:
     """Put back the local replay config `override_seeded` evicted for this
-    key when the directory does not cover the executing card's class — the
+    key when the directory does not cover the executing card's class - the
     machine's own earlier sweep, not a sweep again. True when one was put back."""
     rec = _EVICTED.pop((kernel_qual, key), None)
     if rec is None:
@@ -1697,7 +1697,7 @@ def reseed_evicted(kernel_qual: str, tuner, key: tuple) -> bool:
 
 def certified_only() -> bool:
     """A CONFIRMATION run (`neurobrix run --certified-only`, or NBX_AUTOTUNE_CERTIFIED_ONLY=1): every key
-    is served from the certified directory or the run fails — never a runtime sweep, never the local
+    is served from the certified directory or the run fails - never a runtime sweep, never the local
     replay cache (which holds earlier sweeps, not certifications). the maintainer's method, 2026-09-28:
     the census and the certifier do the autotune without running models; a confirmation run that
     swept would hide the census defect that let the key be missed."""
@@ -1711,7 +1711,7 @@ def _explain_miss(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str
         return ""
     try:
         return f" {explain(kernel_qual, key, memory_gb)}."
-    except Exception as exc:  # noqa: BLE001 — said: the refusal stands, its explanation failed
+    except Exception as exc:  # noqa: BLE001 - said: the refusal stands, its explanation failed
         return f" (the application's explanation of the miss failed: {type(exc).__name__}: {exc})."
 
 
@@ -1721,7 +1721,7 @@ def _not_served_because(raw: Dict[str, Any], here: Optional[int], refused: bool 
     its size-refusal register), or this card's class is unknown. A proof of one class otherwise serves every class of
     its profile (owner 2026-12-05). The reference Apple Silicon host's new-user run on the published Metal wheels
     (2026-11-07): every Apple entry carried the dev environment's generator and the line said "certified for 18 GB,
-    this card is 18 GB, not served" — a memory class that matched, the cause unnamed."""
+    this card is 18 GB, not served" - a memory class that matched, the cause unnamed."""
     covered = sorted(covered_memory_gbs(raw))
     gens, gen = sorted(proof_backends(raw)), running_generator()
     said = ", ".join(f"{c} GB" for c in covered) or "no known memory class"
@@ -1753,14 +1753,14 @@ def refuse_missing(kernel_qual: str, tuner, key: tuple) -> None:
     here = None
     try:
         here = executing_memory_gb(list((getattr(tuner, "nargs", None) or {}).values()) or None)
-    except Exception:  # noqa: BLE001 — an unknown size is said by the explanation
+    except Exception:  # noqa: BLE001 - an unknown size is said by the explanation
         here = None
     try:
         raw = lookup(kernel_qual, tuner, key, ignore_switch=True, any_class=True)
         if raw is not None:
             why = (f"; the directory holds it: "
                    f"{_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}")
-    except Exception as exc:  # noqa: BLE001 — the reason failed to compute: said, the refusal stands
+    except Exception as exc:  # noqa: BLE001 - the reason failed to compute: said, the refusal stands
         why = f"; (could not read what the directory holds for it: {exc})"
     raise KeyNotCertified(
         f"CERTIFIED-ONLY: no certified setting for {kernel_qual} {output_dtype(tuner, key)} "
@@ -1864,7 +1864,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
     printed as a CONTRADICTION and recorded beside the screen's exclusions.
     The certified setting stays in force for this run; the finding is the
     directory's to resolve (a re-certification, or a defect in one of the two
-    measurements) — silently trusting either would be the actual failure."""
+    measurements) - silently trusting either would be the actual failure."""
     if not dropped:
         return []
     from nbxtensor.ops.autotune_cache import key_of, qual_of
@@ -1875,7 +1875,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
         key = key_of(tuner, [], dict(getattr(tuner, "nargs", None) or {}))
     except Exception:
         return []
-    # the proof's sweep arm is where the two can disagree — against the certification
+    # the proof's sweep arm is where the two can disagree - against the certification
     # made for THIS card's memory class (a contradiction with another class's proof is not one)
     mcls = executing_memory_gb(list((getattr(tuner, "nargs", None) or {}).values()) or None)
     entry = lookup(qual, tuner, key, ignore_switch=True, memory_gb=mcls)
@@ -1883,7 +1883,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
         raw = lookup(qual, tuner, key, ignore_switch=True, any_class=True)
         if raw is not None and mcls is None:
             # a certification exists and this card's class is unknown: neither a
-            # contradiction nor a clean pass — said, never dropped
+            # contradiction nor a clean pass - said, never dropped
             _log.debug(f"[AUTOTUNE_SCREEN] UNADJUDICATED — {qual} {output_dtype(tuner, key)} "
                        f"({describe_key(tuner, key)}): the directory certifies this shape for "
                        f"{', '.join(f'{c} GB' for c in sorted(covered_memory_gbs(raw))) or 'no known memory class'} and the "

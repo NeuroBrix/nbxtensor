@@ -1,5 +1,5 @@
 """The device's virtual memory management primitives (CUDA's driver API: cuMemAddressReserve, cuMemCreate, cuMemMap,
-cuMemSetAccess, cuMemUnmap, cuMemRelease) — what an expandable range (`memory.expandable`) builds on: ONE virtual
+cuMemSetAccess, cuMemUnmap, cuMemRelease) - what an expandable range (`memory.expandable`) builds on: ONE virtual
 address range per device, physical chunks mapped into it as it grows and unmapped where a free block covers them whole
 (R16, the maintainer's GO 2026-11-02 01:30; the method of torch's `expandable_segments`, PR #96995).
 
@@ -61,8 +61,8 @@ class Vmm:
     def _reachable_from(self):
         """The access grant of every chunk this device maps: the device itself, then every other device of the process
         that can reach it as a peer (asked through the allocator's one door, `DeviceAllocator.can_access_peer`). A VMM
-        mapping is readable ONLY from the devices its grant names — enabling peer access between two contexts does
-        nothing for it — so a chunk granted to its owner alone could not be copied card to card: `cudaMemcpy` answered
+        mapping is readable ONLY from the devices its grant names - enabling peer access between two contexts does
+        nothing for it - so a chunk granted to its owner alone could not be copied card to card: `cudaMemcpy` answered
         "invalid value" for any tensor of the expandable range (a dense model split over two cards died at its first
         hand-off of more than a pool block, 2026-11-11; NVIDIA's statement of the rule: forums.developer.nvidia.com/t/
         148875). A question that fails is refused by name: a grant narrowed to the owner because the question could not
@@ -73,7 +73,7 @@ class Vmm:
         return (_Access * (1 + len(peers)))(*(_Access(_Loc(_LOC_DEVICE, d), _PROT_RW) for d in (self.device, *peers)))
 
     def _is_peer(self, other: int) -> bool:
-        """Whether device `other` can reach this device's memory as a peer — the runtime's answer, never a guess."""
+        """Whether device `other` can reach this device's memory as a peer - the runtime's answer, never a guess."""
         from nbxtensor.memory.allocator import DeviceAllocator
         try:
             return DeviceAllocator.can_access_peer(other, self.device)

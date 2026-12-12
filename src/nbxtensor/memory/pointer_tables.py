@@ -20,7 +20,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 # ============================================================================
-# POINTER TABLE BUILDER — zero-copy, cached
+# POINTER TABLE BUILDER - zero-copy, cached
 # ============================================================================
 
 # LRU cache of pointer tables keyed by a data_ptr fingerprint of every
@@ -30,7 +30,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 # cause silent garbage or illegal memory accesses. Hashing ALL
 # expert data_ptrs detects any change to the arena layout.
 #
-# Bounded by _PTR_CACHE_MAXSIZE entries — eviction is LRU (OrderedDict
+# Bounded by _PTR_CACHE_MAXSIZE entries - eviction is LRU (OrderedDict
 # move_to_end on hit, popitem(last=False) on overflow). The cap keeps
 # memory flat when running many blocks across devices during
 # pipelining; 256 entries × 3 int64 tables × few hundred experts is
@@ -45,7 +45,7 @@ def _ptr_cache_fingerprint(
     """Stable hash over every expert's data_ptr for all three projections.
 
     Any weight swap (H2D, D2D, free-and-remalloc at the same address)
-    changes at least one data_ptr — and in the rare adversarial case
+    changes at least one data_ptr - and in the rare adversarial case
     where the driver hands out identical addresses for a pair of
     identically-sized buffers, we still hash all 3 × num_experts ptrs
     so a single match isn't enough for a false cache hit.
@@ -95,7 +95,7 @@ def release_pinned_tables() -> int:
 
 class TablePins:
     """The holder of per-call pointer tables' pins (Metal; a CUDA table pins nothing) for a cache of experts that outlives
-    the call — an expert store. Releasing a per-call table's pins at its call's return dropped the last pin of a store's
+    the call - an expert store. Releasing a per-call table's pins at its call's return dropped the last pin of a store's
     arena: the next call re-wrapped it at a new GPU address while the store's stream could still read through the old
     one (NaN, 2026-11-08); never releasing them (the SIMT decode bands' return, 2026-10-28) kept a wrap over every
     expert a mapped store had let go, its pages resident until the machine swapped. Held here, they end when the holder
@@ -116,7 +116,7 @@ class TablePins:
         tables.pins = []
 
     def end(self, cached: bool = False) -> None:
-        """End every held pin; `cached` also drops the cached tables that pin (`release_pinned_tables`) — before an
+        """End every held pin; `cached` also drops the cached tables that pin (`release_pinned_tables`) - before an
         unbind, so no table outlives the pages it addresses."""
         if cached:
             release_pinned_tables()
@@ -163,7 +163,7 @@ class PtrTables:
         # the *_stride_bk/bn slots hold the PACKED int32 strides.
         self.quantized = False
         self.q_tables = {}
-        # Metal only: entered pinned_addresses scopes, one per device — the
+        # Metal only: entered pinned_addresses scopes, one per device - the
         # addresses in these tables are valid EXACTLY while these are held,
         # so their lifetime is the table's cache lifetime (released on LRU
         # eviction below), never a call's.
@@ -195,7 +195,7 @@ def _addr_capture_kernel(src_ptr, table_ptr, idx):
 def _at_layer_numbers(num_experts: int, expert_ids, addresses) -> np.ndarray:
     """One card's pointer table at the LAYER's length: each of its experts' address at the expert's number, 0 where
     another card holds the expert (never read: a card is only handed the pairs routed to its own experts). The kernel
-    reads a table at the expert's number, and the launch's key carries the table's length — a table of the card's
+    reads a table at the expert's number, and the launch's key carries the table's length - a table of the card's
     experts alone was read past its end, or at another expert's entry, and keyed every split layer apart."""
     table = np.zeros(num_experts, dtype=np.int64)
     table[np.asarray(expert_ids, dtype=np.int64)] = np.asarray(addresses, dtype=np.int64)
@@ -219,7 +219,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
     tables.quantized = isinstance(gate_weights[0], QuantizedTensor)
     if tables.quantized:
         # Uniformity contract: mixed dense/quantized expert lists are a
-        # broken build — refuse loudly (ZERO FALLBACK).
+        # broken build - refuse loudly (ZERO FALLBACK).
         for proj_name, ws in (("gate", gate_weights), ("up", up_weights),
                               ("down", down_weights)):
             if not all(isinstance(x, QuantizedTensor) for x in ws):
@@ -231,7 +231,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
         # from the first expert: every expert of a projection must share it. A
         # stacked slab's views do by construction (one slab, one geometry); a
         # list mixing layouts would be read through the wrong strides in
-        # silence — refuse it by name.
+        # silence - refuse it by name.
         for proj_name, ws in (("gate", gate_weights), ("up", up_weights),
                               ("down", down_weights)):
             s0 = (tuple(ws[0].shape), ws[0].stride(0), ws[0].stride(1))
@@ -260,7 +260,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
         DeviceAllocator.set_device(dev)
 
         if _metal:
-            # Pin FIRST — the capture launches below store their wraps under
+            # Pin FIRST - the capture launches below store their wraps under
             # the pin, which is what keeps the captured addresses mapped.
             # Released when this table leaves the cache, never per call.
             from nbxtensor.backend.triton_ext_driver import pinned_addresses
@@ -274,7 +274,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
             # The pin's whole-allocation kept wrap is the ONE address
             # authority: every MTLBuffer has its own GPU VA, so an address
             # captured through a transient launch wrap dies with that wrap
-            # (zeros, nothing raised — measured 2026-09-21), and per-expert
+            # (zeros, nothing raised - measured 2026-09-21), and per-expert
             # kept wraps blow Metal's alias budget (declined at ~480,
             # granite layer 15). Host-side arithmetic on the pinned wrap's
             # gpu_address needs no launch and one wrap per allocation.
@@ -351,7 +351,7 @@ def tables_for_call(gate_weights, up_weights, down_weights, num_experts: int,
                     per_call: bool, act_dev: int):
     """The pointer tables of one call, the current device `act_dev` again on return. Weights that live for this call
     only (`per_call`: promoted from the host by the call or its caller, or an expert store's slots) get a fresh table
-    that never enters the cache — their addresses are freed when the call returns,
+    that never enters the cache - their addresses are freed when the call returns,
     and a later allocation reusing them would meet a stale entry. Resident
     weights go through the fingerprinted LRU cache."""
     if per_call:

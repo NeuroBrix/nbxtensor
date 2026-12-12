@@ -1,12 +1,12 @@
 """The compiled index of a certified file, per memory class: what a launch reads instead of the file's JSON.
 
-The certified directory stays JSON — readable, contributed by pull request (the maintainer's decision, 2026-11-06 10:46).
+The certified directory stays JSON - readable, contributed by pull request (the maintainer's decision, 2026-11-06 10:46).
 Parsing and validating it cost every launch ~4 s on the Volta directory (126 MB: 2.9 s of json parsing, 1.2 s of
 validation, measured 2026-11-06). The first launch after a change validates the file once (`autotune_certified.validate`)
-and writes, per memory class, the entries that class is served: one binary file, never a pickle — a header, then each
+and writes, per memory class, the entries that class is served: one binary file, never a pickle - a header, then each
 key and its certification as length-prefixed bytes (the certification a small JSON object, parsed only when its key is
 asked), then the SHA-256 of all that. Its name carries the FINGERPRINT of everything the validation read: the source
-file's bytes, the validator's own code, the profile's tolerance for the dtype and the kernel's key and config spaces —
+file's bytes, the validator's own code, the profile's tolerance for the dtype and the kernel's key and config spaces -
 a change to any of them names another index, and the file is validated again. An index whose bytes do not hash to its
 trailer is refused by name.
 """

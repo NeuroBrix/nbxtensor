@@ -1,11 +1,11 @@
-"""Triton-side device utilities — device-string parsing and cross-device
+"""Triton-side device utilities - device-string parsing and cross-device
 Tensor transfer, shared by the compiled (TritonSequence) and op-by-op
 (triton_sequential) execution paths.
 
 Pipeline-parallel placement shards a component's weights across GPUs (block N
 on cuda:i, block N+k on cuda:j). At a stage boundary the activation produced on
 the previous stage's device must be moved to the next stage's device before the
-op runs — `Tensor.to('cuda:N')` is intentionally a no-op (it only casts
+op runs - `Tensor.to('cuda:N')` is intentionally a no-op (it only casts
 dtype), so the move is a real D2D `memcpy` here. R33-pure (DeviceAllocator +
 Tensor only; no torch). Extracted from `sequence.py:_transfer_tensor` /
 `_needs_move` so both modes share ONE implementation (R30 parity by
@@ -29,7 +29,7 @@ disagreed on every non-trivial form of the Prism device string:
 Canonical semantics here: the primary device is the FIRST CUDA ordinal named
 in the string ("fgp:cuda:1,cuda:2" → 1, "cuda:2,cuda:3" → 2), a bare integer
 string is accepted as an ordinal, and anything unparseable (bare "cuda",
-"cpu") resolves to 0 — the behaviour every flow copy converged on for the
+"cpu") resolves to 0 - the behaviour every flow copy converged on for the
 degenerate forms.
 """
 
@@ -56,7 +56,7 @@ def parse_device_idx(device) -> int:
     """Primary (FIRST) CUDA ordinal of a Prism device string.
 
     "cuda:2" → 2, "fgp:cuda:1,cuda:2" → 1, "cuda:2,cuda:3" → 2, "3" → 3,
-    "cuda" / "cpu" / unparseable → 0. Never raises — the flow handlers feed
+    "cuda" / "cpu" / unparseable → 0. Never raises - the flow handlers feed
     this straight into `DeviceAllocator.set_device` at setup time and every
     historical copy resolved degenerate strings to device 0.
     """
@@ -86,27 +86,27 @@ def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
 
     kind=1 (H2D) for a CPU source (zero3), kind=3 (D2D) for a cross-GPU move.
 
-    Stride handling — dense-window rule (P-TRITON-MLA root fix): the flat
+    Stride handling - dense-window rule (P-TRITON-MLA root fix): the flat
     ``memcpy(tensor._nbytes)`` from ``data_ptr()`` is only meaningful when
     the view's elements tile exactly one dense span from data_ptr()
-    (`Tensor.spans_densely`, the one definition — it also refuses an
+    (`Tensor.spans_densely`, the one definition - it also refuses an
     overlapping view whose span happens to equal its numel). For such views (contiguous tensors, the zero3
     pre-transposed weight ``.t()``, dim-0 narrows) the strides are carried
-    over unchanged — the historical contract, preserved byte-for-byte.
-    Every OTHER view — interior narrow/slice (span > numel, offset
+    over unchanged - the historical contract, preserved byte-for-byte.
+    Every OTHER view - interior narrow/slice (span > numel, offset
     window), step>1 de-interleave slices, broadcast/expand (stride-0,
-    span < numel) — is materialised via ``.contiguous()`` on the SOURCE
+    span < numel) - is materialised via ``.contiguous()`` on the SOURCE
     device first. The old code only materialised the expand case; an
     interior/strided view was flat-copied and its original strides
-    re-attached over an nbytes-sized allocation — the strides address a
+    re-attached over an nbytes-sized allocation - the strides address a
     window FAR LARGER than the allocation, so the first downstream kernel
-    reading the view walks past the end of the new buffer — async illegal
+    reading the view walks past the end of the new buffer - async illegal
     memory access (error 700) surfacing a few launches later. Proven at
     the DeepSeek-Coder-V2-Lite pipeline_parallel boundary (block.13 MLA
     rope q/k de-interleave: a [1,16,23,64] narrow-of-transpose view,
     strides addressing a 70528-element span over a 23552-element
     allocation → 2/3 of reads OOB → strided_copy fault surfacing at
-    aten.cat::91, BOTH triton modes — this helper is shared by
+    aten.cat::91, BOTH triton modes - this helper is shared by
     _run_multi_device and the triton_sequential per-op transfer block).
     """
     if not tensor.spans_densely():
@@ -116,7 +116,7 @@ def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
     if kind == 3:
         # D2D read barrier: the memcpy runs on the TARGET device's
         # legacy stream, which does NOT wait for the SOURCE device's
-        # triton (non-default) stream — reading a tensor a kernel is
+        # triton (non-default) stream - reading a tensor a kernel is
         # still writing violates the "never read a weight still being
         # copied" contract the zero3 H2D path enforces with events.
         # Sync the source device before the peer copy (this is the
@@ -124,12 +124,12 @@ def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
         # upgrade). Proven on the Qwen3-Omni audio triton leg:
         # deterministic error-700 poison at step-2 entry on the
         # block-scatter placement, gone under CUDA_LAUNCH_BLOCKING,
-        # allocator ledger clean, flow tail fully quiesced — only the
+        # allocator ledger clean, flow tail fully quiesced - only the
         # run-entry transfer region remained.
         _src_idx = getattr(tensor, "_device_idx", None)
         if _src_idx is not None:
             # Let the copy use the direct card-to-card link. Without this the
-            # driver stages every peer copy through HOST memory — it never
+            # driver stages every peer copy through HOST memory - it never
             # touches NVLink/xGMI whatever the topology reports. Memoised, so
             # this is one dict lookup per hand-off after the first.
             # Measured 2026-09-03: 8.7x on a 34 MB stage boundary

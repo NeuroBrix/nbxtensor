@@ -2,7 +2,7 @@
 
 Modelled on JAX's jmp (`Policy(param_dtype, compute_dtype, output_dtype)`, `get_policy("params=float32,
 compute=float16,output=float32")`), with the op classes of PyTorch's autocast as its default (`policy.yml`): a
-policy is plain data — three dtype names, a flag, and the op classes as a mapping of names — handed to the calls that
+policy is plain data - three dtype names, a flag, and the op classes as a mapping of names - handed to the calls that
 use it. No hidden state, no context manager, no global switch: a call computes in the dtype the policy it was given
 says (rule 11: what a Rust core would take as a struct).
 
@@ -18,7 +18,7 @@ An application builds the policy from what it knows (NeuroBrix: its DtypeEngine,
 container) and passes it; the library knows no model and no profile.
 
 The process's compute settings (`Compute`): what the kernel wrappers read at call time where no policy is passed to
-them — the component's compute dtype, the calibration's fp16-safe verdict, whether the device computes bfloat16
+them - the component's compute dtype, the calibration's fp16-safe verdict, whether the device computes bfloat16
 natively, and the hardware profile the application gave. ONE frozen record (rule 11: a struct), read with `compute()`
 and replaced whole with `set_compute(...)`, which returns the record it replaced for the caller to restore; the
 setters and getters below are one-line doors to it. No other module keeps a copy.

@@ -3,10 +3,10 @@
 A weight loader's large temporaries (read and cast buffers) are host arrays. Two allocator behaviours decide what they
 cost:
 
-* `set_mmap_threshold(nbytes)` — glibc serves a block at least this large by its own mmap, so it goes back to the OS
+* `set_mmap_threshold(nbytes)` - glibc serves a block at least this large by its own mmap, so it goes back to the OS
   the moment it is freed. With glibc's dynamic threshold a freed block raises the threshold and the next ones stay in
   the heap, held by the process long after the load.
-* `set_huge_pages(enabled)` — whether numpy's large arrays may ask for transparent huge pages (madvise). On a
+* `set_huge_pages(enabled)` - whether numpy's large arrays may ask for transparent huge pages (madvise). On a
   fragmented host that request compacts memory synchronously, inside the allocation.
 
 The values are the caller's (its configuration); this module only applies them. Each is set ONCE per process: a

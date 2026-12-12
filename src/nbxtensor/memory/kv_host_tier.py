@@ -1,4 +1,4 @@
-"""The KV cache's host tier — the shared, device-free half (design: the reference Apple Silicon host 2026-11-09, reviewed by the reference GPU host 19:05;
+"""The KV cache's host tier - the shared, device-free half (design: the reference Apple Silicon host 2026-11-09, reviewed by the reference GPU host 19:05;
 reste_apres_064 point 10).
 
 One daemon serves several conversations: a conversation that leaves the card keeps its whole pages in host memory and,
@@ -6,7 +6,7 @@ when it comes back, they are copied back instead of recomputed; a prefix several
 tool list) is held once. This module is the bookkeeping both engines share, the standard library only (as pages.py):
 
 - `PrefixIndex`: the whole pages a cache holds, as a tree of page-aligned id blocks (a node = its parent and the ids of
-  its page: an exact key, no hash to collide — vLLM's block hash chain, SGLang's radix tree). Each node says where its
+  its page: an exact key, no hash to collide - vLLM's block hash chain, SGLang's radix tree). Each node says where its
   page lives (a device page of the PagePool, or a host page), how many running requests hold it, and when it was last
   used. A request's lookup returns the longest held prefix; its eviction chooses the least recently used LEAVES that no
   request holds, device pages first offloaded to the host, host pages then dropped.

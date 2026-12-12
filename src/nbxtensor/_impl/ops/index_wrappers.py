@@ -243,7 +243,7 @@ def masked_fill(x, mask, value: float) :
 
 
 def is_nonzero_wrapper(x):
-    """aten::is_nonzero — returns the scalar truthiness of a 1-element tensor.
+    """aten::is_nonzero - returns the scalar truthiness of a 1-element tensor.
 
     PyTorch's native impl returns a Python bool, but built graphs feed
     the output back through tensor ops, so we return a 0-d Tensor
@@ -299,7 +299,7 @@ def index_select_wrapper(x, dim: int, index) :
     # computes a pointer offset `inp + (rows*N + indices)`; a float `indices`
     # makes that pointer arithmetic illegal (Triton compile error
     # "pointer<fp16> and float32"). Enforce the integer contract at this single
-    # choke point both modes funnel through — symmetric across triton /
+    # choke point both modes funnel through - symmetric across triton /
     # triton_sequential (R30), and matches torch (index_select needs a Long).
     if hasattr(index, "is_floating_point") and index.is_floating_point():
         index = index.to(DType.int64)
@@ -324,7 +324,7 @@ def index_select_wrapper(x, dim: int, index) :
 
     # A gather along a middle axis of a contiguous input reads it as (outer, N, inner) and
     # writes the output in its final layout: no movedim copy, no permute copy (the copy lever,
-    # 2026-09-07). A non-contiguous input is materialised once first — the line that justifies
+    # 2026-09-07). A non-contiguous input is materialised once first - the line that justifies
     # it: the kernels index a flat buffer.
     if dim != x.ndim - 1:
         x = x.contiguous()
@@ -354,7 +354,7 @@ def index_select_wrapper(x, dim: int, index) :
     out_shape[-1] = index_len
     out = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
     # Diagnostic (NBX_INDEX_SELECT_SENTINEL=1, §8): pre-fill the output with a
-    # sentinel and count what the kernel leaves unwritten — the kernel stores
+    # sentinel and count what the kernel leaves unwritten - the kernel stores
     # under `index_valid_mask`, so an out-of-range index leaves its output
     # element as whatever the allocation held (pool gate 2026-09-02).
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
@@ -420,7 +420,7 @@ def gather_wrapper(input, dim: int, index) :
 
 
 def masked_scatter_wrapper(x, mask, source) :
-    """aten::masked_scatter — fill mask-True elements of `x` from the
+    """aten::masked_scatter - fill mask-True elements of `x` from the
     flat `source` buffer in row-major order (torch semantics).
 
     R33-pure composition over existing Triton bricks (no dedicated scan
@@ -433,14 +433,14 @@ def masked_scatter_wrapper(x, mask, source) :
         out      = where(mask, gathered, x)
 
     The count arithmetic runs in float32 (the well-trodden elementwise
-    path) — exact for counts < 2^24, guarded below; a dedicated scan
+    path) - exact for counts < 2^24, guarded below; a dedicated scan
     kernel is the extension past that ceiling (and the optimisation path
     if this op ever lands on a hot loop beyond the twice-per-forward
-    splice — the flat single-row cumsum walks its partial-sum chain
+    splice - the flat single-row cumsum walks its partial-sum chain
     host-side, numel/4096 launches).
 
     First consumer: the MiniCPM-o llm.model graph (in-graph bool-mask
-    modality splice — expanded [B, S, H] mask, flattened [n, H] source).
+    modality splice - expanded [B, S, H] mask, flattened [n, H] source).
     v1 contract: `mask` must match `x`'s shape exactly (the built form);
     broadcasting masks raise a named error.
     """
@@ -456,7 +456,7 @@ def masked_scatter_wrapper(x, mask, source) :
     if n_src == 0:
         # torch semantics: valid only when the mask has no True element;
         # the splice flows feed a 1-row stub instead, so an empty source
-        # here means an all-False mask — the input passes through.
+        # here means an all-False mask - the input passes through.
         return x_flat.reshape(*x.shape)
     if n >= (1 << 24):
         raise RuntimeError(
@@ -606,15 +606,15 @@ def index_add_wrapper(x, dim: int, index,
 def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
     """Ascending int64 indices of the True elements of a 1-D mask.
 
-    Deterministic single-program compaction (kernels/ops/nonzero.py) —
+    Deterministic single-program compaction (kernels/ops/nonzero.py) -
     no atomics, indices come out in order, bit-reproducible. The output
     length is data-dependent: worst-case buffer + one count readback
     (the host-boundary sync every data-dependent-shape op requires),
     narrowed to [n] (a leading-dim narrow of a contiguous buffer stays
-    contiguous — no guard needed).
+    contiguous - no guard needed).
 
     `expected`: the count the caller's own contract states (a masked scatter's values have exactly one row per True
-    element). A census shadow launches nothing and reads no value, so it takes that count as the extent — the read it
+    element). A census shadow launches nothing and reads no value, so it takes that count as the extent - the read it
     replaced returned a count the shadow never computed (Qwen3-VL's DeepStack write, `values` [196, 2048], formed one
     row: every Qwen3-VL coverage cell rc 1 since the shadow existed). A real run reads the count and refuses by name a
     mask that disagrees with the caller's contract."""
@@ -643,7 +643,7 @@ def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
 
 def bucketize_wrapper(x, boundaries, out_int32: bool = False,
                       right: bool = False) -> "Tensor":
-    """aten::bucketize.Tensor — per-element boundary index (linear scan
+    """aten::bucketize.Tensor - per-element boundary index (linear scan
     kernel, kernels/ops/bucketize.py). Boundary vectors on this path
     are decode-control scale (one per temporal frame / packed segment),
     so the O(n_boundaries) scan is exact, branch-free and
@@ -689,7 +689,7 @@ def _is_broadcastable_to(src_shape, dst_shape) -> bool:
 
 
 def index_put_wrapper(x, indices, values, accumulate: bool = False):
-    """aten::index_put / index_put_ — scatter-write `values` into `x`.
+    """aten::index_put / index_put_ - scatter-write `values` into `x`.
 
     Functional: returns a fresh tensor (the executor reassigns the op's
     output slot, exactly like `index_add_wrapper`; the `_` in-place
@@ -719,7 +719,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     idx = non_none[0][1]
     # Boolean-mask index_put = masked_fill semantics: out[mask] = scalar, the
     # mask broadcasting over x's TRAILING dims. The attention masked_fill
-    # (scores.masked_fill(~mask, value)) functionalises to exactly this form —
+    # (scores.masked_fill(~mask, value)) functionalises to exactly this form -
     # a 1-byte mask whose shape is a leading-dim PREFIX of x, with a scalar value.
     # Route it to the masked_fill kernel instead of the 1-D integer-index path
     # (which read the mask as garbage indices and wrote far out of bounds → the
@@ -740,7 +740,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             and list(idx.shape) == list(x.shape[:idx.ndim])):
         # General boolean-mask scatter with tensor values: x[mask] = vals
         # where mask is a leading-dim PREFIX of x and vals is [n, ...]
-        # (n = mask True-count) — the DeepStack injection write
+        # (n = mask True-count) - the DeepStack injection write
         # (hidden[visual_pos_masks, :] = local_this). NBX stores bool
         # masks as uint8 (bool-repr doctrine), hence the same name+
         # shape-prefix conjunction as the masked_fill route above.
@@ -759,7 +759,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
                     and int(values.shape[0]) != 1 else None)
         rows = nonzero_1d_wrapper(idx.reshape([flat_rows]), expected=expected)
         if int(rows.shape[0]) == 0:
-            # All-False mask (text-mode empty-visual stubs): zero writes —
+            # All-False mask (text-mode empty-visual stubs): zero writes -
             # a fresh copy per the functional contract, same as the
             # integer path's clone-then-scatter with an empty scatter.
             return x.clone()

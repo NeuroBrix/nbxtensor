@@ -1,5 +1,5 @@
 """Weight blocks between the host and one device: a copy stream, a set of host tensors uploaded on it with a readiness
-event, the compute stream's wait for that event, and their teardown — moved from the NeuroBrix engine's zero3 strategy,
+event, the compute stream's wait for that event, and their teardown - moved from the NeuroBrix engine's zero3 strategy,
 which keeps which block moves, when, and how much stays resident.
 
 Handles are the allocator's plain ints (`DeviceAllocator.create_stream / create_event`); stream 0 is the default
@@ -23,7 +23,7 @@ def open_copy_stream(device: int) -> int:
 
 def upload_block(host: Dict[str, object], device: int, stream: int = 0) -> Tuple[Dict[str, object], Optional[int]]:
     """Each HOST-resident tensor of `host` (name -> tensor; a tensor already on a device is left out) copied to `device`
-    — asynchronously on `stream` when one is given, else synchronously — and the readiness event the compute stream
+    - asynchronously on `stream` when one is given, else synchronously - and the readiness event the compute stream
     must wait on before reading any of them (`wait_for_upload`), None when the upload was synchronous.
     Returns (name -> device copy, event)."""
     _DA.set_device(device)
@@ -61,6 +61,6 @@ def close_copy_stream(stream: int, events: Iterable[int] = ()) -> None:
 
 
 def wait_device() -> None:
-    """Every operation queued on the current device completes — after a block's copies are dropped, so the next
+    """Every operation queued on the current device completes - after a block's copies are dropped, so the next
     allocation may reuse their memory while no read of them is outstanding."""
     _DA.sync_device()

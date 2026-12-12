@@ -1,10 +1,10 @@
-"""Remainder (modulo) — pure @triton.jit kernel.
+"""Remainder (modulo) - pure @triton.jit kernel.
 
 torch.remainder / Python `%` define the result to follow the sign of the
 DIVISOR: remainder(a, b) = a - floor(a / b) * b, so the result lies in [0, b)
 for b > 0 (e.g. remainder(-0.1, 1) = 0.9). Triton's `%` operator on floats is C
 `fmod` (trunc division), which follows the sign of the DIVIDEND (fmod(-0.1, 1) =
--0.1). Using `%` silently broke any negative-input modulo — surfaced by the
+-0.1). Using `%` silently broke any negative-input modulo - surfaced by the
 Kokoro SineGen phase wrap `(f0*harmonics/sr) % 1`, where the predictor's
 unconstrained (sometimes negative) F0 produced negative phases that never
 wrapped into [0,1), degrading the harmonic source. The floor formula matches

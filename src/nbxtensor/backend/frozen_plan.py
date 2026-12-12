@@ -1,10 +1,10 @@
 """The frozen plan: a device step recorded once and replayed as direct launches (nbxtensor's replay mechanism).
 
-Moved from the NeuroBrix engine (`triton/replay.py`, 2026-11-12: the maintainer's red line — replay is tensor work and lives
+Moved from the NeuroBrix engine (`triton/replay.py`, 2026-11-12: the maintainer's red line - replay is tensor work and lives
 in the library). What is here is MECHANISM: the recording interceptor (`STATE`: the allocator's copies, sets and
 synchronisations, the launcher's launches, recorded as actions), the seams that arm it, the plan that replays the
 actions (directly, or as captured device graphs: `replay_graph`) and the copies a replay makes into its frozen
-buffers. WHEN a step is recorded or replayed — its signature, its eligibility, the verify pass — is the caller's.
+buffers. WHEN a step is recorded or replayed - its signature, its eligibility, the verify pass - is the caller's.
 
 The actions: `KERNEL` (kernel, g0, g1, g2, stream, flat values), `MEMCPY` (dst, src, nbytes, kind), `MEMSET` (ptr,
 value, nbytes), `SETDEV` (device), `SYNC` (device), `H2D` (dst, host bytes snapshot).
@@ -26,26 +26,26 @@ from nbxtensor.tensor import Tensor
 _log = logging.getLogger(__name__)
 
 KERNEL = "k"     # (kernel, g0, g1, g2, stream, flat_vals)
-MEMCPY = "m"     # (dst, src, nbytes, kind) — device-side pointers only
+MEMCPY = "m"     # (dst, src, nbytes, kind) - device-side pointers only
 MEMSET = "s"     # (ptr, value, nbytes)
-SETDEV = "d"     # (device_idx,) — the card the following actions run on.
+SETDEV = "d"     # (device_idx,) - the card the following actions run on.
                   # Emitted only when the device CHANGES, so a single-device
                   # plan carries one of these and costs nothing. Without it a
                   # replay runs every recorded launch on whatever card happens
                   # to be current: silently wrong, not an error. One of the two
                   # reasons multi-device was locked out of replay.
-SYNC = "y"       # (device_idx,) — a device synchronisation the recorded run made (`transfer_tensor` waits for the
+SYNC = "y"       # (device_idx,) - a device synchronisation the recorded run made (`transfer_tensor` waits for the
                   # source card before a peer copy: the copy is not ordered after another card's kernels). Replayed
                   # without it, a held expert's card read a buffer still being written: error 700 that
                   # CUDA_LAUNCH_BLOCKING hid (Qwen3-30B-A3B tail replay, 2026-10-28).
-BOUND = "b"      # (bound launch,) — a KERNEL action resolved once by the driver (`prepare_launch`): run(stream) only
+BOUND = "b"      # (bound launch,) - a KERNEL action resolved once by the driver (`prepare_launch`): run(stream) only
                   # encodes. Never recorded: the direct replay's own list (`FrozenPlan._bound_actions`), the records
                   # (and a graph capture) keep the KERNEL actions.
-H2D = "h"        # (dst, host_snapshot: bytes) — the recorded host
+H2D = "h"        # (dst, host_snapshot: bytes) - the recorded host
                   # source is transient (probe 5: a dangling 16-B host
                   # staging pointer at replay); the plan owns a byte
                   # snapshot instead. A step-VARYING H2D would replay
-                  # stale bytes — the byte gates adjudicate that class
+                  # stale bytes - the byte gates adjudicate that class
                   # (contract: byte mismatch = replay bug/refusal).
 
 
@@ -53,14 +53,14 @@ H2D = "h"        # (dst, host_snapshot: bytes) — the recorded host
 class _State(SlabInterceptor):
     """The replayer's state, and the allocator's interceptor while it is installed (`install_seams`): the slab
     routing and the watermark measurement are the library's (`nbxtensor.memory.slab.SlabInterceptor`); what is the
-    replayer's own is the recording — the copies, sets and synchronisations a plan must reproduce."""
+    replayer's own is the recording - the copies, sets and synchronisations a plan must reproduce."""
 
     def __init__(self) -> None:
         super().__init__()
         self.records: List[Tuple[str, tuple]] = []
         self.broken: Optional[str] = None
         self.rec_dev: Optional[int] = None
-        # P-REPLAY-KV-DECODE step A: tuple census (pure observation —
+        # P-REPLAY-KV-DECODE step A: tuple census (pure observation -
         # per-run launch-tuple capture + consecutive-run diff; no
         # eligibility gates, no replay ever). NBX_REPLAY_TUPLE_CENSUS=1.
         self.census_current: Optional[List[tuple]] = None
@@ -193,7 +193,7 @@ class _NBXLaunch:
         # The launcher hands a driver the parameter NAMES and TYPES beside the
         # values, and a backend that packs its scalars into one buffer computes
         # the field offsets FROM THOSE TYPES. The recorded tuple carries only
-        # `(kind, value)`, so replay used to drop both — which on triton-ext is
+        # `(kind, value)`, so replay used to drop both - which on triton-ext is
         # a refusal by name ("Launching without them would pack to the wrong
         # offsets WITHOUT failing"), and the replay path simply could not drive
         # that backend. The fork's driver did not need them, so nothing said so.
@@ -223,7 +223,7 @@ class _NBXLaunch:
         # `trailing` travels with the PREPARATION, not with the recorded tuple:
         # it is what the compiled kernel declares beyond the call, so dropping
         # it here would replay a launch that binds fewer buffers than the kernel
-        # has — the silent class this seam exists to end.
+        # has - the silent class this seam exists to end.
         active_driver().launch(self.prep.function, (g0, g1, g2), self.prep.block,
                                self.prep.shared, stream,
                                list(zip(self.kinds, vals)),
@@ -346,7 +346,7 @@ class FrozenPlan:
         # {owner index in the sequence's `_replay_state_owners`: (its host mark before, after) the recorded run}: a
         # replay mirrors exactly that move (`_advance_what_the_recording_moved`)
         self.advances: Dict[int, tuple] = {}
-        # the weight/input slots a SEGMENT's ops read (a decode step replayed in segments): its scan visits only those —
+        # the weight/input slots a SEGMENT's ops read (a decode step replayed in segments): its scan visits only those -
         # nine segments scanning every weight slot cost more a token than they saved (2026-10-28). None: the whole
         # bound region, as a whole-run plan always did.
         self.scan_slots = scan_slots
@@ -361,7 +361,7 @@ class FrozenPlan:
         self.actions = len(records)
         self.output_slots: Tuple[int, ...] = ()
         # Scan bound: weights + inputs (constants are weight-region
-        # slots). Intermediates are NEVER copied — the DAG produces
+        # slots). Intermediates are NEVER copied - the DAG produces
         # every intermediate before consuming it, so the replayed
         # launches rewrite the frozen buffers from the frozen inputs;
         # copying them was both wasted work (tens of thousands of slots
@@ -373,7 +373,7 @@ class FrozenPlan:
         self.scan_limit = (len(arena_list) if scan_limit is None
                           else scan_limit)
         # Intermediate slots a plan READS that it does not produce: a tail recorded after a head that runs directly
-        # (the caller's) reads the head's outputs, which land at new addresses every step — copied
+        # (the caller's) reads the head's outputs, which land at new addresses every step - copied
         # into the frozen buffers like an input.
         self.extra_scan: Tuple[int, ...] = tuple(s for s in extra_scan if s >= self.scan_limit)
         # the slabs of the OTHER cards the plan allocated on (held experts' cards): pinned for the plan's life
@@ -392,7 +392,7 @@ class FrozenPlan:
         handed out as fresh copies."""
         # Freeze-and-copy over rebound WEIGHT/CONSTANT/INPUT slots:
         # anything rebound between steps with a NEW object (bind_inputs
-        # slots, but also per-step re-sliced seq-dependent constants —
+        # slots, but also per-step re-sliced seq-dependent constants -
         # probe 4 caught a strided_copy at replay action 6 reading a
         # freed previous-step constant) gets its bytes copied into the
         # frozen buffer so every recorded pointer stays live and
@@ -419,7 +419,7 @@ class FrozenPlan:
         """The weight/input slots (or a segment's own) rebound since the recording: their values copied into the
         frozen buffers; the count."""
         _scan_copied = 0
-        # C-level pairing (zip + islice over the raw slot list) — the
+        # C-level pairing (zip + islice over the raw slot list) - the
         # indexed per-slot form cost ~19k Arena.__getitem__ per decode
         # token on the 30B row (2026-08-23 host profile).
         from itertools import islice
@@ -475,12 +475,12 @@ class FrozenPlan:
         # Full-list capture. The launch is bracketed by device-wide
         # syncs (CapturedPlan.launch): the input-scan copies are
         # async legacy-stream work a NON_BLOCKING graph stream
-        # would NOT wait for — the 2026-08-17 root cause of the
+        # would NOT wait for - the 2026-08-17 root cause of the
         # stale-input token doubling (all intermediate "breaking
         # node" bisection boundaries were timing artifacts of that
         # race, masked by diagnostic D2H syncs).
         # NBX_REPLAY_GRAPH_CUT=N remains a bisection instrument
-        # (prefix in-graph, remainder direct — order preserved).
+        # (prefix in-graph, remainder direct - order preserved).
         cut = int(os.environ.get("NBX_REPLAY_GRAPH_CUT", "0") or 0)
         recs = self.records[:cut] if cut > 0 else self.records
         if cut <= 0:
@@ -493,7 +493,7 @@ class FrozenPlan:
             self._graph_refused(e)
         else:
             # Bisection tail (order-preserving): runs OUTSIDE the
-            # refusal try — a tail failure is a direct-replay
+            # refusal try - a tail failure is a direct-replay
             # failure (loud RuntimeError), never a trigger for
             # re-running the already-executed graph prefix.
             if cut < len(self.records):
@@ -542,14 +542,14 @@ class FrozenPlan:
 
     def _graph_refused(self, e: Exception) -> None:
         if getattr(e, "executed", False):
-            # The graph's work was already submitted — device
+            # The graph's work was already submitted - device
             # state (KV counters) has advanced; re-running the
             # actions would double-advance it. Crash loudly.
             raise RuntimeError(
                 "replay graph post-execution failure — state "
                 "advanced, no safe fallback") from e
         # Capture / pre-launch failure: nothing executed.
-        # Loud per-bucket refusal — direct replay is the
+        # Loud per-bucket refusal - direct replay is the
         # correct path by construction (llama.cpp guard class).
         _log.debug(f"[Replay][GRAPH] refusal ({e}) — bucket keeps "
                    f"direct replay")
@@ -565,7 +565,7 @@ class FrozenPlan:
         # Contract clause 2 (inter-replay overwrite), enforced HERE so
         # no flow needs to cooperate: callers may legally retain output
         # objects across calls (VibeVoice chunk accumulation appends by
-        # reference — battery adjudication 2026-08-13: every appended
+        # reference - battery adjudication 2026-08-13: every appended
         # chunk was THE SAME frozen tensor, rewritten by the next
         # replay). Each replay therefore returns FRESH copies of the
         # graph outputs; the frozen buffers stay plan-internal.
@@ -660,7 +660,7 @@ def _run_action(tag, rec) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Execution — called from TritonSequence.run
+# Execution - called from TritonSequence.run
 # ---------------------------------------------------------------------------
 
 
@@ -668,7 +668,7 @@ def _run_action(tag, rec) -> None:
 
 def heap_copy(t: Tensor) -> Tensor:
     """A fresh heap tensor holding `t`'s LOGICAL values, contiguous. A graph output can be a view (a permute, a
-    transpose): copying its storage bytes into a contiguous tensor of its shape scrambled it — Allegro-TI2V's encoder
+    transpose): copying its storage bytes into a contiguous tensor of its shape scrambled it - Allegro-TI2V's encoder
     ends on a permute to frames-first, and every replayed tile of the I2V conditioning came back in the wrong order,
     the video a mosaic of tiles (2026-11-04)."""
     if t.is_contiguous():
@@ -708,8 +708,8 @@ def _copy_slot(slot, frozen: Tensor, new: Tensor) -> None:
 
 
 def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
-    """Run `run()` under the watermark counter: (the slab this card's recording needs — what the recording's first fit
-    reaches over the measured run's allocations and frees, never less than the live peak —, {another card the run
+    """Run `run()` under the watermark counter: (the slab this card's recording needs - what the recording's first fit
+    reaches over the measured run's allocations and frees, never less than the live peak -, {another card the run
     allocated on: its slab}, the live peak the verify pass holds)."""
     _dev = int(device_idx) if device_idx is not None else int(DeviceAllocator.get_device())
     if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
@@ -769,7 +769,7 @@ def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator]):
     failed: Optional[BaseException] = None
     try:
         run()
-    except BaseException as e:  # noqa: BLE001 — recording must not corrupt user runs
+    except BaseException as e:  # noqa: BLE001 - recording must not corrupt user runs
         failed = e
     finally:
         STATE.recording = False
@@ -787,7 +787,7 @@ def retire(plan: "FrozenPlan") -> None:
     for _o in plan.other_slabs.values():
         _o.retire()
     if plan.graph is not None:
-        # The verify pass may have captured the CUDA graph —
+        # The verify pass may have captured the CUDA graph -
         # release exec/graph/staging/stream with the rejected
         # plan (gardien 2026-08-17: the drop leaked them).
         try:

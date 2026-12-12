@@ -156,7 +156,7 @@ class ProofCouldNotRun(RuntimeError):
 
 class DeviceFault(RuntimeError):
     """In the worker: a device fault of the candidate running (a kernel fault status at its launch or at the
-    synchronize after it, or a shader-validation report on Metal) — the one outcome recorded as a tile's fault."""
+    synchronize after it, or a shader-validation report on Metal) - the one outcome recorded as a tile's fault."""
 
 
 class ShapeRefused(ValueError):

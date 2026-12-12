@@ -51,7 +51,7 @@ def tile_window(x, starts: Sequence[int], sizes: Sequence[int]):
     leading tiled axis (time, before height and width) is never padded, only cut.
 
     Contiguous because a tile is a slice, and a slice strides across its parent's rows: an interior 32-wide tile of a
-    64-wide image has row stride 64. A flat-indexed kernel handed it reads the wrong addresses — the Sana 4Kpx conv::55
+    64-wide image has row stride 64. A flat-indexed kernel handed it reads the wrong addresses - the Sana 4Kpx conv::55
     incident, 94 % of elements past 1.0 absolute. Edge tiles came back from the pad packed and right while interior
     tiles did not: a grid, tile interiors wrong and seams clean."""
     from nbxtensor._impl.ops.shape_wrappers import pad_wrapper
@@ -71,7 +71,7 @@ class TileBlend:
 
     `like`: a tile's result (the accumulators take its dtype and device). `out_shape`: the whole. `weight_shape`: the
     summed weights, of the whole's rank (size 1 on an axis every tile covers whole, so the final divide broadcasts).
-    `axes`: one `(axis, starts, length)` per tiled axis of the result — the output start of every tile along it, in
+    `axes`: one `(axis, starts, length)` per tiled axis of the result - the output start of every tile along it, in
     order, and a tile's output length. `add(result, index)` places a tile given its position index along each of
     `axes`; `result()` is the whole."""
 

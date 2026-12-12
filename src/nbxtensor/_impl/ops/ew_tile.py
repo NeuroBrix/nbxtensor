@@ -3,7 +3,7 @@
 `elementwise_launch.ew_meta` hands one tile and warps to every element-wise kernel of a size class. The setting is
 swept on a plain copy; a setting proven on the copy is not proven on the kernel it is applied to (PixArt-XL on a
 V100, 23/11/2026: BLOCK_SIZE 4096 at 2 warps, swept on the copy, faulted with an illegal address in
-`mul_scalar_strided_nd_kernel` fp32 — the assembler's -O3 build of that tile; correct at -O0). So the tile is
+`mul_scalar_strided_nd_kernel` fp32 - the assembler's -O3 build of that tile; correct at -O0). So the tile is
 handed out as an `EwTile`: an int of the same value that remembers its class and its role. It survives every way a
 call site uses it (`**ew_meta(n)`, `meta['BLOCK_SIZE']`, `BLOCK_X=BLOCK`, `cdiv(n, BLOCK)`; only an explicit
 `int()` drops it), and the ONE launcher sees it where a binary is first resolved, so no kernel of the class reaches
@@ -20,8 +20,8 @@ results only for a kernel that declares independence; a dependent one is proven 
 and the proof's record names it.
 
 The proof runs each variant on SYNTHETIC inputs made from the variant alone (`ops/ew_synthetic.py`). A kernel whose
-signature does not determine them — more than one runtime integer, so which one counts the elements and how long each
-pointer is are not said — DECLARES its recipe where it is defined (`synthetic(recipe)`: `ew_synthetic.flat(...)`,
+signature does not determine them - more than one runtime integer, so which one counts the elements and how long each
+pointer is are not said - DECLARES its recipe where it is defined (`synthetic(recipe)`: `ew_synthetic.flat(...)`,
 `ew_synthetic.strided_nd(...)`, or its own function of an `ew_synthetic.Synth`). A kernel that needs one and
 declares none is refused by name, never proven on a launch's data.
 """
@@ -34,7 +34,7 @@ class EwTile(int):
     """An element-wise class's tile or warps: `int(value)`, plus the class (`ew_class`) and the role
     (`'tile'` | `'warps'`) it was resolved for. The class's warps also carry the STAGES its ladder proves the tile at
     (`stages`; `elementwise_launch.class_meta`): the launcher hands them as the launch's num_stages when the call site
-    names none (`stated_stages`), so the binary that runs is the one the proof's record keys — never the backend's own
+    names none (`stated_stages`), so the binary that runs is the one the proof's record keys - never the backend's own
     default (Metal 1, HIP 2), which no candidate of the ladder carries."""
     # no __slots__: CPython refuses a nonempty one on a subtype of int (a variable-size builtin); the instance
     # dict carries the class and the role

@@ -256,7 +256,7 @@ def _argmax_tile() -> tuple:
     """`(TILE_N cap, num_warps)` for the row-wise argmax, from
     `block_sizes.argmax` in config/vendors/<vendor>/<arch>.yml.
 
-    argmax is a MULTI-VALUE reduce — it carries a value and its index — and a
+    argmax is a MULTI-VALUE reduce - it carries a value and its index - and a
     backend may need the whole tile to fit its threadgroup to aggregate the
     pair. That is a property of the hardware and its compiler, so it is
     written where such properties are written. Absent key / no profile -> the
@@ -287,7 +287,7 @@ def _reduce_over_dims(single_fn, x, dims, keepdim, **kw):
     helper makes the multi-dim case correct: permute the reduced dims to the
     end, flatten them into ONE axis, reduce that axis with ``single_fn`` (the
     same wrapper, called with an int dim). Correct for separable reductions
-    (sum/mean/amax) AND non-separable ones (std/var — the correction divides
+    (sum/mean/amax) AND non-separable ones (std/var - the correction divides
     by the TOTAL reduced count, which the single flattened axis preserves).
     R33-pure: permute/contiguous/reshape + the wrapper's own kernel.
     """
@@ -318,7 +318,7 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(mean_wrapper, x, dim, keepdim)
     if dim is None:
-        # Full reduction — flatten and reduce
+        # Full reduction - flatten and reduce
         x_flat = x.contiguous().view(-1)
         batch_dim = 1
         feat_dim = x_flat.numel()
@@ -359,7 +359,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
 
     Output dtype follows PyTorch ``torch.sum`` promotion: floating inputs keep
     their dtype; bool/integer inputs promote to int64. Casting the (fp32-
-    accumulated) result back to a narrow input dtype silently overflows — e.g.
+    accumulated) result back to a narrow input dtype silently overflows - e.g.
     summing a bool mask of 354 True elements and casting to uint8 wraps to
     354 % 256 = 98 (the chatterbox s3gen mel-length mask bug). Accumulation
     stays fp32 either way (exact for counts well under the 2^24 mantissa).
@@ -382,7 +382,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         d = d % x.ndim
         outr = sum_wrapper(x.view_as_real(), d, keepdim)
         return outr.view_as_complex()
-    # x.dtype is a triton dtype handle (not DType) — gate on the tensor's
+    # x.dtype is a triton dtype handle (not DType) - gate on the tensor's
     # own is_floating_point() rather than dtype membership.
     out_dtype = x.dtype if x.is_floating_point() else DType.int64
 
@@ -548,7 +548,7 @@ def argmin_wrapper(x, dim=None, keepdim=False) :
 
 
 # ===========================================================================
-# CUMSUM WRAPPER — Extracted from FlagGems (1D scan-then-fan)
+# CUMSUM WRAPPER - Extracted from FlagGems (1D scan-then-fan)
 # ===========================================================================
 
 def cumsum_wrapper(x, dim: int = 0, dtype=None) :
@@ -730,7 +730,7 @@ def prod_wrapper(x, dim=None, keepdim=False) :
 def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Standard deviation. Global (map-reduce), single-dim, or multi-dim (the
     reduced dims are flattened to one axis so the correction divides by the
-    total reduced count — matching torch.std over a list of dims)."""
+    total reduced count - matching torch.std over a list of dims)."""
     import math
     x = x.contiguous()
     if isinstance(dim, (list, tuple)) and len(dim) > 1:

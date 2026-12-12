@@ -12,7 +12,7 @@ A command buffer gets one sample buffer of 2 x `dispatches_per_buffer` samples (
 session's close). The device keeps few sample buffers alive at once (an M4 Pro: 32, measured 2026-11-13), so the
 first session takes the ones the device grants, as the process's pool (every later session reuses it: the device
 does not give them back when a session ends); when every one is held by a buffer not yet
-retired, the session waits for its oldest timed buffer and reuses its samples — a wait of the profiling mode only.
+retired, the session waits for its oldest timed buffer and reuses its samples - a wait of the profiling mode only.
 """
 from __future__ import annotations
 

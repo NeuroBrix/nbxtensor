@@ -2,7 +2,7 @@
 
 `--triton` / `--triton-sequential` on an Apple GPU require an out-of-tree
 Triton backend that targets Metal. We do NOT bundle, auto-fetch or vendor
-it — the same doctrine `cpu_backend.py` applies to `triton-cpu`, and for
+it - the same doctrine `cpu_backend.py` applies to `triton-cpu`, and for
 the same reasons: auto-fetching a wheel is a supply-chain surface the user
 did not consent to, and air-gapped installs fail with a confusing network
 error instead of a clear one.
@@ -10,7 +10,7 @@ error instead of a clear one.
 Why an external backend rather than our own (2026-09-03 decision, sourced
 in ``internal design notes``):
 
-* Upstream Triton has no Metal target and nobody is building one there —
+* Upstream Triton has no Metal target and nobody is building one there -
   issue #4824 has sat open since 2024-09-28 with no maintainer engagement.
 * Triton 3.7 (2026-07) shipped a plugin-extension system, so a new target
   is an out-of-tree backend loaded at runtime, **not a fork**. R25's
@@ -18,7 +18,7 @@ in ``internal design notes``):
 * `bledden/triton-msl` already implements that backend under MIT, aligned
   to Triton 3.7, lowering TTGIR to Metal Shading Language. It reports zero
   silent-wrong results across upstream's own `test_core.py`, and refuses
-  what it cannot lower rather than computing something wrong — which is
+  what it cannot lower rather than computing something wrong - which is
   this engine's Zero-Fallback doctrine arrived at independently.
 
 Our own `@triton.jit` kernels are portable **as source** because R33 kept
@@ -32,8 +32,8 @@ plan and the scoping study is a `grep` count: 144 of those occurrences are
 module docstrings saying "pure `@triton.jit` kernel", and one is a comment
 saying a helper is *never* `@triton.jit`.
 
-R33 preserved — nothing here imports torch, even at the boundary.
-R34 preserved — nothing here is keyed on a model name.
+R33 preserved - nothing here imports torch, even at the boundary.
+R34 preserved - nothing here is keyed on a model name.
 """
 from __future__ import annotations
 
@@ -51,20 +51,20 @@ _log = logging.getLogger(__name__)
 # Marker constants read by the dispatcher, so a future workstream flips them in
 # ONE place when the upstream gap closes. Same pattern as the triton-cpu
 # markers. Sourced from the backend's published refusal list, 2026-09-03;
-# none of them is measured by us — the compile census in the adoption plan is
+# none of them is measured by us - the compile census in the adoption plan is
 # what replaces a README with a fact.
 
 # Batched 3-D matmul is not implemented upstream. This is the gap that blocks
 # us: `baddbmm` is the largest single item in our own prefill split (6.2 s of
 # 21 s), so attention prefill does not run without it. It is also the kernel
-# class this project has spent the year on — closing it upstream is the
+# class this project has spent the year on - closing it upstream is the
 # contribution named in the adoption plan.
 #
 # MEASURED 2026-09-05 on an M4 Pro, and the shape is narrower and wider than
 # the README said (validation_outputs/metal_first_light_2026_09_05/):
-#   * narrower — plain `matmul.py::matmul_kernel` LOWERS cleanly. It is not
+#   * narrower - plain `matmul.py::matmul_kernel` LOWERS cleanly. It is not
 #     "matmul on Metal" that fails.
-#   * wider — the refusal is the fused-epilogue template declining a `tt.dot`
+#   * wider - the refusal is the fused-epilogue template declining a `tt.dot`
 #     inside an `scf.for` K-loop that carries a trailing compute epilogue, so
 #     it takes `matmul.py::addmm_kernel` as well as `baddbmm_op.py`. addmm was
 #     on nobody's gap list.
@@ -77,8 +77,8 @@ TRITON_METAL_BF16_ATTENTION_BLOCKED: bool = True
 
 # Metal GPUs have NO double precision. The prediction written here was that
 # `tl.float64` "cannot be lowered at all" and that the device-scalar kernels
-# in kernels/ops/{add,mul,div}.py — which widen through f64 to stay bit-exact
-# with the host path — would therefore be refused.
+# in kernels/ops/{add,mul,div}.py - which widen through f64 to stay bit-exact
+# with the host path - would therefore be refused.
 #
 # MEASURED 2026-09-05, and the prediction was wrong in the direction that
 # matters. All three kernels compile through the MSL stage with NO refusal.
@@ -90,13 +90,13 @@ TRITON_METAL_BF16_ATTENTION_BLOCKED: bool = True
 #
 # For these three kernels that costs nothing: a product of two f32 values is
 # exactly representable in f64, so widening then narrowing round-trips. Checked
-# rather than argued — 20,000,000 random pairs plus subnormals and overflow
+# rather than argued - 20,000,000 random pairs plus subnormals and overflow
 # cases, every one bit-identical. `mul`/`div` are a bare `.to(f64).to(f32)`
 # round trip and are no-ops by inspection.
 #
 # The hardware fact stands and so does this flag. What changed is the failure
-# MODE to expect: any FUTURE f64 expression with more than one rounding —
-# an accumulation, a division, a sum of three terms — would be narrowed just
+# MODE to expect: any FUTURE f64 expression with more than one rounding -
+# an accumulation, a division, a sum of three terms - would be narrowed just
 # as silently, and there would be no refusal to catch it.
 TRITON_METAL_FP64_UNAVAILABLE: bool = True
 
@@ -109,14 +109,14 @@ TRITON_METAL_FP64_UNAVAILABLE: bool = True
 # refuses to run under a Command-Line-Tools-only developer directory.
 #
 # MEASURED 2026-09-05 on an M4 Pro with CLT and no Xcode:
-#   * the Metal FRAMEWORK compiles MSL at runtime perfectly well —
+#   * the Metal FRAMEWORK compiles MSL at runtime perfectly well -
 #     `newLibraryWithSource:` builds a pipeline that dispatches and returns
 #     the right numbers. So this is NOT a platform limitation.
 #   * triton-msl's driver `is_active()` probes `xcrun --find metal` and
 #     returns False without it, so Triton reports ZERO active drivers and
 #     cannot name a target at all. Nothing compiles and nothing runs.
 #   * compilation with an EXPLICIT target still reaches the `msl` stage and
-#     fails only at `metallib` — which is what let the compile census run.
+#     fails only at `metallib` - which is what let the compile census run.
 TRITON_METAL_NEEDS_OFFLINE_SHADER_COMPILER: bool = True
 
 
@@ -136,7 +136,7 @@ class TritonMetalShaderCompilerMissingError(TritonMetalNotInstalledError):
     A subclass, so every existing call site that catches
     `TritonMetalNotInstalledError` keeps working while the message stays
     specific. It is a separate condition because the remedy is completely
-    different — a ~700 MB Xcode component, not a pip install — and because
+    different - a ~700 MB Xcode component, not a pip install - and because
     a package check alone reports "ready" on a machine where nothing runs.
     """
 
@@ -166,8 +166,8 @@ class BackendSelectionRefused(RuntimeError):
     Measured 2026-09-17, which is why it exists: `ops/_configs.arch_smem_budget`
     wrapped its target resolution in `except Exception: return None`. The moment
     the Apple profile declared a backend that venv did not have, this refusal was
-    swallowed, the whole hardware profile resolved EMPTY and was cached empty —
-    smem budget, screen bytes and the declared backend all silently unread — and
+    swallowed, the whole hardware profile resolved EMPTY and was cached empty -
+    smem budget, screen bytes and the declared backend all silently unread - and
     the next refusal then reported "the profile declares none" about a profile
     that declares one. A refusal that is swallowed is worse than no refusal: it
     turns a loud, correct stop into a quiet wrong answer.
@@ -208,10 +208,10 @@ def triton_metal_available() -> bool:
 
 def backend_refusal_types() -> tuple:
     """The exception types a Metal backend raises to say 'I cannot compile this
-    config correctly' — collected here so the SHARED refusal module
+    config correctly' - collected here so the SHARED refusal module
     (`autotune_refusals.py`, which the reference GPU host also runs) names no vendor.
 
-    Empty off Apple / when no Metal backend is installed — so on CUDA the
+    Empty off Apple / when no Metal backend is installed - so on CUDA the
     shared check is exactly as inert as before this seam existed. A backend
     absent contributes nothing rather than raising.
 
@@ -225,8 +225,8 @@ def backend_refusal_types() -> tuple:
     The consequence, stated rather than papered over: `exclude_refused_configs`
     scores a refusal `inf` and keeps sweeping, and RE-RAISES anything else, so
     a config triton-ext refuses ends the sweep instead of being excluded. This
-    is NOT new with the archive — the fork's type could never match an
-    exception triton-ext raised — and no sweep here has hit it yet. Matching on
+    is NOT new with the archive - the fork's type could never match an
+    exception triton-ext raised - and no sweep here has hit it yet. Matching on
     the message text is refused on purpose: it would make every reworded
     refusal a run-ending error, silently. The fix belongs upstream, as a named
     refusal type in triton-ext, and is recorded as an upstream candidate.
@@ -242,7 +242,7 @@ def backend_refusal_types() -> tuple:
 
 
 def is_backend_refusal(exc: BaseException) -> bool:
-    """True when `exc` is a Metal backend saying it cannot compile this config —
+    """True when `exc` is a Metal backend saying it cannot compile this config -
     asked by class against whichever backend(s) are present, naming none in the
     caller. False (never raising) when no Metal backend is installed."""
     rt = backend_refusal_types()
@@ -254,7 +254,7 @@ def metal_target():
 
     Asking `triton.runtime.driver.active` would make Triton probe every
     registered backend, and upstream's AMD probe does `import torch` in its
-    `is_active()` — torch in our process for a card that is not there. The
+    `is_active()` - torch in our process for a card that is not there. The
     target is built from the Metal device instead, which is where the answer
     lives anyway.
     """
@@ -264,7 +264,7 @@ def metal_target():
 
     # The target NAME belongs to the selected backend; this module owns
     # which. It lived in the fork's driver until the fork was archived
-    # (2026-09-17) — wrongly, because triton-ext's driver calls it too.
+    # (2026-09-17) - wrongly, because triton-ext's driver calls it too.
     return GPUTarget(backend_target_name(), runtime().arch_name, 32)
 
 
@@ -318,7 +318,7 @@ def backend_fallback_markers():
     """Phrases that mean the selected backend did not emit for the device.
 
     A backend that warns and computes on the CPU returns numbers, so nothing
-    fails — the caller gets an answer from hardware it did not ask for.
+    fails - the caller gets an answer from hardware it did not ask for.
     Measured 2026-09-17: fifteen tests in trunk were red for exactly this, the
     fork refusing batched MMA and falling back, and the engine accepting it.
     """
@@ -344,7 +344,7 @@ def _installed(name: str) -> bool:
 
 def backend_module(name: str) -> str:
     """The top-level module Metal backend `name` is installed as (what an application inspects to judge where the
-    installation stands — NeuroBrix refuses one on storage its machine clears, `core.paths`)."""
+    installation stands - NeuroBrix refuses one on storage its machine clears, `core.paths`)."""
     return METAL_BACKENDS[name]["probe"].split(".")[0]
 
 
@@ -353,7 +353,7 @@ def _declare_selected(name: str) -> str:
     loaded address reads correctly through its pinned scope
     (test_the_moe_table_reads_through_a_pinned_scope, 2026-09-20); any other backend answers
     False until it proves its own lifetime contract. nbx_tensor is a library with a boundary and
-    asks the engine nothing — until 2026-09-26 it imported this module to ask, and its ratchet
+    asks the engine nothing - until 2026-09-26 it imported this module to ask, and its ratchet
     cell was red on main. Every selection (the launcher's driver seam, the autotune key
     resolution, the refusal reader) passes through `selected_metal_backend` before a kernel is
     launched, so the declaration precedes the first launch."""
@@ -366,31 +366,31 @@ def selected_metal_backend() -> str:
     """WHICH Metal backend this machine runs, decided by the PROFILE.
 
     The profile may declare `metal_backend: triton_ext`. A declared backend that
-    is not installed is REFUSED BY NAME — silently running a different one would
+    is not installed is REFUSED BY NAME - silently running a different one would
     make a measurement attribute itself to the wrong implementation, which is the
     whole reason this is a selection and not a branch. The archived fork
     (`triton_msl`) is not a known name any more, so a profile still declaring it
     is refused too, and told so. When the profile declares nothing, the single
     installed backend is
     used; if both are installed and none is declared, that ambiguity is refused
-    too — a machine that can run either must say which.
+    too - a machine that can run either must say which.
     """
     # An explicit operator override, above the profile and named in the run's
     # own environment. It exists for one real case: evaluating a SECOND backend
     # from a different virtualenv that shares this source tree, so the profile
-    # file cannot hold both answers at once. It is still a SELECTION — declared,
-    # refused by name when absent — never a silent fallback.
+    # file cannot hold both answers at once. It is still a SELECTION - declared,
+    # refused by name when absent - never a silent fallback.
     declared = os.environ.get(_ENV_KEY)
     if not declared:
         # Read the declaration WITHOUT `active_vendor_profile()`, which resolves
-        # the profile through `launcher.target()` — and the target's backend NAME
+        # the profile through `launcher.target()` - and the target's backend NAME
         # comes from this very function. Profile needs target, target needs
         # backend, backend needs profile.
         #
         # Measured 2026-09-17: on a cold process that cycle meant the declaration
         # was never read at all. The inner call came back empty, `declared`
         # became None, and this function fell through to "the single installed
-        # backend" — INFERRING what the profile was there to tell it. It agreed
+        # backend" - INFERRING what the profile was there to tell it. It agreed
         # with the declaration only by luck, while exactly one backend happened
         # to be installed. With a declared backend absent from the venv it also
         # made this function's own refusal lie: "the profile declares none",
@@ -440,8 +440,8 @@ def backend_target_name() -> str:
     """The Triton GPUTarget backend NAME the selected implementation answers to.
 
     Triton resolves a backend by asking each registered one `supports_target`,
-    which compares this string. The two Metal backends do not use the same one —
-    the fork answers to `metal`, triton-ext's AppleGPU to `mps` — so a driver
+    which compares this string. The two Metal backends do not use the same one -
+    the fork answers to `metal`, triton-ext's AppleGPU to `mps` - so a driver
     that hardcodes either can only ever reach one of them ("0 compatible
     backends for target (metal)"). The name is a property of the selected
     backend, so it lives in the table with it.
@@ -450,7 +450,7 @@ def backend_target_name() -> str:
 
 
 def backend_compiler_class():
-    """The selected backend's Triton backend class — the object a driver patches.
+    """The selected backend's Triton backend class - the object a driver patches.
 
     Raises with the backend NAMED when it is selected but its compiler cannot be
     imported, so a driver never silently does nothing.
@@ -485,7 +485,7 @@ def metal_shader_compiler_available() -> bool:
     exactly the machine this was written on.
 
     False on any non-Darwin host, and False rather than raising if `xcrun` is
-    missing entirely — a probe that takes the run down is not a probe.
+    missing entirely - a probe that takes the run down is not a probe.
     """
     if platform.system() != "Darwin":
         return False
@@ -506,7 +506,7 @@ def _metal_runs(env_extra: "dict | None" = None) -> bool:
     """True when `xcrun metal` can actually EXECUTE (not merely be found).
 
     `xcrun --find metal` resolves the Xcode default-toolchain SHIM, which is
-    present even when it cannot run — so the find-probe says yes on a machine
+    present even when it cannot run - so the find-probe says yes on a machine
     where nothing compiles. This runs `metal --version`, which is what the
     compile pipeline needs."""
     import os as _os
@@ -524,7 +524,7 @@ def ensure_metal_toolchain_selected() -> None:
 
     macOS 26 / Xcode 26+ ship the Metal compiler as a separate on-demand
     toolchain (`com.apple.dt.toolchain.Metal`). Once downloaded it is mounted
-    and its `metal` binary runs — but Xcode's DEFAULT-toolchain shim does not
+    and its `metal` binary runs - but Xcode's DEFAULT-toolchain shim does not
     delegate to it, so a bare `xcrun metal` fails with "missing Metal Toolchain"
     even though the toolchain is installed. Selecting it explicitly
     (`TOOLCHAINS=Metal`) resolves it. This is a recognised Apple defect since
@@ -532,7 +532,7 @@ def ensure_metal_toolchain_selected() -> None:
     it here rather than leaving each user to discover `TOOLCHAINS` alone.
 
     A no-op off Apple Silicon, when a TOOLCHAINS is already set, or when the
-    bare compiler already runs. Announced ONCE per process — a fix repeated on
+    bare compiler already runs. Announced ONCE per process - a fix repeated on
     every kernel is noise nobody reads."""
     global _DELEGATION_ANNOUNCED
     if not is_apple_silicon():
@@ -569,7 +569,7 @@ def ensure_triton_metal_or_raise() -> None:
     stop, reappearing one layer down.
 
     Raises:
-        TritonMetalNotInstalledError: no Metal backend at all — naming the
+        TritonMetalNotInstalledError: no Metal backend at all - naming the
         install, the doctrine (we never auto-fetch), and the `--compiled`
         path that already runs on Apple GPUs through MPS today.
         TritonMetalShaderCompilerMissingError: the backend is installed but
@@ -650,7 +650,7 @@ def nbx_driver_module() -> str:
 
     A driver is not interchangeable between Metal backends: ours reads the
     fork's MSL emission conventions to decide how each scalar is bound. Handing
-    it a kernel another emitter produced binds the wrong things silently —
+    it a kernel another emitter produced binds the wrong things silently -
     measured, and the failure is not loud: scalars after the first arrive as 0,
     every mask is false, and the kernel writes nothing, so the output keeps the
     zeros it was allocated with.

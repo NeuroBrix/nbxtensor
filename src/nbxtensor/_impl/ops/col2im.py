@@ -1,4 +1,4 @@
-"""aten::col2im (nn.Fold) — pure @triton.jit kernel.
+"""aten::col2im (nn.Fold) - pure @triton.jit kernel.
 
 Combines an array of sliding local blocks into a large containing tensor:
     input  [N, C*KH*KW, L]   with L = BH * BW

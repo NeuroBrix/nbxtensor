@@ -6,22 +6,22 @@ width and divisibility by 16 or its constant 1, every constexpr) and its options
 made of is drawn from that and from the kernel's signature:
 
   * THE LADDER of counts, fixed, every one holding masked tails (`ladder`): with s and L the smallest and the largest
-    tile of the class, n = 1, s - 1, L - 1, L + 1, 2L + 3 — each kept in the count's own specialization: a count
+    tile of the class, n = 1, s - 1, L - 1, L + 1, 2L + 3 - each kept in the count's own specialization: a count
     specialised divisible by 16 ('D') walks 16, s - 16, L - 16, L + 16, 2L + 48; one specialised not divisible by 16
     walks 2 (1 is Triton's constant 1, another binary), s - 1, L - 1, L + 1, L + 8 (its buffers of 2-byte elements
     and wider end exactly at the guard: no slack), 2L + 3; a count the variant fixed (its
     constant 1) is that count alone. A count the variant has 64-bit (a launch past 2^31 elements) walks the same
     small counts as 64-bit integers (`Int64`): the same wide binary, met in kilobytes.
   * LAYOUTS drawn from the rank: contiguous, and a permuted one (the operand's memory in the reverse dimension order:
-    a transposed view, the same extent) — for kernels that read an operand through shape and stride arrays.
+    a transposed view, the same extent) - for kernels that read an operand through shape and stride arrays.
   * BUFFERS of each pointer's dtype, of the extent the recipe gives, filled deterministically (`fill_bytes`):
     finite values of the dtype, or indices below a bound, or the shape and stride arrays themselves.
   * SCALARS drawn deterministically from the parameter's name, an integer honouring its specialization.
   * EVERY INTEGER of the variant's OWN SIGNATURE (the project lead, 24/11/2026): each integer argument a recipe makes
     passes through ONE helper (`Synth.carry`: `Synth.int`, `Synth.scalar` and `solve_dims` call it), which gives it
-    the width the variant was specialised with — an i32 a small value, an i64 the small value plus 2^31 (a value
+    the width the variant was specialised with - an i32 a small value, an i64 the small value plus 2^31 (a value
     past 2^31 with the same divisibility by 16, never 1: Triton's binder types it i64 exactly as the launch that
-    met the variant did) — and keeps its divisibility and its constant 1 as the recipe drew them. A COUNT (the
+    met the variant did) - and keeps its divisibility and its constant 1 as the recipe drew them. A COUNT (the
     ladder's, and any the recipe names in `counts`: the extents the lanes are masked by) stays small, 64-bit by
     declaration (`Int64`). A wide value is HARMLESS only where the kernel never dereferences it: a batch stride
     whose index the ladder keeps at 0 (`solve_dims(..., batch=...)`: one outer item covers every count of the
@@ -29,7 +29,7 @@ made of is drawn from that and from the kernel's signature:
     refused BY NAME (`WideNotProvable`: "its wide form cannot be proven on small buffers"), never proven on a
     smaller value than its own.
 
-How a kernel's arguments become sizes — the RECIPE:
+How a kernel's arguments become sizes - the RECIPE:
 
   * GENERIC (no declaration): a signature with exactly ONE runtime integer, the count. Every pointer is a buffer of
     the count's elements, every float a drawn scalar, the grid `cdiv(count, tile)` on one axis.
@@ -63,7 +63,7 @@ _INT_TYPES = ("i32", "i64", "u64", "i8", "i16", "u8", "u16", "u32")
 
 class Int64(int):
     """An integer argument declared 64-bit whatever its value (`nbx_int64`, read by the launcher's binder): a small
-    count of a variant specialised i64 — the same binary a launch past 2^31 elements compiles."""
+    count of a variant specialised i64 - the same binary a launch past 2^31 elements compiles."""
     nbx_int64 = True
 
     def __reduce__(self):

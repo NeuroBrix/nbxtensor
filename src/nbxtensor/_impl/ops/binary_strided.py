@@ -1,8 +1,8 @@
-"""Element-wise add, sub, mul and div over two operands read by their own strides —
+"""Element-wise add, sub, mul and div over two operands read by their own strides -
 pure @triton.jit, N-D scalable like `strided_copy`.
 
 `_prepare_binary` used to broadcast a smaller operand by `expand(...).
-contiguous()` — a full-size transient per call: a conv bias (32,) over a
+contiguous()` - a full-size transient per call: a conv bias (32,) over a
 448 × 448 image was 6.4 M elements written and read back per layer
 (351 strided copies per Real-ESRGAN upscale, the copy census of
 2026-09-07); an attention mask (S, S) broadcast over the heads the same.

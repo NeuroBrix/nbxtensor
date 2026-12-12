@@ -1,8 +1,8 @@
-"""DFT / iDFT basis matrices — pure @triton.jit kernels.
+"""DFT / iDFT basis matrices - pure @triton.jit kernels.
 
 Builds the real cos/sin basis matrices for a Discrete Fourier Transform computed
 by matrix multiplication. This is the standard small-N / non-power-of-2 path
-(the DFT is an N×N matrix of complex exponentials applied to the signal) — used
+(the DFT is an N×N matrix of complex exponentials applied to the signal) - used
 when the radix-2 butterfly cannot run (n_fft not a power of 2, e.g. an iSTFT head
 with n_fft=20). Model-agnostic: any non-pow2 FFT length routes here.
 
@@ -63,8 +63,8 @@ _idft_basis_launch.description = "idft basis: as dft basis, n_even 0 / 1 as the 
 @kernel_identity("dft.rfft_matrix")
 @triton.jit
 def dft_rfft_matrix_kernel(
-    cos_ptr,      # (N_bins, N) — cos(2π k n / N)
-    nsin_ptr,     # (N_bins, N) — -sin(2π k n / N)
+    cos_ptr,      # (N_bins, N) - cos(2π k n / N)
+    nsin_ptr,     # (N_bins, N) - -sin(2π k n / N)
     N_bins, N,
     two_pi_over_N,
     BLOCK_SIZE: tl.constexpr,
@@ -90,8 +90,8 @@ def dft_rfft_matrix_kernel(
 @kernel_identity("dft.idft_c2r_matrix")
 @triton.jit
 def idft_c2r_matrix_kernel(
-    cos_ptr,      # (N_bins, N) — weight_k cos(2π k n / N) / N
-    sin_ptr,      # (N_bins, N) — -weight_k sin(2π k n / N) / N
+    cos_ptr,      # (N_bins, N) - weight_k cos(2π k n / N) / N
+    sin_ptr,      # (N_bins, N) - -weight_k sin(2π k n / N) / N
     N_bins, N,
     two_pi_over_N,
     inv_N,

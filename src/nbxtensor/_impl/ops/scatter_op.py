@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Scatter along dim — pure @triton.jit kernel.
+"""Scatter along dim - pure @triton.jit kernel.
 
 Approach from FlagGems: work on flattened index space. For each element,
 decompose into (outer, dim, inner), load the scatter index, then store
@@ -72,7 +72,7 @@ def collapsed_strides(t, dim, index, op="scatter", bounded_on_dim=False):
 
 
 def _scatter_recipe(S):
-    """The synthetic launch of the scatter kernels of this file — one signature: `scatter_kernel`, `scatter_add_kernel`,
+    """The synthetic launch of the scatter kernels of this file - one signature: `scatter_kernel`, `scatter_add_kernel`,
     `scatter_reduce_amax_kernel`, `scatter_reduce_amin_kernel` (`ops/ew_synthetic.py`): N = the ladder's count
     positions of the index and of the source, read as (outer, dim_size, inner_size) with dim_size and inner_size small
     and honouring their specialization (outer = cdiv(N, dim_size * inner_size), the last outer slab partial, as N's
@@ -197,7 +197,7 @@ def scatter_add_kernel(
     tl.atomic_add(out + out_offset, val, mask=mask)
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# scatter_reduce kernels — amax, amin using Triton native atomics
+# scatter_reduce kernels - amax, amin using Triton native atomics
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @synthetic(_scatter_recipe)
@@ -290,7 +290,7 @@ def scatter_reduce_amin_kernel(
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# scatter_add / scatter_reduce for 64-bit integers — one owner per output cell, no atomics
+# scatter_add / scatter_reduce for 64-bit integers - one owner per output cell, no atomics
 # ═══════════════════════════════════════════════════════════════════════════════
 
 #: The modes of `scatter_owner_kernel`, its MODE constexpr.

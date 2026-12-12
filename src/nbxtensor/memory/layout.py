@@ -1,6 +1,6 @@
 """Where tensors placed one after another in one block land, and how many bytes the block takes: the layout every arena
 of the library allocates (`memory_pool.ComponentArena`, `memory_pool.HostPinnedArena`, an expert store's slot arena),
-and the very figure a planner prices an arena at — one function, so the plan and the allocation cannot differ (M3,
+and the very figure a planner prices an arena at - one function, so the plan and the allocation cannot differ (M3,
 nbxtensor/docs/design/COST.md section 2). Pure arithmetic: no device, torch-free, numpy-free.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ class ArenaLayout:
 
 def arena_layout(sizes: Iterable[int], alignment: int = ARENA_ALIGNMENT) -> ArenaLayout:
     """The layout of tensors of `sizes` bytes (placement order) in one arena: each at the next `alignment` boundary, a
-    zero-byte tensor taking no room — the bump allocation `ComponentArena.alloc` performs."""
+    zero-byte tensor taking no room - the bump allocation `ComponentArena.alloc` performs."""
     offsets, at = [], 0
     for n in sizes:
         offsets.append(at)

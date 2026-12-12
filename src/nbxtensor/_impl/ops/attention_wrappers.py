@@ -223,14 +223,14 @@ _TL_DTYPE = {DType.float16: triton.language.float16, DType.bfloat16: triton.lang
 
 # Above this feat size the single-tile kernel's next_power_of_2(feat) tile
 # spills to CUDA local memory, whose pool the driver allocates DEVICE-WIDE
-# at launch (frame × max resident threads — ~2 GiB measured at vocab
+# at launch (frame × max resident threads - ~2 GiB measured at vocab
 # 151936 on V100, D9 2026-07-27). Rows larger than the cap route to the
 # bounded-tile looped kernel; rows at or under it keep the proven
 # single-tile kernel byte-for-byte. Same capped-tile idiom as
 # argmax_wrapper's TILE_N = min(next_power_of_2(N), 4096) (FlagGems).
 _SOFTMAX_MAX_FUSED_FEAT = _lk.SOFTMAX_FUSED_MAX_FEAT     # one value with the census (launch_keys)
 def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool):
-    """Launch the bounded-tile online softmax — one program per row; its tile and warps the certified configuration
+    """Launch the bounded-tile online softmax - one program per row; its tile and warps the certified configuration
     of this key (chantier 1), the key the derived census forms (`launch_keys.softmax_launches`)."""
     softmax_forward_looped_kernel[(batch_dim,)](
         x_2d, output_2d,
@@ -262,7 +262,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
         _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log=False)
     else:
         # rows per program and warps: the certified configuration of this key (workstream 1), the row's bucket from
-        # the launcher's own `bucket_of` — the key the derived census forms (`launch_keys.softmax_launches`)
+        # the launcher's own `bucket_of` - the key the derived census forms (`launch_keys.softmax_launches`)
         grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
         softmax_forward_kernel.run(
             x_2d, output_2d,
@@ -294,7 +294,7 @@ def log_softmax(x, dim: int = -1) :
         _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log=True)
     else:
         # rows per program and warps: the certified configuration of this key (workstream 1), the row's bucket from
-        # the launcher's own `bucket_of` — the key the derived census forms (`launch_keys.softmax_launches`)
+        # the launcher's own `bucket_of` - the key the derived census forms (`launch_keys.softmax_launches`)
         grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
         softmax_forward_kernel[grid](
             x_2d, output_2d,
@@ -311,7 +311,7 @@ def _sdpa_math_scores_budget_bytes() -> int:
     deterministic `_math_attention` path (P-TRITON-MOE-DETERMINISM-
     RESIDUAL, option B). Data-driven from
     config/vendors/<vendor>/<arch>.yml `memory.sdpa_math_max_scores_bytes`
-    (R10/R23 — no hardcoded hardware param, no driver query in the hot
+    (R10/R23 - no hardcoded hardware param, no driver query in the hot
     path; the value is read from the YAML keyed by the detected
     profile). Returns 0 (→ pow2 head_dim never routes on size, i.e.
     flash unchanged) when the profile or the key is unavailable, so an
@@ -322,7 +322,7 @@ def _sdpa_math_scores_budget_bytes() -> int:
         return 0
     try:
         from nbxtensor.backend.device_files import describe as get_vendor_config   # the device, both halves
-        # the DEVICE brand — NOT PrismProfile.vendor (that is the
+        # the DEVICE brand - NOT PrismProfile.vendor (that is the
         # machine maker, e.g. "dell", and would mis-resolve the path
         # config/vendors/<vendor>/<arch>.yml).
         _brand = devices[0].brand
@@ -338,7 +338,7 @@ def _sdpa_math_scores_device_fraction() -> float:
     """Optional per-DEVICE cap on the math-route scores budget, as a
     fraction of the EXECUTING device's memory. Data-driven from
     config/vendors/<vendor>/<arch>.yml
-    `memory.sdpa_math_scores_device_fraction` (R23 — the 2026-08-31
+    `memory.sdpa_math_scores_device_fraction` (R23 - the 2026-08-31
     xlong-prefill OOM proved the per-arch byte budget alone is wrong on
     heterogeneous rigs: 2 GiB of scores fit a 32 GB card's headroom but
     not a 16 GB card's). 0.0 (absent key) = no device cap, prior
@@ -361,10 +361,10 @@ def _sdpa_math_scores_device_fraction() -> float:
 def _sdpa_math_scores_budget_bytes_for(device_idx) -> int:
     """Scores budget for the device that will execute this SDPA:
     min(per-arch yml byte budget, device_fraction x THIS device's
-    memory_mb from the Prism profile — a static profile read, never a
+    memory_mb from the Prism profile - a static profile read, never a
     driver query in the hot path). Absence (no fraction key, no
     profile, unknown index) is handled by EXPLICIT conditions and
-    returns the plain per-arch budget; there is no broad except — a
+    returns the plain per-arch budget; there is no broad except - a
     real profile-read failure must surface, not silently restore the
     16G OOM this cap exists to prevent."""
     base = _sdpa_math_scores_budget_bytes()
@@ -430,11 +430,11 @@ def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int:
 
 
 def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False):
-    """Math-decomposed attention — deterministic for any head_dim.
+    """Math-decomposed attention - deterministic for any head_dim.
 
     Used for non-power-of-2 head_dim (PixArt 72, Sana 112) where the
     flash kernel's masked-load path is non-deterministic on Volta SIMT,
-    and for asymmetric head_dim attention (MLA class — DeepSeek-V2
+    and for asymmetric head_dim attention (MLA class - DeepSeek-V2
     qk_head_dim 192 / v_head_dim 128), which the flash kernel cannot
     express (single BLOCK_HEADDIM constexpr, q-shaped output).
 
@@ -458,7 +458,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     T_k = k.shape[2]
     # Value head_dim is carried INDEPENDENTLY of q/k head_dim. MLA-class
     # attention (DeepSeek-V2: qk_head_dim 192 = 128 nope + 64 rope,
-    # v_head_dim 128) is asymmetric — reusing q's D for the v reshape
+    # v_head_dim 128) is asymmetric - reusing q's D for the v reshape
     # built a numel-mismatched view (Tensor.view re-strides without
     # numel validation → silent out-of-bounds read) and returned a
     # q-shaped [B, H, T_q, 192] output that the baked downstream views
@@ -468,7 +468,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     D_v = v.shape[3]
     # q @ k^T requires matching q/k head dims. Since Tensor.view /
     # reshape never validate numel, a mismatch here would be a SILENT
-    # out-of-bounds read — fail loudly instead.
+    # out-of-bounds read - fail loudly instead.
     assert k.shape[3] == D, (
         f"math attention: q head_dim {D} != k head_dim {k.shape[3]}")
 
@@ -478,7 +478,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # GQA WITHOUT BROADCASTING K/V.
     #
     # The old form expanded K and V up to Q's head count and
-    # materialised the result — the whole KV cache, per layer, per
+    # materialised the result - the whole KV cache, per layer, per
     # token. Measured at a 4,164-token context that was 34 MB per call,
     # 4.9 GB per decode step for K and the same again for V, and it is
     # the dominant term in our context scaling: `strided_copy` fitted at
@@ -491,7 +491,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # [B*H_k, T_k, D] it computes exactly the same dot products.
     #
     # For plain MHA groups == 1, BH == B*H and M == T_q, so every
-    # expression below is literally the previous one — MHA is unchanged
+    # expression below is literally the previous one - MHA is unchanged
     # by construction, not by luck.
     groups = H // H_k
     assert H_k * groups == H, f"GQA: H={H} not a multiple of H_k={H_k}"
@@ -511,7 +511,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     #
     # This used to be `k.transpose(-2,-1).contiguous().reshape(...)`,
     # which copied the whole K tile on every layer of every decode step
-    # to serve a single-token query — on the canonical 30B row, 48 x
+    # to serve a single-token query - on the canonical 30B row, 48 x
     # [32, 256, 128] per token. `baddbmm_kernel` takes B's strides and
     # can walk the transposed view directly. Measured on that exact
     # shape: BIT-IDENTICAL result, 0.519 ms -> 0.122 ms (x4.26), which
@@ -523,7 +523,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # the copy straight back.
     # merge_dims keeps the (B, H) merge a PURE VIEW even when K/V are
     # the bucketed cache's prefix-slice views (non-contiguous in the T
-    # dim — a plain reshape materialised them here, copying the whole
+    # dim - a plain reshape materialised them here, copying the whole
     # padded K and V per layer per decode step; copies-at-source census
     # 2026-08-23). Both bmms below walk B's strides.
     k_3d_t = k.merge_dims(0, 1).transpose(-2, -1)
@@ -533,7 +533,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     scores = _la.bmm(q_3d, k_3d_t, allow_strided_b=True)  # [BH, M, T_k]
     scores = _ew.mul(scores, float(scale))
 
-    # Causal/explicit mask handling — additive bias on scores.
+    # Causal/explicit mask handling - additive bias on scores.
     # Built via existing tril-based path; skipped for non-causal no-mask.
     if is_causal and attn_mask is None:
         device_idx = q._device_idx if hasattr(q, '_device_idx') else 0
@@ -558,27 +558,27 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
             mask_3d = mask_3d.to(scores.nbx_dtype)
         scores = _ew.add(scores, mask_3d.contiguous())
 
-    # softmax along K dim — kernel handles fp16/fp32 internally,
+    # softmax along K dim - kernel handles fp16/fp32 internally,
     # returns same dtype as input. Score is fp32 from bmm so softmax
     # output is fp32.
     lse = _scores_lse(scores) if return_lse else None   # [BH, M] = [B, H, T_q] in q's head order, before they die
     p = softmax(scores, dim=-1)
-    # Fully-masked-row guard — parity with PyTorch's fused SDPA backends
+    # Fully-masked-row guard - parity with PyTorch's fused SDPA backends
     # (memory-efficient / flash), which NeuroBrix compiled mode uses as the
     # numerical oracle. A query row whose every key is masked (additive bias
-    # = -inf on ALL keys — e.g. the Open-Sora HunyuanVAE mid-block attention
+    # = -inf on ALL keys - e.g. the Open-Sora HunyuanVAE mid-block attention
     # passes an all-(-inf) bias) makes softmax(all -inf) = NaN in this
     # plain-softmax math path, whereas the efficient backend emits 0 for such
     # a row. Scrub NaN -> 0 so triton math attention matches compiled and the
     # NaN does not blacken the whole VAE. In this fp32 score path (bmm is
     # fp32-accumulated on V100, softmax of any finite row is finite) a NaN can
-    # ONLY originate from a fully-masked row, so this is inert — bit-identical
-    # — for every attention that has no fully-masked row. Mirror of the flash
+    # ONLY originate from a fully-masked row, so this is inert - bit-identical
+    # - for every attention that has no fully-masked row. Mirror of the flash
     # kernel's fully-masked-row guard in kernels/ops/flash_attention.py (the
     # two SDPA paths, math and flash, stay symmetric under R30).
     # The scores die at the softmax and the probabilities are cleaned in place: at most two [B*H, Tq, Tk] buffers
     # live where four did (the scaled scores, the probabilities and their cleaned copy, all held to the function's
-    # end) — Wan2.2-I2V-A14B's cross-attention asked a third 731 MB block beside 1.3 GB of them on a V100-16GB
+    # end) - Wan2.2-I2V-A14B's cross-attention asked a third 731 MB block beside 1.3 GB of them on a V100-16GB
     # (2026-10-28). Same kernels, same values.
     del scores
     p = _ew.nan_to_num_wrapper(p, nan=0.0, inplace=True)
@@ -617,13 +617,13 @@ def _scores_lse(scores):
 
 def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
                             chunk_rows, return_lse=False):
-    """Deterministic math attention for scores tensors OVER the budget —
+    """Deterministic math attention for scores tensors OVER the budget -
     the P-NONDET-LONG-ROW fix (2026-08-23).
 
     The long-context prefill routed to the flash kernel (its full fp32
     scores exceed `sdpa_math_max_scores_bytes`), and on Volta the flash
-    kernel's masked-load specialisation — which the exact D>=128 pad-
-    by-one detour lands in — is NON-DETERMINISTIC (kernel-level: 3
+    kernel's masked-load specialisation - which the exact D>=128 pad-
+    by-one detour lands in - is NON-DETERMINISTIC (kernel-level: 3
     distinct outputs in 5 identical calls at the 4,164-token prefill
     shape; end-to-end: the first replayed-step logits differed across
     every pair of runs, and greedy near-ties downstream made the row's
@@ -634,7 +634,7 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     construction) over query-row chunks, so no chunk's scores tensor
     exceeds the budget. Causality is preserved exactly: the full
     causal bias is built once and each chunk receives its row slice as
-    an explicit additive mask — the same values `_math_attention`
+    an explicit additive mask - the same values `_math_attention`
     would have added row-by-row unchunked.
     """
     B, H, T_q, _D = q.shape
@@ -651,7 +651,7 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     # ZERO FALLBACK: `chunk_rows` is the TilingEngine's size
     # (`tiling_sizes.sdpa_chunk_rows`), fixed BEFORE the launch. An allocation
     # the driver refuses is an error naming the key (op, shape, rows, bytes
-    # asked) and is re-raised — never a smaller retry, which would run a chunk
+    # asked) and is re-raised - never a smaller retry, which would run a chunk
     # count the plan and the launch key never saw.
     q0 = 0
     while q0 < T_q:
@@ -784,17 +784,17 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
 
 def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_scale, max_seq_len, q_round=None,
                            host_partial=None, q_scale=None, k_scale=None):
-    """Decode attention (one query position) read through the page table — the vector split-KV kernel of
+    """Decode attention (one query position) read through the page table - the vector split-KV kernel of
     ops/decode_attn_vec.py on paged K / V, merged by the fixed-order `flash_decode_reduce_kernel`.
 
     q [B, H, 1, D] contiguous · k_pool / v_pool [num_pages, H_kv, page_tokens, D] · block_table [B, max_pages] int32
     (-1 past each sequence) · seq_lens [B] int32 · max_seq_len: the longest of seq_lens (sizes the splits; read by the
-    caller from its page tables, never from the device) — the position tile is the key's certified configuration among
+    caller from its page tables, never from the device) - the position tile is the key's certified configuration among
     PAGED_DECODE_TILE_CANDIDATES dividing page_tokens · q_round: the dtype Q is read in (the cache's), rounded on load
     as `_decode_attn_vec` does; the output is written in it. Output [B, H, 1, D_v] in q_round, else q's dtype.
     host_partial: the partial over the pages a sequence spilled to host memory (ops/host_decode_partial.py: acc
     [B*H, D_v], m [B*H], l [B*H], numpy fp32; a row without spilled pages m = -inf, l = 0), joined as one more split
-    in the same fixed-order reduce — block_table and seq_lens then describe the card's pages only."""
+    in the same fixed-order reduce - block_table and seq_lens then describe the card's pages only."""
     from nbxtensor._impl.ops.paged_decode_attn import (
         paged_decode_attn_split_kernel,
         PAGED_DECODE_TILE_CANDIDATES,
@@ -880,15 +880,15 @@ def decode_reduce(opart, mpart, lpart, out):
 
 def _decode_attn_vec(q, k, v, bias, softmax_scale,
                      batch, nheads, nheads_k, seqlen_k, headdim, q_round=None):
-    """Vector (SIMT) decode attention launch pair — see
+    """Vector (SIMT) decode attention launch pair - see
     ops/decode_attn_vec.py for the sourced structure (R16 2026-08-23:
     FasterTransformer mmha / vLLM paged v2 / llama.cpp fattn-vec /
-    lightllm — no tl.dot on sm_70, one query row per program, split-KV
+    lightllm - no tl.dot on sm_70, one query row per program, split-KV
     with the existing fixed-order reduce).
 
     q [B, H, 1, D] fp16 CONTIGUOUS (wrapper entry) · k/v in native
     cache layout, consumed BY THEIR OWN STRIDES (the bucketed cache's
-    prefix-slice views flow in unmaterialised — the strided-KV lot's
+    prefix-slice views flow in unmaterialised - the strided-KV lot's
     contract) · bias flat [T_k] or None.
     """
     from nbxtensor._impl.ops.decode_attn_vec import decode_attn_vec_split_kernel, decode_vec_splits
@@ -906,7 +906,7 @@ def _decode_attn_vec(q, k, v, bias, softmax_scale,
 
     q2 = q.reshape(BHq, headdim)   # contiguous -> pure view
     # `q_round`: the dtype the caller asked Q to be read in (the KV cache's);
-    # the kernel rounds Q to it on load and the output is written in it — the
+    # the kernel rounds Q to it on load and the output is written in it - the
     # bytes of a cast copy of Q, without the copy.
     out_dtype = q_round if q_round is not None else q.nbx_dtype
     q_to = _TL_DTYPE[q_round] if q_round is not None else None
@@ -937,7 +937,7 @@ def _decode_attn_vec(q, k, v, bias, softmax_scale,
         D=headdim, D_V=D_v,
         HAS_BIAS=bias is not None,
         Q_TO=q_to, Q_SATURATE=q_saturate)
-    # Fixed-order deterministic combine — the EXISTING flash_decode
+    # Fixed-order deterministic combine - the EXISTING flash_decode
     # reduce kernel viewed at GROUPS=1 (partials [BHq, split, 1, D_v]).
     decode_reduce(opart, mpart, lpart, out)
     return out.reshape(batch, nheads, 1, D_v)
@@ -993,7 +993,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         is_causal: causal masking
         scale: softmax scale (default: 1/sqrt(headdim))
         return_lse: also return each query row's natural-log log-sum-exp over its keys [B, H, T_q] fp32 (scaled
-            and masked scores; -inf for a fully masked row), from the route that computes the attention — what a
+            and masked scores; -inf for a fully masked row), from the route that computes the attention - what a
             caller merging this attention with another over other keys needs (the KV spill's prefill chunk). The
             vector decode route, which keeps no per-row statistic past its splits' reduce, is not taken then.
 
@@ -1003,8 +1003,8 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     from nbxtensor._impl.ops.flash_attention import flash_attention_forward_kernel
 
     set_device(q)
-    # A scale is a number: a numpy scalar (np.float64) carries a `.dtype`, and the autotuner — Triton's key and
-    # `autotune_cache.key_of` alike — appends the dtype of every argument that has one, so the kernel's key grew a
+    # A scale is a number: a numpy scalar (np.float64) carries a `.dtype`, and the autotuner - Triton's key and
+    # `autotune_cache.key_of` alike - appends the dtype of every argument that has one, so the kernel's key grew a
     # 'float64' no certified entry can hold and the certified lookup refused it (the decode / flash cells, 2026-10-29)
     if scale is not None:
         scale = float(scale)
@@ -1014,14 +1014,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # PyTorch's SDPA math path does bmm(Q, K.transpose(-2,-1)). When the
     # builder captures this, the graph stores K already transposed to
     # (batch, heads, headdim, seq). Our Flash Attention kernel expects K
-    # in standard (batch, heads, seq, headdim) format — same as Q and V.
+    # in standard (batch, heads, seq, headdim) format - same as Q and V.
     #
     # `k_pre_transposed` is the graph's answer, recorded at load by
     # GraphExecutor._mark_sdpa_k_layout and passed down by the dispatcher.
     # It exists because the shape test below cannot decide the square case:
     # when the sequence length equals the head dimension both layouts have
     # the same shape, and the test then declined to transpose and attention
-    # ran with K's axes crossed. Measured 2026-09-07 on Apple — TinyLlama,
+    # ran with K's axes crossed. Measured 2026-09-07 on Apple - TinyLlama,
     # head_dim 64, a 64-token prompt: argmax 29892 at logit 6.41 where the
     # float64 oracle says 3864 at 22.36, |delta| 23.27 across the vocabulary,
     # with 63 and 65 tokens exact to 0.02. The correction is inert wherever
@@ -1041,7 +1041,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                 and k.shape[3] == q.shape[2]):  # K's "dim" dim == Q's seqlen
             k = k.transpose(2, 3).contiguous()
 
-    # Input shapes — ATen convention: (batch, heads, seq, dim)
+    # Input shapes - ATen convention: (batch, heads, seq, dim)
     batch = q.shape[0]
     nheads = q.shape[1]
     seqlen_q = q.shape[2]
@@ -1055,7 +1055,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if hasattr(dropout_p, 'item'):
         dropout_p = float(dropout_p.item()) if hasattr(dropout_p, 'numel') and dropout_p.numel() == 1 else float(dropout_p)
 
-    # When is_causal=True with an explicit attn_mask, drop the mask —
+    # When is_causal=True with an explicit attn_mask, drop the mask -
     # the causal bias materializer below covers the causal semantics
     # uniformly through memory.
     if is_causal and attn_mask is not None:
@@ -1071,7 +1071,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     else:
         softmax_scale = float(scale) if not isinstance(scale, float) else scale
 
-    # GQA is handled inside the kernel via GQA_GROUPS — no materialization.
+    # GQA is handled inside the kernel via GQA_GROUPS - no materialization.
     # off_h_kv = off_h // GQA_GROUPS picks the right K/V head for each Q head,
     # so K/V keep their native (b, nheads_k, s, d) layout. For plain MHA
     # (nheads == nheads_k), gqa_groups=1 and off_h_kv == off_h (zero cost).
@@ -1085,7 +1085,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # at prefill, so free). K and V are NOT: the bucketed KV cache hands
     # out prefix-slice views `buffer[:, :, :padded, :]` that are
     # non-contiguous in the T dim, and the unconditional `.contiguous()`
-    # here copied the ENTIRE padded K and V per layer per decode step —
+    # here copied the ENTIRE padded K and V per layer per decode step -
     # 24 MB/token at bucket 256, scaling with context (copies-at-source
     # census, 2026-08-23). The math path (decode's route) now consumes
     # the views directly (`merge_dims` + strided-B bmm); the flash paths
@@ -1095,14 +1095,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # ---- FLASH-DECODING (T_q == 1) ------------------------------------
     #
     # Decode used to fall through to the math budget below, which at
-    # T_q=1 always chose `_math_attention` — bmm/softmax/bmm with
+    # T_q=1 always chose `_math_attention` - bmm/softmax/bmm with
     # materialised scores, the largest single kernel of the captured
     # step at a working context (9.3 ms/token at 4,164, linear in T_k).
     #
     # This routes single-query attention to the split-KV flash-decoding
     # pair instead: the KV sequence is split across programs so the SMs
     # fill even at batch 1, each split combines under online softmax,
-    # and a fixed-order second pass merges the splits — deterministic by
+    # and a fixed-order second pass merges the splits - deterministic by
     # construction (replay verifies plans byte-equal, so run-to-run
     # variance would be disqualifying).
     #
@@ -1112,36 +1112,36 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # anything not flattenable to [T_k] falls through.
     # DEFAULT OFF, by measurement (2026-08-22): correct and deterministic
     # (oracle green at D=127/128/129), but SLOWER than the math path on
-    # this card at real bucket sizes — paired, machine exclusive:
+    # this card at real bucket sizes - paired, machine exclusive:
     #   256-bucket   9.074 -> 8.167 tok/s  (-10.0%)
     #   4,352-bucket 7.568 -> 6.512        (-14.0%)  best tuning 7.419
     #   8,448-bucket 2.747 -> 2.841        (+3.4%, n=1)
     # VERDICT CORRECTED (2026-08-23, maintainer): the math path is not
-    # "full", it is SLOW — at a 4,164 context it reads ~409 MB of KV in
+    # "full", it is SLOW - at a 4,164 context it reads ~409 MB of KV in
     # 9.3 ms = 44 GB/s = 5% of the 900 GB/s HBM. The split pair lost to
     # it anyway (its own overheads are larger still at these buckets).
     # RE-JUDGED under the pinned protocol (2026-08-23, bench_row.py,
     # interleaved arms, n=5, published ffn-only artifact, at the 93%-GPU
-    # step where a GPU-side change is no longer masked by host time —
+    # step where a GPU-side change is no longer masked by host time -
     # HEAD 5cc7362):
     #   default cfg (BN=128): 4,164 ctx x0.560 (-44.0%) · short x0.754
-    #     — BLOCK_N=128 is the pathology (the 128x128 double-buffered
+    #     - BLOCK_N=128 is the pathology (the 128x128 double-buffered
     #     fp16 tile chokes Volta smem/occupancy: 2-6 ms/call isolated).
     #   best cfg (BN=64, SEG=512, from a 10-config isolated sweep):
     #     4,164 ctx x0.857 (-14.3%) · short x0.968 (-3.2%), no overlap.
     # The kernel REPLAYS and graph-captures fine (plan frozen, verified
     # byte-equal), and its ROW OUTPUTS were byte-equal to the math
     # path's (every armed rep reproduced the math arm's majority sha
-    # over 60 greedy tokens) — the loss is its own GPU time: ~0.47
+    # over 60 greedy tokens) - the loss is its own GPU time: ~0.47
     # ms/call = ~22.7 ms/token vs the in-engine autotuned math band's
     # ~14 ms. The
     # isolated math figure (1.47 ms/call) was 5x SLOWER than in-engine
-    # — eager wrapper overhead + cold autotune; the FD isolated figures
+    # - eager wrapper overhead + cold autotune; the FD isolated figures
     # transferred. Third refusal, first two protocol-grade.
     # THE BAR STANDS: ~0.5 ms per token at 4k context (the KV bytes at
     # ~900 GB/s). This split-KV shape cannot reach it on sm_70 (fp32
     # partials + reduce pass + 16-row G-tile carrying 4 real rows, no
-    # cp.async pipeline) — reaching the bar needs a different kernel,
+    # cp.async pipeline) - reaching the bar needs a different kernel,
     # a named follow-up, not a tuning of this one.
     import os as _os_fd
     # NBX_DECODE_VEC three-state contract: "1" = ARMED here regardless
@@ -1171,15 +1171,15 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 
     # The kernels require matching operand dtypes; the fp32-stored GEMMs (Volta's store policy,
     # M<=4 decode) can leave q/k/v mixed (Sana: fp32 Q vs fp16 K; Allegro: fp32 V). If they
-    # disagree, all three take the narrowest — the compiled engine's alignment (R30). For the
-    # common case where all three match, this is a no-op — zero overhead.
+    # disagree, all three take the narrowest - the compiled engine's alignment (R30). For the
+    # common case where all three match, this is a no-op - zero overhead.
     _qd, _kd, _vd, q_round = _lk.sdpa_operand_dtypes(q._dtype, k._dtype, v._dtype, q_round)
     if _qd != q._dtype or _kd != k._dtype or _vd != v._dtype:
         q, k, v = q.to(_qd), k.to(_kd), v.to(_vd)
 
     # Deterministic-attention routing (P-TRITON-MOE-DETERMINISM-RESIDUAL,
     # decided on hardware and memory budget alone (option B), ZERO
-    # model/family knowledge — R34 strict; the SDPA wrapper is a
+    # model/family knowledge - R34 strict; the SDPA wrapper is a
     # universal runtime primitive).
     #
     # The Dao-AILab flash Triton kernel is non-deterministic on
@@ -1190,28 +1190,28 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     #     calls yield 5 different outputs (DiT h=126,127 banding).
     #   - EMPIRICALLY confirmed for power-of-2 head_dim=128 too
     #     (Qwen3-30B-A3B GQA/fp32: §5.8 op-by-op full-hash differential
-    #     — pos 0..74 byte-identical across 3 runs, first divergence
+    #     - pos 0..74 byte-identical across 3 runs, first divergence
     #     SDPA::0 with bit-identical inputs; 3 runs → 3 distinct
     #     outputs). So `_is_power_of_2(headdim)` was an INCOMPLETE
-    #     guard — pow2 hd=128 is not safe on Volta.
+    #     guard - pow2 hd=128 is not safe on Volta.
     #
     # `_math_attention` (Q@K^T→softmax→@V; plain bmm+softmax, no
     # online-softmax accumulation, no MMA reorder across K-tiles) is
     # deterministic by construction. Counterfactual proof:
     # NBX_FORCE_MATH_ATTENTION=1 → Qwen3-30B::triton 3 runs
-    # BYTE-IDENTICAL. Cost: a [B*H,Tq,Tk] scores tensor — negligible
+    # BYTE-IDENTICAL. Cost: a [B*H,Tq,Tk] scores tensor - negligible
     # for LLM small-T, ~1 GiB+ for image-diffusion large-T.
     #
     # Routing (universal technical signals only):
-    #   - Ampere+ (sm_80+, has_native_bf16): flash unchanged — flash is
+    #   - Ampere+ (sm_80+, has_native_bf16): flash unchanged - flash is
     #     deterministic there (R23: zero non-Volta regression).
     #   - non-pow2 head_dim: _math_attention, UNCONDITIONAL on ALL
-    #     hardware — EXACT prior behaviour preserved (the old guard was
+    #     hardware - EXACT prior behaviour preserved (the old guard was
     #     `if not _is_power_of_2(headdim): return _math_attention`,
     #     hardware-independent). R23 strict: zero non-Volta regression,
     #     PixArt hd=72 / Sana hd=112 path byte-unchanged everywhere.
     #   - pow2 head_dim + scores_bytes ≤ vendor-yml budget:
-    #     _math_attention — NEW (Qwen3 LLM fix), the ONLY added
+    #     _math_attention - NEW (Qwen3 LLM fix), the ONLY added
     #     routing. The hardware gate IS the data-driven per-arch
     #     budget: only config/vendors/nvidia/volta.yml defines
     #     `memory.sdpa_math_max_scores_bytes`; ampere.yml / hopper.yml
@@ -1221,13 +1221,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     #     proxy). Budget-gated so a pow2 + large-T tensor never OOMs:
     #     it stays on flash, residual non-determinism documented +
     #     trackable via NBX_OP_FINGERPRINT.
-    # NBX_FORCE_MATH_ATTENTION=1 — retained diagnostic (same class as
+    # NBX_FORCE_MATH_ATTENTION=1 - retained diagnostic (same class as
     # NBX_DISABLE_AUTOTUNE / NBX_DUMP_TIDS): force the deterministic
     # path regardless of hardware/headdim.
     import os as _os_fma
     _use_math_forced = _os_fma.environ.get("NBX_FORCE_MATH_ATTENTION") == "1"
     headdim_v = v.shape[3]
-    # The route is `launch_keys.sdpa_route` — the function the derived census keys with: math
+    # The route is `launch_keys.sdpa_route` - the function the derived census keys with: math
     # when forced or when the value head dim differs; else by the fp32 scores' size against this
     # device's budget (a non-power-of-two head dim routes on `sdpa.non_pow2_head_scores_bytes`
     # when the arch declares no budget); over it, chunked when the rows fit the arch's ceiling; otherwise flash.
@@ -1243,7 +1243,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # on heterogeneous rigs the budget is per-device, so a single line
         # (which lands on whichever device runs the first SDPA) cannot
         # show the routing on the other memory class. dev_idx is the
-        # activation instrument — None here means the call site failed to
+        # activation instrument - None here means the call site failed to
         # extract the device index and the per-device cap silently fell
         # back to the per-arch base budget.
         _diag_idx = getattr(q, "_device_idx", None)
@@ -1267,7 +1267,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         return _math_attention_chunked(_q_cast(q), k, v, attn_mask, is_causal,
                                        softmax_scale, _chunk_rows, return_lse=return_lse)
     if _use_math:
-        # ---- VECTOR (SIMT) DECODE ATTENTION — DEFAULT on the math
+        # ---- VECTOR (SIMT) DECODE ATTENTION - DEFAULT on the math
         # route at Tq == 1 (ADOPTED 2026-08-23, three-outcome verdict
         # under the locked pinned protocol, interleaved arms, n=5, no
         # overlap, outputs byte-identical to the math chain at all
@@ -1278,7 +1278,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # The gain grows with T, as the KV-streaming structure predicts
         # (see ops/decode_attn_vec.py for the sourced design). Scoped
         # INSIDE the math route: archs whose vendor yml defines no math
-        # budget never reach here at pow2 dims (R23 — non-Volta
+        # budget never reach here at pow2 dims (R23 - non-Volta
         # attention unchanged). NBX_FORCE_MATH_ATTENTION=1 keeps its
         # exact meaning (the pure bmm+softmax chain) and bypasses this.
         # NBX_DECODE_VEC=0 is the kill switch.
@@ -1292,7 +1292,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         return _math_attention(_q_cast(q), k, v, attn_mask=attn_mask,
                                 is_causal=is_causal, scale=softmax_scale, return_lse=return_lse)
 
-    # Flash path from here on: flat-indexed kernel — materialise the K/V
+    # Flash path from here on: flat-indexed kernel - materialise the K/V
     # views that the math path above consumes strided (see the entry
     # comment). Contiguous tensors short-circuit at zero cost.
     q = _q_cast(q)
@@ -1302,7 +1302,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # ---- P-FLASH-D128-CORRECTNESS: exact detour around a wrong kernel ----
     #
     # The Triton flash kernel returns WRONG answers when headdim is a
-    # power of two >= 128 — measured against a float64 reference:
+    # power of two >= 128 - measured against a float64 reference:
     #
     #     headdim 127 -> 5.0e-04     headdim 128 -> 4.2e-01  (208x bound)
     #     headdim 129 -> 3.1e-04     headdim 256 -> 4.1e-01
@@ -1311,7 +1311,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # the SAME block sizes; the divergence is in Triton's codegen for
     # that specialisation, and it is a known upstream class (Dao-AILab's
     # own flash_attn_triton.py: "Triton bug ... we get the wrong
-    # output!", tested only on A100 — we run sm_70). Root cause needs a
+    # output!", tested only on A100 - we run sm_70). Root cause needs a
     # version bisect / PTX diff and is tracked separately; it must not
     # keep a wrong kernel in production in the meantime.
     #
@@ -1332,7 +1332,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # 64-wide flash calls produce softmaxes of half dot products at the
     # wrong scale, which no later operation can recombine. Splitting only
     # works if the scores are materialised first, which is the math path.
-    # The condition is `launch_keys.flash_headdim_detour` — the function the derived census
+    # The condition is `launch_keys.flash_headdim_detour` - the function the derived census
     # re-routes the padded call with, so the keys it derives are this detour's.
     # an arch that MEASURED the flash kernel correct at these dims states it (`flash.pow2_head_dim_correct`)
     _hd_broken = _lk.flash_headdim_detour(headdim) != headdim
@@ -1358,8 +1358,8 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 
     # Adaptive BLOCK_M (Phase 1): decode-path seqlen_q is typically 1–4. Using
     # BLOCK_M=128 wastes >99% of the Q tile. 16 is the floor enforced by
-    # tl.dot (TensorCore tile minimum) — below that the kernel crashes.
-    # Block sizes — adapted from Dao-AILab defaults.
+    # tl.dot (TensorCore tile minimum) - below that the kernel crashes.
+    # Block sizes - adapted from Dao-AILab defaults.
     # Reduce BLOCK_M for large headdim to stay within shared memory limits.
     # V100 has 96KB shared memory. With headdim=256: 128×256×2×3 = 192KB > 96KB.
     BLOCK_HEADDIM = max(triton.next_power_of_2(headdim), 16)
@@ -1387,7 +1387,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # head_dim < 128 (the common case: hd=64 LLMs, hd=64 video DiTs).
         # BLOCK_M=128 is the Dao A100 default; on pre-Ampere (Volta sm_70 /
         # Turing sm_75: 96 KB SMEM, fewer registers) a 128-row Q tile spills
-        # registers and serialises — arch-gate to a smaller tile. Data-driven
+        # registers and serialises - arch-gate to a smaller tile. Data-driven
         # via the hardware capability flag (same single source of truth as
         # the dtype-protection path); Ampere+ keeps 128.
         if not _core._compute().native_bf16:
@@ -1395,7 +1395,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             # 64 -> 6.1 s, 32 -> 0.42 s. The 128-row Q tile spills registers to
             # local memory (DRAM); 64 cuts that ~1.5x and stays NUMERICALLY
             # CORRECT (CogVideoX-2b/5b triton produce a coherent fox). 32 is
-            # ~14x faster but WRONG — it diverges (max|diff| 0.035 vs torch
+            # ~14x faster but WRONG - it diverges (max|diff| 0.035 vs torch
             # SDPA, vs 0.0002 at 64/128) and the error compounds across the
             # diffusion loop into pure noise. So 64 is the floor of
             # correctness on Volta.
@@ -1408,14 +1408,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     #
     # The cascade above proposes; the profile is the ceiling. It stays a
     # clamp and never an instruction because the cascade carries measurements
-    # the profiles do not — BLOCK_M=64 is the floor of CORRECTNESS on Volta
-    # at head_dim<128, where volta.yml declares 128 — and a ceiling cannot
+    # the profiles do not - BLOCK_M=64 is the floor of CORRECTNESS on Volta
+    # at head_dim<128, where volta.yml declares 128 - and a ceiling cannot
     # undo that.
     #
     # Why it is needed at all: every branch above decides on
     # `Compute.native_bf16`, which separates Volta from Ampere and means
     # nothing off CUDA. On an Apple GPU the cascade therefore took the
-    # Ampere branch and asked for a 128-row Q tile — four times the 32 that
+    # Ampere branch and asked for a 128-row Q tile - four times the 32 that
     # apple_silicon.yml has declared since it was written, over the 32 KB
     # threadgroup budget in the same file, and past what the Metal backend
     # will lower at all. The profile had the answer; nothing read it.
@@ -1427,7 +1427,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         BLOCK_M = min(BLOCK_M, int(_ceil_m))
     if _ceil_n:
         BLOCK_N = min(BLOCK_N, int(_ceil_n))
-    # The ceiling clamps, the floor holds — and the floor is applied LAST.
+    # The ceiling clamps, the floor holds - and the floor is applied LAST.
     #
     # The ceiling is a RESOURCE bound read from the profile; the floor is a
     # CORRECTNESS bound read from the backend, below which the attention
@@ -1435,7 +1435,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # exactly what happened on whisper's decode probe: the wrapper's floor
     # raised BLOCK_M to 32 and the Apple profile's `block_m: 16` decode row
     # clamped it straight back down into the refusal. Below the floor there
-    # is nothing to run, so a profile row under it is a CONFLICT — obeyed
+    # is nothing to run, so a profile row under it is a CONFLICT - obeyed
     # nowhere, and said once, because a profile that promises a tile the
     # backend refuses should be heard about and fixed, not silently outrun.
     if BLOCK_M < _fa_floor or BLOCK_N < _fa_floor:
@@ -1444,7 +1444,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         BLOCK_N = max(BLOCK_N, _fa_floor)
         _core._announce_floor_over_ceiling(_clamped, (BLOCK_M, BLOCK_N), _fa_floor)
 
-    # Bias handling — always memory-resident.
+    # Bias handling - always memory-resident.
     # The kernel only accepts BIAS_TYPE in {"vector", "matrix"} and the
     # IS_CAUSAL constexpr is gone. Every tensor reaching tl.dot must
     # arrive via tl.load to guarantee Triton compiles a single MMA path.
@@ -1469,13 +1469,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # mask is constant over (H and/or the query axis for a key-padding
         # mask). The kernel reads the bias through its strides, so a key-pad
         # mask stays a few-MB [.., Sk] buffer (stride_bm=0) instead of a
-        # materialized [B,H,Sq,Sk] matrix — for video self-attention that
+        # materialized [B,H,Sq,Sk] matrix - for video self-attention that
         # matrix is tens of GB (Mochi [2,24,~16k,~16k] ≈ 25 GB). The previous
         # .contiguous() on a [B,1,1,Sk] mask kept unit-size H/Sq dims with
         # NON-ZERO contiguous strides (=Sk), which the kernel then indexed
         # PAST at off_h<nheads / offs_m<seqlen_q → out-of-bounds illegal
         # access (Mochi triton "error 700"). The bias is still memory-resident
-        # (a real tl.load, bit-equivalent — only the strides change). Only
+        # (a real tl.load, bit-equivalent - only the strides change). Only
         # materialize if the key axis is not unit-stride (kernel reads offs_n
         # with implicit stride 1).
         bias = attn_mask if attn_mask.stride(-1) == 1 else attn_mask.contiguous()
@@ -1490,7 +1490,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             batch, nheads, seqlen_q, seqlen_k
         )
     bias_type = "matrix"
-    # Causal semantics now live entirely in the materialized bias above —
+    # Causal semantics now live entirely in the materialized bias above -
     # the kernel's IS_CAUSAL path has been removed. Force False here so
     # any caller-provided is_causal flag does not reach the kernel
     # signature (it no longer accepts one anyway, but we keep the local
@@ -1570,7 +1570,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # The tile is offered only if the DEVICE says it can hold it.
     #
     # Everything above proposes on `Compute.native_bf16`, which separates Volta
-    # from Ampere and says nothing else — so sm_86 takes the branch written for
+    # from Ampere and says nothing else - so sm_86 takes the branch written for
     # sm_80 and asks a 128-row Q tile of a card declaring 99 KB where sm_80
     # declares 163. That is what stopped every language model on an A40: 164 352
     # bytes requested against 101 376 available, the same number in both Triton
@@ -1581,7 +1581,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     #
     # The cost is READ FROM THE COMPILER, never estimated: `prepare()` returns
     # the shared memory Triton computed for this exact specialisation. An
-    # analytic formula is a guess — one written while diagnosing this said
+    # analytic formula is a guess - one written while diagnosing this said
     # 112 KB for a Volta tile that runs in 96, and pruning on that would have
     # deleted a configuration that works. One compile per candidate, which the
     # autotuner already pays, and a dict lookup on every launch after.
@@ -1660,10 +1660,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         QK_CHUNK=QK_CHUNK,
         **_flash_launch_meta,
     )
-    # Fully-masked-row guard at the SDPA-op level — parity with PyTorch's fused
+    # Fully-masked-row guard at the SDPA-op level - parity with PyTorch's fused
     # SDPA backends (which NeuroBrix compiled mode uses as the numerical oracle).
     # A query row whose every key is masked (an additive attn_mask of -inf on ALL
-    # keys — e.g. the Open-Sora-v2 VAE mid-block self-attention) has no finite
+    # keys - e.g. the Open-Sora-v2 VAE mid-block self-attention) has no finite
     # score, so the online-softmax flash kernel emits NaN/-inf for that row while
     # the efficient backend emits 0. Scrub it -> 0 HERE at the wrapper, NOT inside
     # the kernel: editing the @triton.jit body perturbs Triton register
@@ -1766,7 +1766,7 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
     one shorter) the chunk's query made dense and its math attention (`math_attention_cost`, the chunk's mask rows),
     the chunk's result copied into the output. Python's lifetimes, as the wrapper has them: `q_c` and `o` are rebound,
     not dropped, so the next chunk's query is made while the previous one is alive, and the previous chunk's result
-    lives until the next chunk's attention has RETURNED — the dearest chunk is the second, not the first (measured: one
+    lives until the next chunk's attention has RETURNED - the dearest chunk is the second, not the first (measured: one
     chunk's result short, 16 384 elements on the test's case)."""
     from nbxtensor._impl.ops import _cost as C
     B, H, Tq, D = (int(d) for d in q.shape)

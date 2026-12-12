@@ -1,4 +1,4 @@
-"""nbxtensor — an inference-first tensor library, torch-free.
+"""nbxtensor - an inference-first tensor library, torch-free.
 
 The tensor library of NeuroBrix, built to stand on its own: dtypes, shapes,
 strides and views, memory that is planned rather than discovered, device

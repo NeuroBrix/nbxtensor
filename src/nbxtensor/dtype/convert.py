@@ -1,4 +1,4 @@
-"""Host conversions between bfloat16, float16 and float32 — the one module that does them.
+"""Host conversions between bfloat16, float16 and float32 - the one module that does them.
 
 numpy has no bfloat16. A bfloat16 array on the host is carried as its 16-bit patterns (`uint16`), or as the 2-byte
 void array a bfloat16 tensor's host copy comes back as (`<V2`, the array interface's typestr for a type numpy does
@@ -36,7 +36,7 @@ def bf16_bits(a: np.ndarray) -> np.ndarray:
 
 
 def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndarray:
-    """float32 values narrowed to bfloat16, returned as their `uint16` patterns: round to nearest, ties to even —
+    """float32 values narrowed to bfloat16, returned as their `uint16` patterns: round to nearest, ties to even -
     the rounding `torch.Tensor.to(torch.bfloat16)` applies and the device cast applies. `+0x7FFF` alone rounds an
     exact half down; `((u >> 16) & 1)` adds the one that makes it ties-to-even. Values past the bfloat16 maximum
     become infinities; every NaN becomes the quiet NaN 0x7FC0. Streamed in fixed steps: the peak is the output plus

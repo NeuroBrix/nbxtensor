@@ -1,4 +1,4 @@
-"""Depthwise 2D convolution — pure @triton.jit kernel.
+"""Depthwise 2D convolution - pure @triton.jit kernel.
 
 Depthwise convolution: each input channel is convolved independently with
 its own filter (groups = C_in). Output channels = C_in * channel_multiplier

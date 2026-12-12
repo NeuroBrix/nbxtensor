@@ -1,4 +1,4 @@
-"""NBX_DISABLE_AUTOTUNE — diagnostic env var that forces all autotuned
+"""NBX_DISABLE_AUTOTUNE - diagnostic env var that forces all autotuned
 matmul-class kernels to use a single fixed config.
 
 Purpose (P-SANA-4KPX-RUNTIME 2026-05-07): isolate autotune as the
@@ -10,14 +10,14 @@ accumulation runs at every shape. If running with this flag yields a
 coherent PNG that the autotune-enabled run does not, autotune is
 confirmed as the cause.
 
-This is **not for production** — autotune is required to reach
+This is **not for production** - autotune is required to reach
 cuBLAS perf parity per the design guide autotune doctrine. Use only as a
 diagnostic / temporary workaround until a buggy config is removed
 from the search space or its kernel is fixed.
 
 Universal across hardware (R23): the fixed config is `BLOCK_M=64,
 BLOCK_N=64, BLOCK_K=32, num_warps=4, num_stages=2` for matmul-class
-kernels — Volta-viable per the design guide autotune policy and within
+kernels - Volta-viable per the design guide autotune policy and within
 sm_80+ SMEM headroom too.
 """
 
@@ -83,7 +83,7 @@ def is_conv2d_pinned(c):
 
 
 def is_depthwise_conv2d_pinned(c):
-    """Match depthwise conv2d's pinned config — its fields are the 2-D tile's (BC channels x TH x TW): 2 x 8 x 64,
+    """Match depthwise conv2d's pinned config - its fields are the 2-D tile's (BC channels x TH x TW): 2 x 8 x 64,
     the best measured on SANA-Video's 11200- and 13440-channel 3x3 (V100-SXM2, 2026-11-03).
     """
     kw = c.kwargs

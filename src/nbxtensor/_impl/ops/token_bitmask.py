@@ -1,7 +1,7 @@
-"""A token bitmask applied to a decode step's logits — the mechanism of constrained decoding (reste_apres_064 point 9a).
+"""A token bitmask applied to a decode step's logits - the mechanism of constrained decoding (reste_apres_064 point 9a).
 
 A grammar engine (the serving layer's constraint: a JSON schema, a tool-call envelope) says which tokens may come next as
-a bitmask: int32 words, `ceil(vocab / 32)` per sequence, bit `v % 32` of word `v // 32` set when token `v` is allowed —
+a bitmask: int32 words, `ceil(vocab / 32)` per sequence, bit `v % 32` of word `v // 32` set when token `v` is allowed -
 the layout llguidance and XGrammar both fill. The kernel writes -inf into every disallowed logit, in place, before the
 sampler reads them (a masked token then has probability 0 under any temperature, top-k or top-p). fp32 logits only: the
 generator reads them at fp32 before sampling (triton/generator.py). Zero torch (R33)."""

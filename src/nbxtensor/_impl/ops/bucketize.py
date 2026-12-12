@@ -1,4 +1,4 @@
-"""Bucketize (searchsorted over a small boundary vector) — pure
+"""Bucketize (searchsorted over a small boundary vector) - pure
 @triton.jit kernel.
 
 aten::bucketize semantics: for each element v, the returned index i
@@ -7,7 +7,7 @@ counts the boundaries that sort strictly before v (right=False,
 (right=True, ``boundaries[i-1] <= v < boundaries[i]``).
 
 Boundary vectors on this path are decode-control scale (block-diagonal
-attention masks: one boundary per temporal frame / packed segment —
+attention masks: one boundary per temporal frame / packed segment -
 tens of entries), so a linear scan per element beats a binary search
 and stays branch-free and bit-reproducible.
 """

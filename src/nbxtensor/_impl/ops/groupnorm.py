@@ -1,4 +1,4 @@
-"""Group normalization — pure @triton.jit kernel.
+"""Group normalization - pure @triton.jit kernel.
 
 Two-pass loop over hidden_size (= group_size * HW) in BLOCK_SIZE chunks,
 so the kernel scales to arbitrary spatial dimensions. Replaces the

@@ -1,11 +1,11 @@
-"""QuantizedTensor — the engine-side handle for an encoded weight.
+"""QuantizedTensor - the engine-side handle for an encoded weight.
 
 A weight stored under the int4-g128-asym encoding rides the container
 as a triplet (`X.qweight` int32 [K//8, N], `X.scales` / `X.qmins`
 fp16 [K//group, N], K = in_features). At weight-load the triplet is
 assembled into ONE QuantizedTensor registered under the graph's
 expected key (`X.weight`), so binding, placement accounting and
-lifecycle stay untouched — compute wrappers detect the type and route:
+lifecycle stay untouched - compute wrappers detect the type and route:
 
   aten::t   -> returns self with the view flag flipped. The packed
                layout is ALREADY the transposed orientation [K, N]
@@ -40,7 +40,7 @@ class QuantizedTensor:
 
     `logical_shape` is the DENSE weight's shape as the graph built it
     ([out_features, in_features]); `transposed=True` marks the
-    graph-side aten::t view ([in, out] — the packed layout's natural
+    graph-side aten::t view ([in, out] - the packed layout's natural
     orientation)."""
 
     __slots__ = ("qweight", "scales", "qmins", "logical_shape",
@@ -108,7 +108,7 @@ class QuantizedTensor:
 
     def data_ptr(self) -> int:
         """Identity pointer for cache fingerprints (the qweight buffer
-        — stable for the triplet's lifetime)."""
+        - stable for the triplet's lifetime)."""
         return self.qweight.data_ptr()
 
     def pin_host(self) -> "QuantizedTensor":
@@ -124,7 +124,7 @@ class QuantizedTensor:
     # that cannot answer breaks the first time a plan streams or offloads.
     # Measured 2026-09-16 on the vitrine's first LLM request:
     # Qwen3-Coder-30B-A3B-Instruct-int4g128 died at
-    # the encoded handle missing its asynchronous device mover — the plan
+    # the encoded handle missing its asynchronous device mover - the plan
     # was right, the encoding was right, the handle was missing three methods.
     # The triplet moves as a triplet; the metadata (logical shape, view flag)
     # is not a property of where the bytes live, so it rides unchanged.

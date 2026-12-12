@@ -1,38 +1,38 @@
-"""Vector (SIMT) MoE decode band — M=1, int4 g128 asym, no tl.dot.
+"""Vector (SIMT) MoE decode band - M=1, int4 g128 asym, no tl.dot.
 
 Fourth member of the SIMT decode family (decode_attn_vec + gemv_vec,
 both adopted). The decode MoE band ran as three Grouped-GEMM launches
 over sorted-token tables: at M=1 with 8 active experts of 128, every
 16-row MMA tile carries ONE real row (15/16 M-waste), plus the 3-stage
 moe_align table build, a separate SwiGLU pass, and a sum_wrapper
-combine — 18.4 ms of a 38.4 ms step for ~944 MB of weight reads
+combine - 18.4 ms of a 38.4 ms step for ~944 MB of weight reads
 (~12x the streaming floor; full_step_attribution_2026_08_24).
 
 The 2026-08-24 web research (R16) confirms the regime: vLLM itself
-abandoned its grouped Triton kernel at small m (its CUDA moe_wna16 —
+abandoned its grouped Triton kernel at small m (its CUDA moe_wna16 -
 SIMT half2 FMA, one thread per output column, group-boundary scale
-loads — wins +41% at bs=1 on A100/DeepSeek; our num_seqs*top_k/E =
+loads - wins +41% at bs=1 on A100/DeepSeek; our num_seqs*top_k/E =
 0.0625 is two orders below its own switchover). Its combine uses
-atomicAdd (order-nondeterministic) — REFUSED here; the deterministic
+atomicAdd (order-nondeterministic) - REFUSED here; the deterministic
 production forms fuse only the routing-weight MULTIPLY into the
 down epilogue (vLLM Triton MUL_ROUTED_WEIGHT) and keep the sum in
 fixed order. This kernel pair goes one step further and keeps the
-cross-expert sum INSIDE the down kernel as a FIXED-ORDER expert loop —
+cross-expert sum INSIDE the down kernel as a FIXED-ORDER expert loop -
 no intermediate per-slot outputs, no sum_wrapper, no atomics.
 
 Three kernels replace the whole band (second pass ADOPTED 2026-08-25):
-  1. `moe_gateup_vec_kernel` — grid (TOP_K, cdiv(INTER, BLOCK_N)):
+  1. `moe_gateup_vec_kernel` - grid (TOP_K, cdiv(INTER, BLOCK_N)):
      each program owns one active expert's tile of the intermediate
-     dim, runs TWO dequant-matvec accumulators (gate and up — the
+     dim, runs TWO dequant-matvec accumulators (gate and up - the
      llama.cpp dual-accumulator GLU shape, no weight-layout change)
      over K with int4-g128-asym dequant in the FMA loop, and applies
      SwiGLU in the epilogue: h[e, tile] = silu(g) * u.
-  2. `moe_down_split_vec_kernel` — grid (TOP_K, cdiv(HID, BLOCK_N)):
+  2. `moe_down_split_vec_kernel` - grid (TOP_K, cdiv(HID, BLOCK_N)):
      the expert axis lives on the GRID (8x the programs of the fused
-     loop — the occupancy lever: 32 -> 512 programs on 80 SMs moved
+     loop - the occupancy lever: 32 -> 512 programs on 80 SMs moved
      the down projection from 46 to ~248 GB/s), each program writing
      its ROUTER-WEIGHTED partial.
-  3. `moe_part_reduce_kernel` — fixed-order sum of the TOP_K weighted
+  3. `moe_part_reduce_kernel` - fixed-order sum of the TOP_K weighted
      partials; the combine stays deterministic by construction.
   `moe_down_combine_vec_kernel` (the first-pass fused down + combine)
   remains as the NBX_MOEV_DSPLIT=0 kill path. moe_align disappears at
@@ -43,7 +43,7 @@ Three kernels replace the whole band (second pass ADOPTED 2026-08-25):
   2x42.9+3.4 us vs the fused dual-accumulator gateup's 71 us at BN=32
   (nsys ladder 2026-08-25). A wide-load variant (one packed int32
   load per word, [KP, PACK, BN] register unpack) was also REFUSED:
-  x0.69 at equal blocks, best point x1.02 = rank noise — Volta's L1
+  x0.69 at equal blocks, best point x1.02 = rank noise - Volta's L1
   serves the offs_k//PACK redundant requests nearly free, and the
   cross-kernel comparison (down single-stream ~248 GB/s vs gateup
   dual-stream ~200 at identical dequant ALU per byte) proves the
@@ -51,14 +51,14 @@ Three kernels replace the whole band (second pass ADOPTED 2026-08-25):
   (2026-08-25): the band's residual over its ~3.2 ms ALU working bar
   is the dual-stream SwiGLU gateup structure at M=1 on sm_70; the
   upstream reference for this exact regime (vLLM moe_wna16) is a CUDA
-  half2 SIMT kernel — outside Triton-pure scope. Evidence:
+  half2 SIMT kernel - outside Triton-pure scope. Evidence:
   validation_outputs/moev2adopt_offbyte_gate_2026_08_25/WALL.md.
 
 Dequant expression TEXTUALLY IDENTICAL to dequant_gemv_int4_kernel
 (the parity-derived brick: q unpacked LSB-nibble from int32,
 w = q*scale + qmin in pure fp32, masked tails contribute exact +0.0).
 Expert weight/scale/qmin pointers come from the existing PtrTables
-int64 tables (tl.cast(..., tl.pointer_type, bitcast=True) — the
+int64 tables (tl.cast(..., tl.pointer_type, bitcast=True) - the
 established idiom).
 """
 
@@ -87,12 +87,12 @@ def _prune_half_vec(configs, named_args, **kwargs):
 @triton.jit
 def moe_gateup_vec_kernel(
     x_ptr,            # [K] activation (fp16/fp32)
-    topk_ids_ptr,     # [TOP_K] int — active expert ids, fixed order
-    gate_qw_tab,      # [E] int64 — qweight ptrs   (int32 [K//8, N])
-    gate_sc_tab,      # [E] int64 — scales ptrs    (fp16 [G, N])
-    gate_mn_tab,      # [E] int64 — qmins ptrs     (fp16 [G, N])
+    topk_ids_ptr,     # [TOP_K] int - active expert ids, fixed order
+    gate_qw_tab,      # [E] int64 - qweight ptrs   (int32 [K//8, N])
+    gate_sc_tab,      # [E] int64 - scales ptrs    (fp16 [G, N])
+    gate_mn_tab,      # [E] int64 - qmins ptrs     (fp16 [G, N])
     up_qw_tab, up_sc_tab, up_mn_tab,
-    h_ptr,            # [TOP_K, N] fp32 out — silu(gate) * up
+    h_ptr,            # [TOP_K, N] fp32 out - silu(gate) * up
     K, N,
     stride_wk, stride_wn,     # packed-int32 strides (shared gate/up)
     stride_sg, stride_sn,     # scales/qmins strides
@@ -163,7 +163,7 @@ def moe_gateup_vec_kernel(
 @kernel_identity("moe_decode_vec.down_combine_vec")
 @triton.jit
 def moe_down_combine_vec_kernel(
-    h_ptr,            # [TOP_K, Kd] fp32 — kernel 1's output
+    h_ptr,            # [TOP_K, Kd] fp32 - kernel 1's output
     topk_ids_ptr,     # [TOP_K] int
     topk_w_ptr,       # [TOP_K] routing weights (fp16/fp32)
     down_qw_tab, down_sc_tab, down_mn_tab,
@@ -178,7 +178,7 @@ def moe_down_combine_vec_kernel(
     PACK: tl.constexpr,
 ):
     """The combine IS the kernel: experts iterated in FIXED order, the
-    routing weight applied as the per-expert epilogue multiply — the
+    routing weight applied as the per-expert epilogue multiply - the
     cross-expert sum is deterministic by construction, and no
     intermediate per-slot output or separate reduction exists."""
     pid_n = tl.program_id(0).to(tl.int64)
@@ -225,7 +225,7 @@ def moe_down_combine_vec_kernel(
 def moe_down_split_vec_kernel(
     h_ptr, topk_ids_ptr, topk_w_ptr,
     down_qw_tab, down_sc_tab, down_mn_tab,
-    part_ptr,         # [TOP_K, N] fp32 — weighted per-expert partials
+    part_ptr,         # [TOP_K, N] fp32 - weighted per-expert partials
     Kd, N,
     stride_wk, stride_wn,
     stride_sg, stride_sn,
@@ -235,7 +235,7 @@ def moe_down_split_vec_kernel(
     PACK: tl.constexpr,
 ):
     """ADOPTED second pass (2026-08-25): the expert axis moves to the
-    GRID (grid = (TOP_K, tiles) — 8x the programs of the fused loop),
+    GRID (grid = (TOP_K, tiles) - 8x the programs of the fused loop),
     each program writing its ROUTER-WEIGHTED partial; a separate tiny
     fixed-order reduce completes the deterministic combine. Trades one
     launch + a [TOP_K, N] fp32 buffer for occupancy and a straight-line
@@ -281,7 +281,7 @@ def moe_part_reduce_kernel(
     TOP_K: tl.constexpr,
     BLOCK_N: tl.constexpr,
 ):
-    """Fixed-order sum of the TOP_K weighted partials — deterministic
+    """Fixed-order sum of the TOP_K weighted partials - deterministic
     (the same contract as flash_decode_reduce: order is a constant)."""
     pid = tl.program_id(0).to(tl.int64)
     offs_n = pid * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -298,9 +298,9 @@ def moe_part_reduce_kernel(
 # The same band for experts stored in half precision: at M=1 the grouped GEMM
 # ran Qwen3-30B-A3B's decode (fp16 experts, 8 of 128, 2048 x 768) at 0.35 ms a
 # call for ~24 MB of weights (~70 GB/s, nsys on 4 V100, 52 ms of GPU a token);
-# every 16-row tile carried one real row. Same grids as the int4 member — the
+# every 16-row tile carried one real row. Same grids as the int4 member - the
 # expert axis on the grid for both projections, SwiGLU in the gateup epilogue,
-# the router-weighted partials summed in fixed order by moe_part_reduce_kernel —
+# the router-weighted partials summed in fixed order by moe_part_reduce_kernel -
 # with the weight tile read as stored (no dequant) and every product accumulated
 # in fp32. W_BF16 selects the element type the pointer tables point at.
 # ---------------------------------------------------------------------------
@@ -312,9 +312,9 @@ def moe_part_reduce_kernel(
 @triton.jit
 def moe_gateup_vec_half_kernel(
     x_ptr,            # [K] activation
-    topk_ids_ptr,     # [TOP_K] int — active expert ids, fixed order
-    gate_tab, up_tab,  # [E] int64 — expert weight ptrs ([N, K] or [K, N] by the strides)
-    h_ptr,            # [TOP_K, N] fp32 out — silu(gate) * up
+    topk_ids_ptr,     # [TOP_K] int - active expert ids, fixed order
+    gate_tab, up_tab,  # [E] int64 - expert weight ptrs ([N, K] or [K, N] by the strides)
+    h_ptr,            # [TOP_K, N] fp32 out - silu(gate) * up
     K, N,
     stride_wk, stride_wn,
     TOP_K,            # the routed experts (the grid's first axis): the autotune key's, unused in the body
@@ -351,10 +351,10 @@ def moe_gateup_vec_half_kernel(
 @kernel_identity("moe_decode_vec.down_split_vec_half")
 @triton.jit
 def moe_down_split_vec_half_kernel(
-    h_ptr,            # [TOP_K, Kd] fp32 — the gateup output
+    h_ptr,            # [TOP_K, Kd] fp32 - the gateup output
     topk_ids_ptr, topk_w_ptr,
-    down_tab,         # [E] int64 — expert down weight ptrs
-    part_ptr,         # [TOP_K, N] fp32 — router-weighted per-expert partials
+    down_tab,         # [E] int64 - expert down weight ptrs
+    part_ptr,         # [TOP_K, N] fp32 - router-weighted per-expert partials
     Kd, N,
     stride_wk, stride_wn,
     TOP_K,            # the routed experts (the grid's first axis): the autotune key's, unused in the body

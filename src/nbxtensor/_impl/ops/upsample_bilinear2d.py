@@ -1,4 +1,4 @@
-"""Bilinear 2D upsampling — pure @triton.jit kernel.
+"""Bilinear 2D upsampling - pure @triton.jit kernel.
 
 For each output pixel (n, c, oh, ow), compute source coordinates in
 input space, find the 4 nearest input pixels, and bilinearly interpolate.
@@ -53,7 +53,7 @@ def upsample_bilinear2d_kernel(
     src_h = tl.maximum(src_h, 0.0)
     src_w = tl.maximum(src_w, 0.0)
     # IH/IW may arrive as a Python int (Triton-specialized) or a tl scalar
-    # depending on the call's shape — `.to()` fails on the former, float() on the
+    # depending on the call's shape - `.to()` fails on the former, float() on the
     # latter. `* 1.0` promotes to float robustly for both.
     src_h = tl.minimum(src_h, (IH - 1) * 1.0)
     src_w = tl.minimum(src_w, (IW - 1) * 1.0)

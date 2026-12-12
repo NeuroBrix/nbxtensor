@@ -1,4 +1,4 @@
-"""Apple Metal's memory primitives (`DeviceMemory`) — the Metal device behind the one account.
+"""Apple Metal's memory primitives (`DeviceMemory`) - the Metal device behind the one account.
 
 The account (`memory.allocator.DeviceAllocator`) counts every byte this process holds, refuses past the device's
 budget and reports. This object only does what the account asks of the device, over the Metal runtime
@@ -10,7 +10,7 @@ account's, two figures of one fact.
 - `budget()`: `MTLDevice.recommendedMaxWorkingSetSize`, Apple's own ceiling for the process on unified memory. Metal
   hands out buffers past it, backed by memory the whole machine shares, until the system pages: the ACCOUNT refuses
   past it (`supports("budget_refusal")`), with this backend's allocation-refused status (`ALLOC_REFUSED`).
-- `mem_get_info()`: (budget less what the account holds, budget) — `MTLDevice.currentAllocatedSize` is cumulative and
+- `mem_get_info()`: (budget less what the account holds, budget) - `MTLDevice.currentAllocatedSize` is cumulative and
   never comes down (measured 2026-09-05), so the headroom is read from the account, never from the device.
 - `free(ptr)`: the buffer is released once the command buffers in flight are done with it; the account counts it
   freed at once.
@@ -110,11 +110,11 @@ def shader_validation_on() -> bool:
 class GuardedMetalBuffer:
     """A Metal buffer whose END is the end of a DEDICATED MTLBuffer, in a process with shader validation on: a load
     or a store past the extent is past the bound buffer's length, so Metal does not make it and reports it on the
-    command buffer (`MetalRuntime.take_validation_reports`) — the Metal side of `memory.guarded`.
+    command buffer (`MetalRuntime.take_validation_reports`) - the Metal side of `memory.guarded`.
 
     The MTLBuffer is allocated through the one account (`DeviceAllocator.alloc_device`, unpooled: never a pool block
-    shared with another tensor) at a page-multiple length — the runtime's own rounding, so its length is exactly
-    what was asked (checked) — and the buffer is placed at its end (`memory.guarded.place`). A launch binds it as
+    shared with another tensor) at a page-multiple length - the runtime's own rounding, so its length is exactly
+    what was asked (checked) - and the buffer is placed at its end (`memory.guarded.place`). A launch binds it as
     (that MTLBuffer, the buffer's offset in it): the length validation checks is the guard. Refused by name in a
     process without shader validation: there an Apple GPU reads past a buffer without a fault."""
 

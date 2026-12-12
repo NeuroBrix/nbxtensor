@@ -4,7 +4,7 @@ A budget that describes what the hardware *recommends* is not a measure of
 what is *available*. On unified memory the two are unrelated: this M4 Pro
 reports `recommendedMaxWorkingSetSize` = 18 186 MB and does not lower it by
 one byte when another process holds a third of the machine. A user never has
-an empty machine — a browser, a mail client, sometimes a container or a VM —
+an empty machine - a browser, a mail client, sometimes a container or a VM -
 so a plan sized against the recommendation is accepted and then killed by the
 system under memory pressure, mid-render, without a word.
 
@@ -18,7 +18,7 @@ the same reading:
     without this line written at the time nobody can tell them apart later.
 
 Nothing is guessed. Where the platform is not one this module knows how to
-read, `available_mb` is None and `source` says so — the caller then announces
+read, `available_mb` is None and `source` says so - the caller then announces
 that it could not be measured, which is honest, rather than substituting a
 number, which is not.
 """
@@ -41,7 +41,7 @@ class MemoryState:
     available_mb: Optional[int] = None
     swap_used_mb: Optional[int] = None
     swap_total_mb: Optional[int] = None
-    #: (command, resident MB), largest first — this is what names the VM or
+    #: (command, resident MB), largest first - this is what names the VM or
     #: the browser holding the memory, without hardcoding either.
     largest_residents: Tuple[Tuple[str, int], ...] = field(default=())
     #: How it was read, or why it could not be.
@@ -107,11 +107,11 @@ def _available_mb_from_vm_stat(vm: str) -> int:
         return int(m.group(1)) if m else 0
 
     # The reclaimable set, what a new allocation gets back WITHOUT the compressor: free pages, purgeable
-    # pages, and the whole file cache — `File-backed pages`, active or inactive (Activity Monitor's
+    # pages, and the whole file cache - `File-backed pages`, active or inactive (Activity Monitor's
     # "Cached Files"); the speculative queue is already inside it (measured on this M4 Pro:
     # active + inactive + speculative == file-backed + anonymous). Anonymous pages are NOT counted,
     # active or inactive: they come back only through the compressor and swap. The previous formula
-    # (free + inactive + purgeable + speculative) subtracted every ACTIVE file page — 4.4 GB of the
+    # (free + inactive + purgeable + speculative) subtracted every ACTIVE file page - 4.4 GB of the
     # container just copied when orpheus-3b was refused at placement (2026-09-29, inbox 68).
     available_pages = (pages("Pages free") + pages("Pages purgeable") + pages("File-backed pages"))
     return available_pages * page_size // _MB
@@ -153,7 +153,7 @@ def _macos_state() -> MemoryState:
 
 def _linux_state() -> MemoryState:
     """`MemAvailable` is the kernel's own estimate of what a new allocation
-    can have without swapping — exactly the question, already answered."""
+    can have without swapping - exactly the question, already answered."""
     try:
         text = open("/proc/meminfo").read()
     except OSError:

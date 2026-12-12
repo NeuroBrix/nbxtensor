@@ -4,9 +4,9 @@ kind from the container, never chooses it). Host math, numpy, torch-free: the po
 request.
 
 Kinds, bounded to what embedding models ship (sentence-transformers' 1_Pooling modes):
-  mean — the average over the positions the attention mask keeps (padding excluded);
-  cls  — position 0;
-  last — each sequence's last kept position (left or right padding alike).
+  mean - the average over the positions the attention mask keeps (padding excluded);
+  cls  - position 0;
+  last - each sequence's last kept position (left or right padding alike).
 A kind outside these, a mask that keeps no position of a sequence, or shapes that disagree: refused by name.
 """
 from __future__ import annotations

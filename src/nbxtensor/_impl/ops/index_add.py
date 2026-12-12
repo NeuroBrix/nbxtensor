@@ -1,4 +1,4 @@
-"""Index add along dim — deterministic, pure @triton.jit.
+"""Index add along dim - deterministic, pure @triton.jit.
 
 out[..., index[i], ...] += alpha * src[..., i, ...]
 
@@ -11,16 +11,16 @@ MoE path (workstream P-TRITON-MOE-DETERMINISM sub-workstream 2).
 
 State of the art consulted (R16, 2026-05-19):
   - Triton #7402: tl.atomic_add return value is incorrect across
-    threads (only thread 0 correct) — open upstream bug.
+    threads (only thread 0 correct) - open upstream bug.
   - Triton #4717: tl.atomic_add is slow (layout conversions).
   - flagos-ai/FlagGems ops/index_add.py still uses
     tl.atomic_add(sem='relaxed') (pins triton==3.3.0, no bit-exact
-    test) — no deterministic upstream to vendor.
+    test) - no deterministic upstream to vendor.
   - PyTorch index_add_/scatter_add_ are non-deterministic on CUDA via
     atomicAdd; the deterministic path is sort + sequential segmented
     reduce.
 
-Strategy — output-owner gather (deterministic by construction):
+Strategy - output-owner gather (deterministic by construction):
 invert the scatter. Each output cell is owned by exactly ONE program
 that sums its contributing source rows in a fixed ascending source-
 position order as a SEQUENTIAL fp32 fold. No atomics, no inter-block
@@ -32,7 +32,7 @@ j accumulation is a scalar loop; the feature (inner) dim is vectorised.
 
 Out-of-range source indices never equal a valid destination d in
 [0, inp_shape_dim) so they are naturally dropped (mirrors the old
-masked-store semantics — no assert/crash). Model-agnostic, no autotune.
+masked-store semantics - no assert/crash). Model-agnostic, no autotune.
 """
 
 import triton
@@ -126,7 +126,7 @@ def index_add_gather_kernel(
 
     # torch's deterministic CUDA index_add_ computes the per-destination
     # segment sum SEPARATELY (0-initialised, ascending-j sequential
-    # fold) and adds it to `self` ONCE at the end — NOT folding into
+    # fold) and adds it to `self` ONCE at the end - NOT folding into
     # self. Verified by discriminating probe (base=1, src=[1e8,-1e8]:
     # torch -> 1.0 == base + Σ, not 0.0 == fold-into-base).
     seg = tl.zeros([INNER_BLOCK], dtype=tl.float32)
@@ -141,7 +141,7 @@ def index_add_gather_kernel(
                          mask=inner_mask, other=0.0).to(tl.float32)
             seg += (alpha * sv).to(tl.float32)
             # NOTE alpha != 1: a residual 1-ULP fp32 gap vs torch
-            # remains (Triton codegen of the scaled term — bitcast /
+            # remains (Triton codegen of the scaled term - bitcast /
             # fma / reassoc barriers were tried, all no-effect). It is
             # NOT an ordering bug: numpy fp32 sequential fold == torch
             # bit-exact, and this kernel reproduces that for alpha == 1

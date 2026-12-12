@@ -233,7 +233,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     has_bias = bias is not None and has_weight
 
     # rows per program and warps: the certified configuration of this key (workstream 1), the rows' bucket from the
-    # launcher's own `bucket_of` — the key the derived census forms (`launch_keys.layer_norm_launches`)
+    # launcher's own `bucket_of` - the key the derived census forms (`launch_keys.layer_norm_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
     set_device(x_2d)
     layer_norm_forward_kernel[grid](
@@ -252,7 +252,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
 
 def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-5,
                        cudnn_enable=True) :
-    """aten::layer_norm — the high-level op returns ONLY the normalized output
+    """aten::layer_norm - the high-level op returns ONLY the normalized output
     (native_layer_norm also returns mean/rstd). The triton runtime stores a
     tuple result as out_0=the-whole-tuple when the graph declares a single
     output, so a downstream op (dropout) then receives a tuple. Return just the
@@ -270,7 +270,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     The kernel widens every input load to fp32 and stores in the output buffer's dtype, so a
     half input needs no materialised fp32 copy before the call and an fp32 output no cast
     after it: the dtype engine's fp32-internal wrap asks for the output dtype instead (the
-    copy lever, 2026-09-07 — 48 + 48 copies a token on TinyLlama). The rounding at the store
+    copy lever, 2026-09-07 - 48 + 48 copies a token on TinyLlama). The rounding at the store
     is the one the materialised path applied at its cast back.
 
     When `x.contiguous()` materializes a new tensor (input is a strided
@@ -293,7 +293,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     x_2d = x_contig.view(batch_dim, feat_dim)
     out_dt = out_dtype if out_dtype is not None else x_2d.nbx_dtype
     if x_contig is not x and out_dt == x_2d.nbx_dtype:
-        # contiguous() allocated a fresh buffer with no other holder —
+        # contiguous() allocated a fresh buffer with no other holder -
         # write rms_norm output directly into it (in-place) instead of
         # paying for a second 8 GiB allocation.
         output_2d = x_2d
@@ -303,7 +303,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     has_weight = weight is not None
     w_round = _rms_weight_round_code(weight_dtype if weight_dtype is not None else weight.nbx_dtype) if has_weight else 0
 
-    # rows per program and warps: the certified configuration of this key (workstream 1) — the key the derived census
+    # rows per program and warps: the certified configuration of this key (workstream 1) - the key the derived census
     # forms (`launch_keys.rms_norm_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
     rms_norm_forward_kernel[grid](
@@ -321,7 +321,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
 
 
 # NOT `_nbx_widens_on_load`: the kernel widening an fp16 INPUT on load is another
-# compilation than the fp32 input the certified rows ran it with — 12–15 % of the
+# compilation than the fp32 input the certified rows ran it with - 12–15 % of the
 # elements differ at T5's shapes (PixArt-XL-2, the machine-set gate of 2026-09-08),
 # invisible on TinyLlama whose stream reaches rms_norm in fp32. The dtype engine's
 # wrap pre-casts as it always did; `out_dtype` stays for callers that store fp32.
@@ -329,11 +329,11 @@ rms_norm._nbx_widens_on_load = False
 
 
 def norm_wrapper(x, p=2, dim=None, keepdim=False):
-    """aten::norm(self, p, dim, keepdim) — Lp norm reduction over ``dim``.
+    """aten::norm(self, p, dim, keepdim) - Lp norm reduction over ``dim``.
 
     The DAC codec's only norm is weight-norm: ``||v|| = sqrt(sum(v*v, dim))``
     with p=2 over a single dim. Composed from existing triton kernels
-    (mul + sum + sqrt) — R33-pure, no new @triton.jit needed; sum_wrapper
+    (mul + sum + sqrt) - R33-pure, no new @triton.jit needed; sum_wrapper
     accumulates in fp32 so the reduction over a long row does not overflow fp16.
     Other p raise ZERO-FALLBACK (named follow-up) rather than mis-computing.
     """
@@ -350,7 +350,7 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-5):
 
     Friendly signature (x, num_groups, weight, bias, eps) for direct callers.
     The graph-level `aten::native_group_norm` op uses a longer signature
-    (input, weight, bias, N, C, HxW, num_groups, eps) — see
+    (input, weight, bias, N, C, HxW, num_groups, eps) - see
     `native_group_norm_wrapper` below for the adapter.
     """
     x = x.contiguous()
@@ -386,14 +386,14 @@ def native_group_norm_wrapper(input, weight, bias, N, C, HxW, num_groups, eps):
 
     The op is dispatched with 8 positional args (input, weight, bias, N, C,
     HxW, num_groups, eps). We recompute N/C/HxW inside the kernel wrapper
-    from `input.shape`, so we just forward the friendly call — dropping the
+    from `input.shape`, so we just forward the friendly call - dropping the
     redundant N/C/HxW scalars.
     """
     return group_norm_wrapper(input, int(num_groups), weight, bias, float(eps))
 
 
 # ===========================================================================
-# BATCH NORM WRAPPER — Extracted from FlagGems
+# BATCH NORM WRAPPER - Extracted from FlagGems
 # ===========================================================================
 
 def batch_norm_wrapper(
@@ -404,14 +404,14 @@ def batch_norm_wrapper(
     """BatchNorm / InstanceNorm forward (kernel from FlagGems).
 
     training=False → inference batch_norm using running_mean/running_var.
-    training=True  → statistics computed from the input — covers batch_norm
+    training=True  → statistics computed from the input - covers batch_norm
                      training AND instance_norm / AdaIN, which the builder emits
                      as cudnn_batch_norm(training=True) with no affine and no
                      running buffers (it reshapes [N,C,L]→[1,N*C,L] first, so
                      each instance-channel normalises over the spatial axis).
     Absent weight/bias/running reach the kernel as null pointers, handled by its
     `if *_pointer:` guards (weight→1, bias→0, running update skipped). Never
-    substitute the input tensor for an absent buffer — that silently corrupted
+    substitute the input tensor for an absent buffer - that silently corrupted
     instance_norm (kernel read x as the affine scale and overwrote x with the
     momentum-blended running stats).
     """
@@ -434,7 +434,7 @@ def batch_norm_wrapper(
     grid = (C,)
     xc = x.contiguous()
     set_device(xc)
-    # Pass null pointers (None) — NOT x — for absent weight/bias/running. The
+    # Pass null pointers (None) - NOT x - for absent weight/bias/running. The
     # kernel guards each with `if *_pointer:`; substituting x defeated the guard
     # (kernel read x as the affine scale/shift and wrote running stats back into
     # the input), which silently corrupted instance_norm (AdaIN has no affine
@@ -456,7 +456,7 @@ def batch_norm_wrapper(
 
 
 def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False) :
-    """Vector norm — dispatches by ord to L0/L1/L2/Linf/Lp kernels. Triton kernel compute."""
+    """Vector norm - dispatches by ord to L0/L1/L2/Linf/Lp kernels. Triton kernel compute."""
     import math as _math
 
     if dim is None:
@@ -580,7 +580,7 @@ def normal_wrapper(*args, **kwargs) :
 
 
 def group_norm_statistics(x, num_groups: int, eps: float):
-    """(mean, rstd) [N, G] fp32 of `x` [N, C, ...] over each group — the first pass of an exact tiled group norm
+    """(mean, rstd) [N, G] fp32 of `x` [N, C, ...] over each group - the first pass of an exact tiled group norm
     (`core/strategies/tiled_norm.py`), over the WHOLE input, without its normalised tensor."""
     from nbxtensor._impl.ops.group_norm_tiled import group_norm_stats_kernel, TILED_NORM_BLOCK, TILED_NORM_WARPS
     x = x.contiguous()
@@ -597,7 +597,7 @@ def group_norm_statistics(x, num_groups: int, eps: float):
 
 
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
-    """`aten::native_group_norm`'s three outputs for a slice `x` given the whole input's statistics — the second pass;
+    """`aten::native_group_norm`'s three outputs for a slice `x` given the whole input's statistics - the second pass;
     the output in `x`'s dtype, as the engine's group norm writes it (`group_norm_wrapper`)."""
     from nbxtensor._impl.ops.group_norm_tiled import group_norm_apply_kernel, TILED_NORM_BLOCK, TILED_NORM_WARPS
     x = x.contiguous()

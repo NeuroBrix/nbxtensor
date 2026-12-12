@@ -1,4 +1,4 @@
-"""The caching pool of the device allocator: its segments, their blocks, the free index — and the same rules replayed
+"""The caching pool of the device allocator: its segments, their blocks, the free index - and the same rules replayed
 as a pure function of an allocation sequence (`simulate`), which is how a planner prices what the allocator holds
 beyond the tensors alive (M3, nbxtensor/docs/design/COST.md section 2: the 1.3 factor it replaces).
 
@@ -6,19 +6,19 @@ Every driver allocation the pool takes is a SEGMENT made of BLOCKS chained in ad
 caching allocator, S4a 2026-10-27), in one of two SIZE CLASSES: a request of at most `POOL_SMALL_BYTES` is served only
 from small segments of `POOL_SMALL_SEGMENT_BYTES`, a larger one only from large segments grown to the request (torch's
 kSmallSize / kSmallBuffer). A request takes the smallest free block of its class that holds it (rounded up to `align`)
-and splits off the rest when it is at least `split_min` — in the large class only when what is left is at most the
+and splits off the rest when it is at least `split_min` - in the large class only when what is left is at most the
 request itself (the half rule), so a block is never pinned by something smaller than its remainder. A freed block
-merges with its free neighbours; only a segment wholly free returns to the driver — over the parked cap, on a refused
+merges with its free neighbours; only a segment wholly free returns to the driver - over the parked cap, on a refused
 malloc, on a flush. A wholly free segment stays parked across a growth: it is the next request of its size's block.
 
 Why the classes and the half rule (Allegro triton on a V100-16GB, gate of 2026-11-01): with one class and a free split,
-a 17 KB scalar took a freed 2.5 GB block and pinned its remainder alive, a 632 MB request did the same to the next —
+a 17 KB scalar took a freed 2.5 GB block and pinned its remainder alive, a 632 MB request did the same to the next -
 4.4 GB of free blocks in pinned segments beside 9.7 GB alive refused a 2.5 GB gelu. The real trace replayed through
 these rules (campaign 2026_11_01_gate_nbxtensor, trace_allegro/replay.py; also mochi-1-preview 32g and Kokoro) completes
-with the least held of every pooled rule tried, and 164e89dc's flush of the pool before every growth — which only
-emptied the small free segments the scalars would have used — is withdrawn with it.
+with the least held of every pooled rule tried, and 164e89dc's flush of the pool before every growth - which only
+emptied the small free segments the scalars would have used - is withdrawn with it.
 
-Mirrored, a block's size is reported to `on_block(ptr, size, dev)` (`size` None: the block is gone) — the allocator
+Mirrored, a block's size is reported to `on_block(ptr, size, dev)` (`size` None: the block is gone) - the allocator
 keeps its per-pointer tables by it.
 
 Torch-free, device-free: the driver is reached only through the callable a caller passes in (`flush`, `evict`).
@@ -149,7 +149,7 @@ class SegmentPool:
 
     def take(self, dev: int, nbytes: int) -> Optional[int]:
         """The smallest free block of the request's class on `dev` that holds `nbytes` (rounded up to `align`), split
-        when what is left is at least `split_min` — and, in the large class, at most the request; None on a miss (no
+        when what is left is at least `split_min` - and, in the large class, at most the request; None on a miss (no
         such block, or the only ones would be left with more free than the request pins). The block's size is left in
         `alloc_size[ptr]` for the caller (it may exceed the request by less than the split threshold)."""
         st = self.stats
@@ -190,7 +190,7 @@ class SegmentPool:
             ptr = by_sz[sz][-1]
             if (cls == LARGE and sz - want >= self.split_min and sz - want > want
                     and not (self.ranges and _range_of(self, dev, ptr) is not None)):
-                # the half rule: a larger block would leave even more pinned — in a driver segment; in an expandable range
+                # the half rule: a larger block would leave even more pinned - in a driver segment; in an expandable range
                 # a remainder pins no page, its whole chunks are unmapped at a reclaim (R16)
                 st["miss"] += 1
                 return None
@@ -388,7 +388,7 @@ class Range:
     the pool grows (`mapped`: chunk indices), `top` the offset the next growth starts at, `last` the block ending at
     `top` (None while empty). The pool's large blocks of the range chain through it in address order, so a free block
     coalesces across growth boundaries; a chunk lying whole inside a free block can be unmapped and its physical
-    memory mapped again elsewhere — the remainders a live neighbour pins give their pages back (R16)."""
+    memory mapped again elsewhere - the remainders a live neighbour pins give their pages back (R16)."""
 
     def __init__(self, base: int, size: int, chunk: int) -> None:
         self.base, self.size, self.chunk = int(base), int(size), int(chunk)
@@ -430,7 +430,7 @@ def range_add(pool: "SegmentPool", dev: int, base: int, size: int, chunk: int) -
 def range_extend(pool: "SegmentPool", dev: int, nbytes: int) -> Optional[Tuple[Range, int, int]]:
     """Grow the device's last range by `nbytes` (rounded to the pool's align) at its top: the new bytes join the
     block ending at the top when it is free (one block, coalesced), else become a free block chained after it.
-    Returns (range, lo, hi) — the caller maps the chunks touching [lo, hi) not yet mapped — or None when no range of
+    Returns (range, lo, hi) - the caller maps the chunks touching [lo, hi) not yet mapped - or None when no range of
     the device has the room (the caller reserves another)."""
     n = -(-int(nbytes) // pool.align) * pool.align
     rs = pool.ranges.get(dev) or []
@@ -498,8 +498,8 @@ class Simulation:
 def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, align: int = POOL_ALIGN,
              split_min: int = POOL_SPLIT_MIN, pooled: bool = True, vmm_chunk: Optional[int] = None,
              cap: Optional[int] = None) -> Simulation:
-    """Replay `events` — ("alloc", key, nbytes), ("arena", key, nbytes) and ("free", key, 0), `key` any hashable naming
-    one allocation — through the allocator's own pool (`SegmentPool`) and its own order: a request is served from the
+    """Replay `events` - ("alloc", key, nbytes), ("arena", key, nbytes) and ("free", key, 0), `key` any hashable naming
+    one allocation - through the allocator's own pool (`SegmentPool`) and its own order: a request is served from the
     pool first; on a miss the device grows by `grow_size` and the new segment is taken from; a freed block parks, and
     wholly free segments beyond `parked_cap` (0: unbounded) return to the driver. An "arena" is a block outside the
     pool (`alloc_device(pooled=False)`, a weight arena): straight from the driver, back to it whole when freed.
@@ -509,7 +509,7 @@ def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, ali
     `vmm_chunk`: the device maps chunks of that many bytes into an expandable range for the large class (R16,
     `memory.vmm`): a large miss extends the range and maps the chunks it touches, a block taken over unmapped chunks
     maps them, and a refusal (`cap`: the card's bytes; None: never) unmaps every mapped chunk lying whole inside a free
-    block before it is retried — the reclaim the allocator makes, after one synchronisation."""
+    block before it is retried - the reclaim the allocator makes, after one synchronisation."""
     pool = SegmentPool(align, split_min)
     held = live = peak = peak_live = parked = refusals = maps = unmaps = 0
     rng = range_add(pool, 0, 1 << 44, 1 << 46, int(vmm_chunk)) if (pooled and vmm_chunk) else None

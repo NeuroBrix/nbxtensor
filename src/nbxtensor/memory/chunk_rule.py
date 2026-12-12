@@ -13,7 +13,7 @@ most B + 1 free gaps, so the reclaim can strand up to (2 (B + 1) + 1) chunks. Th
 over the run's live peak (card bytes - peak live bytes), or a run the driver segments serve is refused under the
 expandable range. Bound = that slack / (2 (B + 1) + 1), read from the class's carried trace (`traces/`), no figure of
 its own. On the carried 16 GB trace: slack 2 500 MiB, B = 15 large blocks live at the peak, 33 chunks -> 75.7 MiB, so
-64 MiB (the largest granular power of two under it) holds and 128 MiB does not — on the NOMINAL 16 384 MiB. The bound
+64 MiB (the largest granular power of two under it) holds and 128 MiB does not - on the NOMINAL 16 384 MiB. The bound
 is taken on the card's own room (review 1232-1): a V100-SXM2-16GB leaves 16 160 - 306 MiB, the bound is 59.7 MiB, and
 the rule gives it 32 MiB, not 64. The 32g class carries the 16 GB trace (no 32 GB trace was recorded): its bound is that
 run's on the 32 GB card's room (review 1232-3).
@@ -25,7 +25,7 @@ largest chunk measured on a card: an unmeasured chunk is never the rule's answer
 
 THE ROOM (C18, the reference GPU host 23/11: a granite server refused on a card a neighbour held, "the carried trace sana-video...
 peaks at 14559087916 live bytes, at or over the room this card leaves (13505 MiB)"): the card's total less the runtime
-context of ITS device class, a value of the library's device file (`memory.runtime_context_mb`), READ — never total
+context of ITS device class, a value of the library's device file (`memory.runtime_context_mb`), READ - never total
 less free, which counts a neighbour's memory as this card's context. Only a class the rule answers reads it, and that
 class must carry its measured figure (null or absent is refused by name); a class the rule does not answer reads
 nothing (its file's null says: not measured on that class, and nothing asks).
@@ -102,7 +102,7 @@ def rule_chunk_bytes(card_bytes: int, granularity: int, room_bytes: int, archite
     """The chunk the rule gives a card of `card_bytes` and `architecture` whose VMM maps `granularity`-byte units and
     which leaves `room_bytes` to the allocator; None when its memory class has no entry, the entry's grid was measured
     on another architecture (review 1232-4: the grid is the V100's; a 16 GB card of another make is not proven by it), or
-    no measured chunk passes the rule — the class is then measured once and kept."""
+    no measured chunk passes the rule - the class is then measured once and kept."""
     entry = _classes().get(_class_of(card_bytes))
     if not entry or int(granularity) <= 0 or str(entry.get("architecture")) != str(architecture):
         return None
@@ -125,7 +125,7 @@ def rule_chunk_bytes(card_bytes: int, granularity: int, room_bytes: int, archite
 
 def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     """The rule's chunk for `device` of `card_bytes`, or None: no VMM, or no rule entry for its memory class and
-    architecture — the caller measures once (`trace_replay.chunk_by_replay`) and keeps the result. ONE reader decides
+    architecture - the caller measures once (`trace_replay.chunk_by_replay`) and keeps the result. ONE reader decides
     (qa C18-2): the device file in force (`_configs.active_vendor_profile`) gives the class's architecture AND its
     runtime context; the room is the card's total (the driver's) less that context, the same at every ask whatever a
     neighbour holds; a neighbour seen is said once."""
@@ -154,7 +154,7 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
 def _context_bytes(profile: dict) -> int:
     """The runtime context of the card's device class, READ from its device file `profile` (`memory.
     runtime_context_mb`), for a class the chunk rule answers. That class must carry its measured figure: null (not
-    measured on the class) or nothing is refused by name — the rule never measures the context itself (RED_LINES 5)."""
+    measured on the class) or nothing is refused by name - the rule never measures the context itself (RED_LINES 5)."""
     memory = profile.get("memory") or {}
     stated = memory.get("runtime_context_mb")
     if stated is None:

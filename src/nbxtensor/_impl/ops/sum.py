@@ -1,4 +1,4 @@
-"""Sum reduction — pure @triton.jit kernel, the row walked in tiles of the certified width."""
+"""Sum reduction - pure @triton.jit kernel, the row walked in tiles of the certified width."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher

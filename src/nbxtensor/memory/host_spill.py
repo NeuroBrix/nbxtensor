@@ -6,7 +6,7 @@ card's as the reduce's last split.
 Per layer, K and V as float32 in the attention's own layout [H_kv, positions, D], written ONCE per spilled page: a
 per-step conversion and transpose cost 7x the math (measured 2026-11-10, 131 072 positions, M4 Pro). The price is twice
 the card's half-precision bytes per position; `budget_bytes` (the serving layer's, from the profile and the user's cap:
-an int, or a callable giving the bytes the spill may hold now — the share of one host budget the KV tier's parked pages
+an int, or a callable giving the bytes the spill may hold now - the share of one host budget the KV tier's parked pages
 leave) bounds it, and a spill past it is refused by name. Grows by doubling up to the budget, never at max_len.
 """
 from __future__ import annotations
@@ -54,7 +54,7 @@ class HostSpill:
 
     def append(self, layer: int, k_pages: np.ndarray, v_pages: np.ndarray) -> None:
         """Layer `layer`'s next spilled pages, in position order: [pages, H_kv, page_tokens, D] as the card pool holds
-        them (any float dtype) — converted and laid out once here."""
+        them (any float dtype) - converted and laid out once here."""
         n = int(k_pages.shape[0]) * int(k_pages.shape[2])
         end = self.held[layer] + n
         if end > self.reach():
@@ -87,7 +87,7 @@ class HostSpill:
 
     def blocks(self, layer: int, positions: int):
         """This layer's spilled positions in order, as (k, v) float32 views [H_kv, n, D] of at most `positions`
-        positions each — what a prefill chunk hands back to the card block by block (memory/paged_kv.py: many query
+        positions each - what a prefill chunk hands back to the card block by block (memory/paged_kv.py: many query
         rows over every spilled position is the card's work; `partial` is the decode step's one row)."""
         if int(positions) <= 0:
             raise ValueError(f"HostSpill.blocks: blocks of {positions} positions")

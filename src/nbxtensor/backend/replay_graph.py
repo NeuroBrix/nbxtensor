@@ -1,11 +1,11 @@
-"""Phase 4b — per-bucket CUDA-graph capture of a FrozenPlan.
+"""Phase 4b - per-bucket CUDA-graph capture of a FrozenPlan.
 
 Captures a plan's recorded action list ONCE into a CUDA graph on a
 dedicated non-blocking stream and replays it as one cuGraphLaunch per
 step. Adoption is gated on a measured positive V100 A/B delta vs the
 direct C-launcher replay (Phase 4a); every CUresult is checked and any
 failure refuses LOUDLY back to direct replay for that bucket
-(llama.cpp guard discipline — their CC<8 disable is a policy under a
+(llama.cpp guard discipline - their CC<8 disable is a policy under a
 re-capture-per-token cost model, not a hardware gate; sourced research
 in optimization_engine_scoping.md §4b). The default wherever the
 backend offers CUDA graphs (`capable`), since 2026-11-14 (measured
@@ -14,30 +14,30 @@ A/B in frozen_plan); elsewhere the direct replay runs.
 Capture legality:
 - kernels are re-issued through the SAME compiled C launcher but on
   the CAPTURE stream (the recorded stream may be the uncapturable
-  legacy stream; serialization semantics are preserved — one stream
+  legacy stream; serialization semantics are preserved - one stream
   either way). The launcher is capture-safe: arg pack + cuLaunchKernel,
   no sync/query; JIT warmup already happened at recording.
 - recorded D2D memcpys / memsets become cuMemcpyDtoDAsync /
   cuMemsetD8Async on the capture stream.
 - recorded H2D snapshot actions become DEVICE-staged D2D nodes (the
-  snapshot bytes are plan constants — uploaded once outside capture).
+  snapshot bytes are plan constants - uploaded once outside capture).
 - the per-step INPUT copies (slot scan) and OUTPUT fresh copies stay
-  OUTSIDE the graph in FrozenPlan.replay — they are the step-varying
+  OUTSIDE the graph in FrozenPlan.replay - they are the step-varying
   host-driven part.
 
 ORDERING (the 2026-08-17 root cause): the engine's per-step input
 copies are ASYNC legacy-stream work, and a NON_BLOCKING stream does
-not implicitly wait for the legacy stream — an unbarriered graph
+not implicitly wait for the legacy stream - an unbarriered graph
 launch read one-step-STALE inputs (deterministic-looking token
 doubling, masked by any diagnostic D2H sync, which made every
 bisection "boundary" a timing artifact until the dump-run-correct /
 plain-run-wrong pair exposed the observer effect). launch() therefore
 brackets cuGraphLaunch with GPU-side event syncs between the legacy
 stream (0) and the capture stream: before (inputs land) and after
-(legacy consumers read the graph's writes) — identical memory
+(legacy consumers read the graph's writes) - identical memory
 visibility with zero host CPU stall.
 
-During stream capture NOTHING executes — the actions are recorded into
+During stream capture NOTHING executes - the actions are recorded into
 the graph. The capturing step therefore launches the instantiated
 graph immediately after capture to actually perform its work.
 
@@ -192,7 +192,7 @@ class CapturedPlan:
                 elif tag == "h":
                     # Recorded H2D snapshots become DEVICE-staged D2D
                     # nodes (staged in the pre-pass above): the graph
-                    # copies device-to-device — cheaper per launch than
+                    # copies device-to-device - cheaper per launch than
                     # host-pinned reads, and keeps the graph free of
                     # host-memory nodes.
                     dst, snap = rec
@@ -227,7 +227,7 @@ class CapturedPlan:
         except BaseException:
             if capturing:
                 # Terminate the dangling capture; error intentionally
-                # ignored — we are already refusing.
+                # ignored - we are already refusing.
                 api.end(stream, ctypes.byref(self.graph))
             self.destroy()
             raise
@@ -285,7 +285,7 @@ class CapturedPlan:
         # sampler) run on the legacy stream (0) and would not wait for
         # `self.stream` without a barrier. Record `post_event` on
         # `self.stream` and order stream 0 after it on the GPU. A failure
-        # HERE means the graph's work was already submitted — device state
+        # HERE means the graph's work was already submitted - device state
         # (e.g. KV position counters) has advanced, so mark the error as
         # post-execution so the caller crashes loudly instead of
         # "recovering" into corrupt state.
@@ -330,7 +330,7 @@ class SegmentedPlan:
     SETDEV and orders the crossings with recorded device syncs. Each maximal stretch of kernels, copies and memsets
     between two of those is captured on ITS card (`CapturedPlan`, bracketed by that card's syncs, so a peer copy it
     issues has landed before the next stretch starts); the SETDEVs and syncs between stretches run directly. The order
-    is the recorded order and every stretch completes before the next begins — the direct replay's semantics, one
+    is the recorded order and every stretch completes before the next begins - the direct replay's semantics, one
     graph launch per stretch instead of one Python-driven launch per kernel."""
 
     __slots__ = ("steps", "launches", "stretches")

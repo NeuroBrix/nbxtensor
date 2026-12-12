@@ -1,4 +1,4 @@
-"""Triton Dispatch — ONE table for ALL ops.
+"""Triton Dispatch - ONE table for ALL ops.
 
 Every op goes through this table: compute (GPU kernel) + metadata (CPU stride math).
 If an op is not here → CRASH. No fallback, no second path.
@@ -63,7 +63,7 @@ def _tensor_to_int_or_none(val):
 
 
 # ============================================================================
-# METADATA OPS — pure Python, Tensor methods, CPU stride math
+# METADATA OPS - pure Python, Tensor methods, CPU stride math
 # ============================================================================
 
 def _report_invented_shape(x, shape):
@@ -110,7 +110,7 @@ def _report_invented_shape(x, shape):
 def _resolve_view_shape(x, shape):
     """Reconcile a build-baked view/reshape shape with the runtime numel.
 
-    Tensor.view does NOT validate numel — it re-strides blindly over the same
+    Tensor.view does NOT validate numel - it re-strides blindly over the same
     data_ptr, so a baked build dim that differs at runtime becomes a silent
     out-of-bounds view (not an error, unlike torch). The graph bakes build-time
     shapes; a variable-length model's runtime numel can differ (Kokoro predictor
@@ -123,7 +123,7 @@ def _resolve_view_shape(x, shape):
     shape = list(shape)
     _report_invented_shape(x, shape)
     if -1 in shape or len(shape) < 2:
-        return shape  # explicit infer dim, or scalar/1D — view handles it
+        return shape  # explicit infer dim, or scalar/1D - view handles it
     numel = 1
     for d in x.shape:
         numel *= d
@@ -131,7 +131,7 @@ def _resolve_view_shape(x, shape):
     for d in shape:
         prod *= d
     if prod == numel:
-        return shape  # exact (build==runtime) — no change, byte-identical
+        return shape  # exact (build==runtime) - no change, byte-identical
     # numel mismatch: collect positions whose -1 inference divides evenly
     candidates = []
     for i in range(len(shape)):
@@ -142,7 +142,7 @@ def _resolve_view_shape(x, shape):
         if rest > 0 and numel % rest == 0:
             candidates.append((i, numel // rest))
     if not candidates:
-        return shape  # unresolvable (≥2 dims changed) — leave to caller
+        return shape  # unresolvable (≥2 dims changed) - leave to caller
     _orig = tuple(shape)
     # prefer the axis whose inferred size matches the input's actual dim
     for i, inferred in candidates:
@@ -157,7 +157,7 @@ def _resolve_view_shape(x, shape):
 
 
 def _meta_view(x, shape):
-    """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included — the
+    """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included - the
     graph was built under ATen, where this op copies nothing. `Tensor.view` copies a non-contiguous input, and
     mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28)."""
     if isinstance(shape, (list, tuple)):
@@ -203,12 +203,12 @@ def _meta_contiguous(x, *args, **kwargs):
     return x.contiguous()
 
 def _meta_expand(x, size):
-    # Multi-resolution fix — mirror of compiled_ops.py _make_expand. The graph
+    # Multi-resolution fix - mirror of compiled_ops.py _make_expand. The graph
     # bakes build-time expand sizes; at runtime a variable-length model's actual
     # input dim can differ (Kokoro predictor: d.T seq 23->14, alignment frames
     # 34->62). expand can only broadcast from 1, so when the input's actual dim is
     # non-1 and differs from the baked target, the actual dim is the only valid
-    # size — use it. Bit-identical for build==runtime models (actual == target →
+    # size - use it. Bit-identical for build==runtime models (actual == target →
     # no override); restores R30 parity with compiled.
     if isinstance(size, (list, tuple)) and len(size) == len(x.shape):
         new_size = list(size)
@@ -244,12 +244,12 @@ def _meta_slice(x, dim, start=None, end=None, step=1):
         return narrowed
     # Strided slice x[..., start:end:step]. narrow() only covers step==1; for a
     # step>1 slice build a step-strided VIEW (size=ceil(length/step),
-    # stride[dim]*=step) and return it as a view — NOT materialised. A slice is
+    # stride[dim]*=step) and return it as a view - NOT materialised. A slice is
     # a view in PyTorch/compiled (sequential_dispatcher maps aten::copy to
     # inputs[0].copy_(inputs[1]) so an in-place write through the slice reaches
     # the parent buffer). The interleaved-complex Wan RoPE relies on exactly
     # that: `buf[...,0::2] = real; buf[...,1::2] = imag` lowers to step-2 slice
-    # + copy with the copy output orphaned — the real effect is mutation of the
+    # + copy with the copy output orphaned - the real effect is mutation of the
     # empty_like buffer that permute reads. Materialising the slice here made
     # copy_ write into a throwaway contiguous tensor, leaving the buffer unwritten
     # → zero self-attn Q/K → washed-out VACE/Wan2.2 (2026-06-28). The
@@ -257,7 +257,7 @@ def _meta_slice(x, dim, start=None, end=None, step=1):
     # branch (_strided_scatter) and scatter into the parent at the right stride.
     # Read consumers of a step>1 slice are flat-indexed kernels that already
     # self-guard with .contiguous() (the binary/elementwise _prepare_binary
-    # path — the rope-rotation muls — and the the design guide contiguous-guard at
+    # path - the rope-rotation muls - and the the design guide contiguous-guard at
     # split/matmul wrappers). The as_strided encodes the correct strided shape
     # (the historical "348 vs 174" bug was the MISSING as_strided, not the
     # missing materialisation).
@@ -283,7 +283,7 @@ def _meta_select(x, dim, index):
 
 
 def _meta_slice_scatter(x, src, dim=0, start=None, end=None, step=1):
-    """aten.slice_scatter: a copy of `x` with `src` written where `x[..., start:end:step]` lies (along `dim`) —
+    """aten.slice_scatter: a copy of `x` with `src` written where `x[..., start:end:step]` lies (along `dim`) -
     the functional form of an in-place write into a slice view (a built graph records it for, e.g., Swin's
     shifted-window mask `img_mask[:, h, w, :] = cnt`). The slice is `_meta_slice`'s, the same bounds rules."""
     out = x.clone()
@@ -332,7 +332,7 @@ def _meta_alias(x):
 
 def _meta_fill(x, value):
     # Functional aten::fill: output is a FRESH tensor shaped like x, all elements
-    # = value (x supplies only shape/dtype/device — its data is irrelevant, and it
+    # = value (x supplies only shape/dtype/device - its data is irrelevant, and it
     # may be a non-contiguous view, e.g. a slice). Never mutate x in place: that
     # would corrupt other consumers of the input and (on a strided view) write the
     # wrong addresses under flat-indexed fill.
@@ -342,7 +342,7 @@ def _meta_fill(x, value):
         # as a `param::constant` with NO data in the container, consumed by
         # aten::fill. The native compiled path materialises it as a 0-dim default
         # (bind_weights `[]`, commit c0a1445) and the triton-sequential resolver
-        # mirrors that (graph_executor._resolve_sequential_arg) — but the triton
+        # mirrors that (graph_executor._resolve_sequential_arg) - but the triton
         # COMPILED arena leaves the slot None, so the value reaches fill as None.
         # Default to 0 here so both triton paths match the native 0-default (HAT
         # OCAB counter; the value is a build-time artefact, not runtime data).
@@ -369,7 +369,7 @@ def _chunk_narrow(x, chunks, dim=0):
     """torch.chunk semantics via narrow views.
 
     chunk_size = ceil(n / chunks); ceil(n / chunk_size) chunks are
-    returned, the LAST carrying the remainder — exactly torch.chunk.
+    returned, the LAST carrying the remainder - exactly torch.chunk.
     The former placeholder (`x.unbind(dim) if chunks == x.size(dim)
     else (x,)`) silently returned the WHOLE tensor for any real
     chunks > 1 request (same "simplified" landmine class as the dead
@@ -390,7 +390,7 @@ def _meta_copy(x, src, *args, **kwargs):
     return x.copy_(src)
 
 def _meta_equal(x, y):
-    # Scalar comparison — returns bool
+    # Scalar comparison - returns bool
     return x.numel() == y.numel()  # simplified
 
 def _meta_to(x, *args, **kwargs):
@@ -409,7 +409,7 @@ def _meta_movedim(x, src, dst):
 
 
 def _meta_index(x, indices):
-    """aten::index — advanced indexing with a list of optional index tensors.
+    """aten::index - advanced indexing with a list of optional index tensors.
 
     Single index tensor on dim d: x[..., idx, ...] via index_select; output
     shape = x.shape[:d] + idx.shape + x.shape[d+1:].
@@ -419,7 +419,7 @@ def _meta_index(x, indices):
     The CLIP text pooler is exactly this: last_hidden_state[arange(B),
     input_ids.argmax(-1)] picks the EOS token per batch → [B, hidden]. The old
     loop returned after the FIRST index tensor, so it kept all 77 text tokens
-    ([1,77,768]) instead of pooling to [1,768] — which then broadcast the 77
+    ([1,77,768]) instead of pooling to [1,768] - which then broadcast the 77
     dim through the FLUX/Flex temb (silu::3 [1,77,3072] → addmm [1,77,18432] →
     split(dim=1) yields 0 chunks → adaLN slice crash). Implement the joint
     select via a flat row-major index over the consecutive indexed dims.
@@ -435,14 +435,14 @@ def _meta_index(x, indices):
         return x
 
     if len(present) == 1:
-        # Single advanced index — unchanged behaviour (byte-identical path).
+        # Single advanced index - unchanged behaviour (byte-identical path).
         dim, idx = present[0]
         _idx_dtn = str(getattr(idx, "dtype", "")).lower()
         if (("bool" in _idx_dtn or "uint8" in _idx_dtn)
                 and dim == 0 and idx.ndim >= 1
                 and list(idx.shape) == list(x.shape[:idx.ndim])):
             # Boolean-mask advanced indexing: x[mask] gathers the rows
-            # where the leading-dim-prefix mask is True —
+            # where the leading-dim-prefix mask is True -
             # x.flatten(masked dims)[nonzero(mask.flatten())]. The
             # DeepStack injection read (hidden[visual_pos_masks, :]).
             # Deterministic compaction; integer masks keep the historic
@@ -455,7 +455,7 @@ def _meta_index(x, indices):
             rows = _nbx_index_wrappers.nonzero_1d_wrapper(idx.reshape([flat_rows]))
             if int(rows.shape[0]) == 0:
                 # All-False mask (the text-mode empty-visual stub path):
-                # a [0, tail...] gather — allocated directly, the select
+                # a [0, tail...] gather - allocated directly, the select
                 # kernel has no zero-length grid.
                 from nbxtensor.tensor import Tensor
                 import nbxtensor.tensor as _nt
@@ -483,7 +483,7 @@ def _meta_index(x, indices):
     if any(list(t.shape) != base_shape for t in idx_tensors[1:]):
         # PyTorch broadcasts differing index shapes together (right-aligned,
         # size-1 dims stretch). First real consumer: the T5 attention-mask
-        # application built with a pad-realistic stimulus (Allegro) —
+        # application built with a pad-realistic stimulus (Allegro) -
         # extended_mask indexing uses [(1,1,1,1), (1,1,1,512)]. Compute the
         # common broadcast shape, expand every index (Tensor.expand is a
         # zero-copy stride view), and fall through to the joint flat-select.
@@ -501,7 +501,7 @@ def _meta_index(x, indices):
                     f"{[t.shape for t in idx_tensors]}")
             bshape.append(sizes_ax.pop() if sizes_ax else 1)
         # contiguous() after expand: the stride-0 view feeds reshape(-1)
-        # below (flat-indexed path) — the mandatory contiguous-guard
+        # below (flat-indexed path) - the mandatory contiguous-guard
         # (no-op for already-contiguous tensors via the early-return).
         idx_tensors = [
             t.reshape(*([1] * (ndim - t.ndim) + list(t.shape)))
@@ -513,7 +513,7 @@ def _meta_index(x, indices):
     # Row-major flat index across the consecutive indexed dims:
     # flat = ((i0)*n1 + i1)*n2 + i2 ...   (ni = x.shape[indexed dim])
     sizes = [x.shape[d] for d in dims]
-    # torch semantics: negative entries count from the end of THEIR dim —
+    # torch semantics: negative entries count from the end of THEIR dim -
     # wrap each index before the row-major flatten (a raw negative would
     # corrupt the joint offset; the single-dim gather wraps in-kernel).
     flats = [_nbx_elementwise_wrappers.remainder_wrapper(t.reshape(-1), int(sz)) for t, sz in zip(idx_tensors, sizes)]
@@ -540,7 +540,7 @@ def _meta_sdpa_efficient(*args, **kwargs):
     ``scale``→[7]. The plain-SDPA wrapper expects
     ``(q, k, v, attn_mask, dropout_p, is_causal, scale)``, so a *direct*
     positional call mis-reads ``is_causal`` (from ``dropout_p``) and ``scale``
-    (from ``is_causal``) — silently dropping the decoder's causal mask and
+    (from ``is_causal``) - silently dropping the decoder's causal mask and
     using scale=1.0. Invisible at seq_len=1 (single-element softmax), it
     corrupts every seq_len>=2 forward (constant-token garbage on whisper).
 
@@ -591,7 +591,7 @@ def _meta_weight_norm(v, g, dim=0, **kwargs):
 
 
 # ============================================================================
-# CREATION OPS — ATen signatures, Triton fill kernel, Tensor allocation
+# CREATION OPS - ATen signatures, Triton fill kernel, Tensor allocation
 #
 # Reference: FlagGems ops/{ones,zeros,full,arange}.py
 # Signatures match aten::ones, aten::zeros, etc.
@@ -623,7 +623,7 @@ def _nt_mod():
 
 
 def _create_ones(*args, **kwargs):
-    """aten::ones — fill with 1.0 via Triton fill kernel."""
+    """aten::ones - fill with 1.0 via Triton fill kernel."""
     from nbxtensor._impl.ops.fill_op import fill_kernel
     size, dtype, device = _extract_creation_args(args, kwargs)
     out = _nt_mod().empty(size, dtype=dtype, device=device)
@@ -635,13 +635,13 @@ def _create_ones(*args, **kwargs):
 
 
 def _create_zeros(*args, **kwargs):
-    """aten::zeros — cudaMemset zero."""
+    """aten::zeros - cudaMemset zero."""
     size, dtype, device = _extract_creation_args(args, kwargs)
     return _nt_mod().zeros(size, dtype=dtype, device=device)
 
 
 def _create_empty(*args, **kwargs):
-    """aten::empty — uninitialized allocation."""
+    """aten::empty - uninitialized allocation."""
     if len(args) == 1 and not kwargs:
         return _nt_mod().empty(args[0])
     size, dtype, device = _extract_creation_args(args, kwargs)
@@ -649,7 +649,7 @@ def _create_empty(*args, **kwargs):
 
 
 def _create_full(*args, **kwargs):
-    """aten::full — fill with arbitrary value via Triton fill kernel."""
+    """aten::full - fill with arbitrary value via Triton fill kernel."""
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
@@ -666,7 +666,7 @@ def _create_full(*args, **kwargs):
 
 
 def _create_scalar_tensor(value=0, **kwargs):
-    """aten::scalar_tensor — single-element tensor."""
+    """aten::scalar_tensor - single-element tensor."""
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
@@ -680,9 +680,9 @@ def _create_scalar_tensor(value=0, **kwargs):
 
 def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
                    layout=None, device=None, pin_memory=None, **kwargs):
-    """aten::arange — sequential values via Triton kernel.
+    """aten::arange - sequential values via Triton kernel.
 
-    Reference: FlagGems ops/arange.py — uses triton arange_func kernel.
+    Reference: FlagGems ops/arange.py - uses triton arange_func kernel.
     """
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
@@ -754,9 +754,9 @@ def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
 
 def _create_linspace(start, end, steps, *, dtype=None, layout=None,
                      device=None, pin_memory=None, **kwargs):
-    """aten::linspace — evenly spaced values via Triton kernel.
+    """aten::linspace - evenly spaced values via Triton kernel.
 
-    Reference: FlagGems ops/linspace.py — bidirectional kernel
+    Reference: FlagGems ops/linspace.py - bidirectional kernel
     (`kernels/ops/linspace_op.py`), forward from start for the first
     half and backward from end for the second half so both endpoints
     are exact (matches torch.linspace semantics).
@@ -880,7 +880,7 @@ def _build_op_map() -> Dict[str, Callable]:
 
     ops = {
         # =================================================================
-        # COMPUTE OPS — Triton GPU kernels (wrappers.py)
+        # COMPUTE OPS - Triton GPU kernels (wrappers.py)
         # =================================================================
 
         # --- Activations ---
@@ -997,7 +997,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "adaptive_avg_pool2d": _nbx_conv_wrappers.adaptive_avg_pool2d_wrapper,
         "avg_pool2d": _nbx_conv_wrappers.avg_pool2d_wrapper,
         "max_pool2d": _nbx_conv_wrappers.max_pool2d_wrapper,
-        # with_indices variants return (values, indices) tuples — the
+        # with_indices variants return (values, indices) tuples - the
         # sequence binds them to ::out_0 / ::out_1.
         "max_pool2d_with_indices": (
             lambda x, kernel_size, stride=None, padding=0, dilation=1,
@@ -1128,12 +1128,12 @@ def _build_op_map() -> Dict[str, Callable]:
         # --- Complex ---
         "angle": _nbx_elementwise_wrappers.angle_wrapper,
 
-        # Attention — Dao-AILab Flash Attention v2 Triton kernel
+        # Attention - Dao-AILab Flash Attention v2 Triton kernel
         "scaled_dot_product_attention": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
         "_scaled_dot_product_attention": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
         # Fused-backend variants have a shifted positional signature
         # (extra compute_log_sumexp / return_debug_mask arg). Route through the
-        # remap shim so is_causal / scale read from the right slots — mirrors
+        # remap shim so is_causal / scale read from the right slots - mirrors
         # triton_sequential (sequential.py:198) for R30 symmetry.
         # CAVEAT: _meta_sdpa_efficient reads is_causal from arg[6], correct for
         # efficient + cudnn. The flash variant actually carries is_causal at
@@ -1151,7 +1151,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "unfold_backward": _nbx_conv_wrappers.unfold_backward_wrapper,
 
         # =================================================================
-        # METADATA OPS — CPU stride math, Tensor methods
+        # METADATA OPS - CPU stride math, Tensor methods
         # =================================================================
 
         # View/reshape
@@ -1178,7 +1178,7 @@ def _build_op_map() -> Dict[str, Callable]:
         # below (narrow-based multi-output tuple). A historical
         # `"split_with_sizes": _meta_slice  # simplified` entry sat here and
         # was only harmless because the later duplicate key in this same
-        # dict literal shadowed it — removed so a reorder can never
+        # dict literal shadowed it - removed so a reorder can never
         # resurrect the wrong (single-output, wrong-signature) binding
         # (P-TRITON-MLA: the MLA q nope/rope split [128, 64] rides on the
         # narrow-based binding).
@@ -1212,7 +1212,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "int": lambda x: x.int(),
         "long": lambda x: x.long(),
 
-        # Math rounding ops — proper Triton kernels
+        # Math rounding ops - proper Triton kernels
         "floor": _nbx_elementwise_wrappers.floor_wrapper,
         "ceil": _nbx_elementwise_wrappers.ceil_wrapper,
 
@@ -1226,7 +1226,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "_local_scalar_dense": _meta_select_item,
         "equal": _meta_equal,
 
-        # Complex views — real reinterprets (complex64 ↔ float[..,2]), see
+        # Complex views - real reinterprets (complex64 ↔ float[..,2]), see
         # Tensor.view_as_real/view_as_complex/.real/.imag.
         "view_as_real": lambda x: x.view_as_real(),
         "view_as_complex": lambda x: x.view_as_complex(),
@@ -1243,13 +1243,13 @@ def _build_op_map() -> Dict[str, Callable]:
         # Broadcast
         "broadcast_tensors": _nbx_shape_wrappers.broadcast_tensors_wrapper,
 
-        # Advanced indexing — aten::index(tensor, [idx0, idx1, ...])
+        # Advanced indexing - aten::index(tensor, [idx0, idx1, ...])
         "index": _meta_index,
         "index_put": _nbx_index_wrappers.index_put_wrapper,
         "index_put_": _nbx_index_wrappers.index_put_wrapper,
 
         # Split/chunk (use narrow internally). torch.split semantics:
-        # ceil(shape/size) chunks, the LAST carries the remainder — the
+        # ceil(shape/size) chunks, the LAST carries the remainder - the
         # floor-division form returned an EMPTY tuple whenever
         # split_size > shape[dim] (the audio stem's conv_chunksize 500
         # over 5 windows → None into the first convolution) and silently
@@ -1280,7 +1280,7 @@ def _build_op_map() -> Dict[str, Callable]:
 
 
 # ============================================================================
-# PUBLIC API — ONE function, ONE path
+# PUBLIC API - ONE function, ONE path
 # ============================================================================
 
 def dispatch(op_type: str) -> Optional[Callable]:

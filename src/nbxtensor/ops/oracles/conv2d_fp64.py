@@ -1,4 +1,4 @@
-"""The convolution family's float64 reference — the screen's uncovered 11.5%.
+"""The convolution family's float64 reference - the screen's uncovered 11.5%.
 
 WHY THIS FAMILY AND NOT ANOTHER
 --------------------------------
@@ -8,7 +8,7 @@ keys the screen oracle covers 6 336 (88.5%), and the 822 it does not are exactly
 Full count: `docs/reference/owed-proofs.md` item 3.
 
 Without a reference, those keys are decided by a consensus vote, and a vote has
-two failure modes it cannot see — a majority wrong in the same way, and a
+two failure modes it cannot see - a majority wrong in the same way, and a
 unanimous space that is wrong. Both were measured on another backend: four
 `addmm` shapes where the emitted code declared `alpha`/`beta` as `int`, every
 candidate wrong identically, the vote unanimous, and the bare screen seating a
@@ -19,7 +19,7 @@ WHAT MAKES A REFERENCE A REFERENCE
 -----------------------------------
 It must not share an implementation with the thing it checks. So: pure numpy in
 float64, no Triton, no torch, and the arithmetic written out rather than
-delegated. It is slow and that is irrelevant — it runs once per shape, inside a
+delegated. It is slow and that is irrelevant - it runs once per shape, inside a
 screen that already refuses to look at anything over the profile's byte budget.
 
 The kernels' signatures make this tractable: every dimension, every stride and
@@ -38,7 +38,7 @@ HOW IT REFUSES
 --------------
 Silence, never a guess. An operand that cannot be read here, a declared extent
 that contradicts the array it names, an output extent that does not follow from
-the inputs — each returns None, and the screen then says out loud that this key
+the inputs - each returns None, and the screen then says out loud that this key
 is unscreened. A reference that answers when it should not is worse than none:
 it turns healthy work into a loud stop, and a refusal reads as vigilance.
 """
@@ -111,7 +111,7 @@ def receptive_slab(h: int, wd: int, k_h: int, k_w: int, *, stride, padding, dila
     Returns `((u0, u1, v0, v1), (top, bottom, left, right))`: the UNPADDED input rows `u0:u1`
     and columns `v0:v1` the window's receptive field covers, and the zero padding to put back
     around that slab so the tap loop below sees the same coordinates it would see on the whole
-    padded input. One arithmetic for the certifier and the runtime screen — written twice it
+    padded input. One arithmetic for the certifier and the runtime screen - written twice it
     would be two places to be wrong.
     """
     r0, r1, c0, c1 = window
@@ -134,13 +134,13 @@ def conv2d_reference_window(x, w: np.ndarray, *, stride: Sequence[int], padding:
     `out[n_idx, :, r0:r1, c0:c1]`, exact on every position of it, reading ONLY its receptive
     field. `window=None` is the whole output.
 
-    The input arrives either as a host array `x` or — when `slab_of` is given — through a reader
+    The input arrives either as a host array `x` or - when `slab_of` is given - through a reader
     `slab_of(n0, n1, u0, u1, v0, v1) -> float64 [n1-n0, Cin, u1-u0, v1-v0]` that fetches just the
     slab, with `shape` naming the whole input's `[N, Cin, H, W]`. The reader is what bounds the
     runtime screen: a 128-channel 2048x1024 input is 2.1 GB in float64 whole (the reference Apple Silicon host's 27.5 GB
     footprint, 2026-09-25) and a few megabytes as the slab of a few output rows.
 
-    One BLAS product per tap, the depthwise case as one broadcast product per tap — the
+    One BLAS product per tap, the depthwise case as one broadcast product per tap - the
     certifier's arithmetic since 2026-09-07, now the one copy of it.
     """
     w = np.asarray(w, dtype=np.float64)
@@ -200,7 +200,7 @@ def _row_segments(rows, c_out: int, oh: int):
 
     One segment per `(n, c)` run, never a widening: a window that straddles a channel used to
     be widened to every row of the element (`(0, oh)`), whose receptive field is the WHOLE
-    input — for a 128 x 2048 x 1024 input the 2.1 GB of float64 this file exists to avoid,
+    input - for a 128 x 2048 x 1024 input the 2.1 GB of float64 this file exists to avoid,
     reachable by window position alone (the guardian, 2026-09-26). The bound must not depend
     on where the windows fall."""
     r0, r1 = int(rows[0]), int(rows[1])
@@ -216,7 +216,7 @@ def _row_segments(rows, c_out: int, oh: int):
 
 def _conv_geometry(named: dict):
     """The `[N, Cin, H, W]` input, `[Cout, Cin/groups, KH, KW]` weight shape, stride, padding,
-    dilation, groups and declared output extents of `conv2d_forward_kernel`'s named arguments —
+    dilation, groups and declared output extents of `conv2d_forward_kernel`'s named arguments -
     refusing, with the reason, a declaration that contradicts the formula."""
     shape = (int(named["batch_dim"]), int(named["in_feat_dim"]),
              int(named["in_height"]), int(named["in_width"]))
@@ -267,7 +267,7 @@ def _rows_of(geometry, slab_of, weight_f64, rows) -> np.ndarray:
 
 def conv2d_rows(named: dict, slab_of, weight_f64, rows) -> np.ndarray:
     """The reference for the flat output rows `rows = (r0, r1)` of `conv2d_forward_kernel`,
-    the output read as `[N*Cout*Ho, Wo]` — the form the runtime screen windows every kernel in.
+    the output read as `[N*Cout*Ho, Wo]` - the form the runtime screen windows every kernel in.
     Reads only the receptive field of those rows through `slab_of`. Raises `ValueError` with
     the reason when it cannot: a declaration that contradicts the arrays it names is a finding
     the screen must say out loud, never a silent consensus."""
@@ -281,9 +281,9 @@ def depthwise_rows(named: dict, slab_of, weight_f64, rows) -> np.ndarray:
 
 def _row_bytes_of(geometry) -> int:
     """What ONE flat output row costs the reference on the host, from the geometry: the slab of
-    input it reads — every input channel, `stride + dilation*(k-1)` input rows (the row and its
+    input it reads - every input channel, `stride + dilation*(k-1)` input rows (the row and its
     halo), the full input width, 8 bytes an element, counted TWICE because the slab is padded
-    into a second array — plus the tap patch and the output row. The screen sizes its windows by
+    into a second array - plus the tap patch and the output row. The screen sizes its windows by
     this, not by the output row's own bytes: a 3-channel output row is 24 KB while its
     128-channel receptive field is a megabyte, and a window sized to the former reads
     gigabytes."""
@@ -298,7 +298,7 @@ class RowOracle(NamedTuple):
     """One kernel's row-windowed reference: the rows function, the names of its INPUT and WEIGHT
     arguments, the `[N, C, H, W]` shape of the input from the named arguments, and what one
     flat output row costs the reference on the host. Everything the screen needs to window the
-    kernel is in this row — no branch on the kernel's name lives outside the table."""
+    kernel is in this row - no branch on the kernel's name lives outside the table."""
     rows: Any
     input_name: str
     weight_name: str
@@ -366,7 +366,7 @@ def _read(named: dict, key: str, to_f64) -> Optional[np.ndarray]:
 def conv2d_from_args(named: dict, to_f64) -> Optional[np.ndarray]:
     """The reference output for `conv2d_forward_kernel`, or None.
 
-    `to_f64` is the caller's one host-copy path — the provider owns it, because
+    `to_f64` is the caller's one host-copy path - the provider owns it, because
     reading device memory correctly is a question this module must not answer
     twice (a raw device read was measured returning bytes a kernel had not yet
     landed, and it contradicted every correct candidate as loudly as a wrong

@@ -25,8 +25,8 @@ tracked in `triton/triton_cpu_coverage_gaps.md`. The
 dispatcher to decide whether to refuse a fp16 launch with a clear
 message or fall through to a documented escalation path.
 
-R34 (model-agnostic) preserved — nothing in this module is keyed on
-model name. R33 (zero-torch in triton) preserved — this module does
+R34 (model-agnostic) preserved - nothing in this module is keyed on
+model name. R33 (zero-torch in triton) preserved - this module does
 not import torch, even at boundary.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ from __future__ import annotations
 import os
 
 
-# Marker constants — read by the triton-CPU dispatcher path to gate
+# Marker constants - read by the triton-CPU dispatcher path to gate
 # launches that are known to fail or drift on the current upstream.
 # These exist so a future P-TRITON-CPU-FP16-UPSTREAM-FOLLOWUP can flip
 # them in one place when the upstream issues close.
@@ -61,7 +61,7 @@ def _is_cpu_only_profile() -> bool:
     Everything else is asked of the engine's own detection, which knows
     CUDA, ROCm and Metal, rather than of `libcuda.so.1`. Loading that
     library was the whole test until 2026-09-06, and on an Apple machine it
-    fails for the ordinary reason that there is no NVIDIA driver — so
+    fails for the ordinary reason that there is no NVIDIA driver - so
     `--triton` refused a real GPU as "CPU-only" and told the user to build
     triton-cpu. The question this function asks is "has this run a GPU",
     and one vendor's driver is not that question.
@@ -74,7 +74,7 @@ def _is_cpu_only_profile() -> bool:
         gpu_backend()
         return False
     except Exception:
-        # No backend resolved at all — genuinely CPU-only. The detection
+        # No backend resolved at all - genuinely CPU-only. The detection
         # raises rather than returning a sentinel, which is the answer.
         return True
 
@@ -115,7 +115,7 @@ def ensure_triton_cpu_or_raise() -> None:
         that already works on CPU without any extra install.
     """
     if not _is_cpu_only_profile():
-        return  # GPU visible — standard triton path.
+        return  # GPU visible - standard triton path.
     if _triton_cpu_available():
         # Pre-set the env var so the triton runtime picks the CPU
         # backend at first driver query. Must happen BEFORE any

@@ -1,7 +1,7 @@
 """The guard's canary (`ops/ew_proof.py`): a kernel that writes ONE element past its output, on purpose.
 
 Before a run's first element-wise proof, the proof runs this kernel on its synthetic launches, against the guard, in
-the worker: the overrun MUST be seen — a device fault on CUDA (the unmapped granule after a `memory.vmm.GuardedRange`:
+the worker: the overrun MUST be seen - a device fault on CUDA (the unmapped granule after a `memory.vmm.GuardedRange`:
 an illegal address, 700), a shader-validation report on Metal. A canary that is not seen means the guard does not
 guard on this device: the proof says "unguarded" and proves nothing there."""
 import triton

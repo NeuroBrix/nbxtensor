@@ -1,4 +1,4 @@
-"""Floor — pure @triton.jit kernel."""
+"""Floor - pure @triton.jit kernel."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -12,7 +12,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 @kernel_identity("floor.round_half_even")
 @triton.jit
 def _round_half_even(x):
-    """Round to nearest, ties to even — what torch.round and libm nearbyint do.
+    """Round to nearest, ties to even - what torch.round and libm nearbyint do.
 
     Built from `tl.floor` because Triton 3.8.0 exposes no portable `round`,
     `rint` or `nearbyint`; the only implementation available was
@@ -25,11 +25,11 @@ def _round_half_even(x):
     odd = (r - tl.floor(r * 0.5) * 2.0) != 0.0
     out = tl.where(tie & odd, r - 1.0, r)
     # A zero result keeps the SIGN of its input: round(-0.5) is -0.0, and so are
-    # round(-0.3) and round(-0.0). `floor(x + 0.5)` cannot produce -0.0 at all —
-    # it maps every x in (-0.5, 0] to +0.0 — so the sign is restored here. The
+    # round(-0.3) and round(-0.0). `floor(x + 0.5)` cannot produce -0.0 at all -
+    # it maps every x in (-0.5, 0] to +0.0 - so the sign is restored here. The
     # reference GPU host measured this on CUDA against an fp64 oracle: round(-0.5) gave +0.0
     # where main and the oracle give -0.0. The ties were already right; only the
-    # sign was lost, and a sign of zero is not cosmetic — it is what tells a
+    # sign was lost, and a sign of zero is not cosmetic - it is what tells a
     # downstream divide which infinity to produce.
     #
     # Read from the sign bit rather than from `x < 0`, which is false for -0.0:
@@ -48,9 +48,9 @@ def _round_half_even(x):
 
 
 # Triton's floor / ceil / trunc take fp32 or fp64 only ("Expected dtype
-# ['fp32', 'fp64'] but got fp16" — parakeet --triton, 2026-09-05). A half
-# input is rounded in fp32 — exact: every half value is an fp32 value and
-# the integer result is representable — and stored back in its own dtype;
+# ['fp32', 'fp64'] but got fp16" - parakeet --triton, 2026-09-05). A half
+# input is rounded in fp32 - exact: every half value is an fp32 value and
+# the integer result is representable - and stored back in its own dtype;
 # fp32 inputs take the same path unchanged.
 @tile_independent
 @kernel_identity("floor.forward")

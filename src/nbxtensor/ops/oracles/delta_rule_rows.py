@@ -102,7 +102,7 @@ ROWS = {"gated_delta_rule_chunked.prepare": prepare_rows,
 
 def row_bytes(kernel: str, named: Dict[str, Any]) -> int:
     """What one main-output row costs its reference on the host, in float64 bytes: a token row (prepare, output) its
-    operands' and its output's elements plus its share of a chunk's state (output) — a window aligned to a chunk may
+    operands' and its output's elements plus its share of a chunk's state (output) - a window aligned to a chunk may
     add a chunk; a state row the whole length of its head's operands over the dk rows of that head."""
     if kernel == "gated_delta_rule_chunked.state":
         _B, L, _Hv, dk = _shape(named["w_ptr"])

@@ -17,24 +17,24 @@ from nbxtensor.backend import runtime as _rt
 # so a `tt.assert` in the IR is by construction one the author demanded.
 #
 # CUDA and ROCm halt the thread at the assert and the next sync raises. The
-# Metal backend COMPUTES the predicate and then discards it — measured
+# Metal backend COMPUTES the predicate and then discards it - measured
 # 2026-09-10: with debug=True the generated MSL carries `mask_5 = idx < 2`
 # and never reads it. The guard is paid for in registers and not delivered,
 # so a kernel whose only bounds check is that assert performs the very access
 # the assert was there to prevent (`index_put` wrote 8 floats past the end of
 # a 24-float tensor; `embedding` read past the end of the weight).
 #
-# This is a capability, not a vendor test — adding a backend is adding a row.
-# xpu (Intel, Level Zero): not measured on a card — False until a launch proves an assert stops the kernel.
+# This is a capability, not a vendor test - adding a backend is adding a row.
+# xpu (Intel, Level Zero): not measured on a card - False until a launch proves an assert stops the kernel.
 _BACKEND_TRAPS_ON_DEVICE_ASSERT = {"cuda": True, "hip": True, "xpu": False, "metal": False}
 
 # Whether a kernel can load a device ADDRESS out of a tensor and then read
-# through it — the [E] int64 pointer table that lets one launch reach every
+# through it - the [E] int64 pointer table that lets one launch reach every
 # expert's weights instead of one launch per expert.
 #
 # Measured 2026-09-17 on triton-ext (M4 Pro, Toolchain 27) with a control that
-# differs by the one variable — whether the address arrives AS a pointer or as
-# an integer to be converted — and in BOTH Triton spellings, because they are
+# differs by the one variable - whether the address arrives AS a pointer or as
+# an integer to be converted - and in BOTH Triton spellings, because they are
 # different constructs and cannot be assumed to share a fate:
 #
 #     control  (pointer as a pointer)       : nonzero 256/256   correct
@@ -48,16 +48,16 @@ _BACKEND_TRAPS_ON_DEVICE_ASSERT = {"cuda": True, "hip": True, "xpu": False, "met
 #
 # It is recorded HERE because the engine cannot catch what is never raised: a
 # band that cannot address its experts has to refuse by name, and a refusal
-# needs a fact to stand on. This is a capability, not a vendor test — adding a
+# needs a fact to stand on. This is a capability, not a vendor test - adding a
 # backend is adding a row.
-# xpu: not measured on a card — False (the band refuses by name) until a launch reads through a loaded address.
+# xpu: not measured on a card - False (the band refuses by name) until a launch reads through a loaded address.
 _BACKEND_LOADS_POINTERS_FROM_MEMORY = {"cuda": True, "hip": True, "xpu": False, "metal": False}
-# Whether a tensor's `data_ptr()` is the address a KERNEL dereferences — what a launch over a table of `data_ptr()`
+# Whether a tensor's `data_ptr()` is the address a KERNEL dereferences - what a launch over a table of `data_ptr()`
 # values (the expert store's residency on the card, `ops/moe_device_residency`) stands on.
-#   cuda, hip: yes — one address space for the host's handle and the kernel (the residency's device test, V100).
-#   metal:     no  — `data_ptr()` is the CPU mapping; a kernel reads a pinned wrap's GPU address, handed by the
+#   cuda, hip: yes - one address space for the host's handle and the kernel (the residency's device test, V100).
+#   metal:     no  - `data_ptr()` is the CPU mapping; a kernel reads a pinned wrap's GPU address, handed by the
 #              launcher (`triton_ext_driver.pinned_gpu_address`), and a raw launch refuses a tensor it did not wrap.
-#   xpu:       no  — its kernels load no address from memory at all (the row above), so no table of them is read.
+#   xpu:       no  - its kernels load no address from memory at all (the row above), so no table of them is read.
 # A different question from the row above: Metal loads an address from memory (declared by its launcher) and still
 # answers no here. Adding a backend is adding a row.
 _BACKEND_KERNELS_READ_DATA_PTR = {"cuda": True, "hip": True, "xpu": False, "metal": False}
@@ -72,7 +72,7 @@ _BACKEND_KERNELS_READ_DATA_PTR = {"cuda": True, "hip": True, "xpu": False, "meta
 # The answer is the CALLER's to give (`set_backend_has_fp64`), not a table here: it is a fact
 # about the hardware the caller declares once (NeuroBrix: the vendor profile's
 # `precision.kernels_carry_fp64.triton`, bound by `kernels.wrappers.set_hardware_profile`).
-# Unset, a question that needs it is refused — a float64 element is never assumed readable.
+# Unset, a question that needs it is refused - a float64 element is never assumed readable.
 _BACKEND_HAS_FP64 = None
 
 
@@ -105,7 +105,7 @@ def backend_has_fp64() -> bool:
 #
 # Sixteen wastes half a Q tile at seqlen_q=1. A refusal wastes the model.
 #
-# This is a capability, not a vendor test — adding a backend is adding a row.
+# This is a capability, not a vendor test - adding a backend is adding a row.
 _BACKEND_FA_MIN_TILE = {"cuda": 16, "hip": 16, "xpu": 16, "metal": 32}   # xpu: analytical, owed (owed-proofs 2026-11-06)
 
 
@@ -194,8 +194,8 @@ def backend_loads_pointers_from_memory() -> bool:
     `pinned_addresses` (proven against an fp64 oracle,
     test_the_moe_table_reads_through_a_pinned_scope, 2026-09-20; the archived
     fork had no such scope and the same load returned zeros with nothing
-    raised — the measured defect this gate refuses). So the metal row is a
-    SELECTION read, not a constant — and the selection is the engine's, so the
+    raised - the measured defect this gate refuses). So the metal row is a
+    SELECTION read, not a constant - and the selection is the engine's, so the
     engine DECLARES it here on every Metal run's entry
     (`triton/metal_backend.ensure_triton_metal_or_raise`); undeclared, the table's
     False stands until a launcher proves its own lifetime contract. Until

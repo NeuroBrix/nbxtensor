@@ -1,4 +1,4 @@
-"""unfold_backward (overlap-add) — pure @triton.jit kernel.
+"""unfold_backward (overlap-add) - pure @triton.jit kernel.
 
 aten::unfold_backward is the gradient of `Tensor.unfold`: it scatter-adds the
 unfolded frames back into the original signal, so overlapping positions are

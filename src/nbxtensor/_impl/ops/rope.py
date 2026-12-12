@@ -1,14 +1,14 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from Liger-Kernel (BSD-2-Clause), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""RoPE (Rotary Position Embedding) — pure @triton.jit kernels.
+"""RoPE (Rotary Position Embedding) - pure @triton.jit kernels.
 
 Fused forward kernel: applies rotary embedding in-place to Q and K.
 HuggingFace Llama/Mistral style: split-half rotation (not interleaved).
 Extracted from Liger-Kernel (BSD-2-Clause; THIRD_PARTY_NOTICES.md).
 
 Layout:
-    q: (bsz, seq_len, n_q_heads, head_dim)  — physical (transposed from [B,H,S,D])
+    q: (bsz, seq_len, n_q_heads, head_dim)  - physical (transposed from [B,H,S,D])
     k: (bsz, seq_len, n_kv_heads, head_dim)
     cos: (1|bsz, seq_len, head_dim)
     sin: (1|bsz, seq_len, head_dim)
@@ -55,7 +55,7 @@ def rope_forward_kernel(
     BLOCK_SIZE: tl.constexpr,
     BACKWARD_PASS: tl.constexpr = False,
 ):
-    """Fused RoPE kernel — applies rotary embedding in-place to Q and K.
+    """Fused RoPE kernel - applies rotary embedding in-place to Q and K.
 
     Each program instance processes one (batch, seq_position) pair across
     all Q heads and K heads simultaneously. The rotation formula is:
@@ -86,7 +86,7 @@ def rope_forward_kernel(
         batch_idx * (sl * sin_row_stride) + cos_row_idx * sin_row_stride,
     )
 
-    # Load cos/sin (only need left half — right half is identical)
+    # Load cos/sin (only need left half - right half is identical)
     cos_offsets = tl.arange(0, pad_hd // 2)
     cos_mask = cos_offsets < hd // 2
     # A table WIDER than Q is rounded to Q's dtype on load (round-to-nearest,
@@ -137,10 +137,10 @@ def rope_forward_kernel(
         # Forward: y = [x1, x2] * [cos, cos] + [-x2, x1] * [sin, sin]
         # The plain expression, as the backend contracts it per dtype: written
         # with an explicit fma it matched the fp32 path but not the fp16 one
-        # (VibeVoice, 2026-09-07) — the contraction is not the same in both,
+        # (VibeVoice, 2026-09-07) - the contraction is not the same in both,
         # and the bytes of every certified row depend on it staying as it is.
         # A FUSION COMPUTES WHAT ITS CHAIN COMPUTES (project lead 23/11): the traced chain is mul(x, cos),
-        # mul(rotate_half(x), sin), add — three ops, each rounded to the stored dtype. Each product and the sum
+        # mul(rotate_half(x), sin), add - three ops, each rounded to the stored dtype. Each product and the sum
         # are rounded here as the chain rounds them, in the fp32 the element-wise kernels compute in, and the
         # launch compiles with no fp contraction (`enable_fp_fusion=False`): an fma would round once where the
         # chain rounds twice. Before, the plain expression differed from the chain by one ulp (bf16) and its

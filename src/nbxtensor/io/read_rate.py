@@ -1,4 +1,4 @@
-"""How fast a machine reads its weight files, by number of parallel reads — the measurement behind a hardware profile's
+"""How fast a machine reads its weight files, by number of parallel reads - the measurement behind a hardware profile's
 I/O worker count (`measure`). The reads are the loaders' own: pieces of `PIECE` bytes through `os.preadv` from a pool
 of threads (`nbxtensor.io.safetensors.read_bytes`). Each trial evicts the files' cached pages first and bypasses the
 cache while it reads (macOS `msync(MS_INVALIDATE)` + `F_NOCACHE`; Linux `posix_fadvise(DONTNEED)`), so the rate is the
@@ -135,7 +135,7 @@ def choose(rates, within: float) -> int:
 def measure(files: Sequence[str], max_bytes: int, max_workers: int, within: float = 0.05) -> Dict[str, object]:
     """Rates (bytes/s) at 1, 2, 4, ... `max_workers` parallel reads of `files` (at most `max_bytes` per trial), the
     worker count `choose` takes, and whether the storage was steady: the one-worker trial is run first and last, and a
-    gap past `within` between them makes `steady` False — such a measure is not to be recorded."""
+    gap past `within` between them makes `steady` False - such a measure is not to be recorded."""
     ps, total = pieces(list(files), max_bytes)
     counts: List[int] = []
     n = 1
@@ -176,15 +176,15 @@ def workers_for(directory, witness_dir=None, max_workers: Optional[int] = None,
 
     The files read are `directory`'s largest matching `pattern` (the cache's shards). When it holds none yet, a witness
     of `WITNESS_BYTES` is written in `witness_dir` (a local scratch directory the caller names, on the local cache's
-    storage when there is one) and removed — NEVER in `directory`, which may be a cache shared over a network; with no
+    storage when there is one) and removed - NEVER in `directory`, which may be a cache shared over a network; with no
     `witness_dir`, refused by name. The answer says which storage it read. Counts 1, 2, 4, ... up to `max_workers`
     (the machine's `os.cpu_count()` when not given).
 
     The first trial reads one shard (the largest file, at most `START_BYTES`): a loader reads whole shards, and a
-    shorter trial undervalues parallel reads (64 MiB picked 4 on the rack's RDMA cache, 2 GiB 8/16/16 — the count
+    shorter trial undervalues parallel reads (64 MiB picked 4 on the rack's RDMA cache, 2 GiB 8/16/16 - the count
     the planner prices host memory by is the one a load sees). The trials then grow while the measure is not stable:
     at a given size, up to three measures; when two of them are steady (`measure`'s first/last one-worker check) the
-    answer is their median — one draw fluctuates and a plan prices the count. Otherwise the trial size is quadrupled,
+    answer is their median - one draw fluctuates and a plan prices the count. Otherwise the trial size is quadrupled,
     up to everything the files hold. When no size gives a stable measure, refused by name: never a silent None, never
     a default."""
     from pathlib import Path

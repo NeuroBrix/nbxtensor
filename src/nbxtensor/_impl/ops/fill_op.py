@@ -1,4 +1,4 @@
-"""Fill — pure @triton.jit kernel.
+"""Fill - pure @triton.jit kernel.
 
 Fills a tensor with a scalar value.
 """

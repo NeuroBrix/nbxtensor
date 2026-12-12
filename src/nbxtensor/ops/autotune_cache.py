@@ -1,23 +1,23 @@
-"""E2-full — persistable autotune-config artifact (scoping §Phase 4a.4).
+"""E2-full - persistable autotune-config artifact (scoping §Phase 4a.4).
 
 Triton's own disk cache (`cache_results=True`) persists autotune
-selections keyed by SOURCE HASH — any kernel-file edit invalidates it
+selections keyed by SOURCE HASH - any kernel-file edit invalidates it
 and the next run re-benches (the battery kernel-edit false-RED class,
 and a run-to-run timing-variance surface). This module captures the
-SELECTED configs keyed by OUR fingerprint — (kernel qualname,
-autotune-key literal, arch) — and seeds them back into the Autotuner
+SELECTED configs keyed by OUR fingerprint - (kernel qualname,
+autotune-key literal, arch) - and seeds them back into the Autotuner
 in-memory caches, immune to source-hash invalidation:
 
   capture()  after a warmed pass (the replay recording pass), walk the
              five sanctioned Autotuner kernels (mm/bmm/addmm/conv2d/
-             depthwise — the Phase 1.5 scope) and merge their selected
+             depthwise - the Phase 1.5 scope) and merge their selected
              configs into the artifact.
   seed_late() lazily on first launch per kernel, insert stored configs
              into that Autotuner's cache: a hit means run() never benches
              (`seed()` remains for `tuning.py`'s public API).
 
 R33: imports triton + stdlib only. The artifact is an optimization,
-never a failure source — every I/O error degrades to "no seed".
+never a failure source - every I/O error degrades to "no seed".
 Storage: <replay cache directory>/autotune_configs_<arch>-<generator>-e<bits epoch>.json; the directory is the application's to give
 (`set_replay_cache_dir`), see `_dir`.
 """
@@ -37,7 +37,7 @@ __all__ = ["set_replay_cache_dir", "arch_fingerprint", "register_kernel_module_p
 _log = logging.getLogger(__name__)
 
 # The machine's replay cache (the producer's accumulation across models, and
-# the correctness screen's exclusions). NEUROBRIX_REPLAY_CACHE relocates it —
+# the correctness screen's exclusions). NEUROBRIX_REPLAY_CACHE relocates it -
 # a gate that needs a truly cold sweep per arm gives every arm its own, else
 # sweep mode seeds the autotuners from here and no arm sweeps (2026-09-06:
 # a screened arm reported "checked 0 key(s)" for exactly this reason).
@@ -61,7 +61,7 @@ def _dir() -> str:
     This was a module global computed at import time. A value frozen at import
     from an environment variable is the same class of defect as a literal
     standing in for a runtime value: whoever imports the module first decides it
-    for the whole process. Measured 2026-09-17 — a test redirecting
+    for the whole process. Measured 2026-09-17 - a test redirecting
     the cache to a tmp path imported this module inside its own
     body, froze the tmp path, and a later test in the same process asserting on
     the real directory failed. monkeypatch restored the env; it could not
@@ -78,13 +78,13 @@ def _dir() -> str:
 #: `importlib.reload` is how the relocation test observes it, and a module
 #: __getattr__ does not survive that cleanly. Everything INSIDE this module
 #: calls `_dir()` instead, so a process that changes the environment after
-#: import writes where the environment now says — which is what a test
+#: import writes where the environment now says - which is what a test
 #: redirecting it to a tmp path needs, and what a later test reading the real
 #: directory needs too.
 _DIR = _dir()
 
 # The sanctioned autotune surface (Phase 1.5 doctrine: mm/bmm/addmm/
-# conv2d only) — explicit list, not a gc walk. A new autotuned kernel
+# conv2d only) - explicit list, not a gc walk. A new autotuned kernel
 # is added here the day its autotune exception is granted. maintainer
 # ruling 2026-08-16: NO autotuner lives outside this regime (the one
 # historical candidate outside it, the FlagGems kernels/utils remnant,
@@ -100,7 +100,7 @@ _KERNEL_SITES = (
     ("nbxtensor._impl.ops.conv2d", "conv2d_forward_kernel"),
     ("nbxtensor._impl.ops.depthwise_conv2d", "depthwise_conv2d_kernel"),
     # workstream 1: certified per key like the five above (the softmax's module is imported with the wrappers; the
-    # matrix-unit flash's only when an attention takes it — a certification before any attention found no tuner)
+    # matrix-unit flash's only when an attention takes it - a certification before any attention found no tuner)
     ("nbxtensor._impl.ops.softmax", "softmax_forward_kernel"),
     ("nbxtensor._impl.ops.flash_attention_m8n8k4", "flash_attention_m8n8k4_kernel"),
     # C3: the tl.dot flash's tile, certified where the profile declares no hand table (`sdpa_thresholds`)
@@ -110,7 +110,7 @@ _KERNEL_SITES = (
 
 def arch_fingerprint() -> Optional[str]:
     """The architecture key a measured or calibrated record is filed under: `device.target_name()`
-    (`<backend>-<arch>`, "cuda-70", "metal-apple-m4-pro"). None when the driver query fails — no fingerprint means NO
+    (`<backend>-<arch>`, "cuda-70", "metal-apple-m4-pro"). None when the driver query fails - no fingerprint means NO
     artifact (capture/seed no-op), never a shared cross-arch bucket
     (an sm_80 config seeded onto sm_70 fails at compile inside a user
     run)."""
@@ -160,7 +160,7 @@ def _artifact_path() -> Optional[str]:
 
     And by the library's BITS EPOCH (`autotune_certified.BITS_EPOCH`): a configuration was chosen
     against the bits of the library that swept it, so after an upgrade that moves the bits the older
-    artifact is never read and its keys autotune again — the replay artifact is no back door around
+    artifact is never read and its keys autotune again - the replay artifact is no back door around
     the certificate's epoch refusal."""
     arch = arch_fingerprint()
     if arch is None:
@@ -200,7 +200,7 @@ def _one_tuner_per_name(named: Dict[str, object], tuner) -> str:
 
 
 def _autotuners() -> Iterator[Tuple[str, object]]:
-    """Every Autotuner the process has loaded from the kernel library — the
+    """Every Autotuner the process has loaded from the kernel library - the
     five sanctioned sites first (imported on demand), then every other kernel
     module already in sys.modules under the library's own prefix (`nbxtensor._impl.ops.`) or one the application registered
     (`register_kernel_module_prefix`). Since 2026-09-05
@@ -286,7 +286,7 @@ def record_screen_exclusions(entries) -> int:
     """Persist configs the correctness screen refused, so a later sweep and its readers see them.
 
     A config excluded for being WRONG and a config that merely lost on speed
-    are indistinguishable in a sweep that records only the winner — and they
+    are indistinguishable in a sweep that records only the winner - and they
     are not the same fact at all. One is a tuning outcome; the other is a
     backend defect with a shape attached.
 
@@ -365,7 +365,7 @@ def capture() -> int:
     # by speed; what it may no longer do is produce a record that reads as a
     # validation. The certified directory is a different path entirely
     # (`config/autotune/`, filled only by `neurobrix autotune certify`), so
-    # nothing here can reach it — this is the mention where it IS recorded.
+    # nothing here can reach it - this is the mention where it IS recorded.
     try:
         from nbxtensor.backend.launcher import adjudicated as _adjudicated, unscreened as _unscreened
         unverified = {(u.kernel, repr(u.key)): u.reason for u in _unscreened()}
@@ -495,7 +495,7 @@ def _stored_by_qual() -> Dict[str, List[Tuple[str, Dict]]]:
 
 
 def seed_late(at) -> int:
-    """The stored entries of ONE tuner — offered once, under `seed()`'s membership gate, using the O(1)
+    """The stored entries of ONE tuner - offered once, under `seed()`'s membership gate, using the O(1)
     `_stored_by_qual()` index. Without it every new process measured late-imported kernels again although the
     artifact held their settings (2026-11-12: 357 stored entries of ten kernels never seeded; every daemon said
     it was measuring). Returns the number seeded."""
@@ -517,7 +517,7 @@ def seed() -> int:
 
     MEMBERSHIP GATE (staleness safety): a stored config is seeded ONLY
     if it is a member of the Autotuner's CURRENT declared config space
-    (kwargs + num_warps + num_stages equality against at.configs) — a
+    (kwargs + num_warps + num_stages equality against at.configs) - a
     member is by definition a config a fresh bench could legally
     select for the current kernel source and current policy. This
     refuses resurrection of configs removed as buggy, refuses configs
@@ -593,7 +593,7 @@ def note_timings(at, key: tuple, timings) -> None:
     """Keep the bench of a key this process just measured: the best time, the
     second-best, and the MARGIN between them. A cache that records only the
     winner cannot say whether the winner was clear or a near-tie the timer
-    could flip on the next run — a gate comparing two sweeps needs exactly
+    could flip on the next run - a gate comparing two sweeps needs exactly
     that to tell a change of choice from noise. Written beside the config by
     `capture()`."""
     if not timings:

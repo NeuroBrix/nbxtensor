@@ -1,5 +1,5 @@
 """Decode attention over the pages of a sequence spilled to host memory (point 10, the mid-decode spill): computed where
-those pages live, never shipped back over the link — FastDecode (arXiv 2403.11421), NEO (MLSys 2025), llama.cpp
+those pages live, never shipped back over the link - FastDecode (arXiv 2403.11421), NEO (MLSys 2025), llama.cpp
 `--no-kv-offload` compute attention next to the KV for the same reason (moving the cache is the bottleneck).
 
 The result is a PARTIAL in the split kernel's own form (ops/paged_decode_attn.py `paged_decode_attn_split_kernel`):
@@ -27,7 +27,7 @@ def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: i
     · n_tokens the positions held (<= cap) · groups = H / H_kv -> (acc [H, D_v], m [H], l [H]) float32.
     No position (n_tokens == 0): m = -inf, l = 0, acc = 0, neutral in the merge. `scores_bytes`: the host memory the
     scores may take at once (a prefill chunk's rows over every spilled position: 32 heads x 512 rows x 196 480 positions
-    were 12.9 GB) — each thread then walks its positions in blocks under its share of it; None: one block a thread."""
+    were 12.9 GB) - each thread then walks its positions in blocks under its share of it; None: one block a thread."""
     heads, d = q.shape
     kv_heads, cap, d_k = k.shape
     d_v = v.shape[2]

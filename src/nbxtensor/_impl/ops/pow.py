@@ -1,4 +1,4 @@
-"""Power — pure @triton.jit kernel."""
+"""Power - pure @triton.jit kernel."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
@@ -28,7 +28,7 @@ def pow_forward_kernel(
     x = tl.load(input_ptr + offset, mask=mask)
     x_fp32 = x.to(tl.float32)
     # `tl.extra.CUDA.libdevice.pow` used to stand here. It is NVIDIA's device
-    # library, and asking any other backend to lower it fails at compile time —
+    # library, and asking any other backend to lower it fails at compile time -
     # measured on triton-ext, Kokoro-82M dying at aten.pow::0 (1, 55, 2048) with
     # "PassManager::run failed", and reproduced with a bare kernel containing no
     # engine code (repro_pow_libdevice_cuda_namespace.py):
@@ -72,7 +72,7 @@ def pow_forward_kernel(
                               _zsign * 0.0,               # +-0
                               _zsign * float("inf")))     # +-inf
     out = tl.where(x_fp32 > 0, _mag, tl.where(x_fp32 < 0, _neg, _zero))
-    # THE EXACT ROUTE FOR A SMALL INTEGER EXPONENT — the branch the comment
+    # THE EXACT ROUTE FOR A SMALL INTEGER EXPONENT - the branch the comment
     # below records as "available rather than taken". Taken on 2026-09-20,
     # because the reference GPU host measured the general route on CUDA against the fp64
     # oracle and it is not a rounding footnote: x**2 lands up to 15 ulps from
@@ -136,7 +136,7 @@ def pow_forward_kernel(
     # BUT IT IS AVOIDABLE, and that is the part worth recording rather than
     # accepting: the cost is inherent to `exp(e * log|x|)`, NOT to `pow`. Every
     # exponent the catalogue uses is a small integer, and for those, repeated
-    # multiplication is 3-64x MORE accurate and no more expensive — one
+    # multiplication is 3-64x MORE accurate and no more expensive - one
     # multiply for e=2 against a log, a multiply and an exp. A `POW_SMALL_INT`
     # constexpr branch would take the exact route at compile time and leave this
     # path for the general case.

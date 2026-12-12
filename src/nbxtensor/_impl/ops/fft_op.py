@@ -1,9 +1,9 @@
-"""FFT — pure @triton.jit Cooley-Tukey radix-2 kernels.
+"""FFT - pure @triton.jit Cooley-Tukey radix-2 kernels.
 
 Implements forward FFT, rfft, and irfft as pure Triton kernels.
 Based on FlagGems PR #1243 (Cooley-Tukey butterfly decomposition).
 
-Algorithm (every row of a [rows, N] batch at once — one launch per step, not per row):
+Algorithm (every row of a [rows, N] batch at once - one launch per step, not per row):
   1. Bit-reversal permutation (reorder input)
   2. log2(N) butterfly stages with twiddle factors
   3. For rfft: take first N//2+1 complex outputs
@@ -105,7 +105,7 @@ def bit_reverse_rows_kernel(
     idx = offs % n
 
     # `rev` is an explicit int64 from the start: a bare 0 is int32, and the loop
-    # re-assigns an int64 into it — Triton refuses a loop-carried type change
+    # re-assigns an int64 into it - Triton refuses a loop-carried type change
     # (found 2026-09-18 by chatterbox's `aten::stft`).
     rev = tl.zeros([BLOCK_SIZE], dtype=tl.int64)
     t = idx
@@ -170,7 +170,7 @@ def fft_stage_rows_kernel(
     first_local = butterfly_group * half_block * 2 + pos_in_group
     second_local = first_local + half_block
     # A lane beyond the last pair, or a pair whose second element lies beyond its row,
-    # reads and writes nothing (no early exit — the portable form is the mask).
+    # reads and writes nothing (no early exit - the portable form is the mask).
     m = (offs < pairs) & (second_local < n)
     first_idx = row * n + first_local
     second_idx = row * n + second_local

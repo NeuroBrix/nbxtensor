@@ -205,7 +205,7 @@ import logging
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
-# gridDim.z architectural bound — 65535 on both CUDA and HIP (an API
+# gridDim.z architectural bound - 65535 on both CUDA and HIP (an API
 # limit shared by every supported arch, not a tunable hardware param).
 # Batched matmul launches put the batch on grid axis 2 and chunk past it.
 _GRID_Z_MAX = 65535
@@ -221,16 +221,16 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     Kernels accumulate in fp32. Three overlapping policies decide the
     *store* dtype:
 
-    1. **Hardware gate — fp16 on pre-Ampere (no native bf16)**: force
+    1. **Hardware gate - fp16 on pre-Ampere (no native bf16)**: force
        fp32 output unconditionally for fp16 inputs. Mirrors what the
-       native DtypeEngine AMP already does on V100/Turing — fp16
+       native DtypeEngine AMP already does on V100/Turing - fp16
        accumulation over K can exceed 65,504 even when per-element
        magnitudes look reasonable, and the store saturates to ±Inf
        which cascades through residual adds (openaudio DualAR
        Apr-2026, Qwen3-30B earlier). On Ampere+ / any bf16-capable
        card this path is a no-op and the legacy M-gated rule applies.
        The flag comes from `PrismProfile.has_native_bf16` via
-       `set_hardware_profile()` — ZERO V100 hardcode, data-driven
+       `set_hardware_profile()` - ZERO V100 hardcode, data-driven
        hardware capability. See the NeuroBrix universal-engine rule
        in the design guide §5.
 
@@ -247,21 +247,21 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     `force_fp32=True` overrides everything (used by bmm for diffusion
     attention on all hardware).
 
-    **Phase 1.5 attempt (2026-05) — REVERTED.** A bypass of hardware
+    **Phase 1.5 attempt (2026-05) - REVERTED.** A bypass of hardware
     gate (1) when `activations_fp16_safe=True` was prototyped on the
     intuition that fp16-safe activations would unlock HMMA-fp16 via
     Triton. Empirical measurement on Sana 1024 (M=2048×2240) refuted
     this: pure fp16 path was 6.52 ms vs 2.82 ms current path (2.3×
     WORSE). Triton fp16×fp16 → fp32 accumulator on Volta does NOT
-    lower to HMMA-fp16 in this kernel — it falls back to fp32
+    lower to HMMA-fp16 in this kernel - it falls back to fp32
     emulation. cuBLAS reaches 0.295 ms via its own dedicated HMMA-fp16
     code path that we cannot replicate by toggling a flag. The
     force_fp32 hardware gate stays unconditional. Real speedup
     requires either a HMMA-tuned Triton kernel OR adopting
-    FlagGems / similar — see Phase 1.5 follow-up.
+    FlagGems / similar - see Phase 1.5 follow-up.
     """
     dt = a.nbx_dtype if hasattr(a, 'nbx_dtype') else a.dtype
-    # The decision is `launch_keys.matmul_out_dtype` — the one the derived census computes keys
+    # The decision is `launch_keys.matmul_out_dtype` - the one the derived census computes keys
     # with (NBX_FORCE_FP32_ACCUM first, then the hardware gate, then the M / force_fp32 gate).
     comp = _core._compute()
     # Public API outside an engine DtypeEngine contract (`comp.dtype is None` and not `force_fp32`):
@@ -274,7 +274,7 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
 def _apply_matmul_epilogue(c, epilogue_code: int):
     """Unfused epilogue application for matmul fallback paths (decode
     M <= 4 mv/addmv routing). Calls the SAME standalone wrappers the
-    unfused graph would dispatch, in the same order — byte-identical to
+    unfused graph would dispatch, in the same order - byte-identical to
     the unfused pair by construction, zero-risk on the decode path.
     Codes mirror kernels/ops/matmul.py EPILOGUE_*."""
     if epilogue_code == 0:
@@ -366,7 +366,7 @@ def _dequant_gemv_block_n(N: int) -> int:
 def _mm_quantized(a, qt, _epilogue: int = 0):
     """mm where B is an int4-g128-asym QuantizedTensor (weight triplet).
 
-    The graph's `t(weight) -> mm` marks the triplet transposed — which
+    The graph's `t(weight) -> mm` marks the triplet transposed - which
     IS the packed layout's natural [K, N] orientation. Decode (M == 1)
     runs the fused byte-gated dequant-GEMV with the family's pinned
     parity config; prefill (M > 1) dequantizes to a transient dense
@@ -580,7 +580,7 @@ def mm(a, b, _epilogue: int = 0) :
 
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
     (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) executed in-kernel with
-    per-stage rounding emulation — see kernels/ops/matmul.py. The
+    per-stage rounding emulation - see kernels/ops/matmul.py. The
     M <= 4 decode path stays UNFUSED (mv routing + standalone epilogue
     wrapper) so decode bytes are untouched by construction.
 
@@ -603,7 +603,7 @@ def mm(a, b, _epilogue: int = 0) :
     # Hardware-gated fp16 overflow protection. On GPUs without native bf16
     # (Volta/Turing/older), fp16 inputs whose upstream producers had large
     # magnitudes get saturated to ±Inf when a graph-level _to_copy cast
-    # them back to fp16 — the next mm then propagates Inf through HMMA →
+    # them back to fp16 - the next mm then propagates Inf through HMMA →
     # NaN cascade. Mirror the native DtypeEngine AMP path: upcast the
     # ACTIVATION to fp32. On bf16-capable hardware this branch is a no-op.
     # Tensor.dtype returns triton.language.dtype (for kernel dispatch);
@@ -611,16 +611,16 @@ def mm(a, b, _epilogue: int = 0) :
     #
     # NOTE (Phase 1.5 attempt, reverted): an activations_fp16_safe opt-in
     # bypass was prototyped but empirically slower on Sana 1024 (6.5 vs
-    # 2.8 ms — Triton fp16×fp16 does NOT lower to HMMA on Volta in this
+    # 2.8 ms - Triton fp16×fp16 does NOT lower to HMMA on Volta in this
     # kernel; cuBLAS reaches 0.295 ms via dedicated HMMA path we cannot
     # match by flag-flipping). Real speedup needs a HMMA-tuned Triton
-    # kernel or FlagGems adoption — see Phase 1.5 follow-up.
-    # The operand decisions are `launch_keys.mm_dtypes` — the function the derived census keys
+    # kernel or FlagGems adoption - see Phase 1.5 follow-up.
+    # The operand decisions are `launch_keys.mm_dtypes` - the function the derived census keys
     # with; the wrapper only performs the casts it names. NBX_FORCE_FP32_ACCUM (a diagnostic)
     # widens both half inputs first.
     #
     # The fp16 activation is NOT materialised as fp32 any more: the kernels widen it in
-    # registers — matmul_kernel through PROMOTE_A, the GEMV kernels on every load — the same
+    # registers - matmul_kernel through PROMOTE_A, the GEMV kernels on every load - the same
     # numbers the copy produced (an exact widening), without the copy per matmul. The store
     # dtype is decided by _matmul_out_dtype from the hardware gate, as before (fp32 here).
     a_to, b_to, promote_a, promote_b = _lk.mm_dtypes(a.nbx_dtype, b.nbx_dtype,
@@ -640,7 +640,7 @@ def mm(a, b, _epilogue: int = 0) :
     #      the next matmul.
     # A NARROW WEIGHT IS PROMOTED IN THE KERNEL, NOT MATERIALISED.
     #
-    # `PROMOTE_B` makes the kernel do `b = b.to(a.dtype)` on the loaded tile —
+    # `PROMOTE_B` makes the kernel do `b = b.to(a.dtype)` on the loaded tile -
     # it is dtype-agnostic (matmul.py:243) and has always been able to take
     # bf16. The `not Compute.native_bf16` guard is a pre-Ampere CUDA
     # condition, and it excluded every machine that HAS native bf16 from a path
@@ -650,8 +650,8 @@ def mm(a, b, _epilogue: int = 0) :
     #
     # It was being widened, on EVERY call, for a weight that never changes.
     # Measured on an M4 Pro (TinyLlama-1.1B, 120 tokens, 2026-09-18):
-    # `strided_copy_nd_kernel` was 1408 calls and 11.86 s of a 19.74 s decode —
-    # 60% — and its four dominant shapes are weight-sized with transposing
+    # `strided_copy_nd_kernel` was 1408 calls and 11.86 s of a 19.74 s decode -
+    # 60% - and its four dominant shapes are weight-sized with transposing
     # strides, e.g. shape (2048, 5632) src (1, 2048) -> dst (5632, 1) at
     # ~5.5 GB/s against the 80.97 GB/s a contiguous copy reaches. Every one came
     # from this line via `b.to(widest)`.
@@ -684,7 +684,7 @@ def mm(a, b, _epilogue: int = 0) :
     # Small-M GEMV path. Do NOT call b.contiguous() on the full weight:
     # if b is a pre-transposed stride-view (from _eliminate_weight_transpose_ops),
     # b.t() restores the original contiguous layout for free. Calling
-    # b.contiguous() first would copy the entire weight — defeating the point.
+    # b.contiguous() first would copy the entire weight - defeating the point.
     if M <= 4:
         set_device(a)
         a = a.contiguous()
@@ -696,9 +696,9 @@ def mm(a, b, _epilogue: int = 0) :
 
     a = a.contiguous()
     # The weight is walked by its own strides: matmul_kernel receives (stride_bk, stride_bn)
-    # and loads the B tile through them, so a pre-transposed weight — the (K, N) stride view of
-    # a (N, K) row-major buffer, stride_bk == 1 — is read in place. Materialising it here copied
-    # the whole model once per prefill (TinyLlama: 154 weights, 2.2 GB, per request — the copy
+    # and loads the B tile through them, so a pre-transposed weight - the (K, N) stride view of
+    # a (N, K) row-major buffer, stride_bk == 1 - is read in place. Materialising it here copied
+    # the whole model once per prefill (TinyLlama: 154 weights, 2.2 GB, per request - the copy
     # census of 2026-09-07). Only a broadcast (a zero stride) is materialised: the kernel's
     # integer analysis assumes every stride positive.
     if any(st == 0 for st in b.stride()):
@@ -722,7 +722,7 @@ def mm(a, b, _epilogue: int = 0) :
     #
     # The AUTOTUNE KEY IS PRESERVED. `M_BUCKET` is a separate argument from `M` and the key is
     # keyed on the bucket, so every band is served the configuration certified for the whole
-    # shape — banding changes how many launches happen, never which entry answers for them.
+    # shape - banding changes how many launches happen, never which entry answers for them.
     bands = [(0, M)]
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
@@ -751,7 +751,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
     the kernel walk it by its own strides. `baddbmm_kernel` already
     receives all three of B's strides; the unconditional `.contiguous()`
-    below simply threw that generality away. Off by default — a badly
+    below simply threw that generality away. Off by default - a badly
     strided operand can cost more in uncoalesced loads than the copy it
     saves, so it is opt-in per call site with its measurement, never a
     blanket change. See `_math_attention`, the first caller.
@@ -761,7 +761,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     `_epilogue` selects an in-kernel unary epilogue (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid).
 
     One batched 3D-grid launch via `baddbmm_kernel` (HAS_BIAS=False) for
-    every M — P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
+    every M - P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
     matmul_kernel loop (prefill) and per-batch × per-row mv loop (decode
     M<=4) issued B (resp. B·M) launches per call; on the deterministic
     decode path (`_math_attention`, batch=B·H, M=1) that was thousands of
@@ -769,7 +769,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     body is a line-for-line mirror of matmul_kernel, so results are
     value-identical to the former prefill loop under the same autotune
     config; the decode path leaves the mv reduction order for tl.dot
-    tiles (fp reassociation-level difference only — products are exact in
+    tiles (fp reassociation-level difference only - products are exact in
     the fp32 accumulator for half inputs).
     """
     a = _core._ensure_cuda(a)
@@ -798,11 +798,11 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
         _gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, _epilogue, _mu_tile)
         return c
 
-    # Hardware-gated fp16→fp32 input upcast — same rationale as mm().
+    # Hardware-gated fp16→fp32 input upcast - same rationale as mm().
     # Use nbx_dtype for guard comparisons; .dtype returns triton.language.dtype.
-    # The operand decisions are `launch_keys.bmm_dtypes` — the function the derived census keys
+    # The operand decisions are `launch_keys.bmm_dtypes` - the function the derived census keys
     # with (NBX_FORCE_FP32_ACCUM first; an fp16 activation widened in memory on hardware without
-    # native bf16 — bmm has no PROMOTE_A; an fp16 weight under fp32 widened in the kernel there;
+    # native bf16 - bmm has no PROMOTE_A; an fp16 weight under fp32 widened in the kernel there;
     # any other mismatch widened to the widest). The wrapper only casts; the store is `out_dtype` above.
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
                                            _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
@@ -821,19 +821,19 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
 
-    # Match mm() — sync Triton driver to a's device immediately before launch.
+    # Match mm() - sync Triton driver to a's device immediately before launch.
     # _nt.empty(...) above can cudaSetDevice without updating Triton's
     # driver active device, and dtype alignment paths may also have touched
     # it. Without this, batched kernels on non-zero devices hit
     # "Pointer argument (at 0) cannot be accessed from Triton".
     set_device(a)
-    # Batched launch — grid axis 2 walks the batch inside the kernel
+    # Batched launch - grid axis 2 walks the batch inside the kernel
     # (baddbmm_kernel HAS_BIAS=False). `c` doubles as the (dead) bias
     # pointer: with HAS_BIAS=False the bias load is compiled out, so no
     # uninitialized read; alpha/beta are likewise unused. gridDim.z caps
     # at _GRID_Z_MAX: matmul_wrapper collapses ALL leading dims into B, so
     # an extreme collapsed batch chunks into z-sized launches (one launch
-    # per 65535 batches — the loop body runs exactly once below the cap,
+    # per 65535 batches - the loop body runs exactly once below the cap,
     # with no narrow() on that fast path).
     for z0 in range(0, B, _GRID_Z_MAX):
         zb = min(_GRID_Z_MAX, B - z0)
@@ -908,11 +908,11 @@ def matmul_wrapper(a, b):
 
 
 def linear_wrapper(input, weight, bias=None):
-    """aten::linear — y = input @ weight.T + bias.
+    """aten::linear - y = input @ weight.T + bias.
 
     Signature matches torch.nn.functional.linear:
       input : (..., in_features)
-      weight: (out_features, in_features)   — NOT pre-transposed
+      weight: (out_features, in_features)   - NOT pre-transposed
       bias  : (out_features,) | None
       output: (..., out_features)
 
@@ -923,7 +923,7 @@ def linear_wrapper(input, weight, bias=None):
     w_t = weight.t()
     if bias is None:
         return matmul_wrapper(input, w_t)
-    # matmul then broadcast-add — matches torch's handling for ND inputs.
+    # matmul then broadcast-add - matches torch's handling for ND inputs.
     # For pure 2D we could use addmm directly, but matmul_wrapper already
     # takes the mm path and `add` broadcasts cleanly.
     out = matmul_wrapper(input, w_t)
@@ -947,9 +947,9 @@ def addmm(bias, a, b,
     b = _core._ensure_cuda(b)
     bias = _core._ensure_cuda(bias)
 
-    # Hardware-gated fp16→fp32 input upcast — same rationale as mm().
+    # Hardware-gated fp16→fp32 input upcast - same rationale as mm().
     # Use nbx_dtype for guard comparisons; .dtype returns triton.language.dtype.
-    # The operand decisions are `launch_keys.addmm_dtypes` — the function the derived census
+    # The operand decisions are `launch_keys.addmm_dtypes` - the function the derived census
     # keys with (NBX_FORCE_FP32_ACCUM first; PROMOTE_A / PROMOTE_B in-kernel widenings on hardware
     # without native bf16; any other mismatch widened to the widest; the bias widened in-kernel
     # under an fp32 activation, else cast to the activation's dtype). The wrapper only casts.
@@ -1014,7 +1014,7 @@ def addmm(bias, a, b,
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
-    # Row banding above 2^31 output elements, exactly as `mm` — see the comment there. The
+    # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
     bands = [(0, M)]
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
@@ -1075,7 +1075,7 @@ def _apply_binary_epilogue(out, binary_op: str, other):
 
 def mm_epilogue_wrapper(a, b, epilogue: str = "silu",
                         approximate: str = "none", other=None):
-    """custom::mm_epilogue — aten::mm fused with a unary or binary
+    """custom::mm_epilogue - aten::mm fused with a unary or binary
     elementwise epilogue (fusion_vertical pass, EXACT gate). One kernel launch
     for unary epilogues; byte-identical to the unfused pair via per-stage
     rounding emulation + shared autotune config (same kernel function)."""
@@ -1087,7 +1087,7 @@ def mm_epilogue_wrapper(a, b, epilogue: str = "silu",
 def addmm_epilogue_wrapper(bias, a, b, beta: float = 1.0,
                            alpha: float = 1.0, epilogue: str = "silu",
                            approximate: str = "none", other=None):
-    """custom::addmm_epilogue — aten::addmm fused with a unary or binary
+    """custom::addmm_epilogue - aten::addmm fused with a unary or binary
     elementwise epilogue (fusion_vertical pass, EXACT gate)."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
     out = addmm(bias, a, b, beta=beta, alpha=alpha, _epilogue=code)
@@ -1096,7 +1096,7 @@ def addmm_epilogue_wrapper(bias, a, b, beta: float = 1.0,
 
 def bmm_epilogue_wrapper(a, b, epilogue: str = "silu",
                          approximate: str = "none", other=None):
-    """custom::bmm_epilogue — aten::bmm with a unary (fused in-kernel) or
+    """custom::bmm_epilogue - aten::bmm with a unary (fused in-kernel) or
     binary (separate add/mul launch) elementwise epilogue."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
     out = bmm(a, b, _epilogue=code)
@@ -1151,18 +1151,18 @@ def _gemv_rows(bt, a, c, M: int) -> None:
 
 def mv_wrapper(mat, vec, out=None) :
     """Matrix-vector multiply: out[i] = sum_j(mat[i, j] * vec[j]); written into `out` (a vector of N, any stride, the
-    matmul's output dtype) when given — a small-M matmul's row, so no result is copied twice.
+    matmul's output dtype) when given - a small-M matmul's row, so no result is copied twice.
 
     The SIMT gemv_vec kernel (ops/gemv_vec.py, adopted 2026-08-24 over the FlagGems mv kernel: its (BLOCK_N,)
-    per-chunk-reduced accumulator, all of K inside one program in fixed order — no split-K atomics). Its tile —
-    rows per program, K chunk, warps, stages — is the certified configuration of the key (workstream 1, small-M
+    per-chunk-reduced accumulator, all of K inside one program in fixed order - no split-K atomics). Its tile -
+    rows per program, K chunk, warps, stages - is the certified configuration of the key (workstream 1, small-M
     GEMM): the N and K buckets from the launcher's own `bucket_of` and the dtypes of its tensors, the key the derived
     census forms (`launch_keys.mv_launches`).
     """
     # A wrapper that copies whatever it is given cannot honour a caller that took care not to
     # give it a copy. The gemv kernels take the matrix's two strides and the vector's one; what
     # they need is K-contiguous ROWS (stride(1) == 1: the pre-transposed weight layout, where
-    # the loads vectorise) — a matrix whose rows are strided is copied once here and the line
+    # the loads vectorise) - a matrix whose rows are strided is copied once here and the line
     # says why; a vector is read through its stride, a broadcast (stride 0) materialised.
     if mat.stride(1) != 1:
         mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
@@ -1209,7 +1209,7 @@ def baddbmm_wrapper(
         return output
 
     # Handle bias broadcasting: input may be [M, N], [B, M, N], [1, M, N],
-    # [B, 1, N], [M, 1], etc. Any size-1 dim broadcasts with stride 0 —
+    # [B, 1, N], [M, 1], etc. Any size-1 dim broadcasts with stride 0 -
     # keeping the memory stride of a size-1 dim would walk PAST the bias
     # row/column (wrong values, OOB on the last batch).
     if input.ndim == 2:
@@ -1231,7 +1231,7 @@ def baddbmm_wrapper(
     # IEEE_PRECISION=True preserves the kernel's historical
     # `allow_tf32=False` dot semantics for fp32 inputs (ignored by tl.dot
     # for half inputs). HAS_BIAS=True keeps the beta*bias epilogue.
-    # gridDim.z caps at _GRID_Z_MAX — chunk the batch past it (the loop
+    # gridDim.z caps at _GRID_Z_MAX - chunk the batch past it (the loop
     # body runs exactly once below the cap, no narrow() on the fast path).
     for z0 in range(0, B, _GRID_Z_MAX):
         zb = min(_GRID_Z_MAX, B - z0)
@@ -1274,7 +1274,7 @@ def addmv_wrapper(
     N, M = mat.shape
     out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
     set_device(mat)
-    # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) — the N and M
+    # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) - the N and M
     # buckets and the dtypes of its tensors, the key the derived census forms (`launch_keys.addmv_launches`)
     addmv_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
         mat, vec, input, out,
@@ -1308,7 +1308,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
     # Grid must match the kernel's axis use: program_id(0)→ow (OW, BLOCK_X),
     # program_id(1)→oh (OH, BLOCK_Y). The OH/OW axes were swapped here, which is
     # invisible for square outputs (OH==OW, the image-upscaler case) but drops
-    # most output columns when OH != OW — e.g. the 1-D-as-2-D path used by
+    # most output columns when OH != OW - e.g. the 1-D-as-2-D path used by
     # upsample_linear1d (H=1), which the Kokoro iSTFT SineGen relies on.
     grid = (
         triton.cdiv(OW, _core._BILINEAR_BX),
@@ -1326,7 +1326,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
 
 
 # ===========================================================================
-# INTERPOLATION — upsample_linear1d via bilinear2d
+# INTERPOLATION - upsample_linear1d via bilinear2d
 # ===========================================================================
 
 def upsample_linear1d_wrapper(x, output_size, align_corners: bool = False,
@@ -1335,7 +1335,7 @@ def upsample_linear1d_wrapper(x, output_size, align_corners: bool = False,
 
     Like upsample_nearest2d_wrapper: the built graph stores BOTH the concrete
     build output_size AND the scale factor. When the runtime input length differs
-    from build (variable-length audio decoders — Kokoro iSTFT source generator
+    from build (variable-length audio decoders - Kokoro iSTFT source generator
     runs at 124 vs the 256 build), the baked output_size is stale; PyTorch
     recomputes from the live input when a scale is present, so we do the same:
     out_l = round(runtime_input_len * scale). Bit-identical when build == runtime
@@ -1367,9 +1367,9 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     """`mm` on `a` [M, K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order: the operands cast to
     `launch_keys.mm_dtypes` (a dense copy each); then, at M <= 4, `a` made contiguous, the output [M, N] and, per row,
     the GEMV's own output (N at `matmul_out_dtype` for one row) only when that dtype is not the output's (else the row
-    is written in place) — and a full copy of the weight when its rows are not
+    is written in place) - and a full copy of the weight when its rows are not
     K-contiguous (`mv_wrapper`: `b.t()` must have stride 1 along K; a pre-transposed weight view has it, a row-major
-    one does not) — each freed once copied into the output's row, then an epilogue (SiLU, GELU) makes its output while
+    one does not) - each freed once copied into the output's row, then an epilogue (SiLU, GELU) makes its output while
     the GEMM's is alive; above, `a` made contiguous, `b` only when broadcast (a zero stride), the output at
     `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the kernel allocating nothing more (row bands
     are views, the epilogue runs in the kernel). A local rebound frees its old buffer after the new one exists; the
@@ -1428,9 +1428,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     """`addmm` on `bias` ([N], [1, N] or [M, N]), `a` [..., K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order:
     the three operands cast to `launch_keys.addmm_dtypes` (a dense copy each); an `a` of more than two dims made
     contiguous and flattened, the product computed on the flat rows (its view returned); then, at M <= 4, `a` and the
-    bias made contiguous, the output [M, N] at `matmul_out_dtype` and per row the GEMV's own output (N for one row) —
+    bias made contiguous, the output [M, N] at `matmul_out_dtype` and per row the GEMV's own output (N for one row) -
     and the whole weight copied when `b.t()` is not contiguous (`addmv_wrapper` makes its matrix contiguous: a row-major
-    weight; a pre-transposed weight view is) — each freed once copied into the output's row, then an epilogue's output
+    weight; a pre-transposed weight view is) - each freed once copied into the output's row, then an epilogue's output
     beside the GEMM's; above, `a` and the bias made contiguous, `b` only when broadcast, the output at
     `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused by
     name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper)."""

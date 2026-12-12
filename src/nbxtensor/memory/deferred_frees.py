@@ -1,7 +1,7 @@
 """Tensors a run has stopped using, kept until the device work that may still read them is done.
 
 A kernel runs on its device after the call that launched it returns: a tensor dropped the moment its last reader is
-launched would be freed under that reader. A run keeps what it drops in a `DeferredFrees` and releases it in batches —
+launched would be freed under that reader. A run keeps what it drops in a `DeferredFrees` and releases it in batches -
 when the batch reaches a byte cliff or a tensor count; earlier when a throttled reading of the device's free memory
 shows the device within a reserve of its end (with the pool off only: under the pool a freed block stays parked and no
 memory comes back to the device); at the end of the run (`finish`: synchronised first where a mid-run release is). While it
@@ -47,7 +47,7 @@ class DeferredFrees:
 
     `cliff` bytes or `count` tensors release the batch. With `reserve` > 0 and the allocator's pool off, a batch of at
     least `floor` bytes is also released when the device's free bytes, read at most once every `interval` steps, fall
-    under `reserve`. `one_device`: every tensor of the run is on one device, whose queue runs in order — under the pool
+    under `reserve`. `one_device`: every tensor of the run is on one device, whose queue runs in order - under the pool
     a block handed back is reissued only to work queued after its readers, so a mid-run release needs no
     synchronisation; across devices it always synchronises them. The final `release()` always does. Measured on an
     int4 prefill (2026-09-02, 22.7 s): 397 mid-run synchronisations held the host 15.5 s, and 401 free-memory readings

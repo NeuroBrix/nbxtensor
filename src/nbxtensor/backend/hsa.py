@@ -4,8 +4,8 @@ One reader, `HsaAgents`: the GPU agents the runtime enumerates (`hsa_iterate_age
 `HSA_AGENT_INFO_DEVICE` is `HSA_DEVICE_TYPE_GPU`) and, for the agent at one PCI location, its cache line
 (`hsa_agent_get_info(HSA_AMD_AGENT_INFO_CACHELINE_SIZE)`). A HIP device is matched to its agent by its PCI location,
 never by enumeration order (a HIP ordinal counts only the visible devices; the agents are all of them): the agent's
-`HSA_AMD_AGENT_INFO_BDFID` packs bus, device and function as (bus << 8) | (device << 3) | function — how the HIP
-runtime itself unpacks it (github.com/ROCm/clr, rocclr/device/rocm/rocdevice.cpp, deviceTopology_.pcie) — and
+`HSA_AMD_AGENT_INFO_BDFID` packs bus, device and function as (bus << 8) | (device << 3) | function - how the HIP
+runtime itself unpacks it (github.com/ROCm/clr, rocclr/device/rocm/rocdevice.cpp, deviceTopology_.pcie) - and
 `HSA_AMD_AGENT_INFO_DOMAIN` gives its PCI domain.
 
 Values as hsa.h and hsa_ext_amd.h state them (the copies Triton ships in backends/amd/include/hsa, checked 2026-12-06
@@ -13,7 +13,7 @@ against github.com/ROCm/ROCR-Runtime, runtime/hsa-runtime/inc/hsa_ext_amd.h): HS
 HSA_DEVICE_TYPE_GPU 1, HSA_STATUS_INFO_BREAK 1, HSA_AMD_AGENT_INFO_CACHELINE_SIZE 0xA001, HSA_AMD_AGENT_INFO_BDFID
 0xA006, HSA_AMD_AGENT_INFO_DOMAIN 0xA00F (each uint32_t).
 
-Every failure is `HsaUnavailable` with its reason (no library on this host — Windows HIP has none —, a call that
+Every failure is `HsaUnavailable` with its reason (no library on this host - Windows HIP has none -, a call that
 failed, no agent at that location): the caller refuses the ONE fact it was asked for, by name.
 """
 from __future__ import annotations

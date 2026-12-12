@@ -1,38 +1,38 @@
-"""Vector (SIMT) decode attention — Tq == 1, pure @triton.jit, no tl.dot.
+"""Vector (SIMT) decode attention - Tq == 1, pure @triton.jit, no tl.dot.
 
 Second attempt at the decode-attention bar (~0.5 ms/token at 4k = the
 KV bytes at HBM speed). The first attempt (ops/flash_decode.py) kept
 the flash-decoding two-pass SPLIT structure but computed QK/PV with
-`tl.dot` on a 16-row Q tile carrying 4 real GQA rows — and lost on the
+`tl.dot` on a 16-row Q tile carrying 4 real GQA rows - and lost on the
 row three times. The 2026-08-23 web research (R16) showed the split
 was never the problem and the dot was: every production Tq=1 kernel on
-pre-Ampere silicon is a SIMT kernel — FasterTransformer's
+pre-Ampere silicon is a SIMT kernel - FasterTransformer's
 masked_multihead_attention (per-thread fp16 FMA + shuffle reduce, no
 MMA anywhere), vLLM's paged_attention v1/v2 (16-byte vectorized K
 loads, fixed-order v2 partition reduce), llama.cpp's fattn-vec/tile
 (picked over MMA on Volta at exactly our effective batch), lightllm's
 token_attention (`tl.sum(q[None, :] * k, 1)`, BLOCK_N=32, no dot).
-Triton lowers fp16 `tl.dot` to FFMA on sm_70 (no HMMA lowering — the
+Triton lowers fp16 `tl.dot` to FFMA on sm_70 (no HMMA lowering - the
 Phase 1.5 measurement), so the MMA tile staging is pure cost there.
 
 Structure here (the lightllm/vLLM shape):
-  - grid = (B * H_q, split): ONE QUERY ROW per program — no G tile at
+  - grid = (B * H_q, split): ONE QUERY ROW per program - no G tile at
     all. The GQA K re-read (4 Q heads share a KV head) is absorbed by
     L2 temporal locality, exactly as in vLLM/FT which organise the
     same way.
-  - QK: `tl.sum(q[None, :] * k_tile, 1)` — an FMA reduction over D,
+  - QK: `tl.sum(q[None, :] * k_tile, 1)` - an FMA reduction over D,
     product tile (BLOCK_N, BLOCK_D) only.
   - online softmax with SCALAR m/l state, fp32 accumulator [BLOCK_D].
   - split-KV partials (out, m, l) merged by the EXISTING fixed-order
     `flash_decode_reduce_kernel` (ops/flash_decode.py) viewed at
-    GROUPS=1 — deterministic by construction, no atomics, proven.
+    GROUPS=1 - deterministic by construction, no atomics, proven.
   - K/V are read by their OWN strides: the bucketed KV cache's
     prefix-slice views flow in directly (the strided-KV lot's
     contract), no materialisation.
   - num_stages=1 (sm_70 has no async-copy engine to pipeline with).
 
 Born with its float64 oracle at D = 127, 128 AND 129
-(test_decode_vec_oracle.py) and a route ACTIVATION proof — the
+(test_decode_vec_oracle.py) and a route ACTIVATION proof - the
 2026-08-23 lesson: a route-dependent claim needs the route pinned.
 """
 
@@ -49,7 +49,7 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 def _round_q(q, Q_TO: tl.constexpr, Q_SATURATE: tl.constexpr):
     """Q as the caller asked it read: rounded to Q_TO (the KV cache's
     dtype) with the stored cast's protected fp16 conversion when
-    Q_SATURATE, then widened to the fp32 the dot runs in — the bytes of a
+    Q_SATURATE, then widened to the fp32 the dot runs in - the bytes of a
     cast copy of Q, without the copy."""
     if Q_TO is not None:
         f = q.to(tl.float32)
@@ -62,20 +62,20 @@ def _round_q(q, Q_TO: tl.constexpr, Q_SATURATE: tl.constexpr):
 
 
 #: the split: one program per DECODE_VEC_SEG keys (the judged split, locked pinned protocol, 2026-08-23: 256 won the
-#: row at all three contexts), at most DECODE_VEC_MAX_SPLIT — it defines the partials, so it is the algorithm's, not a
+#: row at all three contexts), at most DECODE_VEC_MAX_SPLIT - it defines the partials, so it is the algorithm's, not a
 #: tile
 DECODE_VEC_SEG = 256
 DECODE_VEC_MAX_SPLIT = 64
 
 
 def decode_vec_splits(seqlen_k: int) -> int:
-    """The splits the vector decode cuts `seqlen_k` keys into — its grid, and the shared reduce's autotune key (one
+    """The splits the vector decode cuts `seqlen_k` keys into - its grid, and the shared reduce's autotune key (one
     rule for the wrapper, the census and the certifier)."""
     return max(1, min(-(-int(seqlen_k) // DECODE_VEC_SEG), DECODE_VEC_MAX_SPLIT))
 
 
 # The key block and warps of the vector decode, candidates the certification measures per key (the judged row,
-# 2026-08-23: 32 keys a step, 4 warps, among them); one stage — the loop streams K and V once.
+# 2026-08-23: 32 keys a step, 4 warps, among them); one stage - the loop streams K and V once.
 _DECODE_VEC_CONFIGS = [triton.Config({'BLOCK_N': bn}, num_warps=w, num_stages=1)
                        for bn in (16, 32, 64, 128) for w in (1, 2, 4, 8)]
 
@@ -99,7 +99,7 @@ def decode_attn_vec_split_kernel(
     stride_vh, stride_vn,
     stride_oh, stride_os,
     stride_mh,
-    GQA_GROUPS: tl.constexpr,   # H_q // H_kv — maps Q head -> KV head
+    GQA_GROUPS: tl.constexpr,   # H_q // H_kv - maps Q head -> KV head
     BLOCK_D: tl.constexpr,
     D: tl.constexpr,
     D_V: tl.constexpr,
@@ -135,7 +135,7 @@ def decode_attn_vec_split_kernel(
         k_tile = tl.load(k_ptr + pid_kv * stride_kh
                          + offs_n[:, None] * stride_kn + offs_d[None, :],
                          mask=mask_n[:, None] & mask_d[None, :], other=0.0)
-        # scores [BLOCK_N] — FMA reduction over D, no tl.dot
+        # scores [BLOCK_N] - FMA reduction over D, no tl.dot
         s = tl.sum(q[None, :] * k_tile.to(tl.float32), 1) * sm_scale
         if HAS_BIAS:
             b = tl.load(bias_ptr + offs_n, mask=mask_n, other=0.0)

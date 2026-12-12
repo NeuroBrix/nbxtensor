@@ -1,12 +1,12 @@
 """Device slots for the routed experts of a mixture-of-experts component: the arena, its copies, the card's own map.
 
 A component whose experts do not all fit on its card keeps them on page-locked host memory and a cache of `n_slots`
-(gate, up, down) device triples at the experts' own shape and dtype — in ONE device allocation, the arena, carved into
+(gate, up, down) device triples at the experts' own shape and dtype - in ONE device allocation, the arena, carved into
 256-byte-aligned views: a driver rounds every allocation to its own granule (2 MiB on CUDA, measured 2026-10-14: a
 3 MiB block costs 4 MiB), and 2 163 slots as 6 489 separate 3 MiB mallocs carried 6.3 GB no table knew about. One
 arena is rounded once, so the store's device bytes are the caller's figure to within one granule, on every platform.
 
-WHICH expert sits in WHICH slot is not decided here. The caller hands a `residency` — any object that answers:
+WHICH expert sits in WHICH slot is not decided here. The caller hands a `residency` - any object that answers:
 
     n_slots                              the slot count (the caller's plan)
     assign(layer, routed)             -> ({expert: slot}, [experts that missed])
@@ -15,11 +15,11 @@ WHICH expert sits in WHICH slot is not decided here. The caller hands a `residen
     reset() / clear()                    every slot free again
     hits, misses, summary()              its counters (the in-place store counts into them)
 
-and this store moves the bytes: `acquire` copies every miss into its slot with `memcpy_async` on the store's stream —
+and this store moves the bytes: `acquire` copies every miss into its slot with `memcpy_async` on the store's stream -
 after that stream waited for the compute stream, so a slot is rewritten only once the kernels reading its former
-expert have run — and makes the compute stream wait for the copies. It returns the [E] weight lists a pointer table is
+expert have run - and makes the compute stream wait for the copies. It returns the [E] weight lists a pointer table is
 built from: a routed expert reads its slot, an unrouted one points at a routed expert's slot (a valid address the
-kernel never dereferences — it loads `expert_ptrs[e]` only for the experts the aligned blocks name).
+kernel never dereferences - it loads `expert_ptrs[e]` only for the experts the aligned blocks name).
 
 The allocator's stream is BLOCKING against the legacy stream (`create_stream`), so the copies queue between kernels
 rather than beside them: the gain is the cache (only misses cross the link, once), not overlap.
@@ -28,7 +28,7 @@ For one decode token the same least-recently-used rule runs ON THE CARD (`enable
 the kernels of `ops.moe_device_residency`): a slot map per (layer, expert), each slot's owner and last-use stamp, and a
 clock the assign kernel advances at every call. The host's map and the card's never both hold the slots: whichever
 runs after the other first takes the other's state (`_sync_device_from_host`, `_host_takes_over`), and the host knows
-the card moved its slots by reading the card's clock — a replayed step runs no host code.
+the card moved its slots by reading the card's clock - a replayed step runs no host code.
 
 `HeldExperts` is the other holding: every expert of whole layers copied once onto ANOTHER card, in one arena there.
 """
@@ -49,7 +49,7 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 class ExpertSlotStore:
     """`residency.n_slots` device slots of one expert geometry (`like`: one expert's (gate, up, down) host triple) on
     device `device_idx`. `in_place`: on a unified device whose experts are views of mapped files, a slot is a POINTER
-    to the expert where it lies — its pages bound in place (`DeviceAllocator.bind_mapped`), nothing copied, no arena."""
+    to the expert where it lies - its pages bound in place (`DeviceAllocator.bind_mapped`), nothing copied, no arena."""
 
     def __init__(self, residency, device_idx: int, like, in_place: bool = False):
         from nbxtensor.memory.pointer_tables import TablePins
@@ -58,7 +58,7 @@ class ExpertSlotStore:
         self.in_place = bool(in_place)
         # (layer, expert) -> its projections' host addresses, least recently routed first. Bounded by the slot count:
         # a bound expert's pages are resident while a command binds them, so the bound set is the cache the caller
-        # priced — the in-place store never holds more than the copying one (unbounded, 2026-10-20: 27 GB of experts
+        # priced - the in-place store never holds more than the copying one (unbounded, 2026-10-20: 27 GB of experts
         # bound in one prefill, swap +6.7 GB in 13 s).
         self._bound = OrderedDict()
         self.table_pins = TablePins()     # its calls' table pins, ended before an unbind and at release
@@ -170,7 +170,7 @@ class ExpertSlotStore:
         (`expert_slot_assign_kernel` advances it at every call). A REPLAYED decode step runs no host code, so
         `_host_dirty` (set by a direct step) never sees it: on a served mixture-of-experts model the host then
         prefilled a turn through slots the replayed decode had refilled with other experts, and wrote that stale map
-        back to the card — the session's answers went wrong from the second repeated turn on (2026-11-12)."""
+        back to the card - the session's answers went wrong from the second repeated turn on (2026-11-12)."""
         if not self._dev_valid:
             return False
         import numpy as np
@@ -243,7 +243,7 @@ class ExpertSlotStore:
 
     def _copy_launch(self):
         """(block, warps) of the miss copy on this store's card: the profile's measured `expert_copy` (measured at the
-        first launch by `nbxtensor._impl.ops.moe_device_residency.measure_miss_copy`, autodetect.ensure_measured_facts) — refused by name when
+        first launch by `nbxtensor._impl.ops.moe_device_residency.measure_miss_copy`, autodetect.ensure_measured_facts) - refused by name when
         the profile does not carry it, never a launch carried from another card."""
         if self._copy is None:
             from nbxtensor._impl.ops.wrappers import get_hardware_profile
@@ -351,7 +351,7 @@ class ExpertSlotStore:
 
     def _bind(self, src) -> Tuple:
         """The DEVICE views of an expert's host projections, their pages bound in place: a pointer table captures a
-        device address only from a device tensor — a host view's address read as zeros (2026-10-20)."""
+        device address only from a device tensor - a host view's address read as zeros (2026-10-20)."""
         dev = []
         for s in src:
             DA.bind_mapped(s.data_ptr(), s.nbytes())
@@ -412,7 +412,7 @@ class ExpertSlotStore:
 
 class HeldExperts:
     """The routed experts of whole layers held on ANOTHER card: every expert of each held layer copied once, at
-    construction, into one arena on that card — each projection a 256-byte-aligned view, the slot store's own layout —
+    construction, into one arena on that card - each projection a 256-byte-aligned view, the slot store's own layout -
     so the layer's fused op runs there against resident weights (its hidden state crosses to the card and back).
     `layers` maps a layer key to its host expert triples [(gate, up, down)] in expert order."""
 
@@ -436,7 +436,7 @@ class HeldExperts:
         self.bytes = total
 
     def _host_bytes(self, layers) -> int:
-        """The arena's size: every projection of every held expert at its aligned size — each a contiguous host
+        """The arena's size: every projection of every held expert at its aligned size - each a contiguous host
         tensor, or the holding is refused by name."""
         total = 0
         for key, triples in layers.items():

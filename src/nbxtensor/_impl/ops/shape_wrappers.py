@@ -209,7 +209,7 @@ _TRIU_BATCH_BS, _TRIU_MN_BS = 32, 1024    # triu / tril batch
 
 def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
                             padding_mode=0, align_corners=False):
-    """aten::grid_sampler_2d — pure Triton 2D grid sampler.
+    """aten::grid_sampler_2d - pure Triton 2D grid sampler.
 
     ATen integer mode encoding: interpolation 0=bilinear, 1=nearest,
     2=bicubic; padding 0=zeros, 1=border, 2=reflection. Implemented:
@@ -277,7 +277,7 @@ def upsample_nearest1d_wrapper(
     # aten::upsample_nearest1d.vec passes scale_factors as a 1-element LIST
     # ([scale]); the 2D wrapper's scalar scales_w path does `float(scales_w)`,
     # which raises on a list. Unwrap to a scalar. When a scale is present the 2D
-    # wrapper recomputes OW = IW * scale from the LIVE input — exactly what a
+    # wrapper recomputes OW = IW * scale from the LIVE input - exactly what a
     # variable-length audio vocoder (HiFiGAN/iSTFTNet/DAC/S3Gen) needs so the
     # output tracks the runtime token count rather than the baked build length.
     if isinstance(scales, (list, tuple)):
@@ -295,9 +295,9 @@ def upsample_nearest2d_wrapper(
 
     PyTorch's built graph stores both `output_size` (concrete build
     value) and `scales_h/w` (the upsampling ratio). When the runtime
-    input size differs from the build size — Sana 4Kpx: build 64×64
+    input size differs from the build size - Sana 4Kpx: build 64×64
     latent → runtime 128×128, and every cascading decoder upsample
-    inherits the doubling — `output_size` no longer matches
+    inherits the doubling - `output_size` no longer matches
     `IH * scales_h`. Native PyTorch recomputes from the live input
     when scale factors are present; the wrapper must do the same so
     the cascade scales correctly. When `scales_h/w` is None we keep
@@ -396,7 +396,7 @@ def tril_wrapper(x, diagonal: int = 0) :
 # ---------------------------------------------------------------------------
 
 def roll_wrapper(x, shifts, dims=None):
-    """Circular shift along given dim(s) — `torch.roll` semantics.
+    """Circular shift along given dim(s) - `torch.roll` semantics.
 
     R33-pure: decomposed into `narrow` + `cat`, no new
     Triton kernel. A roll by `s` on a dim of size `n` is
@@ -423,7 +423,7 @@ def roll_wrapper(x, shifts, dims=None):
 
     # Every rolled dim at once, written into ONE output: per dim the tail [n-s, n) lands at [0, s) and the head
     # [0, n-s) at [s, n), so the result is 2^k blocks copied from x (read by its strides, `copy_`) into their places.
-    # Rolling one dim after the other made a whole intermediate per dim beside its input and output — HAT-S at 2048
+    # Rolling one dim after the other made a whole intermediate per dim beside its input and output - HAT-S at 2048
     # px on 16 GB: the window shift's second dim held three 2 304 MB maps where the op's price holds two (2026-10-22).
     from itertools import product
     moves = []
@@ -488,7 +488,7 @@ def broadcast_tensors_wrapper(*tensors):
 
     The TensorList arrives as a single list/tuple positional arg. Broadcast every
     input to their common (numpy-style, right-aligned) shape and return them
-    UNPACKED — one output tensor per input — so the executor fills out_0, out_1,
+    UNPACKED - one output tensor per input - so the executor fills out_0, out_1,
     ... A bare ``lambda *t: t`` returned the nested list into out_0, so a
     downstream consumer (lt / where / stack) received a Python list instead of an
     Tensor (``'list' object has no attribute '_dtype'``).
@@ -514,7 +514,7 @@ def broadcast_tensors_wrapper(*tensors):
 
 
 # ===========================================================================
-# PHASE 5 — spatial, RNG, remaining wrappers
+# PHASE 5 - spatial, RNG, remaining wrappers
 # ===========================================================================
 
 def pixel_shuffle_wrapper(x, upscale_factor: int) :
@@ -552,7 +552,7 @@ def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
     4D contiguous output, no clone materialization.
 
     `proxy.bcast_view` is the expand output (5D Tensor with stride 0
-    on `proxy.bcast_dim`). Same data_ptr as the pre-expand tensor — NBX
+    on `proxy.bcast_dim`). Same data_ptr as the pre-expand tensor - NBX
     expand is metadata-only (kernels/nbx_tensor.py:1581). The kernel reads
     via 5D strides; the stride-0 dim aliases broadcast indices for free.
 
@@ -687,7 +687,7 @@ def repeat_interleave_tensor_wrapper(
         # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
         # to launch.
         return _nt.empty((0,), dtype=repeats.dtype, device=repeats.device)
-    # Tensor has no .cumsum()/[-1] — use the cumsum wrapper + select/item
+    # Tensor has no .cumsum()/[-1] - use the cumsum wrapper + select/item
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)
     result_size = int(cumsum.select(0, -1).item())
@@ -727,7 +727,7 @@ def repeat_interleave_self_tensor_wrapper(
 
 
 def repeat_interleave_wrapper(*args, **kwargs):
-    """aten::repeat_interleave dispatcher — routes by args, since the bare
+    """aten::repeat_interleave dispatcher - routes by args, since the bare
     op_type cannot distinguish the overloads:
       repeat_interleave(repeats: Tensor)            1 arg        -> .Tensor   (index build)
       repeat_interleave(self, repeats: int, dim)    int repeats  -> .self_int
@@ -744,7 +744,7 @@ def repeat_interleave_wrapper(*args, **kwargs):
 
 
 # ===========================================================================
-# PADDING OPS — via Triton kernels
+# PADDING OPS - via Triton kernels
 # ===========================================================================
 
 def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
@@ -834,13 +834,13 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
 
 def pad_wrapper(x, pad_list, mode: str = "constant",
                 value: float = 0.0) :
-    """F.pad via Triton — routes by mode + padded-dim count (len(pad_list)//2).
+    """F.pad via Triton - routes by mode + padded-dim count (len(pad_list)//2).
 
     `aten::pad` is the generic functional pad; PyTorch carries the mode as an
     arg ('constant'/'reflect'/'replicate') rather than lowering to the
     `aten::reflection_padNd` op, so the per-rank kernels must be reached from
     here too. The reflection/replication wrappers below are R33-pure
-    (flip + narrow + cat — no new kernel), so reflect/replicate are
+    (flip + narrow + cat - no new kernel), so reflect/replicate are
     real Triton paths, not torch fallbacks. The padded-dim count is the last-
     dim-first PyTorch convention: 2 entries → 1 dim, 4 → 2 dims.
     """
@@ -876,10 +876,10 @@ def pad_wrapper(x, pad_list, mode: str = "constant",
 
 
 def reflection_pad1d_wrapper(x, pad_list) :
-    """Reflection pad 1D — `F.pad(mode='reflect')` on the last dim.
+    """Reflection pad 1D - `F.pad(mode='reflect')` on the last dim.
 
     R33-pure: narrow + flip + cat, the width-axis case of
-    reflection_pad2d_wrapper (no new kernel — flip is a Triton kernel, cat and
+    reflection_pad2d_wrapper (no new kernel - flip is a Triton kernel, cat and
     narrow are Triton-backed). Reflection excludes the edge element (PyTorch
     `reflect`): a left pad of p mirrors elements [1 .. p] reversed, a right pad
     mirrors [L-1-p .. L-2] reversed. Used by vocoder conv/iSTFT pre-pad.
@@ -900,7 +900,7 @@ def reflection_pad1d_wrapper(x, pad_list) :
 
 
 def reflection_pad2d_wrapper(x, pad_list) :
-    """Reflection pad 2D — `F.pad(mode='reflect')` semantics.
+    """Reflection pad 2D - `F.pad(mode='reflect')` semantics.
 
     R33-pure: decomposed into `narrow` + `flip` + `cat`,
     no new Triton kernel (flip is already a Triton kernel; cat and
@@ -944,7 +944,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
 
 
 def _reflect_pad_axis(out, axis, before, after):
-    """Reflect (mirror, excluding the edge element — PyTorch `reflect`)
+    """Reflect (mirror, excluding the edge element - PyTorch `reflect`)
     `before`/`after` slices along `axis` and cat. R33-pure: narrow + flip +
     cat (no new kernel), the per-axis core of reflection_pad2d_wrapper.
     """
@@ -961,7 +961,7 @@ def _reflect_pad_axis(out, axis, before, after):
 
 
 def reflection_pad3d_wrapper(x, pad_list) :
-    """Reflection pad 3D (last three dims) — F.pad(mode='reflect'). R33-pure
+    """Reflection pad 3D (last three dims) - F.pad(mode='reflect'). R33-pure
     narrow+flip+cat (no new kernel). Used by the SANA-Video / 5D-video VAE
     reflection pad on [B, C, D, H, W]; previously mis-routed to the 2D wrapper
     (correct only when the depth pad is 0)."""
@@ -1010,17 +1010,17 @@ def _replication_pad_last(x, pad_list, n_axes: int):
 
 
 def replication_pad1d_wrapper(x, pad_list) :
-    """Replication pad 1D (last dim) — F.pad(mode='replicate'), one pass (`_replication_pad_last`)."""
+    """Replication pad 1D (last dim) - F.pad(mode='replicate'), one pass (`_replication_pad_last`)."""
     return _replication_pad_last(x, pad_list, 1)
 
 
 def replication_pad2d_wrapper(x, pad_list) :
-    """Replication pad 2D (last two dims) — F.pad(mode='replicate'), one pass (`_replication_pad_last`)."""
+    """Replication pad 2D (last two dims) - F.pad(mode='replicate'), one pass (`_replication_pad_last`)."""
     return _replication_pad_last(x, pad_list, 2)
 
 
 def replication_pad3d_wrapper(x, pad_list) :
-    """Replication pad 3D (last three dims) — F.pad(mode='replicate'), one pass (`_replication_pad_last`). Used by
+    """Replication pad 3D (last three dims) - F.pad(mode='replicate'), one pass (`_replication_pad_last`). Used by
     the Mochi / 5D-video VAE decoder edge pad on [B, C, D, H, W]."""
     return _replication_pad_last(x, pad_list, 3)
     _wide = _index_wide(total, max_linear_offset(x.shape, x.stride()),
@@ -1037,7 +1037,7 @@ def replication_pad3d_wrapper(x, pad_list) :
 
 
 # ===========================================================================
-# INTERPOLATE — generic dispatch
+# INTERPOLATE - generic dispatch
 # ===========================================================================
 
 def interpolate_wrapper(x, size=None, scale_factor=None,

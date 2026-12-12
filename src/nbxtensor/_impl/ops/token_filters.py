@@ -1,8 +1,8 @@
 """Two filters a sampler applies to a decode step's logits on the device, the transformers LogitsProcessor semantics:
 
-- `penalize_repeats(logits, seen_ids, penalty)`: RepetitionPenaltyLogitsProcessor — every id already seen has its
+- `penalize_repeats(logits, seen_ids, penalty)`: RepetitionPenaltyLogitsProcessor - every id already seen has its
   logit divided by `penalty` when positive, multiplied by it otherwise; in place, computed in float32.
-- `outside_nucleus(cumulative, top_p)`: TopPLogitsWarper's mask over probabilities sorted descending — True where the
+- `outside_nucleus(cumulative, top_p)`: TopPLogitsWarper's mask over probabilities sorted descending - True where the
   running sum before the token already passed `top_p`, so the most probable token is always kept (a peaked row whose
   first probability exceeds `top_p` keeps it, instead of masking everything and drawing from NaN).
 
@@ -34,7 +34,7 @@ def penalize_repeats(logits, seen_ids, penalty: float):
 
 def outside_nucleus(cumulative, top_p: float):
     """A bool tensor shaped like `cumulative` (running sums of probabilities sorted descending along the last axis):
-    True where the sum BEFORE the token exceeds `top_p` — the first token never."""
+    True where the sum BEFORE the token exceeds `top_p` - the first token never."""
     from nbxtensor._impl.ops import elementwise_wrappers as E
     from nbxtensor.tensor import Tensor
     past = E.gt(cumulative, top_p).numpy()

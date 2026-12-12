@@ -1,4 +1,4 @@
-"""Upsample nearest 3D — pure @triton.jit kernel.
+"""Upsample nearest 3D - pure @triton.jit kernel.
 
 3D nearest neighbor upsampling: [N,C,D,H,W] -> [N,C,D*s_d,H*s_h,W*s_w].
 Adapted from our upsample_nearest2d.py by adding the depth dimension.

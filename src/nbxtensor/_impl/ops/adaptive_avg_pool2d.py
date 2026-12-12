@@ -1,4 +1,4 @@
-"""Adaptive average pooling 2D — pure @triton.jit kernel.
+"""Adaptive average pooling 2D - pure @triton.jit kernel.
 
 For each output element (n, c, oh, ow), the kernel computes the input
 window boundaries using the standard PyTorch adaptive pooling formula:
@@ -8,7 +8,7 @@ and averages all input elements in [start_h, end_h) x [start_w, end_w).
 
 The end index is a CEILING. It was a floor here, which is the same value
 whenever the output size divides the input size and a smaller window
-whenever it does not — so every exactly-dividing shape agreed and every
+whenever it does not - so every exactly-dividing shape agreed and every
 ragged one was quietly averaging too few elements. Measured against torch
 2026-09-09 by one-hot probing which input rows reach each output row:
 IH=7,OH=3 gives torch [(0,3),(2,5),(4,7)] and the floor form
@@ -126,7 +126,7 @@ def adaptive_avg_pool2d_kernel(
     # The widest window this shape can produce, derived rather than assumed.
     # end - start <= ceil((i+1)*IN/OUT) - floor(i*IN/OUT) < IN/OUT + 2, so
     # floor(IN/OUT) + 2 bounds it for every i. The old fixed 8 silently
-    # truncated any window wider than that — every global average pool over
+    # truncated any window wider than that - every global average pool over
     # a plane larger than 8x8 summed a corner and divided by its own count.
     KH = IH // OH + 2
     KW = IW // OW + 2

@@ -2,18 +2,18 @@
 
 An expert store serves the routed layers no card holds whole from a cache of device slots. Its host-side residency
 (`core/runtime/expert_residency.ExpertResidency`) reads every call's routing back to the host, decides the misses, and
-copies them — a host round trip per layer per token that also keeps the decode step from being replayed (Qwen3-30B-A3B
+copies them - a host round trip per layer per token that also keeps the decode step from being replayed (Qwen3-30B-A3B
 on 4 V100: 8 store layers ~32 ms of a ~80 ms token). For one token the same LRU runs here:
 
-  1. `expert_slot_assign_kernel` — ONE program, deterministic: every routed expert already resident is a hit (its stamp
+  1. `expert_slot_assign_kernel` - ONE program, deterministic: every routed expert already resident is a hit (its stamp
      refreshed to the clock); every miss takes the free slot or the least recently stamped slot this call does not read
      (a slot this call reads carries the current clock, so it is never the oldest), evicting its previous owner from
      the slot map. Writes each routed expert's slot, and for a miss the expert to copy (-1 for a hit). The clock moves.
-  2. `expert_miss_copy_kernel` — grid (TOP_K, 3 projections, chunks): a miss copies its expert's three projections from
+  2. `expert_miss_copy_kernel` - grid (TOP_K, 3 projections, chunks): a miss copies its expert's three projections from
      page-locked host memory (read through its device-visible address) into its slot; a hit returns at once.
 
 The decode band then reads the experts through the slots' fixed pointer table, indexed by slot (`moe_decode_vec` half
-kernels). Every launch is the same at every token — pointers to persistent tables — so the step replays.
+kernels). Every launch is the same at every token - pointers to persistent tables - so the step replays.
 """
 
 import triton
@@ -26,13 +26,13 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 @kernel_identity("moe_device_residency.expert_slot_assign")
 @triton.jit
 def expert_slot_assign_kernel(
-    ids_ptr,          # [TOP_K] int64 — the routed experts of this token, the router's order
-    slot_of_ptr,      # [L * E] int32 — slot holding (layer, expert), -1 when none
-    owner_ptr,        # [S] int32 — the (layer * E + expert) a slot holds, -1 when free
-    stamp_ptr,        # [S] int64 — the clock at a slot's last use, -1 when free
+    ids_ptr,          # [TOP_K] int64 - the routed experts of this token, the router's order
+    slot_of_ptr,      # [L * E] int32 - slot holding (layer, expert), -1 when none
+    owner_ptr,        # [S] int32 - the (layer * E + expert) a slot holds, -1 when free
+    stamp_ptr,        # [S] int64 - the clock at a slot's last use, -1 when free
     clock_ptr,        # [1] int64
-    slot_out_ptr,     # [TOP_K] int64 — the slot of each routed expert
-    miss_out_ptr,     # [TOP_K] int64 — the expert to copy into that slot, -1 for a hit
+    slot_out_ptr,     # [TOP_K] int64 - the slot of each routed expert
+    miss_out_ptr,     # [TOP_K] int64 - the expert to copy into that slot, -1 for a hit
     layer_base,       # layer index * E
     S,
     TOP_K: tl.constexpr,
@@ -71,10 +71,10 @@ def expert_slot_assign_kernel(
 @kernel_identity("moe_device_residency.expert_miss_copy")
 @triton.jit
 def expert_miss_copy_kernel(
-    miss_ptr,         # [TOP_K] int64 — expert to copy, -1 for a hit
-    slot_ptr,         # [TOP_K] int64 — its slot
-    host_g, host_u, host_d,   # [L * E] int64 — device-visible addresses of the host experts' projections
-    slot_g, slot_u, slot_d,   # [S] int64 — the slots' projection addresses
+    miss_ptr,         # [TOP_K] int64 - expert to copy, -1 for a hit
+    slot_ptr,         # [TOP_K] int64 - its slot
+    host_g, host_u, host_d,   # [L * E] int64 - device-visible addresses of the host experts' projections
+    slot_g, slot_u, slot_d,   # [S] int64 - the slots' projection addresses
     layer_base,
     n_g, n_u, n_d,    # elements per projection
     BLOCK: tl.constexpr,

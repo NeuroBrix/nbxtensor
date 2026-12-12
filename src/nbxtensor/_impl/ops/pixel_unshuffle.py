@@ -1,4 +1,4 @@
-"""Pixel unshuffle (inverse of pixel shuffle) — pure @triton.jit kernel.
+"""Pixel unshuffle (inverse of pixel shuffle) - pure @triton.jit kernel.
 
 Rearranges: [N, C, H*r, W*r] -> [N, C*r*r, H, W]
 

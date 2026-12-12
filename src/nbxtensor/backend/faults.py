@@ -12,7 +12,7 @@ from nbxtensor.backend import capabilities as _caps
 
 #: the driver statuses a KERNEL's own execution raises (CUDA's sticky launch faults: an illegal address, a hardware
 #: stack error, an illegal or misaligned instruction or address, an invalid address space or program counter, a
-#: launch failure) — what the element-wise tile proof counts as a device fault of a tile, and nothing else
+#: launch failure) - what the element-wise tile proof counts as a device fault of a tile, and nothing else
 KERNEL_FAULTS = frozenset({700, 714, 715, 716, 717, 718, 719})
 
 
@@ -33,7 +33,7 @@ class DeviceStatusError(RuntimeError):
 
 # Whether this backend's device memory is directly readable at its own
 # `data_ptr()` from the host. The fault channel below reads its status word
-# that way — after a flush that has already happened, so no copy and no
+# that way - after a flush that has already happened, so no copy and no
 # recursion through `memcpy`. Unified memory says yes; a discrete heap does
 # not, and must add its row (and a copy path) before the channel is armed
 # on it.
@@ -54,15 +54,15 @@ _BACKEND_MEMORY_IS_HOST_READABLE = {"cuda": False, "hip": False, "metal": True}
 # Why a device-side word rather than checking the indices on the host:
 # measured 2026-09-10 on this machine, a host readback of the index tensor
 # costs +0.24 ms (1 id) to +0.29 ms (512 ids) per call against an embedding
-# launch of 0.017–0.020 ms — 13x to 17x the op it guards, and flat in the
+# launch of 0.017–0.020 ms - 13x to 17x the op it guards, and flat in the
 # number of indices because the cost is the `flush()` a D2H copy performs,
 # not the data. That is the same trap the D2D measurement of 2026-09-07
 # found (1,086 host-ordered copies in an 8-token decode: 0.007 s -> 4.08 s).
 # The status word costs one conditional store on the failing path and a
 # 4-byte read at a sync that was already happening.
 #
-# It is READ where the host observes device results — after `sync_device()`
-# and after a copy to the host — which is the sticky-error contract
+# It is READ where the host observes device results - after `sync_device()`
+# and after a copy to the host - which is the sticky-error contract
 # `sync_device` already documents: the fault is at or before that point.
 _FAULT_MESSAGES: list = []
 _FAULT_BUFFERS: dict = {}
@@ -92,7 +92,7 @@ def device_fault_code(message: str, *, armed: bool = None) -> int:
 
 @functools.lru_cache(maxsize=None)
 def device_fault_code_cached(message: str) -> int:
-    """`device_fault_code` memoised per message — it runs at every launch of
+    """`device_fault_code` memoised per message - it runs at every launch of
     an armed kernel, and the answer cannot change within a process."""
     return device_fault_code(message)
 
@@ -127,7 +127,7 @@ def device_fault_buffer(device_idx: int) -> 'Tensor':
     int64 scalar that `tl.store` refuses.
 
     Never freed: a kernel launch records this raw pointer, and a frozen
-    replay plan may hold it long after the call that produced it — the same
+    replay plan may hold it long after the call that produced it - the same
     reason `_INT64_ARRAY_CACHE` is never evicted.
     """
     buf = _FAULT_BUFFERS.get(device_idx)          # hot path: no lock

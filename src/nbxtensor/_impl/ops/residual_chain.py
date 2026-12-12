@@ -1,5 +1,5 @@
 """
-S5 — DC-AE residual chain band-streamed execution.
+S5 - DC-AE residual chain band-streamed execution.
 
 Implements the runtime wrapper that absorbs a long residual chain
 (detected by `OpLevelTilingEngine._detect_residual_chains`) into a
@@ -40,7 +40,7 @@ _log = logging.getLogger(__name__)
 
 class ChainSentinel:
     """Zero-allocation sentinel returned by chain intermediate
-    interceptors. Carries no real data — the merge interceptor
+    interceptors. Carries no real data - the merge interceptor
     reads the precomputed merge output from the chain registry.
     """
 
@@ -203,7 +203,7 @@ def resolve_chain_weights(
 
 
 # ---------------------------------------------------------------------------
-# NBX-PURE TRITON variant — R33 zero-torch port of band_streamed_chain_torch.
+# NBX-PURE TRITON variant - R33 zero-torch port of band_streamed_chain_torch.
 # ---------------------------------------------------------------------------
 # Same band-streaming algorithm, same correctness invariant (halo_carry),
 # same memory shape. The only difference is the backend: every ATen op
@@ -213,7 +213,7 @@ def resolve_chain_weights(
 # gap left open by commit c9d2581 ("future band_streamed_chain_nbx would
 # close this gap"). On Sana 4Kpx 16g triton the L2 LIVE_DUMP showed two
 # 4 GiB tensors at (1, 128, 4096, 4096) co-resident at add::89 because
-# the chain wrapper was SKIP'd on triton — natural NBX dispatch keeps
+# the chain wrapper was SKIP'd on triton - natural NBX dispatch keeps
 # all chain intermediates fully materialized. With this wrapper the
 # chain runs band-by-band on the triton arena tensors, peak transient
 # drops to 1/tile_factor of the chain intermediate.
@@ -231,7 +231,7 @@ def band_streamed_chain_nbx(
     Args:
       t_base: Tensor, the fork tensor (residual base). Mutated in
         place to hold the merge output. Returned for caller convenience.
-      chain_weights: dict from `resolve_chain_weights` — same shape as
+      chain_weights: dict from `resolve_chain_weights` - same shape as
         for the torch variant, but weight values are Tensor when
         the executor is in triton mode.
       tile_factor: number of bands along H.
@@ -264,7 +264,7 @@ def band_streamed_chain_nbx(
     # contiguous → 1 GiB band, conv2d output → 1 GiB) where the
     # device-context drifts. C3 fix: call `set_device(t_base)`
     # before EVERY conv2d_wrapper / rms_norm_w / add_w in the
-    # band loop — overhead is tiny (single cudaSetDevice per op)
+    # band loop - overhead is tiny (single cudaSetDevice per op)
     # vs the chain crash.
     set_device(t_base)
 
@@ -303,7 +303,7 @@ def band_streamed_chain_nbx(
             halo_carry = t_base[:, :,
                                 h_end - halo_save_size:h_end, :].clone()
 
-        # conv1 — anchor device per op (the band size at 4096² is
+        # conv1 - anchor device per op (the band size at 4096² is
         # 1 GiB; the allocator path inside the tensor module's empty cudaSetDevice
         # can drift Triton's active device).
         set_device(band)
@@ -364,7 +364,7 @@ def band_streamed_chain_nbx(
         # Trim halo from chain output, then add to t_base in place via
         # __setitem__ + add. NBX add_inplace_nbx requires identical
         # shapes AND contiguous target, but t_base[:, :, h_start:h_end, :]
-        # is a non-contig view (slicing on dim 2) — so we use the
+        # is a non-contig view (slicing on dim 2) - so we use the
         # `add_w` + setitem pattern: materialize the band-sized sum,
         # write it back. The setitem path uses _strided_scatter for
         # the non-contig dst and a single contiguous src copy.

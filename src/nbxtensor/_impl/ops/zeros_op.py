@@ -1,4 +1,4 @@
-"""Zeros — pure @triton.jit kernel.
+"""Zeros - pure @triton.jit kernel.
 
 Fills a tensor with zeros. Specialization of fill.
 """

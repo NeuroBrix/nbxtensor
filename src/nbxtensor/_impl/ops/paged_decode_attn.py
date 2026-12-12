@@ -7,9 +7,9 @@ head inside one page are contiguous rows, so a tile of BLOCK_N positions of one 
 
 - `paged_kv_append_kernel` writes new positions through the slot mapping (vLLM's `reshape_and_cache` shape): slot =
   page * page_tokens + position-in-page, one int32 per new token, computed by the PageTable.
-- `paged_decode_attn_split_kernel` is the vector (SIMT) split-KV decode read of ops/decode_attn_vec.py — one query row
+- `paged_decode_attn_split_kernel` is the vector (SIMT) split-KV decode read of ops/decode_attn_vec.py - one query row
   per program, FMA reduction over D, scalar online softmax, fp32 accumulator, partials merged by the fixed-order
-  `flash_decode_reduce_kernel` — with K / V addressed through the block table (one page id per page of the sequence,
+  `flash_decode_reduce_kernel` - with K / V addressed through the block table (one page id per page of the sequence,
   int32, padded with -1). A tile never straddles two pages: every candidate tile divides the page size
   (`PAGED_DECODE_TILE_CANDIDATES`, ops/tiling_sizes, read by core/state/price.page_tokens) and each split starts on a tile boundary.
   Each sequence of a batch reads its own length (`seq_lens`), so one launch serves a batch of different lengths.
@@ -24,14 +24,14 @@ import triton.language as tl
 from nbxtensor._impl.ops.decode_attn_vec import _round_q
 
 
-# The page tiles are sizes: nbxtensor.ops.tiling_sizes owns them (torch- and triton-free — the compiled branch sizes
+# The page tiles are sizes: nbxtensor.ops.tiling_sizes owns them (torch- and triton-free - the compiled branch sizes
 # its paged cache with them in an environment without triton).
 from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES  # noqa: F401
 from nbxtensor._impl.ops._configs import nbx_autotune
 from nbxtensor._impl.ops.fixed_order import row_sum_fixed_order, row_dot_fixed_order, col_dot_fixed_order
 from nbxtensor._impl.kernel_identity import kernel_identity
 
-# The split shape: positions per split and the most splits one launch makes — the vector decode kernel's judged config
+# The split shape: positions per split and the most splits one launch makes - the vector decode kernel's judged config
 # (its locked protocol of 2026-08-23, the defaults of `_decode_attn_vec`'s NBX_DV_SEG and its 64-split cap), so the
 # paged read partitions a sequence exactly as the contiguous read it replaces.
 PAGED_DECODE_SPLIT_POSITIONS = 256
@@ -39,7 +39,7 @@ PAGED_DECODE_MAX_SPLITS = 64
 
 
 def paged_decode_splits(longest: int) -> int:
-    """The splits one decode launch makes for its longest sequence — the read's grid, the autotune key's length class
+    """The splits one decode launch makes for its longest sequence - the read's grid, the autotune key's length class
     (what a split's work depends on) and the replayed decode's bucket (`PagedKVCache.replay_key`): one rule, so
     a replayed step never meets a launch the certificate keys differently. Keyed on the length's own bucket instead,
     which moves at every token below 64, a replay recorded at one step was verified against another step's
@@ -138,7 +138,7 @@ def paged_decode_attn_split_kernel(
 
     T_b = tl.load(seq_lens_ptr + b).to(tl.int32)
     # Positions per split, read from the DEVICE lengths: the longest sequence over the grid's splits, in whole tiles
-    # — the host's figure from the same lengths, so the same value at every step. Passed as a scalar it was frozen into
+    # - the host's figure from the same lengths, so the same value at every step. Passed as a scalar it was frozen into
     # a replayed decode's launch: the split count only moves every PAGED_DECODE_SPLIT_POSITIONS positions, the length
     # every token, and a replayed TinyLlama stopped attending to its newest positions (2026-10-28).
     longest = tl.load(seq_lens_ptr).to(tl.int32)
@@ -198,7 +198,7 @@ def paged_kv_append_step_kernel(
     k_new_ptr, v_new_ptr,   # [B, H_kv, D] / [B, H_kv, D_v] the step's one new position per sequence
     k_pool_ptr, v_pool_ptr, # [num_pages, H_kv, page_tokens, D(_v)]
     block_table_ptr,        # [B, max_pages] int32
-    lens_ptr,               # [B] int32: the layer's positions held — the step writes at lens[b]
+    lens_ptr,               # [B] int32: the layer's positions held - the step writes at lens[b]
     page_tokens,
     stride_kb, stride_kh, stride_vb, stride_vh,
     stride_kp, stride_kph, stride_ks,
@@ -213,9 +213,9 @@ def paged_kv_append_step_kernel(
     """A decode step's append with no host input: the position is read from the layer's DEVICE length and its page from
     the block table, so the launch's arguments are the same at every step (a recorded replay replays it unchanged).
 
-    When `ADVANCE_LENS=False` (default): one program per `(sequence, KV head)` — `grid=(B, H_kv)`; caller advances
+    When `ADVANCE_LENS=False` (default): one program per `(sequence, KV head)` - `grid=(B, H_kv)`; caller advances
     `lens` separately with `paged_lens_advance_kernel`.
-    When `ADVANCE_LENS=True`: one program per sequence — `grid=(B, 1)` with `NUM_KV_HEADS=H_kv` — writes all KV heads
+    When `ADVANCE_LENS=True`: one program per sequence - `grid=(B, 1)` with `NUM_KV_HEADS=H_kv` - writes all KV heads
     and then advances `lens[b] = pos + 1` in the same program, race-free, eliminating the `paged_lens_advance_kernel`
     launch."""
     pid_b = tl.program_id(0).to(tl.int64)

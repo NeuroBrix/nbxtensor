@@ -4,7 +4,7 @@ recorded with its text, never a hang of the user's run (project lead 23/11/2026)
 The Volta V100, base def527d: `moe_route_kernel`'s softmax-topk key at T=2 fp32 never returned from Triton's
 make_llir for three of its twelve candidates (BLOCK_H 64 at 2 warps, 128 at 2 and 4); the compile time doubled with
 each doubling of BLOCK_H / warps (4.2 s at 2, 4.6-5.1 at 4, 6.9-7.3 at 8, 13.9-14.7 at 16) and left the scale at 32
-and 64 — the lanes each thread carries, the quantity of the PixArt-XL fault the same day (4096 lanes over 2 warps).
+and 64 - the lanes each thread carries, the quantity of the PixArt-XL fault the same day (4096 lanes over 2 warps).
 Triton's compile runs in-process and cannot be interrupted, so each candidate is compiled FIRST in the run's proof
 worker (`ops/ew_proof_child`, one process for a burst of jobs, gone after its idle bound or a kill): the worker writes
 Triton's on-disk cache, the parent's own compile is then a cache hit; a worker that does not answer within the bound is
@@ -100,7 +100,7 @@ def _describe(value: Any) -> Tuple[str, Any]:
 
 def _launch_only(kernel) -> set:
     """The keywords a launch takes and a compile does not: the keyword-only parameters of the kernel's own `run`
-    (`grid`, `warmup` in Triton 3.x — an autotuner's launch hands them on), read from its signature, never listed
+    (`grid`, `warmup` in Triton 3.x - an autotuner's launch hands them on), read from its signature, never listed
     here; a compile handed `grid` refuses it ("Keyword argument grid was specified but unrecognised", the reference Apple Silicon host 23/11,
     the second fault the dead worker of C16 had hidden)."""
     try:
@@ -129,7 +129,7 @@ def _named(kernel) -> bool:
     """Whether the worker can find `kernel` by its module and name, as `compile_in_worker` will: the module importable
     and its attribute of that name holding this very function. A kernel written outside a module (a test's inline
     kernel renamed into `nbxtensor.tests`) cannot be handed to a worker: it is compiled in-process, unbounded, said
-    once by name — never a worker sent to die on a module it cannot import (C16)."""
+    once by name - never a worker sent to die on a module it cannot import (C16)."""
     try:
         cached = kernel.__dict__.get("_nbx_named")
         if cached is not None:

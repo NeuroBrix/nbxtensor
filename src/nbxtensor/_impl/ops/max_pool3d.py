@@ -1,13 +1,13 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Max pooling 3D with indices — pure @triton.jit kernel.
+"""Max pooling 3D with indices - pure @triton.jit kernel.
 
 3D (temporal) extension of ops/max_pool2d.py (FlagGems-derived blocked
 kernel): one program per (n, c, t_out) output plane block, with a
 static kt x kh x kw window scan. Forward only (inference). Returns both
 output values and int64 indices of the max elements; indices follow the
-PyTorch max_pool3d_with_indices convention — flattened offset into the
+PyTorch max_pool3d_with_indices convention - flattened offset into the
 (T, H, W) volume of each (n, c) plane, ties resolved to the FIRST
 maximum in (t, h, w) window scan order (strict `>` update, same as the
 2D kernel). Uses float('-inf') as the identity like the 2D kernel.

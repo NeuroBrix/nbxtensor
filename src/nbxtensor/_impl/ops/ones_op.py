@@ -1,4 +1,4 @@
-"""Ones — pure @triton.jit kernel.
+"""Ones - pure @triton.jit kernel.
 
 Fills a tensor with ones. Specialization of fill.
 """

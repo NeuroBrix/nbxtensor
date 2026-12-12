@@ -11,7 +11,7 @@ Contract
   sentence, "" when released); `released` (the device's context was given back by this call).
 
 Order (each step the library's own path, then the driver's):
-  1. the library's caches on the device go back first — the allocator's free blocks and expandable range chunks
+  1. the library's caches on the device go back first - the allocator's free blocks and expandable range chunks
      (`DeviceAllocator.return_to_driver`), the cached page-locked host buffers (`pinned_pool.release_host_pinned`);
   2. the device's primary context is reset (CUDA `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`): the driver
      frees every allocation, module, stream and event of the process on the device, the runtime's included;
@@ -26,7 +26,7 @@ After a release (the contract of reuse): the device may be used again, which ope
 The release is never refused because tensors are still alive (whoever asks for it cannot know that the collector ran):
 the retire moves the device's GENERATION on (`DeviceAllocator.generation`), and every owner of device memory in the
 library (a tensor, an arena, a slab, a staging buffer) frees with the generation it allocated in, so the free of an
-allocation of the old context is a named no-op (`DeviceAllocator.free_device`) — even when the new context's driver has
+allocation of the old context is a named no-op (`DeviceAllocator.free_device`) - even when the new context's driver has
 handed the same address to a new allocation, which that free never releases, parks or uncounts. The device's live
 bytes count exactly what the new context holds.
 

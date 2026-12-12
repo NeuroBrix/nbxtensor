@@ -1,8 +1,8 @@
-"""Fused MoE kernels — pure @triton.jit, zero torch.
+"""Fused MoE kernels - pure @triton.jit, zero torch.
 
 fused_moe_kernel: Grouped GEMM for all experts in one launch.
   Expert weights accessed via absolute pointer table (int64 per expert).
-  Same approach works for scattered arena allocations — no offset arithmetic.
+  Same approach works for scattered arena allocations - no offset arithmetic.
 
 silu_and_mul_kernel: Fused SwiGLU activation.
 """
@@ -19,15 +19,15 @@ from nbxtensor._impl.ops._common import sigmoid
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 # The tile of a fused MoE launch beyond its row block: BLOCK_SIZE_M is the alignment's block (`moe_align_block_size`,
-# the caller's), every other parameter a candidate the certification measures per key — the former fixed tile
+# the caller's), every other parameter a candidate the certification measures per key - the former fixed tile
 # (64 x 32, 4 warps, 2 stages: the best of a nine-tile grid on DeepSeek and Qwen3 prefills, 2026-11-03) among them.
 # BLOCK_SIZE_K divides the int4 kernel's quantisation group (128), so a K tile never straddles two groups.
 _FUSED_MOE_CONFIGS = [
     triton.Config({'BLOCK_SIZE_N': bn, 'BLOCK_SIZE_K': bk, 'GROUP_SIZE_M': 8}, num_warps=w, num_stages=st)
     for bn in (32, 64, 128) for bk in (32, 64) for w in (4, 8) for st in (2, 3)
 ]
-#: the autotune key of a fused MoE launch: the GEMM's dims, the valid (token, expert) pairs' bucket — the prefill's
-#: length class, the same for the gate/up and the down launch of a layer — the experts the pointer table holds (how
+#: the autotune key of a fused MoE launch: the GEMM's dims, the valid (token, expert) pairs' bucket - the prefill's
+#: length class, the same for the gate/up and the down launch of a layer - the experts the pointer table holds (how
 #: many rows each expert's blocks get), and the epilogue flags
 _FUSED_MOE_KEY = ['N', 'K', 'NV_BUCKET', 'NUM_EXPERTS', 'MUL_ROUTED_WEIGHT', 'TOPK_DIVIDE']
 
@@ -38,7 +38,7 @@ _FUSED_MOE_KEY = ['N', 'K', 'NV_BUCKET', 'NUM_EXPERTS', 'MUL_ROUTED_WEIGHT', 'TO
 def fused_moe_kernel(
     # Pointers to matrices
     a_ptr,                          # activations [M, K]
-    expert_ptrs_ptr,                # [E] int64 — absolute weight pointers
+    expert_ptrs_ptr,                # [E] int64 - absolute weight pointers
     c_ptr,                          # output [num_tokens_post_padded, N]
     topk_weights_ptr,               # routing scores [M * top_k]
     sorted_token_ids_ptr,           # sorted token indices
@@ -51,7 +51,7 @@ def fused_moe_kernel(
     num_valid_tokens,               # M * top_k (before padding)
     NV_BUCKET,                      # num_valid_tokens' bucket: the autotune key's length class (unused in the body)
     NUM_EXPERTS,                    # the pointer table's experts: the autotune key's (unused in the body)
-    # Strides (shared across all experts — same shape)
+    # Strides (shared across all experts - same shape)
     stride_am, stride_ak,
     stride_bk, stride_bn,
     stride_cm, stride_cn,
@@ -83,7 +83,7 @@ def fused_moe_kernel(
     num_tokens_post_padded = tl.load(num_tokens_post_padded_ptr)
     # A block beyond the padded token count reads and writes nothing: its
     # sorted-token and expert entries are not written by moe_align, so every
-    # access below carries `block_valid` (no early exit — unstructured
+    # access below carries `block_valid` (no early exit - unstructured
     # control flow has no lowering on every backend).
     block_valid = pid_m * BLOCK_SIZE_M < num_tokens_post_padded
 
@@ -95,7 +95,7 @@ def fused_moe_kernel(
     # Load expert id → load absolute weight pointer from table
     off_experts = tl.load(expert_ids_ptr + pid_m, mask=block_valid, other=0)
     expert_ptr_int = tl.load(expert_ptrs_ptr + off_experts, mask=block_valid, other=0)
-    # Bitcast int64 to pointer — reinterpret bits as address
+    # Bitcast int64 to pointer - reinterpret bits as address
     b_base = tl.cast(expert_ptr_int, tl.pointer_type(compute_type), bitcast=True)
 
     # INT64 offsets for pointer arithmetic within the expert weight matrix
@@ -124,7 +124,7 @@ def fused_moe_kernel(
             other=0.0,
         )
         # NOTE: Phase 1.5 Step 1 (2026-05) tested 3-arg `tl.dot(a, b, acc)`
-        # form — measured 0% gain on V100 sm_70. Reverted to 2-arg form.
+        # form - measured 0% gain on V100 sm_70. Reverted to 2-arg form.
         # See kernels/ops/matmul.py:matmul_kernel docstring for full audit.
         accumulator += tl.dot(a, b)
         a_ptrs += BLOCK_SIZE_K * stride_ak
@@ -149,9 +149,9 @@ def fused_moe_kernel(
 @triton.jit
 def fused_moe_wna16_kernel(
     a_ptr,                          # activations [M, K]
-    qw_ptrs_ptr,                    # [E] int64 — packed int4 [K//8, N] per expert
-    sc_ptrs_ptr,                    # [E] int64 — scales fp16 [K//G, N]
-    mn_ptrs_ptr,                    # [E] int64 — mins fp16 [K//G, N]
+    qw_ptrs_ptr,                    # [E] int64 - packed int4 [K//8, N] per expert
+    sc_ptrs_ptr,                    # [E] int64 - scales fp16 [K//G, N]
+    mn_ptrs_ptr,                    # [E] int64 - mins fp16 [K//G, N]
     c_ptr,
     topk_weights_ptr,
     sorted_token_ids_ptr,
@@ -173,18 +173,18 @@ def fused_moe_wna16_kernel(
     QPACK: tl.constexpr,            # nibbles per int32 (8)
     TOPK_DIVIDE: tl.constexpr = True,
 ):
-    """Grouped GEMM over int4-g128-asym experts — in-register dequant.
+    """Grouped GEMM over int4-g128-asym experts - in-register dequant.
 
     Structure mirrors fused_moe_kernel exactly (same pid mapping, same
     K-loop, same routed-weight epilogue); the B tile is rebuilt each
     iteration from the expert's packed triplet with the tier's
-    CANONICAL dequant (pure fp32: q*scale+min — contraction-immune,
+    CANONICAL dequant (pure fp32: q*scale+min - contraction-immune,
     int4 x fp16 products exact in fp32) and the dot runs fp32 x fp32
-    (on sm_70 fp16 tl.dot lowers to FMA fp32 anyway — Phase 1.5
+    (on sm_70 fp16 tl.dot lowers to FMA fp32 anyway - Phase 1.5
     audit). BLOCK_SIZE_K must divide QGROUP so a K-tile never crosses
     a quant-group boundary (one scales/mins row vector per
     iteration). SPLIT_K = 1, no atomics (tier byte contract). The
-    byte oracle is fused_moe_fp32b_kernel below — textually identical
+    byte oracle is fused_moe_fp32b_kernel below - textually identical
     minus the unpack.
     """
     pid = tl.program_id(axis=0).to(tl.int64)
@@ -200,7 +200,7 @@ def fused_moe_wna16_kernel(
     num_tokens_post_padded = tl.load(num_tokens_post_padded_ptr)
     # A block beyond the padded token count reads and writes nothing: its
     # sorted-token and expert entries are not written by moe_align, so every
-    # access below carries `block_valid` (no early exit — unstructured
+    # access below carries `block_valid` (no early exit - unstructured
     # control flow has no lowering on every backend).
     block_valid = pid_m * BLOCK_SIZE_M < num_tokens_post_padded
 
@@ -243,7 +243,7 @@ def fused_moe_wna16_kernel(
         g = k * BLOCK_SIZE_K // QGROUP  # BLOCK_SIZE_K divides QGROUP
         scale = tl.load(sc_base + g * stride_sg + offs_bn * stride_sn, mask=block_valid, other=0.0)
         mn = tl.load(mn_base + g * stride_sg + offs_bn * stride_sn, mask=block_valid, other=0.0)
-        # Canonical dequant — the tier's contraction-immune fp32 form,
+        # Canonical dequant - the tier's contraction-immune fp32 form,
         # textually identical to the GEMV family's.
         b = (q.to(tl.float32) * scale[None, :].to(tl.float32)
              + mn[None, :].to(tl.float32))
@@ -270,7 +270,7 @@ def fused_moe_wna16_kernel(
 @triton.jit
 def fused_moe_fp32b_kernel(
     a_ptr,
-    expert_ptrs_ptr,                # [E] int64 — dense FP32 [K, N] per expert
+    expert_ptrs_ptr,                # [E] int64 - dense FP32 [K, N] per expert
     c_ptr,
     topk_weights_ptr,
     sorted_token_ids_ptr,
@@ -291,7 +291,7 @@ def fused_moe_fp32b_kernel(
 ):
     """The wna16 kernel's BYTE ORACLE: dense fp32 expert weights (the
     family's standalone dequant output), identical pid mapping, K-loop,
-    fp32 dot and epilogue — textually the kernel above minus the
+    fp32 dot and epilogue - textually the kernel above minus the
     unpack. Never used on a hot path; exists so the fused W4 kernel is
     provably byte-identical to dequantize-then-grouped-GEMM."""
     pid = tl.program_id(axis=0).to(tl.int64)
@@ -307,7 +307,7 @@ def fused_moe_fp32b_kernel(
     num_tokens_post_padded = tl.load(num_tokens_post_padded_ptr)
     # A block beyond the padded token count reads and writes nothing: its
     # sorted-token and expert entries are not written by moe_align, so every
-    # access below carries `block_valid` (no early exit — unstructured
+    # access below carries `block_valid` (no early exit - unstructured
     # control flow has no lowering on every backend).
     block_valid = pid_m * BLOCK_SIZE_M < num_tokens_post_padded
 

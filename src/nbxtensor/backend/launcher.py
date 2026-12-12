@@ -1,11 +1,11 @@
-"""NeuroBrix kernel launcher — the dispatch layer launches, Triton compiles.
+"""NeuroBrix kernel launcher - the dispatch layer launches, Triton compiles.
 
 Contract: internal design notes. the maintainer's universal R33
 (2026-09-05) counts upstream Triton's launch path (`kernel[grid]` →
 `triton.runtime.driver.active`, whose CUDA backend imports torch for the
 device, the stream and its benchmark buffers) as a violation on every
-backend. This module keeps Triton as the COMPILER — its binder specialises
-the arguments and its compiler produces the binary, both torch-free — and
+backend. This module keeps Triton as the COMPILER - its binder specialises
+the arguments and its compiler produces the binary, both torch-free - and
 hands the launch to a vendor driver of its own: the compiled binary, the
 entry name, the grid, the block, the shared-memory size, the stream, and the
 arguments as integer pointers and typed scalars.
@@ -91,7 +91,7 @@ _SMEM_LIMIT: Optional[int] = None
 def max_shared_memory_per_block() -> Optional[int]:
     """The executing device's shared-memory ceiling per block, or None.
 
-    The hard limit comes from the device and never from a table of names —
+    The hard limit comes from the device and never from a table of names -
     sm_86 declares 99 KB where sm_80 declares 163, and a table keyed on the
     capability MAJOR gives the first the second's answer. That is what stopped
     every language model on an A40: the flash tile was sized for sm_80 and
@@ -99,7 +99,7 @@ def max_shared_memory_per_block() -> Optional[int]:
 
     None when the driver cannot be asked (no CUDA, a backend without the
     query). The caller must then leave its proposal alone rather than invent a
-    budget — pruning on a guessed number deletes configurations that work.
+    budget - pruning on a guessed number deletes configurations that work.
 
     Cached for the life of the process: a driver query in a hot path is an
     anti-pattern this engine has already paid for once.
@@ -140,7 +140,7 @@ def bind_target(compile_target) -> None:
 
 
 def target():
-    """The compile target of this process: vendor, capability, warp size —
+    """The compile target of this process: vendor, capability, warp size -
     from the engine's data, never from `triton.runtime.driver.active` (whose
     backend probes import torch). The one source for every module that
     used to ask Triton's driver (matmul / config spaces, the autotune cache).
@@ -158,14 +158,14 @@ def target():
 
 def arch_name(compile_target=None) -> str:
     """The name a target's device files and certified settings are keyed on: the capability (70) or arch string
-    ("gfx90a", "apple-m4-pro") as it is, and for Intel — whose target carries a dict of device properties (Intel's
-    driver.py `get_current_target`) — that dict's `arch` ("pvc", "bmg")."""
+    ("gfx90a", "apple-m4-pro") as it is, and for Intel - whose target carries a dict of device properties (Intel's
+    driver.py `get_current_target`) - that dict's `arch` ("pvc", "bmg")."""
     a = (compile_target if compile_target is not None else target()).arch
     return a["arch"] if isinstance(a, dict) else a
 
 
 def arch() -> int:
-    """Compute capability as an int (70 for sm_70) — `target().arch`."""
+    """Compute capability as an int (70 for sm_70) - `target().arch`."""
     return int(target().arch)
 
 
@@ -174,7 +174,7 @@ def arch() -> int:
 # ---------------------------------------------------------------------------
 
 def _cubin_param_count(cubin: bytes, name: str) -> Optional[int]:
-    """The number of kernel parameters recorded in a cubin — the count of
+    """The number of kernel parameters recorded in a cubin - the count of
     EIATTR_KPARAM_INFO entries in its `.nv.info.<kernel>` section.
 
     Read from the binary because the driver on this box (535, CUDA 12.2) has
@@ -227,7 +227,7 @@ def _cubin_param_count(cubin: bytes, name: str) -> Optional[int]:
 
 
 def _msgpack(data: bytes, p: int = 0):
-    """(value, next offset) of the MessagePack value at `p` — the subset the AMDGPU code-object metadata uses (maps,
+    """(value, next offset) of the MessagePack value at `p` - the subset the AMDGPU code-object metadata uses (maps,
     arrays, strings, binaries, integers, floats, booleans, nil; msgpack.org spec). Raises on any other byte."""
     b = data[p]
     if b <= 0x7F:
@@ -269,7 +269,7 @@ def _msgpack(data: bytes, p: int = 0):
 
 
 def _hsaco_param_count(hsaco: bytes, name: str) -> Optional[int]:
-    """The number of kernel arguments an AMD code object declares for `name` — the `.args` of its kernel in the
+    """The number of kernel arguments an AMD code object declares for `name` - the `.args` of its kernel in the
     NT_AMDGPU_METADATA note (type 32, owner "AMDGPU", a MessagePack map, code-object v3+: llvm.org/docs/AMDGPUUsage.html
     "Code Object V3 Metadata"). Triton 3.8's own kernels declare their arguments then the two scratch pointers (an
     `add` of three pointers and a size: six, read 2026-11-06). The HIP counterpart of `_cubin_param_count`: the launch
@@ -320,7 +320,7 @@ class Driver:
     wants_scratch_params = True
 
     #: A driver that binds a pointer by WRAPPING memory (Metal: a no-copy buffer per launch) needs to know how far
-    #: the tensor behind it reaches; it says so and receives `extents=` — the byte extent each pointer's tensor can
+    #: the tensor behind it reaches; it says so and receives `extents=` - the byte extent each pointer's tensor can
     #: address, aligned with `params`, None where it is not a tensor. A driver that binds a raw address (CUDA) does
     #: not ask and its launch is unchanged.
     wants_extents = False
@@ -341,8 +341,8 @@ class Driver:
         """Buffers the COMPILED kernel declares after the caller's arguments,
         which only this backend knows how to build and read.
 
-        A backend whose emitter appends parameters of its own — a device-print
-        record area, a device-assert status area — declares them in the compile
+        A backend whose emitter appends parameters of its own - a device-print
+        record area, a device-assert status area - declares them in the compile
         metadata, and a driver that binds only the caller's arguments leaves
         those slots unbound. Metal does not complain: `packArguments` binds the
         tuple it is given at indices 0..n-1 and nothing checks the count, so a
@@ -350,12 +350,12 @@ class Driver:
         bound and the failure is LOST (measured 2026-09-17, triton-ext,
         `probe_ki19_driver_protections.py`: a failing assert ran to completion
         and raised nothing). CUDA has had the matching protection since this
-        launcher existed — `CudaDriver.launch` refuses when the parameter count
+        launcher existed - `CudaDriver.launch` refuses when the parameter count
         is not exactly what the cubin declares.
 
         This is the seam for that: `prepare` asks the driver ONCE per
         compilation what the kernel declares beyond the call, and `launch`
-        hands the answer back. The value is opaque to the launcher — naming
+        hands the answer back. The value is opaque to the launcher - naming
         what is in it would put a backend's ABI in a file that must not know
         one. CUDA declares nothing and returns None.
         """
@@ -388,13 +388,13 @@ class Driver:
         """The device's per-block shared-memory ceiling, in bytes.
 
         A backend that cannot ask raises, and the module-level helper turns
-        that into None — which every caller reads as "do not prune"."""
+        that into None - which every caller reads as "do not prune"."""
         raise NotImplementedError
 
 
 class ModuleDriver(Driver):
     """The launcher contract's surface (`backend/launcher_contract.py`) shared by the drivers that load a vendor binary
-    as a module and launch it by function handle — CUDA (cubin) and HIP (hsaco): compile once, launch many times;
+    as a module and launch it by function handle - CUDA (cubin) and HIP (hsaco): compile once, launch many times;
     streams and events are the allocator's. The same checker that gates the Metal driver gates both."""
 
     # -- the contract surface (`triton/launcher_contract.py`): compile once,
@@ -540,7 +540,7 @@ class CudaDriver(ModuleDriver):
         return cls._inst
 
     def target(self):
-        """`GPUTarget("cuda", <capability>, 32)` — what `target()` returned
+        """`GPUTarget("cuda", <capability>, 32)` - what `target()` returned
         as a literal before the driver registry existed."""
         from triton.backends.compiler import GPUTarget
         return GPUTarget("cuda", _compute_capability(), 32)
@@ -841,7 +841,7 @@ class HipDriver(ModuleDriver):
 
     def block_for(self, metadata):
         """The wavefront size the code object was compiled for (`metadata.warp_size`: 64 on CDNA, 32 on RDNA) times
-        its warps — read, never defaulted: a wave32 kernel launched as wave64 runs twice its threads."""
+        its warps - read, never defaulted: a wave32 kernel launched as wave64 runs twice its threads."""
         return (int(metadata.warp_size) * int(metadata.num_warps), 1, 1)
 
     def max_shared_memory_per_block(self, ordinal: Optional[int] = None) -> int:
@@ -941,7 +941,7 @@ class HipDriver(ModuleDriver):
 
 
 # ---------------------------------------------------------------------------
-# Which driver this process launches through — the one place a backend is named
+# Which driver this process launches through - the one place a backend is named
 # ---------------------------------------------------------------------------
 #
 # `launch()` used to end in `CudaDriver.instance()`. The `Driver` base class
@@ -1019,7 +1019,7 @@ _CTYPES_SLOT = {"ptr": ctypes.c_uint64, "u64": ctypes.c_uint64, "bits64": ctypes
 
 
 def ctypes_slot(kind: str):
-    """The C cell one launch parameter of this kind lives in — the same widths the packing
+    """The C cell one launch parameter of this kind lives in - the same widths the packing
     produced when it built a fresh object per launch."""
     cell = _CTYPES_SLOT.get(kind)
     if cell is None:
@@ -1028,7 +1028,7 @@ def ctypes_slot(kind: str):
 
 
 def _pack_param(ty: str, value: Any) -> Tuple[str, Any]:
-    """One launch parameter as (kind, integer-or-float) — a pointer as its
+    """One launch parameter as (kind, integer-or-float) - a pointer as its
     address, a float scalar as the bit pattern of its storage type (what
     Triton's C launcher does with pack_fp16/pack_fp32/pack_fp64)."""
     if ty.startswith("*"):
@@ -1099,7 +1099,7 @@ class _Prepared:
 
 # ---------------------------------------------------------------------------
 # Specialisation: Triton's binder rules, written once in Python and measured
-# against the C++ specialiser (tests/unit/kernels/test_launcher.py) — the C++
+# against the C++ specialiser (tests/unit/kernels/test_launcher.py) - the C++
 # one imports torch the moment it meets a tensor-like argument (the addendum's
 # hypothesis, confirmed by the import stack on 2026-09-05).
 # ---------------------------------------------------------------------------
@@ -1211,7 +1211,7 @@ def _param_table(kernel):
 
 
 def nbx_binder(kernel, args, kwargs):
-    """(bound_args, specialization, options) — the same triple Triton's
+    """(bound_args, specialization, options) - the same triple Triton's
     generated binder returns, from the kernel's parameter list."""
     ptable = _param_table(kernel)
     n_pos = len(args)
@@ -1265,8 +1265,8 @@ def option_default(kernel, name: str) -> int:
 def reset_caches() -> None:
     """Drop every compiled kernel this launcher is holding.
 
-    A `_Prepared` holds a handle the DRIVER produced — a CUDA module, a Metal
-    pipeline — which is bound to the device and the runtime that produced it.
+    A `_Prepared` holds a handle the DRIVER produced - a CUDA module, a Metal
+    pipeline - which is bound to the device and the runtime that produced it.
     Anything that replaces the runtime underneath must drop these too, or the
     next launch drives a handle from a runtime that no longer exists and
     refuses a perfectly good tensor.
@@ -1438,8 +1438,8 @@ def _forward_debug(kernel, options: Dict[str, Any]) -> None:
     """Carry the kernel's `debug` flag into the compile options, as Triton's
     own `JITFunction.run` does (`kwargs.get("debug", self.debug) or
     knobs.runtime.debug`). `@triton.jit(debug=True)` is what keeps a
-    `tl.device_assert` in the binary — the gather/scatter kernels rely on it
-    to trap an out-of-range index — so a launcher that dropped it would
+    `tl.device_assert` in the binary - the gather/scatter kernels rely on it
+    to trap an out-of-range index - so a launcher that dropped it would
     compile the traps out silently."""
     if "debug" not in options:
         global _DEBUG_KNOB
@@ -1763,14 +1763,14 @@ def compile_only(kernel, args, kwargs) -> None:
 
 def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     """Specialise (our binder), compile (Triton's compiler with the engine's
-    target), load (our driver) — once per specialisation and device.
+    target), load (our driver) - once per specialisation and device.
 
     A decode step launches six hundred kernels and every one of them comes back
     here: what a repeat launch pays must be a dict lookup, nothing more. The
     specialisation IS the identity of the compilation, so it keys the cache
     directly; Triton's `compute_cache_key` (which builds and hashes a string)
     runs on a miss only, where a compile is about to happen anyway. The device
-    comes from the allocator's own cache — `get_device` asks the runtime, and a
+    comes from the allocator's own cache - `get_device` asks the runtime, and a
     runtime round trip per launch is what a launcher must not do (2026-09-08:
     the launcher held ten times the decode rate of the engine).
 
@@ -1830,7 +1830,7 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     tiles = _class_tiles(bound_args, asked)
     if tiles:
         # an element-wise class tile: the binary is proven on it before it runs, once (`ops/ew_proof.settle`, from
-        # `launch`), and the fast entry is made only then — a launch refused here is refused again, not served
+        # `launch`), and the fast entry is made only then - a launch refused here is refused again, not served
         global _EW_PENDING
         _EW_PENDING = (kernel_cache, fast_key, prep, specialization, asked, tiles)
         return prep, bound_args
@@ -1842,8 +1842,8 @@ _EW_PENDING = None      # the variant `prepare` just resolved on an element-wise
 
 
 def _settle(kernel, grid, bound_args):
-    """The pending element-wise variant settled (`ops/ew_proof.settle`): None to launch as asked — its fast entry is
-    made now — else (grid, keyword arguments) of the same launch at the class's moved setting."""
+    """The pending element-wise variant settled (`ops/ew_proof.settle`): None to launch as asked - its fast entry is
+    made now - else (grid, keyword arguments) of the same launch at the class's moved setting."""
     global _EW_PENDING
     cache, fast_key, prep, specialization, asked, tiles = _EW_PENDING
     _EW_PENDING = None
@@ -1864,7 +1864,7 @@ _BUILD = os.environ.get("NBX_LAUNCH_TRACE")     # a file: one line per launch, "
 
 
 # The decode replay (`neurobrix.triton.replay`) records one step's FINAL launches and
-# replays them without the Python band above — the engine's fast decode path, worth 8x
+# replays them without the Python band above - the engine's fast decode path, worth 8x
 # on a text row. It used to record by wrapping Triton's `CompiledKernel.run`; nothing on
 # the Triton branch calls that any more (R33, third peel 2026-09-05), so the recorder
 # needs a seam HERE or it records a step with no kernel in it. Armed for the window of
@@ -2007,7 +2007,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
 
 def set_launch_recorder(fn) -> None:
     """Record every launch this launcher issues: `fn(prepared, grid, params, extents)`, with the
-    launch as the DRIVER will take it — the resolved kernel, three grid extents, the
+    launch as the DRIVER will take it - the resolved kernel, three grid extents, the
     parameters already packed, and the byte extent of each pointer's tensor when the driver
     binds by extent (`wants_extents`, else None): a replay that drops them makes the Metal
     driver wrap every interior pointer to the end of its allocation (the reference Apple Silicon host's RUN 40). `None`
@@ -2021,7 +2021,7 @@ def launch(kernel, grid, *args, **kwargs):
 
     A grid with no program launches nothing, as Triton's own launchers do (`gridX * gridY * gridZ > 0`): an
     element-wise op on an empty tensor (numel 0 -> cdiv(0, BLOCK) = 0 programs) computes nothing, and its tensors may
-    hold no buffer at all — a backend whose driver refuses a null pointer (triton-ext on Metal) refused the whole run
+    hold no buffer at all - a backend whose driver refuses a null pointer (triton-ext on Metal) refused the whole run
     for it (Qwen3-VL-30B-A3B-Thinking triton, an add over a (0, 2048) tensor, Mac 2026-10-23)."""
     grid_callable = callable(grid)
     if not grid_callable:
@@ -2183,7 +2183,7 @@ def _stream() -> int:
 # computes the same thing, and on a backend where one does not, speed is
 # exactly the wrong tiebreak: a kernel that writes half its output does half
 # the stores, so it is genuinely faster, so it wins. Measured 2026-09-07 on
-# Apple — fp16 mm [64,32]@[32,64] selected a config that left 32 of 64
+# Apple - fp16 mm [64,32]@[32,64] selected a config that left 32 of 64
 # columns zero, deterministically, with no error raised anywhere.
 #
 # Nothing here names a backend, and the tolerance is read from the hardware
@@ -2229,7 +2229,7 @@ def screened_out() -> List[ScreenedOut]:
     return list(_SCREENED)
 
 
-#: Keys the screen adjudicated, with what adjudicated them — the converse of
+#: Keys the screen adjudicated, with what adjudicated them - the converse of
 #: `_UNSCREENED`: a record that says only what was NOT verified lets a silent
 #: entry read as verified. `capture()` stamps these `screened: True` with the
 #: adjudicator's name.
@@ -2258,7 +2258,7 @@ def clear_screened() -> None:
 
 
 def _no_oracle_reason(oracle) -> str:
-    """Why no oracle adjudicated this key — the provider, or its answer."""
+    """Why no oracle adjudicated this key - the provider, or its answer."""
     if _SCREEN_ORACLE is None:
         return "no oracle provider is installed"
     if oracle is None:
@@ -2275,10 +2275,10 @@ def _no_oracle_reason(oracle) -> str:
 
 
 def _needs_windowing(buffers, budget: int) -> Optional[str]:
-    """Why the FULL screen must not run on these buffers — None when it may.
+    """Why the FULL screen must not run on these buffers - None when it may.
 
     The budget is a rule about COST, and the full screen's cost is not the buffers' device
-    bytes: it snapshots every buffer to the host and computes the reference in float64 —
+    bytes: it snapshots every buffer to the host and computes the reference in float64 -
     every element at 8 bytes. A convolution whose OUTPUT is small and whose INPUT is not
     (128 -> 3 channels at 2048x1024: 12 MB out, 537 MB in) passed the device-byte test and
     then held 2.1 GB of float64 input on the host before the first tap; on a 24 GB Apple
@@ -2302,7 +2302,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
 
     The candidates' own bytes are sliced to the same rows as the oracle, so both sides are the
     same rows of the same tensor. Only the OUTPUT is windowed and compared; the inputs are not
-    re-read, which is the one thing this screen checks less than the full one — said in the
+    re-read, which is the one thing this screen checks less than the full one - said in the
     seat line rather than left to be discovered."""
     from nbxtensor._impl.ops import screen_oracle as _so
     out_name = None
@@ -2365,7 +2365,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
             break
 
     # ONE ORACLE PER WINDOW, never over their span. Passing (first_start, last_end) asks for
-    # every row between the first and last window — the whole product, which is the 18 GB
+    # every row between the first and last window - the whole product, which is the 18 GB
     # computation the windowing exists to avoid, and it fails silently into the consensus
     # path. Measured 2026-09-23: matmul_kernel fell through to consensus for exactly this
     # reason while sitting in ROW_WINDOWABLE.
@@ -2381,7 +2381,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
                 break
             # CAST TO THE OUTPUT'S DTYPE before comparing, exactly as the full-screen
             # provider does. The reference is computed in float64; a candidate's bytes are
-            # fp16. Comparing them raw fails with a 4x shape mismatch — which is what the
+            # fp16. Comparing them raw fails with a 4x shape mismatch - which is what the
             # swallowed exception was hiding until it was made to speak.
             if dtype_name in ("bf16", "bfloat16"):
                 from nbxtensor.dtype.convert import f32_to_bf16_bits
@@ -2457,7 +2457,7 @@ def screen_windows_of(key):
 def _seat_unscreened(kernel: str, key, configs, candidates: int, reason: str):
     """Return the configs, having said plainly that nothing verified them.
 
-    The bare screen may still rank by speed — the engine never refuses to run.
+    The bare screen may still rank by speed - the engine never refuses to run.
     What it may no longer do is produce a line that reads as a validation.
     """
     _UNSCREENED.append(Unscreened(kernel, key, candidates, reason))
@@ -2493,7 +2493,7 @@ def _writable_buffers(values):
     For a strided view that span is not the tensor: it covers the gaps
     between the view's elements, which belong to other tensors in the same
     allocation. Restoring it writes stale bytes over live data somewhere
-    else entirely — which is exactly what happened, and it showed up as eight
+    else entirely - which is exactly what happened, and it showed up as eight
     unrelated tests failing in the full suite while passing alone.
     """
     out = []
@@ -2506,7 +2506,7 @@ def _writable_buffers(values):
             if not _dense_broadcast(value):
                 return None
             # a BROADCAST of a dense buffer (stride 0 on the repeated axes: the attention wrapper's zero / causal bias
-            # read as [B, H, Sq, Sk]) is the bytes it reaches, not its element count's — the span snapshotted and
+            # read as [B, H, Sq, Sk]) is the bytes it reaches, not its element count's - the span snapshotted and
             # restored is exactly its buffer (the matrix-unit flash's certification refused it, 2026-10-21)
             nbytes = (sum((int(n) - 1) * int(st) for n, st in zip(value.shape, value.stride())) + 1) * \
                 int(value.element_size())
@@ -2528,7 +2528,7 @@ def _dense_broadcast(value):
 def _dense(value):
     """Whether a view's elements fill a span with no gap and no overlap: its
     strides, smallest first (size-1 axes aside), are 1 then the running
-    product of the sizes — a permutation of a contiguous layout."""
+    product of the sizes - a permutation of a contiguous layout."""
     expected = 1
     for st, sh in sorted((st, sh) for sh, st in zip(value.shape, value.stride()) if sh != 1):
         if st != expected:
@@ -2548,7 +2548,7 @@ def _screen_windows() -> int:
     """How many row windows an over-budget screen takes. `NBX_SCREEN_WINDOWS` is the door.
 
     A tunable with no door cannot be tuned, and the instruction was to set this FROM a
-    measurement. Read WHEN USED, never frozen at import — a value frozen from the environment
+    measurement. Read WHEN USED, never frozen at import - a value frozen from the environment
     at import is the same defect as a literal standing in for a runtime value, and this package
     has been bitten by exactly that (`autotune_cache._dir` says so in its own docstring).
 
@@ -2571,8 +2571,8 @@ def _screen_windows() -> int:
         oracle OFF   379.9, 378.9 s    spread   1.0 s
         oracle ON    500.3, 395.5 s    spread 104.8 s
 
-    Every ON run is slower than every OFF run — 1.04x at the closest bound, 1.32x at the widest,
-    1.18x on the means — but the ON arm's own spread is 105 s against the OFF arm's 1 s, so the
+    Every ON run is slower than every OFF run - 1.04x at the closest bound, 1.32x at the widest,
+    1.18x on the means - but the ON arm's own spread is 105 s against the OFF arm's 1 s, so the
     variance lives in the oracle path and a point factor from two reps is not a number. The
     Apple side measured 31.4x for ONE selection on a 4.6 GB shape, so the factor scales with
     what is windowed and there is no constant to adopt.
@@ -2593,7 +2593,7 @@ def _screen_windows() -> int:
 def _flat_rows(out_tensor):
     """A contiguous output read as `[M, N]` rows: `(M, N, itemsize)`, or None. A 2-D output is
     the matrix; an N-D one (the convolution family's `[N, Cout, Ho, Wo]`) is
-    `[prod(leading), last]` — rows of the same contiguous memory, so the candidates' bytes and
+    `[prod(leading), last]` - rows of the same contiguous memory, so the candidates' bytes and
     the reference slice identically. Until 2026-09-26 only 2-D outputs qualified and every conv
     key over the budget was seated without a screen."""
     try:
@@ -2612,7 +2612,7 @@ def _flat_rows(out_tensor):
 def _row_windows_for(out_tensor, budget_bytes: int, oracle_row_cost: Optional[int] = None):
     """Row ranges of an output whose total bytes fit the budget, or None.
 
-    None means the shape cannot be windowed by rows — the caller then says so rather than
+    None means the shape cannot be windowed by rows - the caller then says so rather than
     pretending it screened something. `oracle_row_cost` is what ONE row costs the reference on
     the host when the kernel knows better than "the row in float64" (the convolution family:
     its receptive field, not its output row)."""
@@ -2624,7 +2624,7 @@ def _row_windows_for(out_tensor, budget_bytes: int, oracle_row_cost: Optional[in
     if row_bytes <= 0 or M <= 0:
         return None
     # Size the window by what the ORACLE costs, not by what the output costs. The reference
-    # is computed in float64 — 8 bytes a element against 2 for an fp16 output — so a window
+    # is computed in float64 - 8 bytes a element against 2 for an fp16 output - so a window
     # sized to the budget in output bytes needs four times the budget to adjudicate, and the
     # oracle then raises and the screen silently degrades to consensus (measured 2026-09-23,
     # matmul_kernel falling through while sitting in ROW_WINDOWABLE). The reference row is
@@ -2698,7 +2698,7 @@ def _restore(buffers, shots):
 
 #: The engine spells a dtype "fp16"; the hardware profiles and numpy spell it
 #: "float16". One table, so the screen cannot silently fail to find a
-#: tolerance and fall back to comparing floats bit-for-bit — which it did on
+#: tolerance and fall back to comparing floats bit-for-bit - which it did on
 #: first run, excluding seven correct configs.
 _DTYPE_CANON = {
     "fp16": "float16", "float16": "float16", "half": "float16",
@@ -2760,7 +2760,7 @@ def configs_agreeing_with_oracle(results, oracle, dtype_name):
     `screen_configs` decides by CONSENSUS among the candidates, which was the
     right answer to the 2026-09-07 incident: anchoring on a nominated reference
     inverts the moment that reference is the broken one. But consensus is a
-    VOTE, and a vote has two failure modes it cannot see —
+    VOTE, and a vote has two failure modes it cannot see -
 
       * the majority cluster is wrong in the same way, so the minority that is
         right gets excluded;
@@ -2770,7 +2770,7 @@ def configs_agreeing_with_oracle(results, oracle, dtype_name):
     Neither is hypothetical on hardware nobody has looked at. The certified
     directory covers `nvidia/volta` and nothing else, so on any other card the
     runtime sweeps and this screen is the only thing between the user and a
-    wrong kernel — over a space that DIFFERS by target: the same flash tile
+    wrong kernel - over a space that DIFFERS by target: the same flash tile
     needs 98 304 bytes on sm_70 and 164 352 on sm_86.
 
     So when an oracle exists, it overrules the vote. When it does not, this
@@ -2860,7 +2860,7 @@ def _cluster(results, agree):
 
 
 def _largest_agreement(results, buffers):
-    """What the VOTE would have seated — asked only to say whether it was
+    """What the VOTE would have seated - asked only to say whether it was
     about to be wrong. Never used to decide anything once an oracle exists."""
     clusters = _cluster(results, _make_agree(buffers))
     if not clusters:
@@ -2868,7 +2868,7 @@ def _largest_agreement(results, buffers):
     return max(clusters, key=len)
 
 
-#: what `do_bench` allocates on top of the arguments, once per call —
+#: what `do_bench` allocates on top of the arguments, once per call -
 #: an L2-sized scratch flushed before every timed launch.
 _BENCH_FLUSH_BYTES = 256 * 1024 * 1024
 
@@ -2928,15 +2928,15 @@ def bench_would_swap(total_bytes: int):
 def autotune_shape_key(tuner, kwargs):
     """The key Triton's Autotuner will store this call's choice under.
 
-    Built exactly as `Autotuner.run` builds it — the `keys` arguments' values
-    followed by every argument's dtype — from `tuner.nargs`, which holds the
+    Built exactly as `Autotuner.run` builds it - the `keys` arguments' values
+    followed by every argument's dtype - from `tuner.nargs`, which holds the
     real arguments by the time `prune_configs` runs. Triton computes this key
     before calling `prune_configs` and does not pass it, so the screen rebuilt
     a DIFFERENT key (the constexpr kwargs) and recorded its unscreened seats
     under that one. The replay cache is written under Triton's key, so the
-    `screened: false` mention never landed on any entry — seen on 2026-09-13
+    `screened: false` mention never landed on any entry - seen on 2026-09-13
     by the production demonstration: 3 announcements, 0 stamped records. A
-    key in one space, a record in another — the same family as the weight
+    key in one space, a record in another - the same family as the weight
     dict's two key spaces.
     """
     nargs = getattr(tuner, "nargs", None) or {}
@@ -2967,7 +2967,7 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
 
     A sweep allocates: the candidates' own buffers, and a 256 MiB L2 flush
     buffer per `do_bench` call. The allocator pool retains freed blocks by
-    design, and its release path is flush-on-OOM — which never runs on unified
+    design, and its release path is flush-on-OOM - which never runs on unified
     memory, because the OS KILLS the process instead of returning an allocation
     failure. So one key's sweep leaves its blocks resident and the next key
     starts poorer.
@@ -3022,16 +3022,16 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     Anchoring on one config inverts the moment that config is the broken one:
     measured 2026-09-07, `matmul_kernel`'s first config was one of the three
     that wrote half the output, so screening against it excluded the seven
-    correct ones. There is no way to know in advance which config is right —
-    that is the whole problem — so the screen asks which answer the configs
+    correct ones. There is no way to know in advance which config is right -
+    that is the whole problem - so the screen asks which answer the configs
     agree on, and treats the rest as the outliers they are.
 
     A kernel writes into buffers the caller owns, so the screen snapshots
     them first and restores that snapshot before each run; otherwise an
     accumulating kernel would be compared against its own previous output.
 
-    Returns the configs in the consensus. Raises when there is no consensus —
-    when the candidates split evenly — because then nothing here can tell
+    Returns the configs in the consensus. Raises when there is no consensus -
+    when the candidates split evenly - because then nothing here can tell
     which half is right, and choosing on speed would be choosing at random.
     """
     if len(configs) < 2:
@@ -3073,7 +3073,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         # (the reference Apple Silicon host, 2026-09-13: a baddbmm key carrying 5.9 GB of arguments
         # against 4.5 GB available), so the sweep is cut to the single
         # first-declared config, the cut is SAID, and the choice is marked
-        # unmeasured so capture() never persists it — recorded, it would
+        # unmeasured so capture() never persists it - recorded, it would
         # outlive the pressure that forced it.
         _swaps, _avail_mb = bench_would_swap(total)
         if _swaps:
@@ -3090,13 +3090,13 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
                 f"arguments total {total} bytes, over the profile's screening "
                 f"budget {budget} and over the {_avail_mb} MB available: "
                 f"the sweep was cut to the first declared config, unmeasured")
-        # OVER THE SCREENING BUDGET — screen on NAMED ROW WINDOWS rather than not at all.
+        # OVER THE SCREENING BUDGET - screen on NAMED ROW WINDOWS rather than not at all.
         #
         # A fixed budget made the LARGEST shapes the LEAST verified ones, which is backwards:
         # the failure class that motivates screening a large shape is index overflow, and it
         # lives exactly where the budget stopped looking (the 2^31 addmm, 2026-09-23). The
         # budget is a rule about COST and the question is CORRECTNESS, so the cost is bounded
-        # instead — a few row windows of the output, compared to the rack's row-windowed fp64
+        # instead - a few row windows of the output, compared to the rack's row-windowed fp64
         # oracle, at a price set by the window and not by the shape (owner, 2026-09-23).
         #
         # The last window is anchored at the final row on purpose: an index that wraps shows
@@ -3145,7 +3145,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         except CompileTargetUnknown:
             raise                       # the same: what was handed holds no kernel
         except Exception:
-            # A config the backend refuses is not a screen failure — the
+            # A config the backend refuses is not a screen failure - the
             # autotuner already handles one that will not compile. Counted,
             # never swallowed: a screen that silently keeps what it could not
             # run is a screen that checked nothing.
@@ -3177,7 +3177,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     # This is the whole point of the 2026-09-10 finding. Consensus has two
     # failure modes it cannot see: a majority wrong in the same way, and a
     # unanimous space that is wrong. Both are silent, and both are widest
-    # exactly where we have never looked — outside `nvidia/volta`, where the
+    # exactly where we have never looked - outside `nvidia/volta`, where the
     # configuration space itself differs by target.
     oracle = None
     if _SCREEN_ORACLE is None:
@@ -3198,7 +3198,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             # the provider too, when it accepts them.
             # A refusal recorded for a PREVIOUS key is never read as this key's: the record is
             # per call, cleared before the provider speaks (a stale one surfaced as the reason
-            # of an unrelated key, 2026-09-26 — a pre-existing pollution).
+            # of an unrelated key, 2026-09-26 - a pre-existing pollution).
             from nbxtensor._impl.ops.screen_oracle import set_last_refusal as _clear_refusal
             _clear_refusal(None)
             oracle = _call_screen_oracle(_SCREEN_ORACLE, tuner, key, buffers, meta)
@@ -3229,7 +3229,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
                            f"wrong in the same way. This is the failure mode the "
                            f"screen cannot see on its own.")
         # The oracle adjudicated this key: the record says so, with the name of
-        # what adjudicated it — the converse of the unscreened mention.
+        # what adjudicated it - the converse of the unscreened mention.
         _ADJUDICATED[(kernel_name, repr(_rk))] = "fp64 oracle"
         return [c for c, _ in kept] + unrun
 
@@ -3262,7 +3262,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
 
     _SCREENED.extend(dropped)
     # A runtime exclusion that contradicts a CERTIFIED setting is a finding,
-    # reported here and persisted — never a silence.
+    # reported here and persisted - never a silence.
     try:
         from nbxtensor.ops.autotune_certified import report_contradictions
         report_contradictions(tuner, dropped)
@@ -3314,8 +3314,8 @@ def _record_screen_exclusions(dropped) -> None:
 _installed = False
 
 
-#: The package whose kernels this launcher owns. A kernel defined anywhere else —
-#: torch's in-tree Triton ops, a third-party library's — is launched by Triton's own
+#: The package whose kernels this launcher owns. A kernel defined anywhere else -
+#: torch's in-tree Triton ops, a third-party library's - is launched by Triton's own
 #: path: this engine's allocator never handed out its memory and has no claim on it.
 #: the packages whose kernels this launcher runs: the engine's, and the tensor library's (nbxtensor, where the kernels move)
 _OWN_PACKAGES = ("neurobrix", "nbxtensor")
@@ -3326,7 +3326,7 @@ def _is_ours(jit_fn) -> bool:
 
     Read from the function's own module, which is the authority: a kernel's home is
     where it was written, not a name we maintain a list of. An unreadable module is
-    treated as foreign — the conservative direction, since refusing a foreign launch
+    treated as foreign - the conservative direction, since refusing a foreign launch
     breaks a working library while passing one through only forgoes a check that was
     never ours to make.
     """
@@ -3381,19 +3381,19 @@ def install(force: Optional[bool] = None) -> bool:
         return False
 
     # The seam is process-wide: `JITFunction` is Triton's, so patching it routes
-    # EVERY Triton kernel in the process — including ones this engine does not own.
+    # EVERY Triton kernel in the process - including ones this engine does not own.
     # torch 2.14 ships in-tree Triton implementations under `torch/_native/ops/`
     # (bmm_outer_product, foreach_mm, norm, polar, scatter_add, sum, topk) and
     # dispatches eager aten calls to them when a shape condition matches. Those
     # kernels are torch's, launched on torch's memory, and this launcher refused
-    # them at its ownership rule — `aten.bmm::0`, parameter 'A_ptr', on the warm
+    # them at its ownership rule - `aten.bmm::0`, parameter 'A_ptr', on the warm
     # compiled path of GLM-4.1V, Janus-Pro-7B and Sana-1600M (2026-09-17).
     #
     # The ownership rule is right and stays: a NeuroBrix kernel may not read memory
     # this engine did not hand out. It says nothing about a foreign library's kernel
     # on that library's own memory, and it is not ours to police. So the seam asks
     # whose kernel it is and gives a foreign one back to Triton's own path,
-    # unwrapped — the differential arm `NBX_LAUNCHER=triton` already proves that
+    # unwrapped - the differential arm `NBX_LAUNCHER=triton` already proves that
     # path works.
     _upstream_getitem = JITFunction.__getitem__
     _upstream_run = JITFunction.run
@@ -3406,7 +3406,7 @@ def install(force: Optional[bool] = None) -> bool:
 
     def run(self, *args, grid=None, warmup=False, **kwargs):
         """`JITFunction.run` is the Autotuner's launch path (every autotuned
-        kernel: mm, bmm, addmm, conv2d, ...) and `warmup`'s — both routed here."""
+        kernel: mm, bmm, addmm, conv2d, ...) and `warmup`'s - both routed here."""
         if not _is_ours(self):
             _c_compiler.ensure()
             return _upstream_run(self, *args, grid=grid, warmup=warmup, **kwargs)
@@ -3479,7 +3479,7 @@ def install(force: Optional[bool] = None) -> bool:
 
 # ---------------------------------------------------------------------------
 # The benchmarker the autotuner uses: CUDA events through the allocator's
-# runtime handle — Triton's own asks torch for its timing and its buffers.
+# runtime handle - Triton's own asks torch for its timing and its buffers.
 # ---------------------------------------------------------------------------
 
 def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode="mean", budget_ms=None,
@@ -3575,7 +3575,7 @@ def _time_ms(fn, n: int) -> float:
 # The launcher contract's CUDA client (`nbxtensor.backend.launcher_contract`,
 # Metal workstream 2026-09-05): a driver COMPILES a jit function plus an
 # explicit signature / constexprs / specialization markers into a
-# CompiledKernel, and LAUNCHES it with a grid and a flat argument list —
+# CompiledKernel, and LAUNCHES it with a grid and a flat argument list -
 # integer addresses for pointers (each verified with the allocator), typed
 # scalars otherwise. Streams and events are the allocator's. `CudaDriver`
 # carries this surface; the same checker that gates the Metal driver gates it.
@@ -3617,7 +3617,7 @@ class CudaCompiledKernel:
 
 
 def driver() -> Driver:
-    """The driver this process launches through — the launcher's backend
+    """The driver this process launches through - the launcher's backend
     and the contract's client are one object (`CudaDriver` on CUDA; the
     Metal driver registers itself behind the same interface)."""
     return active_driver()

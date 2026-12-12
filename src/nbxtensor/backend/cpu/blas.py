@@ -9,13 +9,13 @@ numpy's matrix products run in the BLAS it was built with, which has its own thr
 Through the BLAS's own symbols, found in the process (no new dependency):
 
 - Apple's Accelerate (`BLASSetThreading`, macOS 15+): a setting PER THREAD, multi-threaded (Accelerate chooses how
-  many) or single-threaded — the pool's threads are set single-threaded when they start;
+  many) or single-threaded - the pool's threads are set single-threaded when they start;
 - Accelerate before macOS 15 (`ACCELERATE_UNCONTROLLED`): no thread control at all (BLASSetThreading is macOS 15.0+;
   Apple's one lever, `VECLIB_MAXIMUM_THREADS`, is read when Accelerate loads, before any library can set it). The kind
-  is named (doctor, a DEBUG line once), its threads are not set — the results are the same, a `parallel_for` piece may
-  use Accelerate's own threads beside the pool's — and the variable stays the user's choice, never set here;
+  is named (doctor, a DEBUG line once), its threads are not set - the results are the same, a `parallel_for` piece may
+  use Accelerate's own threads beside the pool's - and the variable stays the user's choice, never set here;
 - OpenBLAS (numpy's wheels on Linux; `openblas_set_num_threads` / `scipy_openblas_set_num_threads64_`): a count for
-  the PROCESS — set to 1 while `parallel_for` runs, the pool's size otherwise.
+  the PROCESS - set to 1 while `parallel_for` runs, the pool's size otherwise.
 
 A BLAS none of these names is refused by name when its threads are set: the count is never assumed.
 """
@@ -69,7 +69,7 @@ def blas() -> Tuple[str, object]:
     """(kind, library) of the BLAS numpy runs in this process: ("accelerate", libBLAS), (ACCELERATE_UNCONTROLLED,
     libBLAS) on a macOS whose Accelerate has no BLASSetThreading, or ("openblas", the loaded library); refused by name
     otherwise."""
-    import numpy  # noqa: F401 — numpy loads its BLAS; the library is the one already in the process
+    import numpy  # noqa: F401 - numpy loads its BLAS; the library is the one already in the process
     if platform.system() == "Darwin":
         # a system library lives in the dyld shared cache, not as a file on disk: it is loaded, never stat-ed
         try:

@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""Count Nonzero — pure @triton.jit kernel.
+"""Count Nonzero - pure @triton.jit kernel.
 
 Counts non-zero elements in a flattened tensor using atomic addition.
 Each block counts its local non-zeros, then atomically adds to the output.

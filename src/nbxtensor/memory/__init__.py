@@ -26,7 +26,7 @@ def release_weights(weights: dict) -> bool:
 def pin_host_buffer(buffer=None, *, address=None, nbytes=None):
     """Page-lock a host buffer the application already holds (a numpy array, bytes, or `address=`/`nbytes=`) for the
     device in force: a named `HostPin` (`status`, `pinned`, `device_visible`, `reason`), never an exception on a
-    driver's refusal — the caller keeps the bytes pageable (`host_pin.pin_host_buffer`)."""
+    driver's refusal - the caller keeps the bytes pageable (`host_pin.pin_host_buffer`)."""
     from nbxtensor.memory.host_pin import pin_host_buffer as pin
     return pin(buffer, address=address, nbytes=nbytes)
 

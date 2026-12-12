@@ -1,4 +1,4 @@
-"""Repeat (tile) — pure @triton.jit kernel.
+"""Repeat (tile) - pure @triton.jit kernel.
 
 Copies input data into output with tiling via modular indexing.
 For each output element, the source index is computed as:

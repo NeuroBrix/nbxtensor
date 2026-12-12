@@ -1,4 +1,4 @@
-"""GELU — pure @triton.jit kernel (exact and approximate)."""
+"""GELU - pure @triton.jit kernel (exact and approximate)."""
 
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher

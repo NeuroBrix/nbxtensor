@@ -1,7 +1,7 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
 # Change: rewritten as a pure Triton kernel with no PyTorch import.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
-"""All reduction (logical AND) — pure @triton.jit kernels.
+"""All reduction (logical AND) - pure @triton.jit kernels.
 
 Tests if ALL elements evaluate to True (non-zero).
 Global two-pass reduction and dim-specific kernel.

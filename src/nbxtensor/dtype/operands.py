@@ -18,8 +18,8 @@ def contraction_accumulator_dtype(dtype: str) -> str:
     """The dtype (a name) the partial results of a contraction split over the axis it reduces
     are summed in, when a stretch runs in slices of that axis (`core/strategies/chunked_piece`):
     the split contraction is the SAME contraction, so its partials are summed in the accumulator
-    its kernel keeps — float32 for a half dtype (every mm/bmm/conv kernel accumulates fp32, and
-    `sum` is an AMP_FP32 op), the dtype itself for float32 and float64 — and the sum is stored
+    its kernel keeps - float32 for a half dtype (every mm/bmm/conv kernel accumulates fp32, and
+    `sum` is an AMP_FP32 op), the dtype itself for float32 and float64 - and the sum is stored
     once, in the dtype the contraction's own output was given. A partial summed at the pass
     dtype rounds once per slice where the whole op rounds once. Any other dtype is refused by
     name: a contraction over a token axis yields a floating value.
@@ -67,7 +67,7 @@ def matrix_unit_flash_representation(q: str, k: str, v: str, unit: dict) -> Opti
     """How the profile's matrix unit carries an attention's three operands (names, already aligned by
     `attention_operand_dtypes`) in its flash kernel (nbxtensor/_impl/ops/flash_attention_m8n8k4.py): "native" when all three
     ARE the unit's operand dtype and the profile lists `matrix_unit.flash` rows; "split" when all three are among
-    `matrix_unit.fp32_split.operands` and the profile lists `matrix_unit.fp32_split.flash` rows — Q, K, V and the
+    `matrix_unit.fp32_split.operands` and the profile lists `matrix_unit.fp32_split.flash` rows - Q, K, V and the
     softmax's P carried as hi + lo as `matrix_unit_representation` carries a GEMM operand, the vendor's fp32
     arithmetic kept; else None (the attention keeps its tl.dot kernel). The ONE decision the wrapper launches with
     and the derived census routes with (nbxtensor.ops.launch_keys.unit_flash)."""
@@ -105,7 +105,7 @@ def attention_operand_alignment(profile: dict) -> str:
 
 def attention_operand_dtypes(q: str, k: str, v: str, alignment: str,
                              q_round: Optional[str] = None) -> tuple:
-    """The (q, k, v, q_round) dtypes (names) an attention computes with — the ONE decision both
+    """The (q, k, v, q_round) dtypes (names) an attention computes with - the ONE decision both
     engines' attention reads (R30): the Triton wrapper (`launch_keys.sdpa_operand_dtypes`), the
     derived census and Prism's width estimate through it, and the compiled engine through its
     twin. The kernels need matching operands: three that already match (Q judged at its KV-cache
@@ -137,8 +137,8 @@ def attention_operand_dtypes(q: str, k: str, v: str, alignment: str,
 def matrix_unit_split_scale(unit: dict) -> tuple:
     """(hi_exp, lo_shift) of the split representation, derived from the unit's operand dtype (never written in a
     kernel): each operand tile is scaled by the power of two that brings its largest magnitude into
-    [2^hi_exp, 2^(hi_exp+1)) — the top binade below the operand dtype's overflow, so no hi overflows and every
-    value down to 2^-(hi_exp+1+|min exponent|) of the tile's largest stays normal — and lo, the residual
+    [2^hi_exp, 2^(hi_exp+1)) - the top binade below the operand dtype's overflow, so no hi overflows and every
+    value down to 2^-(hi_exp+1+|min exponent|) of the tile's largest stays normal - and lo, the residual
     x - hi, is stored times 2^lo_shift (the operand dtype's significand width) so it does not underflow where hi
     does not (Ootomo & Yokota 2022, arXiv 2203.03341, eq. 19-24)."""
     import numpy as np

@@ -1,4 +1,4 @@
-"""The autotune's two settings an application may set, in a module that loads nothing but the standard library — so
+"""The autotune's two settings an application may set, in a module that loads nothing but the standard library - so
 an application can set them when it starts without importing the autotune itself.
 
 - `set_store(path)`: the directory of proven kernel settings (a path, or a callable returning one) (None: the library's own, the user's cache,
@@ -22,7 +22,7 @@ _MISS_EXPLAINER: Optional[Callable] = None
 
 def set_store(path) -> None:
     """Set the directory of proven kernel settings: a path, or a callable returning one (read each time the store is
-    asked — an application can set it when it starts without resolving it then); `None` restores the library's own,
+    asked - an application can set it when it starts without resolving it then); `None` restores the library's own,
     the user's cache (`backend.device_facts.certified_dir`)."""
     if path is None:
         _STORE.clear()

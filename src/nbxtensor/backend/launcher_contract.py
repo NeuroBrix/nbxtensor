@@ -6,9 +6,9 @@ module is the **contract** that launcher will program against: the smallest
 surface a driver has to expose for the launcher to compile a kernel once and
 dispatch it many times, on any backend.
 
-It exists because the Metal port had to build a driver anyway — upstream
+It exists because the Metal port had to build a driver anyway - upstream
 Triton's own launcher imports torch inside its argument binder, on every
-backend, and R33 does not have an Apple exception — and building it made the
+backend, and R33 does not have an Apple exception - and building it made the
 surface concrete. `triton/metal_driver.py` is the first implementation and it
 passes the checker below. A CUDA implementation has to pass the same checker,
 unchanged, or the launcher would be programming against Metal's habits rather
@@ -43,8 +43,8 @@ Nothing in that paragraph is Metal-shaped, and that is the point.
   has put the framework back in the execution path, which is the thing R33
   forbids and the reason this contract was written at all.
 
-R33 preserved — no torch, at the boundary included.
-R34 preserved — nothing here is keyed on a model name.
+R33 preserved - no torch, at the boundary included.
+R34 preserved - nothing here is keyed on a model name.
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ class CompiledKernel(Protocol):
     #: source. The launcher only ever caches and hands it back.
     binary: bytes
 
-    #: What `binary` is — "cubin", "metallib", "msl", "hsaco". Declared so a
+    #: What `binary` is - "cubin", "metallib", "msl", "hsaco". Declared so a
     #: cache can refuse an artifact built for another backend instead of
     #: loading it and failing later.
     binary_kind: str
@@ -111,7 +111,7 @@ class CompiledKernel(Protocol):
     #: wrong and this makes that visible.
     constexprs: Mapping[str, Any]
 
-    #: The specialization markers this kernel was compiled with — the same
+    #: The specialization markers this kernel was compiled with - the same
     #: mapping `compile()` was given. Also part of the compilation's
     #: identity: the same source and the same constexprs, compiled once
     #: claiming 16-byte alignment and once not, are two different kernels,
@@ -151,7 +151,7 @@ class LauncherDriver(Protocol):
                 ) -> CompiledKernel:
         """Compile one `@triton.jit` function.
 
-        `signature` maps parameter name to a Triton signature string —
+        `signature` maps parameter name to a Triton signature string -
         `"*fp32"` for a pointer, `"i32"` / `"fp32"` for a scalar, and
         `"constexpr"` for a compile-time parameter whose value is in
         `constexprs`. Raises rather than returning a partial result.
@@ -159,7 +159,7 @@ class LauncherDriver(Protocol):
         `specialization` maps parameter name to Triton's per-argument marker:
         `"D"` when the argument is a multiple of 16 (a pointer's address, an
         integer's value), `""` when it is not, absent when the argument takes
-        no marker at all. It is NOT decoration — the compiler turns "D" into
+        no marker at all. It is NOT decoration - the compiler turns "D" into
         a divisibility attribute and vectorizes loads and stores on it, so a
         driver that ignores this argument compiles a different kernel from
         the one the launcher asked for, at the same shape, with the same
@@ -173,7 +173,7 @@ class LauncherDriver(Protocol):
         `num_stages` is the software-pipelining depth, which an autotuner
         config carries alongside `num_warps`. Measured on Metal 2026-09-05:
         it changes nothing in the emitted MSL, because that lowerer does not
-        pipeline — but it changes CUDA's generated code substantially, so the
+        pipeline - but it changes CUDA's generated code substantially, so the
         launcher passes it and each backend decides. Dropping it in the
         launcher would silently discard the autotuner's choice on the first
         backend that reads it.
@@ -192,7 +192,7 @@ class LauncherDriver(Protocol):
 
     def create_event(self, timing: bool = False) -> int:
         """An event handle. `timing=False` is an ordering handle and must
-        REFUSE to be read as a stopwatch — see `elapsed_ms`."""
+        REFUSE to be read as a stopwatch - see `elapsed_ms`."""
 
     def destroy_event(self, event: int) -> None:
         ...
@@ -225,14 +225,14 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
     """Exercise a driver against the contract. Returns a list of failures.
 
     Written as a plain function rather than a test so a backend can run it
-    from anywhere — a CI job, a `doctor` subcommand, a notebook on a machine
+    from anywhere - a CI job, a `doctor` subcommand, a notebook on a machine
     none of us has. `tests/unit/triton/test_launcher_contract.py` calls it
     for Metal.
 
     It exercises the driver **exactly as `kernels/launcher.py` does**: Triton
     compiles for the target the driver names, the driver loads the artifact
     it declared, and the driver launches it with the launcher's own
-    `(kind, value)` parameter list AND everything that travels beside it —
+    `(kind, value)` parameter list AND everything that travels beside it -
     `names`, `types`, and the `trailing` buffers the driver itself declared
     from the compile metadata. A checker that used a private path of its own
     would certify a driver the engine cannot actually drive; until 2026-09-17
@@ -242,10 +242,10 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
     The callables are the caller's, because allocation is the allocator's job
     and this module must not grow one:
 
-    * `make_buffer(nbytes) -> int` — a device address.
+    * `make_buffer(nbytes) -> int` - a device address.
     * `read_buffer(addr, nbytes) -> bytes`
     * `free_buffer(addr) -> None`
-    * `args_builder(pointers) -> list` — the flat argument list, given the
+    * `args_builder(pointers) -> list` - the flat argument list, given the
       pointers it asked for by allocating them.
     """
     from nbxtensor.backend.launcher import _pack_param
@@ -315,7 +315,7 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
         # against a call the engine never makes: a backend that packs its
         # scalars into one buffer needs `types` to place the fields, one that
         # binds by name needs `names`, and one whose emitter appends its own
-        # buffers needs `trailing` — without which the checker would bless a
+        # buffers needs `trailing` - without which the checker would bless a
         # launch that binds fewer buffers than the kernel declares.
         #
         # `names` and `types` cover the SIGNATURE's runtime parameters and stop
@@ -329,7 +329,7 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
         # THREE extents, because that is what the launcher hands a driver:
         # `launch()` pads with `+ (1,) * (3 - len(grid))` before the call. This
         # checker passed the caller's grid through unpadded, and a driver that
-        # unpacks `gx, gy, gz = grid` — as triton-ext's does — raised
+        # unpacks `gx, gy, gz = grid` - as triton-ext's does - raised
         # ValueError on an ordinary one-dimensional launch. The archived fork's
         # driver tolerated a short tuple, so the gap sat here unseen until the
         # backend changed.
@@ -376,7 +376,7 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
 
     # -- events --------------------------------------------------------------
     # A DIFFERENT PROTOCOL, and not every backend puts it on the driver. The
-    # launcher calls none of these — it uses `load`, `launch`, `block_for`,
+    # launcher calls none of these - it uses `load`, `launch`, `block_for`,
     # `target`, `artifact_kind`, `wants_scratch_params`, `trailing_buffers` and
     # `max_shared_memory_per_block`, and nothing else. On Apple the streams and
     # events belong to the ALLOCATOR (`kernels/metal_device.py`), so

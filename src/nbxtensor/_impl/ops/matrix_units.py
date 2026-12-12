@@ -74,7 +74,7 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
             if smem is not None:
                 # THE DOOR: the tiles the kernel stages by name (ops/flash_attention_m8n8k4.staged_shared_bytes) at
                 # the row's widest head dim, against the profile's budget. A wider row used to be refused by the
-                # compiler at the first launch that reached it — a census of "not this time"; here it never loads.
+                # compiler at the first launch that reached it - a census of "not this time"; here it never loads.
                 need = staged_shared_bytes(int(row["block_m"]), int(row["block_n"]),
                                            *head_parts(int(row["head_dim_le"])), split=(sec != "flash"))
                 if need > int(smem):

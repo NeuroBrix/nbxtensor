@@ -1,4 +1,4 @@
-"""Fused upsample_nearest2d + convolution, and the spatially tiled convolution — band-streaming, Triton side.
+"""Fused upsample_nearest2d + convolution, and the spatially tiled convolution - band-streaming, Triton side.
 
 Eliminates the intermediate upsampled tensor that would otherwise sit in VRAM between an upsample op and the
 convolution that consumes it (Sana 4Kpx VAE: a [1, 256, 4096, 4096] fp32 upsample, 16 GB, that the conv consumes at
@@ -22,7 +22,7 @@ class FusionUpsampleProxy:
     Holds: pre_upsample input tensor, scales_h, scales_w, intended output
     shape. Stored in the CompiledSequence arena slot that would normally
     hold the upsample output tensor. Only the paired conv interceptor reads
-    this slot — verified at Prism planning time (single consumer).
+    this slot - verified at Prism planning time (single consumer).
     """
 
     __slots__ = ("pre_input", "scales_h", "scales_w", "output_shape", "dtype", "device")
@@ -30,7 +30,7 @@ class FusionUpsampleProxy:
     # ── observability ──────────────────────────────────────────────────────
     # THE RULE: a brick that replaces a call site preserves the observability
     # of that site. This proxy stands in for an upsample op, and the per-op
-    # recorder drops anything that is not a tensor — so two of the three
+    # recorder drops anything that is not a tensor - so two of the three
     # spatial upsamples of the Wan VAE produced no record at all, and every
     # cross-engine walk was blind exactly there. The proxy therefore produces
     # the record itself.
@@ -39,7 +39,7 @@ class FusionUpsampleProxy:
     # replicates: every input value appears scales_h x scales_w times, so
     #     l2(up(x)) == sqrt(sh*sw) * l2(x)
     # and the first row of the result is the first row of the input with each
-    # element repeated sw times. No tensor is materialized — which is the
+    # element repeated sw times. No tensor is materialized - which is the
     # whole reason this proxy exists.
 
     def nbx_observable_summary(self) -> dict:
@@ -50,7 +50,7 @@ class FusionUpsampleProxy:
         sw = max(1, int(round(float(self.scales_w))))
         # `self.dtype` is a __slots__ field the interceptor does not always set,
         # and `getattr(x, "dtype", self.dtype)` would evaluate it EAGERLY as the
-        # default — raising AttributeError before the getattr ever runs.
+        # default - raising AttributeError before the getattr ever runs.
         dt = getattr(x, "dtype", None)
         if dt is None:
             dt = getattr(self, "dtype", None)
@@ -118,7 +118,7 @@ class BroadcastClonePyroxy:
     a broadcast-view (stride=0 on some dim from a preceding aten.expand)
     and whose consumer chain is `aten.view -> aten.pixel_shuffle`. Carries
     the broadcast-view tensor itself (NBX expand returns a stride-0 view,
-    not a materialized tensor — see Tensor.expand line 1581) plus the
+    not a materialized tensor - see Tensor.expand line 1581) plus the
     static broadcast metadata so pixel_shuffle can read through the view
     directly (Triton tl.load with stride 0 aliases broadcast indices),
     eliminating the clone materialization entirely.
@@ -216,7 +216,7 @@ def tiled_conv2d(
 
     POINT 5 FIX (P-SANA-4KPX-RUNTIME): mirrors `_tiled_conv2d_spatial_torch`
     exactly. The previous version applied `padding=(pad_h, pad_w)` on every
-    band — at internal band frontiers this filled zeros where the kernel
+    band - at internal band frontiers this filled zeros where the kernel
     should have read from the NEXT band's rows (real halo). The result was
     bit-divergent from the non-tiled path at every band boundary, by ~50 in
     max_abs at Sana 4Kpx (98%+ of elements affected). The torch backend has
@@ -242,13 +242,13 @@ def tiled_conv2d(
         (N, out_c, out_h, out_w),
         device=input_tensor.device, dtype=input_tensor.dtype,
     )
-    # The bands are `launch_keys.tiled_conv2d_bands` — the cut the derived census keys with.
+    # The bands are `launch_keys.tiled_conv2d_bands` - the cut the derived census keys with.
     from nbxtensor.ops.launch_keys import tiled_conv2d_bands
     for (oh_start, oh_end, in_clamped_start, in_clamped_end,
          pad_top_real, pad_bot_real, skip) in tiled_conv2d_bands(
             IH, out_h, kh, sh_st, dh, pad_h, tile_factor):
         # POINT 6 FIX (P-SANA-4KPX-RUNTIME): see `tiled_upsample_conv2d`
-        # for the full rationale — H-slice on an NCHW tensor produces a
+        # for the full rationale - H-slice on an NCHW tensor produces a
         # non-contiguous view; the downstream conv/pad Triton wrappers use
         # flat indexing that assumes contiguous and read wrong memory
         # otherwise. The torch backend (`_tiled_conv2d_spatial_torch`)
@@ -281,7 +281,7 @@ def tiled_conv2d(
         avail_after_halo = conv_band.shape[2] - skip
         if avail_after_halo < actual_band_h:
             actual_band_h = avail_after_halo
-        # Bias add inside band — see tiled_upsample_conv2d for rationale
+        # Bias add inside band - see tiled_upsample_conv2d for rationale
         # (avoids 8 GiB bias broadcast materialization on Sana 4Kpx).
         if bias is not None:
             # In place, as every conv wrapper adds its bias (`_conv_bias_inplace`): an out-of-place add held a
@@ -295,7 +295,7 @@ def tiled_conv2d(
 
 
 # ---------------------------------------------------------------------------
-# NBX / Triton mode — same algorithm via Triton wrappers
+# NBX / Triton mode - same algorithm via Triton wrappers
 # ---------------------------------------------------------------------------
 
 
@@ -303,7 +303,7 @@ def tiled_upsample_conv2d(
     proxy_or_tensor, weight, bias, stride, padding, dilation,
     transposed, output_padding, groups, tile_factor,
 ):
-    """Tensor flavor — uses the existing Triton upsample + conv2d
+    """Tensor flavor - uses the existing Triton upsample + conv2d
     wrappers per band. Identical algorithm to the torch path; the only
     differences are the backend ops and explicit Tensor allocations.
     """
@@ -339,7 +339,7 @@ def tiled_upsample_conv2d(
 
     pre_h = pre_input.shape[2]
     from nbxtensor._impl.ops.shape_wrappers import constant_pad_nd_wrapper
-    # The bands over the UPSAMPLED extent are `launch_keys.tiled_conv2d_bands` — one cut with the
+    # The bands over the UPSAMPLED extent are `launch_keys.tiled_conv2d_bands` - one cut with the
     # standalone tiled conv and the derived census (the halo rounded to whole strides).
     from nbxtensor.ops.launch_keys import tiled_conv2d_bands
     for (oh_start, oh_end, up_clamped_start, up_clamped_end,
@@ -356,7 +356,7 @@ def tiled_upsample_conv2d(
         # its original H-based value while the slice covers a smaller H).
         # The downstream Triton wrappers (`upsample_nearest2d_wrapper`,
         # `conv2d_wrapper`) use flat 1D indexing that ASSUMES contiguous
-        # input — fed a strided view they read wrong memory and produce
+        # input - fed a strided view they read wrong memory and produce
         # garbage (94% of elements differ by >1.0 vs torch reference,
         # measured at conv::55 on Sana 4Kpx). The torch path
         # (`_fused_upsample_conv2d_torch`) calls `.contiguous()` at the
@@ -381,7 +381,7 @@ def tiled_upsample_conv2d(
                 up_band, [pad_w, pad_w, pad_top_real, pad_bot_real], value=0.0,
             )
 
-        # Conv with padding=(0,0) — halo + image-edge padding already in up_band.
+        # Conv with padding=(0,0) - halo + image-edge padding already in up_band.
         conv_band = conv2d_wrapper(
             up_band, weight, None,
             stride=(sh_st, sw_st), padding=(0, 0),
@@ -396,7 +396,7 @@ def tiled_upsample_conv2d(
         avail_after_halo = conv_band.shape[2] - skip
         if avail_after_halo < actual_band_h:
             actual_band_h = avail_after_halo
-        # Bias add inside band — keeps the broadcast bounded to one band's
+        # Bias add inside band - keeps the broadcast bounded to one band's
         # (N, out_c, actual_band_h, conv_out_w) instead of the full output
         # (8 GiB broadcast on Sana 4Kpx 4096×4096 fp16). Mathematically
         # identical (bias is per-channel, applies element-wise on H,W).
