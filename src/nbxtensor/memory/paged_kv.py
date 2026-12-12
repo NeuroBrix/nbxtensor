@@ -173,7 +173,7 @@ class PagedKVCache:
                     _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype, device=dev),
                     None, None, None, None)
         is_int4 = self.kv_quant == "int4_asymmetric"
-        p_dt = DType.uint8 if is_int4 else DType.int8
+        p_dt = DType.uint8
         kd = self.k_head_dim // 2 if is_int4 else self.k_head_dim
         vd = self.v_head_dim // 2 if is_int4 else self.v_head_dim
         kp = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, kd), dtype=p_dt, device=dev)
