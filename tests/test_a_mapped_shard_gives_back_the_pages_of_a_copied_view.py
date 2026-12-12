@@ -86,3 +86,157 @@ def test_drop_pages_delegates_to_can_drop_pages(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="madvise/MADV_DONTNEED"):
         MS.drop_pages(m, 0, 16)
     assert calls == [True]
+
+
+def test_shard_maps_no_cache_defaults_false_and_skips_advise(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, 512)
+    calls = []
+    monkeypatch.setattr(MS, "advise_no_cache", lambda target, *a, **kw: calls.append(target) or True)
+    maps = MS.ShardMaps(mmap.ACCESS_READ)
+    assert maps.no_cache is False
+    maps.map(shard)
+    assert calls == []
+
+
+def test_shard_maps_no_cache_true_advises_on_map_and_evicts_span_on_give_back(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, 512)
+    calls = []
+    monkeypatch.setattr(MS, "advise_no_cache", lambda target, *a, **kw: calls.append((type(target), a)) or True)
+    maps = MS.ShardMaps(mmap.ACCESS_READ, no_cache=True)
+    assert maps.no_cache is True
+    m1 = maps.map(shard)
+    m2 = maps.map(shard)
+    assert m1 is m2
+    assert calls == [(str, ())]
+    view = np.frombuffer(m1, dtype=np.uint8, count=256, offset=0)
+    maps.note(_Host(view.ctypes.data), shard, 0, 256)
+    start, length = maps.give_back(_Host(view.ctypes.data))
+    assert calls == [(str, ()), (str, (start, length))]
+
+
+def test_shard_maps_no_cache_true_evicts_real_page_cache_residency():
+    import ctypes
+    import ctypes.util
+    import os
+    import sys
+    import tempfile
+
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("POSIX mincore residency test (linux/darwin)")
+    libc_name = ctypes.util.find_library("c")
+    if not libc_name:
+        pytest.skip("libc not found")
+    libc = ctypes.CDLL(libc_name, use_errno=True)
+    if not hasattr(libc, "mincore"):
+        pytest.skip("libc.mincore unavailable")
+    libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte)]
+    libc.mincore.restype = ctypes.c_int
+
+    nbytes = 1 << 20
+    npages = (nbytes + mmap.PAGESIZE - 1) // mmap.PAGESIZE
+    if sys.platform == "darwin":
+        backing_dir = "/tmp"
+    elif os.path.isdir("/var/tmp") and os.access("/var/tmp", os.W_OK):
+        backing_dir = "/var/tmp"
+    else:
+        pytest.skip("disk-backed /var/tmp unavailable on Linux")
+
+    def make_synced_shard() -> tempfile.NamedTemporaryFile:
+        tf = tempfile.NamedTemporaryFile(dir=backing_dir, prefix="nbxtensor_residency_", suffix=".bin")
+        tf.write(os.urandom(nbytes))
+        tf.flush()
+        os.fsync(tf.fileno())
+        return tf
+
+    def resident_pages(shard_path: str) -> int:
+        with open(shard_path, "rb") as rf:
+            rm = mmap.mmap(rf.fileno(), 0, access=mmap.ACCESS_READ)
+            rview = np.frombuffer(rm, dtype=np.uint8)
+            vec = (ctypes.c_ubyte * npages)()
+            rc = libc.mincore(rview.ctypes.data, nbytes, vec)
+            assert rc == 0, f"mincore failed errno={ctypes.get_errno()}"
+            count = sum(1 for b in vec if (b & 1))
+            del rview
+            rm.close()
+            return count
+
+    with make_synced_shard() as tf_cached, make_synced_shard() as tf_uncached:
+        # Baseline: no_cache=False leaves touched pages in the page cache after give_back.
+        maps_cached = MS.ShardMaps(mmap.ACCESS_READ, no_cache=False)
+        m_cached = maps_cached.map(tf_cached.name)
+        v_cached = np.frombuffer(m_cached, dtype=np.uint8, count=nbytes, offset=0)
+        _ = int(v_cached[::mmap.PAGESIZE].sum())
+        maps_cached.note(_Host(v_cached.ctypes.data), tf_cached.name, 0, nbytes)
+        maps_cached.give_back(_Host(v_cached.ctypes.data))
+        assert resident_pages(tf_cached.name) > 0
+
+        # With no_cache=True: give_back evicts the span's pages from the kernel page cache.
+        maps_uncached = MS.ShardMaps(mmap.ACCESS_READ, no_cache=True)
+        m_uncached = maps_uncached.map(tf_uncached.name)
+        v_uncached = np.frombuffer(m_uncached, dtype=np.uint8, count=nbytes, offset=0)
+        _ = int(v_uncached[::mmap.PAGESIZE].sum())
+        assert resident_pages(tf_uncached.name) > 0
+        maps_uncached.note(_Host(v_uncached.ctypes.data), tf_uncached.name, 0, nbytes)
+        maps_uncached.give_back(_Host(v_uncached.ctypes.data))
+        assert resident_pages(tf_uncached.name) == 0
+
+
+def test_advise_no_cache_uses_f_nocache_on_darwin_and_strict_raises_for_read_rate(monkeypatch):
+    import sys
+    import types
+    from nbxtensor.io import read_rate as RR
+
+    recorded = []
+    fake_fcntl = types.SimpleNamespace(F_NOCACHE=48, fcntl=lambda fd, cmd, arg: recorded.append((fd, cmd, arg)))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "fcntl", fake_fcntl)
+    assert MS.advise_no_cache(7) is True
+    assert recorded == [(7, 48, 1)]
+
+    def _boom(*_a):
+        raise OSError("unsupported")
+
+    monkeypatch.setattr(fake_fcntl, "fcntl", _boom)
+    assert MS.advise_no_cache(7) is False
+    with pytest.raises(OSError, match="unsupported"):
+        MS.advise_no_cache(7, strict=True)
+    with pytest.raises(OSError, match="unsupported"):
+        RR._no_cache(7)
+
+
+def test_advise_no_cache_uses_posix_fadvise_on_linux_and_refuses_access_copy_mmap(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    fadvise_calls = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "posix_fadvise", lambda fd, off, ln, adv: fadvise_calls.append((fd, off, ln, adv)), raising=False)
+    monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 4, raising=False)
+
+    assert MS.advise_no_cache(9, 128, 256) is True
+    assert fadvise_calls == [(9, 128, 256, 4)]
+
+    shard = _shard(tmp_path, 0, 512)
+    fadvise_calls.clear()
+    assert MS.advise_no_cache(tmp_path / "shard.bin") is True
+    assert len(fadvise_calls) == 1 and fadvise_calls[0][1:] == (0, 0, 4)
+
+    with open(shard, "rb") as f:
+        m_ro = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        assert MS.advise_no_cache(m_ro) is (hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED"))
+        m_ro.close()
+
+    with open(shard, "rb") as f:
+        m_cow = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
+        with pytest.raises(ValueError, match="ACCESS_COPY"):
+            MS.advise_no_cache(m_cow)
+        m_cow.close()
+
+
+def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
+    import sys
+    from nbxtensor.io import ShardMaps, advise_no_cache
+
+    assert ShardMaps is MS.ShardMaps
+    assert advise_no_cache is MS.advise_no_cache
+    assert "torch" not in sys.modules

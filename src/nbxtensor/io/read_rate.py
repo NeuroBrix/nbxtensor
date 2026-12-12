@@ -32,40 +32,17 @@ PIECE = 16 << 20                       # the loaders' read piece
 
 
 def _no_cache(fd: int) -> None:
-    if sys.platform == "darwin":
-        import fcntl
-        fcntl.fcntl(fd, 48, 1)         # F_NOCACHE: this descriptor's reads add nothing to the unified buffer cache
-    elif hasattr(os, "posix_fadvise"):
-        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    """Delegate cache-bypass advice for `fd` to `nbxtensor.io.mapped_shards.advise_no_cache` (strict)."""
+    from nbxtensor.io.mapped_shards import advise_no_cache
+    advise_no_cache(fd, strict=True)
 
 
 def _evict(path: str, size: int) -> None:
     """The file's pages out of the cache before a trial: F_NOCACHE alone still SERVES pages cached earlier (measured
-    2026-10-30 on the reference Apple Silicon host's NFS cache: 19 064 MiB/s cached, 32 MiB/s after this). macOS: msync(MS_INVALIDATE) on a
-    shared read-only mapping; Linux: posix_fadvise(DONTNEED)."""
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        if sys.platform == "darwin":
-            import ctypes
-            import ctypes.util
-            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-            libc.mmap.restype = ctypes.c_void_p
-            libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_longlong]
-            libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
-            libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-            addr = libc.mmap(None, size, 1, 1, fd, 0)                    # PROT_READ, MAP_SHARED
-            if addr in (None, ctypes.c_void_p(-1).value):                # MAP_FAILED: nothing mapped, nothing synced
-                raise OSError(ctypes.get_errno(), f"mmap {path}")
-            try:
-                if libc.msync(addr, size, 2) != 0:                       # MS_INVALIDATE
-                    raise OSError(ctypes.get_errno(), f"msync(MS_INVALIDATE) {path}")
-            finally:
-                libc.munmap(addr, size)
-        elif hasattr(os, "posix_fadvise"):
-            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-    finally:
-        os.close(fd)
+    2026-10-30 on the reference Apple Silicon host's NFS cache: 19 064 MiB/s cached, 32 MiB/s after this). Delegates
+    to `nbxtensor.io.mapped_shards.advise_no_cache(path, 0, size, strict=True)`."""
+    from nbxtensor.io.mapped_shards import advise_no_cache
+    advise_no_cache(path, 0, size, strict=True)
 
 
 def evict(paths) -> None:
