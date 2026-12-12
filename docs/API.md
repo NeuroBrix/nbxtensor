@@ -518,6 +518,16 @@ def randn(*size, dtype=None, device=None, out=None)
     # Draw standard normal random values of `size` from the run stream (op `randn`).
 def randn_like(input, *, dtype=None, device=None, out=None)
     # Draw standard normal random values with the shape of `input` (op `randn_like`).
+
+class QuantizedWeight             # quantized 2D weight container (mode, data, scale, orig_shape, orig_dtype, group_size, hadamard, pretransposed)
+def parse_weight_quant_mode(mode) -> tuple[str, bool]   # validate and parse "none" | "int8" | "int4" | "int4_hadamard" (refuses 2-bit/int2)
+def quantize_weight_2d(tensor, mode="int8", *, group_size=64, hadamard=False) -> QuantizedWeight
+def dequantize_weight_2d(qw, *, out_dtype=None) -> Tensor
+def quantized_linear(x, weight, bias=None) -> Tensor
+def quantized_matmul(a, b) -> Tensor
+def quantized_addmm(bias, a, b) -> Tensor
+def save_quantized_weight(qw, path) -> Path             # serialize QuantizedWeight to NBXQ1 binary format
+def load_quantized_weight(path, *, device="cpu") -> QuantizedWeight
 def apply_token_bitmask(logits, bitmask) -> None
     # Mask disallowed token logits in place from a packed bitmask (op `apply_token_bitmask`).
 def outside_nucleus(cumulative, top_p: float)

@@ -1,7 +1,10 @@
 """Public functional API for native runtime weight quantization (`QuantizedWeight`, `quantized_linear`, ...)."""
 from __future__ import annotations
 
+import json
+import struct
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
@@ -56,7 +59,9 @@ __all__ = [
     "quantize_weight_2d",
     "quantized_addmm",
     "quantized_linear",
+    "load_quantized_weight",
     "quantized_matmul",
+    "save_quantized_weight",
 ]
 
 
@@ -312,3 +317,90 @@ def quantized_matmul(a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
 def quantized_addmm(bias: Tensor, a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
     """Compute `bias + a @ b` where `b` may be a `QuantizedWeight`."""
     return quantized_linear(a, b, bias=bias)
+
+
+_NBXQ1_MAGIC = b"NBXQ1"
+_NP_DTYPE_BY_NAME = {
+    "int8": np.int8,
+    "uint8": np.uint8,
+    "float16": np.float16,
+    "float32": np.float32,
+}
+
+
+def save_quantized_weight(qw: QuantizedWeight, path: str | Path) -> Path:
+    """Serialize a `QuantizedWeight` in NBXQ1 binary format using `.numpy().tobytes()`."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    data_raw = np.ascontiguousarray(qw.data.numpy()).tobytes()
+    scale_raw = np.ascontiguousarray(qw.scale.numpy()).tobytes() if qw.scale is not None else b""
+    header = {
+        "mode": qw.mode,
+        "orig_shape": list(qw.orig_shape),
+        "orig_dtype": qw.orig_dtype.name,
+        "group_size": int(qw.group_size),
+        "hadamard": bool(qw.hadamard),
+        "pretransposed": bool(qw.pretransposed),
+        "data_shape": [int(d) for d in qw.data.shape],
+        "data_dtype": qw.data._dtype.name,
+        "data_nbytes": len(data_raw),
+        "scale_shape": [int(d) for d in qw.scale.shape] if qw.scale is not None else None,
+        "scale_dtype": qw.scale._dtype.name if qw.scale is not None else None,
+        "scale_nbytes": len(scale_raw),
+    }
+    hdr_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    with open(out_path, "wb") as fh:
+        fh.write(_NBXQ1_MAGIC)
+        fh.write(struct.pack("<I", len(hdr_bytes)))
+        fh.write(hdr_bytes)
+        fh.write(data_raw)
+        if scale_raw:
+            fh.write(scale_raw)
+    return out_path
+
+
+def load_quantized_weight(path: str | Path, *, device: str = "cpu") -> QuantizedWeight:
+    """Deserialize an NBXQ1 binary file into a `QuantizedWeight` on `device`."""
+    in_path = Path(path)
+    with open(in_path, "rb") as fh:
+        magic = fh.read(len(_NBXQ1_MAGIC))
+        if magic != _NBXQ1_MAGIC:
+            raise ValueError(f"ZERO FALLBACK: invalid NBXQ1 magic in {in_path}: {magic!r}")
+        hdr_len_raw = fh.read(4)
+        if len(hdr_len_raw) != 4:
+            raise ValueError(f"ZERO FALLBACK: truncated NBXQ1 header length in {in_path}")
+        (hdr_len,) = struct.unpack("<I", hdr_len_raw)
+        hdr = json.loads(fh.read(hdr_len).decode("utf-8"))
+        data_nbytes = int(hdr["data_nbytes"])
+        scale_nbytes = int(hdr["scale_nbytes"])
+        data_raw = fh.read(data_nbytes)
+        scale_raw = fh.read(scale_nbytes) if scale_nbytes > 0 else b""
+        if len(data_raw) != data_nbytes or len(scale_raw) != scale_nbytes:
+            raise ValueError(f"ZERO FALLBACK: truncated NBXQ1 payload in {in_path}")
+
+    data_dt_name = hdr["data_dtype"]
+    data_np_dt = _NP_DTYPE_BY_NAME.get(data_dt_name)
+    if data_np_dt is None:
+        raise ValueError(f"ZERO FALLBACK: unsupported NBXQ1 data_dtype {data_dt_name!r}")
+    data_np = np.frombuffer(data_raw, dtype=data_np_dt).reshape(tuple(int(d) for d in hdr["data_shape"])).copy()
+    data_t = Tensor.from_numpy(data_np, device=device)
+
+    scale_t = None
+    if hdr.get("scale_shape") is not None:
+        scale_dt_name = hdr["scale_dtype"]
+        scale_np_dt = _NP_DTYPE_BY_NAME.get(scale_dt_name)
+        if scale_np_dt is None:
+            raise ValueError(f"ZERO FALLBACK: unsupported NBXQ1 scale_dtype {scale_dt_name!r}")
+        scale_np = np.frombuffer(scale_raw, dtype=scale_np_dt).reshape(tuple(int(d) for d in hdr["scale_shape"])).copy()
+        scale_t = Tensor.from_numpy(scale_np, device=device)
+
+    return QuantizedWeight(
+        mode=str(hdr["mode"]),
+        data=data_t,
+        scale=scale_t,
+        orig_shape=(int(hdr["orig_shape"][0]), int(hdr["orig_shape"][1])),
+        orig_dtype=parse_dtype(hdr["orig_dtype"]),
+        group_size=int(hdr["group_size"]),
+        hadamard=bool(hdr["hadamard"]),
+        pretransposed=bool(hdr["pretransposed"]),
+    )

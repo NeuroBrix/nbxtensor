@@ -113,3 +113,32 @@ def test_weight_quant_red_lines_ast_docstrings_zero_torch_zero_assert():
             if isinstance(node, ast.FunctionDef):
                 for dec in node.decorator_list:
                     assert "autotune" not in ast.unparse(dec)
+
+
+def test_save_and_load_quantized_weight_nbxq1_roundtrip(tmp_path: Path):
+    from nbxtensor import load_quantized_weight, save_quantized_weight
+
+    rng = np.random.default_rng(31)
+    w = rng.normal(0.0, 0.5, size=(16, 128)).astype(np.float32)
+    for mode in ("none", "int8", "int4", "int4_hadamard"):
+        qw = quantize_weight_2d(w, mode=mode, group_size=64)
+        if mode != "none":
+            qw = qw.with_pretransposed(True)
+        out_file = tmp_path / f"w_{mode}.nbxq1"
+        save_quantized_weight(qw, out_file)
+        loaded = load_quantized_weight(out_file, device="cpu")
+        assert loaded.mode == qw.mode
+        assert loaded.orig_shape == qw.orig_shape
+        assert loaded.orig_dtype == qw.orig_dtype
+        assert loaded.group_size == qw.group_size
+        assert loaded.hadamard == qw.hadamard
+        assert loaded.pretransposed == qw.pretransposed
+        assert loaded.nbytes_total() == qw.nbytes_total()
+        np.testing.assert_array_equal(loaded.data.numpy(), qw.data.numpy())
+        if qw.scale is not None:
+            np.testing.assert_array_equal(loaded.scale.numpy(), qw.scale.numpy())
+
+    bad_file = tmp_path / "bad.nbxq1"
+    bad_file.write_bytes(b"NOPE012345")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        load_quantized_weight(bad_file)
