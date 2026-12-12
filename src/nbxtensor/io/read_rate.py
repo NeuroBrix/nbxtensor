@@ -32,11 +32,9 @@ PIECE = 16 << 20                       # the loaders' read piece
 
 
 def _no_cache(fd: int) -> None:
-    if sys.platform == "darwin":
-        import fcntl
-        fcntl.fcntl(fd, 48, 1)         # F_NOCACHE: this descriptor's reads add nothing to the unified buffer cache
-    elif hasattr(os, "posix_fadvise"):
-        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    """Delegate cache-bypass advice for `fd` to `nbxtensor.io.mapped_shards.advise_no_cache`."""
+    from nbxtensor.io.mapped_shards import advise_no_cache
+    advise_no_cache(fd)
 
 
 def _evict(path: str, size: int) -> None:

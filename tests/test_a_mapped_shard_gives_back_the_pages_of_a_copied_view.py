@@ -86,3 +86,75 @@ def test_drop_pages_delegates_to_can_drop_pages(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="madvise/MADV_DONTNEED"):
         MS.drop_pages(m, 0, 16)
     assert calls == [True]
+
+
+def test_shard_maps_no_cache_defaults_false_and_skips_advise(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, 512)
+    calls = []
+    monkeypatch.setattr(MS, "advise_no_cache", lambda target, *a, **kw: calls.append(target) or True)
+    maps = MS.ShardMaps(mmap.ACCESS_READ)
+    assert maps.no_cache is False
+    maps.map(shard)
+    assert calls == []
+
+
+def test_shard_maps_no_cache_true_advises_fd_and_mmap_once_per_shard(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, 512)
+    calls = []
+    monkeypatch.setattr(MS, "advise_no_cache", lambda target, *a, **kw: calls.append(type(target)) or True)
+    maps = MS.ShardMaps(mmap.ACCESS_READ, no_cache=True)
+    assert maps.no_cache is True
+    m1 = maps.map(shard)
+    m2 = maps.map(shard)
+    assert m1 is m2
+    assert calls == [int, mmap.mmap]
+
+
+def test_advise_no_cache_uses_f_nocache_on_darwin_and_handles_oserror(monkeypatch):
+    import sys
+    import types
+
+    recorded = []
+    fake_fcntl = types.SimpleNamespace(F_NOCACHE=48, fcntl=lambda fd, cmd, arg: recorded.append((fd, cmd, arg)))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "fcntl", fake_fcntl)
+    assert MS.advise_no_cache(7) is True
+    assert recorded == [(7, 48, 1)]
+
+    def _boom(*_a):
+        raise OSError("unsupported")
+
+    monkeypatch.setattr(fake_fcntl, "fcntl", _boom)
+    assert MS.advise_no_cache(7) is False
+
+
+def test_advise_no_cache_uses_posix_fadvise_on_linux_and_handles_mmap_and_path(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    fadvise_calls = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "posix_fadvise", lambda fd, off, ln, adv: fadvise_calls.append((fd, off, ln, adv)), raising=False)
+    monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 4, raising=False)
+
+    assert MS.advise_no_cache(9, 128, 256) is True
+    assert fadvise_calls == [(9, 128, 256, 4)]
+
+    shard = _shard(tmp_path, 0, 512)
+    fadvise_calls.clear()
+    assert MS.advise_no_cache(tmp_path / "shard.bin") is True
+    assert len(fadvise_calls) == 1 and fadvise_calls[0][1:] == (0, 0, 4)
+
+    with open(shard, "rb") as f:
+        m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    assert MS.advise_no_cache(m) is (hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED"))
+    m.close()
+
+
+def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
+    import sys
+    from nbxtensor.io import ShardMaps, advise_no_cache
+
+    assert ShardMaps is MS.ShardMaps
+    assert advise_no_cache is MS.advise_no_cache
+    assert "torch" not in sys.modules

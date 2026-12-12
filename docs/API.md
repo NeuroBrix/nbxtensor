@@ -1157,7 +1157,7 @@ arch_fingerprint, launch_keys, tiling_sizes, certified, matrix_unit, OperandSpec
 set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device_cache
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
-ShardMaps, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
+ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
@@ -4543,11 +4543,15 @@ class Growth(ceiling: int, start: Optional[int] = None)   # the width rule alone
 ### `nbxtensor.io.mapped_shards` — weight files mapped once, the views' spans in them, their pages given back
 
 ```python
-class ShardMaps(access=mmap.ACCESS_COPY)
+class ShardMaps(access=mmap.ACCESS_COPY, no_cache=False)
     # map(shard) -> the shard's one mapping (ACCESS_COPY: views a framework may wrap; ACCESS_READ: pages the GPU
-    # reads in place); note(view, shard, offset, nbytes): the span a host view is over; give_back(view) -> (start,
+    # reads in place; no_cache=True advises the kernel via advise_no_cache on the fd and mmap);
+    # note(view, shard, offset, nbytes): the span a host view is over; give_back(view) -> (start,
     # length): that span's pages given back after a copy, found by the view's address (refused by name for a
     # tensor over no noted span); len()
+def advise_no_cache(target, offset=0, length=0) -> bool
+    # advise the kernel not to retain cached pages for target (fd, path, file-like, or mmap.mmap; F_NOCACHE on macOS,
+    # posix_fadvise/madvise on POSIX); returns whether a hint was applied
 def drop_pages(mapping, offset, nbytes) -> (start, length)
     # the page-aligned range given back to the kernel (madvise MADV_DONTNEED); refused by name where mmap cannot advise
 ```
