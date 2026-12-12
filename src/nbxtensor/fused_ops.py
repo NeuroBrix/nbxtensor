@@ -89,10 +89,10 @@ def fused_residual_rms_norm(
     import triton
     from nbxtensor.backend import launcher as _nbx_launcher
     from nbxtensor.tensor import empty as _empty
-    from nbxtensor._impl.ops import _core
+    from nbxtensor._impl.ops import wrappers as _core
     from nbxtensor._impl.ops.fused_ops import fused_residual_rms_norm_kernel
     from nbxtensor._impl.ops.norm_wrappers import _rms_weight_round_code
-    from nbxtensor._impl.ops.cast_wrappers import _nbx_saturating_cast
+    from nbxtensor.tensor import _saturating_cast as _nbx_saturating_cast
     from nbxtensor.ops import launch_keys as _lk
 
     x = _core._ensure_cuda(x)
@@ -174,8 +174,9 @@ def fused_swiglu(gate: Tensor, up: Tensor) -> Tensor:
 
     from nbxtensor.backend import launcher as _nbx_launcher
     from nbxtensor.tensor import empty_like as _empty_like
-    from nbxtensor._impl.ops._core import set_device
-    from nbxtensor._impl.ops.elementwise_launch import _1d_grid, _ew_meta
+    from nbxtensor.backend.runtime import set_device
+    from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta
+    from nbxtensor._impl.ops.elementwise_wrappers import _1d_grid
     from nbxtensor._impl.ops.fused_ops import fused_swiglu_kernel
 
     g_c = gate.contiguous()
@@ -204,8 +205,9 @@ def fused_geglu(gate: Tensor, up: Tensor, *, approximate: str = "none") -> Tenso
 
     from nbxtensor.backend import launcher as _nbx_launcher
     from nbxtensor.tensor import empty_like as _empty_like
-    from nbxtensor._impl.ops._core import set_device
-    from nbxtensor._impl.ops.elementwise_launch import _1d_grid, _ew_meta
+    from nbxtensor.backend.runtime import set_device
+    from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta
+    from nbxtensor._impl.ops.elementwise_wrappers import _1d_grid
     from nbxtensor._impl.ops.fused_ops import fused_geglu_kernel
 
     g_c = gate.contiguous()
