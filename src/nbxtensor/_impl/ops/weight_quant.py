@@ -13,7 +13,8 @@ from nbxtensor import tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 
-_GEMV_MAX_M = 8               # Small-batch decode / speculative verify upper bound for Split-K GEMV
+_GEMV_MAX_M_INT8 = 2          # int8 Split-K wins at M<=2; at M>=4 tl.dot beats Split-K on large N (5632/32000)
+_GEMV_MAX_M_INT4 = 8          # int4 Split-K wins 1.97x-14.0x across M<=8
 _GEMV_MIN_K = 256             # Minimum reduction length where Split-K launch amortizes reduce kernel
 _GEMV_SPLITK_LARGE_K = 1024   # K threshold to use 8-way Split-K instead of 4-way
 _GEMV_SPLITK_LARGE = 8        # Split-K factor for K >= 1024
@@ -446,7 +447,8 @@ def quantized_matmul_gpu(
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(a_in)
-    if 1 <= m_dim <= _GEMV_MAX_M and k_dim >= _GEMV_MIN_K:
+    gemv_max_m = _GEMV_MAX_M_INT8 if mode == "int8" else _GEMV_MAX_M_INT4
+    if 1 <= m_dim <= gemv_max_m and k_dim >= _GEMV_MIN_K:
         split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
         gemv_bn = _GEMV_BLOCK_N
         red_bn = _GEMV_REDUCE_BLOCK_N

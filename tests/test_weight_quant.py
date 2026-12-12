@@ -229,7 +229,7 @@ def test_quantized_matmul_gpu_splitk_dispatch_contract(monkeypatch):
     monkeypatch.setattr(rt_mod, "set_device", lambda _t: None)
     monkeypatch.setattr(wq_impl._nt, "empty", lambda shape, dtype, device: Tensor.from_numpy(np.zeros(shape, dtype=np.float32), device="cpu"))
 
-    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (5, 256, 4), (16, 1024, None)):
+    for m_dim, k_dim, expect_splitk in ((1, 1024, 8), (2, 256, 4), (8, 1024, None), (16, 1024, None)):
         calls.clear()
         a = Tensor.from_numpy(np.ones((m_dim, k_dim), dtype=np.float32), device="cpu")
         a._device_idx = 0
