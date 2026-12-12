@@ -491,13 +491,10 @@ def test_gemm_m8n8k4_passes_none_bias_for_op_plan_registration(monkeypatch):
     # Verify record_op_plan registers 3 distinct ptr slots [a, b, c], and refuses duplicate c ptr.
     registered = []
 
-    class _Buf(launcher._NATIVE.NativeTensorBase.__mro__[0]):
+    class _DummyNativeBase:
         pass
 
-    class _FakeNative(SimpleNamespace):
-        NativeTensorBase = type("_DummyNativeBase", (), {})
-
-    class _TensorObj(_FakeNative.NativeTensorBase):
+    class _TensorObj(_DummyNativeBase):
         def __init__(self, ptr):
             self._data_ptr = ptr
             self._offset = 0
@@ -513,7 +510,7 @@ def test_gemm_m8n8k4_passes_none_bias_for_op_plan_registration(monkeypatch):
 
     ta, tb, tc = _TensorObj(0x1000), _TensorObj(0x2000), _TensorObj(0x3000)
     fake_native = SimpleNamespace(
-        NativeTensorBase=_FakeNative.NativeTensorBase,
+        NativeTensorBase=_DummyNativeBase,
         register_op_plan=lambda *a: registered.append(a),
     )
     monkeypatch.setattr(launcher, "_NATIVE", fake_native)
