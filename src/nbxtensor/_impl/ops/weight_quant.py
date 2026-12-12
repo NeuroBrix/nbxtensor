@@ -13,6 +13,15 @@ from nbxtensor import tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 
+_GEMV_MAX_M = 8               # Small-batch decode / speculative verify upper bound for Split-K GEMV
+_GEMV_MIN_K = 256             # Minimum reduction length where Split-K launch amortizes reduce kernel
+_GEMV_SPLITK_LARGE_K = 1024   # K threshold to use 8-way Split-K instead of 4-way
+_GEMV_SPLITK_LARGE = 8        # Split-K factor for K >= 1024
+_GEMV_SPLITK_SMALL = 4        # Split-K factor for 256 <= K < 1024
+_GEMV_BLOCK_N = 16            # Output columns per GEMV CTA for high SM occupancy on decode
+_GEMV_BLOCK_K_INT8 = 128      # Coalesced 128-byte int8 load width per GEMV iteration
+_GEMV_REDUCE_BLOCK_N = 128    # Output columns per Split-K fp32 reduction CTA
+
 
 @kernel_identity("weight_quant_fwht_block")
 @triton.jit
@@ -418,8 +427,14 @@ def quantized_matmul_gpu(
     hadamard: bool,
     pretransposed: bool,
 ) -> Tensor:
-    """Execute `a_2d @ W.T` on GPU using fixed-config quantized matmul Triton kernels."""
-    from nbxtensor.backend.runtime import set_device
+    """Execute `a_2d @ W.T` on GPU using Split-K GEMV (`1<=M<=8, K>=256`) or `tl.dot` matmul.
+
+    Note on batch invariance: `M <= 8` accumulates in fp32 without fp16 rounding of `w*s`, while `M >= 9`
+    uses the fixed-config `tl.dot` path, producing small numeric differences across the `M=8/9` boundary.
+    The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
+    at fixed addresses under CUDA graph / FrozenPlan replay.
+    """
+    from nbxtensor.backend.runtime import gpu_backend, set_device
     if a_2d._dtype not in (DType.float16, DType.bfloat16, DType.float32):
         raise ValueError(f"ZERO FALLBACK: quantized_matmul_gpu requires float16/bfloat16/float32 activation, got {a_2d._dtype}")
     m_dim, k_dim = int(a_2d.shape[0]), int(a_2d.shape[1])
@@ -427,18 +442,18 @@ def quantized_matmul_gpu(
     if k_dim != w_k:
         raise ValueError(f"ZERO FALLBACK: shape mismatch a={tuple(a_2d.shape)} vs weight orig_shape={orig_shape}")
     a_in = fwht_last_dim_gpu(a_2d, group_size=group_size) if hadamard else a_2d.contiguous()
-    dev = f"cuda:{a_in._device_idx}"
+    dev = f"{gpu_backend()}:{a_in._device_idx}"
     out = _nt.empty((m_dim, n_dim), dtype=a_in._dtype, device=dev)
     s_n, s_k = (int(data.stride(1)), int(data.stride(0))) if pretransposed else (int(data.stride(0)), int(data.stride(1)))
     set_device(a_in)
-    if 1 <= m_dim <= 8 and k_dim >= 256:
-        split_k = 8 if k_dim >= 1024 else 4
-        gemv_bn = 16
-        red_bn = 128
+    if 1 <= m_dim <= _GEMV_MAX_M and k_dim >= _GEMV_MIN_K:
+        split_k = _GEMV_SPLITK_LARGE if k_dim >= _GEMV_SPLITK_LARGE_K else _GEMV_SPLITK_SMALL
+        gemv_bn = _GEMV_BLOCK_N
+        red_bn = _GEMV_REDUCE_BLOCK_N
         partial = _nt.empty((split_k, m_dim, n_dim), dtype=DType.float32, device=dev)
         grid_gemv = ((n_dim + gemv_bn - 1) // gemv_bn, split_k, m_dim)
         if mode == "int8":
-            gemv_bk = 128
+            gemv_bk = _GEMV_BLOCK_K_INT8
             k_per_split = ((k_dim + split_k - 1) // split_k + gemv_bk - 1) // gemv_bk * gemv_bk
             _quant_gemv_int8_splitk_kernel[grid_gemv](
                 a_in, data, scale, partial, k_dim, n_dim, k_per_split,
