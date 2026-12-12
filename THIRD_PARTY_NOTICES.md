@@ -1,4 +1,4 @@
-# Third-party notices — nbxtensor
+# Third-party notices: nbxtensor
 
 nbxtensor is distributed under the Apache License 2.0 (`LICENSE`). Some of its Triton kernels are derived from, or
 modelled on, the open-source projects below. Each listed file names its source in its header or beside the borrowed
@@ -29,7 +29,7 @@ file's header.
 
 ## License texts
 
-### FlagOpen/FlagGems — Apache License 2.0
+### FlagOpen/FlagGems: Apache License 2.0
 
                                  Apache License
                            Version 2.0, January 2004
@@ -208,7 +208,7 @@ file's header.
 
    END OF TERMS AND CONDITIONS
 
-### BobMcDear/attorch — MIT
+### BobMcDear/attorch: MIT
 MIT License
 
 Copyright (c) 2023 Borna Ahmadzadeh
@@ -231,7 +231,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-### linkedin/Liger-Kernel — BSD 2-Clause
+### linkedin/Liger-Kernel: BSD 2-Clause
 BSD 2-CLAUSE LICENSE
 Copyright 2024 LinkedIn Corporation 
 All Rights Reserved.
@@ -256,7 +256,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-### Dao-AILab/flash-attention — BSD 3-Clause
+### Dao-AILab/flash-attention: BSD 3-Clause
 BSD 3-Clause License
 
 Copyright (c) 2022, the respective contributors, as shown by the AUTHORS file.
@@ -287,7 +287,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-### fla-org/flash-linear-attention — MIT
+### fla-org/flash-linear-attention: MIT
 MIT License
 
 Copyright (c) 2023-2026 Songlin Yang, Yu Zhang, Zhiyuan Li
