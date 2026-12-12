@@ -37,6 +37,9 @@ _LAZY = {
     "quantized_addmm": "nbxtensor.weight_quant",
     "save_quantized_weight": "nbxtensor.weight_quant",
     "load_quantized_weight": "nbxtensor.weight_quant",
+    "fused_residual_rms_norm": "nbxtensor.fused_ops",
+    "fused_swiglu": "nbxtensor.fused_ops",
+    "fused_geglu": "nbxtensor.fused_ops",
 }
 
 _NAMESPACES = ("device", "errors", "inspect", "inspection", "interop", "io", "kernel_names", "linalg", "memory", "nn", "profile", "random", "shape", "tuning")

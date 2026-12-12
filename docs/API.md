@@ -528,6 +528,9 @@ def quantized_matmul(a, b) -> Tensor
 def quantized_addmm(bias, a, b) -> Tensor
 def save_quantized_weight(qw, path) -> Path             # serialize QuantizedWeight to NBXQ1 binary format
 def load_quantized_weight(path, *, device="cpu") -> QuantizedWeight
+def fused_residual_rms_norm(x, residual, weight=None, eps=1e-6, *, out_dtype=None, weight_dtype=None) -> tuple[Tensor, Tensor]
+def fused_swiglu(gate, up) -> Tensor
+def fused_geglu(gate, up, *, approximate="none") -> Tensor
 def apply_token_bitmask(logits, bitmask) -> None
     # Mask disallowed token logits in place from a packed bitmask (op `apply_token_bitmask`).
 def outside_nucleus(cumulative, top_p: float)

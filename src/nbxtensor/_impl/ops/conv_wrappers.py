@@ -386,39 +386,49 @@ def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int
 
 
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1):
-    """A 1-D transposed convolution (groups 1) as a GEMM and an overlap-add: Y = x^T [L_in, C_in] @
-    W [C_in, C_out * K] through `matmul` (the matrix unit where the profile declares one) — the length on the GEMM's rows,
-    the dimension its key classes (the length on its columns gave one key per length: 6 135 on chatterbox, the
-    reference Apple Silicon host 2026-11-03) — then `col2im1d_kernel` gathers each output position's valid taps for
-    any `stride >= 1`, `padding >= 0`, `output_padding >= 0`, and `dilation >= 1`. The scatter kernel looped over every
-    input channel and tap per output element: the vocoders' upsamplers on a V100 ran 20-307x slower than this
-    (768 -> 384 channels, K 16, stride 8: 103 ms against 0.34 ms; torch eager 0.21 ms — the kernel-level benchmark,
-    2026-11-03). Same narrowing and output dtype as `conv_transpose_wrapper`; `launch_keys.conv_launches` derives the
-    GEMM's keys."""
-    _matmul, col2im1d_kernel, _col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
-    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
-    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    """A 1-D transposed convolution (groups=1) as a single batched GEMM (`matmul`) + `col2im1d_kernel` (N=1)
+    or batched `col2im2d_kernel` (N>1) via `_nbx_launcher.launch` (20-307x faster than the scatter kernel on vocoder upsamplers)."""
+    _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
+    x_nbx = x._dtype if hasattr(x, "_dtype") else x.dtype
+    w_nbx = weight._dtype if hasattr(weight, "_dtype") else weight.dtype
     if x_nbx != w_nbx:
         _order = (DType.float16, DType.bfloat16, DType.float32)
         narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
         x = x.to(narrowest) if x_nbx != narrowest else x
         weight = weight.to(narrowest) if w_nbx != narrowest else weight
+        x_nbx = narrowest
     N, C_in, L_in = x.shape
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
-    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
-    output = _nt.empty((N, C_out, L_out), device=x.device, dtype=out_dtype)
-    w_c = weight if getattr(weight, "_contig", False) else weight.contiguous()
-    w_2d = w_c.reshape(C_in, C_out * K)
+    comp_dt = _core._compute().dtype
+    out_dtype = comp_dt if comp_dt is not None else x_nbx
+    dev = x._device_idx if hasattr(x, "_device_idx") else x.device
+    output = _nt.empty((N, C_out, L_out), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
+    w_c = weight if getattr(weight, "_contig", False) else weight.contiguous()
+    if N == 1:
+        x_2d = x_c.reshape(C_in, L_in).transpose(0, 1).contiguous()
+    else:
+        x_2d = x_c.reshape(N, C_in, L_in).transpose(1, 2).contiguous().reshape(N * L_in, C_in)
+    w_2d = w_c.reshape(C_in, C_out * K)
+    y = _matmul(x_2d, w_2d)
     g, s_prime, inv_d, taps = _col2im_congruence(stride, dilation, K)
-    meta = _ew_meta(C_out * L_out)          # a gather of TAPS loads per element: the element-wise class's certified tile
-    for n in range(N):
-        y = _matmul(x_c[n].t().contiguous(), w_2d)                      # [L_in, C_out * K]
+    meta = _ew_meta(N * C_out * L_out)
+    if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
         set_device(y)
-        col2im1d_kernel[ew_grid_of(C_out, per_tile(L_out))](
-            y, output[n], C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
-            TAPS=taps, **meta)
+    if N == 1:
+        _nbx_launcher.launch(
+            col2im1d_kernel, ew_grid_of(C_out, per_tile(L_out)),
+            y, output, C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
+            TAPS=taps, **meta,
+        )
+    else:
+        _nbx_launcher.launch(
+            col2im2d_kernel, ew_grid_of(N * C_out, per_tile(L_out)),
+            y, output, C_out, 1, K, 1, L_in, L_out, L_out,
+            1, stride, 0, padding, 1, dilation, 1, 1, 0, g, s_prime, inv_d,
+            TAPS_H=1, TAPS_W=taps, **meta,
+        )
     if bias is not None:
         output = _conv_bias_inplace(output.unsqueeze(2), bias).squeeze(2)
     return output
