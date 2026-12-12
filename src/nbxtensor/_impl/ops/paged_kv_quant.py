@@ -366,6 +366,7 @@ def paged_kv_gather_quant_kernel(
 
 def paged_kv_append_quant(new_kv: Tensor, pool: Tensor, scale: Tensor, zp: Tensor | None,
                           slot_mapping: Tensor, kv_quant: str, head_dim: int) -> None:
+    """Quantize and scatter prefill KV rows into paged pools and scale/zero-point tensors."""
     n_tok, n_kv, _ = (int(x) for x in new_kv.shape)
     page_tokens = int(pool.shape[2])
     is_int4 = kv_quant == "int4_asymmetric"
@@ -388,6 +389,7 @@ def paged_kv_append_step_quant(
     block_table: Tensor, lens: Tensor, page_tokens: int,
     kv_quant: str, k_head_dim: int, v_head_dim: int, num_kv_heads: int,
 ) -> None:
+    """Quantize and append one decode step of K/V tokens into paged pools."""
     batch = int(k_new.shape[0])
     is_int4 = kv_quant == "int4_asymmetric"
     max_d = max(k_head_dim, v_head_dim)
@@ -420,6 +422,7 @@ def paged_decode_attention_quant(
     kv_quant: str, k_head_dim: int, v_head_dim: int,
     *, q_round=None, host_partial=None, q_scale=None, k_scale_scalar=None,
 ) -> Tensor:
+    """Split-K paged decode attention with on-the-fly int8 or int4_asymmetric dequantization."""
     from nbxtensor._impl.ops.attention_wrappers import decode_reduce, _TL_DTYPE, _fa_min_tile
     batch, nheads, tq, headdim = (int(x) for x in q.shape)
     _, nheads_k, page_tokens, _ = (int(x) for x in k_pool.shape)
@@ -482,6 +485,7 @@ def paged_kv_gather_quant(
     block_table: Tensor, positions: int, heads: int, out_dtype: DType,
     kv_quant: str, head_dim: int,
 ) -> Tensor:
+    """Gather and dequantize paged KV cache entries into a dense tensor."""
     batch = int(block_table.shape[0])
     num_kv_heads = int(pool.shape[1])
     page_tokens = int(pool.shape[2])
