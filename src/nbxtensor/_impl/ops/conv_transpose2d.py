@@ -312,4 +312,3 @@ def col2im2d_kernel(
             y_off = ((n * IH + ih) * IW + iw) * ckw + c * (KH * KW) + kh * KW + kw
             acc += tl.load(y_ptr + y_off, mask=m, other=0.0).to(tl.float32)
     tl.store(out_ptr + pid0 * hw_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)
-

@@ -415,3 +415,43 @@ def test_tensor_cpu_copies_while_gpu_avoids_redundant_host_copy(monkeypatch):
     assert res == "OK"
     assert seen[0][0] is gpu_arr
 
+
+_ORACLE_CASES = [
+    (1, 3, 4, 5, 6, 3, 3, 1, 1, 0, 0, 0, 0, 1, 1),
+    (2, 4, 3, 4, 5, 4, 3, 2, 2, 1, 1, 1, 0, 1, 1),
+    (1, 3, 2, 3, 4, 5, 4, 3, 2, 1, 2, 0, 1, 2, 1),
+    (1, 4, 3, 1, 8, 1, 4, 1, 2, 0, 1, 0, 0, 1, 1),
+]
+
+
+@pytest.mark.skipif(not _has_cuda(), reason="CUDA device required")
+@pytest.mark.parametrize("dtype_name,atol,rtol", [
+    ("float32", 1e-4, 1e-4),
+    ("float16", 2e-2, 2e-2),
+    ("bfloat16", 5e-2, 5e-2),
+])
+@pytest.mark.parametrize("N,C_in,C_out,IH,IW,KH,KW,sh,sw,ph,pw,oph,opw,dh,dw", _ORACLE_CASES)
+def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
+    dtype_name, atol, rtol,
+    N, C_in, C_out, IH, IW, KH, KW, sh, sw, ph, pw, oph, opw, dh, dw,
+):
+    """Real nF.conv_transpose2d kernel matches fp64 reference across fp32/fp16/bf16, dilation/stride inv_d, output_padding, N=2, and 1xW."""
+    rng = np.random.default_rng(123)
+    x_np = rng.standard_normal((N, C_in, IH, IW), dtype=np.float64)
+    w_np = rng.standard_normal((C_in, C_out, KH, KW), dtype=np.float64)
+    b_np = rng.standard_normal((C_out,), dtype=np.float64)
+    ref = _conv_transpose2d_ref_fp64(x_np, w_np, b_np, sh, sw, ph, pw, oph, opw, dh, dw)
+
+    nbx_dt = getattr(nt, dtype_name)
+    src_dt = np.float16 if dtype_name == "float16" else np.float32
+    x = nt.from_numpy(x_np.astype(src_dt)).to("cuda").to(nbx_dt)
+    w = nt.from_numpy(w_np.astype(src_dt)).to("cuda").to(nbx_dt)
+    b = nt.from_numpy(b_np.astype(src_dt)).to("cuda").to(nbx_dt)
+
+    y = nF.conv_transpose2d(
+        x, w, b,
+        stride=(sh, sw), padding=(ph, pw), output_padding=(oph, opw),
+        groups=1, dilation=(dh, dw),
+    )
+    got = y.to(nt.float32).numpy()
+    np.testing.assert_allclose(got, ref, rtol=rtol, atol=atol)

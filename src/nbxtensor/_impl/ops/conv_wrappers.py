@@ -1,6 +1,7 @@
 """Convolution and pooling wrappers: conv1d/2d/3d (strided, depthwise, transposed, chunked), im2col, pooling. Cut out of wrappers.py by family (M2, 2026-10-29), unchanged; shared launch layer and run context stay in wrappers.py."""
 from __future__ import annotations
 
+import functools
 import nbxtensor.tensor as _nt
 import os
 import triton
@@ -275,8 +276,9 @@ def conv_transpose_wrapper(
 ):
     """Transposed convolution — aten::convolution(transposed=True).
 
-    Handles 1D (groups == 1 via GEMM + `col2im1d_kernel`, groups > 1 via H=1
-    unsqueeze + scatter kernel) and 2D (4D tensors via scatter kernel). Weight
+    Handles 1D and 2D with groups == 1 via GEMM (`_conv_transpose1d_gemm` /
+    `_conv_transpose2d_gemm`) + `col2im1d_kernel` / `col2im2d_kernel`, and
+    grouped (`groups > 1`) 1D/2D via `conv_transpose2d_kernel` (scatter). Weight
     layout matches PyTorch ConvTranspose: (C_in, C_out/groups, *K). fp32
     accumulation, R33-pure: Tensor + Triton only.
 
@@ -292,31 +294,21 @@ def conv_transpose_wrapper(
             x, weight, bias, _d(stride), _d(padding), _d(output_padding), _d(dilation),
         )
     if not is_1d and groups == 1:
-        def _pair(v):
-            if isinstance(v, (list, tuple)):
-                return (v[0], v[1] if len(v) > 1 else v[0])
-            return (v, v)
-        sh, sw = _pair(stride)
-        ph, pw = _pair(padding)
-        dh, dw = _pair(dilation)
-        oph, opw = _pair(output_padding)
+        sh, sw = _pair2(stride)
+        ph, pw = _pair2(padding)
+        dh, dw = _pair2(dilation)
+        oph, opw = _pair2(output_padding)
         return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw)
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
-        def _s(v):
-            return v[0] if isinstance(v, (list, tuple)) else v
-        sh, sw = 1, _s(stride)
-        ph, pw = 0, _s(padding)
-        dh, dw = 1, _s(dilation)
-        oph, opw = 0, _s(output_padding)
+        sh, sw = 1, _d(stride)
+        ph, pw = 0, _d(padding)
+        dh, dw = 1, _d(dilation)
+        oph, opw = 0, _d(output_padding)
     else:
-        def _hw(v):
-            if isinstance(v, (list, tuple)):
-                return (v[0], v[1] if len(v) > 1 else v[0])
-            return (v, v)
-        sh, sw = _hw(stride); ph, pw = _hw(padding)
-        dh, dw = _hw(dilation); oph, opw = _hw(output_padding)
+        sh, sw = _pair2(stride); ph, pw = _pair2(padding)
+        dh, dw = _pair2(dilation); oph, opw = _pair2(output_padding)
 
     # dtype alignment NARROWING (mirror conv2d_wrapper; fp32 accum in-kernel)
     x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
@@ -358,7 +350,6 @@ def conv_transpose_wrapper(
 
 
 _CT2D_IMPORTS = None
-_COL2IM_CONG_CACHE: dict[tuple[int, int, int], tuple[int, int, int, int]] = {}
 
 
 def _ct2d_imports():
@@ -377,19 +368,13 @@ def _pair2(v):
     return (v, v)
 
 
+@functools.lru_cache(maxsize=256)
 def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int, int, int]:
-    key = (stride, dilation, ksize)
-    cached = _COL2IM_CONG_CACHE.get(key)
-    if cached is not None:
-        return cached
     g = math.gcd(stride, dilation)
     s_prime = stride // g
     inv_d = 0 if s_prime == 1 else pow(dilation // g, -1, s_prime)
     taps = -(-ksize // s_prime)
-    val = (g, s_prime, inv_d, taps)
-    if len(_COL2IM_CONG_CACHE) < 256:
-        _COL2IM_CONG_CACHE[key] = val
-    return val
+    return (g, s_prime, inv_d, taps)
 
 
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1):
@@ -473,6 +458,7 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     if bias is not None:
         output = _conv_bias_inplace(output, bias)
     return output
+
 
 def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
     """conv3d via temporal decomposition: conv3d(x, w) = sum over the temporal
@@ -1110,13 +1096,9 @@ def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
 
 def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0,
                              output_padding=0, groups=1, dilation=1):
-    """aten::conv_transpose2d — 2D transposed convolution."""
-    if groups == 1 and weight.ndim == 4:
-        sh, sw = _pair2(stride)
-        ph, pw = _pair2(padding)
-        dh, dw = _pair2(dilation)
-        oph, opw = _pair2(output_padding)
-        return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw)
+    """aten::conv_transpose2d — 2D transposed convolution. Delegates to
+    `conv_transpose_wrapper`, reordering positional args from the aten signature
+    to the wrapper's keyword order."""
     return conv_transpose_wrapper(
         x, weight, bias=bias,
         stride=stride, padding=padding, dilation=dilation,

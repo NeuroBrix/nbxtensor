@@ -941,7 +941,7 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
                   x: DType, w: DType, compute: Optional[DType], band_bytes: int,
                   depthwise_enabled: bool = True, native_bf16: Optional[bool] = None, contract_half: bool = False,
                   output_padding=0) -> List[Launch]:
-    """`conv2d_wrapper` by the weight's rank: a transposed convolution forms no autotuned key; a
+    """`conv2d_wrapper` by the weight's rank: a transposed convolution with `groups == 1` derives `mm_launches` (grouped forms no autotuned key); a
     3-D weight is conv1d as conv2d at H = 1; a 5-D weight is conv3d as kt conv2d launches over
     [B*T_out, Cin, H, W] (identical keys). REPRODUCED as the census forms it: the chunked conv3d
     variant is gated by the driver's free bytes, which a census answers -1 — a live run can chunk
@@ -950,9 +950,8 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
         v = list(v) if isinstance(v, (list, tuple)) else [v]
         return v + [v[-1]] * (n - len(v)) if len(v) < n else v[:n]
     if transposed:
-        # a 1-D transposed conv of groups 1 runs a GEMM x^T [L, C_in] @ W [C_in, C_out * K]
-        # (`conv_wrappers._conv_transpose1d_gemm`) and an overlap-add with no key; grouped 1-D and 2-D keep the
-        # scatter kernel, which has no key
+        # 1-D and 2-D transposed convs with groups == 1 run a GEMM (`_conv_transpose1d_gemm` /
+        # `_conv_transpose2d_gemm`) and derive `mm_launches`; grouped (`groups > 1`) keeps the scatter kernel (no key)
         if len(w_shape) in (3, 4) and groups == 1:
             if native_bf16 is None:
                 raise ValueError("ZERO FALLBACK: conv_launches of a transposed conv needs native_bf16 (its GEMM's key)")

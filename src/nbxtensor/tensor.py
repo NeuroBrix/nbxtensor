@@ -790,10 +790,11 @@ class Tensor(_TensorBase):
         An unmapped numpy dtype is refused rather than silently called
         float32: guessing an element size is what produced the above.
         """
+        global _FROM_NUMPY_NP, _IS_CPU_DEVICE_FN
         np = _FROM_NUMPY_NP
         if np is None:
             import numpy as np
-            globals()["_FROM_NUMPY_NP"] = np
+            _FROM_NUMPY_NP = np
         dtype_name = str(arr.dtype)
         if dtype is not None:
             nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(dtype)
@@ -818,7 +819,7 @@ class Tensor(_TensorBase):
         is_cpu_fn = _IS_CPU_DEVICE_FN
         if is_cpu_fn is None:
             from nbxtensor.functional._door import _is_cpu_device as is_cpu_fn
-            globals()["_IS_CPU_DEVICE_FN"] = is_cpu_fn
+            _IS_CPU_DEVICE_FN = is_cpu_fn
         if is_cpu_fn(device):
             return Tensor(
                 arr_c.ctypes.data if nbytes else 0,
