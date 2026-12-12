@@ -40,7 +40,8 @@ class PagedKVCache:
 
     def __init__(self, num_layers: int, num_kv_heads: int, k_head_dim: int, v_head_dim: int, max_cache_len: int,
                  dtype: DType, page_tokens: int, async_release: bool, window_ceiling: int = 0,
-                 decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None):
+                 decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None,
+                 kv_quant: str = "none"):
         if page_tokens <= 0 or max_cache_len <= 0:
             raise ValueError(f"PagedKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
         self.num_layers = int(num_layers)
@@ -67,8 +68,14 @@ class PagedKVCache:
         self._table_host: Optional[np.ndarray] = None                       # the table every copy holds
         self.pool: Optional[PagePool] = None
         self.tables: List[PageTable] = []
+        from nbxtensor._impl.ops.paged_kv_quant import validate_kv_quant_mode
+        self.kv_quant = validate_kv_quant_mode(kv_quant, self.k_head_dim, self.v_head_dim)
         self.k_pools: List[Optional[Tensor]] = [None] * self.num_layers
         self.v_pools: List[Optional[Tensor]] = [None] * self.num_layers
+        self.k_scales: List[Optional[Tensor]] = [None] * self.num_layers
+        self.v_scales: List[Optional[Tensor]] = [None] * self.num_layers
+        self.k_zps: List[Optional[Tensor]] = [None] * self.num_layers
+        self.v_zps: List[Optional[Tensor]] = [None] * self.num_layers
         self.lens: List[Optional[Tensor]] = [None] * self.num_layers   # device int32 [B] per layer
         self.length = 0                                                     # host authority: positions held
         self._published_pages = -1
@@ -126,7 +133,10 @@ class PagedKVCache:
             return
         DeviceAllocator.set_device(dev)
         self.layer_device[layer_idx] = dev
-        self.k_pools[layer_idx], self.v_pools[layer_idx] = self._new_pools(self.pool.num_pages, dev)
+        kp, vp, ks, vs, kz, vz = self._new_pools(self.pool.num_pages, dev)
+        self.k_pools[layer_idx], self.v_pools[layer_idx] = kp, vp
+        self.k_scales[layer_idx], self.v_scales[layer_idx] = ks, vs
+        self.k_zps[layer_idx], self.v_zps[layer_idx] = kz, vz
         self.lens[layer_idx] = Tensor.from_numpy(np.full((self.batch,), self.length, dtype=np.int32))
         if dev not in self.block_tables:
             self.block_tables[dev] = Tensor.from_numpy(self._table_host)
@@ -140,6 +150,10 @@ class PagedKVCache:
         self.pool, self.tables = None, []
         self.k_pools = [None] * self.num_layers
         self.v_pools = [None] * self.num_layers
+        self.k_scales = [None] * self.num_layers
+        self.v_scales = [None] * self.num_layers
+        self.k_zps = [None] * self.num_layers
+        self.v_zps = [None] * self.num_layers
         self.lens = [None] * self.num_layers
         self.layer_device = [None] * self.num_layers
         self.block_tables, self._table_host = {}, None
@@ -151,10 +165,21 @@ class PagedKVCache:
 
     def _new_pools(self, num_pages: int, device: int):
         dev = f"cuda:{device}"
-        return (_nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype,
-                                device=dev),
-                _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype,
-                                device=dev))
+        if self.kv_quant == "none":
+            return (_nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.k_head_dim), dtype=self.dtype, device=dev),
+                    _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, self.v_head_dim), dtype=self.dtype, device=dev),
+                    None, None, None, None)
+        is_int4 = self.kv_quant == "int4_asymmetric"
+        p_dt = DType.uint8 if is_int4 else DType.int8
+        kd = self.k_head_dim // 2 if is_int4 else self.k_head_dim
+        vd = self.v_head_dim // 2 if is_int4 else self.v_head_dim
+        kp = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, kd), dtype=p_dt, device=dev)
+        vp = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens, vd), dtype=p_dt, device=dev)
+        ks = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens), dtype=DType.float32, device=dev)
+        vs = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens), dtype=DType.float32, device=dev)
+        kz = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens), dtype=DType.float32, device=dev) if is_int4 else None
+        vz = _nt.zeros((num_pages, self.num_kv_heads, self.page_tokens), dtype=DType.float32, device=dev) if is_int4 else None
+        return kp, vp, ks, vs, kz, vz
 
     def _grow(self, positions: int) -> None:
         """Every sequence may hold `positions`: the pools reallocated at that size with the pages held copied in place
@@ -169,12 +194,15 @@ class PagedKVCache:
             if dev is None:
                 continue                    # its buffers are made at its first prefill, at the grown size
             DeviceAllocator.set_device(dev)
-            kp, vp = self._new_pools(new_pages, dev)
-            DeviceAllocator.memcpy(kp.data_ptr(), self.k_pools[i].data_ptr(),
-                                   self.k_pools[i].numel() * self.k_pools[i].element_size(), 3)
-            DeviceAllocator.memcpy(vp.data_ptr(), self.v_pools[i].data_ptr(),
-                                   self.v_pools[i].numel() * self.v_pools[i].element_size(), 3)
+            kp, vp, ks, vs, kz, vz = self._new_pools(new_pages, dev)
+            for dst, src in ((kp, self.k_pools[i]), (vp, self.v_pools[i]),
+                             (ks, self.k_scales[i]), (vs, self.v_scales[i]),
+                             (kz, self.k_zps[i]), (vz, self.v_zps[i])):
+                if dst is not None and src is not None:
+                    DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src.numel() * src.element_size(), 3)
             self.k_pools[i], self.v_pools[i] = kp, vp
+            self.k_scales[i], self.v_scales[i] = ks, vs
+            self.k_zps[i], self.v_zps[i] = kz, vz
         self._table_host = np.full((self.batch, self.pages_per_sequence), -1, dtype=np.int32)
         for dev in list(self.block_tables):
             DeviceAllocator.set_device(dev)
@@ -243,6 +271,14 @@ class PagedKVCache:
             DeviceAllocator.set_device(self.layer_device[i])
             k = np.stack([self.k_pools[i].select(0, p).numpy() for p in moved])
             v = np.stack([self.v_pools[i].select(0, p).numpy() for p in moved])
+            if self.kv_quant != "none":
+                from nbxtensor._impl.ops.paged_kv_quant import dequantize_pages_numpy
+                ks_np = np.stack([self.k_scales[i].select(0, p).numpy() for p in moved])
+                vs_np = np.stack([self.v_scales[i].select(0, p).numpy() for p in moved])
+                kz_np = np.stack([self.k_zps[i].select(0, p).numpy() for p in moved]) if self.k_zps[i] is not None else None
+                vz_np = np.stack([self.v_zps[i].select(0, p).numpy() for p in moved]) if self.v_zps[i] is not None else None
+                k = dequantize_pages_numpy(k, ks_np, kz_np, self.kv_quant, self.dtype)
+                v = dequantize_pages_numpy(v, vs_np, vz_np, self.kv_quant, self.dtype)
             self.host_spill.append(i, k, v)
         n = pages * self.page_tokens
         table.pages = table.pages[pages:] + moved
@@ -281,7 +317,6 @@ class PagedKVCache:
         """Append a prompt's K / V `[B, H_kv, T, D]` (positions length .. length+T-1). Layer 0 starts the request's
         reservation: the prompt and its decode budget. `real`: the chunk's real rows when its last rows pad a planned
         chunk (the request's length is the real one; the padding rows still get their slots, overwritten later)."""
-        from nbxtensor._impl.ops import wrappers as W
         from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
         self._ensure(layer_idx, k)
         t = int(k.shape[2])
@@ -294,8 +329,13 @@ class PagedKVCache:
         for b in range(self.batch):
             slots = np.asarray(self.tables[b].slots(range(start - self.spilled, start + t - self.spilled)), dtype=np.int32)
             dev_slots = Tensor.from_numpy(slots)
-            _nbx_attention_wrappers.paged_kv_append(k[b].permute(1, 0, 2), self.k_pools[layer_idx], dev_slots)
-            _nbx_attention_wrappers.paged_kv_append(v[b].permute(1, 0, 2), self.v_pools[layer_idx], dev_slots)
+            if self.kv_quant == "none":
+                _nbx_attention_wrappers.paged_kv_append(k[b].permute(1, 0, 2), self.k_pools[layer_idx], dev_slots)
+                _nbx_attention_wrappers.paged_kv_append(v[b].permute(1, 0, 2), self.v_pools[layer_idx], dev_slots)
+            else:
+                from nbxtensor._impl.ops.paged_kv_quant import paged_kv_append_quant
+                paged_kv_append_quant(k[b].permute(1, 0, 2), self.k_pools[layer_idx], self.k_scales[layer_idx], self.k_zps[layer_idx], dev_slots, self.kv_quant, self.k_head_dim)
+                paged_kv_append_quant(v[b].permute(1, 0, 2), self.v_pools[layer_idx], self.v_scales[layer_idx], self.v_zps[layer_idx], dev_slots, self.kv_quant, self.v_head_dim)
         self._write_in_place(self.lens[layer_idx], np.full((self.batch,), start + t - self.spilled, dtype=np.int32))
         if layer_idx == self.num_layers - 1:
             self.length = start + t
@@ -304,7 +344,6 @@ class PagedKVCache:
         """One decode step of one layer: append its new K / V `[B, H_kv, 1, D]` at the device length, advance it, and
         attend `q [B, H, 1, D]` over the sequence's pages. Returns `[B, H, 1, D_v]`."""
         import triton
-        from nbxtensor._impl.ops import wrappers as W
         from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
         from nbxtensor.backend.runtime import set_device
         from nbxtensor._impl.ops.paged_decode_attn import paged_kv_append_step_kernel
@@ -317,21 +356,32 @@ class PagedKVCache:
         k2, v2 = _step_rows(k), _step_rows(v)
         kp, vp, lens = self.k_pools[layer_idx], self.v_pools[layer_idx], self.lens[layer_idx]
         bt = self.block_tables[self.layer_device[layer_idx]]
-        set_device(kp)
-        paged_kv_append_step_kernel[(self.batch, 1)](
-            k2, v2, kp, vp, bt, lens, self.page_tokens,
-            k2.stride(0), k2.stride(1), v2.stride(0), v2.stride(1),
-            kp.stride(0), kp.stride(1), kp.stride(2),
-            vp.stride(0), vp.stride(1), vp.stride(2),
-            bt.stride(0),
-            BLOCK_D=max(triton.next_power_of_2(max(self.k_head_dim, self.v_head_dim)), 16),
-            D_K=self.k_head_dim, D_V=self.v_head_dim,
-            ADVANCE_LENS=True, NUM_KV_HEADS=self.num_kv_heads, num_warps=1)
         eff_scale = float(scale) * (float(k_scale) if k_scale is not None else 1.0)
-        host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale) if self.spilled else None
-        out = _nbx_attention_wrappers.paged_decode_attention(q, kp, vp, bt, lens, scale, new_len - self.spilled,
-                                                             q_round=q_round, host_partial=host,
-                                                             q_scale=q_scale, k_scale=k_scale)
+        if self.kv_quant == "none":
+            set_device(kp)
+            paged_kv_append_step_kernel[(self.batch, 1)](
+                k2, v2, kp, vp, bt, lens, self.page_tokens,
+                k2.stride(0), k2.stride(1), v2.stride(0), v2.stride(1),
+                kp.stride(0), kp.stride(1), kp.stride(2),
+                vp.stride(0), vp.stride(1), vp.stride(2),
+                bt.stride(0),
+                BLOCK_D=max(triton.next_power_of_2(max(self.k_head_dim, self.v_head_dim)), 16),
+                D_K=self.k_head_dim, D_V=self.v_head_dim,
+                ADVANCE_LENS=True, NUM_KV_HEADS=self.num_kv_heads, num_warps=1)
+            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale) if self.spilled else None
+            out = _nbx_attention_wrappers.paged_decode_attention(q, kp, vp, bt, lens, scale, new_len - self.spilled,
+                                                                 q_round=q_round, host_partial=host,
+                                                                 q_scale=q_scale, k_scale=k_scale)
+        else:
+            from nbxtensor._impl.ops.paged_kv_quant import paged_kv_append_step_quant, paged_decode_attention_quant
+            ks, kz = self.k_scales[layer_idx], self.k_zps[layer_idx]
+            vs, vz = self.v_scales[layer_idx], self.v_zps[layer_idx]
+            paged_kv_append_step_quant(k2, v2, kp, ks, kz, vp, vs, vz, bt, lens, self.page_tokens,
+                                       self.kv_quant, self.k_head_dim, self.v_head_dim, self.num_kv_heads)
+            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale) if self.spilled else None
+            out = paged_decode_attention_quant(q, kp, ks, kz, vp, vs, vz, bt, lens, scale, new_len - self.spilled,
+                                               self.kv_quant, self.k_head_dim, self.v_head_dim,
+                                               q_round=q_round, host_partial=host, q_scale=q_scale, k_scale_scalar=k_scale)
         if layer_idx == self.num_layers - 1:
             self.length = new_len
         return out
@@ -380,7 +430,13 @@ class PagedKVCache:
                                f"holds {len(self.tables[0].pages)} pages of {self.page_tokens}")
         pool = (self.k_pools if which == "k" else self.v_pools)[layer_idx]
         DeviceAllocator.set_device(self.layer_device[layer_idx])
-        return _aw.paged_kv_gather(pool, self.block_tables[self.layer_device[layer_idx]], positions, heads, dtype)
+        if self.kv_quant == "none":
+            return _aw.paged_kv_gather(pool, self.block_tables[self.layer_device[layer_idx]], positions, heads, dtype)
+        from nbxtensor._impl.ops.paged_kv_quant import paged_kv_gather_quant
+        scale = (self.k_scales if which == "k" else self.v_scales)[layer_idx]
+        zp = (self.k_zps if which == "k" else self.v_zps)[layer_idx]
+        hd = self.k_head_dim if which == "k" else self.v_head_dim
+        return paged_kv_gather_quant(pool, scale, zp, self.block_tables[self.layer_device[layer_idx]], positions, heads, dtype, self.kv_quant, hd)
 
     # -- the interceptor's protocol (triton/kv_cache.py: the cache answers for its own state) -----------------------
     def get_cache_len(self) -> int:
@@ -465,18 +521,24 @@ class PagedKVCache:
         twin = PagedKVCache(self.num_layers, self.num_kv_heads, self.k_head_dim, self.v_head_dim,
                                   self.max_cache_len, self.dtype, self.page_tokens, self.async_release,
                                   self.window_ceiling, self.decode_budget, self.initial_cache_len, self.fence,
-                                  self.card_pages)        # no host spill of its own: past the card, refused by name
+                                  self.card_pages, kv_quant=self.kv_quant)        # no host spill of its own: past the card, refused by name
         twin.on_reallocate = self.on_reallocate
         return twin
 
     # -- lifetime -----------------------------------------------------------------------------------------------------
 
     # -- the host tier's protocol (memory/kv_host_tier.py, kv_host_pages.py; one sequence: a serving session) ---------
+    @staticmethod
+    def _page_bytes(t) -> int:
+        return 0 if t is None else (t.numel() // int(t.shape[0]) * t.element_size())
+
     def tier_layout(self):
         """(layers, K page bytes, V page bytes) of one page index, once every layer's pools exist."""
         if any(p is None for p in self.k_pools):
             raise RuntimeError("ZERO FALLBACK: the KV host tier read the cache's layout before every layer prefilled")
-        return self.num_layers, *(p.numel() // int(p.shape[0]) * p.element_size() for p in (self.k_pools[0], self.v_pools[0]))
+        kb = self._page_bytes(self.k_pools[0]) + self._page_bytes(self.k_scales[0]) + self._page_bytes(self.k_zps[0])
+        vb = self._page_bytes(self.v_pools[0]) + self._page_bytes(self.v_scales[0]) + self._page_bytes(self.v_zps[0])
+        return self.num_layers, kb, vb
 
     def tier_length(self) -> int:
         if self.spilled:
@@ -485,12 +547,41 @@ class PagedKVCache:
         return self.length
 
     def tier_offload(self, pages, host, host_pages) -> None:
-        from nbxtensor.memory.kv_host_pages import offload_gathered       # faster than per-layer copies on both
-        offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)   # kinds of card (measured 2026-11-09)
+        if self.kv_quant == "none":
+            from nbxtensor.memory.kv_host_pages import offload_gathered
+            offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)
+            return
+        DeviceAllocator.synchronize()
+        for dev_p, hp in zip(pages, host_pages):
+            view = host.page_view(hp)
+            off = 0
+            for i in range(self.num_layers):
+                DeviceAllocator.set_device(self.layer_device[i])
+                for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
+                    if ten is None:
+                        continue
+                    nb = self._page_bytes(ten)
+                    DeviceAllocator.memcpy(view[off:off + nb].ctypes.data, ten.data_ptr() + int(dev_p) * nb, nb, 2)
+                    off += nb
 
     def tier_restore(self, host, host_pages, pages) -> None:
-        from nbxtensor.memory.kv_host_pages import restore_scattered
-        restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
+        if self.kv_quant == "none":
+            from nbxtensor.memory.kv_host_pages import restore_scattered
+            restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
+            return
+        if self.fence is not None:
+            self.fence.drain(self)
+        for hp, dev_p in zip(host_pages, pages):
+            view = host.page_view(hp)
+            off = 0
+            for i in range(self.num_layers):
+                DeviceAllocator.set_device(self.layer_device[i])
+                for ten in (self.k_pools[i], self.k_scales[i], self.k_zps[i], self.v_pools[i], self.v_scales[i], self.v_zps[i]):
+                    if ten is None:
+                        continue
+                    nb = self._page_bytes(ten)
+                    DeviceAllocator.memcpy(ten.data_ptr() + int(dev_p) * nb, view[off:off + nb].ctypes.data, nb, 1)
+                    off += nb
 
     def tier_resume(self, length: int) -> None:
         """The sequence holds `length` positions restored from the host: their pages granted, the lengths moved."""
@@ -516,8 +607,8 @@ class PagedKVCache:
         if self.pool is None:
             return 0
         granted = self.pool.num_pages - self.pool.free_pages
-        per_page = self.num_kv_heads * self.page_tokens * (self.k_head_dim + self.v_head_dim) \
-            * self.k_pools[0].element_size()
+        per_page = (self._page_bytes(self.k_pools[0]) + self._page_bytes(self.k_scales[0]) + self._page_bytes(self.k_zps[0])
+                    + self._page_bytes(self.v_pools[0]) + self._page_bytes(self.v_scales[0]) + self._page_bytes(self.v_zps[0]))
         return granted * per_page * self.num_layers
 
 
