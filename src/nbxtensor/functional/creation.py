@@ -86,7 +86,7 @@ def tensor(data, dtype=None, device=None):
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
         # CPU tensors share host memory, so copy on CPU; GPU tensors already copy via H2D memcpy.
-        if where.kind == "cpu":
+        if where is not None and where.kind == "cpu":
             arr = np.array(data, copy=True)
         else:
             arr = data if data.flags.c_contiguous else np.ascontiguousarray(data)
