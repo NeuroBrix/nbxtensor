@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `cat` copies each input with one 64-bit division per element instead of one division and two moduli: along a middle dimension of a large tensor it is about twice as fast on a V100 (fp16 `(8, 32, 1024, 128)` along dim 2: 1.05 ms to 0.50 ms), and the output is byte-identical.
 - The element-wise proof worker no longer fails on Windows with `WinError 10038`: the wait for a worker's reply (and the worker's wait for its next job) reads the pipe on a reader thread instead of calling `select` on it, which Windows allows on sockets only.
 - Runtime messages, logs and error texts print ASCII punctuation: the 184 remaining U+2014 characters in message strings (autotune and oracle logs, launcher and allocator refusals, the install-metal notice) are now a hyphen, and the tests that read those messages follow.
 
