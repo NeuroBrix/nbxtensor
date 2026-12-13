@@ -707,8 +707,8 @@ def mm(a, b, _epilogue: int = 0) :
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
-    # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, with
-    # native bf16, for an operand that is or is promoted to fp32 (else tl.dot takes it through TF32, 10-bit mantissa).
+    # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, on a
+    # device whose default fp32 dot is TF32 (`fp32_dot.tf32_default`), for an operand that is or is promoted to fp32.
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
     # Phase 1.5 autotune: BLOCK_*/GROUP_M/num_warps/num_stages chosen
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses

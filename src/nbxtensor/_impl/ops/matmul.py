@@ -192,8 +192,9 @@ def matmul_kernel(
     pre-Ampere GPUs (the inputs saturate to fp16 before the multiply) and
     through TF32 (10-bit mantissa) on Ampere and newer. Set by the wrapper
     by `launch_keys.ieee_dot`: for an fp32 output without native bf16, and,
-    with it, for any operand that is or is promoted to fp32. Half operands
-    on such a card keep the Tensor Core path.
+    on a device whose default fp32 dot is TF32 (`fp32_dot.tf32_default`), for
+    any operand that is or is promoted to fp32. Half operands keep the Tensor
+    Core path.
 
     PROMOTE_B=True casts the b tile to a's dtype after load and before
     tl.dot. Triton's type checker rejects `tl.dot(fp32, fp16)` at compile

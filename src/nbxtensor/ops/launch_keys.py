@@ -26,7 +26,7 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "GEMV_VEC", "ADDMV",
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
            "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
-           "declared_decode_rows", "matmul_out_dtype", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
+           "declared_decode_rows", "matmul_out_dtype", "ieee_dot", "fp32_dot_takes_tf32", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
            "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
            "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
@@ -136,17 +136,27 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
     return dt
 
 
+def fp32_dot_takes_tf32() -> bool:
+    """The profiled device's default `tl.dot` on fp32 operands runs TF32 (its `fp32_dot.tf32_default`; absent = strict fp32:
+    a device that has no TF32 path gains nothing from the flag but a new key)."""
+    from nbxtensor._impl.ops import _configs
+    row = (_configs.active_vendor_profile().get("fp32_dot") or {}).get("tf32_default", False)
+    if not isinstance(row, bool):
+        raise ValueError(f"fp32_dot.tf32_default must be true or false, the device file says {row!r}")
+    return row
+
+
 def ieee_dot(a: DType, b: DType, out: DType, promote_a: bool, promote_b: bool, native_bf16: bool) -> bool:
     """IEEE_PRECISION of the GEMM kernels: strict fp32 in `tl.dot`. `a` and `b` are the operands AT LAUNCH (as `mm_dtypes`,
     `addmm_dtypes` and `bmm_dtypes` return them), `promote_a` / `promote_b` the widenings the kernel does itself.
 
     Without native bf16 an fp32 output is strict (a promoted half input would otherwise go through an fp16 HMMA and
-    saturate at +-65504). With it, an operand that is or becomes fp32 is strict too: the default dot takes fp32 through
-    TF32 (10-bit mantissa) on Ampere, Ada, Hopper and Blackwell. Half operands on such a card keep the Tensor Core path.
-    The wrappers and the derived census key with this one function."""
+    saturate at +-65504). On a device whose default fp32 dot is TF32 (`fp32_dot_takes_tf32`: Ampere, Ada, Hopper,
+    Blackwell, 10-bit mantissa), an operand that is or becomes fp32 is strict too; half operands there keep the Tensor Core
+    path. The wrappers and the derived census key with this one function."""
     if (not native_bf16) and out == F32:
         return True
-    return a == F32 or b == F32 or bool(promote_a) or bool(promote_b)
+    return (a == F32 or b == F32 or bool(promote_a) or bool(promote_b)) and fp32_dot_takes_tf32()
 
 
 def mm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool = False):

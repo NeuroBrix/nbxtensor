@@ -82,6 +82,15 @@ _ADDED_COMPLETION_BOUND = (("autotune", "completion_bound_s"), 60)
 _ADDED_GEMV_ROWS_CAPABILITIES = frozenset({"7.0", "7.2"})
 
 
+#: Named, justified difference since main d3fee48dcd7c: the device files of the architectures whose default fp32 `tl.dot`
+#: runs TF32 (Ampere, Ada, Hopper, Blackwell, Blackwell-consumer) state `fp32_dot.tf32_default` (true), read by
+#: `launch_keys.fp32_dot_takes_tf32`; absent means strict fp32. Popped from now's side for these capabilities and it must
+#: be true; nothing else may move.
+_ADDED_FP32_DOT_CAPABILITIES = frozenset({
+    "8.0", "8.6", "8.7", "8.9", "9.0", "10.0", "10.1", "10.3", "10.7", "12.0", "12.1",
+})
+
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -105,6 +114,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
         for path in _ADDED_SCREEN_KEYS:
             assert _pop(profile, path) is not None, (capability, path)
+    if capability in _ADDED_FP32_DOT_CAPABILITIES:
+        assert _pop(profile, ("fp32_dot", "tf32_default")) is True, capability
+        assert profile.pop("fp32_dot") == {}, capability
     if capability in _ADDED_GEMV_ROWS_CAPABILITIES:
         assert _pop(profile, ("gemv_rows", "max_rows")) == 5, capability
         assert profile.pop("gemv_rows") == {}, capability
