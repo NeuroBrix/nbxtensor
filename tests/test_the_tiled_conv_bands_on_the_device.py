@@ -8,12 +8,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.tensor import Tensor
 from nbxtensor._impl.ops.fused_upsample_conv import FusionUpsampleProxy, tiled_upsample_conv2d, tiled_conv2d
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def _nbx(a):

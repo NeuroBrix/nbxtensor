@@ -5,12 +5,11 @@ start; partials summed in the accumulator dtype and stored once in the output's.
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor._impl.ops import axis_slices as AX
 from nbxtensor.tensor import Tensor
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 P, TOTAL, INNER = 2, 6, 3
 

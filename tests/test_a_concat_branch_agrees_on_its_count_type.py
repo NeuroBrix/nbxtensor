@@ -19,7 +19,6 @@ import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.tensor import Tensor
 
 triton = pytest.importorskip("triton")
@@ -31,17 +30,15 @@ BIG = 2 ** 31 + 4096
 SMALL = 4096
 
 
-@pytest.mark.skipif(gpu_backend() is None, reason="a device compiles the kernel")
 @pytest.mark.parametrize("kernel", [cat_copy_kernel_4, stack_copy_kernel])
-def test_one_input_past_two_billion_elements_still_compiles(kernel):
+def test_one_input_past_two_billion_elements_still_compiles(needs_device, kernel):
     t = [Tensor.from_numpy(np.zeros(1, dtype=np.float32), device=0) for _ in range(5)]
     # out, a, b, c, d, dim_size_in x4, dim_size_out, dim_prod_post, dim_offset x4, total_elements x4
     args = [t[0], t[1], t[2], t[3], t[4], 8, 8, 8, 8, 32, 1024, 0, 8, 16, 24, BIG, SMALL, SMALL, SMALL]
     kernel.warmup(*args, BLOCK_X=1024, grid=(1, 4))
 
 
-@pytest.mark.skipif(gpu_backend() is None, reason="a device runs the kernel")
-def test_one_element_inputs_take_the_constexpr_form_and_still_run():
+def test_one_element_inputs_take_the_constexpr_form_and_still_run(needs_device):
     """Triton specialises a scalar equal to 1 as a constexpr Python int: a cast
     placed inside the branches broke on it ('int' object has no attribute 'to',
     Flex.1-alpha's new arm, 2026-09-25). The selection must accept every form."""

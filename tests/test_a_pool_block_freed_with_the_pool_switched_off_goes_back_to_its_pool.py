@@ -16,9 +16,8 @@ import textwrap
 
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 CHILD = textwrap.dedent("""
     import numpy as np

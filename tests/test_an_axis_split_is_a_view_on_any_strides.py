@@ -9,12 +9,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.tensor import Tensor
 from nbxtensor._impl.ops.axis_slices import take_slice
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def test_unflatten_is_a_view_equal_to_numpys_split():
