@@ -27,9 +27,12 @@ OPS = ("layers.0.linear_attn", "layers.1.linear_attn", "layers.3.linear_attn")
 BATCH = 3
 
 
-@pytest.fixture
-def host(monkeypatch):
-    """The allocator's direct operations on host memory: fresh blocks hold 0xA5, the current device is recorded."""
+def _install_host(monkeypatch):
+    """The allocator's direct operations on host memory: fresh blocks hold 0xA5, the current device is recorded.
+
+    The pool in front of them is switched off for the test: a pooled `alloc_device` takes a block an earlier test parked
+    (a real device address) and hands it to the host `memset`/`memmove` below, which then faults (SIGSEGV in a multi-file
+    run). With the pool off every allocation and free goes through the host fakes, whatever an earlier test left behind."""
     blocks, cur = {}, {"dev": 0}
 
     def malloc(nbytes, dev_idx=None, pooled=True):
@@ -38,6 +41,7 @@ def host(monkeypatch):
         blocks[ctypes.addressof(buf)] = (buf, cur["dev"] if dev_idx is None else dev_idx)
         return ctypes.addressof(buf)
 
+    monkeypatch.setattr(DA, "_pool_enabled", False)
     monkeypatch.setattr(DA, "malloc_direct", staticmethod(malloc))
     monkeypatch.setattr(DA, "free_direct", staticmethod(lambda ptr, *owner: blocks.pop(ptr, None)))
     monkeypatch.setattr(DA, "memcpy_direct", staticmethod(lambda d, s, n, k=3: ctypes.memmove(d, s, n)))
@@ -46,8 +50,41 @@ def host(monkeypatch):
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: cur["dev"]))
     monkeypatch.setattr(DA, "set_device", staticmethod(lambda d: cur.__setitem__("dev", int(d))))
     monkeypatch.setattr(DA, "_interceptor", None)
+    return blocks
+
+
+@pytest.fixture
+def host(monkeypatch):
+    blocks = _install_host(monkeypatch)
     yield blocks
     gc.collect()
+
+
+class _ParkedDeviceBlocks:
+    """A pool an earlier test left with a parked block: `take` answers a device address no host call may touch."""
+    ranges: dict = {}
+    alloc_size: dict = {}
+    taken = 0
+
+    def take(self, dev, nbytes):
+        type(self).taken += 1
+        return 0x7F0000000000                       # a device address, never a host one
+
+
+def test_a_pool_an_earlier_test_left_parked_never_reaches_the_host_fakes(monkeypatch):
+    """The allocator in front of the fakes holds blocks parked by earlier tests; the fixture must not let one of them
+    be handed to the host memset. Seen red before the pool was switched off in `_install_host`: the allocation answered
+    the parked device address."""
+    monkeypatch.setattr(DA, "_pool_enabled_init", True)
+    monkeypatch.setattr(DA, "_pool_enabled", True)
+    monkeypatch.setattr(DA, "_POOL", _ParkedDeviceBlocks())
+    _ParkedDeviceBlocks.taken = 0
+    blocks = _install_host(monkeypatch)
+    ptr = DA.alloc_device(256)
+    assert ptr in blocks and _ParkedDeviceBlocks.taken == 0, hex(ptr)
+    DA.fill_device_bytes(ptr, 0, 256)               # a host memset: a device address here would fault the process
+    DA.free_device(ptr)
+    assert ptr not in blocks
 
 
 def _bits(t, np_dtype):
