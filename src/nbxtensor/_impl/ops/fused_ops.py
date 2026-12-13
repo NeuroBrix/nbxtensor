@@ -170,25 +170,32 @@ def fused_adaln_modulate_kernel(
     per_batch,
     mod_batch_stride,
     BLOCK_SIZE: tl.constexpr,
+    PROD_ROUND: tl.constexpr,
 ):
     """Fused adaLN modulation, `x * (1 + scale) + shift`, in one pass.
 
-    Each step is rounded to the stored dtype where the three separate ops (`1 + scale`, the product, the sum) round it, and
-    the launch allows no fp contraction, so the result equals that chain bit for bit. `scale` and `shift` carry one row of `feat` values per batch
-    (`mod_batch_stride == feat`) or one row for all batches (`0`); `per_batch` is the element count of one batch of `x`."""
+    Each step is rounded to its own dtype where the three separate ops (`1 + scale`, the product, the sum) round it, and
+    the launch allows no fp contraction, so the result equals that chain bit for bit, mixed float dtypes included.
+    `scale` and `shift` carry one row of `feat` values per batch (`mod_batch_stride == feat`) or one row for all
+    batches (`0`); `per_batch` is the element count of one batch of `x`. `PROD_ROUND` is the product's dtype as a
+    rounding code (`rmsnorm.weight_round_code`: 0 none, 1 bf16, 2 fp16), the dtype the chain's multiply writes."""
     pid = tl.program_id(0).to(tl.int64)
     offset = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offset < n_elements
     batch = offset // per_batch
     mod = batch * mod_batch_stride + (offset - batch * per_batch) % feat
-    # THE CHAIN'S ROUNDINGS (a fusion computes what its chain computes): `1 + scale`, the product and the sum are each
-    # rounded to the stored dtype as the three separate ops round them, in the fp32 the element-wise kernels compute in;
-    # the launch compiles with no fp contraction (`enable_fp_fusion=False`), else an fma rounds once where the chain
-    # rounds twice.
-    dt = out_ptr.dtype.element_ty
+    # THE CHAIN'S ROUNDINGS (a fusion computes what its chain computes): `1 + scale` rounds to scale's dtype (a tensor
+    # plus a Python scalar keeps the tensor's), the product to the dtype the multiply promotes x and the gain to
+    # (`PROD_ROUND`), the sum to the output's (the promotion of the product and shift), each in the fp32 the
+    # element-wise kernels compute in; the launch compiles with no fp contraction (`enable_fp_fusion=False`), else an
+    # fma rounds once where the chain rounds twice.
     x = tl.load(x_ptr + offset, mask=mask).to(tl.float32)
     scale = tl.load(scale_ptr + mod, mask=mask).to(tl.float32)
     shift = tl.load(shift_ptr + mod, mask=mask).to(tl.float32)
-    gain = (1.0 + scale).to(dt).to(tl.float32)
-    scaled = (x * gain).to(dt).to(tl.float32)
-    tl.store(out_ptr + offset, (scaled + shift).to(dt), mask=mask)
+    gain = (1.0 + scale).to(scale_ptr.dtype.element_ty).to(tl.float32)
+    scaled = x * gain
+    if PROD_ROUND == 1:
+        scaled = scaled.to(tl.bfloat16).to(tl.float32)
+    elif PROD_ROUND == 2:
+        scaled = scaled.to(tl.float16).to(tl.float32)
+    tl.store(out_ptr + offset, (scaled + shift).to(out_ptr.dtype.element_ty), mask=mask)
