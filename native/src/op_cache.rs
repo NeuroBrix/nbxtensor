@@ -63,6 +63,10 @@ pub struct CachedOpPlan {
     pub out_ptr_slot: usize,
     pub pso_obj: Option<Py<PyAny>>,
     pub metal_scalars: Vec<u8>,
+    /// Pointer slots whose buffer the recorded call allocated and freed inside itself (a kernel's scratch): each replay
+    /// takes `scratch_bytes[i]` from the device pool for `scratch_slots[i]` and gives it back after the launch.
+    pub scratch_slots: Vec<usize>,
+    pub scratch_bytes: Vec<u64>,
 }
 
 static OP_CACHE: OnceLock<Mutex<HashMap<OpKey, Arc<CachedOpPlan>>>> = OnceLock::new();
@@ -157,6 +161,8 @@ pub fn register_op_plan(
         out_ptr_slot,
         pso_obj: None,
         metal_scalars: Vec::new(),
+        scratch_slots: Vec::new(),
+        scratch_bytes: Vec::new(),
     };
     get_op_cache().lock().unwrap().insert(key, Arc::new(plan));
     Ok(())
@@ -190,7 +196,23 @@ pub fn register_metal_op_plan(
     scalars: Vec<u8>,
     in_ptr_slots: Vec<usize>,
     out_ptr_slot: usize,
+    scratch_slots: Vec<usize>,
+    scratch_bytes: Vec<u64>,
 ) -> PyResult<()> {
+    if scratch_slots.len() != scratch_bytes.len() {
+        return Err(PyValueError::new_err(format!(
+            "register_metal_op_plan: {} scratch slots but {} scratch sizes",
+            scratch_slots.len(),
+            scratch_bytes.len()
+        )));
+    }
+    for (&slot, &nbytes) in scratch_slots.iter().zip(scratch_bytes.iter()) {
+        if slot >= pointers.len() || nbytes == 0 || slot == out_ptr_slot || in_ptr_slots.contains(&slot) {
+            return Err(PyValueError::new_err(format!(
+                "register_metal_op_plan: scratch slot {slot} ({nbytes} bytes) is out of range, empty, or an input/output slot"
+            )));
+        }
+    }
     if out_ptr_slot >= pointers.len() {
         return Err(PyValueError::new_err(format!(
             "register_metal_op_plan: out_ptr_slot {out_ptr_slot} out of range for pointers len {}",
@@ -236,6 +258,8 @@ pub fn register_metal_op_plan(
         out_ptr_slot,
         pso_obj: Some(pso_obj),
         metal_scalars: scalars,
+        scratch_slots,
+        scratch_bytes,
     };
     get_op_cache().lock().unwrap().insert(key, Arc::new(plan));
     Ok(())
@@ -275,6 +299,24 @@ fn execute_prebound(
         bind_storage_slice(plan, in_ptrs, out_ptr, &mut heap_storage);
         &mut heap_storage
     };
+    // The kernel's scratch: taken from the same device pool as the output, bound to its slots, given back after the launch
+    // (what the recorded call did with the tensors it freed on return). Refused as a whole when the pool cannot give one.
+    let mut scratch: Vec<(u64, u64)> = Vec::with_capacity(plan.scratch_slots.len());
+    for (&slot, &nbytes) in plan.scratch_slots.iter().zip(plan.scratch_bytes.iter()) {
+        match pool_take_aligned(plan.dev_idx, nbytes) {
+            Some((_, ptr, want)) => {
+                local_storage[slot] = ptr;
+                scratch.push((ptr, want));
+            }
+            None => {
+                for &(p, w) in &scratch {
+                    pool_release_aligned(&pool, p, w);
+                }
+                pool_release_aligned(&pool, out_ptr, want);
+                return Ok(None);
+            }
+        }
+    }
     let dims = LaunchDims {
         gx: plan.gx,
         gy: plan.gy,
@@ -309,6 +351,9 @@ fn execute_prebound(
         .map_err(PyRuntimeError::new_err),
         other => Err(PyValueError::new_err(format!("unsupported backend {other}"))),
     };
+    for &(p, w) in &scratch {
+        pool_release_aligned(&pool, p, w);
+    }
     if let Err(e) = res {
         pool_release_aligned(&pool, out_ptr, want);
         return Err(e);

@@ -230,7 +230,7 @@ def run_benchmark(dev: D.Device) -> List[Dict[str, Any]]:
 
     add_bench("alloc_empty_1024x1024_f16", lambda: nt.empty((1024, 1024), dtype=nt.DType.float16, device=dev), lambda: torch.empty((1024, 1024), dtype=torch.float16, device=torch_dev))
     add_bench("copy_h2d_1024x1024_f16", lambda: nt.tensor(host_np, device=dev), lambda: host_th.to(torch_dev))
-    add_bench("copy_d2h_1024x1024_f16", lambda: I.host_values(nbx_a), lambda: th_a.cpu().numpy())
+    add_bench("copy_d2h_1024x1024_f16", lambda: nbx_a.numpy(), lambda: th_a.cpu().numpy())
     add_bench("slice_transpose_contig_f16", lambda: nt.transpose(nbx_v, 1, 2).contiguous(), lambda: th_v.transpose(1, 2).contiguous())
     add_bench("cat_4x256x1024_f16", lambda: nt.cat(nbx_parts, dim=0), lambda: torch.cat(th_parts, dim=0))
     add_bench("matmul_1024x1024_f16", lambda: nt.matmul(nbx_a, nbx_a), lambda: torch.matmul(th_a, th_a))

@@ -1281,6 +1281,9 @@ def reset_caches() -> None:
     _PTR_TY.clear()
     _TARGET = None
     _NATIVE.clear_op_cache()
+    _OP_PLAN_KEEPALIVE.clear()
+    _OP_NO_PLAN.clear()
+    _OP_NO_PLAN_TRIES.clear()
 
 
 def _source(kernel, signature, constexprs, attrs):
@@ -1896,17 +1899,94 @@ def _fast_op_stream():
     return _stream(), None
 
 
+#: Tensors a registered plan points into without owning them (a kernel's cached bias): held here so their buffers outlive
+#: the plan; cleared with the native plans (`clear_op_cache` above, the runtime's reset).
+_OP_PLAN_KEEPALIVE: list = []
+#: Calls that took a path no single-launch plan can replay (several kernels, a detour): the op, device, dtype and shape
+#: of each, so the next call of the same kind runs plainly instead of paying the recording again.
+_OP_NO_PLAN: set = set()
+_OP_NO_PLAN_TRIES: dict = {}
+
+
+def _note_no_plan(key) -> None:
+    """A call that gave no plan. The first miss may be the cold one (the call built a cached bias with kernels of its own),
+    so a call is declared planless only at its second miss."""
+    n = _OP_NO_PLAN_TRIES.get(key, 0) + 1
+    _OP_NO_PLAN_TRIES[key] = n
+    if n >= 2:
+        _OP_NO_PLAN.add(key)
+
+
+def _persistent_aux_tensors() -> dict:
+    """{effective device pointer: tensor} of the buffers a kernel reads that outlive its call: the cached zero and causal
+    biases of the flash path. A plan keeps such a pointer as it is and the tensor alive."""
+    from nbxtensor._impl.ops import elementwise_wrappers as _ew
+    out = {}
+    for cache in (_ew._zero_bias_cache, _ew._causal_bias_cache):
+        for t in cache.values():
+            out[int(t._data_ptr) + int(t._offset) * int(t._elem_size)] = t
+    return out
+
+
+class _ScratchRecorder:
+    """An allocator interceptor that only watches: the buffers a call allocates and frees inside itself (a kernel's
+    scratch) and the ones it fills by copy or set (a plan cannot reproduce those, it hands out unwritten memory)."""
+
+    def __init__(self):
+        self.allocated = {}       # ptr -> nbytes, in order
+        self.freed = set()
+        self.written = set()
+
+    def malloc(self, direct, nbytes, dev_idx, pooled):
+        ptr = direct(nbytes, dev_idx, pooled)
+        self.allocated[int(ptr)] = int(nbytes)
+        return ptr
+
+    def free(self, direct, ptr):
+        self.freed.add(int(ptr))
+        return direct(ptr)
+
+    def memcpy(self, direct, dst, src, nbytes, kind):
+        self.written.add(int(dst))
+        return direct(dst, src, nbytes, kind)
+
+    def memset(self, direct, ptr, value, nbytes):
+        self.written.add(int(ptr))
+        return direct(ptr, value, nbytes)
+
+    def sync(self, direct):
+        return direct()
+
+
+def scratch_slots_ptrs(ptrs, slots) -> set:
+    """The pointer values already taken as scratch: two slots holding one scratch pointer are one buffer the plan cannot
+    allocate twice, so the second is refused."""
+    return {int(ptrs[i]) for i in slots}
+
+
 def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_tensors: list, fn):
     """Run `fn()` once; if it issues a single native-capable kernel launch, register it in _NATIVE OP_CACHE."""
     global _OP_PLAN_RECORDER
     if _OP_PLAN_RECORDER is not None:
         return fn()
+    no_plan_key = (op_id, dev_idx, dt_id, shape_extra)
+    if no_plan_key in _OP_NO_PLAN:
+        return fn()
+    from nbxtensor.memory.allocator import DeviceAllocator as _DA
+    watch = _ScratchRecorder() if _DA._interceptor is None else None
+    if watch is not None:
+        _DA.install_interceptor(watch)
     captured = []
     _OP_PLAN_RECORDER = captured
     try:
         out = fn()
     finally:
         _OP_PLAN_RECORDER = None
+        if watch is not None:
+            _DA.remove_interceptor(watch)
+    if len(captured) != 1:
+        _note_no_plan(no_plan_key)
+        return out
     if (
         len(captured) == 1
         and isinstance(out, _NATIVE.NativeTensorBase)
@@ -1930,6 +2010,8 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             out_ptr_slot = -1
             out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
             has_extra_ptr = False
+            scratch_slots, scratch_bytes, keep = [], [], []
+            persistent = _persistent_aux_tensors() if watch is not None else {}
             if out_p not in in_ptrs:
                 for slot_i, p in enumerate(ptrs):
                     pi = int(p)
@@ -1942,9 +2024,18 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                                 in_ptr_slots[k] = slot_i
                                 matched = True
                                 break
-                        if not matched and pi != 0:
+                        if matched or pi == 0:
+                            continue
+                        if pi in persistent:                       # a cached bias: the same pointer on every replay
+                            keep.append(persistent[pi])
+                        elif (watch is not None and pi in watch.allocated and pi in watch.freed
+                              and pi not in watch.written and pi not in scratch_slots_ptrs(ptrs, scratch_slots)):
+                            scratch_slots.append(slot_i)           # allocated and freed inside the call: its scratch
+                            scratch_bytes.append(watch.allocated[pi])
+                        else:
                             has_extra_ptr = True
                 if not has_extra_ptr and out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
+                    _OP_PLAN_KEEPALIVE.extend(keep)
                     _NATIVE.register_metal_op_plan(
                         op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                         list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
@@ -1953,7 +2044,10 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                         int(grid[0]), int(grid[1]), int(grid[2]),
                         int(block[0]), int(block[1]), int(block[2]), int(sh),
                         [int(p) for p in ptrs], sc_bytes, in_ptr_slots, out_ptr_slot,
+                        scratch_slots, scratch_bytes,
                     )
+                else:
+                    _note_no_plan(no_plan_key)
             return out
         prep, grid, args, packed_sources, native_spec = captured[0]
         if native_spec is not None:

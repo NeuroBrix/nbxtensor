@@ -4,6 +4,8 @@ and the legacy `size_average` / `reduce` arguments are refused by name, never ig
 top level with the same arguments (`conv2d`, `pad`, `pixel_shuffle`, ...) are the top-level functions themselves."""
 from __future__ import annotations
 
+import struct
+
 from nbxtensor.functional._door import _dtype, _op, _refuse
 
 _ORIG_NN_OP = _op
@@ -246,7 +248,6 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
         and weight._contig
         and input._device_idx == weight._device_idx
     ):
-        import struct
         eps_bits = struct.unpack("<q", struct.pack("<d", float(eps)))[0]
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
         stream, rt = _launcher._fast_op_stream()
@@ -344,7 +345,6 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and query._device_idx == key._device_idx == value._device_idx
         and query._dtype == key._dtype == value._dtype
     ):
-        import struct
         causal_i = 1 if is_causal else 0
         scale_bits = 0 if scale is None else struct.unpack("<q", struct.pack("<d", float(scale)))[0]
         gen = _alloc.DeviceAllocator._device_generation.get(query._device_idx, 0)

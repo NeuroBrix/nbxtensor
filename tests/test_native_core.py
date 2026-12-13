@@ -428,3 +428,47 @@ def test_ze_launch_resolves_cmd_list_and_passes_shared_arg(monkeypatch):
     assert cmd_list == 0xABCDEF
     assert fn_h == 0xCAFE
     assert (gx, gy, gz, bx, by, bz, shared) == (4, 1, 1, 64, 1, 1, 2048)
+
+
+def test_record_op_plan_metal_scratch_and_planless(monkeypatch):
+    """A Metal call whose extra pointers are buffers it allocated and freed itself registers them as scratch; a call
+    that launches twice is remembered as planless at its second miss and then runs plainly."""
+    import nbxtensor.backend.launcher as launcher
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    a = nt._make_contig_tensor(0xE00000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    a._owns_data = False
+    out = nt._make_contig_tensor(0xE01000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    out._owns_data = True
+    recorded = []
+    monkeypatch.setattr(native, "register_metal_op_plan", lambda *args: recorded.append(args))
+    launcher._OP_NO_PLAN.clear()
+    launcher._OP_NO_PLAN_TRIES.clear()
+
+    scratch = 0xE02000
+
+    def _fn():
+        from nbxtensor.memory.allocator import DeviceAllocator as DA
+        DA._interceptor.allocated[scratch] = 1024
+        DA._interceptor.freed.add(scratch)
+        launcher._OP_PLAN_RECORDER.append((
+            "metal", object(), 0xCAFE, 0,
+            [a._data_ptr, out._data_ptr, scratch], b"\x01", (1, 1, 1), (32, 1, 1),
+        ))
+        return out
+
+    assert launcher.record_op_plan(4, 0, 0, (1, 2), [a], _fn) is out
+    assert len(recorded) == 1
+    assert recorded[0][25] == [2] and recorded[0][26] == [1024]
+
+    def _two():
+        launcher._OP_PLAN_RECORDER.append(("metal", object(), 1, 0, [a._data_ptr, out._data_ptr], b"", (1, 1, 1), (1, 1, 1)))
+        launcher._OP_PLAN_RECORDER.append(("metal", object(), 2, 0, [a._data_ptr, out._data_ptr], b"", (1, 1, 1), (1, 1, 1)))
+        return out
+
+    key = (4, 0, 0, (9, 9))
+    launcher.record_op_plan(4, 0, 0, (9, 9), [a], _two)
+    assert key not in launcher._OP_NO_PLAN
+    launcher.record_op_plan(4, 0, 0, (9, 9), [a], _two)
+    assert key in launcher._OP_NO_PLAN
