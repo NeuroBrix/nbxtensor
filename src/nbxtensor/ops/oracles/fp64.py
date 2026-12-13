@@ -21,7 +21,7 @@ from typing import Any, Callable, List, Optional, Tuple
 
 import numpy as np
 
-from nbxtensor.dtype.convert import bf16_bits_to_f32
+from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 
 __all__ = ["ORACLE_MAX_MACS", "ROW_F64_ARRAYS", "values", "f64", "row_windows", "conv_windows", "gemv_rows",
            "Exact", "WindowedOracle", "RowWindowedOracle", "HostWindows", "oracle_rows", "conv_out_hw", "conv2d_oracle",
@@ -285,9 +285,23 @@ def gemv_oracle(mat, vec, bias=None) -> Callable[[], np.ndarray]:
     return run
 
 
-def rownorm_oracle(x, w, b, layer: bool) -> Callable[[], Any]:
+def _rounded_to(z, dtype: Optional[str]):
+    """`z` rounded to `dtype` ("fp16" or "bf16") and read back as float64; None rounds nothing. The path the kernels take:
+    float32 first, then the narrow dtype (round to nearest even)."""
+    if dtype is None:
+        return z
+    z32 = z.astype(np.float32)
+    if dtype == "fp16":
+        return z32.astype(np.float16).astype(np.float64)
+    if dtype == "bf16":
+        return bf16_bits_to_f32(f32_to_bf16_bits(z32)).astype(np.float64)
+    raise ValueError(f"no rounding of a normalised row to {dtype!r} (known: fp16, bf16)")
+
+
+def rownorm_oracle(x, w, b, layer: bool, round_to: Optional[str] = None) -> Callable[[], Any]:
     """The reference of a row layer norm (eps 1e-5) or RMS norm (eps 1e-6) of x [rows, feat] with its weight and
-    bias - the wrappers' own default epsilons."""
+    bias - the wrappers' own default epsilons. `round_to` ("fp16" or "bf16"): the normalised row is rounded to that
+    dtype before the weight multiplies it, as the reference RMSNorm does for a weight declared in it."""
     wf = None if w is None else f64(w)
     bf = None if b is None else f64(b)
 
@@ -299,7 +313,7 @@ def rownorm_oracle(x, w, b, layer: bool) -> Callable[[], Any]:
         else:
             z = z / np.sqrt((z * z).mean(axis=-1, keepdims=True) + 1e-6)
         if wf is not None:
-            z = z * wf
+            z = _rounded_to(z, round_to) * wf
         if bf is not None:
             z = z + bf
         return z

@@ -29,6 +29,8 @@ def seen(monkeypatch):
                       (x.dtype.name, residual.dtype.name, None if weight is None else weight.dtype.name, out_dtype.name)))
         s = x.astype(np.float64) + residual.astype(np.float64)
         out = s / np.sqrt((s * s).mean(axis=-1, keepdims=True) + eps)
+        if weight is not None and weight.dtype == np.float16:      # the kernel's contract: row rounded to the weight's dtype
+            out = out.astype(np.float32).astype(np.float16).astype(np.float64)
         out = out * weight.astype(np.float64) if weight is not None else out
         return out, s
     monkeypatch.setattr(FO, "fused_residual_rms_norm", fused)
