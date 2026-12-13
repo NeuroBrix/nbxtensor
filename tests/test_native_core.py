@@ -279,14 +279,20 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
         return out
 
     try:
-        # aliased inputs are never recorded: which kernel slot takes which input would be a guess
+        # aliased inputs record under their own alias mask (bit 0: inputs 0 and 1 share a buffer)
         res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
         assert res1 is out
-        assert recorded == []
+        assert len(recorded) == 1 and recorded[0][0] == "cuda"
+        assert recorded[0][1][4] == [4, 4, 4, 4, 1, 1]
+        assert recorded[0][1][23] == [0, 1]
+        assert recorded[0][1][24] == 2
+        recorded.clear()
         b = nt._make_contig_tensor(0xD02000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
         b._owns_data = False
 
         def _cuda_fn_distinct():
+            if launcher._OP_PLAN_RECORDER is None:
+                return out
             launcher._OP_PLAN_RECORDER.append((
                 None, (1, 1, 1), (a, b, out), None,
                 (0, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
@@ -295,6 +301,7 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
 
         assert launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, b], _cuda_fn_distinct) is out
         assert len(recorded) == 1 and recorded[0][0] == "cuda"
+        assert recorded[0][1][4] == [4, 4, 4, 4, 1, 0]
         assert recorded[0][1][23] == [0, 1]
         assert recorded[0][1][24] == 2
         recorded.clear()
@@ -311,7 +318,10 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
 
         res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
         assert res2 is out
-        assert recorded == []
+        assert len(recorded) == 1 and recorded[0][0] == "metal"
+        assert recorded[0][1][4] == [0, 0, 7]                 # all three pairs share a buffer
+        assert recorded[0][1][23] == [0, 1, 2]
+        assert recorded[0][1][24] == 3
 
         assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None
     finally:
@@ -354,17 +364,17 @@ def test_register_op_plan_validation_and_pool_safety():
     with pytest.raises(ValueError):
         native.register_op_plan(
             1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
-            9, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 1,
+            9, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 1, [], [],
         )
     with pytest.raises(ValueError):
         native.register_op_plan(
             1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
-            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 5,
+            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [0], 5, [], [],
         )
     with pytest.raises(ValueError):
         native.register_op_plan(
             1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
-            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [9], 1,
+            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0], [0, 0], [9], 1, [], [],
         )
 
     # NativeSegmentPool ownership / double-free / partial drop_segment checks
@@ -581,22 +591,162 @@ def test_a_planless_call_skips_the_recording(monkeypatch):
     assert seen == [None] and recorded == []
 
 
-def test_aliased_inputs_are_run_plainly_and_a_distinct_call_records(monkeypatch):
+def test_aliased_and_distinct_inputs_record_their_own_plans(monkeypatch):
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
     launcher, a, out, recorded = _metal_fixture(monkeypatch)
     b = nt._make_contig_tensor(0xF05000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
     b._owns_data = False
-    seen = []
+
+    def _fn(*ins):
+        def run():
+            if launcher._OP_PLAN_RECORDER is not None:
+                launcher._OP_PLAN_RECORDER.append(
+                    ("metal", object(), 1, 0, [i._data_ptr for i in ins] + [out._data_ptr], b"", (1, 1, 1), (1, 1, 1)))
+            return out
+        return run
+
+    launcher.record_op_plan(3, 0, 0, (1,), [a, a], _fn(a, a))
+    launcher.record_op_plan(3, 0, 0, (1,), [a, b], _fn(a, b))
+    assert [r[4] for r in recorded] == [[1, 1], [1, 0]]
+    assert recorded[0][23] == [0, 1] and recorded[1][23] == [0, 1]
+
+
+def test_the_alias_mask_matches_the_native_one():
+    import nbxtensor.backend.launcher as launcher
+    assert launcher._input_alias_mask([5]) == 0
+    assert launcher._input_alias_mask([5, 6]) == 0 and launcher._input_alias_mask([5, 5]) == 1
+    # pairs in order (0,1) (0,2) (1,2): q,k,k shares only (1,2)
+    assert launcher._input_alias_mask([1, 2, 2]) == 4
+    assert launcher._input_alias_mask([1, 1, 1]) == 7
+    assert launcher._input_alias_mask([1, 2, 1]) == 2
+
+
+def test_register_op_plan_scratch_validation_and_keepalive():
+    """The non-Metal registration refuses a bad scratch description by name."""
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    def reg(scratch_slots, scratch_bytes):
+        native.register_op_plan(
+            1, 0, 0, 1, [4, 4, 1], [4, 4], [4, 1], 16, 2, 32, DType.float16, "cuda",
+            0, 0x1234, 1, 1, 1, 32, 1, 1, 0, [0, 0, 0, 0], [0, 0, 0, 0], [0], 1, scratch_slots, scratch_bytes,
+        )
+
+    reg([2, 3], [64, 128])                      # fine
+    for slots, nbytes in (([2], [64, 128]), ([9], [64]), ([2], [0]), ([1], [64]), ([0], [64]), ([2, 2], [64, 64])):
+        with pytest.raises(ValueError):
+            reg(slots, nbytes)
+
+
+def _cuda_fixture(monkeypatch):
+    from types import SimpleNamespace
+    import nbxtensor.backend.launcher as launcher
+
+    class _T(launcher._NATIVE.NativeTensorBase):
+        def __init__(self, ptr, owns=True):
+            self._data_ptr = ptr
+            self._offset = 0
+            self._elem_size = 4
+            self._owns_data = owns
+            self._base = None
+            self._shape = (1, 4)
+            self._strides = (4, 1)
+            self._numel = 4
+            self._nbytes = 16
+            self._dtype = 0
+            self._device = "cuda:0"
+
+    calls = []
+    monkeypatch.setattr(launcher._NATIVE, "register_op_plan", lambda *a: calls.append(a))
+    launcher._OP_NO_PLAN.clear()
+    launcher._OP_NO_PLAN_TRIES.clear()
+    launcher._OP_PLAN_KEEPALIVE.clear()
+    return launcher, _T, SimpleNamespace, calls
+
+
+def _cuda_record(launcher, SimpleNamespace, t_in, t_out, extras, key, events=None):
+    """One recorded CUDA launch over [t_in, t_out, *extras]; `events(DA._interceptor)` plays the allocator's side."""
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
 
     def _fn():
-        seen.append(launcher._OP_PLAN_RECORDER)
-        launcher._OP_PLAN_RECORDER is not None and launcher._OP_PLAN_RECORDER.append(
-            ("metal", object(), 1, 0, [a._data_ptr, b._data_ptr, out._data_ptr], b"", (1, 1, 1), (1, 1, 1)))
-        return out
+        if events is not None:
+            events(DA._interceptor)
+        n = 2 + len(extras)
+        spec = (1, 42, 32, 1, 1, 0, [0] * n, list(range(n)), [None] * n)
+        launcher._OP_PLAN_RECORDER.append((SimpleNamespace(), (1, 1, 1), [t_in, t_out, *extras], (), spec))
+        return t_out
 
-    launcher.record_op_plan(3, 0, 0, (1,), [a, a], _fn)
-    assert seen == [None] and recorded == []
-    launcher.record_op_plan(3, 0, 0, (1,), [a, b], _fn)
-    assert len(recorded) == 1 and recorded[0][23] == [0, 1] and recorded[0][24] == 2
+    return launcher.record_op_plan(1, 0, 0, key, [t_in], _fn)
+
+
+def test_a_non_metal_plan_carries_its_scratch_and_refuses_what_escapes(monkeypatch):
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    t_in, t_out = T(0x1000), T(0x2000)
+
+    def ev(buffers, freed, written=()):
+        def play(w):
+            for p, n in buffers:
+                w.allocated[p] = n
+            w.freed.update(freed)
+            w.written.update(written)
+        return play
+
+    # a buffer allocated and freed inside the call: registered as scratch
+    _cuda_record(launcher, NS, t_in, t_out, [T(0x3000)], (1,), ev([(0x3000, 256)], [0x3000]))
+    assert len(calls) == 1 and calls[0][-2] == [2] and calls[0][-1] == [256]
+    calls.clear()
+    # one that escapes (never freed), one that is filled: refused
+    _cuda_record(launcher, NS, t_in, t_out, [T(0x3000)], (2,), ev([(0x3000, 256)], []))
+    _cuda_record(launcher, NS, t_in, t_out, [T(0x3000)], (3,), ev([(0x3000, 256)], [0x3000], [0x3000]))
+    # the same buffer in two slots: refused
+    tt = T(0x3000)
+    _cuda_record(launcher, NS, t_in, t_out, [tt, tt], (4,), ev([(0x3000, 256)], [0x3000]))
+    assert calls == []
+
+
+def test_a_non_metal_plan_keeps_a_cached_bias_alive(monkeypatch):
+    from nbxtensor._impl.ops import elementwise_wrappers as ew
+
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    t_in, t_out, bias = T(0x1000), T(0x2000), T(0x4000)
+    monkeypatch.setitem(ew._causal_bias_cache, (0, 4, 4, 0), bias)
+    _cuda_record(launcher, NS, t_in, t_out, [bias], (9,))
+    assert len(calls) == 1 and calls[0][-2] == []
+    assert any(t is bias for t in launcher._OP_PLAN_KEEPALIVE)
+    launcher.reset_caches()
+    assert launcher._OP_PLAN_KEEPALIVE == []
+
+
+def test_a_non_metal_scratch_buffer_counts_as_freed_once_the_launch_lets_go(monkeypatch):
+    """The captured launch holds its tensors; a scratch buffer is freed only when the recorder drops that last reference,
+    so the plan must be registered with it as scratch only if the recorder lets the launch go before it classes the pointers."""
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
+
+    class _Scratch(T):
+        def __del__(self):
+            DA._interceptor.free(lambda ptr: None, self._data_ptr)
+
+    t_in, t_out = T(0x1000), T(0x2000)
+
+    def _fn():
+        s = _Scratch(0x3000)
+        DA._interceptor.allocated[0x3000] = 256
+        spec = (1, 42, 32, 1, 1, 0, [0, 0, 0], [0, 1, 2], [None, None, None])
+        launcher._OP_PLAN_RECORDER.append((NS(), (1, 1, 1), [t_in, t_out, s], (), spec))
+        return t_out
+
+    launcher.record_op_plan(1, 0, 0, (11,), [t_in], _fn)
+    assert len(calls) == 1 and calls[0][-2] == [2] and calls[0][-1] == [256]
+
+
+def test_a_non_metal_call_with_an_unplannable_pointer_is_remembered_as_planless(monkeypatch):
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    t_in, t_out, stray = T(0x1000), T(0x2000), T(0x5000)
+    key = (1, 0, 0, (12,))
+    for expected in (False, True):
+        _cuda_record(launcher, NS, t_in, t_out, [stray], (12,))
+        assert (key in launcher._OP_NO_PLAN) is expected
+    assert calls == []

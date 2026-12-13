@@ -526,7 +526,7 @@ def test_gemm_m8n8k4_passes_none_bias_for_op_plan_registration(monkeypatch):
 
     _run_with_slots([ta, tb, tc])
     assert len(registered) == 1
-    assert registered[0][-2] == [0, 1] and registered[0][-1] == 2
+    assert registered[0][-4] == [0, 1] and registered[0][-3] == 2
 
     registered.clear()
     _run_with_slots([ta, tb, tc, tc])
