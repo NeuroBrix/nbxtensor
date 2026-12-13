@@ -54,6 +54,13 @@ def f64(a) -> np.ndarray:
     return values(a).astype(np.float64)
 
 
+def sum_in_fp32(a, b) -> np.ndarray:
+    """`a + b` as a fused residual kernel adds them: each operand widened to float32 (exact for fp16, bf16 and fp32), the
+    sum rounded to float32 once, the result returned in float64. It is not `f64(a) + f64(b)`: where the operands nearly
+    cancel, that sum's single float32 rounding is a large share of what is left, and a norm of the row amplifies it."""
+    return (f64(a).astype(np.float32) + f64(b).astype(np.float32)).astype(np.float64)
+
+
 def _distinct(wins: list) -> list:
     seen, out = set(), []
     for w in wins:
@@ -285,6 +292,30 @@ def gemv_oracle(mat, vec, bias=None) -> Callable[[], np.ndarray]:
     return run
 
 
+class Bracketed(np.ndarray):
+    """A reference row block (its values: the float64 reference) that also carries the band `[lo, hi]` an output may sit in
+    where the reference is a step function of a value the kernel computes in float32: a narrow-dtype rounding. A float32
+    value within a few ulps of a rounding midpoint can round either way, and the two answers are a whole narrow ulp
+    apart, so one of them is not an error. `oracle_deviation` judges an output against the band (the distance outside it)
+    and measures a value inside it as right."""
+
+    def __new__(cls, centre, lo, hi):
+        obj = np.asarray(centre).view(cls)
+        obj.lo, obj.hi = np.asarray(lo), np.asarray(hi)
+        return obj
+
+    def __array_finalize__(self, obj):
+        self.lo, self.hi = getattr(obj, "lo", None), getattr(obj, "hi", None)
+
+
+def _fp32_ulp_band(z: np.ndarray, feat: int) -> np.ndarray:
+    """How far the float32 value a kernel holds for the normalised row `z` can stand from `z`: the reduction's own
+    accumulation (half its depth in float32 steps, as the fixed-order tree sums it), plus four steps for the division and
+    the approximate reciprocal square root, each step one float32 ulp of the value (`eps * |z|`)."""
+    steps = int(np.ceil(np.log2(max(2, feat)))) // 2 + 4
+    return steps * np.finfo(np.float32).eps * np.abs(z)
+
+
 def _rounded_to(z, dtype: Optional[str]):
     """`z` rounded to `dtype` ("fp16" or "bf16") and read back as float64; None rounds nothing. The path the kernels take:
     float32 first, then the narrow dtype (round to nearest even)."""
@@ -312,11 +343,18 @@ def rownorm_oracle(x, w, b, layer: bool, round_to: Optional[str] = None) -> Call
             z = z / np.sqrt((z * z).mean(axis=-1, keepdims=True) + 1e-5)
         else:
             z = z / np.sqrt((z * z).mean(axis=-1, keepdims=True) + 1e-6)
-        if wf is not None:
-            z = _rounded_to(z, round_to) * wf
+        if wf is None:
+            return z if bf is None else z + bf
+        dz = _fp32_ulp_band(z, z.shape[-1]) if round_to is not None else None
+        y_lo = y_hi = None
+        if dz is not None:                    # a float32 value near a rounding midpoint may round either way
+            y_lo, y_hi = _rounded_to(z - dz, round_to) * wf, _rounded_to(z + dz, round_to) * wf
+        z = _rounded_to(z, round_to) * wf
         if bf is not None:
             z = z + bf
-        return z
+            if dz is not None:
+                y_lo, y_hi = y_lo + bf, y_hi + bf
+        return z if dz is None else Bracketed(z, np.minimum(np.minimum(y_lo, y_hi), z), np.maximum(np.maximum(y_lo, y_hi), z))
     return _by_rows(rows, x.shape[-2], x.shape[-1])
 
 
@@ -678,6 +716,9 @@ def oracle_deviation(out: np.ndarray, oracle) -> float:
     if hasattr(oracle, "slices"):
         return max(oracle_deviation(piece, ref) for piece, ref in oracle.slices(np.asarray(out)))
     x = np.asarray(out, dtype=np.float64).reshape(-1)
+    band = None
+    if isinstance(oracle, Bracketed):
+        band = (np.asarray(oracle.lo, dtype=np.float64).reshape(-1), np.asarray(oracle.hi, dtype=np.float64).reshape(-1))
     y = np.asarray(oracle, dtype=np.float64).reshape(-1)
     if x.shape != y.shape:
         return float("inf")
@@ -689,4 +730,7 @@ def oracle_deviation(out: np.ndarray, oracle) -> float:
     scale = float(np.abs(y[fy]).max())
     if scale == 0.0:
         return 0.0 if np.array_equal(x, y) else float("inf")
+    if band is not None:                  # the distance outside the band; inside it the output is right
+        outside = np.maximum(np.maximum(band[0][fy] - x[fy], x[fy] - band[1][fy]), 0.0)
+        return float(outside.max() / scale)
     return float(np.abs(x[fy] - y[fy]).max() / scale)
