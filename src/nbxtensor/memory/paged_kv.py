@@ -42,8 +42,11 @@ class PagedKVCache:
     def __init__(self, num_layers: int, num_kv_heads: int, k_head_dim: int, v_head_dim: int, max_cache_len: int,
                  dtype: DType, page_tokens: int, async_release: bool, window_ceiling: int = 0,
                  decode_budget: int = 0, initial_cache_len: int = 0, fence=None, card_pages: int = 0, host_spill=None,
-                 kv_quant: str = "none"):
-        """Initialize paged KV cache storage, optional host spill, and KV quantization mode."""
+                 kv_quant: str = "none", max_decode_rows: int = 0):
+        """Initialize paged KV cache storage, optional host spill, and KV quantization mode. `max_decode_rows`: the
+        most new positions one `decode_rows` step may bring (0: the library's `PAGED_DECODE_MAX_ROWS`)."""
+        from nbxtensor._impl.ops.paged_decode_attn import PAGED_DECODE_MAX_ROWS
+        self.max_decode_rows = int(max_decode_rows or PAGED_DECODE_MAX_ROWS)
         if page_tokens <= 0 or max_cache_len <= 0:
             raise ValueError(f"PagedKVCache: page_tokens {page_tokens}, max_cache_len {max_cache_len}")
         self.num_layers = int(num_layers)
@@ -389,6 +392,50 @@ class PagedKVCache:
             self.length = new_len
         return out
 
+    def decode_rows(self, layer_idx: int, q, k, v, scale: float, q_round=None, q_scale=None, k_scale=None):
+        """A multi-row decode step of one layer (a speculative verify pass): append its `n` new K / V `[B, H_kv, n, D]` at
+        the device length, advance it by `n`, and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]`
+        (causal inside the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged.
+        Each row reduces exactly as a one-token decode at its length would, so the attention bytes are the one-token
+        loop's. Refused by name: one sequence only, no spilled cache, no quantized KV, `n` above `max_decode_rows`."""
+        n = int(k.shape[2])
+        if n == 1:
+            return self.decode(layer_idx, q, k, v, scale, q_round=q_round, q_scale=q_scale, k_scale=k_scale)
+        import triton
+        from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers
+        from nbxtensor.backend.runtime import set_device
+        from nbxtensor._impl.ops.paged_decode_attn import paged_kv_append_rows_kernel
+        if n < 1 or n > self.max_decode_rows:
+            raise RuntimeError(f"PagedKVCache.decode_rows: {n} new positions - this cache declares at most {self.max_decode_rows}")
+        if self.batch != 1:
+            raise RuntimeError(f"PagedKVCache.decode_rows: {n} rows over a batch of {self.batch} - one sequence only")
+        if self.spilled:
+            raise RuntimeError("PagedKVCache.decode_rows: a spilled cache runs host code - one row at a time (`decode`)")
+        if self.kv_quant != "none":
+            raise RuntimeError(f"PagedKVCache.decode_rows: kv_quant {self.kv_quant!r} - several rows need the fp cache")
+        new_len = self.length + n
+        if layer_idx == 0 and new_len > self.spilled + len(self.tables[0].pages) * self.page_tokens:
+            self._reserve(new_len)                              # past the request's reservation: more pages
+            self._fits(new_len)
+        kp, vp, lens = self.k_pools[layer_idx], self.v_pools[layer_idx], self.lens[layer_idx]
+        bt = self.block_tables[self.layer_device[layer_idx]]
+        k = k if k.stride(3) == 1 else k.contiguous()
+        v = v if v.stride(3) == 1 else v.contiguous()
+        set_device(kp)
+        paged_kv_append_rows_kernel[(self.batch,)](
+            k, v, kp, vp, bt, lens, self.page_tokens,
+            k.stride(0), k.stride(1), k.stride(2), v.stride(0), v.stride(1), v.stride(2),
+            kp.stride(0), kp.stride(1), kp.stride(2),
+            vp.stride(0), vp.stride(1), vp.stride(2),
+            bt.stride(0),
+            BLOCK_D=max(triton.next_power_of_2(max(self.k_head_dim, self.v_head_dim)), 16),
+            D_K=self.k_head_dim, D_V=self.v_head_dim, ROWS=n, NUM_KV_HEADS=self.num_kv_heads, num_warps=1)
+        out = _nbx_attention_wrappers.paged_decode_attention(q, kp, vp, bt, lens, scale, new_len - self.spilled,
+                                                             q_round=q_round, q_scale=q_scale, k_scale=k_scale)
+        if layer_idx == self.num_layers - 1:
+            self.length = new_len
+        return out
+
     def _host_partial(self, layer_idx: int, q, scale: float, q_round, q_scale=None):
         """The spilled positions' partial for this step's query rows, q read as the card reads it (rounded to q_round)."""
         heads = int(q.shape[1])
@@ -458,7 +505,7 @@ class PagedKVCache:
         if self.pool is not None:
             self._write_lens(self.length)
 
-    def replay_key(self, bucket: int):
+    def replay_key(self, bucket: int, rows: int = 1):
         """The decode step's replay-bucket contribution, or None when a recorded replay could not reproduce it: the next
         position must lie in a page already reserved (a replayed step runs no host code, so it grants no page). The key
         carries the split count (the read's grid) and the pools' identity (uid, generation): a growth reallocates them
@@ -466,18 +513,21 @@ class PagedKVCache:
         from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
         if self.pool is None or not self.tables or self.spilled:
             return None                                  # a spilled step runs host code: no recorded replay
-        nxt = self.length + 1
+        nxt = self.length + int(rows)                    # the last of the step's `rows` positions
         if nxt > len(self.tables[0].pages) * self.page_tokens:
             return None
-        return ("kv_decode_paged", paged_decode_splits(nxt), self.batch, self._uid, self.generation)
+        if rows > 1 and (self.batch != 1 or self.kv_quant != "none" or rows > self.max_decode_rows):
+            return None                                  # `decode_rows` would refuse it: no plan to record
+        key = ("kv_decode_paged", paged_decode_splits(nxt), self.batch, self._uid, self.generation)
+        return key if rows == 1 else key + (int(rows),)
 
     def replay_host_mark(self) -> int:
         """The host length: what a replay must know moved during its recorded run (the last layer's decode moves it)."""
         return self.length
 
-    def replay_advance(self) -> None:
-        """The replayed launches appended one position per layer and advanced every device length: mirror it."""
-        self.length += 1
+    def replay_advance(self, rows: int = 1) -> None:
+        """The replayed launches appended `rows` positions per layer and advanced every device length: mirror it."""
+        self.length += int(rows)
 
     def replay_restore(self) -> None:
         """Rewind every device length to the host authority before the verify pass's normal re-run."""
@@ -524,7 +574,7 @@ class PagedKVCache:
         twin = PagedKVCache(self.num_layers, self.num_kv_heads, self.k_head_dim, self.v_head_dim,
                                   self.max_cache_len, self.dtype, self.page_tokens, self.async_release,
                                   self.window_ceiling, self.decode_budget, self.initial_cache_len, self.fence,
-                                  self.card_pages, kv_quant=self.kv_quant)        # no host spill of its own: past the card, refused by name
+                                  self.card_pages, kv_quant=self.kv_quant, max_decode_rows=self.max_decode_rows)        # no host spill of its own: past the card, refused by name
         twin.on_reallocate = self.on_reallocate
         return twin
 
