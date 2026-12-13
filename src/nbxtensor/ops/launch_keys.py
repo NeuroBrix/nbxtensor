@@ -27,7 +27,7 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
            "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
            "declared_decode_rows", "matmul_out_dtype", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
-           "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemm_row_representative",
+           "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
            "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
            "matmul_launches", "lstm_launches", "gated_delta_rule_launches", "gated_delta_rule_chunked_launches",
@@ -221,6 +221,30 @@ def empty_product(M: int, N: int) -> bool:
     return M == 0 or N == 0
 
 
+#: The most activation rows one `gemv_rows` launch carries (one weight read for all of them): the kernel's own limit.
+GEMV_ROWS_KERNEL_MAX = 8
+
+
+def gemv_rows_max() -> int:
+    """The most rows a GEMM may have and still run as GEMV rows on the profiled device: its `gemv_rows.max_rows`, 4 when
+    the device file states none (rows 1 to 4 are GEMVs on every device). A device states more where the GEMM route it
+    would otherwise take is the slower one - measured, not assumed: a V100's FMA GEMM at 5 to 15 rows reads the weight
+    in 16 programs; an M4 Pro's matrix GEMM there beats the rows kernel (it stays at 4)."""
+    from nbxtensor._impl.ops import _configs
+    row = (_configs.active_vendor_profile().get("gemv_rows") or {}).get("max_rows", 4)
+    if isinstance(row, bool) or not isinstance(row, int) or not 4 <= row <= GEMV_ROWS_KERNEL_MAX:
+        raise ValueError(f"gemv_rows.max_rows must be a whole number from 4 to {GEMV_ROWS_KERNEL_MAX}, the device file "
+                         f"says {row!r}")
+    return row
+
+
+def gemv_takes(a: DType, b: DType, M: int) -> bool:
+    """`mm` runs this GEMM as GEMV rows (one weight read for all `M`, `gemv_rows_kernel`; `mv_wrapper` at one row): M <= 4
+    always (decode, a short verify pass), M up to the device's `gemv_rows_max()` when the matrix unit does not take it.
+    `a`, `b`: the operands as `mm_dtypes` casts them. The rule of the wrapper, its cost and the census (`mm_launches`)."""
+    return M <= 4 or (M <= gemv_rows_max() and not matrix_unit_takes(a, b, M))
+
+
 def matrix_unit_takes(a: DType, b: DType, M: int) -> bool:
     """The profile's matrix unit can run this GEMM (`matrix_unit_operands`). A batched product on it has NO autotune
     key (`bmm_launches`, `baddbmm_launches` return []); `mm` and `addmm` keep their FMA key, whose certificate names
@@ -281,13 +305,13 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
 
 def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
-    """`mm` (and `mm_epilogue`): M <= 4 runs one GEMV per row on the operands as `mm_dtypes` casts them (the weight
-    transposed to [N, K], each activation row the vector) - one key; otherwise one key, matrix unit or not - row bands
+    """`mm` (and `mm_epilogue`): `gemv_takes` rows run as GEMVs on the operands as `mm_dtypes` casts them (the weight
+    transposed to [N, K], each activation row the vector; the rows kernel takes the tile of the GEMV's key) - one key; otherwise one key, matrix unit or not - row bands
     above 2^31 output elements keep the whole shape's M bucket."""
     if empty_product(M, N):
         return []
     a, b, promote_a, promote_b = mm_dtypes(a, b, native_bf16, force_accum)
-    if M <= 4:
+    if gemv_takes(a, b, M):
         return mv_launches(N, K, b, a, native_bf16, force_accum, contract_half)
     # where the matrix unit can take it too, the key is the FMA launch's: the rule gives the GEMM to the unit
     # (`linalg_wrappers._gemm_route`), and the key's certificate names only which of the unit's tiles
@@ -357,7 +381,7 @@ def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = F
 
 def row_breakpoints(lo: int, hi: int) -> List[int]:
     """The row counts M in (lo, hi] at which a GEMM's launch CLASS changes on the bound profile: the GEMV bound
-    (M <= 4 launches no autotuned kernel), the M bucket (`bucket_of("M", M)`: exact below the matrix unit's smallest
+    (M <= 4, and up to `gemv_rows_max()` where the unit does not take it, launch no autotuned kernel of their own), the M bucket (`bucket_of("M", M)`: exact below the matrix unit's smallest
     tile, bucketed above), and the matrix unit's take-over for the native and the split operand representations
     (no key from there on). A census that walks a token axis (a prompt's length) derives at every breakpoint and
     bisects between two: the key set at M is a step function of M only between breakpoints - below and above the
@@ -368,7 +392,7 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
         return []
     half, single = DType.float16, DType.float32
     def klass(m: int):
-        return (m <= 4, bucket_of("M", m), matrix_unit_takes(half, half, m), matrix_unit_takes(single, half, m))
+        return (m <= 4, m <= gemv_rows_max(), bucket_of("M", m), matrix_unit_takes(half, half, m), matrix_unit_takes(single, half, m))
     out: List[int] = []
     prev = klass(max(lo, 1))
     for m in range(max(lo, 1) + 1, hi + 1):

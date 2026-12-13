@@ -212,6 +212,10 @@ _MAY_OMIT = {
         "(pytorch/core/runtime/graph/compiled_sequence.py refuses a vendor file that states nothing)",
 }
 _MAY_OMIT.update({
+    "gemv_rows.max_rows":
+        "optional by contract (nbxtensor ops/launch_keys.gemv_rows_max): absent, `mm` runs rows 1 to 4 as GEMVs and the rest "
+        "on the GEMM route; a device states more only where that route is MEASURED slower than the weight-once GEMV rows "
+        "(Volta's FMA GEMM at 5 to 15 rows; an M4 Pro's matrix GEMM there is faster, so Apple states none)",
     "block_sizes.dequant_gemv.min_programs":
         "optional by contract (nvidia/volta.yml: key absent or 0 -> no width adaptation): two waves of the device's "
         "compute units, stated where those units are counted on a card (AMD CDNA4/RDNA, Intel: owed at first light)",

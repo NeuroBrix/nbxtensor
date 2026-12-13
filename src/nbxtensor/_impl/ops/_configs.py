@@ -113,6 +113,75 @@ def _seed(tuned) -> None:
         pass
 
 
+def _resolve_key(tuned, args, kwargs, census, confirm):
+    """The launch key of a call, and the certified (or the machine's own earlier) configuration for it put in the
+    tuner's cache when there is one - no sweep, no launch. The key is offered to the census; a key nothing serves is
+    announced (and refused in a confirmation run). Shared by the tuner's run and `certified_config`."""
+    from nbxtensor.ops import autotune_cache as _atc
+    cache = tuned.cache
+    if not confirm:
+        _seed(tuned)
+    # The certified directory (owner directive 2026-09-06, the engine
+    # component): a shape the directory certifies for the profile in
+    # force, this kernel and its dtype is applied here - no sweep, no
+    # screen. A shape it does not know sweeps at runtime with the
+    # consensus screen, is said in clear, and lands in the local replay
+    # cache, never in the directory.
+    try:
+        key = _atc.key_of(tuned, args, kwargs)
+    except Exception as exc:
+        # A key that cannot be formed cannot be looked up: in a confirmation run that is a refusal,
+        # never the autotuner's sweep behind a skipped lookup (the certified-only door, 2026-11-03)
+        if confirm:
+            qual = _atc.qual_of(tuned)
+            raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
+                                        f"({type(exc).__name__}: {exc}) - nothing to look up, never a sweep") from exc
+        key = None
+    # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms - served
+    # from the directory, swept, or replayed - written as the certifier reads it, one door
+    # for the live proof target and for the shadow census. NBX_KEY_RECORD=<path>.
+    if key is not None:
+        census.record(tuned, key)     # every launch offers its key; the observer of this call
+    if key is not None and key not in cache:
+        from nbxtensor.ops import autotune_certified as _cert
+        qual = _atc.qual_of(tuned)
+        try:
+            # the card this launch executes on: its tensor's device, read in
+            # the Prism profile - its memory class's own proof is served
+            # first, the profile's other class's otherwise (`lookup`)
+            mcls = _cert.executing_memory_gb(args)
+            # its own key; then an operand widened on load keyed by its computed dtype, or the kernel's
+            # certified default (a q < Tk flash: the square key) - never a sweep for a served shape
+            applied = _cert.apply(qual, tuned, key, memory_gb=mcls) or any(
+                _cert.apply(qual, tuned, key, lookup_key=k, memory_gb=mcls)
+                for k in _cert.lookup_keys(qual, tuned, key, kwargs))
+        except Exception as exc:            # the directory is an optimisation, never a failure source -
+            if confirm:                    # except in a confirmation run, where it is the only source
+                raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
+                                            f"at {key}: {exc}") from exc
+            _log.warning(f"[autotune] certified lookup failed for {qual}: {exc}")
+            applied = False
+        if applied:
+            _cert.served_evicted(qual, key)  # a seed evicted at seed time, now served certified for this card
+        elif _cert.reseed_evicted(qual, tuned, key):
+            applied = True                  # the machine's own earlier sweep, put back for this card
+        if not applied:
+            if confirm:
+                _cert.refuse_missing(qual, tuned, key)   # raises KeyNotCertified: never a sweep
+            _cert.announce_missing(qual, tuned, key)
+    return key
+
+
+def certified_config(tuned, args, kwargs):
+    """The configuration `tuned` would launch with for these arguments - from its cache, the certified directory or
+    the machine's own earlier sweep - WITHOUT launching, or None when none of them has it (the caller then lets the
+    tuner sweep, by launching it). A launch of another kernel that takes the tile of this one's certified key
+    (`gemv_vec`'s rows kernel) asks here, so it is served the same certificate and sweeps nothing of its own."""
+    from nbxtensor.ops.launch_observer import launch_observer
+    key = _resolve_key(tuned, args, kwargs, launch_observer(), False)
+    return None if key is None else tuned.cache.get(key)
+
+
 def _announce_first_sweep(tuned):
     """Say, once, that the engine is tuning rather than hung.
 
@@ -143,56 +212,7 @@ def _announce_first_sweep(tuned):
         _census = launch_observer()             # the application's launch observer (dry run), if any
         original = _census.shadow_run if _census.active() else launch
         _confirm = _cert_mode.certified_only() and not _census.active()
-        if not _confirm:
-            _seed(tuned)
-        # The certified directory (owner directive 2026-09-06, the engine
-        # component): a shape the directory certifies for the profile in
-        # force, this kernel and its dtype is applied here - no sweep, no
-        # screen. A shape it does not know sweeps at runtime with the
-        # consensus screen, is said in clear, and lands in the local replay
-        # cache, never in the directory.
-        try:
-            key = _atc.key_of(tuned, args, kwargs)
-        except Exception as exc:
-            # A key that cannot be formed cannot be looked up: in a confirmation run that is a refusal,
-            # never the autotuner's sweep behind a skipped lookup (the certified-only door, 2026-11-03)
-            if _confirm:
-                qual = _atc.qual_of(tuned)
-                raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
-                                            f"({type(exc).__name__}: {exc}) - nothing to look up, never a sweep") from exc
-            key = None
-        # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms - served
-        # from the directory, swept, or replayed - written as the certifier reads it, one door
-        # for the live proof target and for the shadow census. NBX_KEY_RECORD=<path>.
-        if key is not None:
-            _census.record(tuned, key)     # every launch offers its key; the observer of this call
-        if key is not None and key not in cache:
-            from nbxtensor.ops import autotune_certified as _cert
-            qual = _atc.qual_of(tuned)
-            try:
-                # the card this launch executes on: its tensor's device, read in
-                # the Prism profile - its memory class's own proof is served
-                # first, the profile's other class's otherwise (`lookup`)
-                mcls = _cert.executing_memory_gb(args)
-                # its own key; then an operand widened on load keyed by its computed dtype, or the kernel's
-                # certified default (a q < Tk flash: the square key) - never a sweep for a served shape
-                applied = _cert.apply(qual, tuned, key, memory_gb=mcls) or any(
-                    _cert.apply(qual, tuned, key, lookup_key=k, memory_gb=mcls)
-                    for k in _cert.lookup_keys(qual, tuned, key, kwargs))
-            except Exception as exc:            # the directory is an optimisation, never a failure source -
-                if _confirm:                    # except in a confirmation run, where it is the only source
-                    raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the certified lookup failed for {qual} "
-                                                f"at {key}: {exc}") from exc
-                _log.warning(f"[autotune] certified lookup failed for {qual}: {exc}")
-                applied = False
-            if applied:
-                _cert.served_evicted(qual, key)  # a seed evicted at seed time, now served certified for this card
-            elif _cert.reseed_evicted(qual, tuned, key):
-                applied = True                  # the machine's own earlier sweep, put back for this card
-            if not applied:
-                if _confirm:
-                    _cert.refuse_missing(qual, tuned, key)   # raises KeyNotCertified: never a sweep
-                _cert.announce_missing(qual, tuned, key)
+        key = _resolve_key(tuned, args, kwargs, _census, _confirm)
         before = len(cache)
         # A launch whose key the tuner does not hold sweeps first: what the sweep allocates (candidates, screening
         # copies, the bench's flush scratch) is freed when it ends and is not the step's memory - kept out of the
