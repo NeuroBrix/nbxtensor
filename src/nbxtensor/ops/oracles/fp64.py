@@ -55,9 +55,10 @@ def f64(a) -> np.ndarray:
 
 
 def sum_in_fp32(a, b) -> np.ndarray:
-    """`a + b` as a fused residual kernel adds them: each operand widened to float32 (exact for fp16, bf16 and fp32), the
-    sum rounded to float32 once, the result returned in float64. It is not `f64(a) + f64(b)`: where the operands nearly
-    cancel, that sum's single float32 rounding is a large share of what is left, and a norm of the row amplifies it."""
+    """`a + b` as a fused residual kernel forms it: each operand widened to float32 (exact for fp16, bf16 and fp32), the
+    sum rounded to float32 once, the result returned in float64. The reference adds where the kernel adds. The difference
+    from `f64(a) + f64(b)` is below a millionth of the normalised row (operands that nearly cancel add exactly in float32),
+    so this is faithfulness to the kernel, not a tolerance matter."""
     return (f64(a).astype(np.float32) + f64(b).astype(np.float32)).astype(np.float64)
 
 
@@ -354,7 +355,7 @@ def rownorm_oracle(x, w, b, layer: bool, round_to: Optional[str] = None) -> Call
             z = z + bf
             if dz is not None:
                 y_lo, y_hi = y_lo + bf, y_hi + bf
-        return z if dz is None else Bracketed(z, np.minimum(np.minimum(y_lo, y_hi), z), np.maximum(np.maximum(y_lo, y_hi), z))
+        return z if dz is None else Bracketed(z, np.minimum(y_lo, y_hi), np.maximum(y_lo, y_hi))
     return _by_rows(rows, x.shape[-2], x.shape[-1])
 
 

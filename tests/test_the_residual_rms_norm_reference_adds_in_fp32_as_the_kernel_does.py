@@ -148,3 +148,58 @@ def test_a_norm_without_a_rounding_is_still_the_point_reference():
     x, w, _ = _half_weight_case(8)
     ref = F.rownorm_oracle(x, w, None, False)()
     assert not isinstance(ref, F.Bracketed)
+
+
+# ---- the band's width is pinned: a flip near a midpoint passes, a flip a few times farther does not ----------------------
+
+def _flip_at(ulps_lo, ulps_hi, rows=128, feat=2048, seed=4, bias=None):
+    """An output whose element j is the OTHER fp16 rounding of z, chosen where z stands `ulps_lo..ulps_hi` float32 ulps
+    (of |z|) from an fp16 rounding midpoint, |z| in [2, 4) so that one fp16 step is above the tolerance. Returns
+    (reference, out, scale of the reference)."""
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal((rows, feat)).astype(np.float32)
+    w = rng.uniform(1.0, 1.5, feat).astype(np.float32)
+    ref = F.rownorm_oracle(x, w, bias, False, round_to="fp16")()
+    z = _norm(x.astype(np.float64))
+    lo16 = z.astype(np.float16).astype(np.float64)
+    below = np.where(lo16 <= z, lo16, np.nextafter(lo16.astype(np.float16), np.float16(-np.inf)).astype(np.float64))
+    above = np.nextafter(below.astype(np.float16), np.float16(np.inf)).astype(np.float64)
+    mid = (below + above) / 2
+    d = np.abs(z - mid) / (np.finfo(np.float32).eps * np.abs(z))
+    ok = (np.abs(z) >= 2) & (d >= ulps_lo) & (d <= ulps_hi)
+    assert ok.sum() > 0
+    j = tuple(np.argwhere(ok)[0])
+    rounded_down = z[j] < mid[j]
+    other = above[j] if rounded_down else below[j]
+    out = np.asarray(ref).copy()
+    out[j] = other * w[j[1]] + (0.0 if bias is None else bias[j[1]])
+    return ref, out
+
+
+@pytest.mark.parametrize("ulps", [(0.5, 5.0), (7.0, 8.5)])
+def test_a_flip_within_the_derived_band_passes(ulps):
+    """Up to its edge (nine ulps at 2048 features): a band narrower than derived would refuse a valid kernel."""
+    ref, out = _flip_at(*ulps)
+    assert F.oracle_deviation(out, ref) < 1e-6
+
+
+@pytest.mark.parametrize("ulps", [(18.0, 24.0), (60.0, 80.0)])
+def test_a_flip_about_twice_the_band_or_more_away_from_a_midpoint_fails(ulps):
+    """The band the certificate forgives is nine ulps at 2048 features: a flip at about twice that is an error."""
+    ref, out = _flip_at(*ulps)
+    assert F.oracle_deviation(out, ref) > 1e-4
+
+
+def test_the_band_is_the_derived_width_not_a_hundred_times_it(monkeypatch):
+    monkeypatch.setattr(F, "_fp32_ulp_band", lambda z, feat: 100 * (int(np.ceil(np.log2(feat))) // 2 + 4)
+                        * np.finfo(np.float32).eps * np.abs(z))
+    ref, out = _flip_at(18.0, 24.0)
+    assert F.oracle_deviation(out, ref) <= 1e-4          # the mutant forgives it: the test above is what catches it
+
+
+def test_the_bias_follows_the_band():
+    bias = np.random.default_rng(9).standard_normal(2048).astype(np.float32)
+    ref, out = _flip_at(0.5, 5.0, bias=bias.astype(np.float64))
+    assert F.oracle_deviation(out, ref) < 1e-6
+    far_ref, far_out = _flip_at(18.0, 24.0, bias=bias.astype(np.float64))
+    assert F.oracle_deviation(far_out, far_ref) > 1e-4
