@@ -8,17 +8,16 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-if not torch.cuda.is_available():
-    pytest.skip("needs a CUDA device", allow_module_level=True)
+from nbxtensor.backend.runtime import gpu_backend
 
-from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor._impl.ops import wrappers as W  # noqa: E402
+if gpu_backend() is None:
+    pytest.skip("needs a device", allow_module_level=True)
+
+from nbxtensor.ops import launch_keys as LK
 from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers
-import nbxtensor.nn.functional as _nbx_nn_f
-from nbxtensor.tensor import Tensor  # noqa: E402
+from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
+from nbxtensor.ops.autotune_cache import key_of
 
 
 class _Launched(Exception):
@@ -36,7 +35,7 @@ def _capture(monkeypatch, tuner):
 
 
 def _t(shape, dt=np.float32):
-    return Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(dt)).to("cuda")
+    return Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(dt), device=0)
 
 
 @pytest.mark.parametrize("rows,feat", [(7, 40), (2048, 576), (1, 4096), (300, 1280)])
@@ -62,7 +61,7 @@ def test_the_rms_norm_launch_is_its_key(monkeypatch, rows, feat, weight):
     x = _t((rows, feat))
     w = _t((feat,)) if weight else None
     with pytest.raises(_Launched):
-        _nbx_nn_f.rms_norm(x, w)
+        _nbx_norm_wrappers.rms_norm(x, w)
     F = DType.float32
     want = LK.rms_norm_launches(rows, feat, weight, F, F if weight else None, F)
     assert seen == [want[0][1]], (seen, want)

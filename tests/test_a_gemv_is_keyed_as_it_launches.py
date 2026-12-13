@@ -7,19 +7,23 @@ Injection (seen red, then restored green, 2026-10-22): `mm_launches` keyed on th
 weight as its matrix -> red."""
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-if not torch.cuda.is_available():
-    pytest.skip("needs a CUDA device", allow_module_level=True)
+from nbxtensor.backend.runtime import gpu_backend
 
-from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor._impl.ops import wrappers as W  # noqa: E402
+if gpu_backend() is None:
+    pytest.skip("needs a device", allow_module_level=True)
+
+from nbxtensor.ops import launch_keys as LK
 import nbxtensor as _nbx
-from nbxtensor.tensor import Tensor  # noqa: E402
+from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
+from nbxtensor.ops.autotune_cache import key_of
+from nbxtensor.dtype import policy as P
+from nbxtensor._impl.ops._autotune_policy import NBX_FORCE_FP32_ACCUM
 
 F32, F16, BF16 = DType.float32, DType.float16, DType.bfloat16
 
@@ -29,6 +33,11 @@ class _Launched(Exception):
 
 
 def _capture(monkeypatch, tuner):
+    """Read the key `tuner`'s launch forms. Two or more rows ask `certified_config` for the GEMV's tile first and launch
+    the rows kernel when the directory holds it, so the GEMV's own launch (the one judged here) is never reached for a
+    key a card certified. The question is answered "none" so the launch reached is the GEMV's, whatever the machine holds."""
+    from nbxtensor._impl.ops import _configs
+    monkeypatch.setattr(_configs, "certified_config", lambda *args, **kwargs: None)
     seen = []
 
     def run(*args, **kwargs):
@@ -39,12 +48,12 @@ def _capture(monkeypatch, tuner):
 
 
 def _t(shape, dt):
-    x = Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32), device=0)
     return x if dt == F32 else x.to(dt)
 
 
 def _flags():
-    return W._NBX_HAS_NATIVE_BF16, W.NBX_FORCE_FP32_ACCUM
+    return P.compute().native_bf16, NBX_FORCE_FP32_ACCUM
 
 
 @pytest.mark.parametrize("M,K,N", [(1, 2048, 32000), (3, 4096, 512), (4, 130, 100), (1, 896, 151936)])
@@ -94,10 +103,14 @@ def test_under_the_fp16_contract_the_small_m_launch_and_its_key_store_fp16(monke
     17 gate cells refused their keys (KeyNotCertified)."""
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel as K_
     seen = _capture(monkeypatch, K_)
-    monkeypatch.setattr(W, "_NBX_ACTIVATIONS_FP16_SAFE", True)
-    a, b = _t((M, K), F16), _t((K, N), F16)
-    with pytest.raises(_Launched):
-        _nbx.mm(a, b)
+    before = P.compute()
+    P.set_compute(activations_fp16_safe=True)
+    try:
+        a, b = _t((M, K), F16), _t((K, N), F16)
+        with pytest.raises(_Launched):
+            _nbx.mm(a, b)
+    finally:
+        P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
     nb, fa = _flags()
     want = LK.mm_launches(M, K, N, F16, F16, nb, fa, contract_half=True)
     assert seen == [want[0][1]] and want[0][0] == LK.GEMV_VEC, (seen, want)

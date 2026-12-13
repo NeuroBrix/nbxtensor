@@ -10,14 +10,17 @@ Measured 2026-09-25 on Open-Sora-v2's VAE decode at 129 frames 256x256
 The int32 index wrap past two billion elements (register 58/59) is the same family.
 
 What this test does if the code is wrong: it compiles each kernel through Triton's
-warmup with one count above 2^31 and the others below, on a CUDA device with only
+warmup with one count above 2^31 and the others below, on a device with only
 1-element tensors - the compile itself fails (seen red before the cast, 2026-09-25).
 
 Run: python -m pytest tests/test_a_concat_branch_agrees_on_its_count_type.py
 """
 import nbxtensor.tensor as _nt
+import numpy as np
 import pytest
-torch = pytest.importorskip("torch")
+
+from nbxtensor.backend.runtime import gpu_backend
+from nbxtensor.tensor import Tensor
 
 triton = pytest.importorskip("triton")
 
@@ -28,23 +31,21 @@ BIG = 2 ** 31 + 4096
 SMALL = 4096
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="a CUDA device compiles the kernel")
+@pytest.mark.skipif(gpu_backend() is None, reason="a device compiles the kernel")
 @pytest.mark.parametrize("kernel", [cat_copy_kernel_4, stack_copy_kernel])
 def test_one_input_past_two_billion_elements_still_compiles(kernel):
-    t = [torch.zeros(1, device="cuda") for _ in range(5)]
+    t = [Tensor.from_numpy(np.zeros(1, dtype=np.float32), device=0) for _ in range(5)]
     # out, a, b, c, d, dim_size_in x4, dim_size_out, dim_prod_post, dim_offset x4, total_elements x4
     args = [t[0], t[1], t[2], t[3], t[4], 8, 8, 8, 8, 32, 1024, 0, 8, 16, 24, BIG, SMALL, SMALL, SMALL]
     kernel.warmup(*args, BLOCK_X=1024, grid=(1, 4))
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="a CUDA device runs the kernel")
+@pytest.mark.skipif(gpu_backend() is None, reason="a device runs the kernel")
 def test_one_element_inputs_take_the_constexpr_form_and_still_run():
     """Triton specialises a scalar equal to 1 as a constexpr Python int: a cast
     placed inside the branches broke on it ('int' object has no attribute 'to',
     Flex.1-alpha's new arm, 2026-09-25). The selection must accept every form."""
-    import numpy as np
-    from nbxtensor.tensor import Tensor
-    g = lambda x: Tensor.from_numpy(x).to("cuda")
+    g = lambda x: Tensor.from_numpy(x, device=0)
     one, two = np.array([1.5], dtype=np.float32), np.array([-2.0], dtype=np.float32)
     assert np.array_equal(_nt.cat([g(one), g(two)], dim=0).to("cpu").numpy(), np.concatenate([one, two]))
     assert np.array_equal(_nt.stack([g(one), g(two)], dim=0).to("cpu").numpy(), np.stack([one, two], 0))

@@ -10,17 +10,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-if not torch.cuda.is_available():
-    pytest.skip("needs a CUDA device", allow_module_level=True)
+from nbxtensor.backend.runtime import gpu_backend
 
-from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor._impl.ops import wrappers as W  # noqa: E402
+if gpu_backend() is None:
+    pytest.skip("needs a device", allow_module_level=True)
+
+from nbxtensor.ops import launch_keys as LK
 import nbxtensor as _nbx
 import nbxtensor.nn.functional as _nbx_nn_f
-from nbxtensor.tensor import Tensor  # noqa: E402
+from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
+from nbxtensor.ops.autotune_cache import key_of
 
 F32, F16 = DType.float32, DType.float16
 
@@ -40,7 +40,7 @@ def _capture(monkeypatch, tuner):
 
 
 def _t(shape, dt):
-    x = Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32), device=0)
     return x if dt == F32 else x.to(dt)
 
 
