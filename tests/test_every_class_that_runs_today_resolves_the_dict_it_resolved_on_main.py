@@ -76,6 +76,12 @@ _REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")
 #: move.
 _ADDED_COMPLETION_BOUND = (("autotune", "completion_bound_s"), 60)
 
+#: Named, justified difference since main e39aa252a736: Volta's device file states `gemv_rows.max_rows` (8), how far above
+#: 4 rows `mm` still runs as one weight-once GEMV launch (`launch_keys.gemv_rows_max`; absent = 4). Popped from now's side
+#: for these capabilities and it must be 8; nothing else may move.
+_ADDED_GEMV_ROWS_CAPABILITIES = frozenset({"7.0", "7.2"})
+
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -99,6 +105,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
         for path in _ADDED_SCREEN_KEYS:
             assert _pop(profile, path) is not None, (capability, path)
+    if capability in _ADDED_GEMV_ROWS_CAPABILITIES:
+        assert _pop(profile, ("gemv_rows", "max_rows")) == 8, capability
+        assert profile.pop("gemv_rows") == {}, capability
     main = then["profile"]
     if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
         main = copy.deepcopy(main)

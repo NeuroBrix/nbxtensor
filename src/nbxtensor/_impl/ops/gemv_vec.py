@@ -95,6 +95,7 @@ def gemv_vec_kernel(
     tl.store(C_ptr + offs_n * stride_cn, acc, mask=mask_n)
 
 
+@kernel_identity("gemv_vec.row_term")
 @triton.jit
 def _row_term(a, B_ptr, row, stride_bm, offs_k, mask_k, BLOCK_N: tl.constexpr, K_SUB: tl.constexpr):
     """One activation row's contribution of one K sub-chunk to the output rows of the weight tile `a`: the fixed-order
@@ -124,7 +125,7 @@ def gemv_rows_kernel(
     scalars-per-output (`acc0` .. `acc7`), never one tile masked by row, so an add is exactly the one of its GEMV."""
     tl.static_assert(BLOCK_K >= K_SUB, "gemv_rows: BLOCK_K must be at least K_SUB")
     tl.static_assert(BLOCK_K % K_SUB == 0, "gemv_rows: BLOCK_K must be a whole multiple of K_SUB")
-    tl.static_assert(ROWS >= 2 and ROWS <= 8, "gemv_rows: 2 to 8 rows")
+    tl.static_assert((ROWS >= 2) & (ROWS <= 8), "gemv_rows: 2 to 8 rows")
     pid = tl.program_id(0).to(tl.int64)
     offs_n = pid * BLOCK_N + tl.arange(0, BLOCK_N)
     mask_n = offs_n < N
