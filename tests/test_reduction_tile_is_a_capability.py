@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import pytest
 
+from nbxtensor.backend.runtime import gpu_backend
+
 
 def test_every_known_backend_has_a_row():
     from nbxtensor.backend.capabilities import _BACKEND_REDUCE_TILE_MAX, _BACKEND_TRAPS_ON_DEVICE_ASSERT
@@ -49,7 +51,6 @@ def test_the_clamp_shrinks_only_block_n_and_keeps_the_product_legal(monkeypatch)
     Over the cap: BLOCK_M kept (it sets the row grid), BLOCK_N shrunk so the
     product fits. Under it: untouched. The product must never exceed the cap.
     """
-    import nbxtensor._impl.ops.wrappers as W
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor._impl.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
 
@@ -75,10 +76,7 @@ def test_a_backend_without_a_row_refuses():
 
 # ── the numerical verdict: the clamped tile computes the right norm ─────────
 
-import sys                                                          # noqa: E402
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="the clamp path of this platform")
+@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm():
     """Shrinking BLOCK_N must change the numbers by nothing but float order.
 
@@ -105,7 +103,7 @@ def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm():
         f"lowers but computes the wrong norm is the outcome this guards")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="the clamp path of this platform")
+@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 def test_weight_norm_with_the_clamped_tile_matches_the_float64_norm():
     """weight_norm's tile is 64x256 = 16384 (Kokoro's wall), a different
     kernel and constant from l2_norm's 8192 -- same clamp helper. The norm it

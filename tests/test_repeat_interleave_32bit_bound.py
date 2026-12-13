@@ -15,11 +15,11 @@ Runnable: PYTHONPATH=src python3 -m pytest \
 """
 from __future__ import annotations
 
-import ast
-import sys
 from pathlib import Path
 
 import pytest
+
+from nbxtensor.backend.runtime import gpu_backend
 
 
 def test_the_loop_bound_is_cast_to_int32():
@@ -30,10 +30,10 @@ def test_the_loop_bound_is_cast_to_int32():
     src = Path(R.__file__).read_text()
     assert ".to(tl.int32)" in src, (
         "the loop bound `repeats` must be cast to i32; a 64-bit scf.for bound "
-        "hangs the induction lowering of this platform")
+        "hangs the Metal induction lowering")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="the 64-bit bound refusal is this platform's")
+@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 def test_repeat_interleave_matches_numpy_repeat():
     import numpy as np
     from nbxtensor._impl.ops import shape_wrappers as _nbx_shape_wrappers

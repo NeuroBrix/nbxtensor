@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import pytest
 
+from nbxtensor.backend.runtime import gpu_backend
+
 
 def _table():
     from nbxtensor.backend.capabilities import _BACKEND_FA_MIN_TILE
@@ -57,7 +59,6 @@ def test_a_backend_without_a_row_refuses(monkeypatch):
     """The row is the answer; its absence is a refusal, never a default.
     The live backend is made one no table can have: on a CUDA machine a table
     with a cuda row answers (merge of 2026-09-13, semantic conflict)."""
-    from nbxtensor import tensor as nt
     import nbxtensor.backend.runtime as _nbx_runtime
     from nbxtensor.backend.capabilities import _backend_capability
     monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "no-such-backend")
@@ -82,6 +83,7 @@ def test_the_wrapper_reads_the_table_rather_than_a_literal():
         "literal floor")
 
 
+@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 def test_the_floor_survives_the_profile_ceiling():
     """The ceiling clamps, the floor holds, and the floor wins.
 
@@ -99,12 +101,7 @@ def test_the_floor_survives_the_profile_ceiling():
     call carries -- in seconds, after three model rounds of half an hour
     each had only shown the refusal's text.
     """
-    import sys
-
-    if sys.platform != "darwin":
-        pytest.skip("the floor that conflicts with the profile row is this platform's")
     import numpy as np
-    from nbxtensor._impl.ops import wrappers as W
     from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor import Tensor
 
