@@ -706,10 +706,10 @@ def mm(a, b, _epilogue: int = 0) :
         b = b.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
-    # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
-    # inputs to fp32 for overflow protection. Otherwise tl.dot silently
-    # casts fp32 → fp16 HMMA → saturates at ±65504 → NaN/Inf cascade.
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
+    # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, on a
+    # device whose default fp32 dot is TF32 (`fp32_dot.tf32_default`), for an operand that is or is promoted to fp32.
+    ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
     # Phase 1.5 autotune: BLOCK_*/GROUP_M/num_warps/num_stages chosen
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses
     # META lambda so autotune-selected blocks drive the launch shape.
@@ -820,7 +820,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     if not allow_strided_b:
         b = b.contiguous()
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, False, promote_b, _core._compute().native_bf16)
 
     # Match mm() - sync Triton driver to a's device immediately before launch.
     # _nt.empty(...) above can cudaSetDevice without updating Triton's
@@ -1014,7 +1014,7 @@ def addmm(bias, a, b,
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
     # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
     bands = [(0, M)]

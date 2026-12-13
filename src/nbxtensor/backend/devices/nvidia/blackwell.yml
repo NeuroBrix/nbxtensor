@@ -110,6 +110,14 @@ autotune_screen_rtol:
 # silent.
 autotune_screen_max_bytes: 33554432
 
+# fp32 dot (`ops/launch_keys.ieee_dot`): true where `tl.dot` on fp32 operands takes a reduced-precision path (TF32, 10-bit
+# mantissa) unless `input_precision="ieee"` is asked. SOURCE: Triton's lowering of a fp32 tl.dot to `mma ... tf32` at sm_80 and
+# above, read in the PTX of an offline compile at sm_80 and sm_89 (0 fma.rn.f32 by default, 256 with input_precision ieee).
+# Absent on a device file = its default fp32 dot is strict (read for Volta, Apple, and the AMD files that state nothing). The
+# GEMM kernels then run strict where it is true, and the census keys them so.
+fp32_dot:
+  tf32_default: true
+
 autotune:
   # a sweep candidate whose compile does not end within this bound is excluded and kept, never a hang
   # (backend/compile_bound.py): every class that compiles Triton kernels states it at its source;
