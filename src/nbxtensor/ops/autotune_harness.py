@@ -809,7 +809,7 @@ def _residual_rms_norm(k):
     oracle = None
     if k.values:
         summed = F.f64(x) + F.f64(r)
-        oracle = F.rownorm_oracle(F.oracle_rows(summed), w, None, False)
+        oracle = F.rownorm_oracle(F.oracle_rows(summed), w, None, False, round_to=w_dt if w_dt in ("fp16", "bf16") else None)
     xd, rd, wd = upload(x), upload(r), (upload(w) if has_w else None)
     del x, r
     return (lambda: fused_residual_rms_norm(xd, rd, wd, out_dtype=parse_dtype(o_dt))[0]), oracle, "out_ptr"

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.fused_adaln_modulate(x_normed, scale, shift)`: the adaLN modulation `x * (1 + scale) + shift` of a diffusion transformer block in one kernel, bit for bit the chain of the three ops it replaces (each step rounded to the stored dtype); `scale` and `shift` are `[B, C]`, `[B, 1.., C]` or `[C]`, anything else is refused by name.
 
 ### Fixed
+- The float64 reference of an RMS norm (`rownorm_oracle`, used by the autotune certifier) takes `round_to`: the normalised row is rounded to a half weight's dtype before the weight multiplies it, as the kernels do. The certifier's residual RMS norm family passes it for an fp16 or bf16 weight; a pure fp32 key and its tolerance are unchanged.
 - A compile worker that dies on an autotune candidate is logged and the candidate is asked once more on a fresh worker; a second death still raises, never an exclusion.
 - `cat` copies each input with one 64-bit division per element instead of one division and two moduli: along a middle dimension of a large tensor it is about twice as fast on a V100 (fp16 `(8, 32, 1024, 128)` along dim 2: 1.05 ms to 0.50 ms), and the output is byte-identical.
 - The element-wise proof worker no longer fails on Windows with `WinError 10038`: the wait for a worker's reply (and the worker's wait for its next job) reads the pipe on a reader thread instead of calling `select` on it, which Windows allows on sockets only.
