@@ -849,7 +849,7 @@ def conv2d_wrapper(
     _route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dil_h, dil_w, groups, out_nbx_dtype,
                               _ts.conv2d_band_bytes())
     if out is not None and _route in ("depthwise", "band"):
-        raise RuntimeError(f"conv2d out=: the {_route} route writes its own result — refused")
+        raise RuntimeError(f"conv2d out=: the {_route} route writes its own result - refused")
     if _route == "depthwise":
         if _NBX_CONV2D_TRACE:
             _log.debug(f"[CONV2D] DEPTHWISE path (g={groups})")
@@ -876,7 +876,7 @@ def conv2d_wrapper(
         if (tuple(out.shape) != (N, out_c, out_h, out_w) or bias is not None
                 or (out._dtype != out_dtype and out.dtype != out_dtype)):
             raise RuntimeError(f"conv2d out=: a {tuple(out.shape)} {out._dtype} view for a ({N}, {out_c}, {out_h}, "
-                               f"{out_w}) {out_dtype} result{' with a bias' if bias is not None else ''} — refused")
+                               f"{out_w}) {out_dtype} result{' with a bias' if bias is not None else ''} - refused")
         output = out
     else:
         output = _nt.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)

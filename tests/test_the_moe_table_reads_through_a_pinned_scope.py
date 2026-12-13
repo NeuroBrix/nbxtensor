@@ -105,7 +105,7 @@ def test_the_grouped_moe_kernel_matches_fp64_through_a_pinned_table():
     live = int((np.abs(got) > 0).sum())
     assert live == TOP_K * N, (
         f"only {live}/{TOP_K*N} outputs are nonzero: the expert table did not "
-        f"resolve — the silent-zeros defect, through a PINNED table")
+        f"resolve - the silent-zeros defect, through a PINNED table")
     assert float(rel.max()) < 5e-2, (
         f"the grouped MoE kernel diverges from the fp64 oracle through a "
         f"pinned table: max rel {rel.max():.3e}")

@@ -340,7 +340,7 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False):
     pv = _core._to_scalar(p) if isinstance(p, Tensor) else (2 if p is None else p)
     if float(pv) != 2.0:
         raise NotImplementedError(
-            f"aten::norm p={pv} unwired (DAC weight-norm uses p=2) — "
+            f"aten::norm p={pv} unwired (DAC weight-norm uses p=2) - "
             "follow-up P-TRITON-NORM-GENERAL-P.")
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 

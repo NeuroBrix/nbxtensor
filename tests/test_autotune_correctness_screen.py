@@ -82,7 +82,7 @@ def test_the_tolerance_comes_from_the_profile_not_the_code():
 
     profile = active_vendor_profile()
     if not profile:
-        pytest.skip("no hardware profile resolves here — the premise of this test "
+        pytest.skip("no hardware profile resolves here - the premise of this test "
                     "is what the profile says, and there is no profile to read")
     table = profile.get("autotune_screen_rtol")
     assert table, "the hardware profile declares no autotune_screen_rtol"

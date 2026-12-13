@@ -261,7 +261,7 @@ class PagedKVCache:
         and device lengths shift by the spilled count."""
         if self.host_spill is None:
             raise RuntimeError(f"ZERO FALLBACK: the sequence needs more than the card's {self.card_pages} pages of "
-                               f"{self.page_tokens} positions and this cache has no host spill — past the cache's reach")
+                               f"{self.page_tokens} positions and this cache has no host spill - past the cache's reach")
         if self.batch != 1:
             raise RuntimeError(f"ZERO FALLBACK: the mid-decode spill holds one sequence; this batch has {self.batch}")
         if self.fence is not None:
@@ -294,7 +294,7 @@ class PagedKVCache:
         """Positions up to `end` (exclusive) can be written: on the card after any spill."""
         if self.card_pages and end - self.spilled > self.card_pages * self.page_tokens:
             raise RuntimeError(f"ZERO FALLBACK: writing up to position {end} with {self.spilled} spilled and the card's "
-                               f"{self.card_pages} pages of {self.page_tokens} — a prefill chunk larger than the card's "
+                               f"{self.card_pages} pages of {self.page_tokens} - a prefill chunk larger than the card's "
                                f"pages (past the card's reach in one chunk: the plan's chunk must fit them)")
 
     def capacity_for(self, prompt_end: int) -> int:
@@ -309,7 +309,7 @@ class PagedKVCache:
         model's window, and a prompt reaching the window is the model's own limit, refused by name."""
         if self.window_ceiling and prompt_end >= self.window_ceiling:
             raise RuntimeError(f"Prompt length {prompt_end} reaches the model's context window "
-                               f"({self.window_ceiling} positions) — this is the model's own limit, not an engine budget.")
+                               f"({self.window_ceiling} positions) - this is the model's own limit, not an engine budget.")
         need = prompt_end + self.decode_budget if self.decode_budget else prompt_end + 1
         if self.window_ceiling:
             need = min(need, self.window_ceiling)
@@ -351,7 +351,7 @@ class PagedKVCache:
         from nbxtensor.backend.runtime import set_device
         from nbxtensor._impl.ops.paged_decode_attn import paged_kv_append_step_kernel
         if int(k.shape[2]) != 1:
-            raise RuntimeError(f"PagedKVCache.decode: {int(k.shape[2])} new positions — a decode step brings one")
+            raise RuntimeError(f"PagedKVCache.decode: {int(k.shape[2])} new positions - a decode step brings one")
         new_len = self.length + 1
         if layer_idx == 0 and new_len > self.spilled + len(self.tables[0].pages) * self.page_tokens:
             self._reserve(new_len)                              # past the request's reservation: one more page
@@ -547,7 +547,7 @@ class PagedKVCache:
     def tier_length(self) -> int:
         if self.spilled:
             raise RuntimeError(f"ZERO FALLBACK: the KV host tier reads a sequence whose first {self.spilled} positions "
-                               f"spilled mid-decode — a spilled conversation is not parked")
+                               f"spilled mid-decode - a spilled conversation is not parked")
         return self.length
 
     def _require_all_layers_placed(self) -> None:

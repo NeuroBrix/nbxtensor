@@ -388,7 +388,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
         raise NotImplementedError(
             "quantized mm without the graph-side transpose marker is "
             "outside the v1 contract (the packed layout is [K, N]; "
-            "the container's linear always transposes) — named follow-up.")
+            "the container's linear always transposes) - named follow-up.")
     a = _core._ensure_cuda(a)
     K, N = qt.shape
     M = a.shape[0] if a.ndim == 2 else 1
@@ -978,7 +978,7 @@ def addmm(bias, a, b,
     # have said itself (2026-09-23, the two PixArt -MS containers).
     if K != K2:
         raise AssertionError(
-            f"addmm shape mismatch: ({M}, {K}) @ ({K2}, {N}) — the contracted "
+            f"addmm shape mismatch: ({M}, {K}) @ ({K2}, {N}) - the contracted "
             f"dimension differs, {K} against {K2}")
 
     if M <= 4:
@@ -1201,7 +1201,7 @@ def baddbmm_wrapper(
     _, K2, N = batch2.shape
     if K != K2:
         raise AssertionError(
-            f"baddbmm shape mismatch: ({B}, {M}, {K}) @ (..., {K2}, {N}) — the "
+            f"baddbmm shape mismatch: ({B}, {M}, {K}) @ (..., {K2}, {N}) - the "
             f"contracted dimension differs, {K} against {K2}")
 
     output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)

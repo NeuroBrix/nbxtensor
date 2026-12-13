@@ -76,7 +76,7 @@ def _require_room():
     free = _cuda_free_bytes()
     if free < NEEDED_BYTES:
         pytest.skip(
-            f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on one card — {LIVE_TENSORS} "
+            f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on one card - {LIVE_TENSORS} "
             f"fp16 tensors of {ROWS * COLS:,} elements plus headroom; "
             f"{free / 2 ** 30:.1f} GB free")
 

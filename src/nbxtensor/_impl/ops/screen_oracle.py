@@ -323,7 +323,7 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
         try:
             return _gdr_rows.ROWS[name](named, rows, _slice_reader)
         except (KeyError, TypeError, ValueError) as exc:
-            set_last_refusal(f"{name}: the row-windowed oracle refused — {exc}")
+            set_last_refusal(f"{name}: the row-windowed oracle refused - {exc}")
             return None
     entry = _conv.ROW_ORACLES.get(name)
     if entry is None:
@@ -340,7 +340,7 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
             raise ValueError("its weight could not be read here")
         return entry.rows(named, _slab_reader(x, entry.input_shape(named)), weight, rows)
     except (KeyError, TypeError, ValueError) as exc:
-        set_last_refusal(f"{name}: the row-windowed oracle refused — {exc}")
+        set_last_refusal(f"{name}: the row-windowed oracle refused - {exc}")
         return None
 
 
@@ -432,7 +432,7 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
     if bad:
         set_last_refusal(
             f"the fp64 reference is not finite ({bad} of {sum(r.size for r, _ in written.values())} "
-            f"elements NaN or Inf), so it cannot adjudicate any candidate — "
+            f"elements NaN or Inf), so it cannot adjudicate any candidate - "
             f"the operands read for this key were themselves not finite")
         announce_no_oracle(name, key, why=last_refusal())
         return None
@@ -559,7 +559,7 @@ def announce_no_oracle(kernel_name: str, key, why: str = "no oracle is registere
         return
     _ANNOUNCED.add(token)
     _log.debug(f"[AUTOTUNE_ORACLE] {kernel_name}: screening at key {key} on the "
-               f"CONSENSUS ALONE — {why}. A consensus cannot see a defect that is "
+               f"CONSENSUS ALONE - {why}. A consensus cannot see a defect that is "
                f"in the backend's emission, because every candidate then shares it "
                f"and the vote is unanimous (measured: addmm wrong by 1e9 with a "
                f"unanimous vote, 2026-09-11).")

@@ -216,7 +216,7 @@ class CapturedPlan:
             if n_nodes.value != len(records):
                 raise GraphReplayError(
                     f"captured node count {n_nodes.value} != "
-                    f"{len(records)} recorded actions — capture lost "
+                    f"{len(records)} recorded actions - capture lost "
                     f"or merged nodes")
             if api.inst_flags:
                 _ck(api.instantiate(ctypes.byref(self.gexec), self.graph,

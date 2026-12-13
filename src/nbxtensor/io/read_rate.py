@@ -190,7 +190,7 @@ def workers_for(directory, witness_dir=None, max_workers: Optional[int] = None,
     from pathlib import Path
     if not can_bypass_the_cache():
         raise RuntimeError(f"ZERO FALLBACK: no uncached read-rate measure on this system ({sys.platform}: no way to "
-                           f"read past the page cache) — no worker count is assumed")
+                           f"read past the page cache) - no worker count is assumed")
     root = Path(directory)
     max_workers = max_workers or os.cpu_count() or 1
     files = [str(p) for p in sorted(root.glob(pattern), key=lambda p: -p.stat().st_size)[:4]]
@@ -226,7 +226,7 @@ def workers_for(directory, witness_dir=None, max_workers: Optional[int] = None,
                 raise RuntimeError(
                     f"ZERO FALLBACK: no stable read-rate measure on {mount_of(files[0])} up to {available >> 20} MiB per "
                     f"trial ({'; '.join(tried)}): another reader on the storage? measure again on a quiet machine "
-                    f"(tools/measure_io_workers.py) — no worker count is assumed")
+                    f"(tools/measure_io_workers.py) - no worker count is assumed")
             size *= 4
     finally:
         if witness is not None:

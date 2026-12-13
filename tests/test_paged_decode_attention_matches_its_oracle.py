@@ -182,4 +182,4 @@ def test_a_launch_sized_at_an_earlier_length_still_reads_every_position():
     got = _d2h(out).astype(np.float64).reshape(1, h, d)
     ref = _ref(q, ks, vs, 1.0 / np.sqrt(d))
     err = float(np.abs(got - ref).max() / np.abs(ref).max())
-    assert err < BOUND, f"sized at {stale} for {T} positions: relative error {err:.2e} — the newest positions unread"
+    assert err < BOUND, f"sized at {stale} for {T} positions: relative error {err:.2e} - the newest positions unread"

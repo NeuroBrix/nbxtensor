@@ -229,7 +229,7 @@ def gemm_rows(key: tuple, dts, unit_keyed: bool = False) -> int:
     m = LK.gemm_row_representative(int(key[0]), a, b, unit_keyed)
     if m is None:
         raise ValueError(f"no row count forms the GEMM key {key}: the matrix unit takes every M of bucket {key[0]} "
-                         f"— a census defect, the key should not exist")
+                         f"- a census defect, the key should not exist")
     return m
 
 
@@ -248,7 +248,7 @@ def conv_widths(key: tuple, x_dt: str, w_dt: str) -> Tuple[int, int]:
     rep = LK.conv_width_representative(n, h, w, co, oh, kw, sw, pw, dw, groups, x, wd, kh)
     if rep is None:
         raise ValueError(f"no width forms the conv key {key}: the matrix unit takes every width of its W bucket "
-                         f"— a census defect, the key should not exist")
+                         f"- a census defect, the key should not exist")
     return rep
 
 
@@ -1130,7 +1130,7 @@ class LaunchUnderTest:
         if idx is None or idx >= len(args):
             raise RuntimeError(f"{label}: output argument {out_name!r} not among the kernel's arguments")
         if L._writable_buffers(args) is None:
-            raise RuntimeError(f"{label}: a strided view among the arguments — not certifiable")
+            raise RuntimeError(f"{label}: a strided view among the arguments - not certifiable")
         self.tuner, self.args, self.kwargs, self.out = tuner, args, kwargs, args[idx]
         self._span = (int(self.out.data_ptr()), int(self.out.nbytes()))
         self._label, self._also_spans, self._out_name = label, [], out_name

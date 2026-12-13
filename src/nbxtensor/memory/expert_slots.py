@@ -66,7 +66,7 @@ class ExpertSlotStore:
             if not isinstance(t, Tensor):
                 raise RuntimeError(
                     f"ZERO FALLBACK: the expert store copies dense Tensor experts; got {type(t).__name__} "
-                    "(a quantized expert carries packed weights + scales — not this store's geometry)")
+                    "(a quantized expert carries packed weights + scales - not this store's geometry)")
         self._shape = tuple((tuple(t.shape), t.nbx_dtype) for t in like)
         DA.set_device(self.device_idx)
         self._stream = 0
@@ -132,7 +132,7 @@ class ExpertSlotStore:
                         or (tuple(t.shape), t.nbx_dtype) != self._shape[i] or not t.is_pinned):
                     raise RuntimeError(
                         f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is not a contiguous page-locked host "
-                        f"expert of {self._shape[i]} — the card reads its misses from page-locked host memory")
+                        f"expert of {self._shape[i]} - the card reads its misses from page-locked host memory")
                 self._host_np[i, li * self.n_experts + e] = t.data_ptr()
         self._host_tabs = tuple(Tensor.from_numpy(self._host_np[i], device=self.device_idx) for i in range(3))
         self._host_layers.add(layer)
@@ -322,7 +322,7 @@ class ExpertSlotStore:
                 f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                 f"{type(s).__name__} {tuple(getattr(s, 'shape', ()))} on "
                 f"{getattr(s, '_device', '?')}; {does} of "
-                f"{self._shape[i]} — one geometry per component")
+                f"{self._shape[i]} - one geometry per component")
 
     def _copy_in(self, layer, e: int, dst, src) -> None:
         """Expert `e`'s host projections copied into the slot `dst`, on the store's stream."""

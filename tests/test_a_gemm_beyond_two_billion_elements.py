@@ -83,7 +83,7 @@ def _require_room():
     free = _device_free_bytes()
     if free < NEEDED_BYTES:
         pytest.skip(
-            f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on the device — C is "
+            f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on the device - C is "
             f"{M * N * 2 / 2 ** 30:.1f} GB and A is {M * K * 2 / 2 ** 20:.0f} MB, "
             f"plus headroom; {free / 2 ** 30:.1f} GB free")
 
@@ -101,4 +101,4 @@ def test_rows_past_the_int32_boundary_hold_the_product():
         got = c[r:r + 1].contiguous().numpy().astype(np.float32)[0]
         assert np.allclose(got, ref[i], rtol=2e-2, atol=2e-1), (
             f"row {r} ({'past' if r >= FIRST_OVERFLOWING_ROW else 'before'} the int32 boundary at {FIRST_OVERFLOWING_ROW}): "
-            f"max |diff| {np.abs(got - ref[i]).max():.3g} — the store's offset arithmetic does not address this row")
+            f"max |diff| {np.abs(got - ref[i]).max():.3g} - the store's offset arithmetic does not address this row")

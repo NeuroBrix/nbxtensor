@@ -71,7 +71,7 @@ def test_the_tile_that_killed_the_a40_is_refused_on_its_own_budget():
     got = largest_tile_within_smem([TOO_BIG, FITS], _cost, SMEM["8.6"])
     assert got != TOO_BIG, (
         f"{TOO_BIG} costs {COST[TOO_BIG]} bytes and sm_86 declares "
-        f"{SMEM['8.6']} — it must not be offered")
+        f"{SMEM['8.6']} - it must not be offered")
     assert _cost(got) <= SMEM["8.6"]
 
 

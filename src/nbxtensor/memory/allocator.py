@@ -352,7 +352,7 @@ class DeviceAllocator:
                 seen = f"the process sees {DeviceAllocator.device_count()} device(s)"
             except DeviceQueryFailed as exc:
                 seen = f"and counting the devices was refused too: {exc}"
-            raise RuntimeError(f"set_device({device_id}) refused by the runtime (error {ret}) — {seen}")
+            raise RuntimeError(f"set_device({device_id}) refused by the runtime (error {ret}) - {seen}")
         # C2 cache maintenance: a runtime-only switch to a device other
         # than the cached one breaks the "runtime AND Triton both point
         # at the cached idx" invariant - invalidate so the next
@@ -752,7 +752,7 @@ class DeviceAllocator:
         measured = (getattr(spec, "measured", None) or {}) if spec is not None else {}
         if "vmm_chunk_bytes" not in measured:
             raise RuntimeError(
-                f"ZERO FALLBACK: the hardware profile states no measured `vmm_chunk_bytes` for device {dev} — the "
+                f"ZERO FALLBACK: the hardware profile states no measured `vmm_chunk_bytes` for device {dev} - the "
                 f"expandable pool's chunk is measured at the first launch on this machine (facts_probe."
                 f"vmm_chunk_bytes, written into the generated profile); a committed profile records it from that tool")
         return int(measured["vmm_chunk_bytes"] or 0)
@@ -1307,7 +1307,7 @@ class DeviceAllocator:
             # Finalizer context - raising here cascades through GC; a
             # LOUD print preserves the sticky-error surfacing site.
             _log.error(f"[NBX-CUDA-ERROR] cudaFree rc={_rc} ptr={ptr:#x} "
-                       f"dev={alloc_dev} — sticky async error surfaced at "
+                       f"dev={alloc_dev} - sticky async error surfaced at "
                        f"this free; the fault is at or before it.")
         nbytes = DeviceAllocator._cuda_ptr_size.pop(ptr, None)
         DeviceAllocator._range_del(ptr)
@@ -1640,7 +1640,7 @@ class DeviceAllocator:
             if _rc not in (None, 0):
                 raise RuntimeError(
                     f"cudaMemcpy failed rc={_rc} (kind={kind}, "
-                    f"nbytes={nbytes}) — CUDA errors are STICKY: this is "
+                    f"nbytes={nbytes}) - CUDA errors are STICKY: this is "
                     f"the first CHECKED call after the poisoning site, "
                     f"not necessarily the fault itself.")
 
@@ -1669,7 +1669,7 @@ class DeviceAllocator:
                 from nbxtensor.backend.faults import DeviceStatusError
                 raise DeviceStatusError(
                     f"deviceSynchronize failed rc={_rc} on current device "
-                    f"{DeviceAllocator.get_device()} — sticky async error "
+                    f"{DeviceAllocator.get_device()} - sticky async error "
                     f"surfaced at this sync; the fault is at or before it.", sync_name, int(_rc))
         # The portable half of the same contract: a backend that does not
         # honour `tl.device_assert` reports through the fault channel, and
@@ -2028,7 +2028,7 @@ class DeviceAllocator:
         if ret != 0:
             DeviceAllocator.clear_last_error()   # a refusal must not poison the next call
             raise RuntimeError(
-                f"event elapsed failed (error {ret}) — the usual cause is "
+                f"event elapsed failed (error {ret}) - the usual cause is "
                 f"two events recorded on DIFFERENT devices, which has no "
                 f"defined answer.")
         return float(out.value)

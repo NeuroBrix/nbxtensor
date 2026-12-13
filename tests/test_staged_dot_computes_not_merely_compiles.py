@@ -299,7 +299,7 @@ def test_the_output_agrees_with_the_fp64_oracle(blocks):
             f"config {blocks} failed with something the seam cannot certify as "
             f"a refusal: {type(exc).__name__}: {exc}\n"
             f"If this backend names no refusal type, that is the defect to fix "
-            f"— not this assertion.")
+            f"- not this assertion.")
         pytest.skip(f"config {blocks} is refused at codegen, not servable: "
                     f"{str(exc).splitlines()[0][:120]}")
 

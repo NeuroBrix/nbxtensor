@@ -135,7 +135,7 @@ def threads() -> int:
 def set_threads(n: Optional[int]) -> None:
     """Set the pool's size (an int >= 1); `None` restores the library's measurement. The running pool is replaced."""
     if n is not None and (not isinstance(n, int) or n < 1):
-        raise ValueError(f"set_threads: {n!r} — a pool holds one thread or more")
+        raise ValueError(f"set_threads: {n!r} - a pool holds one thread or more")
     with _LOCK:
         if n is None:
             _STATE.pop("threads", None)

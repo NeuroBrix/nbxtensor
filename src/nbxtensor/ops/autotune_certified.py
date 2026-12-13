@@ -193,7 +193,7 @@ def key_dtypes(key: tuple) -> List[str]:
                 f"dtype, and every string a key carries is one.\n"
                 f"  Known: {', '.join(_DTYPES)}.\n"
                 f"  Dropping it would shift every operand after it and synthesise the wrong "
-                f"dtype for the wrong argument — which reads as an UNREACHABLE key and hides "
+                f"dtype for the wrong argument - which reads as an UNREACHABLE key and hides "
                 f"a real miss.")
         out.append(str(k))
     return out
@@ -849,7 +849,7 @@ def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dic
     cls = proof_memory_gb(cert.get("proof"))
     if cls is None:
         raise ValueError("the certification's proof does not say which card's memory it was made on "
-                         "(no machine.device.memory_mb): refused — an entry without a memory class is served to no card")
+                         "(no machine.device.memory_mb): refused - an entry without a memory class is served to no card")
     stale = [k for k, e in entries.items() if entry_epochs(e) - {BITS_EPOCH}]
     for k in stale:
         del entries[k]      # proven under another bits epoch: refused at load whole, so dropped on purpose, not kept
@@ -1339,7 +1339,7 @@ def validate_generator_aliases(doc: Any, profile_dir: Path) -> List[str]:
         if froms.count(froms[i]) > 1:
             problems.append(f"alias {i}: duplicate 'from' {froms[i]}")
         if tos[i] in froms:
-            problems.append(f"alias {i}: chain — its 'to' {tos[i]} is itself aliased (one hop only)")
+            problems.append(f"alias {i}: chain - its 'to' {tos[i]} is itself aliased (one hop only)")
         if tos[i] not in named:
             problems.append(f"alias {i}: no proof in {profile_dir} names its 'to' {tos[i]}")
     return problems
@@ -1377,7 +1377,7 @@ def _load(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -
                 _REFUSED[str(path)] = problems[0]
                 _log.warning("%s", f"[autotune] certified file REFUSED {path}: {problems[0]}"
                                    + (f" (+{len(problems) - 1} more)" if len(problems) > 1 else "")
-                                   + " — its keys sweep at runtime")
+                                   + " - its keys sweep at runtime")
         elif isinstance(doc, dict):
             entries = dict(doc["entries"])
     _LOADED[ident] = entries
@@ -1727,7 +1727,7 @@ def _not_served_because(raw: Dict[str, Any], here: Optional[int], refused: bool 
     said = ", ".join(f"{c} GB" for c in covered) or "no known memory class"
     if here is not None and here in covered and gen is not None and gen not in gens:
         return (f"certified for this card's {here} GB under {', '.join(gens) or 'no named generator'}, and this machine "
-                f"runs {gen}: not served — re-proven under it by `neurobrix autotune certify --reprove-generator`")
+                f"runs {gen}: not served - re-proven under it by `neurobrix autotune certify --reprove-generator`")
     if here is None:
         return f"certified for {said}, this card is of unknown memory, not served"
     if here not in covered and refused:
@@ -1735,7 +1735,7 @@ def _not_served_because(raw: Dict[str, Any], here: Optional[int], refused: bool 
                 f"another class's proof is not served")
     if gen is not None and gen not in gens:
         return (f"certified for {said} under {', '.join(gens) or 'no named generator'}, and this machine runs {gen}: "
-                f"not served — re-proven under it by `neurobrix autotune certify --reprove-generator`")
+                f"not served - re-proven under it by `neurobrix autotune certify --reprove-generator`")
     return f"certified for {said}, this card is {here} GB, not served"
 
 
@@ -1788,12 +1788,12 @@ def announce_missing(kernel_qual: str, tuner, key: tuple) -> None:
         raw = lookup(kernel_qual, tuner, key, ignore_switch=True, any_class=True)
         if raw is not None:
             here = executing_memory_gb(list((getattr(tuner, "nargs", None) or {}).values()) or None)
-            why = f" — {_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}"
+            why = f" - {_not_served_because(raw, here, _key_size_refused(prof, kernel_qual, key, here))}"
     except Exception as exc:                # the reason failed to compute: say that, never an empty reason
-        why = f" — (could not read what the directory holds for it: {exc})"
+        why = f" - (could not read what the directory holds for it: {exc})"
     _log.debug(f"[autotune] no certified setting for {kernel_qual} {output_dtype(tuner, key)} "
                f"({describe_key(tuner, key)}) on {where}{why}: sweeping at runtime with the consensus screen; the result is "
-               f"kept in {_local}, never in the engine's directory — `neurobrix autotune certify --profile "
+               f"kept in {_local}, never in the engine's directory - `neurobrix autotune certify --profile "
                f"{prof[1] if prof else '<profile>'}` certifies it")
 
 
@@ -1884,7 +1884,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
         if raw is not None and mcls is None:
             # a certification exists and this card's class is unknown: neither a
             # contradiction nor a clean pass - said, never dropped
-            _log.debug(f"[AUTOTUNE_SCREEN] UNADJUDICATED — {qual} {output_dtype(tuner, key)} "
+            _log.debug(f"[AUTOTUNE_SCREEN] UNADJUDICATED - {qual} {output_dtype(tuner, key)} "
                        f"({describe_key(tuner, key)}): the directory certifies this shape for "
                        f"{', '.join(f'{c} GB' for c in sorted(covered_memory_gbs(raw))) or 'no known memory class'} and the "
                        f"executing card's memory class is unknown, so the runtime exclusion cannot be read against it.")
@@ -1901,7 +1901,7 @@ def report_contradictions(tuner, dropped) -> List[Dict[str, Any]]:
                "contradiction": True}
         found.append(rec)
         _CONTRADICTIONS.append(rec)
-        _log.warning(f"[AUTOTUNE_SCREEN] CONTRADICTION — {qual} {rec['dtype']} ({describe_key(tuner, key)}): the "
+        _log.warning(f"[AUTOTUNE_SCREEN] CONTRADICTION - {qual} {rec['dtype']} ({describe_key(tuner, key)}): the "
                    f"setting certified on {proof.get('date')} (deviation {proof.get('deviation')} vs the fp64 oracle, tolerance "
                    f"{proof.get('tolerance')}) is excluded by the runtime consensus (deviation {rec['runtime']['deviation']}). "
                    f"A finding to report: the certification and this run disagree.")

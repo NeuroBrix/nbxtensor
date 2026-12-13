@@ -55,10 +55,10 @@ def _tables() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], Dic
     for name, entry in dense.items():
         bits = entry.get("bits")
         if not isinstance(bits, int) or bits <= 0 or bits % 8:
-            raise ValueError(f"ZERO FALLBACK: {_SOURCE} gives dtype {name!r} {bits!r} bits — a dense "
+            raise ValueError(f"ZERO FALLBACK: {_SOURCE} gives dtype {name!r} {bits!r} bits - a dense "
                              f"dtype is a whole number of bytes")
         if entry.get("kind") not in _KINDS:
-            raise ValueError(f"ZERO FALLBACK: {_SOURCE} gives dtype {name!r} kind {entry.get('kind')!r} — one of "
+            raise ValueError(f"ZERO FALLBACK: {_SOURCE} gives dtype {name!r} kind {entry.get('kind')!r} - one of "
                              f"{', '.join(_KINDS)}")
     for name, entry in packed.items():
         for key in ("bits", "group_size", "scale_dtype", "min_dtype"):
@@ -92,7 +92,7 @@ def _dense_entry(dtype: Any) -> Tuple[str, Dict[str, Any]]:
         return name, dense[name]
     if name in packed:
         raise ValueError(f"ZERO FALLBACK: {name!r} is a packed encoding of {packed[name]['bits']} bits "
-                         f"per element ({_SOURCE}) and has no whole itemsize — its bytes are "
+                         f"per element ({_SOURCE}) and has no whole itemsize - its bytes are "
                          f"representation_bytes({name!r}, numel)")
     raise ValueError(f"ZERO FALLBACK: unknown dtype {dtype!r}: {_SOURCE} has no entry {name!r} "
                      f"(known: {', '.join(sorted(dense))}). Add it there with its source; no width "

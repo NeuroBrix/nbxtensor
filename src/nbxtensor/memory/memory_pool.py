@@ -291,7 +291,7 @@ class HostPinnedArena:
             return 0
         size = aligned(nbytes, self.ALIGNMENT)
         if self._offset + size > self._total:
-            raise RuntimeError(f"HostPinnedArena: {nbytes} bytes asked, {self._offset}/{self._total} used — the "
+            raise RuntimeError(f"HostPinnedArena: {nbytes} bytes asked, {self._offset}/{self._total} used - the "
                                f"sizing pass and the load disagree on a host weight's bytes")
         ptr = self._base_ptr + self._offset
         self._offset += size

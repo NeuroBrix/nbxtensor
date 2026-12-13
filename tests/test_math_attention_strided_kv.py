@@ -180,7 +180,7 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
     assert a == b, "strided K/V consumption changed the output bytes"
 
     assert copies["kv_sized"] == 0, (
-        f"{copies['kv_sized']} K/V-sized strided copies ran — the "
+        f"{copies['kv_sized']} K/V-sized strided copies ran - the "
         f"'strided' path materialised after all; the equivalence above "
         f"is vacuous")
     os.environ.pop("NBX_FORCE_MATH_ATTENTION", None)

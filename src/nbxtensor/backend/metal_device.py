@@ -121,7 +121,7 @@ def _declared_dispatch_fact(key: str) -> int:
     from nbxtensor._impl.ops.wrappers import _arch_dispatch_param
     value = _arch_dispatch_param(key, None)
     if value is None or int(value) <= 0:
-        raise RuntimeError(f"ZERO FALLBACK: the device file states no positive dispatch.{key} ({value!r}) — the Metal runtime "
+        raise RuntimeError(f"ZERO FALLBACK: the device file states no positive dispatch.{key} ({value!r}) - the Metal runtime "
                            f"does not invent one; declare it in nbxtensor/backend/devices/apple/<arch>.yml")
     return int(value)
 
@@ -182,7 +182,7 @@ class MetalRuntime:
                 "reaches Apple GPUs through pyobjc:\n"
                 "    pip install pyobjc-framework-Metal\n"
                 "It is a dependency of the Metal Triton backend, so this "
-                "usually means the backend itself is missing — see "
+                "usually means the backend itself is missing - see "
                 "nbxtensor.backend.metal_backend."
             ) from exc
 
@@ -194,7 +194,7 @@ class MetalRuntime:
         if device is None:
             raise BackendUnavailable(
                 "No Metal device. `MTLCreateSystemDefaultDevice()` returned "
-                "nil, so this process cannot reach a GPU at all — a headless "
+                "nil, so this process cannot reach a GPU at all - a headless "
                 "session or a virtualised host without GPU passthrough will "
                 "do this. NeuroBrix refuses rather than computing on the CPU "
                 "under a device name."

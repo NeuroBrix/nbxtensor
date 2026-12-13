@@ -133,7 +133,7 @@ def test_the_devices_and_their_totals_are_listed(runtime):
 def test_a_refusal_beside_a_refused_selection_is_said_not_raised_instead(runtime, monkeypatch):
     fake = runtime([5], refuse={("select", 4): 101, "count": 35})
     monkeypatch.setattr(A, "_rt", R)
-    with pytest.raises(RuntimeError, match=r"set_device\(4\) refused by the runtime \(error 101\) — and counting"):
+    with pytest.raises(RuntimeError, match=r"set_device\(4\) refused by the runtime \(error 101\) - and counting"):
         DeviceAllocator.set_device(4)
     assert fake.current == 0
 

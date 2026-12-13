@@ -260,8 +260,8 @@ def verify_driver_contract(driver, jit_fn, signature, constexprs,
     # -- the declared surface ------------------------------------------------
     check(isinstance(getattr(driver, "artifact_kind", None), str)
           and driver.artifact_kind,
-          "a driver must declare `artifact_kind` — the key of its artifact "
-          "in CompiledKernel.asm — so a cache cannot hand one backend "
+          "a driver must declare `artifact_kind` - the key of its artifact "
+          "in CompiledKernel.asm - so a cache cannot hand one backend "
           "another's binary")
     check(isinstance(getattr(driver, "wants_scratch_params", None), bool),
           "a driver must declare `wants_scratch_params`: whether its launch "

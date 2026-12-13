@@ -62,7 +62,7 @@ def _no_hardware_profile() -> bool:
 
 pytestmark = pytest.mark.skipif(
     _no_hardware_profile(),
-    reason="no hardware profile resolves here — these cells ask what the profile says")
+    reason="no hardware profile resolves here - these cells ask what the profile says")
 
 
 def _f32(values):
@@ -140,5 +140,5 @@ def test_the_cell_is_not_vacuous():
     kept = configs_agreeing_with_oracle([("deliberately_wrong", HALF_WRITTEN)],
                                         ORACLE, "float32")
     assert kept == [], (
-        "the predicate accepted a kernel that wrote half its output — it "
+        "the predicate accepted a kernel that wrote half its output - it "
         "cannot detect anything")

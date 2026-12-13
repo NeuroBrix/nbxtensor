@@ -143,7 +143,7 @@ def test_doctor_on_a_mac_without_triton_names_the_command(monkeypatch, capsys):
     monkeypatch.setattr(metal_backend, "triton_metal_available", lambda: False)
     assert main_mod.main(["doctor"]) == 1        # nothing can run yet: said by the exit status too (the reference Apple Silicon host, 04:21)
     assert capsys.readouterr().out.strip() == (
-        "Apple GPU found; Triton for Metal not installed — run: python -m nbxtensor install-metal")
+        "Apple GPU found; Triton for Metal not installed - run: python -m nbxtensor install-metal")
 
 
 def test_the_command_line_names_install_metal(capsys):

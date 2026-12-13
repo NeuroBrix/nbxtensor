@@ -69,7 +69,7 @@ def what_would_have_fit(oom, shape: Optional[Sequence] = None) -> str:
     total = getattr(oom, "driver_total", None)
     if total and requested > total:
         parts.append(
-            f"and no band split alone reaches it — the request of {_mb(requested)} "
+            f"and no band split alone reaches it - the request of {_mb(requested)} "
             f"exceeds the card's entire {_mb(total)}")
 
     return "; ".join(parts)

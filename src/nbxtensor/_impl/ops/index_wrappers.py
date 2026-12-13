@@ -713,7 +713,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
         raise NotImplementedError(
             "aten::index_put supports exactly one leading-dim index "
             f"tensor; got non-None at positions "
-            f"{[d for d, _ in non_none]} of {len(indices)} — k>=2 / "
+            f"{[d for d, _ in non_none]} of {len(indices)} - k>=2 / "
             "non-leading advanced indexing is unwired (follow-up "
             "P-INDEX-PUT-ADVANCED-GENERAL).")
     idx = non_none[0][1]
@@ -769,7 +769,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
                      DType.float32, DType.float64):
         raise NotImplementedError(
             f"aten::index_put index tensor must be integer, got "
-            f"{idx.dtype} — follow-up P-INDEX-PUT-ADVANCED-GENERAL.")
+            f"{idx.dtype} - follow-up P-INDEX-PUT-ADVANCED-GENERAL.")
 
     x = x.contiguous()
     idx = idx.contiguous()

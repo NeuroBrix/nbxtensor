@@ -82,7 +82,7 @@ def test_repeated_identical_calls_return_identical_bytes():
         seen.setdefault(out.tobytes(), []).append(i)
 
     assert len(seen) == 1, (
-        f"{len(seen)} distinct results in {REPS} identical calls — flash "
+        f"{len(seen)} distinct results in {REPS} identical calls - flash "
         f"attention is nondeterministic. Check for a store-then-load round trip "
         f"through global memory with no barrier between them.")
 

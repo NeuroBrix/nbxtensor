@@ -49,7 +49,7 @@ def test_this_machine_certifies_under_its_own_variant():
 def test_the_active_profile_is_the_exact_one_not_the_family():
     C.arch_smem_budget()
     assert C._ACTIVE_PROFILE.get("_exact") is True, (
-        "the family profile is serving this machine. It will run — an unknown "
-        "chip must — but a variant that HAS its own file should never reach "
+        "the family profile is serving this machine. It will run - an unknown "
+        "chip must - but a variant that HAS its own file should never reach "
         "the fallback, and the fallback announcement in the log is the only "
         "thing that would have told you.")

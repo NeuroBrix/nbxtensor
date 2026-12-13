@@ -70,7 +70,7 @@ def test_a_biased_conv_allocates_one_output_not_two():
 
     assert len(big) == 1, (
         f"a biased conv allocated {len(big)} output-sized blocks "
-        f"({[s >> 10 for s in big]} KiB) — the bias epilogue is allocating "
+        f"({[s >> 10 for s in big]} KiB) - the bias epilogue is allocating "
         f"a second full map again")
 
     # the law is unchanged: in-place bias equals conv-then-broadcast-add
@@ -98,5 +98,5 @@ def test_the_bias_is_cast_down_never_the_map_up():
     b = Tensor.from_numpy(rng.standard_normal(8).astype(np.float32))
     out = _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
     assert out._dtype == DType.bfloat16, (
-        f"the biased conv's output widened to {out._dtype} — the epilogue "
+        f"the biased conv's output widened to {out._dtype} - the epilogue "
         f"upcast the map instead of casting the bias")

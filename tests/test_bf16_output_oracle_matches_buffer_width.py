@@ -87,7 +87,7 @@ def test_bf16_conv_output_gets_a_matching_width_reference():
     # returned, one buffer, and it is the bf16 width of the output - not the
     # fp32 double that the missing `_NP["bf16"]` entry used to produce.
     assert ref is not None, (
-        "provider fell back to the consensus vote for a bf16 conv output — the "
+        "provider fell back to the consensus vote for a bf16 conv output - the "
         "reference width did not match the output buffer")
     assert len(ref) == 1
     assert len(ref[0]) == out_bits.nbytes, (

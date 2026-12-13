@@ -61,7 +61,7 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
         if graph_dtype not in _GRAPH_FLOAT_NAMES:
             raise ValueError(
                 f"amp_fp32_output_dtype: under bfloat16 compute the output follows the graph dtype, and "
-                f"{graph_dtype!r} is none of {sorted(_GRAPH_FLOAT_NAMES)} — the container's graph must state it")
+                f"{graph_dtype!r} is none of {sorted(_GRAPH_FLOAT_NAMES)} - the container's graph must state it")
         if graph_dtype != "bfloat16":
             return "float32"
         # a bfloat16 graph's own float32 island (`built`) keeps float32 unless the record narrows it, as under float16
@@ -72,5 +72,5 @@ def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: 
         if graph_dtype in _GRAPH_FLOAT_NAMES and graph_dtype not in _HALF_GRAPH_NAMES:
             return "float16" if narrowed else "float32"
         return "float16" if (safe or narrowed) else "float32"
-    raise ValueError(f"amp_fp32_output_dtype: compute dtype {compute_dtype!r} is not a half dtype — the cast-back "
+    raise ValueError(f"amp_fp32_output_dtype: compute dtype {compute_dtype!r} is not a half dtype - the cast-back "
                      f"rule exists for bfloat16 and float16 only")

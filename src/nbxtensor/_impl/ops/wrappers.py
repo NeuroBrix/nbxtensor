@@ -76,7 +76,7 @@ def _announce_floor_over_ceiling(clamped, taken, floor) -> None:
     _log.debug(f"[SDPA_TILE] the profile ceiling proposed {clamped} but this "
                f"backend's attention lowering refuses tile dimensions under "
                f"{floor}; using {taken}. The profile row promises a tile the "
-               f"backend will not lower — the row should be raised or scoped to "
+               f"backend will not lower - the row should be raised or scoped to "
                f"the template path that measured it.")
 
 
@@ -120,7 +120,7 @@ def _autotune_headroom_guard(launch):
                     _log.warning(f"[AUTOTUNE_HEADROOM] reclaim hook error: {hook_err}")
             _log.warning(f"[AUTOTUNE_HEADROOM] the autotune benchmark buffer was refused "
                        f"({str(exc).splitlines()[0][:90]}); pool flushed {freed / 2**20:.0f}MB, "
-                       f"reclaimers freed {reclaimed / 2**20:.0f}MB — retrying the launch once")
+                       f"reclaimers freed {reclaimed / 2**20:.0f}MB - retrying the launch once")
             return launch(*args, **kwargs)
     return _run
 

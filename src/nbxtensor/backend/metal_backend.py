@@ -467,7 +467,7 @@ def backend_compiler_class():
     if cls is None:
         raise BackendSelectionRefused(
             f"the Metal backend in force is {name!r} but {mod_name}.{attr} does not "
-            f"exist — this engine cannot patch a stage it cannot name.")
+            f"exist - this engine cannot patch a stage it cannot name.")
     return cls
 
 
@@ -665,6 +665,6 @@ def nbx_driver_module() -> str:
         f"Refusing to launch through another backend's driver: ours derives its "
         f"argument binding from the fork's MSL conventions, and on a kernel this "
         f"backend compiled that binds scalars to the wrong places WITHOUT failing "
-        f"— the kernel reads zeros and writes nothing. Correct-or-refuse: an "
+        f"- the kernel reads zeros and writes nothing. Correct-or-refuse: an "
         f"adapter for {name!r} is owed before it can be launched."
     )

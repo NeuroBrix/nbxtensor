@@ -256,7 +256,7 @@ if __name__ == "__main__":
     test_pack_roundtrip_and_rtn_bound()
     print("pack round-trip + RTN bound: PASS")
     test_fused_byte_equals_oracle()
-    print(f"BYTE GATE: fused == oracle on {len(SHAPES)} shapes — ALL PASS")
+    print(f"BYTE GATE: fused == oracle on {len(SHAPES)} shapes - ALL PASS")
     test_fused_byte_equals_oracle_at_occupancy_widths()
     print("BYTE GATE at occupancy widths (router/full-int4): PASS")
     test_occupancy_rule_resolves_vendor_config()

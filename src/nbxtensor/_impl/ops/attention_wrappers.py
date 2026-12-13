@@ -425,7 +425,7 @@ def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int:
     while _lk.sdpa_route(1, h, tq, tk, hd, hd, budget, rows, chunks, unit_flash=unit)[0] != "flash":
         h *= 2
         if h > (1 << 16):
-            raise ValueError(f"no head count takes the flash route at ({tq}, {tk}, {hd}) — a census defect")
+            raise ValueError(f"no head count takes the flash route at ({tq}, {tk}, {hd}) - a census defect")
     return h
 
 
@@ -808,7 +808,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
         raise ValueError(f"paged_decode_attention: q {list(q.shape)} against the pool {list(k_pool.shape)}")
     if page_tokens % PAGED_DECODE_SPLIT_ALIGN:
         raise ValueError(f"ZERO FALLBACK: the page of {page_tokens} positions is not a whole number of the largest tile "
-                         f"{PAGED_DECODE_SPLIT_ALIGN} ({PAGED_DECODE_TILE_CANDIDATES}) — a tile would straddle two pages")
+                         f"{PAGED_DECODE_SPLIT_ALIGN} ({PAGED_DECODE_TILE_CANDIDATES}) - a tile would straddle two pages")
     for name, t in (("block_table", block_table), ("seq_lens", seq_lens)):
         if t.nbx_dtype != DType.int32:
             raise ValueError(f"paged_decode_attention: {name} must be int32, got {t.nbx_dtype}")
@@ -1630,7 +1630,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             _log.debug(f"[flash] tile {(BLOCK_M, BLOCK_N)} "
                        + (f"needs {_need} bytes of shared memory and this device declares {_smem_budget}"
                           if _need is not None else "did not compile within the bound")
-                       + f" — using {_sel}")
+                       + f" - using {_sel}")
             BLOCK_M, BLOCK_N = _sel
             # Everything downstream that was derived from the proposed tile.
             seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M

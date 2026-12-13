@@ -20,7 +20,7 @@ def refuse(param_counts, function, params, names, trailing) -> None:
     expected = param_counts().get(int(function.value))
     if expected is not None and len(params) != expected:
         raise TypeError(f"NeuroBrix launcher: the kernel declares {expected} parameters, "
-                        f"{len(params)} given — refused, not launched")
+                        f"{len(params)} given - refused, not launched")
     from nbxtensor.memory.allocator import DeviceAllocator
     for i, (kind, value) in enumerate(params):
         if kind == "ptr" and value and not DeviceAllocator.holds(int(value)):
@@ -29,7 +29,7 @@ def refuse(param_counts, function, params, names, trailing) -> None:
             what = (f"parameter '{names[i]}'" if names and i < len(names)
                     else f"parameter #{i}")
             raise ValueError(f"NeuroBrix launcher: device address {int(value):#x} ({what}) was not "
-                             f"handed out by the allocator — refused, not launched")
+                             f"handed out by the allocator - refused, not launched")
 
 
 def dims(grid, block) -> Optional[Tuple[int, ...]]:

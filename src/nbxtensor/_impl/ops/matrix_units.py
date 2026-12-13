@@ -69,7 +69,7 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
                 raise ValueError(f"hardware profile: matrix_unit.{sec} warps_m {wm} does not divide the "
                                  f"{row['block_m']}-row tile's 16-row bands")
             if "head_dim_le" not in row:
-                raise ValueError(f"hardware profile: matrix_unit.{sec} row {row!r} names no head_dim_le — the head "
+                raise ValueError(f"hardware profile: matrix_unit.{sec} row {row!r} names no head_dim_le - the head "
                                  "dim its shared memory is priced at")
             if smem is not None:
                 # THE DOOR: the tiles the kernel stages by name (ops/flash_attention_m8n8k4.staged_shared_bytes) at
@@ -94,7 +94,7 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
         # ops/conv2d_m8n8k4.py reads a filter as one contiguous (C, R, S) run (w.stride(0) alone): a weight the
         # loader relaid channels-innermost would be read in the wrong order. Refused here, where the two
         # declarations meet, until that kernel takes the weight's four strides.
-        raise ValueError(f"hardware profile: matrix_unit with conv.weight_layout {layout!r} — the {UNIT['shape']} "
+        raise ValueError(f"hardware profile: matrix_unit with conv.weight_layout {layout!r} - the {UNIT['shape']} "
                          f"convolution reads KCRS weights only")
     if split and (not split.get("mm") or not split.get("operands")):
         raise ValueError("hardware profile: matrix_unit.fp32_split declares no mm tiles or no operands")
