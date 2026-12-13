@@ -1972,6 +1972,11 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     no_plan_key = (op_id, dev_idx, dt_id, shape_extra)
     if no_plan_key in _OP_NO_PLAN:
         return fn()
+    seen_ptrs = [int(t._data_ptr) + int(t._offset) * int(t._elem_size) for t in in_tensors]
+    if len(set(seen_ptrs)) != len(seen_ptrs):
+        # Two inputs share a buffer (sdpa(q, q, q), matmul(a, a)): the kernel's pointers cannot be told apart by value, so
+        # which slot takes which input on replay would be a guess. Run plainly; a call on distinct inputs records its own plan.
+        return fn()
     from nbxtensor.memory.allocator import DeviceAllocator as _DA
     watch = _ScratchRecorder() if _DA._interceptor is None else None
     if watch is not None:

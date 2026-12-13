@@ -1,0 +1,117 @@
+"""scaled_dot_product_attention replays from the native op plan on a device, with the bytes of the first call."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+
+def _device():
+    nbx = pytest.importorskip("nbxtensor")
+    from nbxtensor import device as D
+    try:
+        return nbx, D.Device.default()
+    except Exception:
+        pytest.skip("a device is required")
+
+
+def _qkv(nbx, dev, seed, shape=(2, 8, 256, 64)):
+    rng = np.random.default_rng(seed)
+    return [nbx.tensor(rng.normal(size=shape).astype(np.float16), device=dev) for _ in range(3)]
+
+
+def _hit(nbx, F, q, k, v, causal, scale_bits=0):
+    from nbxtensor.backend import launcher as L
+    res = F._NATIVE.op_sdpa_fast(nbx.Tensor, q, k, v, 1 if causal else 0, scale_bits, L._fast_op_stream()[0], 0)
+    return res
+
+
+def _sdpa(nbx, q, k, v, **kw):
+    from nbxtensor import nn
+    return nn.functional.scaled_dot_product_attention(q, k, v, **kw)
+
+
+@pytest.fixture
+def dev_nbx():
+    nbx, dev = _device()
+    from nbxtensor.backend import launcher as L
+    L.reset_caches()
+    return nbx, dev
+
+
+@pytest.mark.parametrize("causal", [False, True])
+def test_a_warm_sdpa_hits_the_plan_with_the_same_bytes(dev_nbx, causal):
+    import nbxtensor.nn.functional as F
+    nbx, dev = dev_nbx
+    q, k, v = _qkv(nbx, dev, 1)
+    first = _sdpa(nbx, q, k, v, is_causal=causal).numpy()
+    for _ in range(2):
+        again = _sdpa(nbx, q, k, v, is_causal=causal)
+    hit = _hit(nbx, F, q, k, v, causal)
+    if hit is None:
+        pytest.skip("this device records no native op plan for attention")
+    assert again.numpy().tobytes() == first.tobytes()
+    assert hit.numpy().tobytes() == first.tobytes()
+
+
+def test_a_custom_scale_keeps_its_own_plan(dev_nbx):
+    import struct
+    import nbxtensor.nn.functional as F
+    nbx, dev = dev_nbx
+    q, k, v = _qkv(nbx, dev, 2)
+    plain = _sdpa(nbx, q, k, v).numpy()
+    scaled = _sdpa(nbx, q, k, v, scale=0.05).numpy()
+    for _ in range(2):
+        again = _sdpa(nbx, q, k, v, scale=0.05)
+    assert again.numpy().tobytes() == scaled.tobytes()
+    assert scaled.tobytes() != plain.tobytes()
+    bits = struct.unpack("<q", struct.pack("<d", 0.05))[0]
+    hit = _hit(nbx, F, q, k, v, False, bits)
+    if hit is not None:
+        assert hit.numpy().tobytes() == scaled.tobytes()
+    assert _sdpa(nbx, q, k, v).numpy().tobytes() == plain.tobytes()
+
+
+def test_a_reset_drops_the_plan_and_the_next_call_is_the_same(dev_nbx):
+    import nbxtensor.nn.functional as F
+    from nbxtensor.backend import launcher as L
+    nbx, dev = dev_nbx
+    q, k, v = _qkv(nbx, dev, 3)
+    first = _sdpa(nbx, q, k, v).numpy()
+    _sdpa(nbx, q, k, v)
+    if _hit(nbx, F, q, k, v, False) is None:
+        pytest.skip("this device records no native op plan for attention")
+    L.reset_caches()
+    assert _hit(nbx, F, q, k, v, False) is None
+    assert L._OP_PLAN_KEEPALIVE == []
+    assert _sdpa(nbx, q, k, v).numpy().tobytes() == first.tobytes()
+
+
+def test_aliased_then_distinct_inputs_match_the_plain_result(dev_nbx):
+    nbx, dev = dev_nbx
+    q, k, v = _qkv(nbx, dev, 4)
+    ref_qqq = _sdpa(nbx, q, q, q).numpy()
+    ref_qkv = _sdpa(nbx, q, k, v).numpy()
+    from nbxtensor.backend import launcher as L
+    L.reset_caches()
+    for _ in range(3):
+        assert _sdpa(nbx, q, q, q).numpy().tobytes() == ref_qqq.tobytes()
+        assert _sdpa(nbx, q, k, v).numpy().tobytes() == ref_qkv.tobytes()
+    # matmul(a, a) then matmul(a, b)
+    a = nbx.tensor(np.random.default_rng(5).normal(size=(64, 64)).astype(np.float16), device=dev)
+    b = nbx.tensor(np.random.default_rng(6).normal(size=(64, 64)).astype(np.float16), device=dev)
+    ref_aa = nbx.matmul(a, a).numpy()
+    ref_ab = nbx.matmul(a, b).numpy()
+    L.reset_caches()
+    for _ in range(3):
+        assert nbx.matmul(a, a).numpy().tobytes() == ref_aa.tobytes()
+        assert nbx.matmul(a, b).numpy().tobytes() == ref_ab.tobytes()
+
+
+def test_a_call_with_several_launches_falls_back_to_the_plain_path(dev_nbx):
+    from nbxtensor.backend import launcher as L
+    nbx, dev = dev_nbx
+    q, k, v = _qkv(nbx, dev, 7, shape=(1, 2, 33, 64))
+    mask = nbx.tensor(np.zeros((33, 33), dtype=np.float16), device=dev)
+    ref = _sdpa(nbx, q, k, v, attn_mask=mask).numpy()
+    for _ in range(3):
+        assert _sdpa(nbx, q, k, v, attn_mask=mask).numpy().tobytes() == ref.tobytes()

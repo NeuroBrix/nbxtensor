@@ -270,6 +270,8 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
     monkeypatch.setattr(native, "register_metal_op_plan", lambda *args: recorded.append(("metal", args)))
 
     def _cuda_fn():
+        if launcher._OP_PLAN_RECORDER is None:
+            return out
         launcher._OP_PLAN_RECORDER.append((
             None, (1, 1, 1), (a, a, out), None,
             (0, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
@@ -277,13 +279,29 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
         return out
 
     try:
+        # aliased inputs are never recorded: which kernel slot takes which input would be a guess
         res1 = launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, a], _cuda_fn)
         assert res1 is out
+        assert recorded == []
+        b = nt._make_contig_tensor(0xD02000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+        b._owns_data = False
+
+        def _cuda_fn_distinct():
+            launcher._OP_PLAN_RECORDER.append((
+                None, (1, 1, 1), (a, b, out), None,
+                (0, 0xBEEF, 64, 1, 1, 0, (0, 0, 0), (0, 1, 2), (None, None, None)),
+            ))
+            return out
+
+        assert launcher.record_op_plan(3, 0, 0, (4, 4, 4, 4, 1), [a, b], _cuda_fn_distinct) is out
         assert len(recorded) == 1 and recorded[0][0] == "cuda"
         assert recorded[0][1][23] == [0, 1]
         assert recorded[0][1][24] == 2
+        recorded.clear()
 
         def _metal_fn():
+            if launcher._OP_PLAN_RECORDER is None:
+                return out
             launcher._OP_PLAN_RECORDER.append((
                 "metal", object(), 0xCAFE, 0,
                 [a._data_ptr, a._data_ptr, a._data_ptr, out._data_ptr],
@@ -293,9 +311,7 @@ def test_record_op_plan_aliased_inputs_cuda_and_metal(monkeypatch):
 
         res2 = launcher.record_op_plan(4, 0, 0, (0, 0), [a, a, a], _metal_fn)
         assert res2 is out
-        assert len(recorded) == 2 and recorded[1][0] == "metal"
-        assert recorded[1][1][23] == [0, 1, 2]
-        assert recorded[1][1][24] == 3
+        assert recorded == []
 
         assert native.op_rms_norm_fast(nt.Tensor, a, a, 0, 0, 0) is None
     finally:
@@ -472,3 +488,115 @@ def test_record_op_plan_metal_scratch_and_planless(monkeypatch):
     assert key not in launcher._OP_NO_PLAN
     launcher.record_op_plan(4, 0, 0, (9, 9), [a], _two)
     assert key in launcher._OP_NO_PLAN
+
+
+# --- the safety rules of a recorded plan (3114) -------------------------------------------------------------------------
+
+def _metal_fixture(monkeypatch):
+    import nbxtensor.backend.launcher as launcher
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    a = nt._make_contig_tensor(0xF00000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    a._owns_data = False
+    out = nt._make_contig_tensor(0xF01000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    out._owns_data = True
+    recorded = []
+    monkeypatch.setattr(native, "register_metal_op_plan", lambda *args: recorded.append(args))
+    launcher._OP_NO_PLAN.clear()
+    launcher._OP_NO_PLAN_TRIES.clear()
+    launcher._OP_PLAN_KEEPALIVE.clear()
+    return launcher, a, out, recorded
+
+
+def _record_with(launcher, a, out, extra_ptrs, *, allocated=(), freed=(), written=(), key=(7, 7)):
+    """One recorded Metal launch whose pointer list is [a, out, *extra_ptrs], with the allocator events given."""
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
+
+    def _fn():
+        for p, n in allocated:
+            DA._interceptor.allocated[p] = n
+        DA._interceptor.freed.update(freed)
+        DA._interceptor.written.update(written)
+        launcher._OP_PLAN_RECORDER.append((
+            "metal", object(), 0xCAFE, 0, [a._data_ptr, out._data_ptr, *extra_ptrs], b"\x01", (1, 1, 1), (32, 1, 1),
+        ))
+        return out
+
+    return launcher.record_op_plan(4, 0, 0, key, [a], _fn)
+
+
+def test_a_buffer_the_call_hands_out_is_not_scratch(monkeypatch):
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    _record_with(launcher, a, out, [0xF02000], allocated=[(0xF02000, 1024)], freed=[])
+    assert recorded == []
+
+
+def test_a_buffer_filled_inside_the_call_is_not_scratch(monkeypatch):
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    _record_with(launcher, a, out, [0xF02000], allocated=[(0xF02000, 1024)], freed=[0xF02000], written=[0xF02000])
+    assert recorded == []
+
+
+def test_one_scratch_buffer_in_two_slots_is_refused(monkeypatch):
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    _record_with(launcher, a, out, [0xF02000, 0xF02000], allocated=[(0xF02000, 1024)], freed=[0xF02000])
+    assert recorded == []
+
+
+def test_two_distinct_scratch_buffers_are_both_registered(monkeypatch):
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    _record_with(launcher, a, out, [0xF02000, 0xF03000],
+                 allocated=[(0xF02000, 1024), (0xF03000, 2048)], freed=[0xF02000, 0xF03000])
+    assert len(recorded) == 1
+    assert recorded[0][25] == [2, 3] and recorded[0][26] == [1024, 2048]
+
+
+def test_a_cached_bias_is_kept_alive_and_released_on_reset(monkeypatch):
+    import nbxtensor.tensor as nt
+    from nbxtensor._impl.ops import elementwise_wrappers as ew
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    bias = nt._make_contig_tensor(0xF04000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    bias._owns_data = False
+    monkeypatch.setitem(ew._zero_bias_cache, (0, 4, 4, DType.float16), bias)
+    _record_with(launcher, a, out, [0xF04000])
+    assert len(recorded) == 1
+    assert any(t is bias for t in launcher._OP_PLAN_KEEPALIVE)
+    launcher.reset_caches()
+    assert launcher._OP_PLAN_KEEPALIVE == []
+
+
+def test_a_planless_call_skips_the_recording(monkeypatch):
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    seen = []
+
+    def _fn():
+        seen.append(launcher._OP_PLAN_RECORDER)
+        return out
+
+    launcher._OP_NO_PLAN.add((4, 0, 0, (5, 5)))
+    assert launcher.record_op_plan(4, 0, 0, (5, 5), [a], _fn) is out
+    assert seen == [None] and recorded == []
+
+
+def test_aliased_inputs_are_run_plainly_and_a_distinct_call_records(monkeypatch):
+    import nbxtensor.tensor as nt
+    from nbxtensor.dtype.nbx_dtype import DType
+
+    launcher, a, out, recorded = _metal_fixture(monkeypatch)
+    b = nt._make_contig_tensor(0xF05000, (4, 4), (4, 1), DType.float16, "cuda", 0, 16, 2, 32)
+    b._owns_data = False
+    seen = []
+
+    def _fn():
+        seen.append(launcher._OP_PLAN_RECORDER)
+        launcher._OP_PLAN_RECORDER is not None and launcher._OP_PLAN_RECORDER.append(
+            ("metal", object(), 1, 0, [a._data_ptr, b._data_ptr, out._data_ptr], b"", (1, 1, 1), (1, 1, 1)))
+        return out
+
+    launcher.record_op_plan(3, 0, 0, (1,), [a, a], _fn)
+    assert seen == [None] and recorded == []
+    launcher.record_op_plan(3, 0, 0, (1,), [a, b], _fn)
+    assert len(recorded) == 1 and recorded[0][23] == [0, 1] and recorded[0][24] == 2
