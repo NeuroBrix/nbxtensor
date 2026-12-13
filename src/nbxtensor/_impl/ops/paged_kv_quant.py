@@ -1,4 +1,5 @@
-"""Native quantized PagedKVCache Triton kernels and wrappers (`int8` & `int4_asymmetric`).
+"""Native quantized PagedKVCache Triton kernels and wrappers (`int8`, `int4_asymmetric` & `fp8` e4m3fn: its kernels
+are in `paged_kv_fp8`, launched here with the int8 twins' signatures).
 
 Every kernel in this module is launched with a fixed config (zero `@triton.autotune`, zero `torch`).
 `int8` and `int4_asymmetric` use separate `@triton.jit` kernels so neither variant carries dead
@@ -20,20 +21,29 @@ from nbxtensor._impl.ops.paged_decode_attn import (
     PAGED_DECODE_TILE_CANDIDATES,
     paged_decode_splits,
 )
+from nbxtensor._impl.ops.paged_kv_fp8 import (
+    dequantize_fp8_numpy,
+    paged_decode_attn_split_quant_fp8_kernel,
+    paged_kv_append_quant_fp8_kernel,
+    paged_kv_append_step_quant_fp8_kernel,
+    paged_kv_gather_quant_fp8_kernel,
+)
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend, set_device
 from nbxtensor.dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 
-VALID_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric")
+VALID_KV_QUANT_MODES = ("none", "int8", "int4_asymmetric", "fp8")
+_FP8_NAMES = ("fp8", "fp8_e4m3", "fp8_e4m3fn", "float8_e4m3fn")      # the one float8 format the pool stores
 
 
 def validate_kv_quant_mode(mode: str, k_head_dim: int = 0, v_head_dim: int = 0) -> str:
-    """Validate `kv_quant`, refusing `2-bit`/`int2`, `fp8`, and odd head dims for `int4_asymmetric`."""
+    """Validate `kv_quant` (any name of float8 e4m3fn is `fp8`), refusing `2-bit`/`int2`, other float8 formats, and odd
+    head dims for `int4_asymmetric`."""
     norm = str(mode or "none").strip().lower()
     if norm in ("2-bit", "int2", "2bit"):
         raise ValueError("ZERO FALLBACK: 2-bit / int2 KV quantization is not supported")
-    if norm == "fp8":
-        raise ValueError("ZERO FALLBACK: fp8 KV quantization is not supported (no native float8_e4m3fn KV pool)")
+    if norm in _FP8_NAMES:
+        norm = "fp8"
     if norm not in VALID_KV_QUANT_MODES:
         raise ValueError(f"ZERO FALLBACK: unsupported kv_quant mode {mode!r}; expected {VALID_KV_QUANT_MODES}")
     if norm == "int4_asymmetric":
@@ -517,7 +527,8 @@ def paged_kv_append_quant(new_kv: Tensor, pool: Tensor, scale: Tensor, zp: Tenso
     n_tok, n_kv, _ = (int(x) for x in new_kv.shape)
     page_tokens = int(pool.shape[2])
     is_int4 = kv_quant == "int4_asymmetric"
-    block_d = max(16, triton.next_power_of_2((head_dim + 1) // 2))
+    is_fp8 = kv_quant == "fp8"
+    block_d = max(16, triton.next_power_of_2(head_dim if is_fp8 else (head_dim + 1) // 2))
     set_device(pool)
     if is_int4:
         paged_kv_append_quant_kernel[(n_tok, n_kv)](
@@ -528,7 +539,7 @@ def paged_kv_append_quant(new_kv: Tensor, pool: Tensor, scale: Tensor, zp: Tenso
             BLOCK_D=block_d, D=head_dim, num_warps=1,
         )
     else:
-        paged_kv_append_quant_int8_kernel[(n_tok, n_kv)](
+        (paged_kv_append_quant_fp8_kernel if is_fp8 else paged_kv_append_quant_int8_kernel)[(n_tok, n_kv)](
             new_kv, pool, scale, slot_mapping, page_tokens,
             new_kv.stride(0), new_kv.stride(1),
             pool.stride(0), pool.stride(1), pool.stride(2),
@@ -547,8 +558,9 @@ def paged_kv_append_step_quant(
     """Quantize and append one decode step of K/V tokens into paged pools."""
     batch = int(k_new.shape[0])
     is_int4 = kv_quant == "int4_asymmetric"
+    is_fp8 = kv_quant == "fp8"
     max_d = max(k_head_dim, v_head_dim)
-    block_d = max(16, triton.next_power_of_2((max_d + 1) // 2))
+    block_d = max(16, triton.next_power_of_2(max_d if is_fp8 else (max_d + 1) // 2))
     set_device(k_pool)
     if is_int4:
         paged_kv_append_step_quant_kernel[(batch, 1)](
@@ -566,7 +578,7 @@ def paged_kv_append_step_quant(
             NUM_KV_HEADS=num_kv_heads, num_warps=1,
         )
     else:
-        paged_kv_append_step_quant_int8_kernel[(batch, 1)](
+        (paged_kv_append_step_quant_fp8_kernel if is_fp8 else paged_kv_append_step_quant_int8_kernel)[(batch, 1)](
             k_new, v_new,
             k_pool, k_scale,
             v_pool, v_scale,
@@ -604,8 +616,9 @@ def paged_decode_attention_quant(
     groups = nheads // nheads_k
     bhq = batch * nheads
     is_int4 = kv_quant == "int4_asymmetric"
+    is_fp8 = kv_quant == "fp8"
     max_d = max(headdim, v_head_dim)
-    block_d = max(triton.next_power_of_2((max_d + 1) // 2), _fa_min_tile())
+    block_d = max(triton.next_power_of_2(max_d if is_fp8 else (max_d + 1) // 2), _fa_min_tile())
     split = paged_decode_splits(max(int(max_seq_len), 1))
     q2 = q.reshape(bhq, headdim)
     dev = f"{_gpu_backend()}:{q._device_idx}"
@@ -641,7 +654,7 @@ def paged_decode_attention_quant(
             num_warps=4,
         )
     else:
-        paged_decode_attn_split_quant_int8_kernel[(bhq, split)](
+        (paged_decode_attn_split_quant_fp8_kernel if is_fp8 else paged_decode_attn_split_quant_int8_kernel)[(bhq, split)](
             q2,
             k_pool, k_scale,
             v_pool, v_scale,
@@ -681,7 +694,8 @@ def paged_kv_gather_quant(
         raise ValueError(f"paged_kv_gather_quant: heads={heads} not divisible by num_kv_heads={num_kv_heads}")
     groups = heads // num_kv_heads
     is_int4 = kv_quant == "int4_asymmetric"
-    block_d = max(16, triton.next_power_of_2((head_dim + 1) // 2))
+    is_fp8 = kv_quant == "fp8"
+    block_d = max(16, triton.next_power_of_2(head_dim if is_fp8 else (head_dim + 1) // 2))
     dev = f"{_gpu_backend()}:{pool._device_idx}"
     out = _nt.empty((batch, heads, int(positions), head_dim), dtype=parse_dtype(out_dtype), device=dev)
     set_device(pool)
@@ -695,7 +709,7 @@ def paged_kv_gather_quant(
             GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
         )
     else:
-        paged_kv_gather_quant_int8_kernel[(batch, heads, int(positions))](
+        (paged_kv_gather_quant_fp8_kernel if is_fp8 else paged_kv_gather_quant_int8_kernel)[(batch, heads, int(positions))](
             pool, scale, block_table, out, page_tokens,
             pool.stride(0), pool.stride(1), pool.stride(2),
             scale.stride(0), scale.stride(1), scale.stride(2),
@@ -714,6 +728,8 @@ def dequantize_pages_numpy(
     dt = np.float16 if out_dtype == DType.float16 else np.float32
     if kv_quant == "int8":
         return (pool_np.astype(np.float32) * scale_np[..., None]).astype(dt)
+    if kv_quant == "fp8":
+        return dequantize_fp8_numpy(pool_np, scale_np, dt)
     if kv_quant == "int4_asymmetric":
         pk = pool_np.astype(np.int32)
         lo = (pk & 15).astype(np.float32)
