@@ -10,9 +10,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-
-pytestmark = pytest.mark.usefixtures("needs_device")
-
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor._impl.ops import wrappers as W
 from nbxtensor.tensor import Tensor
@@ -35,7 +32,7 @@ def _t(a, dt):
 @pytest.mark.parametrize("red", sorted(_FN))
 @pytest.mark.parametrize("shape,dim", [((4, 77, 768), -1), ((2, 64, 9, 9), 1), ((3, 5, 7), None)])
 @pytest.mark.parametrize("dt", [F32, F16])
-def test_the_launch_is_its_key(monkeypatch, red, shape, dim, dt):
+def test_the_launch_is_its_key(needs_device, monkeypatch, red, shape, dim, dt):
     import importlib
     K_ = getattr(importlib.import_module(f"nbxtensor._impl.ops.{red}"), f"{red}_forward_kernel")
     seen = []
@@ -54,7 +51,7 @@ def test_the_launch_is_its_key(monkeypatch, red, shape, dim, dt):
 
 @pytest.mark.parametrize("red", sorted(_FN))
 @pytest.mark.parametrize("shape,dim", [((3, 100000), -1), ((300, 33), -1), ((2, 4, 6), 1)])
-def test_the_values_are_the_reduction(red, shape, dim):
+def test_the_values_are_the_reduction(needs_device, red, shape, dim):
     a = np.random.default_rng(1).standard_normal(shape).astype(np.float32)
     got = W.function(_FN[red])(_t(a, F32), dim).to("cpu").numpy()
     want = {"mean": np.mean, "sum": np.sum, "amax": np.max}[red](a.astype(np.float64), axis=dim)

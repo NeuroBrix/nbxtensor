@@ -10,9 +10,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-
-pytestmark = pytest.mark.usefixtures("needs_device")
-
 from nbxtensor.ops import launch_keys as LK
 import nbxtensor as _nbx
 import nbxtensor.nn.functional as _nbx_nn_f
@@ -45,7 +42,7 @@ def _t(shape, dt):
 @pytest.mark.parametrize("rows,feat", [(1, 151936), (3, 16385), (2, 32000)])
 @pytest.mark.parametrize("dt", [F32, F16])
 @pytest.mark.parametrize("log", [False, True])
-def test_a_long_row_launches_the_looped_kernel_with_its_key(monkeypatch, rows, feat, dt, log):
+def test_a_long_row_launches_the_looped_kernel_with_its_key(needs_device, monkeypatch, rows, feat, dt, log):
     from nbxtensor._impl.ops.softmax import softmax_forward_looped_kernel as K_
     seen = _capture(monkeypatch, K_)
     x = _t((rows, feat), dt)
