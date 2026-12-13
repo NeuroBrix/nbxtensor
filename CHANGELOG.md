@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The element-wise proof worker no longer fails on Windows with `WinError 10038`: the wait for a worker's reply (and the worker's wait for its next job) reads the pipe on a reader thread instead of calling `select` on it, which Windows allows on sockets only.
+
 ## [0.2.0] - 2026-12-11
 ### Added
 - `conv_transpose2d` (`nbxtensor.conv_transpose2d`, `nbxtensor.functional.conv_transpose2d`, `nbxtensor.nn.functional.conv_transpose2d`) and `fold` (`nbxtensor.nn.functional.fold`, backed by output-stationary `col2im_kernel` / `col2im_wrapper` without atomics).
