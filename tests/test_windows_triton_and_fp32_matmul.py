@@ -115,7 +115,8 @@ def test_a_device_without_tf32_keeps_the_old_rule_whatever_its_bf16(monkeypatch)
 
 @pytest.mark.parametrize("rel,native", [
     ("apple/apple_m4_pro.yml", True), ("nvidia/volta.yml", False),
-    ("nvidia/turing.yml", False), ("nvidia/ampere.yml", True)])
+    ("nvidia/turing.yml", False), ("amd/cdna2.yml", False), ("nvidia/ampere.yml", True),
+    ("amd/cdna3.yml", True)])
 @pytest.mark.parametrize("force_accum", [False, True])
 def test_the_certified_gemm_keys_of_the_devices_that_have_no_tf32_do_not_move(monkeypatch, rel, native, force_accum):
     """The M4 Pro and the V100 (and Turing) key every fp32 GEMM IEEE_PRECISION as before this rule; only a device that
@@ -123,7 +124,7 @@ def test_the_certified_gemm_keys_of_the_devices_that_have_no_tf32_do_not_move(mo
     profile = _profile(rel)
     _on(monkeypatch, profile)
     tf32 = bool((profile.get("fp32_dot") or {}).get("tf32_default", False))
-    assert tf32 is rel.startswith("nvidia/ampere")
+    assert tf32 is (rel in ("nvidia/ampere.yml", "amd/cdna3.yml"))
     for a_dt, b_dt in _PAIRS:
         (_, mm), = LK.mm_launches(64, 256, 128, a_dt, b_dt, native, force_accum)
         (_, am), = LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, native, force_accum)
@@ -212,3 +213,11 @@ def test_mm_addmm_and_bmm_launch_with_the_flag_the_census_keys(monkeypatch, a_dt
     (_, am_key), = LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, native_bf16, fa)
     (_, bm_key), = LK.bmm_launches(3, 256, 128, a_dt, b_dt, native_bf16, fa)
     assert seen == [mm_key[3], am_key[3], bm_key[3]], (seen, mm_key, am_key, bm_key)
+
+
+def test_a_device_file_stating_a_non_boolean_tf32_fact_is_refused_by_name(monkeypatch):
+    _on(monkeypatch, {"fp32_dot": {"tf32_default": "yes"}})
+    with pytest.raises(ValueError, match="fp32_dot.tf32_default must be true or false"):
+        LK.fp32_dot_takes_tf32()
+    _on(monkeypatch, {})
+    assert LK.fp32_dot_takes_tf32() is False

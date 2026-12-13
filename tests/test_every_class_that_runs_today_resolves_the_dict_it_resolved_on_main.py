@@ -83,11 +83,11 @@ _ADDED_GEMV_ROWS_CAPABILITIES = frozenset({"7.0", "7.2"})
 
 
 #: Named, justified difference since main d3fee48dcd7c: the device files of the architectures whose default fp32 `tl.dot`
-#: runs TF32 (Ampere, Ada, Hopper, Blackwell, Blackwell-consumer) state `fp32_dot.tf32_default` (true), read by
+#: runs TF32 (Ampere, Ada, Hopper, Blackwell, Blackwell-consumer, and AMD CDNA3's gfx942) state `fp32_dot.tf32_default` (true), read by
 #: `launch_keys.fp32_dot_takes_tf32`; absent means strict fp32. Popped from now's side for these capabilities and it must
 #: be true; nothing else may move.
 _ADDED_FP32_DOT_CAPABILITIES = frozenset({
-    "8.0", "8.6", "8.7", "8.9", "9.0", "10.0", "10.1", "10.3", "10.7", "12.0", "12.1",
+    "8.0", "8.6", "8.7", "8.9", "9.0", "10.0", "10.1", "10.3", "10.7", "12.0", "12.1", "gfx942",
 })
 
 

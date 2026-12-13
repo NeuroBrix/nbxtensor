@@ -137,8 +137,9 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
 
 
 def fp32_dot_takes_tf32() -> bool:
-    """The profiled device's default `tl.dot` on fp32 operands runs TF32 (its `fp32_dot.tf32_default`; absent = strict fp32:
-    a device that has no TF32 path gains nothing from the flag but a new key)."""
+    """The profiled device's default `tl.dot` on fp32 operands takes a reduced-precision path (TF32 on Ampere and newer,
+    xf32 on AMD CDNA3): its `fp32_dot.tf32_default`. Absent = strict fp32, a device with no such path gains nothing from the
+    flag but a new key."""
     from nbxtensor._impl.ops import _configs
     row = (_configs.active_vendor_profile().get("fp32_dot") or {}).get("tf32_default", False)
     if not isinstance(row, bool):
@@ -151,8 +152,8 @@ def ieee_dot(a: DType, b: DType, out: DType, promote_a: bool, promote_b: bool, n
     `addmm_dtypes` and `bmm_dtypes` return them), `promote_a` / `promote_b` the widenings the kernel does itself.
 
     Without native bf16 an fp32 output is strict (a promoted half input would otherwise go through an fp16 HMMA and
-    saturate at +-65504). On a device whose default fp32 dot is TF32 (`fp32_dot_takes_tf32`: Ampere, Ada, Hopper,
-    Blackwell, 10-bit mantissa), an operand that is or becomes fp32 is strict too; half operands there keep the Tensor Core
+    saturate at +-65504). On a device whose default fp32 dot is reduced-precision (`fp32_dot_takes_tf32`: TF32 on Ampere and
+    newer, xf32 on CDNA3), an operand that is or becomes fp32 is strict too; half operands there keep the Tensor Core
     path. The wrappers and the derived census key with this one function."""
     if (not native_bf16) and out == F32:
         return True

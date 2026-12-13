@@ -129,6 +129,12 @@ autotune_screen_rtol:
 # silent.
 autotune_screen_max_bytes: 33554432
 
+# fp32 dot (`ops/launch_keys.ieee_dot`): true where `tl.dot` on fp32 operands takes a reduced-precision path (xf32, AMD's
+# TF32 equivalent) unless `input_precision="ieee"` is asked. SOURCE: offline Triton AMDGCN compile of an fp32 tl.dot for gfx942:
+# 8 xf32 MFMA instructions by default, 0 with input_precision ieee (16 f32 MFMA).
+fp32_dot:
+  tf32_default: true
+
 autotune:
   # a sweep candidate whose compile does not end within this bound is excluded and kept, never a hang
   # (backend/compile_bound.py): every class that compiles Triton kernels states it at its source;

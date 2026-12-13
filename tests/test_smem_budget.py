@@ -214,7 +214,7 @@ _MAY_OMIT = {
 _MAY_OMIT.update({
     "fp32_dot.tf32_default":
         "optional by contract (nbxtensor ops/launch_keys.fp32_dot_takes_tf32): absent, the device's default fp32 dot is "
-        "strict fp32 (no TF32 path: Volta and older, Apple, AMD, Intel); stated true where it runs TF32 (Ampere and newer)",
+        "strict fp32; stated true where it runs reduced precision (TF32 on Ampere and newer, xf32 on CDNA3)",
     "gemv_rows.max_rows":
         "optional by contract (nbxtensor ops/launch_keys.gemv_rows_max): absent, `mm` runs rows 1 to 4 as GEMVs and the rest "
         "on the GEMM route; a device states more only where that route is MEASURED slower than the weight-once GEMV rows "
