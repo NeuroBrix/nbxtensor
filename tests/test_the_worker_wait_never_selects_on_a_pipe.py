@@ -4,6 +4,8 @@ What this test does if the code is wrong:
 1. `select` or `selectors` back in the wait (the mutant): red, the source names it;
 2. a reply that came is not returned, or a silent worker is not reported as None after the limit: red;
 3. a worker that ended answers '' (end of file), never None: red.
+4. a descendant of the worker (a compiler on its inherited stdout) outlives it and holds the reply pipe (the
+   descriptor move removed): reaping waits for it, red.
 No device. Run: python -m pytest tests/test_the_worker_wait_never_selects_on_a_pipe.py"""
 import inspect
 import subprocess
@@ -75,7 +77,7 @@ def test_a_descendant_of_the_worker_does_not_hold_the_wait_after_the_worker_dies
     import tempfile
     w = E._Worker()
     w.proc = subprocess.Popen([sys.executable, "-c", _WITH_A_GRANDCHILD], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, text=True, env={**__import__("os").environ})
+                              stdout=subprocess.PIPE, text=True)
     w.err = tempfile.TemporaryFile("w+")
     code, _text = w._ask({"mode": "compile", "where": "/nowhere", "start": 0}, timeout=1.0)
     assert code == E.TIMED_OUT
