@@ -63,19 +63,12 @@ def host(monkeypatch):
 class _ParkedDeviceBlocks:
     """A pool an earlier test left with a parked block: `take` answers a device address no host call may touch."""
     ranges: dict = {}
-    _alloc_dev: dict = {}
     alloc_size: dict = {}
     taken = 0
 
     def take(self, dev, nbytes):
         type(self).taken += 1
         return 0x7F0000000000                       # a device address, never a host one
-
-    def park(self, dev, size):
-        return 0
-
-    def release(self, ptr):
-        return 0
 
 
 def test_a_pool_an_earlier_test_left_parked_never_reaches_the_host_fakes(monkeypatch):
