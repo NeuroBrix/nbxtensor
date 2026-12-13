@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The autotune certifier can certify the fused residual RMS norm (`rmsnorm.residual_fused`): the harness draws the key's operands and judges every candidate against the float64 norm of the sum of x and the residual. Before, the certifier stopped on "no synthesizer" and a model fusing its residual swept the kernel at run time.
 - `nbxtensor.fused_adaln_modulate(x_normed, scale, shift)`: the adaLN modulation `x * (1 + scale) + shift` of a diffusion transformer block in one kernel, bit for bit the chain of the three ops it replaces (each step rounded to the stored dtype); `scale` and `shift` are `[B, C]`, `[B, 1.., C]` or `[C]`, anything else is refused by name.
 
 ### Fixed
