@@ -39,9 +39,11 @@ import hashlib
 import json
 import os
 import pickle
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any, Dict, List, Tuple
 from nbxtensor.errors import ProofCouldNotRun, DeviceFault
 
@@ -299,6 +301,19 @@ def worker_env(ordinal: int, base: Dict[str, str] = None) -> Dict[str, str]:
     return env
 
 
+def _line_within(stream, limit: float):
+    """The next line of `stream` (a pipe or the worker's stdin), waiting at most `limit` seconds: the line (''
+    at end of file) or None when none came in time. A reader thread and a queue, never `select` on the pipe: on
+    Windows `select` takes sockets only and refuses a pipe with WinError 10038. The reader is a daemon and ends
+    with its stream: the caller that gets None kills the process behind it, which closes the pipe and frees it."""
+    box: "queue.Queue[str]" = queue.Queue(1)
+    threading.Thread(target=lambda: box.put(stream.readline()), daemon=True).start()
+    try:
+        return box.get(timeout=limit)
+    except queue.Empty:
+        return None
+
+
 class _Worker:
     """ONE child process that serves a burst of proofs (coordinator 23/11: a process and a device context per
     variant would put seconds times the variant count into a first launch) and holds NOTHING on the card while the
@@ -325,7 +340,6 @@ class _Worker:
 
     def _ask(self, job: dict, timeout: float = None) -> Tuple[int, str]:
         """One sending of `job` to the live worker (started if none is)."""
-        import selectors
         if self.proc is None or self.proc.poll() is not None:
             self._start()
         mark = self.err.tell() if self.err else 0
@@ -334,11 +348,9 @@ class _Worker:
             self.proc.stdin.flush()
         except BrokenPipeError:                   # it ended on its idle bound before the line reached it
             return self.proc.wait(), ""
-        sel = selectors.DefaultSelector()
-        sel.register(self.proc.stdout, selectors.EVENT_READ)
         limit = _CHILD_SECONDS if timeout is None else timeout
         try:
-            reply = self.proc.stdout.readline() if sel.select(timeout=limit) else None
+            reply = _line_within(self.proc.stdout, limit)
         except BaseException:
             # The parent was interrupted while the job ran (a test's timeout, a signal, a KeyboardInterrupt): the job
             # is still in the worker, and its end (a reply, or a death on the job's removed files) would answer the
@@ -346,8 +358,6 @@ class _Worker:
             # "compile worker died (exit 77)" by the next, 2026-12-08).
             self.kill()
             raise
-        finally:
-            sel.close()
         if reply:
             return 0, ""
         if self.proc.poll() is None:
@@ -618,17 +628,15 @@ def _release_device() -> int:
 def _serve(idle: float = IDLE_SECONDS) -> None:
     """The worker: one job per line on stdin, one reply line on the protocol stream when it finished; the device
     released after each job (`_release_device`); an exit (IDLE_EXIT) once no job came for `idle` seconds."""
-    import select
     from nbxtensor.backend import compile_bound
     compile_bound.IN_WORKER = True             # this process's own launches never ask another worker
     proto = os.fdopen(os.dup(1), "w")
     sys.stdout = sys.stderr                    # a kernel's or the library's print never reaches the protocol
     while True:
-        ready, _w, _x = select.select([sys.stdin], [], [], idle)
-        if not ready:
+        line = _line_within(sys.stdin, idle)
+        if line is None:
             proto.close()
             os._exit(IDLE_EXIT)                # its context and everything it held leave the card with it
-        line = sys.stdin.readline()
         if not line:
             return
         job = json.loads(line)

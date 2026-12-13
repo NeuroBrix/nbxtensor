@@ -1,7 +1,6 @@
 """A job the parent stops waiting for (a test's timeout, a signal) takes its worker with it: the job's late end never
 answers the next job. Before, the 240 s timeout of one test left its proof job running, and the next test's compile was
 answered by that job's death ("compile worker died (exit 77)", no text)."""
-import selectors
 import subprocess
 import sys
 import tempfile
@@ -32,9 +31,9 @@ def test_an_interrupted_wait_kills_and_reaps_the_worker(monkeypatch):
     w = _worker()
     proc = w.proc
 
-    def interrupted(self, timeout=None):
+    def interrupted(stream, limit):
         raise Interrupted("the test's timeout")
-    monkeypatch.setattr(selectors.DefaultSelector, "select", interrupted)
+    monkeypatch.setattr(E, "_line_within", interrupted)
     with pytest.raises(Interrupted):
         w._ask({"mode": "compile", "where": "/nowhere", "start": 0}, timeout=30)
     assert proc.poll() is not None, "the worker kept running the abandoned job"
@@ -44,15 +43,15 @@ def test_an_interrupted_wait_kills_and_reaps_the_worker(monkeypatch):
 def test_the_next_job_never_reads_the_abandoned_jobs_reply(monkeypatch):
     w = _worker()
     first = w.proc
-    real = selectors.DefaultSelector.select
+    real = E._line_within
     calls = []
 
-    def interrupted_once(self, timeout=None):
-        calls.append(timeout)
+    def interrupted_once(stream, limit):
+        calls.append(limit)
         if len(calls) == 1:
             raise Interrupted("the test's timeout")
-        return real(self, timeout=timeout)
-    monkeypatch.setattr(selectors.DefaultSelector, "select", interrupted_once)
+        return real(stream, limit)
+    monkeypatch.setattr(E, "_line_within", interrupted_once)
     with pytest.raises(Interrupted):
         w._ask({"mode": "compile", "where": "/nowhere", "start": 0}, timeout=30)
     started = []
