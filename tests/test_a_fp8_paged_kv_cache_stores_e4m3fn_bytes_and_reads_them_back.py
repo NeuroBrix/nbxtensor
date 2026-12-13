@@ -53,7 +53,8 @@ def _cache(layers=1, kv_quant="fp8", cap=512):
 
 
 def _decoded(codes, scale, x):
-    return (np.where(x < 0, -1, 1) * TABLE[codes] * scale).astype(np.float16)
+    sign = np.where(x < 0, np.float32(-1), np.float32(1))      # fp32 throughout, as the kernel multiplies (fp64 would round once, not twice)
+    return (sign * TABLE[codes] * scale).astype(np.float16)
 
 
 def test_the_host_decode_is_the_format_for_all_127_finite_codes():
@@ -161,3 +162,18 @@ def test_a_dense_sweep_of_values_is_the_format_at_scale_one(accelerator):
     codes, scale = _reference(x.astype(np.float32))
     assert (scale == 1.0).all()
     assert got.tobytes() == _decoded(codes, scale, x).tobytes()
+
+
+def test_many_rows_of_any_scale_give_the_reference_bytes(accelerator):
+    """Scales that are not a power of two (a row's max / 448 is rarely exact): the stored scale and every code must be the
+    correctly rounded ones, or an exact fp16 tie of code x scale or a value at a code midpoint rounds the other way. A
+    backend whose plain `/` is approximate fails here, where rows of scale 1 cannot."""
+    rng = np.random.default_rng(7)
+    rows = 400
+    x = (rng.standard_normal((1, HK, rows, D)) * rng.choice([0.013, 0.37, 1, 7.3, 30], (1, HK, rows, 1))).astype(np.float16)
+    c = _cache(cap=1024)
+    c.prefill(0, _dev(x), _dev(x))
+    codes, scale = _reference(x.astype(np.float32))
+    want = _decoded(codes, scale, x)
+    for which in ("k", "v"):
+        assert c.gather_pages(0, which, rows, HK, DType.float16).numpy().tobytes() == want.tobytes()

@@ -58,8 +58,10 @@ def e4m3_decode(code):
 def _store_row(x_ptr, pool_ptr, scale_ptr, offs, mask, pool_off, scale_off):
     """Quantize the row at `x_ptr + offs`, store its codes at `pool_ptr + pool_off + offs` and its scale."""
     x = tl.load(x_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    scale = tl.maximum(tl.max(tl.abs(x), 0) / 448.0, 1e-8)
-    tl.store(pool_ptr + pool_off + offs, e4m3_encode(x / scale), mask=mask)
+    # both divisions correctly rounded (`tl.div_rn`): a plain `/` is the approximate division on some cards (sm_70), which moves
+    # the stored scale by an ulp and a value across a code midpoint, so the bytes would differ from numpy's and Metal's
+    scale = tl.maximum(tl.div_rn(tl.max(tl.abs(x), 0), 448.0), 1e-8)
+    tl.store(pool_ptr + pool_off + offs, e4m3_encode(tl.div_rn(x, scale)), mask=mask)
     tl.store(scale_ptr + scale_off, scale)
 
 
@@ -243,7 +245,7 @@ def paged_kv_gather_quant_fp8_kernel(
     x = e4m3_decode(tl.load(pool_ptr + page * stride_pp + h_kv * stride_ph + pos * stride_ps + offs,
                             mask=m, other=0)) * scale
     tl.store(out_ptr + pid_b * stride_ob + pid_h * stride_oh + pid_t * stride_ot + offs,
-             x.to(out_ptr.dtype.element_ty, fp_downcast_rounding="rtne"), mask=m)
+             x.to(out_ptr.dtype.element_ty), mask=m)
 
 
 def dequantize_fp8_numpy(codes, scale, out_dtype):
