@@ -1,4 +1,4 @@
-"""Universal fused Triton kernels (`fused_residual_rms_norm`, `fused_swiglu`, `fused_geglu`)."""
+"""Universal fused Triton kernels (`fused_residual_rms_norm`, `fused_swiglu`, `fused_geglu`, `fused_adaln_modulate`)."""
 from __future__ import annotations
 
 import triton
@@ -9,7 +9,7 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401
 from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor._impl.ops._common import sigmoid, tanh_fn
 from nbxtensor._impl.ops._configs import nbx_autotune, prune_row_programs, row_program_configs
-from nbxtensor._impl.ops.ew_tile import tile_independent
+from nbxtensor._impl.ops.ew_tile import synthetic, tile_independent
 from nbxtensor._impl.ops.fixed_order import row_dot_fixed_order
 
 
@@ -137,3 +137,58 @@ def fused_geglu_kernel(
         cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * gate))
     out = (cdf * gate) * up
     tl.store(out_ptr + offset, out.to(out_ptr.dtype.element_ty), mask=mask)
+
+
+def _adaln_recipe(S):
+    """The synthetic launch of `fused_adaln_modulate_kernel` (`ops/ew_synthetic.py`): `n_elements` of x and out, one feature
+    row `feat`, a batch of `per_batch` elements, a modulation stride `mod_batch_stride` (each honouring its own
+    specialization, none zero); `scale` and `shift` are exactly as long as the last element's batch reaches."""
+    feat = S.int("feat", 4)
+    per_batch = S.int("per_batch", feat)
+    stride = S.int("mod_batch_stride", feat)
+    reach = ((S.n - 1) // per_batch) * stride + feat
+    return {"n_elements": S.n, "feat": feat, "per_batch": per_batch, "mod_batch_stride": stride,
+            "x_ptr": S.buf("x_ptr", S.n), "out_ptr": S.buf("out_ptr", S.n),
+            "scale_ptr": S.buf("scale_ptr", reach), "shift_ptr": S.buf("shift_ptr", reach)}, None
+
+
+_adaln_recipe.count = "n_elements"
+_adaln_recipe.description = "adaln(n_elements, feat, per_batch, mod_batch_stride; scale and shift as long as the batches reach)"
+
+
+@synthetic(_adaln_recipe)
+@tile_independent
+@kernel_identity("modulate.adaln")
+@triton.jit
+def fused_adaln_modulate_kernel(
+    x_ptr,
+    scale_ptr,
+    shift_ptr,
+    out_ptr,
+    n_elements,
+    feat,
+    per_batch,
+    mod_batch_stride,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """Fused adaLN modulation, `x * (1 + scale) + shift`, in one pass.
+
+    Each step is rounded to the stored dtype where the three separate ops (`1 + scale`, the product, the sum) round it, and
+    the launch allows no fp contraction, so the result equals that chain bit for bit. `scale` and `shift` carry one row of `feat` values per batch
+    (`mod_batch_stride == feat`) or one row for all batches (`0`); `per_batch` is the element count of one batch of `x`."""
+    pid = tl.program_id(0).to(tl.int64)
+    offset = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offset < n_elements
+    batch = offset // per_batch
+    mod = batch * mod_batch_stride + (offset - batch * per_batch) % feat
+    # THE CHAIN'S ROUNDINGS (a fusion computes what its chain computes): `1 + scale`, the product and the sum are each
+    # rounded to the stored dtype as the three separate ops round them, in the fp32 the element-wise kernels compute in;
+    # the launch compiles with no fp contraction (`enable_fp_fusion=False`), else an fma rounds once where the chain
+    # rounds twice.
+    dt = out_ptr.dtype.element_ty
+    x = tl.load(x_ptr + offset, mask=mask).to(tl.float32)
+    scale = tl.load(scale_ptr + mod, mask=mask).to(tl.float32)
+    shift = tl.load(shift_ptr + mod, mask=mask).to(tl.float32)
+    gain = (1.0 + scale).to(dt).to(tl.float32)
+    scaled = (x * gain).to(dt).to(tl.float32)
+    tl.store(out_ptr + offset, (scaled + shift).to(dt), mask=mask)
