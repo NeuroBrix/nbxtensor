@@ -37,7 +37,7 @@ def test_the_output_equals_numpys_concatenate(shape, dim, widths, dtype):
         s = list(shape)
         s[dim] = w
         parts.append(rng.standard_normal(s).astype(dtype))
-    got = nt.functional.cat([Tensor.from_numpy(p).to_device(D.Device("cuda", 0)) for p in parts], dim).to_host().numpy()
+    got = nt.functional.cat([Tensor.from_numpy(p).to_device(D.current()) for p in parts], dim).to_host().numpy()
     want = np.concatenate(parts, axis=dim)
     assert got.shape == want.shape
     assert np.array_equal(got.view(np.uint8), want.view(np.uint8))
