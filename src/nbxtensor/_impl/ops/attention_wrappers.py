@@ -804,8 +804,10 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     batch, nheads, tq, headdim = (int(x) for x in q.shape)
     num_pages, nheads_k, page_tokens, d_k = (int(x) for x in k_pool.shape)
     d_v = int(v_pool.shape[3])
-    if tq != 1 or d_k != headdim or nheads % nheads_k:
+    if tq < 1 or d_k != headdim or nheads % nheads_k:
         raise ValueError(f"paged_decode_attention: q {list(q.shape)} against the pool {list(k_pool.shape)}")
+    if tq > 1 and (batch != 1 or host_partial is not None):
+        raise ValueError(f"paged_decode_attention: {tq} rows need one sequence and no host partial (batch {batch})")
     if page_tokens % PAGED_DECODE_SPLIT_ALIGN:
         raise ValueError(f"ZERO FALLBACK: the page of {page_tokens} positions is not a whole number of the largest tile "
                          f"{PAGED_DECODE_SPLIT_ALIGN} ({PAGED_DECODE_TILE_CANDIDATES}) - a tile would straddle two pages")
@@ -823,21 +825,22 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     longest = max(int(max_seq_len), 1)
     split = paged_decode_splits(longest)
 
-    q2 = q.reshape(bhq, headdim)
+    rows = tq                                          # the query rows: [B*H, rows] programs' partials and outputs
+    q2 = q.reshape(bhq * rows, headdim)
     dev = f"{_gpu_backend()}:{q._device_idx}"
     cols = split + (host_partial is not None)          # the host's partial, when there is one, is the last split
-    opart = _nt.empty((bhq, cols, d_v), dtype=DType.float32, device=dev)
-    mpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
-    lpart = _nt.empty((bhq, cols), dtype=DType.float32, device=dev)
+    opart = _nt.empty((bhq * rows, cols, d_v), dtype=DType.float32, device=dev)
+    mpart = _nt.empty((bhq * rows, cols), dtype=DType.float32, device=dev)
+    lpart = _nt.empty((bhq * rows, cols), dtype=DType.float32, device=dev)
     out_dtype = q_round if q_round is not None else q.nbx_dtype
     q_to = _TL_DTYPE[q_round] if q_round is not None else None
     q_saturate = (q_round == DType.float16
                   and q.nbx_dtype in (DType.float32, DType.float64, DType.bfloat16))
     eff_scale = float(softmax_scale) * (float(k_scale) if k_scale is not None else 1.0)
     has_q_scale = q_scale is not None
-    out = _nt.empty((bhq, 1, d_v), dtype=out_dtype, device=dev)
+    out = _nt.empty((bhq * rows, 1, d_v), dtype=out_dtype, device=dev)
     set_device(q)
-    paged_decode_attn_split_kernel[(bhq, split)](
+    paged_decode_attn_split_kernel[(bhq, split, rows) if rows > 1 else (bhq, split)](
         q2, k_pool, v_pool, block_table, seq_lens,
         opart, mpart, lpart,
         batch, page_tokens, split, eff_scale, nheads,
@@ -848,7 +851,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
         opart.stride(0), opart.stride(1),
         mpart.stride(0),
         GQA_GROUPS=groups, BLOCK_D=BLOCK_D, D=headdim, D_V=d_v, SPLIT_ALIGN=PAGED_DECODE_SPLIT_ALIGN,
-        Q_TO=q_to, Q_SATURATE=q_saturate,
+        ROWS=rows, Q_TO=q_to, Q_SATURATE=q_saturate,
         q_scale=float(q_scale) if has_q_scale else 1.0,
         HAS_Q_SCALE=has_q_scale)
     if host_partial is not None:
@@ -860,7 +863,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
         for part, host in ((opart, acc.reshape(bhq, 1, d_v)), (mpart, m.reshape(bhq, 1)), (lpart, l.reshape(bhq, 1))):
             part.narrow(1, split, 1).copy_(Tensor.from_numpy(host, device=dev))
     decode_reduce(opart, mpart, lpart, out)
-    return out.reshape(batch, nheads, 1, d_v)
+    return out.reshape(batch, nheads, rows, d_v)
 
 
 def decode_reduce(opart, mpart, lpart, out):

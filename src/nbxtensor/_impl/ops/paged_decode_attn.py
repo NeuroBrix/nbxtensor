@@ -36,6 +36,11 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 # paged read partitions a sequence exactly as the contiguous read it replaces.
 PAGED_DECODE_SPLIT_POSITIONS = 256
 PAGED_DECODE_MAX_SPLITS = 64
+_SPLIT_POSITIONS = tl.constexpr(PAGED_DECODE_SPLIT_POSITIONS)      # the same two figures, as the jit body reads them
+_MAX_SPLITS = tl.constexpr(PAGED_DECODE_MAX_SPLITS)
+#: the most new positions one decode step may bring (`PagedKVCache.decode_rows`): a speculative verify pass is one
+#: position plus its draft, a few rows
+PAGED_DECODE_MAX_ROWS = 8
 
 
 def paged_decode_splits(longest: int) -> int:
@@ -118,6 +123,7 @@ def paged_decode_attn_split_kernel(
     D: tl.constexpr,
     D_V: tl.constexpr,
     SPLIT_ALIGN: tl.constexpr,        # a split's positions: a whole number of these (PAGED_DECODE_SPLIT_ALIGN)
+    ROWS: tl.constexpr = 1,           # new positions per sequence (grid axis 2); row r reads keys [0, len - (ROWS - 1 - r))
     Q_TO: tl.constexpr = None,        # a dtype: Q is rounded to it on load (the cache's), as the contiguous read does
     Q_SATURATE: tl.constexpr = False,
     BLOCK_N: tl.constexpr = 32,
@@ -128,6 +134,9 @@ def paged_decode_attn_split_kernel(
     pid_s = tl.program_id(1).to(tl.int64)        # split index
     b = pid_q // H_Q
     h_kv = (pid_q % H_Q) // GQA_GROUPS
+    if ROWS > 1:
+        pid_r = tl.program_id(2).to(tl.int64)    # the row: q, the partials and the output are [B*H_q, ROWS] rows
+        pid_q = pid_q * ROWS + pid_r
 
     offs_d = tl.arange(0, BLOCK_D)
     mask_d = offs_d < D
@@ -137,6 +146,8 @@ def paged_decode_attn_split_kernel(
         q = q * q_scale
 
     T_b = tl.load(seq_lens_ptr + b).to(tl.int32)
+    if ROWS > 1:
+        T_b = T_b - (ROWS - 1 - pid_r.to(tl.int32))      # row r sees the keys up to its own position, from the device
     # Positions per split, read from the DEVICE lengths: the longest sequence over the grid's splits, in whole tiles
     # - the host's figure from the same lengths, so the same value at every step. Passed as a scalar it was frozen into
     # a replayed decode's launch: the split count only moves every PAGED_DECODE_SPLIT_POSITIONS positions, the length
@@ -146,6 +157,14 @@ def paged_decode_attn_split_kernel(
         longest = tl.maximum(longest, tl.load(seq_lens_ptr + i).to(tl.int32))
     longest = tl.maximum(longest, 1)
     n_split = tl.num_programs(1)
+    if ROWS > 1:
+        # one sequence (the lot's bound), so the row's own length is the longest. The row splits exactly as a one-token
+        # decode at its length would (`paged_decode_splits`), whatever the grid's count: the grid is fixed by the replay
+        # bucket of the LAST row and the programs past the row's own splits come out empty (m = -inf, l = 0), which the
+        # fixed-order reduce adds as exact zeros - the row's bytes are the one-token loop's.
+        longest = tl.maximum(T_b, 1)
+        n_split = tl.minimum(tl.cdiv(longest, _SPLIT_POSITIONS), _MAX_SPLITS)
+        n_split = tl.maximum(n_split, 1)
     seg_len = tl.cdiv(tl.cdiv(longest, n_split), SPLIT_ALIGN) * SPLIT_ALIGN
     seg_start = (pid_s * seg_len).to(tl.int32)   # 32-bit loop bounds (the Metal lowering refuses a 64-bit scf.for bound)
     seg_end = tl.minimum(seg_start + seg_len, T_b).to(tl.int32)
@@ -190,6 +209,46 @@ def paged_decode_attn_split_kernel(
     tl.store(opart_ptr + pid_q * stride_oh + pid_s * stride_os + offs_d, acc, mask=mask_dv)
     tl.store(mpart_ptr + pid_q * stride_mh + pid_s, m_i)
     tl.store(lpart_ptr + pid_q * stride_mh + pid_s, l_i)
+
+
+@kernel_identity("paged_decode_attn.kv_append_rows")
+@triton.jit
+def paged_kv_append_rows_kernel(
+    k_new_ptr, v_new_ptr,   # [B, H_kv, ROWS, D] / [B, H_kv, ROWS, D_v] the step's new positions per sequence
+    k_pool_ptr, v_pool_ptr, # [num_pages, H_kv, page_tokens, D(_v)]
+    block_table_ptr,        # [B, max_pages] int32
+    lens_ptr,               # [B] int32: the layer's positions held - the rows are written at lens[b] ... lens[b] + ROWS - 1
+    page_tokens,
+    stride_kb, stride_kh, stride_kr, stride_vb, stride_vh, stride_vr,
+    stride_kp, stride_kph, stride_ks,
+    stride_vp, stride_vph, stride_vs,
+    stride_bt,
+    BLOCK_D: tl.constexpr,
+    D_K: tl.constexpr,
+    D_V: tl.constexpr,
+    ROWS: tl.constexpr,
+    NUM_KV_HEADS: tl.constexpr = 1,
+):
+    """The multi-row decode step's append with no host input: ONE program per sequence loops the rows 0..ROWS-1 and the
+    KV heads, reads the layer's device length once, and advances it by ROWS after the last store - no other program
+    reads or writes `lens[b]`, so no race (the arguments are the same at every step, a recorded replay replays them)."""
+    pid_b = tl.program_id(0).to(tl.int64)
+    pos0 = tl.load(lens_ptr + pid_b).to(tl.int64)
+    offs = tl.arange(0, BLOCK_D)
+    mk = offs < D_K
+    mv = offs < D_V
+    for r in range(0, ROWS):
+        pos = pos0 + r
+        page = tl.load(block_table_ptr + pid_b * stride_bt + pos // page_tokens).to(tl.int64)
+        slot = pos % page_tokens
+        for h in range(0, NUM_KV_HEADS):
+            k = tl.load(k_new_ptr + pid_b * stride_kb + h * stride_kh + r * stride_kr + offs, mask=mk, other=0.0)
+            v = tl.load(v_new_ptr + pid_b * stride_vb + h * stride_vh + r * stride_vr + offs, mask=mv, other=0.0)
+            tl.store(k_pool_ptr + page * stride_kp + h * stride_kph + slot * stride_ks + offs,
+                     k.to(k_pool_ptr.dtype.element_ty), mask=mk)
+            tl.store(v_pool_ptr + page * stride_vp + h * stride_vph + slot * stride_vs + offs,
+                     v.to(v_pool_ptr.dtype.element_ty), mask=mv)
+    tl.store(lens_ptr + pid_b, (pos0 + ROWS).to(tl.int32))
 
 
 @kernel_identity("paged_decode_attn.kv_append_step")
