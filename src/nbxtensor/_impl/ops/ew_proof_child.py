@@ -305,7 +305,8 @@ def _line_within(stream, limit: float):
     """The next line of `stream` (a pipe or the worker's stdin), waiting at most `limit` seconds: the line (''
     at end of file) or None when none came in time. A reader thread and a queue, never `select` on the pipe: on
     Windows `select` takes sockets only and refuses a pipe with WinError 10038. The reader is a daemon and ends
-    with its stream: the caller that gets None kills the process behind it, which closes the pipe and frees it."""
+    with its stream: the caller that gets None kills the process behind it; the worker holds the pipe's write end
+    alone (`_take_protocol_stream`), so its death closes the pipe and frees the reader."""
     box: "queue.Queue[str]" = queue.Queue(1)
     threading.Thread(target=lambda: box.put(stream.readline()), daemon=True).start()
     try:
@@ -625,12 +626,22 @@ def _release_device() -> int:
     return sum(DA._cuda_live_bytes.values())
 
 
+def _take_protocol_stream():
+    """The worker's reply stream: a duplicate of its stdout pipe (not inheritable), with descriptor 1 itself moved to
+    stderr. Nothing the worker starts (a compiler run by a compile, with stdout inherited) then holds the pipe's
+    write end: the parent's reader gets end of file the moment the worker dies, never when its last descendant does,
+    and a child's print can no longer land in the reply stream."""
+    proto = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    return proto
+
+
 def _serve(idle: float = IDLE_SECONDS) -> None:
     """The worker: one job per line on stdin, one reply line on the protocol stream when it finished; the device
     released after each job (`_release_device`); an exit (IDLE_EXIT) once no job came for `idle` seconds."""
     from nbxtensor.backend import compile_bound
     compile_bound.IN_WORKER = True             # this process's own launches never ask another worker
-    proto = os.fdopen(os.dup(1), "w")
+    proto = _take_protocol_stream()
     sys.stdout = sys.stderr                    # a kernel's or the library's print never reaches the protocol
     while True:
         line = _line_within(sys.stdin, idle)

@@ -59,3 +59,26 @@ def test_a_timed_out_ask_reports_the_timeout_and_reaps(monkeypatch):
     code, text = w._ask({"mode": "compile", "where": "/nowhere", "start": 0}, timeout=0.5)
     assert code == E.TIMED_OUT and "timed out after 0.5" in text
     assert w.proc.poll() is not None
+
+
+_WITH_A_GRANDCHILD = ("import subprocess, sys, time\n"
+                      "from nbxtensor._impl.ops import ew_proof_child as E\n"
+                      "proto = E._take_protocol_stream()\n"
+                      "sys.stdin.readline()\n"
+                      "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'])   # a compiler run\n"
+                      "time.sleep(60)\n")
+
+
+def test_a_descendant_of_the_worker_does_not_hold_the_wait_after_the_worker_dies():
+    """The worker started a child that inherits its stdout (ptxas in a compile) and hangs: the timeout kills the
+    worker, and reaping it must return at once, not when the child ends."""
+    import tempfile
+    w = E._Worker()
+    w.proc = subprocess.Popen([sys.executable, "-c", _WITH_A_GRANDCHILD], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, env={**__import__("os").environ})
+    w.err = tempfile.TemporaryFile("w+")
+    code, _text = w._ask({"mode": "compile", "where": "/nowhere", "start": 0}, timeout=1.0)
+    assert code == E.TIMED_OUT
+    t0 = time.monotonic()
+    w.kill()
+    assert time.monotonic() - t0 < 2.0, "reaping waited for the worker's descendant"
