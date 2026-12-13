@@ -25,7 +25,6 @@ from __future__ import annotations
 import pytest
 
 
-
 def _table():
     from nbxtensor.backend.capabilities import _BACKEND_FA_MIN_TILE
     return _BACKEND_FA_MIN_TILE

@@ -19,7 +19,6 @@ from __future__ import annotations
 import pytest
 
 
-
 def test_every_known_backend_has_a_row():
     from nbxtensor.backend.capabilities import _BACKEND_REDUCE_TILE_MAX, _BACKEND_TRAPS_ON_DEVICE_ASSERT
 

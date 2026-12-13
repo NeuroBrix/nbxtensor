@@ -17,9 +17,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-
 
 def test_the_loop_bound_is_cast_to_int32():
     """Structural: the value feeding the range() is narrowed. Asserted on the
