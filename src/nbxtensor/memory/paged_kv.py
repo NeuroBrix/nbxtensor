@@ -98,6 +98,13 @@ class PagedKVCache:
     _uids = _itertools.count(1)
 
     @property
+    def uid(self) -> int:
+        """This cache's identity among the caches of the process: unique per instance, fixed for its life. It is the id
+        `on_reallocate` is called with and the one inside `replay_key`, so a caller that records anything against the
+        cache (an engine's replay plans) names it by this and never by a private attribute."""
+        return self._uid
+
+    @property
     def pages_per_sequence(self) -> int:
         return -(-self.capacity // self.page_tokens)
 
