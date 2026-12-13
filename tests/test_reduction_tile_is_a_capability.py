@@ -49,7 +49,6 @@ def test_the_clamp_shrinks_only_block_n_and_keeps_the_product_legal(monkeypatch)
     Over the cap: BLOCK_M kept (it sets the row grid), BLOCK_N shrunk so the
     product fits. Under it: untouched. The product must never exceed the cap.
     """
-    import nbxtensor._impl.ops.wrappers as W
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor._impl.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
 
@@ -75,20 +74,14 @@ def test_a_backend_without_a_row_refuses():
 
 # ── the numerical verdict: the clamped tile computes the right norm ─────────
 
-import sys                                                          # noqa: E402
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="the Metal clamp path")
-def test_l2_norm_with_the_clamped_tile_matches_aten():
+def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm(needs_device):
     """Shrinking BLOCK_N must change the numbers by nothing but float order.
 
     On the swin2SR shape (a row of 8192) the clamp takes BLOCK_N 1024 -> 128;
-    the L2 norm over that row must still match torch. Measured through the
+    the L2 norm over that row must still match the float64 norm. Measured through the
     real wrapper, against an independent implementation.
     """
     import numpy as np
-    torch = pytest.importorskip("torch")
-    from nbxtensor._impl.ops import wrappers as W
     from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor import Tensor
 
@@ -97,26 +90,22 @@ def test_l2_norm_with_the_clamped_tile_matches_aten():
 
     got = np.asarray(
         _nbx_norm_wrappers.vector_norm_wrapper(Tensor.from_numpy(x), ord=2.0, dim=1)
-        .to_cpu().numpy(), dtype=np.float64).ravel()
-    want = torch.linalg.vector_norm(
-        torch.from_numpy(x), ord=2, dim=1).to(torch.float64).numpy().ravel()
+        .numpy(), dtype=np.float64).ravel()
+    want = np.sqrt((x.astype(np.float64) ** 2).sum(axis=1))
 
     scale = float(np.abs(want).max()) or 1.0
     dev = float(np.abs(got - want).max() / scale)
     assert dev <= 1e-4, (
-        f"the clamped-tile L2 norm differs from ATen by {dev:.3e}; a tile that "
+        f"the clamped-tile L2 norm differs from the float64 norm by {dev:.3e}; a tile that "
         f"lowers but computes the wrong norm is the outcome this guards")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="the Metal clamp path")
-def test_weight_norm_with_the_clamped_tile_matches_aten():
+def test_weight_norm_with_the_clamped_tile_matches_the_float64_norm(needs_device):
     """weight_norm's tile is 64x256 = 16384 (Kokoro's wall), a different
     kernel and constant from l2_norm's 8192 -- same clamp helper. The norm it
-    produces must still match torch after BLOCK_N is shrunk 256 -> 16.
+    produces must still match the float64 reference after BLOCK_N is shrunk 256 -> 16.
     """
     import numpy as np
-    torch = pytest.importorskip("torch")
-    from nbxtensor._impl.ops import wrappers as W
     from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor import Tensor
 
@@ -126,13 +115,12 @@ def test_weight_norm_with_the_clamped_tile_matches_aten():
 
     out, _ = _nbx_norm_wrappers.weight_norm_interface_wrapper(
         Tensor.from_numpy(v), Tensor.from_numpy(g), dim=0)
-    got = np.asarray(out.to_cpu().numpy(), dtype=np.float64)
+    got = np.asarray(out.numpy(), dtype=np.float64)
 
-    tv, tg = torch.from_numpy(v), torch.from_numpy(g)
-    tnorm = torch.linalg.vector_norm(tv, dim=1, keepdim=True)
-    want = (tv * (tg / tnorm)).to(torch.float64).numpy()
+    vf, gf = v.astype(np.float64), g.astype(np.float64)
+    want = vf * (gf / np.sqrt((vf ** 2).sum(axis=1, keepdims=True)))
 
     scale = float(np.abs(want).max()) or 1.0
     dev = float(np.abs(got - want).max() / scale)
     assert dev <= 1e-3, (
-        f"clamped-tile weight_norm differs from torch by {dev:.3e}")
+        f"clamped-tile weight_norm differs from the float64 weight norm by {dev:.3e}")
