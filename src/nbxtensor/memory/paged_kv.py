@@ -407,6 +407,9 @@ class PagedKVCache:
         from nbxtensor._impl.ops.paged_decode_attn import paged_kv_append_rows_kernel
         if n < 1 or n > self.max_decode_rows:
             raise RuntimeError(f"PagedKVCache.decode_rows: {n} new positions - this cache declares at most {self.max_decode_rows}")
+        if int(q.shape[2]) != n or int(v.shape[2]) != n:
+            raise RuntimeError(f"PagedKVCache.decode_rows: q has {int(q.shape[2])} rows, k {n}, v {int(v.shape[2])} - "
+                               f"one query row per new position")
         if self.batch != 1:
             raise RuntimeError(f"PagedKVCache.decode_rows: {n} rows over a batch of {self.batch} - one sequence only")
         if self.spilled:

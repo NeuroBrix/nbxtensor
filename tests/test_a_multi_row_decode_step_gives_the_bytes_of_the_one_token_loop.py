@@ -7,6 +7,7 @@ rows, a refusal missing (red)."""
 import numpy as np
 import pytest
 
+from nbxtensor import device as DEV
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.paged_kv import PagedKVCache
@@ -22,7 +23,7 @@ def _accelerator():
 
 
 def _dev(a):
-    return Tensor.from_numpy(a).to(device="cuda:0")
+    return Tensor.from_numpy(a).to_device(DEV.current())
 
 
 def _cache(**kw):
@@ -110,6 +111,40 @@ def test_what_a_step_cannot_do_is_refused_by_name():
         two.batch = 2
         two.decode_rows(0, _dev(q2), _dev(k2), _dev(v2), 1.0)
     assert c.clone_empty().max_decode_rows == 3
+
+
+def _refused(c, match, q_rows=2, kv_rows=2):
+    rng = np.random.default_rng(5)
+    q = _dev(rng.standard_normal((1, H, q_rows, D)).astype(np.float16))
+    k, v = (_dev(rng.standard_normal((1, HK, kv_rows, D)).astype(np.float16)) for _ in range(2))
+    with pytest.raises(RuntimeError, match=match):
+        c.decode_rows(0, q, k, v, 1.0)
+
+
+def test_a_spilled_cache_a_quantized_cache_and_a_query_of_other_rows_are_each_refused():
+    spilled = _cache()
+    _prefill(spilled, 50)
+    spilled.spilled = 1
+    _refused(spilled, "spilled cache")
+    quant = PagedKVCache(LAYERS, HK, D, D, max_cache_len=640, dtype=DType.float16, page_tokens=PT,
+                         async_release=False, kv_quant="int8")
+    _prefill(quant, 50)
+    _refused(quant, "kv_quant")
+    plain = _cache()
+    _prefill(plain, 50)
+    _refused(plain, "q has 1 rows", q_rows=1)
+    _refused(plain, "one query row per new position", kv_rows=3)
+
+
+def test_a_step_that_decode_rows_would_refuse_has_no_replay_key():
+    wide = _cache(decode_budget=64)
+    _prefill(wide, 50)
+    wide.batch = 2
+    assert wide.replay_key(0, rows=2) is None
+    quant = PagedKVCache(LAYERS, HK, D, D, max_cache_len=640, dtype=DType.float16, page_tokens=PT,
+                         async_release=False, kv_quant="int8", decode_budget=64)
+    _prefill(quant, 50)
+    assert quant.replay_key(0, rows=2) is None and quant.replay_key(0) is not None
 
 
 def test_the_replay_key_carries_the_rows_and_the_bucket_of_the_last_row():
