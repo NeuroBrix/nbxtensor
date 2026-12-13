@@ -19,10 +19,11 @@ import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
-triton = pytest.importorskip("triton")
-
 from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.tensor import Tensor
+
+triton = pytest.importorskip("triton")
+
 from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4
 from nbxtensor._impl.ops.stack_op import stack_copy_kernel
 

@@ -8,17 +8,16 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend  # noqa: E402
+from nbxtensor.backend.runtime import gpu_backend
 
 if gpu_backend() is None:
     pytest.skip("needs a device", allow_module_level=True)
 
-from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor._impl.ops import wrappers as W  # noqa: E402
+from nbxtensor.ops import launch_keys as LK
 from nbxtensor._impl.ops import norm_wrappers as _nbx_norm_wrappers
-from nbxtensor.tensor import Tensor  # noqa: E402
+from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
+from nbxtensor.ops.autotune_cache import key_of
 
 
 class _Launched(Exception):
