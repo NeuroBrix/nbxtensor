@@ -160,6 +160,8 @@ def test_record_op_plan_rejects_extra_temporary_pointers(monkeypatch):
         _launcher._OP_PLAN_RECORDER.append(("metal", object(), 1, 0, [0x1000, 0x2000], b"", (1, 1, 1), (32, 1, 1)))
         return t_out
 
+    _launcher._OP_NO_PLAN.clear()
+    _launcher._OP_NO_PLAN_TRIES.clear()
     _launcher.record_op_plan(1, 0, 0, (), [t_in], _metal_clean)
     assert len(metal_calls) == 1
 
@@ -169,6 +171,8 @@ def test_record_op_plan_rejects_extra_temporary_pointers(monkeypatch):
         _launcher._OP_PLAN_RECORDER.append((SimpleNamespace(), (1, 1, 1), [t_in, t_out, t_tmp], (), spec))
         return t_out
 
+    _launcher._OP_NO_PLAN.clear()
+    _launcher._OP_NO_PLAN_TRIES.clear()
     _launcher.record_op_plan(1, 0, 0, (), [t_in], _cuda_with_tmp)
     assert op_calls == []
 
@@ -178,6 +182,8 @@ def test_record_op_plan_rejects_extra_temporary_pointers(monkeypatch):
         _launcher._OP_PLAN_RECORDER.append((SimpleNamespace(), (1, 1, 1), [t_in, t_out], (), spec))
         return t_out
 
+    _launcher._OP_NO_PLAN.clear()
+    _launcher._OP_NO_PLAN_TRIES.clear()
     _launcher.record_op_plan(1, 0, 0, (), [t_in], _cuda_clean)
     assert len(op_calls) == 1
 

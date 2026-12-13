@@ -1899,9 +1899,8 @@ def _fast_op_stream():
     return _stream(), None
 
 
-#: The backends whose recorded plans carry scratch buffers (`record_op_plan`'s Metal branch); a CUDA plan has none yet, so
-#: attention, which needs scratch, stays planless there.
-_OP_PLAN_SCRATCH_BACKENDS = frozenset({"metal"})
+#: The backends whose recorded plans carry scratch buffers (every backend `record_op_plan` registers a plan for).
+_OP_PLAN_SCRATCH_BACKENDS = frozenset({"metal", "cuda", "hip", "ze"})
 
 
 def op_plan_takes_scratch() -> bool:
@@ -1969,10 +1968,18 @@ class _ScratchRecorder:
         return direct()
 
 
-def scratch_slots_ptrs(ptrs, slots) -> set:
-    """The pointer values already taken as scratch: two slots holding one scratch pointer are one buffer the plan cannot
-    allocate twice, so the second is refused."""
-    return {int(ptrs[i]) for i in slots}
+def _input_alias_mask(ptrs) -> int:
+    """Bit k set when the k-th pair (i, j), i < j in row-major order, of `ptrs` is one address (the buffers the inputs
+    share); the native fast ops compute the same value (`compute_alias_mask`, native/src/op_cache.rs)."""
+    mask = 0
+    k = 0
+    n = len(ptrs)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if ptrs[i] == ptrs[j]:
+                mask |= 1 << k
+            k += 1
+    return mask
 
 
 def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_tensors: list, fn):
@@ -1980,13 +1987,13 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     global _OP_PLAN_RECORDER
     if _OP_PLAN_RECORDER is not None:
         return fn()
+    if len(in_tensors) >= 2:
+        # The plan is keyed on which inputs share a buffer, so a call on shared buffers and one on distinct buffers each
+        # bind their own inputs on replay (the native fast ops key the same way).
+        shape_extra = (*shape_extra, _input_alias_mask(
+            [int(t._data_ptr) + int(t._offset) * int(t._elem_size) for t in in_tensors]))
     no_plan_key = (op_id, dev_idx, dt_id, shape_extra)
     if no_plan_key in _OP_NO_PLAN:
-        return fn()
-    seen_ptrs = [int(t._data_ptr) + int(t._offset) * int(t._elem_size) for t in in_tensors]
-    if len(set(seen_ptrs)) != len(seen_ptrs):
-        # Two inputs share a buffer (sdpa(q, q, q), matmul(a, a)): the kernel's pointers cannot be told apart by value, so
-        # which slot takes which input on replay would be a guess. Run plainly; a call on distinct inputs records its own plan.
         return fn()
     from nbxtensor.memory.allocator import DeviceAllocator as _DA
     watch = _ScratchRecorder() if _DA._interceptor is None else None
@@ -1996,10 +2003,31 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     _OP_PLAN_RECORDER = captured
     try:
         out = fn()
+        _OP_PLAN_RECORDER = None
+        return _register_recorded_plan(op_id, dev_idx, dt_id, shape_extra, in_tensors, no_plan_key, captured, out, watch)
     finally:
         _OP_PLAN_RECORDER = None
         if watch is not None:
             _DA.remove_interceptor(watch)
+
+
+def _classify_extra_pointer(pi, slot_i, watch, persistent, taken, scratch_slots, scratch_bytes, keep) -> bool:
+    """One kernel pointer that is neither an input nor the output: a cached bias (kept alive, same pointer every replay),
+    a scratch buffer (allocated and freed inside the call, never filled there, one slot per buffer), or neither, in
+    which case no plan can reproduce the call. True when the pointer is accounted for."""
+    if pi in persistent:
+        keep.append(persistent[pi])
+        return True
+    if watch is not None and pi in watch.allocated and pi in watch.freed and pi not in watch.written and pi not in taken:
+        taken.add(pi)
+        scratch_slots.append(slot_i)
+        scratch_bytes.append(watch.allocated[pi])
+        return True
+    return False
+
+
+def _register_recorded_plan(op_id, dev_idx, dt_id, shape_extra, in_tensors, no_plan_key, captured, out, watch):
+    """Turn the one launch `record_op_plan` captured into a native plan, or remember the call as planless."""
     if len(captured) != 1:
         _note_no_plan(no_plan_key)
         return out
@@ -2028,6 +2056,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             has_extra_ptr = False
             scratch_slots, scratch_bytes, keep = [], [], []
             persistent = _persistent_aux_tensors() if watch is not None else {}
+            taken = set()
             if out_p not in in_ptrs:
                 for slot_i, p in enumerate(ptrs):
                     pi = int(p)
@@ -2042,13 +2071,8 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                                 break
                         if matched or pi == 0:
                             continue
-                        if pi in persistent:                       # a cached bias: the same pointer on every replay
-                            keep.append(persistent[pi])
-                        elif (watch is not None and pi in watch.allocated and pi in watch.freed
-                              and pi not in watch.written and pi not in scratch_slots_ptrs(ptrs, scratch_slots)):
-                            scratch_slots.append(slot_i)           # allocated and freed inside the call: its scratch
-                            scratch_bytes.append(watch.allocated[pi])
-                        else:
+                        if not _classify_extra_pointer(pi, slot_i, watch, persistent, taken, scratch_slots,
+                                                       scratch_bytes, keep):
                             has_extra_ptr = True
                 if not has_extra_ptr and out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
                     _OP_PLAN_KEEPALIVE.extend(keep)
@@ -2075,6 +2099,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
             out_p = int(out._data_ptr) + int(out._offset) * int(out._elem_size)
             has_extra_ptr = False
             storage = []
+            extras = []                      # (slot, pointer) of the pointer arguments that are no input and not the output
             for slot_i, (tag, src_idx, cval) in enumerate(zip(tags, srcs, cvals)):
                 val = args[src_idx] if src_idx >= 0 else cval
                 if tag == 0:
@@ -2089,7 +2114,7 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                                 matched = True
                                 break
                         if not matched and vp != 0:
-                            has_extra_ptr = True
+                            extras.append((slot_i, vp))
                     storage.append(vp)
                 elif tag in (1, 6):
                     storage.append(int(val))
@@ -2102,7 +2127,17 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                     storage.append(struct.unpack("<I", struct.pack("<f", float(val)))[0])
                 elif tag == 5:
                     storage.append(1 if val else 0)
+            # The launch holds the scratch tensors until it is let go; a scratch buffer is known by being freed once
+            # nothing but the launch refers to it, so the launch is let go before the extra pointers are classed.
+            val = args = prep = packed_sources = native_spec = None
+            captured.clear()
+            scratch_slots, scratch_bytes, keep, taken = [], [], [], set()
+            persistent = _persistent_aux_tensors() if watch is not None else {}
+            for slot_i, vp in extras:
+                if not _classify_extra_pointer(vp, slot_i, watch, persistent, taken, scratch_slots, scratch_bytes, keep):
+                    has_extra_ptr = True
             if not has_extra_ptr and out_ptr_slot >= 0 and all(s >= 0 for s in in_ptr_slots):
+                _OP_PLAN_KEEPALIVE.extend(keep)
                 _NATIVE.register_op_plan(
                     op_id, dev_idx, dt_id, align_mask, list(shape_extra),
                     list(out._shape), list(out._strides), int(out._numel), int(out._elem_size),
@@ -2111,7 +2146,10 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
                     int(grid[0]), int(grid[1]), int(grid[2]),
                     int(bx), int(by), int(bz), int(sh),
                     storage, list(tags), in_ptr_slots, out_ptr_slot,
+                    scratch_slots, scratch_bytes,
                 )
+            else:
+                _note_no_plan(no_plan_key)
     return out
 
 

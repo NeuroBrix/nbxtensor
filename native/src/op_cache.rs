@@ -39,6 +39,55 @@ fn compute_align_mask(ptrs: &[u64]) -> u8 {
     mask
 }
 
+/// Bit k is set when the k-th pair (i, j), i < j in row-major order, of the input pointers is the same address: the pattern
+/// of buffers the inputs share (matmul(a, a), sdpa(q, k, k)). A plan is keyed on it, so a call on shared buffers and one on
+/// distinct buffers each bind their own inputs. The Python recorder (`launcher._input_alias_mask`) computes the same value.
+#[inline]
+fn compute_alias_mask(ptrs: &[u64]) -> i64 {
+    let mut mask = 0i64;
+    let mut k = 0u32;
+    for i in 0..ptrs.len() {
+        for j in (i + 1)..ptrs.len() {
+            if ptrs[i] == ptrs[j] {
+                mask |= 1i64 << k;
+            }
+            k += 1;
+        }
+    }
+    mask
+}
+
+/// The scratch slots of a plan: in range, non-empty, one per slot, never the output or an input slot.
+fn validate_scratch(
+    who: &str,
+    scratch_slots: &[usize],
+    scratch_bytes: &[u64],
+    n_slots: usize,
+    out_ptr_slot: usize,
+    in_ptr_slots: &[usize],
+) -> PyResult<()> {
+    if scratch_slots.len() != scratch_bytes.len() {
+        return Err(PyValueError::new_err(format!(
+            "{who}: {} scratch slots but {} scratch sizes",
+            scratch_slots.len(),
+            scratch_bytes.len()
+        )));
+    }
+    for (i, (&slot, &nbytes)) in scratch_slots.iter().zip(scratch_bytes.iter()).enumerate() {
+        if slot >= n_slots
+            || nbytes == 0
+            || slot == out_ptr_slot
+            || in_ptr_slots.contains(&slot)
+            || scratch_slots[..i].contains(&slot)
+        {
+            return Err(PyValueError::new_err(format!(
+                "{who}: scratch slot {slot} ({nbytes} bytes) is out of range, empty, repeated, or an input/output slot"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub struct CachedOpPlan {
     pub out_shape: Vec<i64>,
     pub out_strides: Vec<i64>,
@@ -110,7 +159,10 @@ pub fn register_op_plan(
     tags: Vec<u8>,
     in_ptr_slots: Vec<usize>,
     out_ptr_slot: usize,
+    scratch_slots: Vec<usize>,
+    scratch_bytes: Vec<u64>,
 ) -> PyResult<()> {
+    validate_scratch("register_op_plan", &scratch_slots, &scratch_bytes, storage.len(), out_ptr_slot, &in_ptr_slots)?;
     if backend > 2 {
         return Err(PyValueError::new_err(format!(
             "register_op_plan: invalid backend {backend} (expected 0..=2)"
@@ -161,8 +213,8 @@ pub fn register_op_plan(
         out_ptr_slot,
         pso_obj: None,
         metal_scalars: Vec::new(),
-        scratch_slots: Vec::new(),
-        scratch_bytes: Vec::new(),
+        scratch_slots,
+        scratch_bytes,
     };
     get_op_cache().lock().unwrap().insert(key, Arc::new(plan));
     Ok(())
@@ -199,20 +251,7 @@ pub fn register_metal_op_plan(
     scratch_slots: Vec<usize>,
     scratch_bytes: Vec<u64>,
 ) -> PyResult<()> {
-    if scratch_slots.len() != scratch_bytes.len() {
-        return Err(PyValueError::new_err(format!(
-            "register_metal_op_plan: {} scratch slots but {} scratch sizes",
-            scratch_slots.len(),
-            scratch_bytes.len()
-        )));
-    }
-    for (&slot, &nbytes) in scratch_slots.iter().zip(scratch_bytes.iter()) {
-        if slot >= pointers.len() || nbytes == 0 || slot == out_ptr_slot || in_ptr_slots.contains(&slot) {
-            return Err(PyValueError::new_err(format!(
-                "register_metal_op_plan: scratch slot {slot} ({nbytes} bytes) is out of range, empty, or an input/output slot"
-            )));
-        }
-    }
+    validate_scratch("register_metal_op_plan", &scratch_slots, &scratch_bytes, pointers.len(), out_ptr_slot, &in_ptr_slots)?;
     if out_ptr_slot >= pointers.len() {
         return Err(PyValueError::new_err(format!(
             "register_metal_op_plan: out_ptr_slot {out_ptr_slot} out of range for pointers len {}",
@@ -458,7 +497,7 @@ pub fn op_matmul_fast(
         dev_idx,
         dt_id: (dt_a << 8) | (dt_b & 0xff),
         align_mask: compute_align_mask(&[a_ptr, b_ptr]),
-        shape_extra: vec![m, k, n, sb0, sb1],
+        shape_extra: vec![m, k, n, sb0, sb1, compute_alias_mask(&[a_ptr, b_ptr])],
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
     let Some(plan) = plan_opt else {
@@ -510,6 +549,7 @@ pub fn op_cat_fast(
         }
     }
 
+    shape_extra.push(compute_alias_mask(&in_ptrs));
     let key = OpKey {
         op_id: OP_CAT,
         dev_idx,
@@ -585,6 +625,7 @@ pub fn op_sdpa_fast(
     drop(qb);
     drop(kb);
     drop(vb);
+    shape_extra.push(compute_alias_mask(&[q_ptr, k_ptr, v_ptr]));
 
     let key = OpKey {
         op_id: OP_SDPA,
@@ -684,6 +725,7 @@ pub fn op_rms_norm_fast(
     drop(xb);
     drop(wb);
 
+    shape_extra.push(compute_alias_mask(&[x_ptr, w_ptr]));
     let key = OpKey {
         op_id: OP_RMS_NORM,
         dev_idx,

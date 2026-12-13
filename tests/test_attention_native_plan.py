@@ -92,25 +92,49 @@ def test_a_reset_drops_the_plan_and_the_next_call_is_the_same(dev_nbx):
     assert _sdpa(nbx, q, k, v).numpy().tobytes() == first.tobytes()
 
 
-def test_aliased_then_distinct_inputs_match_the_plain_result(dev_nbx):
+def _matmul_hit(nbx, a, b):
+    from nbxtensor.backend import launcher as L
+    import nbxtensor.nn.functional as F
+    return F._NATIVE.op_matmul_fast(nbx.Tensor, a, b, L._fast_op_stream()[0], 0)
+
+
+@pytest.mark.parametrize("pattern", ["qqq", "qkk", "qkv"])
+def test_sdpa_hits_its_own_plan_whatever_buffers_the_inputs_share(dev_nbx, pattern):
+    import nbxtensor.nn.functional as F
     nbx, dev = dev_nbx
     q, k, v = _qkv(nbx, dev, 4)
-    ref_qqq = _sdpa(nbx, q, q, q).numpy()
-    ref_qkv = _sdpa(nbx, q, k, v).numpy()
+    ins = {"qqq": (q, q, q), "qkk": (q, k, k), "qkv": (q, k, v)}[pattern]
+    ref = _sdpa(nbx, *ins).numpy()
     from nbxtensor.backend import launcher as L
     L.reset_caches()
     for _ in range(3):
-        assert _sdpa(nbx, q, q, q).numpy().tobytes() == ref_qqq.tobytes()
-        assert _sdpa(nbx, q, k, v).numpy().tobytes() == ref_qkv.tobytes()
-    # matmul(a, a) then matmul(a, b)
+        again = _sdpa(nbx, *ins)
+    _expect_hit(_hit(nbx, F, *ins, False))
+    assert again.numpy().tobytes() == ref.tobytes()
+    # every other pattern still gives its own bytes
+    for other in ("qqq", "qkk", "qkv"):
+        o = {"qqq": (q, q, q), "qkk": (q, k, k), "qkv": (q, k, v)}[other]
+        got = _sdpa(nbx, *o).numpy()
+        L.reset_caches()
+        assert got.tobytes() == _sdpa(nbx, *o).numpy().tobytes()
+
+
+def test_matmul_hits_its_own_plan_aliased_or_not(dev_nbx):
+    from nbxtensor.backend import launcher as L
+    nbx, dev = dev_nbx
     a = nbx.tensor(np.random.default_rng(5).normal(size=(64, 64)).astype(np.float16), device=dev)
     b = nbx.tensor(np.random.default_rng(6).normal(size=(64, 64)).astype(np.float16), device=dev)
+    L.reset_caches()
     ref_aa = nbx.matmul(a, a).numpy()
     ref_ab = nbx.matmul(a, b).numpy()
     L.reset_caches()
     for _ in range(3):
         assert nbx.matmul(a, a).numpy().tobytes() == ref_aa.tobytes()
         assert nbx.matmul(a, b).numpy().tobytes() == ref_ab.tobytes()
+    for x, y, ref in ((a, a, ref_aa), (a, b, ref_ab)):
+        hit = _matmul_hit(nbx, x, y)
+        assert hit is not None, "a warm matmul must replay from the native plan"
+        assert hit.numpy().tobytes() == ref.tobytes()
 
 
 def test_a_call_with_several_launches_falls_back_to_the_plain_path(dev_nbx):
