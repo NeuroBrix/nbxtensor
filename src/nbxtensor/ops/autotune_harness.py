@@ -794,6 +794,27 @@ def _row_norm(k):
     return (lambda: NW.rms_norm(xd, upload(w) if has_w else None)), oracle, "output_ptr"
 
 
+def _residual_rms_norm(k):
+    """The fused residual add + RMS norm through its wrapper (`fused_residual_rms_norm`) at the wrapper's own epsilon:
+    x, residual, weight and output at the key's dtypes; the reference is the norm of their sum."""
+    from nbxtensor.dtype import parse_dtype
+    from nbxtensor.fused_ops import fused_residual_rms_norm
+    rows, feat, has_w = int(k.key[0]), int(k.key[1]), bool(k.key[2])
+    x_dt = k.d(0, "fp32")
+    r_dt, w_dt, o_dt = k.d(1, x_dt), k.d(2, x_dt), k.d(3, x_dt)
+    k.room.refuse([((rows, feat), x_dt), ((rows, feat), r_dt), ((rows, feat), o_dt), ((rows, feat), r_dt)], k.short)
+    x = k.arr((rows, feat), x_dt)
+    r = k.arr((rows, feat), r_dt)
+    w = k.arr((feat,), w_dt) if has_w else None
+    oracle = None
+    if k.values:
+        summed = F.f64(x) + F.f64(r)
+        oracle = F.rownorm_oracle(F.oracle_rows(summed), w, None, False)
+    xd, rd, wd = upload(x), upload(r), (upload(w) if has_w else None)
+    del x, r
+    return (lambda: fused_residual_rms_norm(xd, rd, wd, out_dtype=parse_dtype(o_dt))[0]), oracle, "out_ptr"
+
+
 def _softmax(k):
     from nbxtensor._impl.ops import attention_wrappers as AW
     log = bool(k.key[2])
@@ -1018,6 +1039,7 @@ _FAMILIES = {"matmul": _mm, "matmul.addmm": _mm, "elementwise.launch": _ew, "gem
              "decode_attn_vec.split": _decode_vec, "flash_decode.reduce": _decode_reduce,
              "paged_decode_attn.split": _paged, "groupnorm.forward": _group_norm,
              "layernorm.forward": _row_norm, "rmsnorm.forward": _row_norm,
+             "rmsnorm.residual_fused": _residual_rms_norm,
              "softmax.forward": _softmax, "softmax.forward_looped": _softmax,
              "conv2d.forward": _conv, "depthwise_conv2d": _depthwise, "moe_route": _moe_route,
              "gated_delta_rule.scan": _gdr, **{short: _gdr_chunked for short in _GDR_CHUNKED_CELL_DTYPE}}
