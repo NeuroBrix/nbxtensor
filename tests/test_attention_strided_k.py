@@ -154,7 +154,7 @@ def test_full_attention_paths(case) -> None:
     got = _d2h(out)
 
     assert np.isfinite(got).all(), (
-        f"{case}: non-finite output — the fully-masked-row guard must "
+        f"{case}: non-finite output - the fully-masked-row guard must "
         f"survive the strided change")
     assert out.shape == (B, H, T_q, D), f"{case}: shape {out.shape}"
 
@@ -168,7 +168,7 @@ def test_strided_view_is_actually_used() -> None:
     k = _rand((B, H, T_k, D), 5)
     kt = k.reshape(B * H, T_k, D).transpose(-2, -1)
     assert not kt.is_contiguous(), (
-        "K^T view is contiguous — the copy is still happening somewhere")
+        "K^T view is contiguous - the copy is still happening somewhere")
     assert kt._strides == (T_k * D, 1, D), f"unexpected strides {kt._strides}"
 
 

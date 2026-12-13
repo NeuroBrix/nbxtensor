@@ -225,7 +225,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
             if not all(isinstance(x, QuantizedTensor) for x in ws):
                 raise RuntimeError(
                     f"ZERO FALLBACK: mixed dense/quantized experts in "
-                    f"'{proj_name}' projection — re-build the variant.")
+                    f"'{proj_name}' projection - re-build the variant.")
     else:
         # The kernel takes ONE (stride_bk, stride_bn) pair per projection, read
         # from the first expert: every expert of a projection must share it. A
@@ -240,7 +240,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
                 if se != s0:
                     raise RuntimeError(
                         f"ZERO FALLBACK: MoE '{proj_name}' expert {eid} has "
-                        f"(shape, strides) {se}, expert 0 {s0} — the grouped "
+                        f"(shape, strides) {se}, expert 0 {s0} - the grouped "
                         "GEMM reads every expert through one stride pair.")
 
     by_device = defaultdict(list)
@@ -252,7 +252,7 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
     if _metal and tables.quantized:
         raise RuntimeError(
             "ZERO FALLBACK: quantized (int4) expert tables are not proven on "
-            "Metal — the pinned-table contract was measured for the dense "
+            "Metal - the pinned-table contract was measured for the dense "
             "bf16 grouped GEMM only. Adding the quantized path is proving "
             "its triplet tables the same way, not assuming them.")
 

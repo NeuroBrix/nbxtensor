@@ -163,7 +163,7 @@ def test_attention_is_correct_not_merely_reproducible(D, T) -> None:
         assert err > ATTENTION_FP16_REL_BOUND, (
             f"head_dim={D} now passes the correctness bound "
             f"({err:.3e} <= {ATTENTION_FP16_REL_BOUND:.1e}). "
-            f"P-FLASH-D128-CORRECTNESS may be fixed — remove {D} from "
+            f"P-FLASH-D128-CORRECTNESS may be fixed - remove {D} from "
             f"_KNOWN_BROKEN_HEAD_DIMS and re-run the zoo.")
         return
     err = _relative_error(1, 4, T, D)
@@ -188,7 +188,7 @@ def test_attention_correct_across_shapes(B, H, T, D) -> None:
     err = _relative_error(B, H, T, D)
     if D in _KNOWN_BROKEN_HEAD_DIMS:
         assert err > ATTENTION_FP16_REL_BOUND, (
-            f"B={B} H={H} T={T} D={D} now passes ({err:.3e}) — "
+            f"B={B} H={H} T={T} D={D} now passes ({err:.3e}) - "
             f"P-FLASH-D128-CORRECTNESS may be fixed; update "
             f"_KNOWN_BROKEN_HEAD_DIMS and re-run the zoo.")
         return
@@ -207,7 +207,7 @@ def test_non_causal_is_correct() -> None:
     err = _relative_error(1, 4, 128, 128, causal=False)
     if 128 in _KNOWN_BROKEN_HEAD_DIMS:
         assert err > ATTENTION_FP16_REL_BOUND, (
-            f"non-causal D=128 now passes ({err:.3e}) — "
+            f"non-causal D=128 now passes ({err:.3e}) - "
             f"P-FLASH-D128-CORRECTNESS may be fixed.")
         return
     assert err <= ATTENTION_FP16_REL_BOUND, (

@@ -392,7 +392,7 @@ def capture() -> int:
                 rec["screened"] = False
                 rec["unscreened_reason"] = reason
                 rec["provenance"] = ("fastest among candidates nothing "
-                                     "verified — NOT a validated setting")
+                                     "verified - NOT a validated setting")
             # A shape over the screening budget is screened on ROW WINDOWS, and the proof
             # names them: what was verified and what was not must always be readable
             # (owner, 2026-09-23). Recorded for the key whether the windows were adjudicated
@@ -462,7 +462,7 @@ def _name_retired(path: Optional[str]) -> None:
             continue
         _RETIRED_NAMED.add(full)
         _log.warning("%s", f"[autotune] replay artifact NOT READ {full}: written at bits epoch {m.group(1) or 'none'}, "
-                           f"this library computes bits epoch {BITS_EPOCH} — its keys sweep at runtime")
+                           f"this library computes bits epoch {BITS_EPOCH} - its keys sweep at runtime")
 
 
 def _stored() -> Dict[str, Dict]:

@@ -107,7 +107,7 @@ def _metal_refuses_quantized_experts() -> bool:
 _QUANT_REFUSED = _metal_refuses_quantized_experts()
 _WHY_QUANT = ("the table builder refuses int4 expert tables on Metal by design "
               "(memory.pointer_tables: the pinned-table contract was measured for the dense bf16 "
-              "grouped GEMM only) — a capability owed, not a defect in these cells")
+              "grouped GEMM only) - a capability owed, not a defect in these cells")
 
 # fp16 scales/activations, fp32 accumulation, K<=2048 sums + SwiGLU +
 # 8-expert combine: a correct chain sits ~1e-3 relative (the SwiGLU
@@ -225,7 +225,7 @@ def test_moe_vec_is_deterministic() -> None:
     weights, _, xn, logits = _build_band(seed=5)
     outs = [_run_band(weights, xn, logits).tobytes() for _ in range(3)]
     assert outs[0] == outs[1] == outs[2], (
-        "outputs differ across identical calls — the fixed-order "
+        "outputs differ across identical calls - the fixed-order "
         "combine failed its one job")
 
 
@@ -380,5 +380,5 @@ def test_the_band_refuses_where_it_cannot_address_its_experts() -> None:
         return
     raise AssertionError(
         "fused_moe returned instead of refusing on a backend that "
-        "cannot dereference a pointer loaded from memory — the answer it "
+        "cannot dereference a pointer loaded from memory - the answer it "
         "returned would be silently zero")

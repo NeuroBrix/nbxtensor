@@ -101,7 +101,7 @@ def set_blas_threads(n: int) -> None:
     """The BLAS threads: `n` (OpenBLAS: for the process); Accelerate takes no count: 1 is single-threaded for the
     calling thread, more is Accelerate's own multi-threading for it."""
     if not isinstance(n, int) or n < 1:
-        raise ValueError(f"set_blas_threads: {n!r} — one thread or more")
+        raise ValueError(f"set_blas_threads: {n!r} - one thread or more")
     kind, lib = blas()
     if kind == ACCELERATE_UNCONTROLLED:
         return                                    # nothing to set: named by blas() and doctor (uncontrolled_note)

@@ -26,7 +26,7 @@ def test_a_bool_guard_reads_healthy():
     # the finite gate: bool(all(isfinite(x)).item()) must be truthy in shadow
     v = _shadow_item_value(DType.bool_)
     assert v is True, (
-        f"a bool value-read answered {v!r} in shadow — the finite gate then "
+        f"a bool value-read answered {v!r} in shadow - the finite gate then "
         f"reads falsy and refuses the shadow at step 1; read the dtype by name")
 
 

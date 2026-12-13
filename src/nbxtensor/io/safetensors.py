@@ -491,7 +491,7 @@ def load_to_pinned_host(
             f"weight staging would overflow: {source_dtype!r} -> "
             f"{target_dtype!r} for shape {tuple(shape)} produced "
             f"{arr.nbytes} bytes for a {dst.nbytes()}-byte buffer. "
-            f"This dtype pair has no conversion in load_to_pinned_host — add "
+            f"This dtype pair has no conversion in load_to_pinned_host - add "
             f"one; never widen the buffer to match."
         )
     DeviceAllocator.memcpy(dst.data_ptr(), arr.ctypes.data,

@@ -54,7 +54,7 @@ def test_the_screen_skips_a_recorded_timeout_before_compiling_and_says_so():
     from nbxtensor.backend import launcher
     src = inspect.getsource(launcher._screen_configs)
     skip, compile_ = src.index("compile_timed_out("), src.index("precompile(tuner.fn")
-    assert skip < compile_ and "skipped — its compile was recorded as not ending" in src
+    assert skip < compile_ and "skipped - its compile was recorded as not ending" in src
     assert "record_compile_timeout(" in src
 
 

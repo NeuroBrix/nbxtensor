@@ -67,7 +67,7 @@ def merge(library: Dict[str, Any], application: Dict[str, Any], where: str = "")
             out[key] = merge(out[key], value, f"{where}{key}.")
         else:
             raise ValueError(f"device file {where}{key}: written in both the library's device file and the "
-                             f"application's — a fact is written once (nbxtensor/backend/devices)")
+                             f"application's - a fact is written once (nbxtensor/backend/devices)")
     return out
 
 

@@ -204,7 +204,7 @@ _MAY_OMIT = {
     "autotune.buckets.elements":
         "optional by contract (kernels/autotune_bucket.ladder_for): the element-wise classes are a ladder MEASURED "
         "per architecture (volta.yml's comment names the measurement); a profile that has not measured it keys "
-        "the element count on its own `default` ladder — more classes, each certified, none wrong",
+        "the element count on its own `default` ladder - more classes, each certified, none wrong",
     "memory.compiled_allocator_retention":
         "stated as a table where the compiled allocator keeps the heaps it frees (Apple: dedicated_heap_min_bytes, "
         "round_bytes) and as null where it reuses freed memory (NVIDIA): the reference's null leaf is the other "
@@ -217,7 +217,7 @@ _MAY_OMIT.update({
         "compute units, stated where those units are counted on a card (AMD CDNA4/RDNA, Intel: owed at first light)",
     "memory.triton_runtime_growth_mb":
         "a MEASURED fact of a device (the runtime's growth during a run, outside every allocator): optional by contract "
-        "(pytorch/prism/solver._runtime_growth_fact — unmeasured, not priced, and the plan says so); a device states it once "
+        "(pytorch/prism/solver._runtime_growth_fact - unmeasured, not priced, and the plan says so); a device states it once "
         "measured there, never borrowed",
     "memory.compiled_runtime_growth_mb": "same contract, the compiled engine's growth",
     "memory.state_page_granule_bytes":
@@ -226,7 +226,7 @@ _MAY_OMIT.update({
     "memory.async_release": "same contract, read with the page granule (core/state/price.py)",
     "memory.compiled_conv3d_workspace_input_fraction":
         "the compiled engine's 3-D convolution workspace, measured per convolution library (cuDNN on NVIDIA, MPS on "
-        "Apple): optional by contract — pytorch/prism/op_workspace.conv3d_workspace_bytes refuses by name a plan that "
+        "Apple): optional by contract - pytorch/prism/op_workspace.conv3d_workspace_bytes refuses by name a plan that "
         "prices a compiled conv3d on a device that states none (AMD's MIOpen: not measured, so refused, never borrowed)",
     "memory.compiled_conv3d_workspace_floor_bytes": "the same workspace's floor, the same contract (op_workspace.conv3d_workspace_bytes)",
     "autotune.buckets.M":
@@ -239,7 +239,7 @@ _MAY_OMIT.update({
         "(tests/test_the_flash_takes_every_head_dim_where_measured.py holds that no Apple file carries one)",
     "memory.max_registers_per_thread":
         "optional by contract (ops/_configs.fits_thread_registers): a profile that declares no per-thread bound bounds "
-        "nothing there — Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
+        "nothing there - Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
     "memory.deferred_drain_cliff_bytes":
         "stated where measured (V100, M4 Pro); elsewhere the library policy's fraction of the device's memory "
         "(config/vendors/policies.yml, derived from Volta; the branch twin hardware_facts.resolve)",
@@ -256,7 +256,7 @@ _MAY_OMIT.update({
 _MAY_OMIT_PREFIX = {
     "measured.":
         "a machine's MEASURED facts (bandwidths, matmul and GEMV rates, the loaders' rates; pytorch/prism/facts_probe, "
-        "tools/profile_facts.py), measured at a machine's first launch: optional by contract — pytorch/prism/time_estimate "
+        "tools/profile_facts.py), measured at a machine's first launch: optional by contract - pytorch/prism/time_estimate "
         "ranks plans without a time estimate until then and the explanation says so; never borrowed from another chip",
 }
 _MAY_OMIT.update({f"matrix_unit.{k}": (

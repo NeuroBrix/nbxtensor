@@ -230,7 +230,7 @@ if __name__ == "__main__":  # script mode
               (2, 16, 24, 24, 8, 1, 1, 0), (1, 64, 16, 16, 32, 3, 2, 1),
               (1, 4, 15, 17, 6, 3, 1, 0)]:
         run(f"conv2d {a}", lambda a=a: test_conv2d_matches_float64(*a))
-    print("=== index / scatter / gather — EXACT ===")
+    print("=== index / scatter / gather - EXACT ===")
     for r, c, p in [(64, 32, 16), (1024, 8, 500), (17, 5, 17)]:
         run(f"index_select {r}x{c} picks={p}",
             lambda r=r, c=c, p=p: test_index_select_is_exact(r, c, p))

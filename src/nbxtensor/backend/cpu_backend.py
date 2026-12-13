@@ -127,7 +127,7 @@ def ensure_triton_cpu_or_raise() -> None:
         "device requires the upstream triton-cpu package, which is NOT "
         "installed in this environment.\n"
         "\n"
-        "Upstream does NOT publish a PyPI wheel today — install is "
+        "Upstream does NOT publish a PyPI wheel today - install is "
         "build-from-source:\n"
         "    git clone https://github.com/triton-lang/triton-cpu.git\n"
         "    cd triton-cpu\n"

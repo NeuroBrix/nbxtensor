@@ -68,10 +68,10 @@ class IndexedEntries(Mapping):
     def __init__(self, data: bytes, path: Path):
         if len(data) < _HEAD.size + 32 or hashlib.sha256(data[:-32]).digest() != data[-32:]:
             raise RuntimeError(f"nbxtensor: the certified index {path} is corrupt (its bytes do not hash to its "
-                               f"trailer) — refused; delete it and the next launch validates its source again")
+                               f"trailer) - refused; delete it and the next launch validates its source again")
         magic, self.memory_gb, n = _HEAD.unpack_from(data, 0)
         if magic != MAGIC:
-            raise RuntimeError(f"nbxtensor: {path} is not a certified index ({magic!r}) — refused")
+            raise RuntimeError(f"nbxtensor: {path} is not a certified index ({magic!r}) - refused")
         self._data, self._at, p = data, {}, _HEAD.size
         for _ in range(n):
             (kl,) = _LEN.unpack_from(data, p)

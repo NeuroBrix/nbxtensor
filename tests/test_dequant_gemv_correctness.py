@@ -190,7 +190,7 @@ def test_dequant_gemv_matches_float64(K, N, seed) -> None:
     assert err <= DEQUANT_GEMV_REL_BOUND, (
         f"K={K} N={N} seed={seed}: relative error {err:.3e} exceeds "
         f"{DEQUANT_GEMV_REL_BOUND:.1e} by {err/DEQUANT_GEMV_REL_BOUND:.0f}x. "
-        f"This is the execution core of the PUBLISHED int4 artifact — a "
+        f"This is the execution core of the PUBLISHED int4 artifact - a "
         f"failure here is an escalation, not a test result.")
 
 

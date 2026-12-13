@@ -437,7 +437,7 @@ class FrozenPlan:
                     "ZERO FALLBACK: replay slot mismatch at slot "
                     f"{slot}: {tuple(new.shape)}/{new.nbx_dtype} vs "
                     f"frozen {tuple(frozen.shape)}/{frozen.nbx_dtype} "
-                    "— the bucket signature should have caught this")
+                    "- the bucket signature should have caught this")
             _scan_copied += 1
             _copy_slot(slot, frozen, new)
         return _scan_copied
@@ -453,7 +453,7 @@ class FrozenPlan:
                     or new.nbx_dtype != frozen.nbx_dtype):
                 raise RuntimeError(
                     f"ZERO FALLBACK: replay boundary slot {slot}: {tuple(new.shape)}/{new.nbx_dtype} vs frozen "
-                    f"{tuple(frozen.shape)}/{frozen.nbx_dtype} — the bucket signature should have caught this")
+                    f"{tuple(frozen.shape)}/{frozen.nbx_dtype} - the bucket signature should have caught this")
             _scan_copied += 1
             DeviceAllocator.set_device(frozen._device_idx)
             copy_into(frozen, new)
@@ -546,12 +546,12 @@ class FrozenPlan:
             # state (KV counters) has advanced; re-running the
             # actions would double-advance it. Crash loudly.
             raise RuntimeError(
-                "replay graph post-execution failure — state "
+                "replay graph post-execution failure - state "
                 "advanced, no safe fallback") from e
         # Capture / pre-launch failure: nothing executed.
         # Loud per-bucket refusal - direct replay is the
         # correct path by construction (llama.cpp guard class).
-        _log.debug(f"[Replay][GRAPH] refusal ({e}) — bucket keeps "
+        _log.debug(f"[Replay][GRAPH] refusal ({e}) - bucket keeps "
                    f"direct replay")
         self.graph_disabled = True
         if self.graph is not None:

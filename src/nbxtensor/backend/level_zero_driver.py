@@ -61,14 +61,14 @@ class LevelZeroDriver(ModuleDriver):
             from triton.backends.compiler import GPUTarget
             if not hasattr(knobs, "intel"):
                 from nbxtensor.backend.install_help import report
-                raise RuntimeError("nbxtensor: this Triton has no Intel backend — Intel GPUs compile with Intel's "
+                raise RuntimeError("nbxtensor: this Triton has no Intel backend - Intel GPUs compile with Intel's "
                                    "Triton build (triton-xpu).\n" + report())
             p, c = self.rt.properties(), self.rt.compute_properties()
             name, desc = device_file_for(p.deviceId)
             arch = str(desc.get("compute_capability") or "")
             if not arch:
                 raise RuntimeError(f"nbxtensor: the Intel device file {name!r} states no compute_capability (the "
-                                   f"architecture name Intel's compiler keys on, e.g. \"pvc\") — never guessed")
+                                   f"architecture name Intel's compiler keys on, e.g. \"pvc\") - never guessed")
             exts = set(device_extensions(p.deviceId))
             sizes = [int(c.subGroupSizes[i]) for i in range(c.numSubGroupSizes)]
             props = {fact: ext in exts for fact, ext in EXTENSION_FACTS.items()}
@@ -148,22 +148,22 @@ class LevelZeroDriver(ModuleDriver):
                names=None, types=None, trailing=None) -> None:
         if trailing is not None:
             raise RuntimeError(f"NeuroBrix launcher: trailing buffers ({trailing!r}) were computed for a kernel the "
-                               f"Level Zero driver cannot bind them for — a driver/metadata mismatch, not launched")
+                               f"Level Zero driver cannot bind them for - a driver/metadata mismatch, not launched")
         from nbxtensor.memory.allocator import DeviceAllocator
         h = int(getattr(function, "value", function) or 0)
         info = self._kernels.get(h)
         if info is None:
-            raise RuntimeError(f"NeuroBrix launcher: kernel handle {h:#x} was not loaded by this driver — not launched")
+            raise RuntimeError(f"NeuroBrix launcher: kernel handle {h:#x} was not loaded by this driver - not launched")
         slm = int(shared) > 0
         expected = info["args"] - (1 if slm else 0)        # the shared-local-memory argument is the driver's, last
         if len(params) != expected:
             raise TypeError(f"NeuroBrix launcher: the kernel declares {expected} parameters, "
-                            f"{len(params)} given — refused, not launched")
+                            f"{len(params)} given - refused, not launched")
         for i, (kind, value) in enumerate(params):
             if kind == "ptr" and value and not DeviceAllocator.holds(int(value)):
                 what = f"parameter '{names[i]}'" if names and i < len(names) else f"parameter #{i}"
                 raise ValueError(f"NeuroBrix launcher: device address {int(value):#x} ({what}) was not "
-                                 f"handed out by the allocator — refused, not launched")
+                                 f"handed out by the allocator - refused, not launched")
         gx, gy, gz = (tuple(int(g) for g in grid) + (1, 1, 1))[:3]
         bx, by, bz = (tuple(int(b) for b in block) + (1, 1, 1))[:3]
         if gx * gy * gz <= 0:

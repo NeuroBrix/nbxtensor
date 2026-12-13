@@ -132,7 +132,7 @@ def _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weigh
     if (topk_indices is None) != (topk_weights is None):
         raise RuntimeError(
             "MoE fused (multi-gate): topk_indices and topk_weights must be "
-            "supplied together — got "
+            "supplied together - got "
             f"indices={'None' if topk_indices is None else 'OK'}, "
             f"weights={'None' if topk_weights is None else 'OK'}")
     if topk_indices is None and gate_scores is None:

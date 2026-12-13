@@ -117,7 +117,7 @@ class MetalStateFence:
         if not hasattr(native, "completed_fence"):
             raise RuntimeError(
                 "ZERO FALLBACK: the Apple backend has no fence (fence / completed_fence): state pages cannot be released "
-                "asynchronously on Metal without one — nbxtensor/docs/BACKENDS.md, 'Releasing state pages on Metal'")
+                "asynchronously on Metal without one - nbxtensor/docs/BACKENDS.md, 'Releasing state pages on Metal'")
         self._native = native
 
     def record(self) -> int:

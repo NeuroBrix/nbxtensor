@@ -415,7 +415,7 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
     print(f"[ew-proof] proved {kernel.__name__} once on synthetic inputs (variant {stamp_key({'v': vid})}): "
           f"{len(rec['passed'])} of {len(cands)} tiles pass, {len(rec['faults'])} fault, ladder {counts} x "
           f"{len({ln.layout for ln in launches})} layout(s), guard {guard}, {nbytes} synthetic bytes, {rec['seconds']} s"
-          + ("" if independent else " — proven by fault only (" + ("declares itself tile-dependent"
+          + ("" if independent else " - proven by fault only (" + ("declares itself tile-dependent"
              if independent is False else "declares no tile independence") + ")"), file=sys.stderr)
     return rec              # a refused one too: kept, said once, raised by `settle` at every launch
 
@@ -513,7 +513,7 @@ def canary(guard: str) -> str:
 
 def _unkept(kernel, guard: str, why: str) -> dict:
     """A refusal that measured nothing (`prove`): the record `settle` raises, never written to a table."""
-    print(f"[ew-proof] {kernel.__name__}: NOT proven — {why}", file=sys.stderr)
+    print(f"[ew-proof] {kernel.__name__}: NOT proven - {why}", file=sys.stderr)
     return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": _name_of(kernel),
             "guard": guard, "unkept": True}
 

@@ -760,12 +760,12 @@ def device_extensions(device_id: int, lib=None) -> list:
                 continue
     if lib is None:
         raise RuntimeError(f"nbxtensor: the OpenCL ICD loader is not installed (tried {OPENCL_LIBS}); Intel's "
-                           f"compiler needs the device's extensions — install ocl-icd-libopencl1 and intel-opencl-icd")
+                           f"compiler needs the device's extensions - install ocl-icd-libopencl1 and intel-opencl-icd")
     n = ctypes.c_uint32(0)
     rc = lib.clGetPlatformIDs(ctypes.c_uint32(0), None, ctypes.byref(n))
     platforms = (ctypes.c_void_p * n.value)()
     if rc != 0 or lib.clGetPlatformIDs(n, platforms, None) != 0:
-        raise RuntimeError(f"nbxtensor: the OpenCL ICD lists no platform (clGetPlatformIDs {rc}) — install "
+        raise RuntimeError(f"nbxtensor: the OpenCL ICD lists no platform (clGetPlatformIDs {rc}) - install "
                            f"intel-opencl-icd (the device's extensions are what Intel's compiler is told)")
     for plat in platforms:
         m = ctypes.c_uint32(0)
@@ -790,7 +790,7 @@ def device_extensions(device_id: int, lib=None) -> list:
             buf = ctypes.create_string_buffer(size.value or 1)
             lib.clGetDeviceInfo(ctypes.c_void_p(dev), ctypes.c_uint32(_CL_DEVICE_EXTENSIONS), size, buf, None)
             return buf.value.decode(errors="replace").split()
-    raise RuntimeError(f"nbxtensor: the OpenCL ICD reports no Intel GPU {int(device_id):#06x} — install "
+    raise RuntimeError(f"nbxtensor: the OpenCL ICD reports no Intel GPU {int(device_id):#06x} - install "
                        f"intel-opencl-icd (the device's extensions are what Intel's compiler is told)")
 
 
@@ -802,4 +802,4 @@ def device_file_for(device_id: int):
     if found is not None:
         return found
     raise RuntimeError(f"nbxtensor: no Intel device file lists PCI device {int(device_id):#06x} "
-                       f"(backend/devices/intel/*.yml, pci_device_ids) — its target is not guessed")
+                       f"(backend/devices/intel/*.yml, pci_device_ids) - its target is not guessed")

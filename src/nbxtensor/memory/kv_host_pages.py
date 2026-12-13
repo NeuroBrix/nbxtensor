@@ -263,7 +263,7 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
     elem = k_pools[0].element_size()
     if elem not in _BITS or any(p.element_size() != elem for p in (*k_pools, *v_pools)):
         raise ValueError(f"kv_host_pages: pools of element sizes {sorted({p.element_size() for p in (*k_pools, *v_pools)})}"
-                         f" — one size of 1, 2 or 4 bytes is copied as its bits")
+                         f" - one size of 1, 2 or 4 bytes is copied as its bits")
     for i in range(host.num_layers):
         for which, pools, nb in (("k", k_pools, host.k_page_bytes), ("v", v_pools, host.v_page_bytes)):
             if _page_bytes(pools[i]) != nb or not pools[i].is_contiguous():

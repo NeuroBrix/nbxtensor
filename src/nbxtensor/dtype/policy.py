@@ -95,7 +95,7 @@ class Policy:
             object.__setattr__(self, field, name)
         names = [c for c, _ in self.classes]
         if sorted(names) != sorted(CLASSES):
-            raise ValueError(f"Policy.classes: {names} — a policy names every class ({', '.join(CLASSES)})")
+            raise ValueError(f"Policy.classes: {names} - a policy names every class ({', '.join(CLASSES)})")
         object.__setattr__(self, "classes", tuple((c, frozenset(ops)) for c, ops in self.classes))
 
     def _ops(self, cls: str) -> FrozenSet[str]:

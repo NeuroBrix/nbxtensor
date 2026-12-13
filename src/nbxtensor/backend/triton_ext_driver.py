@@ -238,7 +238,7 @@ class TritonExtDriver(Driver):
         if len(params) != len(types):
             raise RuntimeError(
                 f"NeuroBrix triton-ext driver: {len(params)} launch parameters "
-                f"against {len(types)} declared types — refused, not launched. "
+                f"against {len(types)} declared types - refused, not launched. "
                 f"Binding the shorter of the two leaves the rest unbound and "
                 f"says nothing.")
 
@@ -414,7 +414,7 @@ def pinned_gpu_address(addr: int) -> int:
     if extent[0] not in _PIN_COUNTS:
         raise RuntimeError(
             f"pinned_gpu_address(0x{addr:x}): its allocation is not under any "
-            f"pinned_addresses scope — an address handed out without a pin "
+            f"pinned_addresses scope - an address handed out without a pin "
             f"would go stale silently, which is the defect this refuses")
     from nbxtensor.backend.metal_device import runtime
     return runtime().gpu_address(int(addr))

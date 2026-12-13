@@ -114,7 +114,7 @@ def test_gemv_vec_is_deterministic() -> None:
     mat, vec = _mk(4096, 2048, seed=5)
     outs = [_d2h(_run_vec(mat, vec)).tobytes() for _ in range(3)]
     assert outs[0] == outs[1] == outs[2], (
-        "outputs differ across identical calls — disqualified for the "
+        "outputs differ across identical calls - disqualified for the "
         "replay engine")
 
 

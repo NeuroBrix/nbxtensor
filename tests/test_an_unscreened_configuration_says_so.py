@@ -116,7 +116,7 @@ def test_the_seat_is_recorded_under_the_key_the_choice_is_stored_under():
     tuner = types.SimpleNamespace(arg_names=["a", "b", "c", "M", "N", "K"], keys=["M", "N", "K"],
                                   nargs={"a": T("fp16"), "b": T("fp16"), "c": T("fp32"), "M": 64, "N": 128, "K": 32})
     assert autotune_shape_key(tuner, {"BLOCK_M": 64}) == (64, 128, 32, "fp16", "fp16", "fp32"), (
-        "the keys' values, then every argument's dtype, in argument order — Triton's own construction")
+        "the keys' values, then every argument's dtype, in argument order - Triton's own construction")
     # a constexpr kwarg that is also an arg name is part of the key only if it is in `keys`
     assert autotune_shape_key(tuner, {"M": 65}) == (65, 128, 32, "fp16", "fp16", "fp32")
 

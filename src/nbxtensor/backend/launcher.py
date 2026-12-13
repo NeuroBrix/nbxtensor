@@ -798,7 +798,7 @@ class HipDriver(ModuleDriver):
             lib = gpu_runtime()
         missing = [s for s in self._SYMBOLS if getattr(lib, s, None) is None]
         if missing:
-            raise RuntimeError(f"NeuroBrix launcher: the HIP library lacks {missing} — refused, not launched")
+            raise RuntimeError(f"NeuroBrix launcher: the HIP library lacks {missing} - refused, not launched")
         if isinstance(lib, ctypes.CDLL):   # the C library's signatures, declared once (a test's stand-in has its own)
             lib.hipGetErrorString.restype = ctypes.c_char_p
             lib.hipModuleLaunchKernel.restype = ctypes.c_int
@@ -831,12 +831,12 @@ class HipDriver(ModuleDriver):
         arch = _profile_arch()
         if not arch.startswith("gfx"):
             raise RuntimeError("NeuroBrix launcher: the hardware profile states no gfx arch for this AMD device "
-                               "(compute_capability, e.g. \"gfx90a\") — a HIP target is not guessed")
+                               "(compute_capability, e.g. \"gfx90a\") - a HIP target is not guessed")
         # the wavefront is the device file's fact (`memory.warp_size`, rule 1: the profile's facts, not the machine's)
         warp = (_amd_device_file(arch.split(":")[0]).get("memory") or {}).get("warp_size")
         if not warp:
             raise RuntimeError(f"NeuroBrix launcher: no AMD device file states memory.warp_size for {arch!r} "
-                               f"(backend/devices/amd) — a wavefront is not guessed")
+                               f"(backend/devices/amd) - a wavefront is not guessed")
         return GPUTarget("hip", arch.split(":")[0], int(warp))
 
     def block_for(self, metadata):
@@ -910,17 +910,17 @@ class HipDriver(ModuleDriver):
                names=None, types=None, trailing=None) -> None:
         if trailing is not None:
             raise RuntimeError(f"NeuroBrix launcher: trailing buffers ({trailing!r}) were computed for a kernel the "
-                               f"HIP driver cannot bind them for — a driver/metadata mismatch, not launched")
+                               f"HIP driver cannot bind them for - a driver/metadata mismatch, not launched")
         expected = self._param_counts.get(int(function.value))
         if expected is not None and len(params) != expected:
             raise TypeError(f"NeuroBrix launcher: the kernel declares {expected} parameters, "
-                            f"{len(params)} given — refused, not launched")
+                            f"{len(params)} given - refused, not launched")
         from nbxtensor.memory.allocator import DeviceAllocator
         for i, (kind, value) in enumerate(params):
             if kind == "ptr" and value and not DeviceAllocator.holds(int(value)):
                 what = f"parameter '{names[i]}'" if names and i < len(names) else f"parameter #{i}"
                 raise ValueError(f"NeuroBrix launcher: device address {int(value):#x} ({what}) was not "
-                                 f"handed out by the allocator — refused, not launched")
+                                 f"handed out by the allocator - refused, not launched")
         gx, gy, gz = (tuple(int(g) for g in grid) + (1, 1, 1))[:3]
         bx, by, bz = (tuple(int(b) for b in block) + (1, 1, 1))[:3]
         if gx * gy * gz <= 0:
@@ -995,7 +995,7 @@ def _resolve_driver() -> Driver:
         return LevelZeroDriver.instance()
     # Any other backend has no launch driver here yet: refused by name, never handed the CUDA one (an AMD card failed
     # inside libcuda at its first launch, 2026-10-30). A new backend implements the driver interface (BACKENDS.md).
-    raise RuntimeError(f"nbxtensor launcher: no launch driver for the {name!r} backend — the library launches on cuda, "
+    raise RuntimeError(f"nbxtensor launcher: no launch driver for the {name!r} backend - the library launches on cuda, "
                        f"hip, xpu and metal; a backend implements the launcher's Driver interface (nbxtensor/docs/BACKENDS.md)")
 
 
@@ -2410,13 +2410,13 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     if kept is not None:
         if not kept:
             raise RuntimeError(
-                f"NeuroBrix autotune screen: {kernel_name} at key {_rk} — the fp64 oracle "
+                f"NeuroBrix autotune screen: {kernel_name} at key {_rk} - the fp64 oracle "
                 f"contradicts EVERY candidate on {where}. Screened on windows because the "
                 f"arguments ({total} bytes) exceed the screening budget; a window that "
                 f"disagrees is a disagreement. Refusing to seat any of them.")
         _log.debug(f"[AUTOTUNE_SCREEN_WINDOWED] {kernel_name} at key {_rk}: arguments total "
                    f"{total} bytes, over the screening budget {budget}. Screened against the fp64 "
-                   f"oracle on {where} — {len(kept)} of {len(shots)} candidates kept. VERIFIED ON "
+                   f"oracle on {where} - {len(kept)} of {len(shots)} candidates kept. VERIFIED ON "
                    f"THOSE WINDOWS ONLY; the rest of the output and the input buffers were not "
                    f"compared.")
         _record_screen_windows(_rk, where, "fp64 oracle", len(kept), len(shots))
@@ -2433,7 +2433,7 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
            else "no row-windowed oracle covers this kernel")
     _log.debug(f"[AUTOTUNE_SCREEN_WINDOWED] {kernel_name} at key {_rk}: arguments total {total} "
                f"bytes, over the screening budget {budget}, and {why}. Screened by CONSENSUS on "
-               f"{where} — {len(best)} of {len(shots)} agree. No oracle adjudicated this key.")
+               f"{where} - {len(best)} of {len(shots)} agree. No oracle adjudicated this key.")
     _record_screen_windows(_rk, where,
                            f"consensus (windowed oracle refused: {refused})" if refused
                            else "consensus (no windowed oracle)", len(best), len(shots))
@@ -2463,7 +2463,7 @@ def _seat_unscreened(kernel: str, key, configs, candidates: int, reason: str):
     _UNSCREENED.append(Unscreened(kernel, key, candidates, reason))
     _log.debug(f"[AUTOTUNE_UNSCREENED] {kernel} at key {key}: {reason}. The "
                f"configuration seated here is the FASTEST AMONG {candidates} "
-               f"CANDIDATES THAT NOTHING VERIFIED — it is not a validated setting "
+               f"CANDIDATES THAT NOTHING VERIFIED - it is not a validated setting "
                f"and it is never written to the certified directory.")
     return configs
 
@@ -3124,7 +3124,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     _log.debug(f"[AUTOTUNE_SCREEN] {kernel_name} at key {key}: {len(configs)} candidates, compiled {n_at_once} at a time")
     for config in configs:
         if stamp is not None and _ac.compile_timed_out(kernel_name, key, str(config), stamp):
-            print(f"[AUTOTUNE_SCREEN] {kernel_name} {config}: skipped — its compile was recorded as not ending within "
+            print(f"[AUTOTUNE_SCREEN] {kernel_name} {config}: skipped - its compile was recorded as not ending within "
                   f"the bound under this compiler and card class", file=sys.stderr)
             excluded.append(config)
             continue
@@ -3211,7 +3211,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         refused = [c for c, _ in results if c not in [k for k, _ in kept]]
         if not kept:
             raise RuntimeError(
-                f"NeuroBrix autotune screen: {kernel_name} at key {key} — the "
+                f"NeuroBrix autotune screen: {kernel_name} at key {key} - the "
                 f"fp64 oracle contradicts EVERY candidate ({len(results)} of "
                 f"{len(results)}). A consensus would have returned the whole "
                 f"space and said nothing. Refusing to seat any of them.")
@@ -3223,7 +3223,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
             majority = _largest_agreement(results, buffers)
             wrong_majority = [c for c, _ in majority if c in refused]
             if wrong_majority:
-                _log.debug(f"[AUTOTUNE_ORACLE] FINDING — {kernel_name} at key {key}: "
+                _log.debug(f"[AUTOTUNE_ORACLE] FINDING - {kernel_name} at key {key}: "
                            f"{len(wrong_majority)} config(s) the CONSENSUS would have "
                            f"seated are contradicted by the oracle. The majority was "
                            f"wrong in the same way. This is the failure mode the "
@@ -3241,7 +3241,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         return _seat_unscreened(
             kernel_name, _rk, [c for c, _ in results] + unrun, len(results),
             _no_oracle_reason(oracle)
-            + ", and the candidates were unanimous — which is one of the two "
+            + ", and the candidates were unanimous - which is one of the two "
               "failure modes consensus cannot see")
 
     clusters.sort(key=len, reverse=True)
@@ -3270,7 +3270,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
         _log.debug(f"[AUTOTUNE_SCREEN] could not check the certified directory: {exc}")
     for entry in dropped:
         _log.debug(f"[AUTOTUNE_SCREEN] {entry.kernel}: config excluded before "
-                   f"timing — it disagrees with the {len(clusters[0])}-config "
+                   f"timing - it disagrees with the {len(clusters[0])}-config "
                    f"consensus by {entry.deviation:.3e} ({entry.dtype}, tolerance "
                    f"{entry.tolerance:.1e}) at key {entry.key}: {entry.config}")
     _record_screen_exclusions(dropped)
@@ -3278,7 +3278,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     return _seat_unscreened(
         kernel_name, _rk, [c for c, _ in clusters[0]] + unrun, len(results),
         _no_oracle_reason(oracle)
-        + f", and the winner is a {len(clusters[0])}-config majority — which "
+        + f", and the winner is a {len(clusters[0])}-config majority - which "
           f"is the other failure mode consensus cannot see, a majority wrong "
           f"in the same way")
 

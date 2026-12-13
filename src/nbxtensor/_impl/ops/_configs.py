@@ -159,7 +159,7 @@ def _announce_first_sweep(tuned):
             if _confirm:
                 qual = _atc.qual_of(tuned)
                 raise _errors.KeyNotCertified(f"CERTIFIED-ONLY: the launch key of {qual} cannot be formed "
-                                            f"({type(exc).__name__}: {exc}) — nothing to look up, never a sweep") from exc
+                                            f"({type(exc).__name__}: {exc}) - nothing to look up, never a sweep") from exc
             key = None
         # THE KEY RECORD (2026-09-21, the census doctrine): every key this call forms - served
         # from the directory, swept, or replayed - written as the certifier reads it, one door
@@ -242,7 +242,7 @@ def _announce_first_sweep(tuned):
                 # that answer 0 ms - its config must never reach the machine's live replay
                 # cache. Refused, never captured.
                 raise RuntimeError(
-                    "census shadow: the autotuner cache grew during a shadow run — a kernel "
+                    "census shadow: the autotuner cache grew during a shadow run - a kernel "
                     f"defined before kernels/census.py installed ({_atc.qual_of(tuned)!r}); "
                     "nothing is captured. Install the census before the engine imports.")
             if key is not None:
@@ -291,7 +291,7 @@ def every_candidate_refused(tuned, key, exc: BaseException):
     else:
         return None
     return RuntimeError(f"autotune: every candidate of {name} at key {key} was refused by the backend "
-                        f"({tried}; the launch failed with {type(exc).__name__}: {exc}) — no configuration of this "
+                        f"({tried}; the launch failed with {type(exc).__name__}: {exc}) - no configuration of this "
                         f"kernel runs on this device at this key")
 
 
@@ -672,7 +672,7 @@ def _announce_family_fallback(wanted: str, via: str = "prefix") -> None:
         return
     _log.warning(f"[PROFILE] {wanted!r} has no profile of its own; falling back to "
                  f"{profile!r}, which declares a prefix that covers it. The engine "
-                 f"will run correctly, not optimally — a per-variant profile is what "
+                 f"will run correctly, not optimally - a per-variant profile is what "
                  f"makes it optimal.")
 
 
@@ -980,7 +980,7 @@ def prune_row_programs(configs, named_args, **kwargs):
     from nbxtensor._impl.ops.wrappers import _arch_param
     regs = _arch_param("memory", "max_registers_per_block", None)
     if regs is None:
-        raise RuntimeError("ZERO FALLBACK: the hardware profile declares no memory.max_registers_per_block — the row "
+        raise RuntimeError("ZERO FALLBACK: the hardware profile declares no memory.max_registers_per_block - the row "
                            "programs' tile has no bound")
     feat = next_power_of_2(int(named_args['feat_dim']))
     rows = int(named_args['batch_dim'])
@@ -1074,7 +1074,7 @@ def prune_row_reduce(configs, named_args, **kwargs):
     from nbxtensor._impl.ops.wrappers import _arch_param
     regs = _arch_param("memory", "max_registers_per_block", None)
     if regs is None:
-        raise RuntimeError("ZERO FALLBACK: the hardware profile declares no memory.max_registers_per_block — the row "
+        raise RuntimeError("ZERO FALLBACK: the hardware profile declares no memory.max_registers_per_block - the row "
                            "reductions' block has no bound")
     rows, feat = int(named_args['batch_dim']), next_power_of_2(max(1, int(named_args['feat_dim'])))
     cap = min(reduce_tile_max(), int(regs))

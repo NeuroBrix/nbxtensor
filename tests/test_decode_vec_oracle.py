@@ -164,7 +164,7 @@ def test_decode_vec_is_deterministic(D) -> None:
     outs = [_run(1, 32, 8, 1024, D, 900, seed=5)[1].tobytes()
             for _ in range(3)]
     assert outs[0] == outs[1] == outs[2], (
-        f"D={D}: outputs differ across identical calls — disqualified "
+        f"D={D}: outputs differ across identical calls - disqualified "
         f"for the replay engine regardless of accuracy")
 
 
@@ -226,7 +226,7 @@ def test_decode_vec_routing_three_states(needs_device, declared_profile) -> None
             _os.environ.pop("NBX_FORCE_MATH_ATTENTION", None)
         assert calls["n"] == n0, (
             "NBX_FORCE_MATH_ATTENTION no longer means the pure math "
-            "chain — the vec kernel fired under it")
+            "chain - the vec kernel fired under it")
     finally:
         _nbx_attention_wrappers._decode_attn_vec = orig
         _nbx_attention_wrappers._math_attention = orig_math
@@ -305,7 +305,7 @@ def test_strided_bucketed_views_bit_equal_no_copy() -> None:
         assert _d2h(out_v).tobytes() == _d2h(out_d).tobytes(), (
             "strided-view consumption changed the output bytes")
         assert copies["n"] == 0, (
-            f"{copies['n']} K/V-sized strided copies ran — the kernel "
+            f"{copies['n']} K/V-sized strided copies ran - the kernel "
             f"materialised after all")
     finally:
         _os.environ.pop("NBX_DECODE_VEC", None)

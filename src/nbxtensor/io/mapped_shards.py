@@ -131,7 +131,7 @@ def drop_pages(m: mmap.mmap, offset: int, nbytes: int) -> Tuple[int, int]:
     """The page-aligned range around `nbytes` at `offset` in the mapping given back to the kernel; returns (start,
     length). A platform whose mmap cannot advise is refused by name, never left to swap."""
     if not can_drop_pages():
-        raise RuntimeError("ZERO FALLBACK: this platform's mmap carries no madvise/MADV_DONTNEED — a mapped weight's "
+        raise RuntimeError("ZERO FALLBACK: this platform's mmap carries no madvise/MADV_DONTNEED - a mapped weight's "
                            "pages cannot be given back after a copy")
     start = offset - offset % mmap.PAGESIZE
     length = (offset + nbytes) - start
@@ -179,7 +179,7 @@ class ShardMaps:
         when `no_cache=True`). A tensor over no noted span is refused by name."""
         span = self._spans.get(int(view.data_ptr()))
         if span is None:
-            raise RuntimeError("ZERO FALLBACK: a copied host tensor is no view of a mapped weight file — nothing to "
+            raise RuntimeError("ZERO FALLBACK: a copied host tensor is no view of a mapped weight file - nothing to "
                                "give back, and nothing should have been copied from it")
         m, offset, nbytes, shard = span
         start, length = drop_pages(m, offset, nbytes)

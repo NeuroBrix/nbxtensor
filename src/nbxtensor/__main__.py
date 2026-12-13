@@ -10,14 +10,14 @@ def doctor() -> int:
     from nbxtensor.backend import install_help, runtime
     from nbxtensor.backend.metal_backend import is_apple_silicon, triton_metal_available
     if is_apple_silicon() and not triton_metal_available():
-        print("Apple GPU found; Triton for Metal not installed — run: python -m nbxtensor install-metal")
+        print("Apple GPU found; Triton for Metal not installed - run: python -m nbxtensor install-metal")
         return 1                     # nothing can run yet: a script reads it from the exit status
     try:
         backend = runtime.gpu_backend()
         print(f"backend in force: {backend}" + (" (the Apple GPU, through Metal)" if backend == "metal" else ""))
     except RuntimeError as exc:
         backend = None
-        print(f"backend in force: none — {str(exc).splitlines()[0]}")
+        print(f"backend in force: none - {str(exc).splitlines()[0]}")
     if sys.platform == "darwin":
         from nbxtensor.backend.cpu import blas
         try:

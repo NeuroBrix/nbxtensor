@@ -183,7 +183,7 @@ def assemble_quantized(weights: dict) -> int:
         except KeyError as e:
             raise RuntimeError(
                 f"ZERO FALLBACK: incomplete quantized triplet for "
-                f"'{base}' — missing {e}. The build gate should have "
+                f"'{base}' - missing {e}. The build gate should have "
                 f"refused this artifact; re-build the variant.") from e
         kp, n = qw.shape
         weights[base + ".weight"] = QuantizedTensor(

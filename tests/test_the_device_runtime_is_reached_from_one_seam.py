@@ -160,7 +160,7 @@ def test_no_other_module_reaches_the_device_runtime_directly():
             offenders.append(f"{path.relative_to(root)}:{number}  {code.strip()[:70]}")
     assert not offenders, (
         "modules loading a device runtime directly instead of going through\n"
-        "DeviceAllocator — these break on ROCm and Apple, where libcudart.so\n"
+        "DeviceAllocator - these break on ROCm and Apple, where libcudart.so\n"
         "does not exist:\n  " + "\n  ".join(offenders)
     )
 
@@ -173,7 +173,7 @@ def test_declared_backends_have_identical_contracts():
     assert set(backends) == {"cuda", "hip"}
     cuda, hip = set(backends["cuda"]), set(backends["hip"])
     assert cuda == hip, (
-        f"backend contracts differ — only in cuda: {sorted(cuda - hip)}; "
+        f"backend contracts differ - only in cuda: {sorted(cuda - hip)}; "
         f"only in hip: {sorted(hip - cuda)}"
     )
 
