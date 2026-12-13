@@ -102,7 +102,7 @@ def test_the_floor_survives_the_profile_ceiling():
     import sys
 
     if sys.platform != "darwin":
-        pytest.skip("the Metal floor is what conflicts with the profile row")
+        pytest.skip("the floor that conflicts with the profile row is this platform's")
     import numpy as np
     from nbxtensor._impl.ops import wrappers as W
     from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
@@ -114,19 +114,18 @@ def test_the_floor_survives_the_profile_ceiling():
     k = Tensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
     v = Tensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
     out = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(q, k, v)   # must not refuse
-    got = np.asarray(out.to_cpu().numpy(), dtype=np.float64)
+    got = np.asarray(out.numpy(), dtype=np.float64)
 
-    torch = pytest.importorskip("torch")
-    dev = "mps" if torch.backends.mps.is_available() else "cpu"
+    def _f64(x):
+        return np.asarray(x.numpy(), dtype=np.float64)
 
-    def _t(x):
-        return torch.from_numpy(
-            np.asarray(x.to_cpu().numpy(), dtype=np.float32)).to(dev)
-
-    want = torch.nn.functional.scaled_dot_product_attention(
-        _t(q), _t(k), _t(v)).to("cpu").numpy().astype(np.float64)
+    # the float64 reference: softmax(q k^T / sqrt(D)) v over the key axis
+    qf, kf, vf = _f64(q), _f64(k), _f64(v)
+    s = qf @ kf.swapaxes(-1, -2) / np.sqrt(D)
+    p = np.exp(s - s.max(-1, keepdims=True))
+    want = (p / p.sum(-1, keepdims=True)) @ vf
     scale = float(np.abs(want).max()) or 1.0
     dev_max = float(np.abs(got - want).max() / scale)
     assert dev_max <= 1e-3, (
-        f"the degenerate decode shape differs from ATen by {dev_max:.3e}: "
+        f"the degenerate decode shape differs from the float64 reference by {dev_max:.3e}: "
         f"surviving the clamp is worthless if the survivor computes wrong")

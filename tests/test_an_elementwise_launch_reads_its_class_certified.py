@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops import autotune_bucket as AB
 
@@ -47,10 +48,7 @@ def test_a_class_floor_forms_its_class_and_one_less_does_not(ladder, n):
     assert floor == 1 or AB.bucket_of("elements", floor - 1) < top
 
 
-torch = pytest.importorskip("torch")
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 @pytest.mark.parametrize("n", [5, 70000, 3_000_000])
 def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
     import nbxtensor.nn.functional as _nbx_nn_f
@@ -67,7 +65,7 @@ def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
         raise _Launched
     monkeypatch.setattr(E.ew_launch_kernel, "run", run)
     monkeypatch.setattr(E, "_MEMO", {})
-    x = Tensor.from_numpy(np.ones(n, dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ones(n, dtype=np.float32), device=0)
     with pytest.raises(_Launched):
         _nbx_nn_f.silu(x)
     assert seen == [(E.ew_bucket(n), "fp32", "fp32")]

@@ -7,32 +7,22 @@ metadata ops (ops/dispatch.py `_meta_slice_scatter`, `_meta_select_scatter`) to 
 records: a negative start, a negative end, Python's open end (the int64 maximum), a step of two, a negative index.
 
 What this test does if the code is wrong: a write at the wrong place, a base mutated instead of copied, or a bound
-read another way than ATen's gives other values than torch.ops.aten's: red.
+read another way than ATen's gives other values than the reference write: red.
 """
 import numpy as np
 import pytest
+from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor._impl.ops.dispatch import _meta_select_scatter, _meta_slice_scatter
-from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor import Tensor
-
-torch = pytest.importorskip("torch")
 
 OPEN = 2 ** 63 - 1
 
 
-def _has_gpu() -> bool:
-    try:
-        DeviceAllocator.set_device(0)
-        return True
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
 
 
 def _nbx(a):
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to_cuda()
+    return Tensor.from_numpy(np.ascontiguousarray(a), device=0)
 
 
 @pytest.mark.parametrize("dim,start,end,step", [
@@ -41,9 +31,10 @@ def _nbx(a):
 def test_a_slice_scatter_writes_where_aten_s_does(dim, start, end, step):
     rng = np.random.default_rng(dim * 100 + step)
     base = rng.standard_normal((1, 12, 9, 2)).astype(np.float32)
-    view = torch.ops.aten.slice(torch.from_numpy(base), dim, start, end, step)
-    src = rng.standard_normal(tuple(view.shape)).astype(np.float32)
-    want = torch.ops.aten.slice_scatter(torch.from_numpy(base), torch.from_numpy(src), dim, start, end, step).numpy()
+    window = (slice(None),) * dim + (slice(start, end, step),)       # Python's slice: the bounds ATen reads
+    src = rng.standard_normal(base[window].shape).astype(np.float32)
+    want = base.copy()
+    want[window] = src
     x = _nbx(base)
     got = _meta_slice_scatter(x, _nbx(src), dim, start, end, step)
     assert tuple(got.shape) == want.shape
@@ -55,7 +46,9 @@ def test_a_slice_scatter_writes_where_aten_s_does(dim, start, end, step):
 def test_a_select_scatter_writes_where_aten_s_does(dim, index):
     rng = np.random.default_rng(dim * 10 + index + 50)
     base = rng.standard_normal((1, 12, 9, 2)).astype(np.float32)
-    src = rng.standard_normal(tuple(torch.from_numpy(base).select(dim, index).shape)).astype(np.float32)
-    want = torch.ops.aten.select_scatter(torch.from_numpy(base), torch.from_numpy(src), dim, index).numpy()
+    at = (slice(None),) * dim + (index,)
+    src = rng.standard_normal(base[at].shape).astype(np.float32)
+    want = base.copy()
+    want[at] = src
     got = _meta_select_scatter(_nbx(base), _nbx(src), dim, index)
     assert np.array_equal(got.contiguous().numpy(), want)
