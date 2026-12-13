@@ -39,10 +39,12 @@ flash:
 # Absent on an arch = the unit is not declared and every kernel keeps tl.dot.
 # GEMV rows (`ops/launch_keys.gemv_rows_max`): the most rows `mm` still runs as one weight-once GEMV launch (4 where absent).
 # Volta's FMA GEMM at 5 to 15 rows reads the weight in 16 programs and casts the fp16 activation to fp32 first: a
-# TinyLlama speculative verify pass of 5 rows took 80.8 ms against 8.31 ms for one (V100, 2026-12-13, task 3090).
-# validation_status: the V100 proof of the rows kernel is owed (task 3095).
+# TinyLlama speculative verify pass of 5 rows took 80.8 ms against 8.31 ms for one (V100, 2026-12-13). Measured on a V100
+# the same day: the rows kernel is bit for bit the GEMV per row, sweeps nothing, and `mm` is 1.2x to 3.0x faster at 2 to 5
+# rows and about 1.0x at 8, so the reach stops at the 5 rows a verify pass needs.
+# validation_status: measured (V100, 2026-12-13).
 gemv_rows:
-  max_rows: 8
+  max_rows: 5
 
 matrix_unit:
   shape: m8n8k4

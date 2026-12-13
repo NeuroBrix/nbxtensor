@@ -1171,6 +1171,8 @@ def gemv_rows_wrapper(mat, vecs, out) -> None:
     K = int(mat.shape[1])
     if mat.stride(1) != 1:
         mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
+    if vecs.stride(1) != 1:
+        vecs = vecs.contiguous()        # justified: the activation rows are read K-contiguous
     set_device(mat)
     from nbxtensor._impl.ops._configs import certified_config
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel, gemv_rows_kernel
@@ -1180,6 +1182,9 @@ def gemv_rows_wrapper(mat, vecs, out) -> None:
     if cfg is None:
         mv_wrapper(mat, vecs[0], out=out[0])         # the GEMV sweeps its key (row 0, as at one row) and keeps it
         cfg = certified_config(gemv_vec_kernel, probe, {})
+        if cfg is None:
+            raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={N}, K={K}) after its sweep; "
+                               f"the rows kernel takes the GEMV's tile and has none to take")
     block_n = int(cfg.kwargs["BLOCK_N"])
     gemv_rows_kernel[(triton.cdiv(N, block_n),)](
         mat, vecs, out,

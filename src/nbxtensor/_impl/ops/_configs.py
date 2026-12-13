@@ -118,7 +118,6 @@ def _resolve_key(tuned, args, kwargs, census, confirm):
     tuner's cache when there is one - no sweep, no launch. The key is offered to the census; a key nothing serves is
     announced (and refused in a confirmation run). Shared by the tuner's run and `certified_config`."""
     from nbxtensor.ops import autotune_cache as _atc
-    from nbxtensor.ops import autotune_certified as _cert_mode
     cache = tuned.cache
     if not confirm:
         _seed(tuned)

@@ -97,3 +97,15 @@ def test_a_device_file_row_count_outside_the_kernels_is_refused_by_name(monkeypa
     monkeypatch.setattr(_configs, "active_vendor_profile", lambda: {"gemv_rows": {"max_rows": bad}})
     with pytest.raises(ValueError, match="gemv_rows.max_rows"):
         lk.gemv_rows_max()
+
+
+def test_activation_rows_that_are_not_k_contiguous_give_the_same_bytes():
+    """A (K, M) buffer viewed as (M, K): the rows are strided along K, read as the contiguous ones are."""
+    rng = np.random.default_rng(3)
+    n, k, rows = 200, 300, 3
+    w = (rng.standard_normal((n, k)) * 0.1).astype(np.float16)
+    a = rng.standard_normal((rows, k)).astype(np.float16)
+    w_t = _dev(w)
+    out = lw._nt.empty((rows, n), device=w_t.device, dtype=lw._matmul_out_dtype(w_t))
+    lw.gemv_rows_wrapper(w_t, _dev(np.ascontiguousarray(a.T)).t(), out)
+    assert out.numpy().tobytes() == _row_loop(w_t, a).tobytes()
