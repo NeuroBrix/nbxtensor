@@ -187,11 +187,13 @@ def matmul_kernel(
     Accumulates in fp32 for numerical stability.
     Output dtype determined by output pointer's dtype (in-kernel cast).
 
-    IEEE_PRECISION=True forces `tl.dot(input_precision="ieee")` - required
-    when fp32 inputs carry magnitudes > fp16_max on pre-Ampere GPUs,
-    because `tl.dot` otherwise lowers through fp16 HMMA tensor cores which
-    saturate the inputs to fp16 before the multiply. Set by the wrapper
-    when `not Compute.native_bf16` and inputs were promoted to fp32.
+    IEEE_PRECISION=True forces `tl.dot(input_precision="ieee")`: without it
+    `tl.dot` lowers an fp32 operand through fp16 HMMA tensor cores on
+    pre-Ampere GPUs (the inputs saturate to fp16 before the multiply) and
+    through TF32 (10-bit mantissa) on Ampere and newer. Set by the wrapper
+    by `launch_keys.ieee_dot`: for an fp32 output without native bf16, and,
+    with it, for any operand that is or is promoted to fp32. Half operands
+    on such a card keep the Tensor Core path.
 
     PROMOTE_B=True casts the b tile to a's dtype after load and before
     tl.dot. Triton's type checker rejects `tl.dot(fp32, fp16)` at compile
@@ -205,8 +207,8 @@ def matmul_kernel(
 
 # PROMOTE_A / PROMOTE_BIAS are not part of the key - see matmul_kernel above.
     Phase 1.5 (2026-05): @triton.autotune ENABLED. The autotune key
-    includes IEEE_PRECISION + PROMOTE_B so each (Volta-fp32 / Volta-fp16-mixed
-    / Ampere+ pure fp16) path gets its own selected config.
+    includes IEEE_PRECISION + PROMOTE_B so each (strict fp32 / promoted-b /
+    half Tensor Core) path gets its own selected config.
     """
     # tl.assume hints (tutorial pattern) - combined with autotune they
     # carry through; without autotune they were inactive (rollback 396fef1).

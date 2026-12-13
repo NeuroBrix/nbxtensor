@@ -16,7 +16,8 @@ batch1 is [B, M, K], batch2 is [B, K, N], bias broadcastable to [B, M, N].
 Grid: (cdiv(M, BLOCK_M) * cdiv(N, BLOCK_N), 1, B). Accumulates in fp32.
 
 IEEE_PRECISION / PROMOTE_B carry the exact matmul_kernel semantics (see its
-docstring): ieee dot for fp32-promoted inputs on pre-Ampere, in-register
+docstring; `launch_keys.ieee_dot` sets IEEE_PRECISION for an fp32 operand
+or one promoted to fp32), in-register
 fp16→fp32 b-tile promotion for the mixed activation/weight case. The K-loop
 body (3-arg fused `tl.dot`, %-wrap row/col offsets, K-tail masks) is a
 line-for-line mirror of matmul_kernel so a batched launch is value-identical

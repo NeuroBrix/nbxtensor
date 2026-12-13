@@ -136,6 +136,19 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
     return dt
 
 
+def ieee_dot(a: DType, b: DType, out: DType, promote_a: bool, promote_b: bool, native_bf16: bool) -> bool:
+    """IEEE_PRECISION of the GEMM kernels: strict fp32 in `tl.dot`. `a` and `b` are the operands AT LAUNCH (as `mm_dtypes`,
+    `addmm_dtypes` and `bmm_dtypes` return them), `promote_a` / `promote_b` the widenings the kernel does itself.
+
+    Without native bf16 an fp32 output is strict (a promoted half input would otherwise go through an fp16 HMMA and
+    saturate at +-65504). With it, an operand that is or becomes fp32 is strict too: the default dot takes fp32 through
+    TF32 (10-bit mantissa) on Ampere, Ada, Hopper and Blackwell. Half operands on such a card keep the Tensor Core path.
+    The wrappers and the derived census key with this one function."""
+    if (not native_bf16) and out == F32:
+        return True
+    return a == F32 or b == F32 or bool(promote_a) or bool(promote_b)
+
+
 def mm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool = False):
     """`mm`'s operand decisions: (a at launch, b at launch, PROMOTE_A, PROMOTE_B). An fp16
     activation on hardware without native bf16 is widened IN the kernel (PROMOTE_A, a stays fp16
@@ -316,7 +329,7 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     # where the matrix unit can take it too, the key is the FMA launch's: the rule gives the GEMM to the unit
     # (`linalg_wrappers._gemm_route`), and the key's certificate names only which of the unit's tiles
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
-    ieee = (not native_bf16) and out == F32
+    ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
     return [(MATMUL, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out)))]
 
 
@@ -331,7 +344,7 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
         # one addmv per row on the operands as cast, the weight transposed to [N, K], the bias its row or the shared one
         return addmv_launches(N, K, b, a, bias, native_bf16, force_accum, contract_half)
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
-    ieee = (not native_bf16) and out == F32
+    ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
     return [(ADDMM, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(bias), key_dtype_name(out)))]
 
 
@@ -346,7 +359,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
         return []
     out = bmm_out(M, a, b, native_bf16, force_accum, contract_half)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
-    ieee = (not native_bf16) and out == F32
+    ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
     return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
                        ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 

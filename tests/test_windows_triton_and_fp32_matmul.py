@@ -69,36 +69,81 @@ def test_peak_rss_on_windows_reads_the_working_set_peak(monkeypatch):
     assert compile_bound.peak_rss_bytes() == 123456789
 
 
-class _T:
-    def __init__(self, dt):
-        self.nbx_dtype = dt
+from nbxtensor.ops import launch_keys as LK  # noqa: E402
 
-
-@pytest.fixture
-def lw():
-    from nbxtensor._impl.ops import linalg_wrappers as LW
-    return LW
+F32, F16, BF16 = LK.DType.float32, LK.DType.float16, LK.DType.bfloat16
 
 
 @pytest.mark.parametrize("native_bf16", [True, False])
-def test_an_fp32_operand_is_strict_on_every_card(lw, monkeypatch, native_bf16):
-    monkeypatch.setattr(lw._core, "_compute", lambda: SimpleNamespace(native_bf16=native_bf16))
-    f32, f16 = lw.DType.float32, lw.DType.float16
-    assert lw._ieee_dot(_T(f32), _T(f32), f32, False, False)
-    assert lw._ieee_dot(_T(f32), _T(f16), f32, False, True)
-    assert lw._ieee_dot(_T(f16), _T(f32), f32, False, False)
-    assert lw._ieee_dot(_T(f16), _T(f16), f16, True, False)
+def test_an_fp32_operand_is_strict_on_every_card(native_bf16):
+    assert LK.ieee_dot(F32, F32, F32, False, False, native_bf16)
+    assert LK.ieee_dot(F32, F16, F32, False, True, native_bf16)
+    assert LK.ieee_dot(F16, F32, F32, False, False, native_bf16)
+    assert LK.ieee_dot(F16, F16, F16, True, False, native_bf16)
 
 
-def test_half_operands_keep_the_tensor_core_path_on_a_card_with_native_bf16(lw, monkeypatch):
-    monkeypatch.setattr(lw._core, "_compute", lambda: SimpleNamespace(native_bf16=True))
-    f16, bf16 = lw.DType.float16, lw.DType.bfloat16
-    assert not lw._ieee_dot(_T(f16), _T(f16), f16, False, False)
-    assert not lw._ieee_dot(_T(bf16), _T(bf16), bf16, False, False)
+def test_half_operands_keep_the_tensor_core_path_on_a_card_with_native_bf16():
+    assert not LK.ieee_dot(F16, F16, F16, False, False, True)
+    assert not LK.ieee_dot(BF16, BF16, BF16, False, False, True)
 
 
-def test_a_card_without_native_bf16_keeps_its_old_rule(lw, monkeypatch):
-    monkeypatch.setattr(lw._core, "_compute", lambda: SimpleNamespace(native_bf16=False))
-    f16, f32 = lw.DType.float16, lw.DType.float32
-    assert lw._ieee_dot(_T(f16), _T(f16), f32, False, False)
-    assert not lw._ieee_dot(_T(f16), _T(f16), f16, False, False)
+def test_a_card_without_native_bf16_keeps_its_old_rule():
+    assert LK.ieee_dot(F16, F16, F32, False, False, False)
+    assert not LK.ieee_dot(F16, F16, F16, False, False, False)
+
+
+@pytest.mark.parametrize("a_dt,b_dt", [(F32, F32), (F32, F16), (F16, F16), (BF16, BF16)])
+@pytest.mark.parametrize("force_accum", [False, True])
+def test_the_census_keys_every_gemm_with_the_rule_the_wrapper_launches_by(a_dt, b_dt, force_accum):
+    """The key's IEEE_PRECISION is `ieee_dot` of the operands at launch, with native bf16 on and off."""
+    for native in (True, False):
+        (_, key), = LK.mm_launches(64, 256, 128, a_dt, b_dt, native, force_accum)
+        a, b, pa, pb = LK.mm_dtypes(a_dt, b_dt, native, force_accum)
+        out = LK.matmul_out_dtype(a, 64, pa, native, force_accum, False)
+        assert key[3] is LK.ieee_dot(a, b, out, pa, pb, native)
+        (_, key), = LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, native, force_accum)
+        a, b, bias, pa, pb, _ = LK.addmm_dtypes(a_dt, b_dt, a_dt, native, force_accum)
+        out = LK.matmul_out_dtype(a, 64, pa, native, force_accum, False)
+        assert key[3] is LK.ieee_dot(a, b, out, pa, pb, native)
+    (_, key), = LK.bmm_launches(64, 256, 128, a_dt, b_dt, True, force_accum)
+    assert key[3] is (F32 in (a_dt, b_dt) or force_accum)
+
+
+class _Launched(Exception):
+    pass
+
+
+@pytest.mark.parametrize("a_dt,b_dt", [(F32, F32), (F32, F16), (F16, F16)])
+def test_the_wrapper_launches_mm_with_the_key_the_census_forms_native_bf16_on(monkeypatch, a_dt, b_dt):
+    """Keyed as it launches, on the device: the key of the `mm` launch IS `mm_launches`' key with native bf16 on."""
+    np = pytest.importorskip("numpy")
+    nbx = pytest.importorskip("nbxtensor")
+    from nbxtensor import device as D
+    from nbxtensor._impl.ops import linalg_wrappers as LW
+    from nbxtensor.ops.autotune_cache import key_of
+    try:
+        dev = D.Device.default()
+    except Exception:
+        pytest.skip("a device is required")
+    real = LW._core._compute()
+
+    class _Native(type(real)):
+        native_bf16 = True
+
+    proxy = _Native.__new__(_Native)
+    proxy.__dict__.update(real.__dict__)
+    monkeypatch.setattr(LW._core, "_compute", lambda: proxy)
+    seen = []
+
+    def route(kernel, args, kwargs, *rest, **kw):
+        seen.append(key_of(kernel, args, kwargs))
+        raise _Launched
+
+    monkeypatch.setattr(LW, "_gemm_route", route)
+    rng = np.random.default_rng(0)
+    mk = lambda shape, dt: nbx.tensor(rng.standard_normal(shape).astype(np.float32), device=dev).to(dt)
+    a, b = mk((64, 256), a_dt), mk((256, 128), b_dt)
+    with pytest.raises(_Launched):
+        LW.mm(a, b)
+    (_, want), = LK.mm_launches(64, 256, 128, a_dt, b_dt, True, LW.NBX_FORCE_FP32_ACCUM)
+    assert seen == [want], (seen, want)
