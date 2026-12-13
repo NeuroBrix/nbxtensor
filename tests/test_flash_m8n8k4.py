@@ -38,9 +38,9 @@ def _no_native_plan_from_another_test():
     """A native op plan is keyed on shapes and dtypes, not on the route a test forces: one left by another test would
     replay in place of the route this one observes."""
     from nbxtensor.backend import launcher as _launcher
-    _launcher._NATIVE.clear_op_cache()
+    _launcher.drop_op_plans()
     yield
-    _launcher._NATIVE.clear_op_cache()
+    _launcher.drop_op_plans()
 
 
 def _oracle(q, k, v, bias, scale):
@@ -122,7 +122,7 @@ def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(m
     def run():
         # a call with a native op plan replays from it and never reaches the wrapper the spy watches: the plans are dropped
         # so each of the three runs takes the route
-        _launcher._NATIVE.clear_op_cache()
+        _launcher.drop_op_plans()
         return _nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v)).numpy()
 
     outs = [run() for _ in range(3)]

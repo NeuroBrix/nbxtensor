@@ -1262,6 +1262,16 @@ def option_default(kernel, name: str) -> int:
     return _OPTION_DEFAULTS[name]
 
 
+def drop_op_plans() -> None:
+    """Drop every native op plan with what goes with them: the buffers they keep alive and the memo of calls that gave no
+    plan. The three share one lifetime (a plan names a kept buffer; a memo says no plan could be made), so they go together;
+    no compiled kernel is touched."""
+    _NATIVE.clear_op_cache()
+    _OP_PLAN_KEEPALIVE.clear()
+    _OP_NO_PLAN.clear()
+    _OP_NO_PLAN_TRIES.clear()
+
+
 def reset_caches() -> None:
     """Drop every compiled kernel this launcher is holding.
 
@@ -1280,10 +1290,7 @@ def reset_caches() -> None:
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
-    _NATIVE.clear_op_cache()
-    _OP_PLAN_KEEPALIVE.clear()
-    _OP_NO_PLAN.clear()
-    _OP_NO_PLAN_TRIES.clear()
+    drop_op_plans()
 
 
 def _source(kernel, signature, constexprs, attrs):

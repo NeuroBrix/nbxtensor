@@ -148,15 +148,14 @@ def _oracle_rows(q, k, v, rows, bias, scale):
     return (p @ v) / p.sum(-1, keepdims=True)
 
 
-
 @pytest.fixture(autouse=True)
 def _no_native_plan_from_another_test():
     """A native op plan is keyed on shapes and dtypes, not on the route a test forces: one left by another test would
     replay in place of the route this one observes."""
     from nbxtensor.backend import launcher as _launcher
-    _launcher._NATIVE.clear_op_cache()
+    _launcher.drop_op_plans()
     yield
-    _launcher._NATIVE.clear_op_cache()
+    _launcher.drop_op_plans()
 
 
 def _per_row(got, ref):
@@ -176,7 +175,7 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
     from nbxtensor.backend import launcher as _launcher
     # A call that has a native op plan replays from it and never reaches the Python wrapper this spy watches, and a plan
     # is keyed on shapes and dtypes, not on the route forced here: the plans are dropped so the call takes the route.
-    _launcher._NATIVE.clear_op_cache()
+    _launcher.drop_op_plans()
     taken = []
     real_flash, real_route, real_unit = _nbx_attention_wrappers._flash_m8n8k4, W._lk.sdpa_route, W._lk.unit_flash
     _nbx_attention_wrappers._flash_m8n8k4 = lambda *a, **kw: (taken.append(kw.get("split")), real_flash(*a, **kw))[1]
