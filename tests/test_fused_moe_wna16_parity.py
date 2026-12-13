@@ -29,17 +29,18 @@ import nbxtensor.tensor as _nt
 import numpy as np
 
 
-def _cuda_available() -> bool:
+def _device_count() -> int:
+    """The GPU devices this process sees, for script mode (pytest reads the same through `needs_device`)."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import torch
-        return torch.cuda.is_available()
-    except Exception:
-        return False
+        return DeviceAllocator.device_count()
+    except NoGpuRuntime:
+        return 0
 
 
 if pytest is not None:
-    pytestmark = pytest.mark.skipif(
-        not _cuda_available(), reason="CUDA device required")
+    pytestmark = pytest.mark.usefixtures("needs_device")
 
 GROUP = 128
 PACK = 8
@@ -74,14 +75,30 @@ def _dl(t, np_dtype):
     return buf.view(np_dtype).reshape(t.shape)
 
 
-def _ptr_table(tensors):
-    return _nbx(np.array([t.data_ptr() for t in tensors], dtype=np.int64))
+def _tables(experts):
+    """The experts' address tables as the runtime builds them (`memory.pointer_tables.build_ptr_tables`, one list
+    standing for the three projections): on Metal a shader reads addresses captured under a pinned scope, never a
+    buffer's `data_ptr()`, and a table of raw pointers read zeros there (2026-12-13). The library refuses by name a
+    table it has not proven on the backend in force."""
+    from nbxtensor.memory.pointer_tables import build_ptr_tables
+    return build_ptr_tables(experts, experts, experts)
+
+
+def _w4_tables(qws, scs, mns, K, N):
+    """The W4 experts' (packed, scales, mins) tables, or the library's refusal where it has not proven them."""
+    from nbxtensor.quant.quantized_tensor import QuantizedTensor
+    experts = [QuantizedTensor(q, s, m, (N, K), transposed=True) for q, s, m in zip(qws, scs, mns)]
+    try:
+        return _tables(experts)
+    except RuntimeError as refusal:
+        if "not proven on" in str(refusal) and pytest is not None:
+            pytest.skip(f"the library refuses this table on this backend: {refusal}")
+        raise
 
 
 def _run_case(M, K, N, E, top_k, mul_routed, seed):
     import triton
     import triton.language as tl
-    from nbxtensor.tensor import Tensor
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.dequant_gemv import dequant_int4_kernel
@@ -112,6 +129,11 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
             num_warps=4, num_stages=2)
         denses.append(dense)
 
+    dev = a._device_idx
+    w4_tables, dense_tables = _w4_tables(qws, scs, mns, K, N), _tables(denses)
+    qw_table = w4_tables.gate_ptrs[dev]
+    sc_table, mn_table = w4_tables.q_tables["gate"][dev][:2]
+
     topk_ids = rng.integers(0, E, size=(M * top_k,)).astype(np.int64)
     topk_w = _nbx(rng.random(M * top_k).astype(np.float32))
     sorted_ids, expert_ids, num_post = moe_align_block_size(
@@ -128,7 +150,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
 
     out_w4 = out_buf()
     fused_moe_wna16_kernel[grid](
-        a, _ptr_table(qws), _ptr_table(scs), _ptr_table(mns), out_w4,
+        a, qw_table, sc_table, mn_table, out_w4,
         topk_w, sorted_ids, expert_ids, num_post,
         N, K, EM, n_valid,
         a.stride(0), a.stride(1),
@@ -142,7 +164,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
 
     out_or = out_buf()
     fused_moe_fp32b_kernel[grid](
-        a, _ptr_table(denses), out_or,
+        a, dense_tables.gate_ptrs[dev], out_or,
         topk_w, sorted_ids, expert_ids, num_post,
         N, K, EM, n_valid,
         a.stride(0), a.stride(1),
@@ -155,6 +177,8 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
 
     w4 = _dl(out_w4, np.float16)
     orc = _dl(out_or, np.float16)
+    w4_tables.release_pins()
+    dense_tables.release_pins()
     assert np.array_equal(w4.view(np.uint16), orc.view(np.uint16)), \
         (f"BYTE GATE FAILED M={M} K={K} N={N} routed={mul_routed}: "
          f"{(w4 != orc).sum()}/{w4.size} differ, "
@@ -174,7 +198,7 @@ def test_wna16_byte_equals_oracle():
 
 
 if __name__ == "__main__":
-    if not _cuda_available():
-        raise SystemExit("CUDA device required")
+    if _device_count() < 1:
+        raise SystemExit("needs a GPU device: none visible on this host")
     test_wna16_byte_equals_oracle()
     print("ALL PASS")

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import nbxtensor
 from nbxtensor import device, nn, tuning
 from nbxtensor.dtype.nbx_dtype import DType
 

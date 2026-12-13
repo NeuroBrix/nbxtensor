@@ -28,6 +28,7 @@ from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
+from nbxtensor.backend.capabilities import backend_has_fp64 as _backend_has_fp64
 from nbxtensor.backend.faults import device_fault_buffer, device_fault_code_cached, fault_channel
 from nbxtensor.tensor import _upload_int64_array as _nbx_upload_int64, _saturating_cast as _nbx_saturating_cast
 from nbxtensor._impl.ops._configs import sdpa_block_ceiling as _sdpa_block_ceiling
@@ -474,8 +475,18 @@ def _prepare_binary(a, b):
     def _dev_scalar(x):
         # the allocator's own token lives in _device ('cuda' for any card,
         # 'cpu' for the host); t.device is the public Device.
-        return (isinstance(x, Tensor) and getattr(x, 'ndim', None) == 0
-                and str(getattr(x, '_device', 'cpu')).startswith('cuda'))
+        if not (isinstance(x, Tensor) and getattr(x, 'ndim', None) == 0
+                and str(getattr(x, '_device', 'cpu')).startswith('cuda')):
+            return False
+        # A float64 scalar on a backend whose kernels have no float64 is not loaded, it is misread: the *_scalar_dev
+        # kernels' f64 load left the output unwritten on Metal (2026-12-13). Refused by name, as the cast door refuses
+        # it (`backend_has_fp64`, asked only when fp64 is in play).
+        if x._dtype == DType.float64 and not _backend_has_fp64():
+            raise RuntimeError(
+                f"ZERO FALLBACK: a float64 0-d device scalar on the '{_gpu_backend()}' backend, whose kernels have "
+                f"no float64: the device-scalar kernels would read it as garbage. Pass the scalar as a host value, "
+                f"or place it at a dtype this backend has.")
+        return True
 
     if _is_scalar(b):
         a = a.contiguous()
