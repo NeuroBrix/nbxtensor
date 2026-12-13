@@ -74,6 +74,35 @@ class CompileBoundUndeclared(RuntimeError):
     read as "no bound"."""
 
 
+def peak_rss_bytes() -> int:
+    """The process's peak resident memory in bytes: `getrusage` on Unix (bytes on macOS, KiB on Linux, getrusage(2)),
+    the working-set peak of `GetProcessMemoryInfo` on Windows, which has no `resource` module."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class _Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        counters = _Counters()
+        counters.cb = ctypes.sizeof(_Counters)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        # The export is K32GetProcessMemoryInfo in kernel32 (GetProcessMemoryInfo lives in psapi.dll)
+        kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+        kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+        if not kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(counters.PeakWorkingSetSize)
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(peak if sys.platform == "darwin" else peak * 1024)
+
+
 def bound_s() -> Optional[float]:
     """The device file's compile bound in seconds. Every device file states it at its source (C20, review 1278-2 and
     C12-2); an explicit `compile_bound_s: null` is a class's own statement that it compiles in-process, unbounded
@@ -339,7 +368,5 @@ def compile_in_worker(where: str, target=None) -> None:
             raise CompileChildOpenedADevice(
                 f"{spec['name']}: the compile child resolved the {type(launcher._DRIVER).__name__}: a compile with its "
                 f"target handed in must never ask the card")
-        import resource
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        with open(os.path.join(where, PEAK), "w") as fh:     # bytes on macOS, KiB on Linux (getrusage(2))
-            fh.write(str(peak if sys.platform == "darwin" else peak * 1024))
+        with open(os.path.join(where, PEAK), "w") as fh:
+            fh.write(str(peak_rss_bytes()))

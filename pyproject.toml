@@ -25,7 +25,7 @@ maintainers = [{ name = "Hocine Benkelaya", email = "contact@neurobrix.org" }]
 # JITFunction.is_gluon (3.4.0) with no fallback, and the tuning keywords (restore_value 3.0, do_bench 3.2), tl.assume (3.2)
 # and triton.backends.compiler (3.0) all come earlier. A test reads this line and the installed Triton against it.
 dependencies = ["numpy", "triton>=3.5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-                "pyyaml", "nvidia-cuda-runtime-cu12; platform_system == 'Linux'",
+                "pyyaml", "nvidia-cuda-runtime-cu12; platform_system == 'Linux' or (platform_system == 'Windows' and platform_machine == 'AMD64')",
                 "pyobjc-framework-Metal; platform_system == 'Darwin'"]
 
 [project.urls]

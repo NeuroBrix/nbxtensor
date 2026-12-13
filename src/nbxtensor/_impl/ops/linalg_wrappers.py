@@ -215,6 +215,18 @@ _GRID_Z_MAX = 65535
 # MATMUL WRAPPERS
 # ===========================================================================
 
+def _ieee_dot(a, b, out_dtype, promote_a, promote_b) -> bool:
+    """Whether the kernel's `tl.dot` must run in strict fp32 (IEEE_PRECISION).
+
+    Pre-Ampere (no native bf16) it is every fp32-out product, as before: a promoted input would otherwise be cast to an
+    fp16 HMMA and saturate at +-65504. On a card WITH native bf16 an fp32 operand, or one promoted to fp32 in the
+    kernel, must be strict too: the default `tl.dot` takes fp32 through TF32 (10-bit mantissa) on Ampere, Ada, Hopper
+    and Blackwell, which truncates an fp32 GEMM. fp16 and bf16 operands keep the Tensor Core path."""
+    if (not _core._compute().native_bf16) and out_dtype == DType.float32:
+        return True
+    return bool(a.nbx_dtype == DType.float32 or b.nbx_dtype == DType.float32 or promote_a or promote_b)
+
+
 def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     """Output dtype for mm/bmm/addmm/mv/addmv.
 
@@ -709,7 +721,7 @@ def mm(a, b, _epilogue: int = 0) :
     # IEEE mode: force strict fp32 tl.dot on pre-Ampere when we've promoted
     # inputs to fp32 for overflow protection. Otherwise tl.dot silently
     # casts fp32 → fp16 HMMA → saturates at ±65504 → NaN/Inf cascade.
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    ieee = _ieee_dot(a, b, out_dtype, promote_a, promote_b)
     # Phase 1.5 autotune: BLOCK_*/GROUP_M/num_warps/num_stages chosen
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses
     # META lambda so autotune-selected blocks drive the launch shape.
@@ -820,7 +832,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     if not allow_strided_b:
         b = b.contiguous()
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    ieee = _ieee_dot(a, b, out_dtype, False, promote_b)
 
     # Match mm() - sync Triton driver to a's device immediately before launch.
     # _nt.empty(...) above can cudaSetDevice without updating Triton's
@@ -1014,7 +1026,7 @@ def addmm(bias, a, b,
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
-    ieee = (not _core._compute().native_bf16) and (out_dtype == DType.float32)
+    ieee = _ieee_dot(a, b, out_dtype, promote_a, promote_b)
     # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. The
     # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
     bands = [(0, M)]
