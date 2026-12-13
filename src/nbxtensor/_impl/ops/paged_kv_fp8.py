@@ -22,6 +22,7 @@ from nbxtensor._impl.ops.fixed_order import col_dot_fixed_order, row_dot_fixed_o
 FP8_MAX = 448.0                     # the largest finite e4m3fn value (0x7E)
 
 
+@kernel_identity("paged_kv_quant.e4m3_encode")
 @triton.jit
 def e4m3_encode(x):
     """float32 values already divided by their row scale -> e4m3fn codes (uint8), rounded to nearest even. A row's scale
@@ -40,6 +41,7 @@ def e4m3_encode(x):
     return (code | ((x < 0.0).to(tl.int32) << 7)).to(tl.uint8)
 
 
+@kernel_identity("paged_kv_quant.e4m3_decode")
 @triton.jit
 def e4m3_decode(code):
     """e4m3fn codes (any integer type) -> float32; the code 0x7F (not-a-number) is never written."""
@@ -51,6 +53,7 @@ def e4m3_decode(code):
     return tl.where((b & 128) != 0, -v, v)
 
 
+@kernel_identity("paged_kv_quant.store_row_fp8")
 @triton.jit
 def _store_row(x_ptr, pool_ptr, scale_ptr, offs, mask, pool_off, scale_off):
     """Quantize the row at `x_ptr + offs`, store its codes at `pool_ptr + pool_off + offs` and its scale."""
