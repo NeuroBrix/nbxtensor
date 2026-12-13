@@ -37,6 +37,13 @@ flash:
 # 128 x 64 / 4 warps 45.7 TFLOP/s, D 96 at 128 x 32 / 4 warps 48.2, D 128 at 64 x 32 / 4 warps 42.9 - against
 # 2.46 for the FMA flash at D 96 (tools/tensor_cores_m8n8k4/step3_scan1.txt).
 # Absent on an arch = the unit is not declared and every kernel keeps tl.dot.
+# GEMV rows (`ops/launch_keys.gemv_rows_max`): the most rows `mm` still runs as one weight-once GEMV launch (4 where absent).
+# Volta's FMA GEMM at 5 to 15 rows reads the weight in 16 programs and casts the fp16 activation to fp32 first: a
+# TinyLlama speculative verify pass of 5 rows took 80.8 ms against 8.31 ms for one (V100, 2026-12-13, task 3090).
+# validation_status: the V100 proof of the rows kernel is owed (task 3095).
+gemv_rows:
+  max_rows: 8
+
 matrix_unit:
   shape: m8n8k4
   operand_dtype: float16

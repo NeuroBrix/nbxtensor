@@ -584,7 +584,8 @@ def mm(a, b, _epilogue: int = 0) :
     M <= 4 decode path stays UNFUSED (mv routing + standalone epilogue
     wrapper) so decode bytes are untouched by construction.
 
-    Small-M fast path (M <= 4): route to mv_wrapper per-row. matmul_kernel
+    Small-M fast path (`launch_keys.gemv_takes`: M <= 4, and up to 8 where the matrix unit does not take the GEMM): the
+    rows' GEMVs, one weight read for all of them (`_gemv_rows`). matmul_kernel
     tiles on BLOCK_M=64 and wastes 63/64 threads when M=1 (decode). mv_kernel
     parallelises on N only and is ~10–15× faster in that regime. Universal:
     works for LLM decode (M=1), short-sequence audio, small-batch inference.
@@ -685,7 +686,7 @@ def mm(a, b, _epilogue: int = 0) :
     # if b is a pre-transposed stride-view (from _eliminate_weight_transpose_ops),
     # b.t() restores the original contiguous layout for free. Calling
     # b.contiguous() first would copy the entire weight - defeating the point.
-    if M <= 4:
+    if _lk.gemv_takes(a.nbx_dtype, b.nbx_dtype, M):
         set_device(a)
         a = a.contiguous()
         bt = b.t()  # (N, K); contiguous if b came from pre-transpose
@@ -1139,14 +1140,56 @@ def dot_wrapper(x, y) :
 # ---------------------------------------------------------------------------
 
 def _gemv_rows(bt, a, c, M: int) -> None:
-    """Each of the M rows' GEMV into the output `c`: written in place when the product's dtype is the output's, else
-    copied (converted) as before, the same rounding."""
-    in_place = _matmul_out_dtype(bt) == c.nbx_dtype
-    for i in range(M):
-        if in_place:
-            mv_wrapper(bt, a[i], out=c[i])
+    """The M rows' GEMVs into the output `c`: one launch that reads each weight tile once for all rows (`gemv_rows_kernel`,
+    2 to 8 rows) - bit-for-bit M launches of the GEMV kernel - or the GEMV itself at one row. Written in place when the
+    product's dtype is the output's, else converted from a product of its own dtype, the same rounding as before."""
+    row_out = _matmul_out_dtype(bt)
+    if M == 1:
+        if row_out == c.nbx_dtype:
+            mv_wrapper(bt, a[0], out=c[0])
         else:
-            c[i] = mv_wrapper(bt, a[i])
+            c[0] = mv_wrapper(bt, a[0])
+        return
+    out = c if row_out == c.nbx_dtype else _nt.empty(tuple(c.shape), device=c.device, dtype=row_out)
+    gemv_rows_wrapper(bt, a, out)
+    if out is not c:
+        c.copy_(out)
+
+
+def gemv_rows_wrapper(mat, vecs, out) -> None:
+    """`out[r, i] = sum_j(mat[i, j] * vecs[r, j])` for 2 to 8 rows `r`, in one launch: bit-for-bit the rows `mv_wrapper`
+    gives, the weight read once. `mat` [N, K] (K-contiguous rows, else copied once), `vecs` [M, K] contiguous, `out`
+    [M, N] of `_matmul_out_dtype(mat)`.
+
+    The tile is the GEMV's own certified one for the key (the N and K buckets, the dtypes): asked from its tuner
+    without launching it (`certified_config`) - served the same certificate, nothing swept for the rows kernel; a key
+    the directory and the machine's earlier sweeps do not hold is swept by the GEMV itself on the first row, as at one
+    row. Rows per program stay the certificate's: capping them below it only slowed the launch (M4 Pro, 4 to 8 rows,
+    2 048 to 5 632 wide: 1.5x to 20x slower at 1 to 2 rows per program, the same at the certificate's or above), and
+    rows per program cannot move a bit (they do not enter the sum order)."""
+    M, N = (int(d) for d in out.shape)
+    K = int(mat.shape[1])
+    if mat.stride(1) != 1:
+        mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
+    set_device(mat)
+    from nbxtensor._impl.ops._configs import certified_config
+    from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel, gemv_rows_kernel
+    probe = (mat, vecs[0], out[0], N, K, _bucket_of("N", N), _bucket_of("K", K),
+             mat.stride(0), mat.stride(1), vecs.stride(1), out.stride(1))
+    cfg = certified_config(gemv_vec_kernel, probe, {})
+    if cfg is None:
+        mv_wrapper(mat, vecs[0], out=out[0])         # the GEMV sweeps its key (row 0, as at one row) and keeps it
+        cfg = certified_config(gemv_vec_kernel, probe, {})
+    block_n = int(cfg.kwargs["BLOCK_N"])
+    gemv_rows_kernel[(triton.cdiv(N, block_n),)](
+        mat, vecs, out,
+        N, K,
+        mat.stride(0), mat.stride(1),
+        vecs.stride(0),
+        out.stride(0), out.stride(1),
+        ROWS=M, BLOCK_N=block_n, BLOCK_K=int(cfg.kwargs["BLOCK_K"]),
+        num_warps=int(cfg.num_warps), num_stages=int(cfg.num_stages),
+    )
 
 
 def mv_wrapper(mat, vec, out=None) :
@@ -1400,18 +1443,18 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
         b = rebind("b", C.Spec.contiguous(b.shape, b_to.name), "b cast")
     if not is_contiguous(a.shape, a.strides):
         a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
-    if M <= 4:
+    if _lk.gemv_takes(a_to, b_to, M):
         out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         c = st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
         row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
         k_contiguous_rows = int(b.strides[0]) == 1          # b.t() has stride 1 along K
-        for _ in range(M):
-            copy = None if k_contiguous_rows else st.alloc("the weight made K-contiguous (mv)", b.nbytes)
-            # the row written in place into the output when the product's dtype is the output's (`mm`), else its own
-            r = None if row_out == out else st.alloc("a row's GEMV output", N * dtype_size(row_out))
-            if copy is not None:
-                st.free(copy)
-            st.free(r)
+        copy = None if k_contiguous_rows else st.alloc("the weight made K-contiguous (mv)", b.nbytes)
+        # the rows written in place into the output when the product's dtype is the output's (`mm`), else the
+        # product of its own dtype (one row's GEMV, or the rows kernel's [M, N]) converted into it
+        r = None if row_out == out else st.alloc("the GEMV rows' output", M * N * dtype_size(row_out))
+        if copy is not None:
+            st.free(copy)
+        st.free(r)
     else:
         if any(int(x) == 0 for x in b.strides):
             b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")

@@ -93,3 +93,82 @@ def gemv_vec_kernel(
             acc += row_dot_fixed_order(a, tl.broadcast_to(b[None, :], (BLOCK_N, K_SUB)), BLOCK_N, K_SUB)
 
     tl.store(C_ptr + offs_n * stride_cn, acc, mask=mask_n)
+
+
+@triton.jit
+def _row_term(a, B_ptr, row, stride_bm, offs_k, mask_k, BLOCK_N: tl.constexpr, K_SUB: tl.constexpr):
+    """One activation row's contribution of one K sub-chunk to the output rows of the weight tile `a`: the fixed-order
+    pairwise sum `gemv_vec_kernel` forms (the same expression, whatever the row)."""
+    b = tl.load(B_ptr + row * stride_bm + offs_k, mask=mask_k, other=0.0).to(tl.float32)
+    return row_dot_fixed_order(a, tl.broadcast_to(b[None, :], (BLOCK_N, K_SUB)), BLOCK_N, K_SUB)
+
+
+@kernel_identity("gemv_rows")
+@triton.jit
+def gemv_rows_kernel(
+    A_ptr,          # [N, K] weights, row-major (pre-transposed)
+    B_ptr,          # [ROWS, K] activations, K-contiguous
+    C_ptr,          # [ROWS, N] out
+    N, K,
+    stride_an, stride_am,
+    stride_bm,
+    stride_cm, stride_cn,
+    ROWS: tl.constexpr,      # activation rows, 2..8: each weight tile is read ONCE and used by all of them
+    BLOCK_N: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    K_SUB: tl.constexpr = 128,
+):
+    """`ROWS` GEMVs in one launch, bit-for-bit what `ROWS` launches of `gemv_vec_kernel` give: the same K sub-chunks in
+    the same order, each summed by the same pairwise tree and added to its own running sum, so the weight is read from
+    memory once instead of `ROWS` times (the decode projection is bound by that read). The rows' sums are separate
+    scalars-per-output (`acc0` .. `acc7`), never one tile masked by row, so an add is exactly the one of its GEMV."""
+    tl.static_assert(BLOCK_K >= K_SUB, "gemv_rows: BLOCK_K must be at least K_SUB")
+    tl.static_assert(BLOCK_K % K_SUB == 0, "gemv_rows: BLOCK_K must be a whole multiple of K_SUB")
+    tl.static_assert(ROWS >= 2 and ROWS <= 8, "gemv_rows: 2 to 8 rows")
+    pid = tl.program_id(0).to(tl.int64)
+    offs_n = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+    mask_n = offs_n < N
+    offs_s = tl.max_contiguous(tl.multiple_of(tl.arange(0, K_SUB), K_SUB), K_SUB)
+    acc0 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc1 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc2 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc3 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc4 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc5 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc6 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    acc7 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    for k0 in range(0, K, BLOCK_K):
+        for j in tl.static_range(BLOCK_K // K_SUB):
+            offs_k = k0 + j * K_SUB + offs_s
+            mask_k = offs_k < K
+            a = tl.load(A_ptr + offs_n[:, None] * stride_an + offs_k[None, :] * stride_am,
+                        mask=mask_n[:, None] & mask_k[None, :], other=0.0).to(tl.float32)
+            acc0 += _row_term(a, B_ptr, 0, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            acc1 += _row_term(a, B_ptr, 1, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 2:
+                acc2 += _row_term(a, B_ptr, 2, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 3:
+                acc3 += _row_term(a, B_ptr, 3, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 4:
+                acc4 += _row_term(a, B_ptr, 4, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 5:
+                acc5 += _row_term(a, B_ptr, 5, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 6:
+                acc6 += _row_term(a, B_ptr, 6, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+            if ROWS > 7:
+                acc7 += _row_term(a, B_ptr, 7, stride_bm, offs_k, mask_k, BLOCK_N, K_SUB)
+
+    tl.store(C_ptr + offs_n * stride_cn, acc0, mask=mask_n)
+    tl.store(C_ptr + stride_cm + offs_n * stride_cn, acc1, mask=mask_n)
+    if ROWS > 2:
+        tl.store(C_ptr + 2 * stride_cm + offs_n * stride_cn, acc2, mask=mask_n)
+    if ROWS > 3:
+        tl.store(C_ptr + 3 * stride_cm + offs_n * stride_cn, acc3, mask=mask_n)
+    if ROWS > 4:
+        tl.store(C_ptr + 4 * stride_cm + offs_n * stride_cn, acc4, mask=mask_n)
+    if ROWS > 5:
+        tl.store(C_ptr + 5 * stride_cm + offs_n * stride_cn, acc5, mask=mask_n)
+    if ROWS > 6:
+        tl.store(C_ptr + 6 * stride_cm + offs_n * stride_cn, acc6, mask=mask_n)
+    if ROWS > 7:
+        tl.store(C_ptr + 7 * stride_cm + offs_n * stride_cn, acc7, mask=mask_n)
