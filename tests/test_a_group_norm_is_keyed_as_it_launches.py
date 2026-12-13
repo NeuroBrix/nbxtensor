@@ -10,9 +10,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-if not torch.cuda.is_available():
-    pytest.skip("needs a CUDA device", allow_module_level=True)
+from nbxtensor.backend.runtime import gpu_backend  # noqa: E402
+
+if gpu_backend() is None:
+    pytest.skip("needs a device", allow_module_level=True)
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from nbxtensor._impl.ops import wrappers as W  # noqa: E402
@@ -29,7 +30,7 @@ class _Launched(Exception):
 
 
 def _t(a, dt):
-    x = Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32), device=0)
     return x if dt == F32 else x.to(dt)
 
 
@@ -61,7 +62,7 @@ def test_the_values_are_the_group_norm(shape, groups):
     rng = np.random.default_rng(1)
     a = rng.standard_normal(shape).astype(np.float32)
     w, b = rng.standard_normal(shape[1]).astype(np.float32), rng.standard_normal(shape[1]).astype(np.float32)
-    y = _nbx_nn_f.group_norm(_t(a, F32), groups, _t(w, F32), _t(b, F32))[0].to("cpu").numpy()
+    y = _nbx_nn_f.group_norm(_t(a, F32), groups, _t(w, F32), _t(b, F32)).to("cpu").numpy()
     g = a.astype(np.float64).reshape(shape[0], groups, -1)
     z = (g - g.mean(-1, keepdims=True)) / np.sqrt(g.var(-1, keepdims=True) + 1e-5)
     z = z.reshape(shape) * w.reshape(1, -1, *([1] * (len(shape) - 2))) + b.reshape(1, -1, *([1] * (len(shape) - 2)))
