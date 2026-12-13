@@ -66,6 +66,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `fft_stage_rows_kernel` | pairs | n, stage | - |
 | `fill_kernel` | n_elements, value | - | - |
 | `flip_strided_kernel` | n_elements, stride_post | dim_size, stride_dim | - |
+| `fused_adaln_modulate_kernel` | n_elements, per_batch | feat, mod_batch_stride | - |
 | `gather_kernel` | N, idx_stride_outer, inp_stride_outer, out_stride_outer, outer_size | idx_stride_inner, inner_size, inp_dim_stride, inp_stride_inner, out_stride_inner | dim_size, idx_stride_dim, out_stride_dim |
 | `ge_scalar_kernel` | n_elements, scalar | - | - |
 | `gt_scalar_kernel` | n_elements, scalar | - | - |

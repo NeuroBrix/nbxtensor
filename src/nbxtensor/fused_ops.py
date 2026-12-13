@@ -145,3 +145,50 @@ def fused_geglu(gate: Tensor, up: Tensor, *, approximate: str = "none") -> Tenso
         **_ew_meta(n),
     )
     return out
+
+
+def fused_adaln_modulate(x_normed: Tensor, scale: Tensor, shift: Tensor) -> Tensor:
+    """Compute `x_normed * (1 + scale) + shift` (the adaLN modulation of a diffusion transformer block) in one kernel.
+
+    `x_normed` is `[B, ..., C]`; `scale` and `shift` carry one row of `C` values per batch (`[B, C]`, `[B, 1, ..., C]`) or
+    one row for all batches (`[C]`, `[1, C]`). Same dtype for the three. The result is bit for bit the chain `add(mul(x,
+    add(1, scale)), shift)` with each op rounded to the stored dtype. A shape that does not fit is refused by name."""
+    _require_gpu_same_shape(x_normed, x_normed, "fused_adaln_modulate")      # three Tensors, none on the host
+    _require_gpu_same_shape(scale, scale, "fused_adaln_modulate")
+    _require_gpu_same_shape(shift, shift, "fused_adaln_modulate")
+    if x_normed.ndim < 2:
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate needs x_normed of shape [B, ..., C], got {tuple(x_normed.shape)}")
+    if not (x_normed.nbx_dtype == scale.nbx_dtype == shift.nbx_dtype):
+        raise ValueError("ZERO FALLBACK: fused_adaln_modulate needs one dtype for x_normed, scale and shift")
+    batch, feat = int(x_normed.shape[0]), int(x_normed.shape[-1])
+    if tuple(scale.shape) != tuple(shift.shape):
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale {tuple(scale.shape)} and shift {tuple(shift.shape)} differ")
+    mod_shape = tuple(int(d) for d in scale.shape)
+    if len(mod_shape) > x_normed.ndim:
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift {mod_shape} has more dims than x_normed {tuple(x_normed.shape)}")
+    if mod_shape[-1:] != (feat,) or any(d != 1 for d in mod_shape[1:-1]):
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift {mod_shape} must be [B, C], [B, 1.., C] or [C] with C={feat}")
+    if len(mod_shape) == 1 or mod_shape[0] == 1:
+        mod_batch_stride = 0
+    elif mod_shape[0] == batch:
+        mod_batch_stride = feat
+    else:
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift batch {mod_shape[0]} is neither 1 nor {batch}")
+    if x_normed.device != scale.device or x_normed.device != shift.device:
+        raise ValueError("ZERO FALLBACK: fused_adaln_modulate needs x_normed, scale and shift on one device")
+    from nbxtensor.backend import launcher as _nbx_launcher
+    from nbxtensor.backend.runtime import set_device
+    from nbxtensor.tensor import empty_like as _empty_like
+    from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta
+    from nbxtensor._impl.ops.elementwise_wrappers import _1d_grid
+    from nbxtensor._impl.ops.fused_ops import fused_adaln_modulate_kernel
+
+    x_c, s_c, h_c = x_normed.contiguous(), scale.contiguous(), shift.contiguous()
+    out = _empty_like(x_c)
+    set_device(x_c)
+    n = x_c.numel()
+    if n == 0:
+        return out
+    _nbx_launcher.launch(fused_adaln_modulate_kernel, _1d_grid(n), x_c, s_c, h_c, out, n, feat, n // batch,
+                         mod_batch_stride, **_ew_meta(n), enable_fp_fusion=False)   # the chain rounds each op: no fma
+    return out
