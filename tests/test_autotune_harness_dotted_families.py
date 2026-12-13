@@ -33,6 +33,7 @@ _SAMPLE_KEYS = {
     "groupnorm.forward": (2, 16, True, True, "fp32", "fp32", "fp32", "fp32"),
     "layernorm.forward": (8, 32, True, True, "fp32", "fp32", "fp32", "fp32"),
     "rmsnorm.forward": (8, 32, True, False, "fp32", "fp32", "fp32"),
+    "rmsnorm.residual_fused": (8, 32, True, True, "fp16", "fp32", "fp16", "fp16", "fp32"),
     "softmax.forward": (8, 32, False, "fp32", "fp32"),
     "softmax.forward_looped": (8, 32, False, "fp32", "fp32"),
     "conv2d.forward": (1, 4, 8, 8, 4, 8, 8, 3, 3, 1, 1, 1, 1, 1, 1, 1, "fp16", "fp16", "fp16"),

@@ -25,7 +25,8 @@ def seen(monkeypatch):
     import nbxtensor.fused_ops as FO
 
     def fused(x, residual, weight=None, eps=1e-6, *, out_dtype=None, weight_dtype=None):
-        calls.append((x.shape, residual.shape, None if weight is None else weight.shape, str(out_dtype)))
+        calls.append((x.shape, residual.shape, None if weight is None else weight.shape,
+                      (x.dtype.name, residual.dtype.name, None if weight is None else weight.dtype.name, out_dtype.name)))
         s = x.astype(np.float64) + residual.astype(np.float64)
         out = s / np.sqrt((s * s).mean(axis=-1, keepdims=True) + eps)
         out = out * weight.astype(np.float64) if weight is not None else out
@@ -44,11 +45,13 @@ def test_the_family_is_in_the_table():
 
 
 @pytest.mark.parametrize("key", [(8, 64, True, True, "fp16", "fp32", "fp16", "fp16", "fp32"),
-                                 (48, 128, True, False, "fp32", "fp16", "fp16", "fp32", "fp16"),
+                                 (48, 128, True, False, "fp32", "fp16", "fp16", "fp16", "fp16"),
                                  (4, 32, False, False, "fp32", "fp32", "fp32", "fp32", "fp32")])
 def test_the_wrapper_is_handed_the_keys_operands_and_agrees_with_the_reference(seen, key):
     got, want, name = _run(key)
     rows, feat, has_w = key[0], key[1], key[2]
     assert name == "out_ptr"
-    assert seen == [((rows, feat), (rows, feat), (feat,) if has_w else None, seen[0][3])]
+    dts = [{"fp16": "float16", "fp32": "float32"}[d] for d in key[4:8]]
+    assert seen == [((rows, feat), (rows, feat), (feat,) if has_w else None,
+                     (dts[0], dts[1], dts[2] if has_w else None, dts[3]))]
     assert np.allclose(np.asarray(got, dtype=np.float64), np.asarray(want, dtype=np.float64), rtol=1e-6, atol=1e-6)
