@@ -15,14 +15,14 @@ from nbxtensor.memory.paged_kv import PagedKVCache
 
 
 def test_validate_kv_quant_mode_valid_and_refusals():
-    assert VALID_KV_QUANT_MODES == ("none", "int8", "int4_asymmetric")
+    assert VALID_KV_QUANT_MODES == ("none", "int8", "int4_asymmetric", "fp8")
     assert validate_kv_quant_mode(None) == "none"
     assert validate_kv_quant_mode("") == "none"
     assert validate_kv_quant_mode("none") == "none"
     assert validate_kv_quant_mode("INT8") == "int8"
     assert validate_kv_quant_mode("int4_asymmetric", k_head_dim=128, v_head_dim=128) == "int4_asymmetric"
 
-    for bad in ("2-bit", "int2", "fp8", "fp8_e4m3", "int4", "unknown"):
+    for bad in ("2-bit", "int2", "fp8_e5m2", "int4", "unknown"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             validate_kv_quant_mode(bad)
 
@@ -74,8 +74,7 @@ def test_paged_kv_cache_kv_quant_config_and_byte_ratios():
     assert c_int8.clone_empty().kv_quant == "int8"
     assert c_int4.clone_empty().kv_quant == "int4_asymmetric"
 
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
-        PagedKVCache(1, 8, 128, 128, 256, DType.float16, 16, False, kv_quant="fp8")
+    assert PagedKVCache(1, 8, 128, 128, 256, DType.float16, 16, False, kv_quant="float8_e4m3fn").kv_quant == "fp8"
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         PagedKVCache(1, 8, 128, 128, 256, DType.float16, 16, False, kv_quant="2-bit")
 
@@ -103,7 +102,7 @@ def test_paged_kv_quant_zero_torch_and_zero_autotune():
                 assert "autotune" not in dec_src
 
 
-@pytest.mark.parametrize("mode", ["int8", "int4_asymmetric"])
+@pytest.mark.parametrize("mode", ["int8", "int4_asymmetric", "fp8"])
 def test_quantized_tier_offload_and_restore_multilayer_bit_exact(monkeypatch, mode):
     import ctypes
     from nbxtensor.memory import paged_kv as pk_mod
@@ -136,16 +135,16 @@ def test_quantized_tier_offload_and_restore_multilayer_bit_exact(monkeypatch, mo
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         c.tier_offload([0], None, [0])
 
-    rng = np.random.default_rng(11 if mode == "int8" else 22)
+    rng = np.random.default_rng({"int8": 11, "int4_asymmetric": 22, "fp8": 33}[mode])
     is_int4 = mode == "int4_asymmetric"
-    pool_dt = np.uint8 if is_int4 else np.int8
+    pool_dt = np.uint8 if is_int4 or mode == "fp8" else np.int8
     pool_d = d // 2 if is_int4 else d
 
     orig = []
     for i in range(num_layers):
         c.layer_device[i] = 0
-        kp = rng.integers(0 if is_int4 else -127, 255 if is_int4 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
-        vp = rng.integers(0 if is_int4 else -127, 255 if is_int4 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
+        kp = rng.integers(0 if pool_dt == np.uint8 else -127, 255 if pool_dt == np.uint8 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
+        vp = rng.integers(0 if pool_dt == np.uint8 else -127, 255 if pool_dt == np.uint8 else 127, size=(num_pages, h_kv, page_tokens, pool_d), dtype=pool_dt)
         ks = rng.uniform(0.01, 0.5, size=(num_pages, h_kv, page_tokens)).astype(np.float32)
         vs = rng.uniform(0.01, 0.5, size=(num_pages, h_kv, page_tokens)).astype(np.float32)
         kz = rng.uniform(0.0, 15.0, size=(num_pages, h_kv, page_tokens)).astype(np.float32) if is_int4 else None
