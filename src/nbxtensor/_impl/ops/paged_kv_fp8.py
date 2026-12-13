@@ -243,7 +243,7 @@ def paged_kv_gather_quant_fp8_kernel(
     x = e4m3_decode(tl.load(pool_ptr + page * stride_pp + h_kv * stride_ph + pos * stride_ps + offs,
                             mask=m, other=0)) * scale
     tl.store(out_ptr + pid_b * stride_ob + pid_h * stride_oh + pid_t * stride_ot + offs,
-             x.to(out_ptr.dtype.element_ty), mask=m)
+             x.to(out_ptr.dtype.element_ty, fp_downcast_rounding="rtne"), mask=m)
 
 
 def dequantize_fp8_numpy(codes, scale, out_dtype):
