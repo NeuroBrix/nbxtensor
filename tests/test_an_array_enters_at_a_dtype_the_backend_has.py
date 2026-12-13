@@ -15,13 +15,12 @@ import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.dtype.convert import f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def _grid():

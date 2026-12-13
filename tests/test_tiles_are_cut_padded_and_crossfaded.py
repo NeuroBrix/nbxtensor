@@ -6,11 +6,8 @@ at every tile stride, CogVideoX-2b / Wan2.1-T2V, 2026-09-27)."""
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor._impl.ops.tiles import TileBlend, crossfade_ramp, tile_window
 from nbxtensor.tensor import Tensor
-
-needs_device = pytest.mark.skipif(gpu_backend() is None, reason="no device")
 
 
 def test_two_ramps_sum_to_one_across_their_overlap():
@@ -19,9 +16,8 @@ def test_two_ramps_sum_to_one_across_their_overlap():
     assert np.allclose(head[4:] + tail[:4], 1.0, atol=0)
 
 
-@needs_device
 @pytest.mark.parametrize("y, x", [(0, 0), (16, 16), (48, 40)])
-def test_a_window_is_the_slice_padded_by_its_edge_and_contiguous(y, x):
+def test_a_window_is_the_slice_padded_by_its_edge_and_contiguous(needs_device, y, x):
     a = np.random.default_rng(0).standard_normal((1, 2, 64, 56)).astype(np.float32)
     got = tile_window(Tensor.from_numpy(a, device=0), (y, x), (32, 32))
     want = np.pad(a[:, :, y:y + 32, x:x + 32], ((0, 0), (0, 0), (0, max(0, y + 32 - 64)), (0, max(0, x + 32 - 56))),
@@ -29,8 +25,7 @@ def test_a_window_is_the_slice_padded_by_its_edge_and_contiguous(y, x):
     assert got.is_contiguous() and np.array_equal(got.numpy(), want)
 
 
-@needs_device
-def test_tiles_of_a_constant_each_blend_to_a_continuous_whole():
+def test_tiles_of_a_constant_each_blend_to_a_continuous_whole(needs_device):
     """Each tile answers its own constant on a 1x16 output, tiles of 8 at stride 4: the whole has no step larger than
     one ramp step, keeps the first tile's value where only it reaches, and equals the numpy crossfade."""
     starts, length = [0, 4, 8], 8

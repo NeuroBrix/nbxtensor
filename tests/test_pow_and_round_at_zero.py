@@ -28,15 +28,6 @@ import nbxtensor._impl.ops.wrappers as W  # noqa: E402
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 
 
-def _dev_or_skip():
-    try:
-        from nbxtensor.backend.runtime import gpu_backend
-        if gpu_backend() is None:
-            pytest.skip("no GPU backend the library can resolve")
-    except Exception:
-        pytest.skip("no GPU backend the library can resolve")
-
-
 def _same(got: np.ndarray, want: np.ndarray, where: str) -> None:
     """Equal value AND equal sign of zero AND equal infinity - nan == nan."""
     bad = []
@@ -90,8 +81,7 @@ ZERO_EXPONENTS = [0.0, 1.0, 2.0, 3.0, -1.0, -2.0, -3.0, 0.5, 1.5, -0.5]
 
 
 @pytest.mark.parametrize("e", ZERO_EXPONENTS)
-def test_pow_of_zero_matches_the_c99_spec(e):
-    _dev_or_skip()
+def test_pow_of_zero_matches_the_c99_spec(needs_device, e):
     x = np.array([0.0, -0.0], dtype=np.float32)
     want = np.array([_c99_pow_at_zero(False, e), _c99_pow_at_zero(True, e)],
                     dtype=np.float64)
@@ -100,23 +90,21 @@ def test_pow_of_zero_matches_the_c99_spec(e):
 
 
 @pytest.mark.parametrize("e", [0.0, 1.0, 2.0, 3.0, -1.0, -2.0, -3.0])
-def test_the_integer_exponents_agree_with_numpy_too(e):
+def test_the_integer_exponents_agree_with_numpy_too(needs_device, e):
     """Where the spec and the libraries agree, check against the library as well.
 
     This is the set a CUDA host measured on CUDA, and it is the set that matters:
     every integer exponent plus 0**0. If this ever diverges from numpy, the
     engine and the world disagree about something real.
     """
-    _dev_or_skip()
     x = np.array([0.0, -0.0], dtype=np.float32)
     want = np.power(x.astype(np.float64), np.float64(e))
     got = _nbx_elementwise_wrappers.pow_wrapper(Tensor.from_numpy(x), e).numpy().astype(np.float64)
     _same(got, want, f"pow(x, {e}) against numpy on x = [+0.0, -0.0]")
 
 
-def test_pow_keeps_the_nonzero_domain_it_already_had():
+def test_pow_keeps_the_nonzero_domain_it_already_had(needs_device):
     """The fix must not disturb the lanes that were right."""
-    _dev_or_skip()
     x = np.array([1.0, 2.0, -2.0, 0.5, -0.5, 4.0, -1.0], dtype=np.float32)
     for e in (0.0, 1.0, 2.0, 3.0, -1.0, 0.5):
         want = np.power(x.astype(np.float64), np.float64(e))
@@ -131,17 +119,15 @@ def test_pow_keeps_the_nonzero_domain_it_already_had():
 
 
 # ------------------------------------------------------- round, sign of zero
-def test_round_keeps_the_sign_of_a_zero_result():
-    _dev_or_skip()
+def test_round_keeps_the_sign_of_a_zero_result(needs_device):
     x = np.array([-0.5, -0.3, -0.0, 0.0, 0.3, 0.5, -0.49999997], dtype=np.float32)
     want = np.round(x.astype(np.float64))          # numpy rounds half to even
     got = _nbx_elementwise_wrappers.round_wrapper(Tensor.from_numpy(x)).numpy().astype(np.float64)
     _same(got, want, "round on values whose result is a zero")
 
 
-def test_round_still_gets_every_tie_to_even():
+def test_round_still_gets_every_tie_to_even(needs_device):
     """The sign fix must not disturb the ties, which were already right."""
-    _dev_or_skip()
     x = np.array([0.5, 1.5, 2.5, 3.5, 4.5, -1.5, -2.5, -3.5, -4.5,
                   0.49, 1.49, 2.51, -2.51], dtype=np.float32)
     want = np.round(x.astype(np.float64))

@@ -12,10 +12,8 @@ import dataclasses
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
-if gpu_backend() is None:
-    pytest.skip("needs a device", allow_module_level=True)
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 from nbxtensor.ops import launch_keys as LK
 import nbxtensor as _nbx

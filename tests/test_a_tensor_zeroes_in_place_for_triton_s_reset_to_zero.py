@@ -11,9 +11,8 @@ the accumulator holds the sum of every measured configuration, or zeroing a view
 import numpy as np
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="no device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def test_a_reset_to_zero_kernel_tunes_through_triton_and_counts_one_run(monkeypatch):

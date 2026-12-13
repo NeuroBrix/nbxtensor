@@ -24,16 +24,6 @@ import nbxtensor._impl.ops.wrappers as W  # noqa: E402
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 
 
-
-def _gpu_or_skip():
-    try:
-        from nbxtensor.backend.runtime import gpu_backend
-        if gpu_backend() is None:
-            pytest.skip("no GPU backend the library can resolve")
-    except Exception:
-        pytest.skip("no GPU backend the library can resolve")
-
-
 def _ulps(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.abs(a.view(np.int32).astype(np.int64) - b.view(np.int32).astype(np.int64))
 
@@ -48,8 +38,7 @@ def _inputs() -> np.ndarray:
 
 
 @pytest.mark.parametrize("e", [2, 3, 4, -1, -2])
-def test_a_small_integer_power_is_within_two_ulps_of_the_oracle(e):
-    _gpu_or_skip()
+def test_a_small_integer_power_is_within_two_ulps_of_the_oracle(needs_device, e):
     x = _inputs()
     got = _nbx_elementwise_wrappers.pow_wrapper(Tensor.from_numpy(x), float(e)).numpy()
     with np.errstate(divide="ignore", over="ignore"):
@@ -65,7 +54,7 @@ def test_a_small_integer_power_is_within_two_ulps_of_the_oracle(e):
     assert u.max() <= 2, f"x**{e}: {u.max()} ulps from the fp64 oracle at worst (mean {u.mean():.3f}); the bound is 2"
 
 
-def test_a_non_integer_exponent_still_takes_the_general_route():
+def test_a_non_integer_exponent_still_takes_the_general_route(needs_device):
     """0.5 is not an integer; the general exp/log route serves it. This cell
     guards the DISPATCH - that a non-integer exponent still returns a finite,
     sane value - not the accuracy of that route, which is Apple Metal's measured
@@ -74,7 +63,6 @@ def test_a_non_integer_exponent_still_takes_the_general_route():
     is written from that measurement with room for another backend's exp/log,
     and a route that silently became the exact one would not be caught here -
     the cell above catches the reverse, which is the defect that happened."""
-    _gpu_or_skip()
     x = np.abs(_inputs())
     got = _nbx_elementwise_wrappers.pow_wrapper(Tensor.from_numpy(x), 0.5).numpy()
     want = np.sqrt(x.astype(np.float64)).astype(np.float32)
