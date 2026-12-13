@@ -28,12 +28,15 @@ never asks another (`IN_WORKER`).
 """
 from __future__ import annotations
 
+import logging
 import os
 import pickle
 import shutil
 import sys
 import tempfile
 from typing import Any, Dict, Optional, Tuple
+
+_log = logging.getLogger(__name__)
 
 
 class CompileUnbounded(RuntimeError):
@@ -264,6 +267,14 @@ def _ask_worker(where, kernel, kwargs: Dict[str, Any], bound: float, worker) -> 
     from nbxtensor._impl.ops import ew_proof_child
     job = {"mode": "compile", "where": where, "start": 0}
     code, text = worker.ask(job, timeout=bound)
+    if code not in (0, ew_proof_child.TIMED_OUT):
+        # A worker that died on this candidate is asked once more, on a fresh process (the pool starts one at the next
+        # ask): a heap fault inside the compiler (a served first restore died on "double free or corruption", signal
+        # 6, in one of dozens of candidates that compiled alone at once, 2026-12-13) is not a property of the
+        # candidate. The first death is said; a second is the candidate's own and raises below, never an exclusion.
+        _log.warning("%s %s: the compile worker died (exit %s: %s); asking a fresh one once more: %s", kernel.__name__,
+                     candidate_text(kernel, kwargs), code, ew_proof_child.exit_meaning(code), text.strip()[-300:])
+        code, text = worker.ask(job, timeout=bound)
     if code == ew_proof_child.TIMED_OUT:
         raise CompileUnbounded(f"{kernel.__name__} {candidate_text(kernel, kwargs)}: the candidate's compile did not end "
                                f"within {bound:g} s (autotune.compile_bound_s) - excluded")
