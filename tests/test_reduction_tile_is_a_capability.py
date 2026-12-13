@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
 
 def test_every_known_backend_has_a_row():
@@ -76,8 +75,7 @@ def test_a_backend_without_a_row_refuses():
 
 # ── the numerical verdict: the clamped tile computes the right norm ─────────
 
-@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
-def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm():
+def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm(needs_device):
     """Shrinking BLOCK_N must change the numbers by nothing but float order.
 
     On the swin2SR shape (a row of 8192) the clamp takes BLOCK_N 1024 -> 128;
@@ -103,8 +101,7 @@ def test_l2_norm_with_the_clamped_tile_matches_the_float64_norm():
         f"lowers but computes the wrong norm is the outcome this guards")
 
 
-@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
-def test_weight_norm_with_the_clamped_tile_matches_the_float64_norm():
+def test_weight_norm_with_the_clamped_tile_matches_the_float64_norm(needs_device):
     """weight_norm's tile is 64x256 = 16384 (Kokoro's wall), a different
     kernel and constant from l2_norm's 8192 -- same clamp helper. The norm it
     produces must still match the float64 reference after BLOCK_N is shrunk 256 -> 16.

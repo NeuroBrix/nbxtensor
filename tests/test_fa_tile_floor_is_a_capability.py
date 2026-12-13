@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
 
 def _table():
@@ -83,8 +82,7 @@ def test_the_wrapper_reads_the_table_rather_than_a_literal():
         "literal floor")
 
 
-@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
-def test_the_floor_survives_the_profile_ceiling():
+def test_the_floor_survives_the_profile_ceiling(needs_device):
     """The ceiling clamps, the floor holds, and the floor wins.
 
     Measured 2026-09-12 on whisper, seventh round: the wrapper's floor raised

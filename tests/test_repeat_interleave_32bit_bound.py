@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from nbxtensor.backend.runtime import gpu_backend
 
 
 def test_the_loop_bound_is_cast_to_int32():
@@ -33,8 +32,7 @@ def test_the_loop_bound_is_cast_to_int32():
         "hangs the Metal induction lowering")
 
 
-@pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
-def test_repeat_interleave_matches_numpy_repeat():
+def test_repeat_interleave_matches_numpy_repeat(needs_device):
     import numpy as np
     from nbxtensor._impl.ops import shape_wrappers as _nbx_shape_wrappers
     from nbxtensor.tensor import Tensor

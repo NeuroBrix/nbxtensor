@@ -11,14 +11,13 @@ read another way than ATen's gives other values than the reference write: red.
 """
 import numpy as np
 import pytest
-from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor._impl.ops.dispatch import _meta_select_scatter, _meta_slice_scatter
 from nbxtensor import Tensor
 
 OPEN = 2 ** 63 - 1
 
 
-pytestmark = pytest.mark.skipif(gpu_backend() is None, reason="needs a device")
+pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def _nbx(a):
