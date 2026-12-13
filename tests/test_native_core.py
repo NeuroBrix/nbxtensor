@@ -719,9 +719,34 @@ def test_a_non_metal_plan_keeps_a_cached_bias_alive(monkeypatch):
     assert launcher._OP_PLAN_KEEPALIVE == []
 
 
-def test_op_plan_takes_scratch_names_every_backend_that_records_one(monkeypatch):
-    import nbxtensor.backend.launcher as launcher
-    import nbxtensor.backend.runtime as rt
-    for name in ("metal", "cuda", "hip"):
-        monkeypatch.setattr(rt, "gpu_backend", lambda n=name: n)
-        assert launcher.op_plan_takes_scratch()
+def test_a_non_metal_scratch_buffer_counts_as_freed_once_the_launch_lets_go(monkeypatch):
+    """The captured launch holds its tensors; a scratch buffer is freed only when the recorder drops that last reference,
+    so the plan must be registered with it as scratch only if the recorder lets the launch go before it classes the pointers."""
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
+
+    class _Scratch(T):
+        def __del__(self):
+            DA._interceptor.free(lambda ptr: None, self._data_ptr)
+
+    t_in, t_out = T(0x1000), T(0x2000)
+
+    def _fn():
+        s = _Scratch(0x3000)
+        DA._interceptor.allocated[0x3000] = 256
+        spec = (1, 42, 32, 1, 1, 0, [0, 0, 0], [0, 1, 2], [None, None, None])
+        launcher._OP_PLAN_RECORDER.append((NS(), (1, 1, 1), [t_in, t_out, s], (), spec))
+        return t_out
+
+    launcher.record_op_plan(1, 0, 0, (11,), [t_in], _fn)
+    assert len(calls) == 1 and calls[0][-2] == [2] and calls[0][-1] == [256]
+
+
+def test_a_non_metal_call_with_an_unplannable_pointer_is_remembered_as_planless(monkeypatch):
+    launcher, T, NS, calls = _cuda_fixture(monkeypatch)
+    t_in, t_out, stray = T(0x1000), T(0x2000), T(0x5000)
+    key = (1, 0, 0, (12,))
+    for expected in (False, True):
+        _cuda_record(launcher, NS, t_in, t_out, [stray], (12,))
+        assert (key in launcher._OP_NO_PLAN) is expected
+    assert calls == []

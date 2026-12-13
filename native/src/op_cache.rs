@@ -746,6 +746,16 @@ mod tests {
     use crate::pool::get_device_pool;
 
     #[test]
+    fn alias_mask_follows_the_pair_order_the_recorder_uses() {
+        assert_eq!(compute_alias_mask(&[5]), 0);
+        assert_eq!(compute_alias_mask(&[5, 6]), 0);
+        assert_eq!(compute_alias_mask(&[5, 5]), 1);
+        assert_eq!(compute_alias_mask(&[1, 2, 2]), 4);
+        assert_eq!(compute_alias_mask(&[1, 1, 1]), 7);
+        assert_eq!(compute_alias_mask(&[1, 2, 1]), 2);
+    }
+
+    #[test]
     fn op_key_lookup_and_clear() {
         clear_op_cache();
         let pool = get_device_pool(99);

@@ -26,10 +26,6 @@ def _hit(nbx, F, q, k, v, causal, scale_bits=0):
 
 
 def _expect_hit(hit):
-    """The plan must be hit wherever the library says its plans carry scratch; elsewhere the test has nothing to assert."""
-    from nbxtensor.backend import launcher as L
-    if not L.op_plan_takes_scratch():
-        pytest.skip("this backend's op plans carry no scratch buffers (library fact)")
     assert hit is not None, "a warm attention call must replay from the native plan"
 
 
