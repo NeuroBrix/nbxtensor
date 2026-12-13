@@ -122,16 +122,19 @@ def cat_copy_kernel_4(
 
     idx = block_start + offsets
 
-    # Decompose flat index into (pre, dim, post) coordinates
-    pre_idx = idx // (dim_size_in * dim_prod_post)
-    dim_idx = (idx // dim_prod_post) % dim_size_in
-    post_idx = idx % dim_prod_post
+    # An input element at flat index idx sits in slab pre_idx = idx // (dim_size_in * dim_prod_post) and at offset
+    # rem = idx - pre_idx * slab inside it; rem is exactly dim_idx * dim_prod_post + post_idx, so the output index
+    # is the slab's start in the output plus the input's own slot of the cat dim plus rem. One 64-bit division per
+    # element instead of one division and two moduli (the 64-bit integer division is the cost of this copy on a card
+    # whose memory could feed it faster); the same elements are stored at the same places.
+    slab = dim_size_in * dim_prod_post
+    pre_idx = idx // slab
+    rem = idx - pre_idx * slab
 
-    # Compute output index with the cat dimension offset applied
     out_idx = (
         pre_idx * dim_size_out * dim_prod_post
-        + (dim_idx + dim_offset) * dim_prod_post
-        + post_idx
+        + dim_offset.to(tl.int64) * dim_prod_post
+        + rem
     )
 
     data = tl.load(in_ptr + idx, mask=mask)
