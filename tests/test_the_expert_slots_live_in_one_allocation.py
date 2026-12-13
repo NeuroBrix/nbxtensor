@@ -65,6 +65,9 @@ def driver(monkeypatch):
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DA, "create_stream", staticmethod(lambda *a, **k: 7))
     monkeypatch.setattr(DA, "destroy_stream", staticmethod(lambda s: None))
+    # with the pool on, `empty` takes the native pool's fast path: a segment an earlier device test left parked would
+    # hold the arena instead of the stand-in (seen red on Metal after the device tests of the suite)
+    monkeypatch.setattr(DA, "_pool_enabled", False)
     monkeypatch.setattr(DA, "stream_synchronize", staticmethod(lambda s: None))
     return d
 

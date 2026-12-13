@@ -4,8 +4,8 @@ The quantized tier contract (scoping 2026-08-16, clause 1): the fused
 kernel must be BYTE-IDENTICAL to dequantize-then-GEMV with the same
 math and the same accumulation order. The oracle is built from the
 family's own kernels (standalone dequant -> reference fp16 GEMV with
-the identical reduction structure); a cuBLAS/torch reference can never
-be byte-matched (internal reduction order) and is used only as a
+the identical reduction structure); a float64 NumPy reference can never
+be byte-matched (another reduction order) and is used only as a
 TOLERANCE cross-check here.
 
 Also validates the numpy packing reference (the future the container builder
@@ -28,17 +28,18 @@ import nbxtensor.tensor as _nt
 import numpy as np
 
 
-def _cuda_available() -> bool:
+def _device_count() -> int:
+    """The GPU devices this process sees, for script mode (pytest reads the same through `needs_device`)."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import torch
-        return torch.cuda.is_available()
-    except Exception:
-        return False
+        return DeviceAllocator.device_count()
+    except NoGpuRuntime:
+        return 0
 
 
-if pytest is not None:
-    pytestmark = pytest.mark.skipif(
-        not _cuda_available(), reason="CUDA device required")
+# the device tests take the `needs_device` fixture; the occupancy rule's test reads a stub profile and runs anywhere
+_on_device = pytest.mark.usefixtures("needs_device") if pytest is not None else (lambda f: f)
 
 GROUP = 128
 PACK = 8
@@ -106,7 +107,6 @@ def _run_family(x_np, w_np, block_n=None):
     SAME width (the tier contract holds at every width; the wrapper's
     occupancy rule adapts it at small N)."""
     import triton
-    from nbxtensor.tensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_int4_kernel,
@@ -154,6 +154,7 @@ SHAPES = [(2048, 2048),   # Qwen3-30B-A3B hidden-square class
           (4096, 4096)]   # dense 7B class
 
 
+@_on_device
 def test_pack_roundtrip_and_rtn_bound():
     """Kernel dequant == numpy dequant bit-exactly; RTN error bound."""
     rng = np.random.default_rng(11)
@@ -172,6 +173,7 @@ def test_pack_roundtrip_and_rtn_bound():
         f"RTN error exceeds scale/2 bound (max {err.max()})"
 
 
+@_on_device
 def test_fused_byte_equals_oracle():
     """THE implementation gate: fused == dequant->GEMV, byte-for-byte,
     across the proof-row shapes. Includes the activation proof (the
@@ -194,6 +196,7 @@ def test_fused_byte_equals_oracle():
         assert rel.max() < 5e-3, f"drift vs f64 ref: {rel.max()}"
 
 
+@_on_device
 def test_fused_byte_equals_oracle_at_occupancy_widths():
     """The occupancy rule's parity proof at the EXPLICIT widths the
     V100 rule selects (router N=128 -> BLOCK_N=1; full-int4
@@ -219,40 +222,37 @@ def test_fused_byte_equals_oracle_at_occupancy_widths():
 
 
 def test_occupancy_rule_resolves_vendor_config():
-    """COUNTED activation proof for the rule itself: with a stashed
-    profile whose arch is volta, _dequant_gemv_block_n narrows the
-    router shape to 1 and leaves the huge-N grid pinned; with no
-    profile, it degrades to the pinned width (prior behavior)."""
-    import nbxtensor._impl.ops.wrappers as W
+    """COUNTED activation proof for the rule itself, on a V100's count:
+    a device file stating no `dequant_gemv` entry and a live count of 80
+    multiprocessors (2 waves x 80 = 160 programs) narrow the router
+    shape to 1 and the projection to 8 and leave the huge-N grid
+    pinned; a backend that reports no count keeps the pinned width
+    (prior behavior). The device file and the count are stubbed:
+    nothing reaches a card."""
+    import nbxtensor.backend.launcher as L
     from nbxtensor._impl.ops import linalg_wrappers as _nbx_linalg_wrappers
 
-    class _Dev:
-        brand = "nvidia"
-        architecture = "volta"
-
-    class _Prof:
-        devices = [_Dev()]
-
-    saved_prof = W.get_hardware_profile()
-    saved_cache = _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS
+    saved = (_nbx_linalg_wrappers._dequant_gemv_config, L.multiprocessor_count,
+             _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS)
     try:
-        W._NBX_HW_PROFILE = _Prof()
+        _nbx_linalg_wrappers._dequant_gemv_config = lambda: {}
+        L.multiprocessor_count = lambda: 80
         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = None  # force re-resolution
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(128) == 1, "router shape not narrowed"
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(2048) == 8, "projection not narrowed"
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(151936) == 64, "huge-N was touched"
-        W._NBX_HW_PROFILE = None
+        L.multiprocessor_count = lambda: None
         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = None
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(128) == 64, \
-            "no-profile fallback lost the pinned width"
+            "no-count fallback lost the pinned width"
     finally:
-        W._NBX_HW_PROFILE = saved_prof
-        _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = saved_cache
+        (_nbx_linalg_wrappers._dequant_gemv_config, L.multiprocessor_count,
+         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS) = saved
 
 
 if __name__ == "__main__":
-    if not _cuda_available():
-        raise SystemExit("CUDA device required")
+    if _device_count() < 1:
+        raise SystemExit("needs a GPU device: none visible on this host")
     test_pack_roundtrip_and_rtn_bound()
     print("pack round-trip + RTN bound: PASS")
     test_fused_byte_equals_oracle()

@@ -5,8 +5,8 @@ last taps-1 columns of the state joined before the input; what the op does not t
 
 The float64 reference (`oracles.fp64.causal_conv1d_oracle`) and the refusals (`ops._causal_conv1d.causal_conv1d_contract`,
 read by the wrapper and by `causal_conv1d_launches`) run on any host; the kernel tests need a GPU device and skip by
-name without one (`_no_device.absence`); the vendor witness (torch's conv1d, padded taps-1 and cut to the length)
-needs torch and skips by name where it is absent. What this test would catch: a state K columns wide, a state taken
+name without one (the `needs_device` fixture); the vendor witness (NumPy's full convolution with the taps reversed,
+cut to the length: the left-padded cross-correlation) runs on any host. What this test would catch: a state K columns wide, a state taken
 from the output instead of the input, a prefix shorter than the taps that drops the old state, a bias added twice, a
 tap read in the wrong order, a state of another dtype silently cast."""
 from __future__ import annotations
@@ -19,7 +19,6 @@ from nbxtensor.ops import launch_keys as LK
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.ops.oracles import fp64 as O
 
-from _no_device import absence
 
 F16, BF16, F32 = DType.float16, DType.bfloat16, DType.float32
 
@@ -123,16 +122,15 @@ def test_the_launches_are_one_depthwise_conv1d_over_the_joined_length(dt, L):
     assert got and all(k == LK.DEPTHWISE for k, _ in got)
 
 
-# --- the vendor witness (torch in a test oracle only) ----------------------------------------------------------------
+# --- the vendor witness (NumPy's convolution, float64) ----------------------------------------------------------------
 
 def test_the_reference_equals_the_vendors_padded_conv1d_cut_to_the_length():
-    try:
-        import torch
-    except ImportError:
-        pytest.skip("needs torch for the vendor witness: torch is absent on this host")
     x, w, b, _ = _case(5, bias=True)
-    want = torch.nn.functional.conv1d(torch.from_numpy(x), torch.from_numpy(w[:, None, :]), torch.from_numpy(b),
-                                      padding=w.shape[1] - 1, groups=x.shape[1])[..., :x.shape[2]].numpy()
+    L = x.shape[2]
+    # np.convolve is a true convolution (the taps reversed) over a zero-padded line: its first L outputs, taps reversed
+    # back, are the cross-correlation padded taps-1 on the left, one channel at a time, plus the channel's bias
+    want = np.stack([np.stack([np.convolve(x[n, c], w[c, ::-1])[:L] + b[c] for c in range(x.shape[1])])
+                     for n in range(x.shape[0])])
     y, _s = O.causal_conv1d_oracle(x, w, b)
     assert np.abs(y - want).max() < 1e-12
 
@@ -140,13 +138,6 @@ def test_the_reference_equals_the_vendors_padded_conv1d_cut_to_the_length():
 # --- the kernel, on a device -----------------------------------------------------------------------------------------
 
 _TOL = {F32: 1e-5, F16: 2e-3, BF16: 1e-2}
-
-
-@pytest.fixture
-def device():
-    why = absence()
-    if why is not None:
-        pytest.skip(why)
 
 
 def _dev(a, dt):
@@ -167,7 +158,7 @@ def _run(x, w, b, s, _dt):
 @pytest.mark.parametrize("dt", [F32, F16, BF16])
 @pytest.mark.parametrize("L", [1, 3, 23, 150])
 @pytest.mark.parametrize("start", ["zero", "non-zero"])
-def test_the_kernel_matches_the_reference_and_hands_back_its_input_columns(device, dt, L, start):
+def test_the_kernel_matches_the_reference_and_hands_back_its_input_columns(needs_device, dt, L, start):
     x, w, b, s = _case(6, B=2, C=64, L=L, K=4, state=(start == "non-zero"), bias=True)
     xd, wd, bd = _dev(x, dt), _dev(w, dt), _dev(b, dt)
     sd = None if s is None else _dev(s, dt)
@@ -181,7 +172,7 @@ def test_the_kernel_matches_the_reference_and_hands_back_its_input_columns(devic
 @pytest.mark.parametrize("dt", [F32, F16, BF16])
 @pytest.mark.parametrize("start", ["zero", "non-zero"])
 @pytest.mark.parametrize("prefill", [2, 17])
-def test_on_the_kernel_one_pass_equals_a_short_prefill_then_one_column_at_a_time(device, dt, start, prefill):
+def test_on_the_kernel_one_pass_equals_a_short_prefill_then_one_column_at_a_time(needs_device, dt, start, prefill):
     x, w, b, s = _case(7, B=1, C=64, L=40, K=4, state=(start == "non-zero"), bias=False)
     xd, wd = _dev(x, dt), _dev(w[:, None, :], dt)
     sd = None if s is None else _dev(s, dt)
@@ -198,7 +189,7 @@ def test_on_the_kernel_one_pass_equals_a_short_prefill_then_one_column_at_a_time
     assert np.array_equal(_host(s1), ref_s) and np.array_equal(_host(st), ref_s)
 
 
-def test_on_the_kernel_a_state_as_wide_as_the_taps_is_refused_by_name(device):
+def test_on_the_kernel_a_state_as_wide_as_the_taps_is_refused_by_name(needs_device):
     x, w, _, _ = _case(8, B=1, C=8, L=5, K=4)
     with pytest.raises(ValueError, match="last taps-1 input columns"):
         _run(_dev(x, F16), _dev(w, F16), None, _dev(np.zeros((1, 8, 4)), F16), F16)

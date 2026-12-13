@@ -22,9 +22,7 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor import Tensor  # noqa: E402
-from nbxtensor import DType
-import nbxtensor._impl.ops.wrappers as W  # noqa: E402
+from nbxtensor import Tensor
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 
 

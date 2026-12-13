@@ -287,6 +287,11 @@ class SegmentPool:
 
     # -- segments ------------------------------------------------------------------------------------------------------
 
+    def devices(self) -> List[int]:
+        """Every device the pool holds memory for: its Python free index, its native pools (`shared_native`, where the
+        free index stays empty) and its expandable ranges."""
+        return sorted(set(self.free) | set(self._native) | set(self.ranges))
+
     def free_segments(self, dev: int) -> List[Tuple[int, int]]:
         """The wholly free segments on `dev`, largest first: (ptr, bytes)."""
         if dev in self._native:

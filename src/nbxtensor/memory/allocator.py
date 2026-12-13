@@ -612,8 +612,7 @@ class DeviceAllocator:
         """Reset allocator pool, device generations, and peak counters between unit tests."""
         devs = (
             set(cls._cuda_live_bytes)
-            | set(cls._POOL.free)
-            | set(cls._POOL.ranges)
+            | set(cls._POOL.devices())
             | set(cls._cuda_peak_bytes)
         )
         for dev in devs:
@@ -627,7 +626,7 @@ class DeviceAllocator:
     def _pool_flush(dev: Optional[int] = None) -> int:
         """Return every wholly free segment to the driver (a segment still holding a live block stays). Returns the
         bytes freed. Called on a refused malloc and from release_cached()."""
-        devs = [dev] if dev is not None else list(DeviceAllocator._POOL.free.keys())
+        devs = [dev] if dev is not None else DeviceAllocator._POOL.devices()
         return DeviceAllocator._POOL.flush(devs, DeviceAllocator._segment_to_driver)
 
     @staticmethod

@@ -33,6 +33,9 @@ def fake_direct(monkeypatch):
     monkeypatch.setattr(DA, "sync_direct", staticmethod(lambda: calls.append(("sync",))))
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DA, "_interceptor", None)
+    # the pool is not what is checked here: a block an earlier device test left parked would serve the allocation and
+    # take back the free in place of the direct operations (seen red on Metal after the device tests of the suite)
+    monkeypatch.setattr(DA, "_pool_enabled", False)
     monkeypatch.setattr(S, "ACTIVE_SLABS", [])
     return calls
 
