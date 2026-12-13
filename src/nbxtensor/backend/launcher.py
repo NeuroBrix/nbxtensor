@@ -1899,6 +1899,17 @@ def _fast_op_stream():
     return _stream(), None
 
 
+#: The backends whose recorded plans carry scratch buffers (`record_op_plan`'s Metal branch); a CUDA plan has none yet, so
+#: attention, which needs scratch, stays planless there.
+_OP_PLAN_SCRATCH_BACKENDS = frozenset({"metal"})
+
+
+def op_plan_takes_scratch() -> bool:
+    """Whether the active GPU backend's op plans can carry a kernel's scratch buffers (so attention replays natively)."""
+    from nbxtensor.backend import runtime as _rt
+    return _rt.gpu_backend() in _OP_PLAN_SCRATCH_BACKENDS
+
+
 #: Tensors a registered plan points into without owning them (a kernel's cached bias): held here so their buffers outlive
 #: the plan; cleared with the native plans (`clear_op_cache` above, the runtime's reset).
 _OP_PLAN_KEEPALIVE: list = []

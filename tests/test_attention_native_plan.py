@@ -25,6 +25,14 @@ def _hit(nbx, F, q, k, v, causal, scale_bits=0):
     return res
 
 
+def _expect_hit(hit):
+    """The plan must be hit wherever the library says its plans carry scratch; elsewhere the test has nothing to assert."""
+    from nbxtensor.backend import launcher as L
+    if not L.op_plan_takes_scratch():
+        pytest.skip("this backend's op plans carry no scratch buffers (library fact)")
+    assert hit is not None, "a warm attention call must replay from the native plan"
+
+
 def _sdpa(nbx, q, k, v, **kw):
     from nbxtensor import nn
     return nn.functional.scaled_dot_product_attention(q, k, v, **kw)
@@ -47,8 +55,7 @@ def test_a_warm_sdpa_hits_the_plan_with_the_same_bytes(dev_nbx, causal):
     for _ in range(2):
         again = _sdpa(nbx, q, k, v, is_causal=causal)
     hit = _hit(nbx, F, q, k, v, causal)
-    if hit is None:
-        pytest.skip("this device records no native op plan for attention")
+    _expect_hit(hit)
     assert again.numpy().tobytes() == first.tobytes()
     assert hit.numpy().tobytes() == first.tobytes()
 
@@ -66,8 +73,8 @@ def test_a_custom_scale_keeps_its_own_plan(dev_nbx):
     assert scaled.tobytes() != plain.tobytes()
     bits = struct.unpack("<q", struct.pack("<d", 0.05))[0]
     hit = _hit(nbx, F, q, k, v, False, bits)
-    if hit is not None:
-        assert hit.numpy().tobytes() == scaled.tobytes()
+    _expect_hit(hit)
+    assert hit.numpy().tobytes() == scaled.tobytes()
     assert _sdpa(nbx, q, k, v).numpy().tobytes() == plain.tobytes()
 
 
@@ -78,8 +85,7 @@ def test_a_reset_drops_the_plan_and_the_next_call_is_the_same(dev_nbx):
     q, k, v = _qkv(nbx, dev, 3)
     first = _sdpa(nbx, q, k, v).numpy()
     _sdpa(nbx, q, k, v)
-    if _hit(nbx, F, q, k, v, False) is None:
-        pytest.skip("this device records no native op plan for attention")
+    _expect_hit(_hit(nbx, F, q, k, v, False))
     L.reset_caches()
     assert _hit(nbx, F, q, k, v, False) is None
     assert L._OP_PLAN_KEEPALIVE == []
