@@ -750,3 +750,12 @@ def test_a_non_metal_call_with_an_unplannable_pointer_is_remembered_as_planless(
         _cuda_record(launcher, NS, t_in, t_out, [stray], (12,))
         assert (key in launcher._OP_NO_PLAN) is expected
     assert calls == []
+
+
+def test_drop_op_plans_clears_the_plans_their_kept_buffers_and_the_planless_memo():
+    import nbxtensor.backend.launcher as launcher
+    launcher._OP_PLAN_KEEPALIVE.append(object())
+    launcher._OP_NO_PLAN.add((1, 0, 0, ()))
+    launcher._OP_NO_PLAN_TRIES[(1, 0, 0, ())] = 1
+    launcher.drop_op_plans()
+    assert launcher._OP_PLAN_KEEPALIVE == [] and not launcher._OP_NO_PLAN and not launcher._OP_NO_PLAN_TRIES

@@ -33,6 +33,16 @@ def _unit_declared() -> bool:
 pytestmark = pytest.mark.skipif(not _unit_declared(), reason="the hardware profile declares no matrix_unit")
 
 
+@pytest.fixture(autouse=True)
+def _no_native_plan_from_another_test():
+    """A native op plan is keyed on shapes and dtypes, not on the route a test forces: one left by another test would
+    replay in place of the route this one observes."""
+    from nbxtensor.backend import launcher as _launcher
+    _launcher.drop_op_plans()
+    yield
+    _launcher.drop_op_plans()
+
+
 def _oracle(q, k, v, bias, scale):
     groups = q.shape[1] // k.shape[1]
     k = np.repeat(k, groups, axis=1)
@@ -107,8 +117,19 @@ def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(m
     B, H, T, D = 1, 2, 1024, 96
     q, k, v = ((rng.standard_normal((B, H, T, D)) * 0.5).astype(np.float16) for _ in range(3))
     nb = lambda x: Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
-    outs = [_nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v)).numpy() for _ in range(3)]
+    from nbxtensor.backend import launcher as _launcher
+
+    def run():
+        # a call with a native op plan replays from it and never reaches the wrapper the spy watches: the plans are dropped
+        # so each of the three runs takes the route
+        _launcher.drop_op_plans()
+        return _nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v)).numpy()
+
+    outs = [run() for _ in range(3)]
     assert len(calls) == 3, f"the unit's flash ran {len(calls)} of 3 times"
     assert all(np.array_equal(o.view(np.uint8), outs[0].view(np.uint8)) for o in outs[1:])
+    # the replay from the plan the last run recorded gives the same bytes (and does not reach the wrapper)
+    warm = _nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v)).numpy()
+    assert np.array_equal(warm.view(np.uint8), outs[0].view(np.uint8))
     ref = _oracle(q.astype(np.float64), k.astype(np.float64), v.astype(np.float64), 0.0, 1.0 / np.sqrt(D))
     assert np.abs(outs[0].astype(np.float64) - ref).max() < 2e-3
