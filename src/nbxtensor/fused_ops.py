@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
 
@@ -151,15 +152,24 @@ def fused_adaln_modulate(x_normed: Tensor, scale: Tensor, shift: Tensor) -> Tens
     """Compute `x_normed * (1 + scale) + shift` (the adaLN modulation of a diffusion transformer block) in one kernel.
 
     `x_normed` is `[B, ..., C]`; `scale` and `shift` carry one row of `C` values per batch (`[B, C]`, `[B, 1, ..., C]`) or
-    one row for all batches (`[C]`, `[1, C]`). Same dtype for the three. The result is bit for bit the chain `add(mul(x,
-    add(1, scale)), shift)` with each op rounded to the stored dtype. A shape that does not fit is refused by name."""
+    one row for all batches (`[C]`, `[1, C]`). The three may have different float dtypes: the result is bit for bit the
+    chain `add(mul(x, add(scale, 1)), shift)` of the library's element-wise ops, each step rounded to its own dtype -
+    `scale + 1` to scale's, the product to the promotion of x's and scale's, the sum to the promotion of the product's
+    and shift's, which is the output's dtype (the element-wise ops' one rule, `dtype.promotion.binary_result`). It
+    computes in fp32: float64 is taken only when all three are float64. A non-float input, a float64 mixed with
+    another dtype or a shape that does not fit is refused by name."""
     _require_gpu_same_shape(x_normed, x_normed, "fused_adaln_modulate")      # three Tensors, none on the host
     _require_gpu_same_shape(scale, scale, "fused_adaln_modulate")
     _require_gpu_same_shape(shift, shift, "fused_adaln_modulate")
     if x_normed.ndim < 2:
         raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate needs x_normed of shape [B, ..., C], got {tuple(x_normed.shape)}")
-    if not (x_normed.nbx_dtype == scale.nbx_dtype == shift.nbx_dtype):
-        raise ValueError("ZERO FALLBACK: fused_adaln_modulate needs one dtype for x_normed, scale and shift")
+    dtypes = (x_normed.nbx_dtype, scale.nbx_dtype, shift.nbx_dtype)
+    if any(kind(canonical_name(d)) != "float" for d in dtypes):
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate needs a float dtype for x_normed, scale and shift, got "
+                         f"{', '.join(d.name for d in dtypes)}")
+    if DType.float64 in dtypes and len(set(dtypes)) > 1:
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate computes in fp32: a float64 dtype mixed with another is "
+                         f"refused, got {', '.join(d.name for d in dtypes)}")
     batch, feat = int(x_normed.shape[0]), int(x_normed.shape[-1])
     if tuple(scale.shape) != tuple(shift.shape):
         raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale {tuple(scale.shape)} and shift {tuple(shift.shape)} differ")
@@ -182,13 +192,18 @@ def fused_adaln_modulate(x_normed: Tensor, scale: Tensor, shift: Tensor) -> Tens
     from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta
     from nbxtensor._impl.ops.elementwise_wrappers import _1d_grid
     from nbxtensor._impl.ops.fused_ops import fused_adaln_modulate_kernel
+    from nbxtensor._impl.ops.norm_wrappers import _rms_weight_round_code
+    from nbxtensor._impl.ops.wrappers import _wider_dtype
 
     x_c, s_c, h_c = x_normed.contiguous(), scale.contiguous(), shift.contiguous()
-    out = _empty_like(x_c)
+    # the chain's dtypes: `scale + 1` keeps scale's, the multiply and the add promote as the element-wise ops promote
+    prod_dtype = _wider_dtype(x_c.nbx_dtype, s_c.nbx_dtype)
+    out = _empty_like(x_c, dtype=_wider_dtype(prod_dtype, h_c.nbx_dtype))
     set_device(x_c)
     n = x_c.numel()
     if n == 0:
         return out
     _nbx_launcher.launch(fused_adaln_modulate_kernel, _1d_grid(n), x_c, s_c, h_c, out, n, feat, n // batch,
-                         mod_batch_stride, **_ew_meta(n), enable_fp_fusion=False)   # the chain rounds each op: no fma
+                         mod_batch_stride, **_ew_meta(n), PROD_ROUND=_rms_weight_round_code(prod_dtype),
+                         enable_fp_fusion=False)   # the chain rounds each op: no fma
     return out
