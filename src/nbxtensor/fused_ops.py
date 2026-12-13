@@ -164,8 +164,9 @@ def fused_adaln_modulate(x_normed: Tensor, scale: Tensor, shift: Tensor) -> Tens
     if tuple(scale.shape) != tuple(shift.shape):
         raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale {tuple(scale.shape)} and shift {tuple(shift.shape)} differ")
     mod_shape = tuple(int(d) for d in scale.shape)
-    inner = tuple(d for d in mod_shape[1:-1]) if len(mod_shape) > 2 else ()
-    if mod_shape[-1:] != (feat,) or any(d != 1 for d in inner):
+    if len(mod_shape) > x_normed.ndim:
+        raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift {mod_shape} has more dims than x_normed {tuple(x_normed.shape)}")
+    if mod_shape[-1:] != (feat,) or any(d != 1 for d in mod_shape[1:-1]):
         raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift {mod_shape} must be [B, C], [B, 1.., C] or [C] with C={feat}")
     if len(mod_shape) == 1 or mod_shape[0] == 1:
         mod_batch_stride = 0
@@ -173,7 +174,6 @@ def fused_adaln_modulate(x_normed: Tensor, scale: Tensor, shift: Tensor) -> Tens
         mod_batch_stride = feat
     else:
         raise ValueError(f"ZERO FALLBACK: fused_adaln_modulate scale/shift batch {mod_shape[0]} is neither 1 nor {batch}")
-    _require_gpu_same_shape(scale, shift, "fused_adaln_modulate")
     if x_normed.device != scale.device or x_normed.device != shift.device:
         raise ValueError("ZERO FALLBACK: fused_adaln_modulate needs x_normed, scale and shift on one device")
     from nbxtensor.backend import launcher as _nbx_launcher

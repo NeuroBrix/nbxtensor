@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 import nbxtensor as nbx
+from nbxtensor import device as DEV
 from nbxtensor.dtype.nbx_dtype import DType as D
 
 
@@ -15,9 +16,9 @@ def _device():
 
 
 def _t(arr, dt):
-    """A tensor on the active backend's first device (its ordinal 0, whatever the card is)."""
+    """A tensor on the active device, whatever the card is."""
     from nbxtensor.tensor import Tensor
-    return Tensor.from_numpy(arr.astype(np.float32)).to_device(0).to(dt)
+    return Tensor.from_numpy(arr.astype(np.float32)).to_device(DEV.current()).to(dt)
 
 
 def _chain(x, scale, shift):
@@ -28,7 +29,7 @@ def _chain(x, scale, shift):
 
 @pytest.mark.parametrize("dt", [D.float16, D.float32, D.bfloat16])
 @pytest.mark.parametrize("x_shape,mod_shape", [((2, 33, 96), (2, 96)), ((2, 33, 96), (2, 1, 96)), ((3, 7, 5, 64), (3, 1, 1, 64)),
-                                               ((2, 33, 96), (96,)), ((1, 1, 128), (1, 128)), ((4, 5, 1000), (4, 1000))])
+                                               ((2, 33, 96), (96,)), ((2, 33, 96), (1, 96)), ((1, 1, 128), (1, 128)), ((4, 5, 1000), (4, 1000))])
 def test_the_fused_modulation_is_its_chain_bit_for_bit(dt, x_shape, mod_shape):
     _device()
     rng = np.random.default_rng(sum(x_shape) + len(mod_shape))
@@ -48,9 +49,10 @@ def test_refusals_by_name():
     _device()
     x = _t(np.zeros((2, 4, 8)), D.float32)
     ok = _t(np.zeros((2, 8)), D.float32)
-    for bad_scale, why in [(_t(np.zeros((2, 7)), D.float32), "C"), (_t(np.zeros((3, 8)), D.float32), "batch"),
-                           (_t(np.zeros((2, 4, 8)), D.float32), "inner")]:
-        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+    for bad_scale, named in [(_t(np.zeros((2, 7)), D.float32), "must be"), (_t(np.zeros((3, 8)), D.float32), "neither 1 nor"),
+                             (_t(np.zeros((2, 4, 8)), D.float32), "must be"),
+                             (_t(np.zeros((2, 1, 1, 8)), D.float32), "more dims than x_normed")]:
+        with pytest.raises(ValueError, match=f"ZERO FALLBACK.*{named}"):
             nbx.fused_adaln_modulate(x, bad_scale, bad_scale)
     with pytest.raises(ValueError, match="ZERO FALLBACK.*dtype"):
         nbx.fused_adaln_modulate(x, ok, _t(np.zeros((2, 8)), D.float16))
