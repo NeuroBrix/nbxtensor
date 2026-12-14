@@ -433,6 +433,7 @@
   "StoredConstant",
   "archived_storage",
   "constant_array",
+  "read_safetensors",
   "read_stored_constants"
  ],
  "nbxtensor.quant": [

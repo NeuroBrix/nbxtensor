@@ -21,6 +21,7 @@ def bf16_to_fp16_kernel(
     dst_ptr,   # fp16 output on GPU
     N,         # total number of elements
     BLOCK: tl.constexpr,
+    SATURATE: tl.constexpr = False,
 ):
     """Convert bf16 → fp16 on GPU via fp32 intermediate.
 
@@ -28,7 +29,9 @@ def bf16_to_fp16_kernel(
     fp32 bits:  [sign(1)][exp(8)][mantissa(23)]  ← bf16 << 16
     fp16 bits:  [sign(1)][exp(5)][mantissa(10)]  ← GPU truncates fp32→fp16
 
-    The GPU handles fp32→fp16 truncation natively (with rounding).
+    The GPU handles fp32→fp16 truncation natively (with rounding). SATURATE: a value past the fp16 range (an
+    infinity included) is held at +-65504, clamped once converted, in fp16, where the bound is exact; a NaN stays one
+    (a comparison with it is false).
     """
     pid = tl.program_id(0).to(tl.int64)
     offs = pid.to(tl.int64) * BLOCK + tl.arange(0, BLOCK)   # 64-bit from the program id (register 58)
@@ -45,5 +48,8 @@ def bf16_to_fp16_kernel(
 
     # fp32 → fp16: GPU truncates natively
     fp16_vals = fp32_vals.to(tl.float16)
+    if SATURATE:
+        fp16_vals = tl.where(fp16_vals > 65504.0, 65504.0, fp16_vals)
+        fp16_vals = tl.where(fp16_vals < -65504.0, -65504.0, fp16_vals)
 
     tl.store(dst_ptr + offs, fp16_vals, mask=mask)

@@ -20,6 +20,7 @@ def test_errors_exports_all_named_classes_without_error_suffix() -> None:
         "TargetNotDeclarable",
         "NoGpuRuntime",
         "ShardsRefused",
+        "ReadRefused",
         "UnusableDistribution",
         "KeyTooLargeForClass",
         "UnreadableKey",
