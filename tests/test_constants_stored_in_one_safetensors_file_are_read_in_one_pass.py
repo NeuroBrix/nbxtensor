@@ -96,3 +96,22 @@ def test_a_truncated_file_is_refused(tmp_path):
 def test_an_empty_request_reads_nothing(stored):
     path, _ = stored
     assert read_stored_constants(path, []) == {}
+
+
+def test_only_the_range_covering_the_keys_asked_is_read(stored, monkeypatch):
+    """The read starts at the first byte of the lowest key asked and stops at the end of the highest: a key at the
+    end of the file reads that key's bytes alone. Injection: reading from the start of the data -> RED."""
+    import nbxtensor.io.safetensors as sf
+    path, want = stored
+    calls = []
+    real = sf._read_at
+
+    def recorded(fd, view, offset):
+        calls.append((offset, len(view)))
+        return real(fd, view, offset)
+    monkeypatch.setattr(sf, "_read_at", recorded)
+    header_len = int.from_bytes(path.read_bytes()[:8], "little")
+    got = read_stored_constants(path, ["c_idx"])
+    assert bytes(got["c_idx"].raw) == want["c_idx"].tobytes()
+    starts_at = 8 + header_len + 12 * 4 + 20 * 8          # after c_rot (3x4 f32) and c_win (20 f64)
+    assert calls == [(starts_at, want["c_idx"].nbytes)]
