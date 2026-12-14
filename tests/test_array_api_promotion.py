@@ -59,7 +59,7 @@ def test_a_python_scalar_is_weak(dtype, scalar, want):
 
 
 def test_what_the_standard_leaves_open_for_scalars_follows_nep50():
-    assert scalar_result("int32", 1.5) == "float64"
+    assert scalar_result("int32", 1.5) == "float32"
     assert scalar_result("int8", 1j) == "complex128"
     assert scalar_result("bool", 2) == "int64"
     with pytest.raises(OverflowError, match="does not fit int8"):

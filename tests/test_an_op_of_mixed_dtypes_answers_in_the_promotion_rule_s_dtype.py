@@ -12,8 +12,8 @@ already at it. Two faces of one gap, each seen red on main:
   computed in the integers; a shift read a 0-d amount past its one element and never promoted. They now ask
   `scalar_result`, `zero_dim_result`, `binary_result` and `float_math_input`.
 
-Compared with NumPy. A float a Python scalar promotes an integer array to is float64 (NEP 50, the design's scalar
-rule), held at float32 where the backend's kernels have no float64 (`storage_dtype`)."""
+Compared with NumPy. A float a Python scalar promotes an integer array to is the default float, float32, on every
+backend (the design's scalar rule as amended: the result never depends on the card)."""
 import numpy as np
 import pytest
 
@@ -68,15 +68,10 @@ def _t(a):
 
 
 @pytest.fixture
-def scalar_float(needs_device, monkeypatch):
-    """The float dtype a Python float promotes an integer array to here (NEP 50, held as the backend stores it), with
-    the backend's own float64 fact declared for the test only, as an application declares it
-    (`set_hardware_profile`)."""
-    from nbxtensor.backend import capabilities
-    from nbxtensor.backend.device_facts import kernels_carry_fp64
-    has_fp64 = kernels_carry_fp64()
-    monkeypatch.setattr(capabilities, "_BACKEND_HAS_FP64", has_fp64)
-    return np.float64 if has_fp64 else np.float32
+def scalar_float(needs_device):
+    """The float dtype a Python float promotes an integer array to: the default float, float32, whatever the backend
+    holds (no float64 fact is asked)."""
+    return np.float32
 
 
 def _operands(b_shape, order):

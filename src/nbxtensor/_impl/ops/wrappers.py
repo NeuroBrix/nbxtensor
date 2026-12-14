@@ -449,8 +449,8 @@ def _wider_dtype(a_dtype, b_dtype):
 def _result_dtype(a, b):
     """The DType a binary element-wise op of `a` and `b` computes and writes in, at least one of them a tensor: two
     tensors with dimensions `binary_result`, a tensor with dimensions and a 0-d one `zero_dim_result`, a tensor and a
-    Python scalar `scalar_result` - `dtype.promotion`, the one rule. A float64 (complex128) a scalar promotes to is
-    held as the backend stores it (`storage_dtype`: float32 where its kernels have no float64)."""
+    Python scalar `scalar_result` - `dtype.promotion`, the one rule. A complex128 a scalar promotes to is held as the
+    backend stores it (`storage_dtype`: complex64 where its kernels have no float64)."""
     if not hasattr(a, "_dtype"):
         a, b = b, a
     if not hasattr(b, "_dtype"):

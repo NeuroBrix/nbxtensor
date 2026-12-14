@@ -106,8 +106,9 @@ def scalar_result(dtype: str, scalar) -> str:
     the overflow open, a silent wrap is never taken), an int or a float with a real float array, an int, float or
     complex with a complex array, a complex with a real float array as the complex of that precision (complex64 for a
     half float: the table holds no complex32). Left open by the
-    standard and decided by NEP 50: a float with an integer or bool array is float64, a complex with one is
-    complex128, an int with a bool array is int64 (PyTorch differs on the first: float32; README, Array API)."""
+    standard: a float with an integer or bool array is the default float (float32), as PyTorch, on every backend (the
+    result never depends on the card: DESIGN rule 13, amended 14/12); by NEP 50 a complex with one is complex128 and
+    an int with a bool array is int64 (README, Array API)."""
     k = kind(dtype)
     if isinstance(scalar, bool):
         return dtype
@@ -119,7 +120,7 @@ def scalar_result(dtype: str, scalar) -> str:
             return dtype
         return "int64" if k == "bool" else dtype
     if isinstance(scalar, float):
-        return dtype if k in ("float", "complex") else "float64"
+        return dtype if k in ("float", "complex") else _DEFAULT_FLOAT
     if isinstance(scalar, complex):
         if k == "complex":
             return dtype
