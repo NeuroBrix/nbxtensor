@@ -25,7 +25,7 @@ def test_a_plan_that_crosses_cards_or_syncs_one_is_refused_by_name_before_any_ca
         RG.CapturedPlan([("d", (2,)), ("s", (16, 0, 4))], 0)       # the slab's card is not the recorded one
 
 
-@pytest.mark.skipif(_rt.gpu_backend() != "cuda", reason="CUDA graphs: the driver's cuGraph API")
+@pytest.mark.skipif(_rt.gpu_backend() != "cuda", reason="stream capture: the driver's cuGraph API")
 def test_a_plan_carrying_its_own_card_record_is_captured_and_replays_its_copies():
     dev = DeviceAllocator.get_device()
     n = 64

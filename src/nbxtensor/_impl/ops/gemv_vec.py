@@ -7,7 +7,7 @@ Second member of the SIMT decode family (after ops/decode_attn_vec.py,
 adopted 2026-08-23). The FlagGems-ported `mv_kernel` runs the row's
 193 per-token projections at ~280 GB/s effective (7.1 ms/token, 36 us
 per call measured as IN-GRAPH kernel time - launch overhead already
-excluded by the CUDA-graph replay, so the cost is kernel structure):
+excluded by the captured stream replay, so the cost is kernel structure):
 its (BLOCK_N=64, BLOCK_M=256) fp32 accumulator tile is 64 KB of
 registers per CTA (spill class), and its N/64 grid puts 32 programs on
 80 SMs at N=2048.

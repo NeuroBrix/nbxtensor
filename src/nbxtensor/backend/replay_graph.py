@@ -1,6 +1,6 @@
-"""Phase 4b - per-bucket CUDA-graph capture of a FrozenPlan.
+"""Phase 4b - per-bucket stream capture of a FrozenPlan.
 
-Captures a plan's recorded action list ONCE into a CUDA graph on a
+Captures a plan's recorded action list ONCE into a replay graph on a
 dedicated non-blocking stream and replays it as one cuGraphLaunch per
 step. Adoption is gated on a measured positive V100 A/B delta vs the
 direct C-launcher replay (Phase 4a); every CUresult is checked and any
@@ -8,7 +8,7 @@ failure refuses LOUDLY back to direct replay for that bucket
 (llama.cpp guard discipline - their CC<8 disable is a policy under a
 re-capture-per-token cost model, not a hardware gate; sourced research
 in optimization_engine_scoping.md §4b). The default wherever the
-backend offers CUDA graphs (`capable`), since 2026-11-14 (measured
+backend offers stream capture (`capable`), since 2026-11-14 (measured
 A/B in frozen_plan); elsewhere the direct replay runs.
 
 Capture legality:
@@ -63,7 +63,7 @@ class GraphReplayError(RuntimeError):
 
 
 def capable() -> bool:
-    """The backend offers CUDA graphs (the driver's cuGraph API this module binds): CUDA today. HIP, Metal and Level
+    """The backend offers stream capture (the driver's cuGraph API this module binds): CUDA today. HIP, Metal and Level
     Zero replay directly."""
     from nbxtensor.backend import runtime as _rt
     return _rt.gpu_backend() == "cuda"
@@ -74,7 +74,7 @@ def _ck(rc: int, what: str) -> None:
         raise GraphReplayError(f"{what}: CUresult={rc}")
 
 
-class _CudaGraphAPI:
+class _StreamGraphDriverAPI:
     """Lazy ctypes surface over libcuda's graph entry points. Every
     pointer crosses as c_void_p / c_size_t (no implicit c_int
     truncation)."""
@@ -125,14 +125,14 @@ class _CudaGraphAPI:
         self.ctx_sync = bind("cuCtxSynchronize", [])
 
     @classmethod
-    def get(cls) -> "_CudaGraphAPI":
+    def get(cls) -> "_StreamGraphDriverAPI":
         if cls._inst is None:
-            cls._inst = _CudaGraphAPI()
+            cls._inst = _StreamGraphDriverAPI()
         return cls._inst
 
 
 class CapturedPlan:
-    """One bucket's action list as an instantiated CUDA graph."""
+    """One bucket's action list as an instantiated replay graph."""
 
     __slots__ = ("api", "stream", "pre_event", "post_event",
                  "graph", "gexec", "staging", "staging_owner", "launches")
@@ -148,7 +148,7 @@ class CapturedPlan:
         # records name another card (a SETDEV or a SYNC: a peer copy waiting on its source card) is `SegmentedPlan`'s,
         # refused here by name.
         records, dev_idx = self._one_card(records, dev_idx)
-        api = _CudaGraphAPI.get()
+        api = _StreamGraphDriverAPI.get()
         self.api = api
         self.staging: List[int] = []
         self.staging_owner = (None, None)   # (device, generation) the staging buffers were made in
@@ -323,7 +323,7 @@ class CapturedPlan:
 
 
 class SegmentedPlan:
-    """A multi-card plan's action list as one CUDA graph per stretch of actions on one card (S3, 2026-10-28).
+    """A multi-card plan's action list as one replay graph per stretch of actions on one card (S3, 2026-10-28).
 
     A plan recorded across cards (an expert store's card-held tail: each layer's attention on the home card, its MoE
     op on the card that holds the block, the hidden state crossing by a peer copy) switches cards with a recorded

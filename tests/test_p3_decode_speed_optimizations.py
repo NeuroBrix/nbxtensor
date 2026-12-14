@@ -1,5 +1,5 @@
 """CPU-only unit tests for P3 decode-speed optimizations:
-1. CUDA Graph Replay GPU-side event synchronization (no host-blocking cuCtxSynchronize).
+1. Captured stream replay GPU-side event synchronization (no host-blocking cuCtxSynchronize).
 2. MetalRuntime command-buffer batching (`begin_batch` / `end_batch` / `batch`) and FrozenPlan guard.
 3. Generic fused decode primitives:
    - F1: `rms_norm_forward_kernel` native fp16/bf16 I/O with explicit fp32 weight multiply & store cast.
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import ctypes
-import inspect
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,12 +22,12 @@ from nbxtensor.backend import replay_graph as RG
 
 
 # ---------------------------------------------------------------------------
-# 1. CUDA Graph Replay - GPU-side event synchronization (mocked driver API)
+# 1. Captured stream replay - GPU-side event synchronization (mocked driver API)
 # ---------------------------------------------------------------------------
 
 
-class _FakeCudaGraphAPI:
-    """In-memory mock of `_CudaGraphAPI` recording every CUDA Driver API call."""
+class _FakeStreamGraphDriverAPI:
+    """In-memory mock of `_StreamGraphDriverAPI` recording every CUDA Driver API call."""
 
     def __init__(self, fail_on: dict | None = None) -> None:
         self.calls: list[tuple] = []
@@ -134,8 +133,8 @@ class _FakeCudaGraphAPI:
 
 
 def test_captured_plan_launch_uses_gpu_events_without_ctx_synchronize(monkeypatch):
-    api = _FakeCudaGraphAPI()
-    monkeypatch.setattr(RG._CudaGraphAPI, "get", classmethod(lambda cls: api))
+    api = _FakeStreamGraphDriverAPI()
+    monkeypatch.setattr(RG._StreamGraphDriverAPI, "get", classmethod(lambda cls: api))
 
     plan = RG.CapturedPlan([("s", (0xDEAD, 0, 64))], None)
     try:
@@ -181,8 +180,8 @@ def test_captured_plan_launch_uses_gpu_events_without_ctx_synchronize(monkeypatc
 
 def test_captured_plan_pre_vs_post_event_error_marking(monkeypatch):
     # Pre-launch failure: executed must NOT be True (safe refusal)
-    api_pre = _FakeCudaGraphAPI(fail_on={"stream_wait_event": [700]})
-    monkeypatch.setattr(RG._CudaGraphAPI, "get", classmethod(lambda cls: api_pre))
+    api_pre = _FakeStreamGraphDriverAPI(fail_on={"stream_wait_event": [700]})
+    monkeypatch.setattr(RG._StreamGraphDriverAPI, "get", classmethod(lambda cls: api_pre))
     plan_pre = RG.CapturedPlan([("s", (0xDEAD, 0, 64))], None)
     try:
         with pytest.raises(RG.GraphReplayError, match="cuStreamWaitEvent\\(pre\\)") as exc_info:
@@ -192,8 +191,8 @@ def test_captured_plan_pre_vs_post_event_error_marking(monkeypatch):
         plan_pre.destroy()
 
     # Post-launch failure: executed MUST be True (graph already launched)
-    api_post = _FakeCudaGraphAPI(fail_on={"stream_wait_event": [0, 700]})
-    monkeypatch.setattr(RG._CudaGraphAPI, "get", classmethod(lambda cls: api_post))
+    api_post = _FakeStreamGraphDriverAPI(fail_on={"stream_wait_event": [0, 700]})
+    monkeypatch.setattr(RG._StreamGraphDriverAPI, "get", classmethod(lambda cls: api_post))
     plan_post = RG.CapturedPlan([("s", (0xDEAD, 0, 64))], None)
     try:
         with pytest.raises(RG.GraphReplayError, match="cuStreamWaitEvent\\(post\\)") as exc_info:
@@ -204,8 +203,8 @@ def test_captured_plan_pre_vs_post_event_error_marking(monkeypatch):
 
 
 def test_captured_plan_cleans_up_pre_event_when_second_event_create_fails(monkeypatch):
-    api = _FakeCudaGraphAPI(fail_on={"event_create": [0, 2]})
-    monkeypatch.setattr(RG._CudaGraphAPI, "get", classmethod(lambda cls: api))
+    api = _FakeStreamGraphDriverAPI(fail_on={"event_create": [0, 2]})
+    monkeypatch.setattr(RG._StreamGraphDriverAPI, "get", classmethod(lambda cls: api))
     with pytest.raises(RG.GraphReplayError, match="cuEventCreate\\(post\\)"):
         RG.CapturedPlan([("s", (0xDEAD, 0, 64))], None)
     names = [c[0] for c in api.calls]

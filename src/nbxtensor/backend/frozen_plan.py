@@ -378,7 +378,7 @@ class FrozenPlan:
         self.extra_scan: Tuple[int, ...] = tuple(s for s in extra_scan if s >= self.scan_limit)
         # the slabs of the OTHER cards the plan allocated on (held experts' cards): pinned for the plan's life
         self.other_slabs: Dict[int, "SlabAllocator"] = {}
-        # Phase 4b: lazily captured CUDA graph of the action list, wherever the backend offers CUDA graphs
+        # Phase 4b: lazily captured replay graph of the action list, wherever the backend offers stream capture
         # (`replay_graph.capable`). Adopted 2026-11-14 on its measured A/B (V100, served decode, bytes identical):
         # the direct replay issues ~725 launches and ~190 copies a token from the host. A capture failure disables the graph for this bucket only: the direct
         # replay stays the correct path.
@@ -513,7 +513,7 @@ class FrozenPlan:
             from nbxtensor.backend.replay_graph import SegmentedPlan
             self.graph = SegmentedPlan(recs, getattr(self.slab, "dev_idx", None))
             _log.debug(f"[Replay][GRAPH] bucket captured: {self.graph.launches} launches as "
-                       f"{self.graph.stretches} CUDA graphs, one per stretch on one card")
+                       f"{self.graph.stretches} replay graphs, one per stretch on one card")
         else:
             self.graph = CapturedPlan(
                 recs, getattr(self.slab, "dev_idx", None))
@@ -787,7 +787,7 @@ def retire(plan: "FrozenPlan") -> None:
     for _o in plan.other_slabs.values():
         _o.retire()
     if plan.graph is not None:
-        # The verify pass may have captured the CUDA graph -
+        # The verify pass may have captured the replay graph -
         # release exec/graph/staging/stream with the rejected
         # plan (gardien 2026-08-17: the drop leaked them).
         try:

@@ -1,4 +1,4 @@
-"""Device-free, replay-simulation, and card-gated CUDA graph capture tests for device-resident RNG state."""
+"""Device-free, replay-simulation, and card-gated stream capture tests for device-resident RNG state."""
 from __future__ import annotations
 
 import ctypes
@@ -316,8 +316,8 @@ def test_replay_with_identical_launch_args_produces_distinct_draws_and_reproduce
 
 
 @pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
-def test_cuda_graph_capture_and_replay_state_rng_kernels() -> None:
-    """Card proof: rand/randn/uniform_/multinomial/bernoulli/normal consecutive draws & reseed, plus CUDA Graph capture/replay of rand_state_kernel + advance_rng_state_kernel (launcher._stream bound to capture stream)."""
+def test_stream_capture_and_replay_state_rng_kernels() -> None:
+    """Card proof: rand/randn/uniform_/multinomial/bernoulli/normal consecutive draws & reseed, plus stream capture/replay of rand_state_kernel + advance_rng_state_kernel (launcher._stream bound to capture stream)."""
     from nbxtensor._impl.ops import elementwise_wrappers as ew
     from nbxtensor._impl.ops import norm_wrappers as nw
     from nbxtensor._impl.ops import rand_op
@@ -358,7 +358,7 @@ def test_cuda_graph_capture_and_replay_state_rng_kernels() -> None:
     nbxtensor.manual_seed(123)
     assert np.array_equal(b1, ew.bernoulli_wrapper(p).numpy())
 
-    # Real CUDA Graph capture & replay on a non-blocking stream
+    # Real stream capture & replay on a non-blocking stream
     cudart = ctypes.CDLL("libcudart.so")
     stream = nbxtensor.Stream()
     s_handle = ctypes.c_void_p(int(stream.handle))

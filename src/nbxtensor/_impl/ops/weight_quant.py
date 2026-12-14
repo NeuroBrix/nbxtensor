@@ -479,7 +479,7 @@ def quantized_matmul_gpu(
     Note on batch invariance: Split-K accumulates in fp32 without fp16 rounding of `w*s`, while `tl.dot`
     uses the fixed-config Tensor-Core path, producing small numeric differences across the dispatch boundary.
     The temporary `(split_k, M, N)` fp32 `partial` buffer uses `nbxtensor` pooled allocation and is reused
-    at fixed addresses under CUDA graph / FrozenPlan replay.
+    at fixed addresses under captured stream / FrozenPlan replay.
     """
     from nbxtensor.backend.runtime import set_device
     if a_2d._dtype not in (DType.float16, DType.bfloat16, DType.float32):
