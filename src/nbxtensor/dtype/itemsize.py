@@ -6,9 +6,10 @@ engine branches read it here.
 Torch-free and numpy-free, at import and at execution.
 
 A dtype is named as the code passes it today: a name ("float16"), a torch spelling ("torch.float16", as a built
-graph writes some - read as text, torch is never imported), or an enum member read by its NAME (DType is an IntEnum,
-and `str()` of one is its bare number on Python 3.11+ - never parsed). A name the table does not carry is refused by
-name, never given a width.
+graph writes some - read as text, torch is never imported), a Triton dtype (what a Tensor's `.dtype` hands out: its
+`str()` is the launch-key spelling, "fp16", "int64", read through `autotune_keys` - triton is never imported), or an
+enum member read by its NAME (DType is an IntEnum, and `str()` of one is its bare number on Python 3.11+ - never
+parsed). A name the table does not carry is refused by name, never given a width.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ __all__ = ["dtype_table", "canonical_name", "known_dtypes", "itemsize", "kind", 
 _SOURCE = "nbxtensor/dtype/dtypes.yml"
 _TABLE = Path(__file__).resolve().parent / "dtypes.yml"
 _TORCH_PREFIX = "torch."
+_TRITON_MODULE = "triton.language"
 _KINDS = ("float", "int", "uint", "bool", "complex")
 
 
@@ -70,7 +72,8 @@ def _tables() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], Dic
 
 
 def canonical_name(dtype: Any) -> str:
-    """The table's name for `dtype` (not checked against the table: `itemsize` refuses)."""
+    """The table's name for `dtype` (not checked against the table: `itemsize` refuses; a Triton spelling the table
+    does not carry is refused here, by `from_autotune_key`)."""
     if isinstance(dtype, Enum):
         name = dtype.name
         if name.endswith("_"):                 # `bool_`: Python's keyword escape, not a dtype name
@@ -79,9 +82,11 @@ def canonical_name(dtype: Any) -> str:
         name = dtype
     elif type(dtype).__module__ == "torch":    # a torch.dtype: its str() is its torch spelling
         name = str(dtype)
+    elif type(dtype).__module__.startswith(_TRITON_MODULE):
+        return from_autotune_key(str(dtype))   # a Tensor's `.dtype`: its str() is the launch-key spelling
     else:
-        raise TypeError(f"ZERO FALLBACK: {dtype!r} ({type(dtype).__name__}) is not a dtype name, "
-                        f"a torch dtype or a dtype enum member ({_SOURCE})")
+        raise TypeError(f"ZERO FALLBACK: {dtype!r} ({type(dtype).__name__}) is not a dtype name, a torch "
+                        f"dtype, a Triton dtype or a dtype enum member ({_SOURCE})")
     return name[len(_TORCH_PREFIX):] if name.startswith(_TORCH_PREFIX) else name
 
 
