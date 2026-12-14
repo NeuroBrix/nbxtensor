@@ -73,6 +73,7 @@ def fused_residual_rms_norm(
     w_round = _rms_weight_round_code(weight_dtype if weight_dtype is not None else weight.nbx_dtype) if has_weight else 0
     grid = lambda META: (triton.cdiv(batch_dim, META["BLOCK_SIZE_BATCH"]),)
     set_device(x_2d)
+    # the launcher's own buckets and store flag: the key `launch_keys.residual_rms_norm_launches` forms
     fused_residual_rms_norm_kernel[grid](
         x_2d,
         r_2d,

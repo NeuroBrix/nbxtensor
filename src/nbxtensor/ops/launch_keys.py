@@ -23,7 +23,8 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
 
 __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFTMAX_LOOPED", "ELEMENTWISE",
-           "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "GEMV_VEC", "ADDMV",
+           "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "RESIDUAL_RMS_NORM",
+            "GEMV_VEC", "ADDMV",
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
            "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
            "declared_decode_rows", "matmul_out_dtype", "ieee_dot", "fp32_dot_takes_tf32", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
@@ -40,7 +41,8 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "conv_width_representative", "conv_dtypes", "conv_out_hw", "conv2d_route", "ConvRowOverBand",
            "conv2d_band_rows", "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
-           "layer_norm_launches", "rms_norm_launches", "elementwise_classes", "group_norm_launches",
+           "layer_norm_launches", "rms_norm_launches", "residual_rms_norm_launches", "elementwise_launches",
+           "elementwise_classes", "group_norm_launches",
            "row_reduce_launches", "fused_moe_launches", "moe_align_classes", "moe_align_launches",
            "moe_decode_vec_half_launches", "decode_reduce_launch", "decode_vec_launches", "paged_decode_launches"]
 
@@ -60,6 +62,7 @@ UNIT_FLASH = "attention.flash_m8n8k4"
 FLASH = "attention.flash.forward"
 LAYER_NORM = "layernorm.forward"
 RMS_NORM = "rmsnorm.forward"
+RESIDUAL_RMS_NORM = "rmsnorm.residual_fused"
 GEMV_VEC = "gemv_vec"
 ADDMV = "addmv"
 FUSED_MOE = "fused_moe"
@@ -1107,6 +1110,28 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
     from nbxtensor.tensor import _saturating_cast
     return [(RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
                         bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(out)))]
+
+
+def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, residual: DType,
+                               w: Optional[DType], out: DType) -> List[Launch]:
+    """`fused_ops.fused_residual_rms_norm` over rows of `feat` (the last dim): `rms_norm(x + residual)` and the sum in
+    one kernel. Its key - the rows' bucket, the padded row, the weight flag, the protected fp16 store (from fp32, the
+    kernel's accumulator, to the output's dtype) - then the dtype tags of its tensor arguments in order: input,
+    residual, weight (the input standing in when there is none), output, the sum (stored at the residual's dtype)."""
+    if rows < 1 or feat < 1:
+        return []
+    from nbxtensor.tensor import _saturating_cast
+    return [(RESIDUAL_RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
+                                 bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(residual),
+                                 key_dtype_name(w if has_weight else x), key_dtype_name(out),
+                                 key_dtype_name(residual)))]
+
+
+def elementwise_launches(n_elements: int) -> List[Launch]:
+    """One element-wise launch of `n_elements` (`ops/elementwise_launch.ew_meta`: the fused SwiGLU, GeGLU and adaLN
+    modulation, every kernel that takes its tile from its count's class): its class's key, the shared copy's - the
+    class's top (`autotune.buckets.elements`) and its two fp32 operands."""
+    return [(ELEMENTWISE, (bucket_of("elements", max(1, int(n_elements))), key_dtype_name(F32), key_dtype_name(F32)))]
 
 
 def elementwise_classes(largest: int) -> List[Launch]:
