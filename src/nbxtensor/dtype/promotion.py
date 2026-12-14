@@ -1,15 +1,19 @@
-"""Type promotion: the one rule for the dtype an op's floating inputs are brought to.
+"""Type promotion: the one rule for the dtype an op's inputs are brought to and its result is written in.
 
-Two rules decide it, both read on dtype NAMES (plain data, R-NBXT 11) through the one table:
+These rules decide it, all read on dtype NAMES (plain data, R-NBXT 11) through the one table:
 
 - `promoted(dtypes)`: an op reading floating inputs of different widths reads them all at the WIDEST, when that
   widest is wider than two bytes; among two-byte floats alone nothing is promoted (which half dtype an op computes
   in is the caller's precision policy, not a promotion).
 - `binary_result(a, b)`: an element-wise op of two tensors computes in the higher of the two by kind, then by
   width; two different dtypes of one kind and width (float16 and bfloat16) keep the first operand's.
-- `float_math_input(dtype)`: a floating-math op (rsqrt, exp, log ...) given an integer or bool input reads it as
-  float32, as PyTorch's type promotion does; a floating or complex input is read as it is. Without it rsqrt of an
-  int64 2 truncated 0.7071 to 0 (Kokoro's vocoder residual collapsed to zeros in NeuroBrix, 2026).
+- `zero_dim_result(dtype, zero_dim)`: an element-wise op of an array with dimensions and a 0-d array: the 0-d one
+  widens nothing within its kind (PyTorch's rule).
+- `scalar_result(dtype, scalar)`: an element-wise op of an array and a Python scalar: the scalar is weak.
+- `float_math_input(dtype)`: a floating-math op (rsqrt, exp, log, true division ...) given an integer or bool input
+  reads it as the default float, float32, as PyTorch's type promotion does; a floating or complex input is read as
+  it is. Without it rsqrt of an int64 2 truncated 0.7071 to 0 (Kokoro's vocoder residual collapsed to zeros in
+  NeuroBrix, 2026).
 """
 from __future__ import annotations
 
@@ -17,10 +21,14 @@ from typing import Optional, Sequence
 
 from nbxtensor.dtype.itemsize import itemsize, kind
 
-__all__ = ["promoted", "float_math_input", "binary_result", "scalar_result"]
+__all__ = ["promoted", "float_math_input", "binary_result", "zero_dim_result", "scalar_result"]
 
 # The order of the kinds a binary result climbs (PyTorch type promotion: bool < unsigned < signed < float < complex).
 _KIND_ORDER = ("bool", "uint", "int", "float", "complex")
+# The categories a 0-d operand is weighed by (PyTorch: bool < integer < float < complex; signed and unsigned are one).
+_CATEGORY = {"bool": 0, "uint": 1, "int": 1, "float": 2, "complex": 3}
+# The dtype floating math reads an integer or bool operand at: PyTorch's default float.
+_DEFAULT_FLOAT = "float32"
 
 
 def promoted(dtypes: Sequence[str]) -> Optional[str]:
@@ -37,9 +45,9 @@ def promoted(dtypes: Sequence[str]) -> Optional[str]:
 
 
 def float_math_input(dtype: str) -> str:
-    """The dtype a floating-math op reads an input of `dtype` at: float32 for an integer or bool input, the input's
-    own dtype otherwise."""
-    return dtype if kind(dtype) in ("float", "complex") else "float32"
+    """The dtype a floating-math op reads an input of `dtype` at: the default float (float32) for an integer or bool
+    input, the input's own dtype otherwise."""
+    return dtype if kind(dtype) in ("float", "complex") else _DEFAULT_FLOAT
 
 
 def _of_kind(k: str, nbytes: int) -> str:
@@ -74,6 +82,16 @@ def binary_result(a: str, b: str) -> str:
         real, cplx = (a, b) if ka == "float" else (b, a)
         return _of_kind("complex", max(itemsize(cplx), 2 * itemsize(real)))
     return a if _KIND_ORDER.index(ka) > _KIND_ORDER.index(kb) else b
+
+
+def zero_dim_result(dtype: str, zero_dim: str) -> str:
+    """The dtype an element-wise op of an array of `dtype` with dimensions and a 0-d array of `zero_dim` computes in:
+    the array's own when the 0-d one's category (bool, integer, float, complex) is not higher, `binary_result`
+    otherwise. PyTorch's rule, the library's oracle (a float16 activation times a float32 0-d timestep stays float16;
+    an int64 index times a 0-d float32 is float32); the standard promotes a 0-d array as any array."""
+    if _CATEGORY[kind(zero_dim)] <= _CATEGORY[kind(dtype)]:
+        return dtype
+    return binary_result(dtype, zero_dim)
 
 
 def _int_bounds(dtype: str):

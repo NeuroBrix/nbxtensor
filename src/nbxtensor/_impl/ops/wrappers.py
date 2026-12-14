@@ -23,8 +23,8 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name
-from nbxtensor.dtype.promotion import binary_result, float_math_input
+from nbxtensor.dtype.itemsize import canonical_name, storage_dtype
+from nbxtensor.dtype.promotion import binary_result, float_math_input, scalar_result, zero_dim_result
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
@@ -359,9 +359,9 @@ def set_hardware_profile(profile) -> None:
     """Bind the application's hardware profile (any object with `has_native_bf16` and `devices`, each with `brand`
     and `architecture`; None changes nothing): `Compute.hardware_profile` and `Compute.native_bf16` from it, and the
     kernels' float64 capability, the backend's own fact (`device_facts.kernels_carry_fp64`), declared to the
-    capabilities the integer-division widening and the cast door ask; an application that states it otherwise sets it
-    after this call (`capabilities.set_backend_has_fp64`). (API.md section 11: a NeuroBrix notion, going back to the
-    engine.)"""
+    capabilities the Python-scalar promotion (`_result_dtype`) and the cast door ask; an application that states it
+    otherwise sets it after this call (`capabilities.set_backend_has_fp64`). (API.md section 11: a NeuroBrix notion,
+    going back to the engine.)"""
     if profile is None:
         return
     _set_compute(hardware_profile=profile, native_bf16=bool(getattr(profile, "has_native_bf16", True)))
@@ -446,6 +446,24 @@ def _wider_dtype(a_dtype, b_dtype):
     return parse_dtype(binary_result(canonical_name(a_dtype), canonical_name(b_dtype)))
 
 
+def _result_dtype(a, b):
+    """The DType a binary element-wise op of `a` and `b` computes and writes in, at least one of them a tensor: two
+    tensors with dimensions `binary_result`, a tensor with dimensions and a 0-d one `zero_dim_result`, a tensor and a
+    Python scalar `scalar_result` - `dtype.promotion`, the one rule. A float64 (complex128) a scalar promotes to is
+    held as the backend stores it (`storage_dtype`: float32 where its kernels have no float64)."""
+    if not hasattr(a, "_dtype"):
+        a, b = b, a
+    if not hasattr(b, "_dtype"):
+        name = scalar_result(canonical_name(a._dtype), _to_scalar(b))
+        if storage_dtype(name, stores_fp64=False) != name:
+            name = storage_dtype(name, _backend_has_fp64())
+        return parse_dtype(name)
+    if (a.ndim == 0) != (b.ndim == 0):
+        t, z = (b, a) if a.ndim == 0 else (a, b)
+        return parse_dtype(zero_dim_result(canonical_name(t._dtype), canonical_name(z._dtype)))
+    return _wider_dtype(a._dtype, b._dtype)
+
+
 def _prepare_unary(x):
     """Prepare a single tensor for kernel launch."""
     x = x.contiguous()
@@ -458,7 +476,7 @@ def _prepare_binary(a, b):
 
     UNIVERSAL CONTRACT:
       - Scalar position normalized: tensor ALWAYS in `a`, scalar ALWAYS in `b`
-      - Dtype aligned: both upcast to wider dtype
+      - Dtype aligned: the tensor (both tensors) at the result dtype `_result_dtype` gives
       - Device aligned: both on same GPU
       - Shape broadcast: expanded to common shape
       - Contiguous: both made contiguous before kernel launch
@@ -489,7 +507,7 @@ def _prepare_binary(a, b):
         return True
 
     if _is_scalar(b):
-        a = a.contiguous()
+        a = a.to(_result_dtype(a, b)).contiguous()
         set_device(a)
         output = _nt.empty_like(a)
         if _dev_scalar(b):
@@ -498,7 +516,7 @@ def _prepare_binary(a, b):
 
     if _is_scalar(a):
         # Swap: tensor goes to `a`, scalar goes to `b`
-        b = b.contiguous()
+        b = b.to(_result_dtype(a, b)).contiguous()
         set_device(b)
         output = _nt.empty_like(b)
         if _dev_scalar(a):
@@ -574,14 +592,17 @@ def _prepare_binary_strided(a, b):
 def _prepare_scalar_strided(a, b):
     """The tensor-and-host-scalar case with a strided tensor: (tensor, scalar, output, n,
     shape_buf, strides_buf, NDIM), the tensor read in place by the strided scalar kernel -
-    or None when the flat path applies (a contiguous tensor, or a device-resident 0-d
-    scalar, whose kernel reads it in-register). A chunk of an adaLN vector, `1 + scale` on a
+    or None when the flat path applies (a contiguous tensor, a device-resident 0-d
+    scalar, whose kernel reads it in-register, or a result dtype other than the tensor's:
+    the flat path casts). A chunk of an adaLN vector, `1 + scale` on a
     (2, 1, 1152) slice of (2, 6, 1152), used to be copied contiguous per modulation."""
     if _is_scalar(a) and not _is_scalar(b):
         a, b = b, a
     if not (_is_scalar(b) and hasattr(a, "_strides")) or a.is_contiguous():
         return None
     if isinstance(b, Tensor):          # a device-resident 0-d scalar: the *_scalar_dev kernels' path
+        return None
+    if _result_dtype(a, b) != a._dtype:
         return None
     ndim = max(a.ndim, 1)
     if ndim > _NBX_MAX_NDIM:
@@ -638,37 +659,6 @@ def _prepare_comparison(a, b):
     set_device(a)
     output = _nt.empty(a.shape, DType.bool_, device=a.device)
     return a, b, output, a.numel(), None, False
-
-
-def _is_integer_operand(x):
-    if isinstance(x, bool):
-        return False
-    if isinstance(x, int):
-        return True
-    dt = getattr(x, "dtype", None)
-    return hasattr(dt, "is_floating") and not dt.is_floating() and dt != DType.bool_
-
-
-def _int_division_widening_dtype(a, b):
-    """The float dtype an integer division widens through: float64 where the backend has it
-    (exact below 2^53), float32 where it has none (Metal; exact below 2^24, and REFUSED by name
-    above, because a float64 element there is misread, not computed - `backend_has_fp64`,
-    2026-09-28). The magnitude check is one reduction per integer division, a rare op."""
-    from nbxtensor.backend.capabilities import backend_has_fp64
-    if backend_has_fp64():
-        return DType.float64
-    limit = 1 << 24
-    for t in (a, b):
-        if hasattr(t, "to") and hasattr(t, "numel") and t.numel() > 0:
-            # measured through float32 (exact below 2^24, and anything at or above it reads as such)
-            m = int(_red.amax_wrapper(_ew.abs_wrapper(t.to(DType.float32))).item())
-            if m >= limit:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: an integer division with |values| up to {m} on a backend with no "
-                    f"float64 ('{__import__('nbxtensor.backend.runtime', fromlist=['gpu_backend']).gpu_backend()}'): "
-                    f"the float32 widening is exact only below 2^24, and float64 is misread there. "
-                    f"An integer division kernel is the extension that lifts this.")
-    return DType.float32
 
 
 def _nbx_to_numpy(t):
@@ -770,10 +760,6 @@ def _arch_memory_param(key: str, default):
     Thin alias of `_arch_param("memory", ...)`, kept because the memory
     knobs are read from many call sites."""
     return _arch_param("memory", key, default)
-
-# the families cut out of this module (M2), reached through their module
-from nbxtensor._impl.ops import elementwise_wrappers as _ew  # noqa: E402 - the cut's families (M2)
-from nbxtensor._impl.ops import reduction_wrappers as _red  # noqa: E402 - the cut's families (M2)
 
 
 #: the family modules of the wrappers, in the order a name is looked up (`function`)

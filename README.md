@@ -329,7 +329,8 @@ What the standard leaves open, decided once:
 | arrays of two kinds (bool, unsigned, signed, float, complex) | the higher kind, its own width | as PyTorch |
 | float16 with bfloat16 (the standard defines neither) | float32, whatever the order | as PyTorch |
 | a signed integer with uint64 | refused by name | no signed integer holds it |
-| a Python float with an integer or bool array | float64 | NEP 50; PyTorch gives float32 |
+| a Python float with an integer or bool array | float64 (float32 on a backend without float64) | NEP 50; PyTorch gives float32 |
+| an array with dimensions and a 0-d array | the 0-d one widens nothing within its kind (bool, integer, float, complex) | as PyTorch; the standard promotes it as any array |
 | a Python complex with an integer array; with a half float array | complex128; complex64 | NEP 50; the table has no complex32 |
 | a Python int outside an integer array's range | refused by name | never a silent wrap |
 
