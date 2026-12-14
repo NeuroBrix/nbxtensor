@@ -430,8 +430,10 @@
  "nbxtensor.io": [
   "Growth",
   "Reader",
+  "StoredConstant",
   "archived_storage",
-  "constant_array"
+  "constant_array",
+  "read_stored_constants"
  ],
  "nbxtensor.quant": [
   "QuantizedTensor",

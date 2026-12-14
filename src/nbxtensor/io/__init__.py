@@ -1,10 +1,11 @@
 """Reading tensors from their files: the weight reader (`Reader`, its width grown by its own measure, `Growth`), a stored
-constant's bytes as a host array (`constant_array`, `archived_storage`). Resolved at first use: importing opens no
+constant's bytes as a host array (`constant_array`, `archived_storage`, `read_stored_constants`). Resolved at first use: importing opens no
 runtime."""
 from nbxtensor._lazy import attach
 
 _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "constant_array": "nbxtensor.io.constants", "archived_storage": "nbxtensor.io.constants",
+          "read_stored_constants": "nbxtensor.io.constants", "StoredConstant": "nbxtensor.io.constants",
           "read_seconds": "nbxtensor.io.read_rate", "cold_read_gbps": "nbxtensor.io.read_rate",
           "evict": "nbxtensor.io.read_rate",
           "ShardMaps": "nbxtensor.io.mapped_shards", "advise_no_cache": "nbxtensor.io.mapped_shards",
@@ -13,7 +14,7 @@ _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "fp16_range_scan": "nbxtensor.io.safetensors", "load_to_pinned_host": "nbxtensor.io.safetensors",
           "held_form": "nbxtensor.io.safetensors", "place_in_arena": "nbxtensor.io.safetensors",
           "place_held": "nbxtensor.io.safetensors"}
-__all__ = list(_NAMES) + ["safetensors"]
+__all__ = list(_NAMES) + ["safetensors"]   # noqa: F822 - a submodule, resolved by __getattr__
 _attach = attach(__name__, _NAMES, globals())
 
 

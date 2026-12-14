@@ -1052,6 +1052,11 @@ def constant_array(raw: "bytes", stored: "str", shape: "Sequence[int]", compute:
 def archived_storage(blob: "bytes") -> "Optional[bytes]"
     # The bytes of the first storage of a `torch.save` archive (its first `archive/data/` member); None when the
     # archive holds no storage.
+class StoredConstant(raw: "memoryview", dtype: "str", shape: "Tuple[int, ...]")
+    # One constant as a safetensors file stores it: its raw bytes, the dtype they are, its shape.
+def read_stored_constants(path, keys: "Optional[Iterable[str]]" = None) -> "Dict[str, StoredConstant]"
+    # {key: StoredConstant} for `keys` of the safetensors file at `path` (all when None), read in ONE positioned
+    # read of the range that covers them; a missing key, an unknown dtype code or a short file is refused by name.
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
 ```
@@ -1061,6 +1066,8 @@ from nbxtensor import io
 reader = io.Reader(ceiling=8)                                # parallel reads, width grown up to 8 (Growth: the rule)
 array, dt = io.constant_array(raw_bytes, "bfloat16", (4, 4), "float32", stores_fp64=False)
 blob = io.archived_storage(open("constant.pt", "rb").read())
+stored = io.read_stored_constants("components/text_encoder/constants.safetensors")   # one read, every constant
+c = stored["c_rotary"]; array, dt = io.constant_array(c.raw, c.dtype, c.shape, "float16", stores_fp64=False)
 ```
 
 #### `nbxtensor.quant`
@@ -4623,6 +4630,9 @@ def constant_array(raw: bytes, stored: str, shape, compute: str, stores_fp64: bo
     # the stored bytes as the array of the dtype `dtype.operands.constant_load_dtype` binds the constant in (bfloat16
     # widened exactly or narrowed to float16; float64 held as the store holds it), and the dtype its bits are when numpy
     # cannot name it (bfloat16 kept as uint16 bits: pass it to `Tensor.from_numpy(dtype=)`)
+def read_stored_constants(path, keys=None) -> dict[str, StoredConstant]
+    # the constants a container keeps in one safetensors file, read in ONE positioned read of the range covering
+    # `keys` (all when None): each its raw bytes (a view into that one buffer), stored dtype and shape
 ```
 
 `io = (workers, executor)` is the application's pool (DESIGN rule 14: its size is the profile's).
