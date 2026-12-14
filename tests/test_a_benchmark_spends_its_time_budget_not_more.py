@@ -30,6 +30,9 @@ def test_a_fast_kernel_behind_a_slow_flush_runs_within_the_budget(monkeypatch):
     import nbxtensor.tensor as T
     monkeypatch.setattr(T, "empty", lambda *a, **k: Flush())
     monkeypatch.setattr(L, "_BENCH_FLUSH", {})                                  # this test's own scratch
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
+    from nbxtensor.backend import device_facts
+    monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
     began = time.perf_counter()
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9)
     spent = time.perf_counter() - began
@@ -58,6 +61,9 @@ def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
     import nbxtensor.tensor as T
     monkeypatch.setattr(T, "empty", lambda *a, **k: Flush())
     monkeypatch.setattr(L, "_BENCH_FLUSH", {})                                  # this test's own scratch
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
+    from nbxtensor.backend import device_facts
+    monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9, size_repetitions_by="kernel")
     assert len(clears) == 200                                                   # rep / kernel time: 100 / 0.5
     src = inspect.getsource(H)

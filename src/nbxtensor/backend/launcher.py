@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 from types import SimpleNamespace
 import weakref
 
@@ -61,7 +62,6 @@ def prewarm_compiler() -> None:
     `triton_key()`, the sha256 of libtriton and of Triton's sources (1.3 s on the V100 rack, 2026-11-06, the largest fixed
     cost of a small model's Triton run). An application calls it at start, while it loads weights; the first compile then
     finds the key computed (`functools.lru_cache`). Nothing is computed differently."""
-    import threading
     from triton.runtime.cache import triton_key
     threading.Thread(target=triton_key, name="nbxtensor-triton-key", daemon=True).start()
 
@@ -1292,11 +1292,16 @@ def reset_caches() -> None:
     refuses a perfectly good tensor.
 
     Called by `metal_device.reset_runtime_for_tests`, which is the only thing
-    that replaces a runtime today. The caches and the runtime have one
-    lifetime; clearing a subset is worse than clearing none.
+    that replaces a runtime today, and by `device_context` when a context is
+    released. The caches and the runtime have one lifetime; clearing a subset
+    is worse than clearing none: the bench flush scratch (`_BENCH_FLUSH`) is a
+    pointer of the dead context too, and a bench that reused it would write
+    through it.
     """
     global _TARGET
     _binders.clear()
+    with _BENCH_FLUSH_LOCK:
+        _BENCH_FLUSH.clear()
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
@@ -3030,8 +3035,11 @@ def _largest_agreement(results, buffers):
 BENCH_FLUSH_CACHE_MULTIPLE = 2
 
 #: device ordinal -> the one flush scratch `do_bench` fills there, allocated at the device's first bench and kept for
-#: the process's life: every sweep reuses it (it was allocated and zero-filled anew on every call).
+#: the device context's life: every sweep reuses it (it was allocated and zero-filled anew on every call). A pointer of
+#: the context that allocated it: `reset_caches` (a context released, a runtime replaced) drops every entry.
 _BENCH_FLUSH: dict = {}
+#: held while a device's scratch is created, so two threads at its first bench allocate it once
+_BENCH_FLUSH_LOCK = threading.Lock()
 
 
 class BenchFlushUndeclared(RuntimeError):
@@ -3081,15 +3089,19 @@ def _bench_flush_scratch():
     held = _BENCH_FLUSH.get(device)
     if held is not None and held._nbytes == nbytes:
         return held
-    stated = nbytes // BENCH_FLUSH_CACHE_MULTIPLE
-    read = device_facts.driver_cache_bytes(device)
-    if read is not None and read > stated:
-        raise BenchFlushUndeclared(
-            f"the device file in force states memory.last_level_cache_bytes {stated} for device {device}, and its "
-            f"driver reports a cache of {read} bytes: a flush sized from the file would not evict the card's cache; "
-            f"the file is corrected at its source")
-    _BENCH_FLUSH[device] = _nt.empty((-(-nbytes // 4),), dtype=DType.float32, device="cuda")
-    return _BENCH_FLUSH[device]
+    with _BENCH_FLUSH_LOCK:                              # one creation per device, whatever thread arrives second
+        held = _BENCH_FLUSH.get(device)
+        if held is not None and held._nbytes == nbytes:
+            return held
+        stated = nbytes // BENCH_FLUSH_CACHE_MULTIPLE
+        read = device_facts.driver_cache_bytes(device)
+        if read is not None and read > stated:
+            raise BenchFlushUndeclared(
+                f"the device file in force states memory.last_level_cache_bytes {stated} for device {device}, and its "
+                f"driver reports a cache of {read} bytes: a flush sized from the file would not evict the card's "
+                f"cache; the file is corrected at its source")
+        _BENCH_FLUSH[device] = _nt.empty((-(-nbytes // 4),), dtype=DType.float32, device="cuda")
+        return _BENCH_FLUSH[device]
 
 
 def bench_would_swap(total_bytes: int):
@@ -3114,8 +3126,13 @@ def bench_would_swap(total_bytes: int):
         host_shares_memory_with_device, memory_state = _facts.host_shares_memory_with_device, _hm.memory_state
         if not host_shares_memory_with_device():
             return False, None                         # discrete memory: the host is not the bench
+    except Exception:                                  # noqa: BLE001
+        return False, None
+    # Outside the guard: a device file that cannot size the flush is refused by name (`BenchFlushUndeclared`),
+    # never answered "no swap" (ZERO FALLBACK).
+    flush = bench_flush_to_allocate()
+    try:
         avail_mb = memory_state().available_mb
-        flush = bench_flush_to_allocate()
     except Exception:                                  # noqa: BLE001
         return False, None
     if avail_mb is None:
