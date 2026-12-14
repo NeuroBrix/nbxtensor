@@ -649,12 +649,15 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
     so the O(n_boundaries) scan is exact, branch-free and
     bit-reproducible."""
     from nbxtensor._impl.ops.bucketize import bucketize_kernel
+    if boundaries.ndim != 1:
+        raise ValueError(f"bucketize: the boundaries must be one sorted vector (1-D); got shape "
+                         f"{list(boundaries.shape)}")
     xc = x.contiguous()
     bc = boundaries.contiguous()
     n = 1
     for d in xc.shape:
         n *= int(d)
-    nb = int(bc.shape[0]) if bc.ndim >= 1 else 1
+    nb = int(bc.shape[0])
     if nb == 0:
         # No boundary is below any element: every index is 0, and the empty
         # boundary vector has no buffer to bind (a one-image Qwen3-VL request
