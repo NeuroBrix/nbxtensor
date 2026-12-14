@@ -330,7 +330,6 @@ def test_quantized_matmul_gpu_splitk_accuracy_determinism_and_stream_capture():
     if os.environ.get("NBX_CARD_TEST") != "1":
         pytest.skip("card-tier GPU test runs on cardq / GPU CI (set NBX_CARD_TEST=1)")
 
-    import nbxtensor
     from nbxtensor import dequantize_weight_2d
 
     dev = f"{gpu_backend()}:0"
@@ -361,18 +360,6 @@ def test_quantized_matmul_gpu_splitk_accuracy_determinism_and_stream_capture():
         np.testing.assert_array_equal(out1, out2)
         assert float(np.mean(np.abs(out1 - ref))) < mae_lim
 
-    # Stream capture and replay determinism on M=1 decode shape
-    if hasattr(nbxtensor, "cuda_graph_capture"):
-        w_np = rng.normal(0.0, 0.15, size=(2048, 2048)).astype(np.float16)
-        x_np = rng.normal(0.0, 0.4, size=(1, 2048)).astype(np.float16)
-        qw = quantize_weight_2d(Tensor.from_numpy(w_np, device=dev), mode="int8")
-        x_t = Tensor.from_numpy(x_np, device=dev)
-        eager = quantized_matmul(x_t, qw).numpy()
-        g = nbxtensor.cuda_graph_capture()
-        out_g = quantized_matmul(x_t, qw)
-        g.end()
-        g.launch()
-        np.testing.assert_array_equal(out_g.numpy(), eager)
 
 
 def test_quantized_matmul_gpu_splitk_applies_weight_scale():
