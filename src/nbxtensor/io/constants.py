@@ -10,6 +10,7 @@ bytes, stored dtype and shape, ready for `constant_array`.
 from __future__ import annotations
 
 import io
+import math
 import os
 import zipfile
 from typing import Dict, Iterable, NamedTuple, Optional, Sequence, Tuple
@@ -70,7 +71,8 @@ def read_stored_constants(path, keys: Optional[Iterable[str]] = None) -> Dict[st
     positioned read (`os.preadv` / `pread` / `ReadFile`, never the file position, no mapping kept) of the byte range
     that covers them: one system read for a file of small tensors in place of one decode per constant. Every value
     is a view into that one buffer, so a key asked twice is read once. A key the file lacks, a dtype code the format
-    table does not know, or a file shorter than its header says, is refused by name."""
+    table does not know, a byte span that is not its dtype and shape's from inside the data, or a file
+    shorter than its header says, is refused by name."""
     from nbxtensor.io.safetensors import SF_DTYPE_INFO, _read_at, _shard_header
 
     header, data_start = _shard_header(path, {})
@@ -84,6 +86,11 @@ def read_stored_constants(path, keys: Optional[Iterable[str]] = None) -> Dict[st
         if header[k].get("dtype") not in SF_DTYPE_INFO:
             raise ValueError(f"read_stored_constants: {path} stores {k!r} as {header[k].get('dtype')!r}, a dtype "
                              f"code the safetensors table does not know")
+        a, b = header[k]["data_offsets"]
+        n = math.prod(int(d) for d in header[k]["shape"]) * SF_DTYPE_INFO[header[k]["dtype"]][2]
+        if not 0 <= a <= b or b - a != n:
+            raise ValueError(f"read_stored_constants: {path} places {k!r} at bytes [{a}, {b}) of its data, not the "
+                             f"{n} bytes its dtype and shape take from an offset at or after the data's start")
     lo = min(header[k]["data_offsets"][0] for k in wanted)
     hi = max(header[k]["data_offsets"][1] for k in wanted)
     buf = bytearray(hi - lo)
