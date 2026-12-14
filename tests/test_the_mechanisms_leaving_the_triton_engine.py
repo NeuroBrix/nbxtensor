@@ -217,10 +217,13 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
     assert w["c.i64"].numpy().tobytes() == tensors["c.i64"][1].tobytes()
     assert w["d.host"]._device == "cpu" and w["d.host"].numpy().tobytes() == (f32 * 2).astype(np.float16).tobytes()
     del w, m
-    bad = dict(hdr, z={"dtype": "Q7", "shape": [1], "data_offsets": [0, 1]})
+    bad = {"z": {"dtype": "Q7", "shape": [1], "data_offsets": [0, 1]}}      # its own shard: no range overlaps it
+    bj = json.dumps(bad).encode()
+    bad_path = tmp_path / "unknown.safetensors"
+    bad_path.write_bytes(struct.pack("<Q", len(bj)) + bj + b"\0")
     m = M.weight_arenas()
     m.reserve(0, 1 << 12)
     m.allocate()
     with pytest.raises(ReadRefused, match="stores 'z' as 'Q7'"):
-        load_into_arenas(str(path), bad, 8 + len(hj), reader=Reader(1), arenas=m, held_dtype=lambda s: s,
+        load_into_arenas(str(bad_path), bad, 8 + len(bj), reader=Reader(1), arenas=m, held_dtype=lambda s: s,
                          devices={}, default_device=0, chunk_bytes=4096, slots=2, only={"z"})
