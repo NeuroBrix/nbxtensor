@@ -896,6 +896,11 @@ def div(a, b, rounding_mode=None) :
     quotient = parse_dtype(float_math_input(canonical_name(result)))
     if quotient != result:
         a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
+    if isinstance(b, Tensor) and b.ndim and not (isinstance(a, Tensor) and a.ndim):
+        # `_prepare_binary` moves a Python scalar or a 0-d operand second (its contract serves commutative ops); a
+        # dividend keeps its place: it is spread to the divisor's shape, so `2.5 / t` is never computed as `t / 2.5`
+        a = (a.to(b._dtype).expand(*b.shape).contiguous() if isinstance(a, Tensor)
+             else _nt.empty(tuple(b.shape), b._dtype, b.device).fill_(a))
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided

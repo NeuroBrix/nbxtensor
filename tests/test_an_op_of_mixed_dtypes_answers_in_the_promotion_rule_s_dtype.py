@@ -56,7 +56,7 @@ def test_a_triton_dtype_the_table_does_not_carry_is_refused_by_name():
     ("int64", "int32", "int64"), ("int32", "int64", "int32"), ("uint8", "int64", "uint8"),
     ("float16", "float32", "float16"), ("bfloat16", "float64", "bfloat16"),
     ("int64", "float32", "float32"), ("int32", "float16", "float16"), ("bool", "int32", "int32"),
-    ("float32", "complex64", "complex64"),
+    ("float32", "complex64", "complex64"), ("float64", "complex64", "complex128"),
 ])
 def test_a_zero_dim_operand_widens_nothing_within_its_kind(dtype, zero_dim, want):
     assert zero_dim_result(dtype, zero_dim) == want
@@ -180,3 +180,24 @@ def test_a_shift_of_mixed_integer_operands_broadcasts_and_promotes_as_numpy(need
     want = ref(a, b)
     assert got.dtype == want.dtype == np.int64
     assert np.array_equal(got, want)
+
+
+@pytest.mark.parametrize("op, ref", [
+    ("floor_divide", np.floor_divide),
+    ("div_floor", np.floor_divide),
+])
+def test_a_python_float_dividend_divides_the_tensor_and_not_the_other_way_round(needs_device, op, ref):
+    """`floor_divide(2.5, t)` is 2.5 // t, a float result (the scalar first; the divisor never swapped)."""
+    import nbxtensor.functional as F
+    b = np.arange(7, dtype=np.float32) + 1.5
+    got = F.floor_divide(2.5, _t(b)) if op == "floor_divide" else F.div(2.5, _t(b), rounding_mode="floor")
+    np.testing.assert_array_equal(got.numpy(), ref(np.float32(2.5), b))
+
+
+@pytest.mark.parametrize("dividend", ["python", "0-d"])
+def test_a_true_division_keeps_its_dividend_first(needs_device, dividend):
+    """`div(2.5, t)` and `div(0-d 2.5, t)` are 2.5 / t (a scalar or 0-d operand is never moved to the divisor)."""
+    import nbxtensor.functional as F
+    b = np.arange(7, dtype=np.float32) + 1.5
+    a = 2.5 if dividend == "python" else _t(np.array(2.5, dtype=np.float32))
+    np.testing.assert_allclose(F.div(a, _t(b)).numpy(), np.float32(2.5) / b, rtol=1e-6)
