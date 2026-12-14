@@ -115,3 +115,15 @@ def test_only_the_range_covering_the_keys_asked_is_read(stored, monkeypatch):
     assert bytes(got["c_idx"].raw) == want["c_idx"].tobytes()
     starts_at = 8 + header_len + 12 * 4 + 20 * 8          # after c_rot (3x4 f32) and c_win (20 f64)
     assert calls == [(starts_at, want["c_idx"].nbytes)]
+
+
+@pytest.mark.parametrize("span", [(-4, 0), (8, 4), (0, 8)])
+def test_a_span_that_is_not_the_keys_own_bytes_is_refused(tmp_path, span):
+    """A header entry whose byte span starts before the data, runs backwards, or is not its dtype and shape's size
+    (F32 [1] = 4 bytes) is refused by name before any read: never header bytes or a neighbour read as a constant."""
+    import json, struct
+    head = json.dumps({"c": {"dtype": "F32", "shape": [1], "data_offsets": list(span)}}).encode()
+    path = tmp_path / "constants.safetensors"
+    path.write_bytes(struct.pack("<Q", len(head)) + head + bytes(16))
+    with pytest.raises(ValueError, match="places 'c' at bytes"):
+        read_stored_constants(path)
