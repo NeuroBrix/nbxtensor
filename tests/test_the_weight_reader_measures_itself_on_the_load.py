@@ -108,7 +108,7 @@ def test_a_split_read_is_judged_on_rounds_of_reads_the_split_cuts(monkeypatch):
     clock = _Clock(4)
     monkeypatch.setattr(RD.time, "perf_counter", clock)
 
-    def fake_read(fd, offset, n, io):
+    def fake_read(fd, offset, n, io, out=None):
         clock.take(2e-4 * io[0] + n / 2e9, io[0])          # latency, then a store that saturates at four readers
         return np.empty(n, dtype=np.uint8)
     monkeypatch.setattr(SF, "read_bytes", fake_read)

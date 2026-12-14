@@ -11,6 +11,7 @@ from __future__ import annotations
 from nbxtensor.errors import ShardsRefused
 
 import ctypes
+import functools
 import json
 import math
 import mmap
@@ -24,7 +25,7 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.itemsize import FP16_MAX, itemsize
-from nbxtensor.dtype.convert import bf16_abs_max, bf16_bits_to_f16, f32_to_bf16_bits
+from nbxtensor.dtype.convert import bf16_abs_max, bf16_bits_to_f16, bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.shape import contiguous_strides, numel
 from nbxtensor.memory.memory_pool import ComponentArena, HostPinnedArena, WeightArenas
 
@@ -34,15 +35,47 @@ PAGE = mmap.PAGESIZE      # os.sysconf does not exist on Windows (its import sto
 
 def bf16_abs_maxima(path, header: dict, data_start: int):
     """(key, element count, largest magnitude) of every bfloat16 tensor of the safetensors file at `path`, read as its
-    stored 16-bit patterns through a read-only map - no tensor is built, no tensor library opens the file. `header` and
-    `data_start`: the file's header and the offset its data starts at. A caller compares the magnitude to a narrower
-    dtype's `finite_max` to know whether the weights fit it."""
-    raw = np.memmap(path, dtype=np.uint8, mode="r")
-    for key, entry in header.items():
-        if key == "__metadata__" or entry.get("dtype") != "BF16":
-            continue
-        begin, end = entry["data_offsets"]
-        yield key, numel(entry["shape"]), bf16_abs_max(raw[data_start + begin:data_start + end].view(np.uint16))
+    stored 16-bit patterns by positioned reads, a fixed step at a time (`_tensor_steps`) - no tensor is built, no
+    tensor library opens the file, the file is never mapped. `header` and `data_start`: the file's header and the
+    offset its data starts at. A caller compares the magnitude to a narrower dtype's `finite_max` to know whether the
+    weights fit it."""
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        for key, entry in header.items():
+            if key == "__metadata__" or entry.get("dtype") != "BF16":
+                continue
+            begin, end = entry["data_offsets"]
+            top = 0.0
+            for step in _tensor_steps(fd, data_start + begin, data_start + end, np.uint16):
+                top = max(top, bf16_abs_max(step))
+            yield key, numel(entry["shape"]), top
+    finally:
+        os.close(fd)
+
+
+def _tensor_steps(fd: int, begin: int, end: int, np_dtype):
+    """The elements of the file's bytes [begin, end) as `np_dtype` arrays of at most `_STEP` elements, each read by
+    positioned reads into one buffer reused from step to step (a consumer is done with a step before the next)."""
+    unit = np.dtype(np_dtype).itemsize
+    buf = np.empty(min(_STEP, (end - begin) // unit) * unit, np.uint8)
+    for at in range(begin, end, _STEP * unit):
+        n = min(_STEP * unit, end - at)
+        _read_exact(fd, at, buf[:n])
+        yield buf[:n].view(np_dtype)
+
+
+def _read_exact(fd: int, offset: int, out: np.ndarray) -> np.ndarray:
+    """`out.nbytes` bytes of the file at `offset` into `out` (C-contiguous), one positioned read after another until
+    full; a file that ends first is refused by name."""
+    view = memoryview(out).cast("B")
+    got = 0
+    while got < len(view):
+        n = _read_at(fd, view[got:], offset + got)
+        if n <= 0:
+            raise RuntimeError(f"weight read: {len(view)} bytes at offset {offset} of fd {fd} ended {len(view) - got} "
+                               f"bytes short (file truncated?)")
+        got += n
+    return out
 
 
 class Fp16RangeScan(NamedTuple):
@@ -72,39 +105,41 @@ def _abs_max_numpy(arr: np.ndarray) -> float:
 def fp16_range_scan(paths) -> Fp16RangeScan:
     """Do all floating weights (BF16, F16, F32, F64) of the safetensors files `paths` fit float16's range (+-FP16_MAX)?
     The decision a caller takes from it - load directly in the narrow type when they fit, fp32 when not - is the
-    caller's. Files are read by this library through a read-only map, one tensor at a time in fixed steps (_STEP
-    elements): the peak extra memory is a few steps of float32 (about 3 MB) whatever the model's size, never the model
-    widened to fp32. Non-finite values: NaN is ignored, an infinity is outside the range. Stops at the first tensor
-    outside the range, in the order of `paths` then of the file's header. Integer and other dtypes are not floating and
-    are skipped; a bad header raises - among it, `data_offsets` outside the file's payload (a truncated shard): a slice
-    past the end of the map is short or empty, and values never read would be counted as in range."""
+    caller's. Files are read by this library by positioned reads, one tensor at a time in fixed steps (_STEP elements,
+    `_tensor_steps`), never mapped: the peak extra memory is a few steps of float32 (about 3 MB) whatever the model's
+    size, never the model widened to fp32. Non-finite values: NaN is ignored, an infinity is outside the range. Stops at
+    the first tensor outside the range, in the order of `paths` then of the file's header. Integer and other dtypes are
+    not floating and are skipped; a bad header raises - among it, `data_offsets` outside the file's payload (a
+    truncated shard): values never read would be counted as in range."""
     scanned = 0
     for path in paths:
         path = str(path)
-        with open(path, "rb") as f:
-            (hsize,) = struct.unpack("<Q", f.read(8))
-            header = json.loads(f.read(hsize))
-        raw = np.memmap(path, dtype=np.uint8, mode="r")
-        payload = raw.size - 8 - hsize
-        for key, entry in header.items():
-            if key == "__metadata__":
-                continue
-            dt = entry.get("dtype")
-            begin, end = entry["data_offsets"]
-            if not 0 <= begin <= end <= payload:
-                raise ValueError(f"{path}: the data_offsets {[begin, end]} of {key!r} lie outside the file's "
-                                 f"{payload}-byte payload (a truncated or corrupt shard): no range is read from it")
-            body = raw[8 + hsize + begin:8 + hsize + end]
-            if dt == "BF16":
-                top = bf16_abs_max(body.view(np.uint16))
-            elif dt in _SCAN_NUMPY:
-                top = _abs_max_numpy(body.view(_SCAN_NUMPY[dt]))
-            else:
-                continue
-            scanned += numel(entry["shape"])
-            if top > FP16_MAX:
-                return Fp16RangeScan(False, scanned, path, key, top)
-        del raw
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        try:
+            (hsize,) = struct.unpack("<Q", _read_exact(fd, 0, np.empty(8, np.uint8)).tobytes())
+            header = json.loads(_read_exact(fd, 8, np.empty(hsize, np.uint8)).tobytes())
+            payload = os.fstat(fd).st_size - 8 - hsize
+            for key, entry in header.items():
+                if key == "__metadata__":
+                    continue
+                dt = entry.get("dtype")
+                begin, end = entry["data_offsets"]
+                if not 0 <= begin <= end <= payload:
+                    raise ValueError(f"{path}: the data_offsets {[begin, end]} of {key!r} lie outside the file's "
+                                     f"{payload}-byte payload (a truncated or corrupt shard): no range is read from it")
+                if dt == "BF16":
+                    steps, top_of = _tensor_steps(fd, 8 + hsize + begin, 8 + hsize + end, np.uint16), bf16_abs_max
+                elif dt in _SCAN_NUMPY:
+                    steps = _tensor_steps(fd, 8 + hsize + begin, 8 + hsize + end, _SCAN_NUMPY[dt])
+                    top_of = _abs_max_numpy
+                else:
+                    continue
+                top = max((top_of(step) for step in steps), default=0.0)
+                scanned += numel(entry["shape"])
+                if top > FP16_MAX:
+                    return Fp16RangeScan(False, scanned, path, key, top)
+        finally:
+            os.close(fd)
     return Fp16RangeScan(True, scanned)
 
 
@@ -159,11 +194,15 @@ def _read_at(fd: int, view: memoryview, offset: int) -> int:
     return int(got.value)
 
 
-def read_bytes(fd: int, offset: int, nbytes: int, io) -> np.ndarray:
+def read_bytes(fd: int, offset: int, nbytes: int, io, out: Optional[np.ndarray] = None) -> np.ndarray:
     """nbytes of the file at offset, read by the loader's workers into one buffer (page-aligned
-    spans; `preadv` may return short, so each span reads until it is full)."""
-    buf = np.empty(nbytes, dtype=np.uint8)
-    view = memoryview(buf)
+    spans; `preadv` may return short, so each span reads until it is full). `out`: a writable contiguous uint8 array
+    of `nbytes` the bytes land in (a page-locked staging slot, a tensor's own host bytes), else a new one."""
+    buf = np.empty(nbytes, dtype=np.uint8) if out is None else out
+    if buf.dtype != np.uint8 or buf.nbytes != nbytes or not buf.flags.c_contiguous or not buf.flags.writeable:
+        raise ValueError(f"a read of {nbytes} bytes lands in a writable contiguous uint8 array of {nbytes} bytes, not "
+                         f"{buf.dtype} of {buf.nbytes} bytes")
+    view = memoryview(buf).cast("B")
 
     def _one(span):
         a, b = span
@@ -193,30 +232,44 @@ def split_across_workers(src: np.ndarray, out: np.ndarray, convert, io) -> np.nd
     return out
 
 
-def cast(arr: np.ndarray, want, io) -> np.ndarray:
-    """`arr.astype(want)`, C-contiguous, the elements split across the loader's workers."""
-    src = np.ascontiguousarray(arr).reshape(-1)
-    out = np.empty(arr.shape, dtype=want)
-    flat = out.reshape(-1)
-
-    def _one(span):
-        np.copyto(flat[span[0]:span[1]], src[span[0]:span[1]], casting="unsafe")
-
-    list(io[1].map(_one, spans(src.size, src.itemsize, 1, io[0])))
-    return out
+def _elements(raw, dtype: DType) -> np.ndarray:
+    """The 1-D elements of `dtype` over the bytes `raw` (bytes, a memoryview or a uint8 array; bfloat16 as its 16-bit
+    patterns), no copy."""
+    return np.frombuffer(raw, dtype=np.uint16 if dtype == DType.bfloat16 else _NUMPY_OF[dtype])
 
 
-def to_bf16_bits(arr: np.ndarray, io) -> np.ndarray:
-    """float32 or float16 `arr` rounded to bfloat16 (`f32_to_bf16_bits`, uint16 patterns), the elements split across
-    the loader's workers like `cast`: each span is widened (float16 -> float32 is exact) and rounded into its slice."""
-    src = np.ascontiguousarray(arr).reshape(-1)
-    out = np.empty(arr.shape, dtype=np.uint16)
-    flat = out.reshape(-1)
+@functools.lru_cache(maxsize=None)
+def _converter(stored: DType, held: DType):
+    """`fn(src, out=)`: the host conversion of elements stored as `stored` into `held` - bfloat16 narrowed to float16
+    saturating at +-65504 (`bf16_bits_to_f16`), widened exactly (`bf16_bits_to_f32`), a float rounded to bfloat16 to
+    nearest even (`f32_to_bf16_bits`), numpy's cast otherwise. A pair outside these is refused by name."""
+    bf16 = DType.bfloat16
+    if stored == held:
+        return lambda s, out: np.copyto(out, s)
+    if stored == bf16 and held == DType.float16:
+        return functools.partial(bf16_bits_to_f16, saturate=True)
+    if stored == bf16 and held == DType.float32:
+        return lambda s, out: np.copyto(out, bf16_bits_to_f32(s))
+    if held == bf16 and stored in (DType.float16, DType.float32, DType.float64):
+        return lambda s, out: f32_to_bf16_bits(s.astype(np.float32, copy=False), out=out)
+    if stored != bf16 and held != bf16 and stored in _NUMPY_OF and held in _NUMPY_OF:
+        return lambda s, out: np.copyto(out, s, casting="unsafe")
+    raise ValueError(f"ZERO FALLBACK: no host conversion of a weight stored as {stored!r} to {held!r}")
 
-    def _one(span):
-        f32_to_bf16_bits(src[span[0]:span[1]].astype(np.float32, copy=False), out=flat[span[0]:span[1]])
 
-    list(io[1].map(_one, spans(src.size, src.itemsize, 1, io[0])))
+def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray:
+    """The elements stored as `stored` in the bytes `raw` written into `out` (a writable uint8 array of the held
+    bytes: a staging slot, a tensor's own bytes) as `held` - the one host conversion of every loader of the library
+    (`_converter`), split across the loader's workers when `io` is given (`split_across_workers`). Returns `out`."""
+    src, dst = _elements(raw, stored), out.view(np.uint16 if held == DType.bfloat16 else _NUMPY_OF[held])
+    if src.size != dst.size:
+        raise ValueError(f"weight conversion would overflow: {src.size} {stored!r} elements into {dst.size} "
+                         f"{held!r} elements")
+    fn = _converter(stored, held)
+    if io is None:
+        fn(src, out=dst)
+    else:
+        split_across_workers(src, dst, fn, io)
     return out
 
 
@@ -318,15 +371,21 @@ def _shard_plan(node, cache: dict):
 
 
 def _shard_fill(node, dest: np.ndarray, cache: dict) -> None:
-    """Write `node` into `dest`, a view of the result: a leaf copies its one tensor from a read-only map, a declaration
-    hands each part its own slice of `dest`, so a nested declaration never builds an intermediate."""
+    """Write `node` into `dest`, a view of the result: a leaf reads its one tensor by positioned reads, straight into
+    `dest` when that slice is contiguous, else into one buffer of its size copied into it; a declaration hands each
+    part its own slice of `dest`, so a nested declaration never builds an intermediate."""
     if isinstance(node, ShardRef):
         header, start = _shard_header(node.path, cache)
-        entry = header[node.name]
-        begin, end = entry["data_offsets"]
-        raw = np.memmap(str(node.path), dtype=np.uint8, mode="r")
-        dest[...] = raw[start + begin:start + end].view(dest.dtype).reshape(dest.shape)
-        del raw                                    # the map of one source is gone before the next opens
+        begin, end = header[node.name]["data_offsets"]
+        fd = os.open(str(node.path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        try:
+            if dest.flags.c_contiguous:
+                _read_exact(fd, start + begin, dest.reshape(-1).view(np.uint8))
+            else:
+                dest[...] = _read_exact(fd, start + begin, np.empty(end - begin, np.uint8)).view(dest.dtype).reshape(
+                    dest.shape)
+        finally:
+            os.close(fd)
         return
     stacking = isinstance(node, ShardStack)
     axis = node.axis % dest.ndim
@@ -362,10 +421,11 @@ def _build_shards(node, out_dtype) -> Tensor:
 def stack_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[DType] = None) -> Tensor:
     """ONE host tensor: the stored tensors `sources` (each a `ShardRef`, or a `ShardConcat` / `ShardStack` declaration)
     stacked along a new `axis`, bit-equal to `nbxtensor.stack` of the same tensors read whole. Peak memory = the result
-    plus ONE source: the result is allocated once, from the headers, and each source is copied from a read-only map of
-    its file straight into its slice of it, in the order given; a nested declaration writes into the slice of its
-    parent, so `ShardStack` of `ShardConcat`s holds no intermediate. Sources keep their stored dtype; `out_dtype` None
-    means that dtype, and a different one is refused (nothing is widened or converted). Sources that differ in dtype or
+    plus at most ONE source: the result is allocated once, from the headers, and each source is read by positioned
+    reads straight into its slice of it (through one buffer of its size when the slice is strided), in the order given;
+    a nested declaration writes into the slice of its parent, so `ShardStack` of `ShardConcat`s holds no intermediate.
+    Sources keep their stored dtype; `out_dtype` None means that dtype, and a different one is refused (nothing is
+    widened or converted). Sources that differ in dtype or
     shape, a missing tensor and a bad axis raise `ShardsRefused` naming the sources, before any byte is read."""
     return _build_shards(ShardStack(tuple(sources), axis), out_dtype)
 
@@ -377,7 +437,8 @@ def concat_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional
 
 def half_in_place(ptr: int, count: int, device_idx: int):
     """The loader's raw bf16 weight buffer at `ptr` rewritten in place as float16 by nbxtensor's one device
-    conversion (`ops.wrappers.bf16_to_fp16_gpu` with `out=` the same buffer)."""
+    conversion (`ops.wrappers.bf16_to_fp16_gpu` with `out=` the same buffer), saturating at +-65504 as the host
+    conversion of the loaders does (`convert_into`)."""
     from nbxtensor._impl.ops.elementwise_wrappers import bf16_to_fp16_gpu
 
     DeviceAllocator.set_device(device_idx)
@@ -386,117 +447,31 @@ def half_in_place(ptr: int, count: int, device_idx: int):
     strides = contiguous_strides(flat)
     bits = Tensor(ptr, flat, strides, DType.int16, 'cuda', owns_data=False, device_idx=device_idx)
     half = Tensor(ptr, flat, strides, DType.float16, 'cuda', owns_data=False, device_idx=device_idx)
-    bf16_to_fp16_gpu(bits, out=half)
+    bf16_to_fp16_gpu(bits, out=half, saturate=True)
 
 
 def load_to_pinned_host(
-    raw: bytes,
+    raw,
     shape: tuple,
     source_dtype: DType,
     target_dtype: DType,
     io,
     host_arena: Optional[HostPinnedArena] = None,
 ) -> Tensor:
-    """Decode safetensors raw bytes into a pinned-host Tensor.
-
-    Applies the standard dtype remap chain (bf16→fp16, fp16→bf16) via
-    numpy before copying to pinned memory. bf16→fp16 uses the same
-    uint16-bit reinterpret path the GPU arena loader uses, so the
-    resulting values match exactly.
-    """
-    if source_dtype == DType.bfloat16 and target_dtype == DType.float16:
-        # The widening written straight into the destination by the workers: no per-weight temporary (each one over
-        # the host mmap threshold an mmap, its page faults and an munmap) and no copy after it - 18 864 of
-        # Qwen3-30B-A3B's weights, 57 GB, take this path on a card without bfloat16 (2026-10-30).
-        dst = _host_destination(shape, target_dtype, host_arena)
-        if len(raw) != dst.nbytes():
-            raise RuntimeError(f"weight staging would overflow: {len(raw)} bfloat16 bytes for shape {tuple(shape)} "
-                               f"into a {dst.nbytes()}-byte float16 buffer")
-        if dst.numel():
-            out = np.ctypeslib.as_array((ctypes.c_uint16 * dst.numel()).from_address(dst.data_ptr())).view(np.float16)
-            split_across_workers(np.frombuffer(raw, dtype=np.uint16), out, bf16_bits_to_f16, io)
-        return dst
-
-    # Decode source bytes to a numpy array matching target_dtype.
-    if source_dtype == DType.bfloat16:
-        # Raw bf16 bits stored as uint16. Stays uint16 if target is
-        # bf16, or gets bit-shifted to fp32 then cast to fp16 if target
-        # is fp16.
-        raw_u16 = np.frombuffer(raw, dtype=np.uint16).reshape(shape)
-        if target_dtype == DType.float16:
-            arr = split_across_workers(raw_u16, np.empty(raw_u16.shape, dtype=np.float16), bf16_bits_to_f16, io)
-        else:
-            arr = np.ascontiguousarray(raw_u16)
-    else:
-        np_dtype = {
-            DType.float16: np.float16,
-            DType.float32: np.float32,
-            DType.float64: np.float64,
-            DType.int64: np.int64,
-            DType.int32: np.int32,
-            DType.int16: np.int16,
-            DType.int8: np.int8,
-            DType.uint8: np.uint8,
-            DType.bool_: np.bool_,
-        }[source_dtype]
-        arr = np.frombuffer(raw, dtype=np_dtype).reshape(shape)
-        arr = np.ascontiguousarray(arr)
-        if target_dtype == DType.bfloat16 and source_dtype == DType.float16:
-            # fp16 → bf16, rounded to nearest even (fp16 → fp32 is exact)
-            arr = to_bf16_bits(arr, io)
-        elif target_dtype == DType.bfloat16 and source_dtype == DType.float32:
-            # fp32 → bf16 rounded to nearest even, the SAME transform the
-            # GPU arena placement uses (`place_in_arena`), so the zero3
-            # host-staged copy of a weight is bit-identical to its arena copy.
-            # An fp32 encoder (PixArt / CogVideoX T5) staged to a bf16 compute
-            # target reached here still 4 bytes wide and overflowed the 2-byte
-            # pinned buffer - _NUMPY_FOR has no bf16 entry (numpy cannot
-            # represent it). The target itself is decided by
-            # stored_dtype_in_compute, the one rule shared with the census
-            # shadow, so completing this pair keeps the shadow's dtypes and the
-            # real run's identical rather than diverging.
-            arr = to_bf16_bits(arr, io)
-
-    # Any remaining source->target pair: cast through numpy.
-    #
-    # The two bit-level paths above cover bf16, which numpy cannot represent.
-    # Everything else is an ordinary cast, and it MUST happen: before
-    # 2026-09-03 only the two bf16 pairs were converted, so a float32 weight
-    # with a float16 target reached the copy still 4 bytes wide and wrote
-    # `arr.nbytes` into a buffer sized for the TARGET dtype - 1024 bytes into
-    # 512. Kokoro-82M's decoder is exactly that case (a (256,) fp32 tensor),
-    # and the full-zoo gate recorded it as a 240 s TIMEOUT rather than as the
-    # overflow it is, because the run never got far enough to fail.
-    _NUMPY_FOR = {
-        DType.float16: np.float16, DType.float32: np.float32,
-        DType.float64: np.float64, DType.int64: np.int64,
-        DType.int32: np.int32, DType.int16: np.int16,
-        DType.int8: np.int8, DType.uint8: np.uint8,
-        DType.bool_: np.bool_,
-    }
-    want = _NUMPY_FOR.get(target_dtype)
-    if want is not None and arr.dtype != want:
-        arr = cast(arr, want, io)
-
+    """A weight's stored bytes `raw` (stored as `source_dtype`) in a page-locked host Tensor at `target_dtype`: a slice
+    of `host_arena` when given, else its own block. The conversion is the loaders' one (`convert_into`), written by the
+    workers straight into the destination: no temporary of the weight's size (18 864 of Qwen3-30B-A3B's weights, 57 GB,
+    take the bf16 -> fp16 pair on a card without bfloat16, 2026-10-30), and a pair the library cannot convert is
+    refused by name before any byte is written, never copied at the wrong width."""
     dst = _host_destination(shape, target_dtype, host_arena)
-
-    # The copy is sized from the SOURCE and the buffer from the TARGET, so a
-    # dtype pair nobody converted is a write past the end of a cudaMallocHost
-    # region. That is only caught at all because a pinned range is registered
-    # with the driver; the same defect on ordinary host memory corrupts the
-    # heap in silence. Refuse here, naming the pair, rather than rely on the
-    # driver noticing.
-    if arr.nbytes != dst.nbytes():
-        raise RuntimeError(
-            f"weight staging would overflow: {source_dtype!r} -> "
-            f"{target_dtype!r} for shape {tuple(shape)} produced "
-            f"{arr.nbytes} bytes for a {dst.nbytes()}-byte buffer. "
-            f"This dtype pair has no conversion in load_to_pinned_host - add "
-            f"one; never widen the buffer to match."
-        )
-    DeviceAllocator.memcpy(dst.data_ptr(), arr.ctypes.data,
-                           arr.nbytes, kind=0)
+    if dst.numel():
+        convert_into(raw, source_dtype, target_dtype, _host_array(dst.data_ptr(), dst.nbytes()), io)
     return dst
+
+
+def _host_array(ptr: int, nbytes: int) -> np.ndarray:
+    """A writable uint8 array over `nbytes` of host memory at `ptr`."""
+    return np.ctypeslib.as_array((ctypes.c_uint8 * nbytes).from_address(ptr))
 
 
 def _host_destination(shape: tuple, target_dtype: DType, host_arena: Optional[HostPinnedArena]) -> Tensor:
@@ -522,59 +497,23 @@ def host_weight_layout(arr: np.ndarray, krsc: bool):
 
 def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: DType, krsc: bool,
                    arena: ComponentArena, target_dev: int, io) -> Tensor:
-    """One safetensors tensor's raw bytes (stored as `nbx_dtype`, read through `np_dtype`) placed in `arena` on
-    `target_dev` at `target_dtype` - channels-innermost when `krsc` (`host_weight_layout`) - and the Tensor over
-    the arena's sub-allocation. The current device is the caller's to set."""
-    nbytes = len(raw)
-    # GPU-accelerated bf16→fp16 path (same buffer, 2 bytes/elem).
-    if nbx_dtype == DType.bfloat16 and target_dtype == DType.float16:
-        ptr = arena.alloc(nbytes)
-        arr_u16, strides = host_weight_layout(
-            np.frombuffer(raw, dtype=np.uint16).reshape(shape), krsc)
-        DeviceAllocator.memcpy(ptr, arr_u16.ctypes.data, nbytes, kind=1)
-        half_in_place(ptr, arr_u16.size, target_dev)
-        return Tensor(ptr, shape, strides, DType.float16, 'cuda',
-                         owns_data=False, device_idx=target_dev)
-
-    # Standard path: numpy → H2D.
-    if nbx_dtype == DType.bfloat16:
-        # bf16 bits in uint16 containers, kept as they are
-        arr = np.ascontiguousarray(np.frombuffer(raw, dtype=np.uint16).reshape(shape))
-        final_dtype = target_dtype
+    """One safetensors tensor's raw bytes (stored as `nbx_dtype`, read through `np_dtype`; None for bfloat16) placed in
+    `arena` on `target_dev` at `target_dtype` - channels-innermost when `krsc` (`host_weight_layout`) - and the Tensor
+    over the arena's sub-allocation. bfloat16 held as float16 is copied as stored and narrowed on the device in its own
+    bytes (`half_in_place`); any other dtype change is the host conversion (`convert_into`). The current device is the
+    caller's to set."""
+    on_device = nbx_dtype == DType.bfloat16 and target_dtype == DType.float16
+    if nbx_dtype == target_dtype or on_device:
+        arr = np.frombuffer(raw, dtype=np.uint16 if nbx_dtype == DType.bfloat16 else np_dtype)
     else:
-        arr = np.frombuffer(raw, dtype=np_dtype).reshape(shape)
-        arr = np.ascontiguousarray(arr)
-        if (nbx_dtype == DType.float32
-              and target_dtype == DType.float16):
-            # fp32 → fp16 downcast. Required when an encoder ships
-            # fp32 on disk (PixArt T5, SDXL text_encoder_2, ...)
-            # but the compute path wants fp16. Native's
-            # WeightLoader(torch_dtype=fp16) does this implicitly;
-            # triton needs to do it explicitly so arena sizing
-            # and the kernel-side dtype agree.
-            arr = cast(arr, np.float16, io)
-            final_dtype = DType.float16
-        elif (nbx_dtype == DType.float32
-              and target_dtype == DType.bfloat16):
-            # fp32 → bf16, rounded to nearest even.
-            arr = to_bf16_bits(arr, io)
-            final_dtype = DType.bfloat16
-        elif target_dtype != nbx_dtype:
-            # fp16 → bf16, rounded to nearest even (fp16 → fp32 is exact).
-            arr = to_bf16_bits(arr, io)
-            final_dtype = target_dtype
-        else:
-            final_dtype = target_dtype
-
-    arr, strides = host_weight_layout(arr, krsc)
-    arr_bytes = arr.nbytes
-    ptr = arena.alloc(arr_bytes)
-    DeviceAllocator.memcpy(ptr, arr.ctypes.data, arr_bytes, kind=1)  # H2D
-
-    # Create Tensor wrapping the arena sub-allocation (KRSC: the logical shape over
-    # the channels-innermost memory)
-    return Tensor(ptr, shape, strides, final_dtype, 'cuda',
-                     owns_data=False, device_idx=target_dev)
+        arr = convert_into(raw, nbx_dtype, target_dtype, np.empty(numel(shape) * itemsize(target_dtype), np.uint8),
+                           io).view(np.uint16 if target_dtype == DType.bfloat16 else _NUMPY_OF[target_dtype])
+    arr, strides = host_weight_layout(arr.reshape(shape), krsc)
+    ptr = arena.alloc(arr.nbytes)
+    DeviceAllocator.memcpy(ptr, arr.ctypes.data, arr.nbytes, kind=1)  # H2D
+    if on_device:
+        half_in_place(ptr, arr.size, target_dev)
+    return Tensor(ptr, shape, strides, target_dtype, 'cuda', owns_data=False, device_idx=target_dev)
 
 
 #: numpy's dtype for a stored safetensors dtype (bfloat16: none, read as its bits)
@@ -584,16 +523,14 @@ _NUMPY_OF = {nbx: np_dtype for np_dtype, nbx, _ in SF_DTYPE_INFO.values()}
 def held_form(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: DType, io):
     """A weight's stored bytes in the form a streamed piece held in host RAM keeps them: (bytes, dtype, numpy dtype)
     that `place_in_arena` places to the very bytes it places from the stored ones. The host conversions are the
-    placement's own, made once here (fp32 -> half by `cast`, fp32 or fp16 -> bfloat16 by `to_bf16_bits`), so the held
+    placement's own, made once here (`convert_into`: fp32 -> half, fp32 or fp16 -> bfloat16), so the held
     bytes are the bytes the device receives; bfloat16 under a float16 compute stays as stored (the placement widens it
     on the device, `half_in_place`), and a weight stored in its compute dtype stays as read. The host holds what the
     plan priced (the compute dtype's bytes) and the device gets the disk path's bytes."""
     if nbx_dtype == target_dtype or nbx_dtype == DType.bfloat16:
         return raw, nbx_dtype, np_dtype
-    arr = np.frombuffer(raw, dtype=np_dtype).reshape(shape)
-    if target_dtype == DType.float16:
-        return cast(arr, np.float16, io).reshape(-1).view(np.uint8), DType.float16, np.float16
-    return to_bf16_bits(arr, io).reshape(-1).view(np.uint8), DType.bfloat16, None
+    held = convert_into(raw, nbx_dtype, target_dtype, np.empty(numel(shape) * itemsize(target_dtype), np.uint8), io)
+    return held, target_dtype, _NUMPY_OF[target_dtype]
 
 
 def place_held(held: Dict[str, tuple], device_idx: int, targets: Mapping[str, DType],
@@ -620,9 +557,9 @@ def place_held(held: Dict[str, tuple], device_idx: int, targets: Mapping[str, DT
 
 
 def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: WeightArenas, held_dtype,
-                     devices: Mapping[str, int], default_device: int, host_keys: Set[str] = frozenset(),
-                     only: Optional[Set[str]] = None, krsc: Optional[Set[str]] = None,
-                     keep: Optional[Dict[str, tuple]] = None,
+                     devices: Mapping[str, int], default_device: int, chunk_bytes: int, slots: int,
+                     host_keys: Set[str] = frozenset(), only: Optional[Set[str]] = None,
+                     krsc: Optional[Set[str]] = None, keep: Optional[Dict[str, tuple]] = None,
                      weights: Optional[Dict[str, Tensor]] = None) -> Dict[str, Tensor]:
     """Read the tensors of one safetensors shard into `arenas` (`WeightArenas`): every tensor of `header` (its parsed
     JSON header; `data_offset` the byte where its data starts), or the ones in `only`. Returns {name: Tensor},
@@ -634,38 +571,89 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     * `host_keys` - the tensors that stay in page-locked host memory (`arenas.host`), at their held dtype;
     * `krsc` - the convolution weights laid out channels-innermost (`host_weight_layout`);
     * `keep` - when given, each device tensor's bytes are also kept there in the form a host copy is read in
-      (`held_form`), as (bytes, shape, dtype).
-    `reader` is the application's `nbxtensor.io.reader.Reader` (`read_bytes` and its `io` pool). A dtype outside the
-    format's table is refused by name."""
-    from nbxtensor import device as _device
+      (`held_form`), as (bytes, shape, dtype);
+    * `chunk_bytes`, `slots` - the read size and the staging ring's depth of the direct reader (`io.direct`).
+    `reader` is the application's `nbxtensor.io.reader.Reader` (`read_bytes` and its `io` pool).
+
+    The file is never mapped (`io.direct`): the header's ranges are checked first (`direct.ShardLayout`, every refusal
+    by name, a dtype the format table lacks among them when a load asks for it), then the tensors are read in runs of
+    adjacent byte ranges. A host-held tensor lands in its slice of the page-locked block straight from the read (read
+    into it when alone in its run and held as stored, else converted into it by `convert_into`). A device tensor goes
+    through the card's staging ring, or straight into its bytes on a card that draws on host memory; a tensor kept for
+    the host (`keep`) or laid out channels-innermost (`krsc`) is placed whole from its run's host buffer
+    (`place_in_arena`)."""
+    from nbxtensor.io import direct as _direct
+    layout = _direct.ShardLayout(path, header, data_offset)
+    keys = [k for k in layout.entries if only is None or k in only]
+    held = {k: held_dtype(layout.dtype_of(k)) for k in keys}
+    bound = _direct.read_bound(max((layout.entries[k].nbytes for k in keys), default=1), chunk_bytes)
+    _direct._positive(slots, "a staging ring")
     out = weights if weights is not None else {}
-    with open(path, "rb") as f:
-        for key, info in header.items():
-            if key == "__metadata__":
-                continue
-            if only is not None and key not in only:
-                continue
-            sf_dtype = info["dtype"]
-            shape = tuple(info["shape"])
-            start, end = info["data_offsets"]
-            dtype_info = SF_DTYPE_INFO.get(sf_dtype)
-            if dtype_info is None:
-                raise RuntimeError(f"Unknown safetensors dtype: {sf_dtype}")
-            np_dtype, nbx_dtype, _ = dtype_info
-            raw = reader.read_bytes(f.fileno(), data_offset + start, end - start)
-            target_dtype = held_dtype(nbx_dtype)
-            if key in host_keys:
-                out[key] = load_to_pinned_host(raw, shape, nbx_dtype, target_dtype, reader.io, arenas.host)
-                continue
-            if keep is not None:
-                raw, nbx_dtype, np_dtype = held_form(raw, shape, nbx_dtype, np_dtype, target_dtype, reader.io)
-                keep[key] = (raw, shape, nbx_dtype)
-            dev = devices.get(key)
-            dev = default_device if dev is None else dev
-            _device.select(dev)
-            out[key] = place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype, bool(krsc) and key in krsc,
-                                      arenas.devices[dev], dev, reader.io)
+    krsc = krsc or set()
+    host = [k for k in keys if k in host_keys]
+    whole = [k for k in keys if k not in host_keys and (keep is not None or k in krsc)]
+    staged = [k for k in keys if k not in host_keys and k not in set(whole)]
+    fd = _direct._open(layout.path)
+    try:
+        ld = _direct._Load(fd, layout, held, bound, reader)
+        dests = {k: _host_destination(layout.entries[k].shape, held[k], arenas.host) for k in host}
+        _direct._into_host_memory(ld, [k for k in host if dests[k].numel()],
+                                  lambda k: _host_array(dests[k].data_ptr(), dests[k].nbytes()))
+        out.update(dests)
+        _place_whole(ld, whole, arenas, devices, default_device, krsc, keep, out)
+        by_device: Dict[int, list] = {}
+        for k in staged:
+            by_device.setdefault(default_device if devices.get(k) is None else devices[k], []).append(k)
+        for dev, ks in by_device.items():
+            card = _direct._Card(dev)
+            card.select()
+            ptrs: Dict[str, int] = {}
+
+            def dest(k, arena=arenas.devices[dev], ptrs=ptrs):
+                if k not in ptrs:
+                    ptrs[k] = arena.alloc(_direct._held_nbytes(ld, k))
+                return ptrs[k]
+
+            _direct._to_card(ld, ks, card, slots, dest)
+            for k in ks:
+                shape = layout.entries[k].shape
+                out[k] = Tensor(dest(k), shape, contiguous_strides(shape), held[k], 'cuda', owns_data=False,
+                                device_idx=dev)
+    finally:
+        os.close(fd)
     return out
+
+
+def _place_whole(ld, keys, arenas, devices, default_device, krsc, keep, out) -> None:
+    """Device tensors placed one by one from their run's host buffer (`place_in_arena`), each kept in its `held_form`
+    when `keep` is given. A tensor whose held form is its stored bytes and one converted on the host are read in runs
+    apart, so a kept view holds no converted tensor's raw bytes."""
+    from nbxtensor import device as _device
+    from nbxtensor.io import direct as _direct
+    as_read = [k for k in keys if ld.held[k] == ld.stored(k) or ld.stored(k) == DType.bfloat16]
+    for group in (as_read, [k for k in keys if k not in set(as_read)]):
+        for run in _direct.coalesce(ld.layout, group, ld.bound):
+            buf = ld.read(run.begin, run.end)
+            for k in run.keys:
+                e = ld.layout.entries[k]
+                raw, stored, np_dtype = buf[e.begin - run.begin:e.end - run.begin], e.dtype, _NUMPY_OF[e.dtype]
+                if keep is not None:
+                    raw, stored, np_dtype = held_form(raw, e.shape, stored, np_dtype, ld.held[k], ld.reader.io)
+                    keep[k] = (raw, e.shape, stored)
+                dev = default_device if devices.get(k) is None else devices[k]
+                _device.select(dev)
+                out[k] = place_in_arena(raw, e.shape, stored, np_dtype, ld.held[k], k in krsc, arenas.devices[dev],
+                                        dev, ld.reader.io)
+            del buf
+    for k in keys:                                  # an empty tensor has no bytes to read
+        if k not in out:
+            e = ld.layout.entries[k]
+            empty = np.empty(0, np.uint8)
+            if keep is not None:
+                keep[k] = (empty, e.shape, ld.held[k])
+            dev = default_device if devices.get(k) is None else devices[k]
+            out[k] = place_in_arena(empty, e.shape, ld.held[k], _NUMPY_OF[ld.held[k]], ld.held[k], k in krsc,
+                                    arenas.devices[dev], dev, ld.reader.io)
 
 
 __all__ = [
@@ -676,7 +664,7 @@ __all__ = [
     "ShardSource",
     "ShardStack",
     "bf16_abs_maxima",
-    "cast",
+    "convert_into",
     "concat_shards",
     "fp16_range_scan",
     "half_in_place",
@@ -691,5 +679,4 @@ __all__ = [
     "spans",
     "split_across_workers",
     "stack_shards",
-    "to_bf16_bits",
 ]

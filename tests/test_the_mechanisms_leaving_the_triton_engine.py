@@ -187,6 +187,7 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
     from nbxtensor import memory as M
     from nbxtensor.dtype.convert import f32_to_bf16_bits
     from nbxtensor.io.reader import Reader
+    from nbxtensor.errors import ReadRefused
     from nbxtensor.io.safetensors import load_into_arenas
     rng = np.random.default_rng(1927)
     f32 = rng.standard_normal((3, 4, 5)).astype(np.float32)
@@ -207,7 +208,7 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
     m.reserve_host(1 << 12)
     m.allocate()
     w = load_into_arenas(str(path), hdr, 8 + len(hj), reader=Reader(2), arenas=m,
-                         held_dtype=lambda s: held.get(s, s), devices={}, default_device=0,
+                         held_dtype=lambda s: held.get(s, s), devices={}, default_device=0, chunk_bytes=4096, slots=2,
                          host_keys={"d.host"}, only={"a.f32", "b.f16", "c.i64", "d.host"})
     assert sorted(w) == ["a.f32", "b.f16", "c.i64", "d.host"]
     assert w["a.f32"].nbx_dtype == DType.float16 and w["a.f32"]._device == "cuda"
@@ -220,6 +221,6 @@ def test_load_into_arenas_places_each_tensor_at_its_held_dtype(tmp_path):
     m = M.weight_arenas()
     m.reserve(0, 1 << 12)
     m.allocate()
-    with pytest.raises(RuntimeError, match="Unknown safetensors dtype: Q7"):
+    with pytest.raises(ReadRefused, match="stores 'z' as 'Q7'"):
         load_into_arenas(str(path), bad, 8 + len(hj), reader=Reader(1), arenas=m, held_dtype=lambda s: s,
-                         devices={}, default_device=0, only={"z"})
+                         devices={}, default_device=0, chunk_bytes=4096, slots=2, only={"z"})
