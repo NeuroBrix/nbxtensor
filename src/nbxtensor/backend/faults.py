@@ -19,12 +19,14 @@ KERNEL_FAULTS = frozenset({700, 714, 715, 716, 717, 718, 719})
 class DeviceStatusError(RuntimeError):
     """A device runtime or driver call that answered a non-zero status: the call's name (`call`) and the status
     (`status`) kept as values, so a caller tells a kernel's fault (`KERNEL_FAULTS`) from any other refusal without
-    reading the text."""
+    reading the text; the library primitive that made the call (`primitive`) and the backend (`backend`) when known."""
 
-    def __init__(self, message: str, call: str, status: int):
-        """The error of `call` answering `status`, said as `message`."""
+    def __init__(self, message: str, call: str, status: int, *, primitive: str | None = None,
+                 backend: str | None = None):
+        """The error of `call` answering `status`, said as `message`, made by `primitive` on `backend`."""
         super().__init__(message)
         self.call, self.status = call, int(status)
+        self.primitive, self.backend = primitive, backend
 
     def kernel_fault(self) -> bool:
         """Whether the status is one a kernel's own execution raises (`KERNEL_FAULTS`)."""

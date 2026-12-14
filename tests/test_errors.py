@@ -34,6 +34,7 @@ def test_errors_exports_all_named_classes_without_error_suffix() -> None:
         "DTypeRefused",
         "DeviceRefused",
         "NotOnThisBackend",
+        "ClosedEventRefused",
     }
     assert set(errors.__all__) == expected
     for name in expected:
