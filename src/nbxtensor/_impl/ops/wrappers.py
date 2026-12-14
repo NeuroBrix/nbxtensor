@@ -84,8 +84,8 @@ def _announce_floor_over_ceiling(clamped, taken, floor) -> None:
 def _autotune_headroom_guard(launch):
     """Wrap an autotuned kernel launch (`kernel[grid]`) against the ONE
     device allocation the engine does not own: the Triton autotuner's
-    benchmark buffer (its L2-flush cache, a 256 MiB torch allocation,
-    taken once per never-seen key). On an edge row the allocator pool
+    benchmark buffer (its cache-flush scratch, sized from the device file's
+    last-level cache and taken at the device's first bench). On an edge row the allocator pool
     and the deferred dead-tensor queues may hold the headroom that
     allocation needs - the pool flushes on OUR malloc failures only.
     On an out-of-memory failure of the launch, return the pool to the

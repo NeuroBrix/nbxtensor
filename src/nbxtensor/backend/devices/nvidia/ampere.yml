@@ -36,6 +36,9 @@ sdpa_thresholds:
     num_warps: 4
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA A100
+  # Tensor Core GPU Architecture whitepaper: 40 MB L2 (GA102 6 MB); the class's largest.
+  last_level_cache_bytes: 41943040
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null

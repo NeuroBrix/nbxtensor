@@ -358,8 +358,8 @@ def exclude_slow_candidates(bench, say=None, candidate: str = "a candidate"):
 #
 # `bench_would_swap` (launcher) refuses to bench a KEY whose ARGUMENTS alone
 # exceed available memory. But a sweep tries CONFIGS, and a config allocates
-# more than the arguments: Triton's L2-flush bench scratch (a 256 MiB torch
-# buffer per never-seen key) plus the compiled kernel's own global/profile
+# more than the arguments: the bench's flush scratch (sized from the device
+# file's last-level cache, allocated once per device) plus the compiled kernel's own global/profile
 # scratch. A config whose full footprint exceeds what remains is caught only
 # AFTER it has run and grown the swap. This door estimates the footprint and
 # excludes such a config BEFORE the spend -- the threadgroup-budget door
@@ -371,8 +371,6 @@ def exclude_slow_candidates(bench, say=None, candidate: str = "a candidate"):
 # would let a swapping config through, so unknown scratch is treated as its
 # declared size and a safety margin is added, never subtracted.
 
-#: Triton's L2-flush bench buffer, allocated once per never-seen key.
-_BENCH_SCRATCH_BYTES = 256 * 1024 * 1024
 #: A fraction of available kept free so the estimate's own slack cannot tip
 #: the machine over. Not a tuned magic number -- a headroom, stated.
 _FOOTPRINT_MARGIN = 0.10
@@ -382,7 +380,8 @@ def config_footprint_fits(arg_bytes: int, config_scratch_bytes: int = 0,
                           available_mb: "float | None" = None):
     """(fits, available_mb, footprint_mb) for one candidate config.
 
-    footprint = arguments + the kernel's own scratch + the bench L2 buffer.
+    footprint = arguments + the kernel's own scratch + the bench flush scratch
+    still to allocate (`launcher.bench_flush_to_allocate`, the size `do_bench` allocates).
     Compared to available memory less a margin. `available_mb` defaults to the
     live `core.host_memory` reading (Prism's source). An unreadable platform
     (None) fits everything and says nothing -- it adds no policy of its own.
@@ -396,7 +395,8 @@ def config_footprint_fits(arg_bytes: int, config_scratch_bytes: int = 0,
             available_mb = None
     if available_mb is None:
         return True, None, None
-    footprint = int(arg_bytes) + int(config_scratch_bytes) + _BENCH_SCRATCH_BYTES
+    from nbxtensor.backend.launcher import bench_flush_to_allocate
+    footprint = int(arg_bytes) + int(config_scratch_bytes) + bench_flush_to_allocate()
     usable = available_mb * (1.0 - _FOOTPRINT_MARGIN) * 2 ** 20
     return footprint <= usable, available_mb, footprint / 2 ** 20
 

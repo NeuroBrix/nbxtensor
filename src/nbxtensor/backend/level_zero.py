@@ -489,6 +489,18 @@ class LevelZeroRuntime:
                     "zeDeviceGetComputeProperties")
         return props
 
+    def cache_size(self, index: Optional[int] = None) -> Optional[int]:
+        """The largest cache zeDeviceGetCacheProperties reports for the device, in bytes; None when it reports none."""
+        n = ctypes.c_uint32(0)
+        self._check(self.lib.zeDeviceGetCacheProperties(self.device(index), ctypes.byref(n), None),
+                    "zeDeviceGetCacheProperties")
+        if not n.value:
+            return None
+        caches = (_CacheProps * n.value)(*[_CacheProps(stype=_ST_DEVICE_CACHE_PROPERTIES) for _ in range(n.value)])
+        self._check(self.lib.zeDeviceGetCacheProperties(self.device(index), ctypes.byref(n), caches),
+                    "zeDeviceGetCacheProperties")
+        return max(int(c.cacheSize) for c in caches) or None
+
     def cache_line_size(self, index: Optional[int] = None) -> Optional[int]:
         """The device's cache line in bytes, asked through `ZE_extension_device_cache_line_size`
         (`ze_device_cache_line_size_ext_t` chained to the first `ze_device_cache_properties_t` of
