@@ -1737,7 +1737,10 @@ class DeviceAllocator:
         if fn_name is None:
             raise NotOnThisBackend(f"{primitive}: the backend table of {_rt.gpu_backend()!r} has no {key!r} entry")
         ret = getattr(_rt.gpu_runtime(), fn_name)(*args)
-        if ret not in (None, 0):
+        if not isinstance(ret, int):
+            # every driver entry answers an integer status; one that answers nothing has not said it succeeded
+            raise TypeError(f"{primitive}: {fn_name} answered {ret!r}, not a status, on backend {_rt.gpu_backend()!r}")
+        if ret != 0:
             DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
             from nbxtensor.backend.faults import DeviceStatusError
             backend = _rt.gpu_backend()

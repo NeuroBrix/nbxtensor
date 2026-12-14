@@ -71,15 +71,26 @@ def backend(monkeypatch):
 
 
 @pytest.mark.parametrize("primitive", sorted(_CALLS))
-def test_a_driver_status_other_than_zero_raises_by_name(backend, primitive):
+def test_a_driver_status_other_than_zero_raises_by_name(backend, primitive, monkeypatch):
     key, call = _CALLS[primitive]
     drv = backend(rc=719)
+    cleared = []
+    monkeypatch.setattr(DA, "clear_last_error", staticmethod(lambda: cleared.append(True)))
     with pytest.raises(DeviceStatusError) as err:
         call()
     assert (err.value.primitive, err.value.call, err.value.status, err.value.backend) == (
         primitive, f"drv_{key}", 719, "standin")
     assert primitive in str(err.value) and "standin" in str(err.value)
     assert [name for name, _a in drv.log] == [f"drv_{key}"]
+    assert cleared == [True], "a refused status clears the sticky last error before raising"
+
+
+@pytest.mark.parametrize("primitive", sorted(_CALLS))
+def test_a_driver_entry_that_answers_no_status_is_refused_by_name(backend, primitive):
+    key, call = _CALLS[primitive]
+    backend(rc=None)
+    with pytest.raises(TypeError, match=f"{primitive}: drv_{key} answered None, not a status"):
+        call()
 
 
 @pytest.mark.parametrize("primitive", sorted(_CALLS))
