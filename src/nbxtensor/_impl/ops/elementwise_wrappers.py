@@ -1280,12 +1280,13 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
 # DTYPE CONVERSION WRAPPER
 # ===========================================================================
 
-def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None) -> Tensor:
+def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None, saturate: bool = False) -> Tensor:
     """bfloat16 patterns (a 2-byte integer tensor holding the raw bits) to float16 on the device: the one device
     conversion of the pair, through float32 (`ops/dtype_convert.bf16_to_fp16_kernel`).
 
     `out`: a float16 tensor of the same number of elements to write into - the SAME buffer as `src` converts in
-    place (both are two bytes an element, and each element is read before it is written); none: a new tensor."""
+    place (both are two bytes an element, and each element is read before it is written); none: a new tensor.
+    `saturate`: past the fp16 range held at +-65504, the host rule's (`dtype.convert.bf16_bits_to_f16`)."""
     N = src.numel()
     dst = out if out is not None else _nt.empty(src._shape, DType.float16,
                                                      device=f"{_gpu_backend()}:{src._device_idx}")
@@ -1294,7 +1295,8 @@ def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None) -> Tensor:
                          f"with {dst.numel()}")
     set_device(src)
     _m = _ew_meta(N)
-    bf16_to_fp16_kernel[_ew_grid(N, _m)](src, dst, N, BLOCK=_m['BLOCK_SIZE'], num_warps=_m['num_warps'])
+    bf16_to_fp16_kernel[_ew_grid(N, _m)](src, dst, N, BLOCK=_m['BLOCK_SIZE'], SATURATE=bool(saturate),
+                                         num_warps=_m['num_warps'])
     return dst
 
 

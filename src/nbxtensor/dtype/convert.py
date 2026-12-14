@@ -22,6 +22,8 @@ _QUIET_NAN = np.uint16(0x7FC0)
 # The elements one step of the rounding works on: its temporaries are one step's, never the operand's size (a 5.1 GB
 # operand took four full-size uint32 temporaries and the reference Apple Silicon host's certifier to its 14 GB guard, 2026-09-28).
 _STEP = 1 << 18
+# float16's largest finite value, numpy's own figure of the format (65504)
+_F16_MAX = np.float16(np.finfo(np.float16).max)
 
 
 def bf16_bits(a: np.ndarray) -> np.ndarray:
@@ -66,13 +68,22 @@ def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray:
     return (b.astype(np.uint32) << np.uint32(16)).view(np.float32).reshape(b.shape)
 
 
-def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndarray:
+def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturate: bool = False) -> np.ndarray:
     """bfloat16 patterns narrowed to float16, exactly as widening to float32 then numpy's float32 -> float16 cast
     (round to nearest even; past the float16 range: infinity). `out`, when given, is a float16 array of the same
-    number of elements the result is written into (a caller splitting the work across workers passes spans)."""
+    number of elements the result is written into (a caller splitting the work across workers passes spans).
+    `saturate`: a value past the float16 range, an infinity included, is held at +-65504 instead, clamped once
+    converted, in float16, where 65504 is exact (in bfloat16 the bound rounds to 65536, which converts to an
+    infinity); a NaN stays a NaN. The weight loaders narrow with it (`nbxtensor.io`)."""
     src = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
     dst = np.empty(src.shape, dtype=np.float16) if out is None else out.reshape(-1)
-    np.copyto(dst, (src.astype(np.uint32) << np.uint32(16)).view(np.float32), casting="unsafe")
+    wide = (src.astype(np.uint32) << np.uint32(16)).view(np.float32)
+    if saturate:
+        with np.errstate(over="ignore"):                       # the infinities an overflow makes are clamped next
+            np.copyto(dst, wide, casting="unsafe")
+        np.clip(dst, -_F16_MAX, _F16_MAX, out=dst)            # np.clip keeps a NaN
+    else:
+        np.copyto(dst, wide, casting="unsafe")
     return dst.reshape(np.shape(bits)) if out is None else out
 
 
