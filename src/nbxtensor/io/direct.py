@@ -42,7 +42,7 @@ device kernel's `SATURATE`).
 
 GPUDirect Storage: `direct_storage_status(path)` says whether the platform could read `path` straight into device
 memory by cuFile and, when not, the named reason. No cuFile read path is written: a staged load logs the status once
-per mount and reads by positioned reads into the ring.
+per file system type and reads by positioned reads into the ring.
 
 Torch-free; numpy and the library's allocator only.
 """
@@ -146,7 +146,6 @@ class ShardLayout:
         if data_start is None:
             raise ReadRefused(f"ZERO FALLBACK: {self.path}: a header given without the byte its payload starts at")
         self.data_start = int(data_start)
-        self.metadata = header.get("__metadata__")
         self.entries: Dict[str, Entry] = {}
         for key, meta in header.items():
             if key == "__metadata__":
@@ -474,16 +473,18 @@ def _staged(ld: _Load, keys: List[str], card, slots: int, dest: Callable[[str], 
             for lo in range(run.begin, run.end, ld.bound):         # one chunk, or a lone tensor cut at the bound
                 hi = min(lo + ld.bound, run.end)
                 i = ring.take()
-                ld.read(lo, hi, ring.view(i, hi - lo))
-                for k in run.keys:
-                    e = ld.layout.entries[k]
-                    a, b = max(e.begin, lo), min(e.end, hi)
-                    if a < b:
-                        dst = dest(k) + (a - e.begin)
-                        card.upload(dst, ring.ptrs[i] + (a - lo), b - a)
-                        if ld.held[k] != e.dtype:
-                            card.half_in_place(dst, (b - a) // dtype_size(e.dtype))
-                ring.release(i)
+                try:                    # the event after the slot's copies is recorded even when a call raises
+                    ld.read(lo, hi, ring.view(i, hi - lo))
+                    for k in run.keys:
+                        e = ld.layout.entries[k]
+                        a, b = max(e.begin, lo), min(e.end, hi)
+                        if a < b:
+                            dst = dest(k) + (a - e.begin)
+                            card.upload(dst, ring.ptrs[i] + (a - lo), b - a)
+                            if ld.held[k] != e.dtype:
+                                card.half_in_place(dst, (b - a) // dtype_size(e.dtype))
+                finally:
+                    ring.release(i)
         step = _step(ld, on_host)
         for run in coalesce(ld.layout, on_host, step):
             for lo in range(run.begin, run.end, step):
@@ -495,9 +496,11 @@ def _staged(ld: _Load, keys: List[str], card, slots: int, dest: Callable[[str], 
                     if a < b:
                         o, o_end = _held_offset(ld, k, a), _held_offset(ld, k, b)
                         i = ring.take()
-                        convert_into(buf[a - lo:b - lo], e.dtype, ld.held[k], ring.view(i, o_end - o), io)
-                        card.upload(dest(k) + o, ring.ptrs[i], o_end - o)
-                        ring.release(i)
+                        try:
+                            convert_into(buf[a - lo:b - lo], e.dtype, ld.held[k], ring.view(i, o_end - o), io)
+                            card.upload(dest(k) + o, ring.ptrs[i], o_end - o)
+                        finally:
+                            ring.release(i)
                 del buf
     finally:
         ring.close()
@@ -514,12 +517,23 @@ def _to_card(ld: _Load, keys: List[str], card, slots: int, dest: Callable[[str],
 
 
 def _held_map(layout: ShardLayout, keys: List[str], hold_as: Optional[Callable[[DType], DType]]) -> Dict[str, DType]:
-    held = {}
+    """{key: held DType} of `keys` under `hold_as` (None: as stored), checked before any byte is read: a held dtype
+    that is not a DType, and a (stored, held) pair the library cannot convert (`safetensors.convert_into`; each pair
+    checked once, an empty tensor's included), are refused by name."""
+    from nbxtensor.io.safetensors import _converter
+    held, checked = {}, set()
     for k in keys:
         stored = layout.dtype_of(k)
         held[k] = stored if hold_as is None else hold_as(stored)
         if not isinstance(held[k], DType):
             raise ReadRefused(f"ZERO FALLBACK: hold_as({stored!r}) for {k!r} gave {held[k]!r}, not a DType")
+        if (stored, held[k]) not in checked:
+            try:
+                _converter(stored, held[k])
+            except ValueError as e:
+                raise ReadRefused(f"ZERO FALLBACK: {layout.path} stores {k!r} as {stored!r}, to be held as "
+                                  f"{held[k]!r}: the library has no conversion of that pair") from e
+            checked.add((stored, held[k]))
     return held
 
 

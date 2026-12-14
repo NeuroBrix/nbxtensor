@@ -12,7 +12,7 @@ chunk overflowing its slot, a slot reused before its copies ran - RED on the byt
 import numpy as np
 import pytest
 
-from _direct_card import HostCard, RecordingReader, device_bytes, write_safetensors
+from _direct_card import EDGES, HostCard, RecordingReader, device_bytes, edge_bits, write_safetensors
 from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io import read_safetensors
@@ -172,23 +172,34 @@ def test_an_empty_tensor_is_returned_with_its_shape(tmp_path):
 
 
 @pytest.mark.parametrize("chunk", [4096, 1 << 20])
-def test_on_the_card_the_staged_read_is_the_reference_reader_s_bytes(model, bf16_file, needs_device, chunk):
+def test_on_the_card_the_staged_read_is_the_reference_reader_s_bytes(model, bf16_file, needs_device, tmp_path,
+                                                                     chunk):
     """The real card (`direct._Card`: page-locked slots, non-blocking uploads, events, the saturating device
-    narrowing), read back after a device synchronize."""
+    narrowing), read back after a device synchronize, on the backend the machine has (`device.gpu_backend()`). The
+    bfloat16 edges (past 65504, +-inf, NaN; `_direct_card.EDGES`) are narrowed by the device kernel itself
+    (`safetensors.half_in_place`): without its saturation they land as infinities."""
     from nbxtensor import device
     from nbxtensor.io import Reader
+    on_card = f"{device.gpu_backend()}:0"
     reader = Reader(2)
     try:
         for code in ("F32", "F16", "I64", "BOOL"):
             path, want = model[code]
-            got = read_safetensors(path, device="cuda:0", reader=reader, chunk_bytes=chunk, slots=2)
+            got = read_safetensors(path, device=on_card, reader=reader, chunk_bytes=chunk, slots=2)
             device.synchronize()
             assert {k: t.numpy().tobytes() for k, t in got.items()} == want
         bf_path, bf = bf16_file
-        got = read_safetensors(bf_path, device="cuda:0", reader=reader, chunk_bytes=chunk, slots=2,
+        got = read_safetensors(bf_path, device=on_card, reader=reader, chunk_bytes=chunk, slots=2,
                                hold_as=_held_rule)
         device.synchronize()
         for k, t in got.items():
             assert t.numpy().tobytes() == bf16_bits_to_f16(np.frombuffer(bf[k], np.uint16), saturate=True).tobytes()
+        edges = tmp_path / "edges.safetensors"
+        write_safetensors(edges, {"w": ("BF16", (edge_bits().size,), edge_bits().tobytes())})
+        got = read_safetensors(edges, device=on_card, reader=reader, chunk_bytes=chunk, slots=2, hold_as=_held_rule)
+        device.synchronize()
+        held = got["w"].numpy().view(np.float16).reshape(-1)
+        assert held[:len(EDGES)].tolist() == list(EDGES.values())
+        assert np.isnan(held[len(EDGES):]).all()
     finally:
         reader.close()

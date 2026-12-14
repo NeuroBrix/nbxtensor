@@ -2,7 +2,8 @@
 slots of the bound's size, taken in turn; before a slot is written again (a read straight into it, or a host conversion
 into it) the event recorded after its last copies is waited; the read of the next chunk is issued before the previous
 chunk's copies are waited (the overlap the ring is for); when the load returns every event was waited and every slot
-given back. The stand-in card (`_direct_card.HostCard`) runs an upload only when an event after it is waited, so a slot
+given back, a load that raises after an upload included; a chunk larger than a slot is refused by name. The stand-in
+card (`_direct_card.HostCard`) runs an upload only when an event after it is waited, so a slot
 written early would also land wrong bytes.
 
 What this test would do if the code were wrong: a slot taken without waiting its event, one event for several slots,
@@ -108,3 +109,54 @@ def test_a_failed_load_gives_its_slots_back(tmp_path):
         read_safetensors(path, device="cuda:0", reader=reader, chunk_bytes=8192, slots=2, _card=card)
     reader.close()
     assert set(card.events) == card.waited and len(card.freed) == 2
+
+
+@pytest.mark.parametrize("raising, code, held", [("half_in_place", "BF16", DType.float16),
+                                                 ("upload", "BF16", DType.bfloat16),
+                                                 ("upload", "F32", DType.bfloat16)],
+                         ids=["narrowing", "upload-as-stored", "upload-converted-on-the-host"])
+def test_a_raise_after_an_upload_still_records_the_slot_s_event(tmp_path, raising, code, held):
+    """The narrowing (bfloat16 held as float16), or the second upload once queued, raises: the slot's event is still
+    recorded, so the ring is freed only once that event was waited and every queued copy ran (a slot freed with a
+    copy in flight would be read after it was given back). Both loops of the staged load: as stored, and converted on
+    the host into the slot (float32 held as bfloat16)."""
+    from nbxtensor.dtype.convert import f32_to_bf16_bits
+    path = tmp_path / "w.safetensors"
+    v = np.arange(64, dtype=np.float32)
+    raw = f32_to_bf16_bits(v).tobytes() if code == "BF16" else v.tobytes()
+    write_safetensors(path, {"a": (code, (64,), raw), "b": (code, (64,), raw)})
+
+    class Raising(HostCard):
+        def upload(self, dst, src, nbytes):
+            super().upload(dst, src, nbytes)
+            if raising == "upload" and sum(e[0] == "upload" for e in self.log) == 2:
+                raise RuntimeError("the card refused")
+
+        def half_in_place(self, ptr, count):
+            if raising == "half_in_place":
+                raise RuntimeError("the card refused")
+            super().half_in_place(ptr, count)
+
+    card = Raising()
+    reader = RecordingReader(card)
+    with pytest.raises(RuntimeError, match="the card refused"):
+        read_safetensors(path, device="cuda:0", reader=reader, chunk_bytes=128, slots=2, _card=card,
+                         hold_as=lambda d: held)
+    reader.close()
+    kinds = [e[0] for e in card.log]
+    last_upload = len(kinds) - 1 - kinds[::-1].index("upload")
+    assert "record" in kinds[last_upload:kinds.index("free")]
+    assert set(card.events) == card.waited and card._done == len(card.queue) and len(card.freed) == 2
+
+
+def test_a_view_past_a_slot_s_size_is_refused_by_name():
+    from nbxtensor.errors import ReadRefused
+    from nbxtensor.io.direct import _Ring
+    card = HostCard()
+    ring = _Ring(card, 1, 4096)
+    try:
+        assert ring.view(0, 4096).nbytes == 4096
+        with pytest.raises(ReadRefused, match="4097 bytes into a 4096-byte staging slot"):
+            ring.view(0, 4097)
+    finally:
+        ring.close()

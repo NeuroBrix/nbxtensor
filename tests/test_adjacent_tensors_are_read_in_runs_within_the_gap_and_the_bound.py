@@ -3,14 +3,19 @@ tensor joins the run before it when it starts at most `gap` bytes (`MERGE_GAP`, 
 run stays within the bound; a tensor larger than the bound is a run of its own; an empty tensor reads nothing. The
 bound (`read_bound`) is the caller's read size, never above the largest tensor read, rounded up to 4096. A load reads
 each run in one read of the weight reader; on the host a tensor held as stored and one converted are read in runs
-apart, so no view keeps a converted tensor's raw bytes.
+apart, so no view keeps a converted tensor's raw bytes; a kept tensor that starts off its element in its run's buffer
+is viewed over an aligned copy. On a card that draws on host memory a tensor alone in its run and held as stored is read
+straight into its own bytes.
 
-What this test would do if the code were wrong: a gap of 64 KiB + 1 joined, one of 64 KiB split, a run past the bound,
-a tensor read twice, the bound left above the largest tensor or not a multiple of 4096 - RED."""
+What this test would do if the code were wrong: a gap of 64 KiB + 1 joined, one of 64 KiB split, a run past the bound
+or one exactly at it split, a tensor read twice, the bound left above the largest tensor or not a multiple of 4096, a
+view off its element's alignment, a lone tensor read through a buffer of the reader's - RED."""
+import ctypes
+
 import numpy as np
 import pytest
 
-from _direct_card import RecordingReader, write_safetensors
+from _direct_card import HostCard, RecordingReader, write_safetensors
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io import read_safetensors
 from nbxtensor.io.direct import MERGE_GAP, READ_ALIGN, ShardLayout, coalesce, read_bound
@@ -77,3 +82,45 @@ def test_kept_and_converted_tensors_are_read_in_runs_apart_on_the_host(tmp_path)
                                                                 (lay.entries["f32"].begin, 32)])
     run = got["f16"]._base.base                     # each kept tensor's base is its slice of its run's one buffer
     assert got["f16b"]._base.base is run and got["f32"]._base is not run and got["f32"]._base.base is not run
+
+
+def test_a_run_exactly_the_bound_is_one_run(tmp_path):
+    lay = _layout(tmp_path, {"a": 3000, "b": 1096, "c": 1}, {})
+    runs = coalesce(lay, list("abc"), max_run=4096)
+    assert [r.keys for r in runs] == [["a", "b"], ["c"]]
+    assert runs[0].end - runs[0].begin == 4096
+
+
+def test_a_kept_tensor_off_its_element_in_its_run_s_buffer_is_copied_to_an_aligned_start(tmp_path):
+    """A 1-byte tensor then a float32 one right after it: in the run's buffer the float32 tensor starts one byte in,
+    off its 4-byte element; its view is made over an aligned copy, with the same bytes."""
+    path = tmp_path / "m.safetensors"
+    w = np.arange(8, dtype=np.float32)
+    write_safetensors(path, {"b": ("U8", (1,), b"\x07"), "w": ("F32", (8,), w.tobytes())})
+    reader = RecordingReader()
+    got = read_safetensors(path, reader=reader, chunk_bytes=1 << 20, slots=1)
+    reader.close()
+    assert len(reader.reads) == 1                                     # one run holds both
+    assert got["w"].data_ptr() % 4 == 0
+    assert np.ctypeslib.as_array((ctypes.c_float * 8).from_address(got["w"].data_ptr())).tolist() == w.tolist()
+    assert ctypes.string_at(got["b"].data_ptr(), 1) == b"\x07"
+
+
+def test_a_lone_tensor_held_as_stored_is_read_straight_into_its_bytes_on_a_unified_card(tmp_path):
+    """No host buffer between the read and the card's bytes: the read lands at the tensor's own address. A tensor
+    converted, or one sharing its run, goes through a buffer of the reader's."""
+    path = tmp_path / "u.safetensors"
+    big = np.arange(5000, dtype=np.float32)
+    small = np.ones(4, np.float16)
+    write_safetensors(path, {"big": ("F32", (5000,), big.tobytes()), "s": ("F16", (4,), small.tobytes())},
+                      gaps={"s": 1 << 17})
+    card = HostCard(unified=True)
+    reader = RecordingReader(card)
+    got = read_safetensors(path, device="cuda:0", reader=reader, chunk_bytes=1 << 20, slots=1, _card=card,
+                           hold_as=lambda d: DType.float32)
+    reader.close()
+    lay = ShardLayout(path)
+    landed = dict(zip((o for o, _, _ in reader.reads), reader.outs))
+    assert landed[lay.entries["big"].begin] == got["big"].data_ptr()
+    assert landed[lay.entries["s"].begin] is None                    # float16 held as float32: converted from a buffer
+    assert np.frombuffer(ctypes.string_at(got["big"].data_ptr(), big.nbytes), np.float32).tolist() == big.tolist()

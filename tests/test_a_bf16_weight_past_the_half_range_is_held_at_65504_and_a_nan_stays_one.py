@@ -13,36 +13,15 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from _direct_card import HostCard, RecordingReader, device_bytes, write_safetensors
+from _direct_card import EDGES, HostCard, RecordingReader, device_bytes, edge_bits, write_safetensors
 from nbxtensor.dtype.convert import bf16_bits_to_f16
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.io import read_safetensors
 from nbxtensor.io import safetensors as sf
 
-# bf16 patterns -> the float16 the loaders hold them at
-EDGES = {
-    0x477F: 65280.0,           # the largest bf16 below the fp16 bound: exact in fp16
-    0x4780: 65504.0,           # 65536: past the bound, an fp16 infinity once converted -> held at the bound
-    0x477F | 0x8000: -65280.0,
-    0xC780: -65504.0,          # -65536
-    0x7F7F: 65504.0,           # bf16's largest finite (3.39e38)
-    0xFF7F: -65504.0,
-    0x7F80: 65504.0,           # +inf
-    0xFF80: -65504.0,          # -inf
-    0x3F80: 1.0,
-    0x0000: 0.0,
-    0x8000: -0.0,
-    0x3380: float(np.float16(2.0 ** -24)),   # fp16's smallest subnormal, exact
-}
-NANS = [0x7FC0, 0xFFC0, 0x7F81]
-
-
-def _bits():
-    return np.array(list(EDGES) + NANS, dtype=np.uint16)
-
 
 def test_the_host_rule_holds_the_bound_and_keeps_nan():
-    got = bf16_bits_to_f16(_bits(), saturate=True)
+    got = bf16_bits_to_f16(edge_bits(), saturate=True)
     assert got[:len(EDGES)].tolist() == list(EDGES.values())
     assert np.signbit(got[list(EDGES).index(0x8000)])
     assert np.isnan(got[len(EDGES):]).all()
@@ -50,7 +29,7 @@ def test_the_host_rule_holds_the_bound_and_keeps_nan():
 
 def test_without_saturate_the_narrowing_keeps_its_infinities():
     with np.errstate(over="ignore"):
-        got = bf16_bits_to_f16(_bits())
+        got = bf16_bits_to_f16(edge_bits())
     assert got[list(EDGES).index(0x4780)] == np.inf and got[list(EDGES).index(0xFF80)] == -np.inf
 
 
@@ -65,7 +44,7 @@ def test_a_clamp_in_bfloat16_would_not_hold_the_bound():
 @pytest.mark.parametrize("where", ["host", "staged", "unified"])
 def test_the_direct_reader_holds_the_edges(tmp_path, where):
     path = tmp_path / "edges.safetensors"
-    bits = _bits()
+    bits = edge_bits()
     write_safetensors(path, {"w": ("BF16", (bits.size,), bits.tobytes())})
     card = None if where == "host" else HostCard(unified=where == "unified")
     reader = RecordingReader(card)
@@ -78,7 +57,7 @@ def test_the_direct_reader_holds_the_edges(tmp_path, where):
 
 
 def test_the_pinned_host_load_and_the_held_form_narrow_alike(monkeypatch):
-    bits = _bits()
+    bits = edge_bits()
     pool = ThreadPoolExecutor(2)
     try:
         dest = {}

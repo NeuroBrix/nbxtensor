@@ -3,8 +3,9 @@ range outside the payload (past the file's end, reversed, before the payload's f
 shape's size, two tensors that overlap (one nested in a larger one included, and across the groups a load reads
 apart), a dtype code the format table lacks when a load asks for it (a file holding one is still read for its other
 tensors), a truncated file (shorter than the header's length, a header longer than the file, a tensor past the end),
-a header that is not JSON, and a read size or a ring depth that is not an integer >= 1. `load_into_arenas` refuses
-the same through the same layout.
+a header that is not JSON or not a JSON object, a header given without its payload's start, a read size or a ring depth
+that is not an integer >= 1, and a held dtype that is not a DType or that the stored dtype has no conversion to (an
+empty tensor's included, before any read). `load_into_arenas` refuses the same through the same layout.
 
 What this test would do if the code were wrong: any of these read as if it were well formed (bytes of another tensor
 or of nothing handed out as a weight) - RED."""
@@ -13,7 +14,7 @@ import struct
 import numpy as np
 import pytest
 
-from _direct_card import RecordingReader, write_safetensors
+from _direct_card import HostCard, RecordingReader, write_safetensors
 from nbxtensor.errors import ReadRefused
 from nbxtensor.io import direct, read_safetensors
 from nbxtensor.io import safetensors as sf
@@ -146,3 +147,56 @@ def test_a_read_into_a_buffer_of_another_size_is_refused(tmp_path):
             sf.read_bytes(fd, 0, 16, (1, None), out=np.empty(8, np.uint8))
     finally:
         os.close(fd)
+
+
+def test_a_header_that_is_json_but_not_an_object(tmp_path):
+    path = _raw_file(tmp_path / "f.safetensors", b"[1, 2]")
+    with pytest.raises(ReadRefused, match="its header is a list, not a JSON object"):
+        _read(path)
+
+
+def test_a_given_header_without_its_payload_start(tmp_path):
+    path = tmp_path / "f.safetensors"
+    write_safetensors(path, {"w": ("F32", (4,), F32_4)})
+    header = {"w": {"dtype": "F32", "shape": [4], "data_offsets": [0, 16]}}
+    with pytest.raises(ReadRefused, match="a header given without the byte its payload starts at"):
+        direct.ShardLayout(path, header)
+
+
+def test_a_held_dtype_that_is_not_a_dtype(tmp_path):
+    path = tmp_path / "f.safetensors"
+    write_safetensors(path, {"w": ("F32", (4,), F32_4)})
+    with pytest.raises(ReadRefused, match=r"hold_as\(.*\) for 'w' gave 'float16', not a DType"):
+        _read(path, hold_as=lambda d: "float16")
+
+
+def _json_header(path):
+    import json
+    raw = path.read_bytes()
+    (n,) = struct.unpack("<Q", raw[:8])
+    return json.loads(raw[8:8 + n])
+
+
+def test_a_held_pair_the_library_cannot_convert_is_refused_before_any_read(tmp_path):
+    """bfloat16 held as int32 has no conversion: refused by name for an empty tensor too (it has no bytes to
+    convert), by `read_safetensors` and by `load_into_arenas` (a held dtype that is not a DType as well), before any
+    byte is read."""
+    from nbxtensor.dtype.nbx_dtype import DType
+    path = tmp_path / "f.safetensors"
+    start = write_safetensors(path, {"e": ("BF16", (0, 4), b""), "w": ("BF16", (2,), bytes(4))})
+    to_int32 = lambda d: DType.int32                                       # noqa: E731
+    reader = RecordingReader()
+    with pytest.raises(ReadRefused, match=r"stores 'e' as .*bfloat16.*, to be held as .*int32.*: the library has no "
+                                          r"conversion of that pair"):
+        read_safetensors(path, keys=["e"], reader=reader, chunk_bytes=4096, slots=2, hold_as=to_int32)
+    with pytest.raises(ReadRefused, match="stores 'w' .*no conversion of that pair"):
+        read_safetensors(path, keys=["w"], device="cuda:0", reader=reader, chunk_bytes=4096, slots=2,
+                         hold_as=to_int32, _card=HostCard())
+    header = _json_header(path)
+    common = dict(reader=reader, arenas=None, devices={}, default_device=0, chunk_bytes=4096, slots=2)
+    with pytest.raises(ReadRefused, match="stores 'e' .*no conversion of that pair"):
+        sf.load_into_arenas(str(path), header, start, held_dtype=to_int32, only={"e"}, **common)
+    with pytest.raises(ReadRefused, match="not a DType"):
+        sf.load_into_arenas(str(path), header, start, held_dtype=lambda d: None, **common)
+    assert reader.reads == []
+    reader.close()

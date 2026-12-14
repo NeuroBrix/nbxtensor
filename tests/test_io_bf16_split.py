@@ -21,3 +21,12 @@ def test_the_split_rounding_is_the_one_call(dtype, stored):
         got = convert_into(a.tobytes(), stored, DType.bfloat16, out, (4, pool))
     assert got is out
     assert got.tobytes() == f32_to_bf16_bits(a.astype(np.float32)).tobytes()
+
+
+@pytest.mark.parametrize("stored, held", [(DType.float32, DType.float16), (DType.bfloat16, DType.float16),
+                                          (DType.float16, DType.bfloat16)])
+def test_a_destination_of_another_element_count_is_refused_by_name(stored, held):
+    """One element into the bytes of four: a broadcast would fill all four silently; it is refused instead."""
+    raw = np.ones(1, np.float32 if stored == DType.float32 else np.uint16).tobytes()
+    with pytest.raises(ValueError, match="weight conversion would overflow: 1 .* elements into 4"):
+        convert_into(raw, stored, held, np.zeros(8, np.uint8))

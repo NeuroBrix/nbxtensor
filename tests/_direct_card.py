@@ -7,6 +7,9 @@ reads into its page-locked slots included (`RecordingReader`), so a test reads t
 
 `write_safetensors(path, tensors, gaps=None)`: a safetensors file written by hand (bfloat16 included, which numpy cannot
 name), each tensor's bytes after an optional gap of zero bytes, the header's JSON in the order given.
+
+`EDGES`, `NANS`, `edge_bits()`: the bfloat16 patterns a narrowing to float16 must saturate (past 65504, +-inf) or keep
+(a NaN), and the float16 each is held at; one table for the host rule's tests and the card's.
 """
 import ctypes
 import json
@@ -15,6 +18,28 @@ import struct
 import numpy as np
 
 from nbxtensor.dtype.convert import bf16_bits_to_f16
+
+# bf16 patterns -> the float16 the loaders hold them at
+EDGES = {
+    0x477F: 65280.0,           # the largest bf16 below the fp16 bound: exact in fp16
+    0x4780: 65504.0,           # 65536: past the bound, an fp16 infinity once converted -> held at the bound
+    0x477F | 0x8000: -65280.0,
+    0xC780: -65504.0,          # -65536
+    0x7F7F: 65504.0,           # bf16's largest finite (3.39e38)
+    0xFF7F: -65504.0,
+    0x7F80: 65504.0,           # +inf
+    0xFF80: -65504.0,          # -inf
+    0x3F80: 1.0,
+    0x0000: 0.0,
+    0x8000: -0.0,
+    0x3380: float(np.float16(2.0 ** -24)),   # fp16's smallest subnormal, exact
+}
+NANS = [0x7FC0, 0xFFC0, 0x7F81]
+
+
+def edge_bits():
+    """The EDGES patterns then the NANS, as bfloat16 bits."""
+    return np.array(list(EDGES) + NANS, dtype=np.uint16)
 
 
 class HostCard:
@@ -87,11 +112,12 @@ class HostCard:
 
 class RecordingReader:
     """The weight reader's calls the direct reader makes (`read_bytes`, `io`), each read logged on `card` with the
-    staging slot it lands in (None for a host buffer of its own)."""
+    staging slot it lands in (None for a host buffer of its own); `outs`: the address each read landed at (None for
+    a buffer the reader made)."""
 
     def __init__(self, card=None, workers=2):
         from concurrent.futures import ThreadPoolExecutor
-        self.card, self.reads = card, []
+        self.card, self.reads, self.outs = card, [], []
         self._pool = ThreadPoolExecutor(workers)
         self.io = (workers, self._pool)
 
@@ -99,6 +125,7 @@ class RecordingReader:
         from nbxtensor.io import safetensors as sf
         slot = None if (out is None or self.card is None) else self.card.slot_of(out.ctypes.data)
         self.reads.append((offset, nbytes, slot))
+        self.outs.append(None if out is None else out.ctypes.data)
         if self.card is not None:
             self.card.log.append(("read", slot, nbytes))
         return sf.read_bytes(fd, offset, nbytes, self.io, out)

@@ -69,3 +69,20 @@ def test_the_constant_is_the_dtype_tables_and_exported_once():
     import nbxtensor.io.safetensors as st
     assert FP16_MAX == itemsize.finite_max("float16") == 65504.0
     assert st.FP16_MAX is itemsize.FP16_MAX
+
+
+def test_every_step_of_a_tensor_is_read_at_its_own_offset(tmp_path, monkeypatch):
+    """With a step of 4 elements, the one value past the range sits in a tensor's third step: the scan and the
+    bf16 measure read each step at its own offset in the file (a step read from the tensor's start sees only 1.0)."""
+    import nbxtensor.io.safetensors as sf
+    monkeypatch.setattr(sf, "_STEP", 4)
+    v = np.ones(10, np.float32)
+    v[9] = 7e4
+    k, s, d = _bf16(v)
+    p = _write(tmp_path / "s.safetensors", [("f", "F32", v.shape, v.tobytes()), ("b", k, s, d)])
+    r = fp16_range_scan([p])
+    assert not r.fits and r.key == "f" and r.abs_max == 7e4
+    raw = p.read_bytes()
+    (n,) = struct.unpack("<Q", raw[:8])
+    got = {key: m for key, _, m in sf.bf16_abs_maxima(p, json.loads(raw[8:8 + n]), 8 + n)}
+    assert abs(got["b"] - 7e4) / 7e4 < 1e-2

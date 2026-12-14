@@ -4601,7 +4601,8 @@ def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: int,
     # held as float16 narrowed on the card in its own bytes (saturating), another conversion made on the host into the
     # slot. A card drawing on host memory (unified): read or converted straight into its bytes, no ring.
     # `reader`: the process's io.Reader; `chunk_bytes`, `slots`: integers >= 1, the caller's; `hold_as(stored)`: the
-    # held DType. Refusals: errors.ReadRefused, by name.
+    # held DType (a non-DType, or a pair the library cannot convert, refused before any read). Refusals:
+    # errors.ReadRefused, by name.
 class ShardLayout(path, header=None, data_start=None)
     # a file's tensors (`entries`: key -> Entry(code, dtype, shape, begin, end), absolute byte ranges) from its header,
     # read once; a range outside the payload or not its shape's size, an overlap, a truncated file: ReadRefused
@@ -4644,12 +4645,14 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
                      host_keys=frozenset(), only=None, krsc=None, keep=None, weights=None) -> Dict[str, Tensor]
     # one shard's tensors read into the arenas by the direct reader (io.direct: runs, the staging ring, no mapping):
     # each at held_dtype(stored), on devices.get(name, default_device) or in page-locked host memory (host_keys);
-    # every decision the caller's, passed as data; a bad range, an overlap, an unknown dtype: ReadRefused by name
+    # every decision the caller's, passed as data; a bad range, an overlap, an unknown dtype, a held dtype that is not
+    # a DType or has no conversion from the stored one: ReadRefused by name
 def stack_shards(sources: Sequence[ShardRef | ShardConcat | ShardStack], axis: int, out_dtype=None) -> Tensor
 def concat_shards(sources, axis: int, out_dtype=None) -> Tensor
     # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to nbxtensor.stack / cat; peak memory =
     # result + one source; a source may itself be a ShardConcat / ShardStack (concat per expert, then stack, no
-    # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes: ShardsRefused by name)
+    # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes, a byte range that is
+    # not its shape's size: ShardsRefused by name)
 def half_in_place(ptr: int, count: int, device_idx: int)
     # the loader's raw bf16 buffer at `ptr` rewritten in place as float16 by the library's one device conversion
     # (ops.wrappers.bf16_to_fp16_gpu with `out=` the same buffer, saturating at +-65504)

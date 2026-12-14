@@ -114,7 +114,8 @@ class ShardsRefused(ValueError):
 class ReadRefused(ValueError):
     """A safetensors file, or a read of it, the direct reader will not make (`nbxtensor.io.direct`); the message names
     the file, the tensor and what is wrong: a range outside the payload or not its shape's size, an overlap, a dtype
-    code the format table lacks, a truncated file, a read size or ring depth that is not a positive integer."""
+    code the format table lacks, a truncated file, a read size or ring depth that is not a positive integer, a held
+    dtype that is not a DType or that the stored one has no conversion to."""
 
 
 class UnusableDistribution(ValueError):

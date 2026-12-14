@@ -336,7 +336,8 @@ def _shard_header(path, cache: dict) -> tuple:
 
 
 def _shard_plan(node, cache: dict):
-    """(shape, safetensors dtype code) of a source, every declared source checked, nothing read but headers."""
+    """(shape, safetensors dtype code) of a source, every declared source checked (a leaf's byte range against its
+    shape's size among them, so every read of `_shard_fill` is the tensor's own bytes), nothing read but headers."""
     if isinstance(node, ShardRef):
         header, _ = _shard_header(node.path, cache)
         entry = header.get(node.name)
@@ -344,7 +345,13 @@ def _shard_plan(node, cache: dict):
             raise ShardsRefused(f"{node.path} holds no tensor named {node.name!r}: name a tensor of its header")
         if entry["dtype"] not in SF_DTYPE_INFO:
             raise ShardsRefused(f"{node.path}:{node.name} is stored as {entry['dtype']}, which has no dtype here")
-        return tuple(entry["shape"]), entry["dtype"]
+        shape = tuple(entry["shape"])
+        begin, end = entry["data_offsets"]
+        if end - begin != math.prod(shape) * SF_DTYPE_INFO[entry["dtype"]][2]:
+            raise ShardsRefused(f"ZERO FALLBACK: {node.path}:{node.name} ({entry['dtype']} {list(shape)}) is given "
+                                f"{end - begin} bytes by its data_offsets {[begin, end]}, not its shape's "
+                                f"{math.prod(shape) * SF_DTYPE_INFO[entry['dtype']][2]}")
+        return shape, entry["dtype"]
     if not isinstance(node, (ShardConcat, ShardStack)) or not len(node.sources):
         raise ShardsRefused(f"a source is a ShardRef or a non-empty ShardConcat / ShardStack, got {node!r}")
     plans = [_shard_plan(s, cache) for s in node.sources]
@@ -425,8 +432,8 @@ def stack_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[
     reads straight into its slice of it (through one buffer of its size when the slice is strided), in the order given;
     a nested declaration writes into the slice of its parent, so `ShardStack` of `ShardConcat`s holds no intermediate.
     Sources keep their stored dtype; `out_dtype` None means that dtype, and a different one is refused (nothing is
-    widened or converted). Sources that differ in dtype or
-    shape, a missing tensor and a bad axis raise `ShardsRefused` naming the sources, before any byte is read."""
+    widened or converted). Sources that differ in dtype or shape, a missing tensor, a tensor whose byte range is not
+    its shape's size and a bad axis raise `ShardsRefused` naming the sources, before any byte is read."""
     return _build_shards(ShardStack(tuple(sources), axis), out_dtype)
 
 
@@ -585,7 +592,7 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     from nbxtensor.io import direct as _direct
     layout = _direct.ShardLayout(path, header, data_offset)
     keys = [k for k in layout.entries if only is None or k in only]
-    held = {k: held_dtype(layout.dtype_of(k)) for k in keys}
+    held = _direct._held_map(layout, keys, held_dtype)
     bound = _direct.read_bound(max((layout.entries[k].nbytes for k in keys), default=1), chunk_bytes)
     _direct._positive(slots, "a staging ring")
     out = weights if weights is not None else {}
