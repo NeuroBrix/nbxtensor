@@ -33,6 +33,7 @@ __all__ = [
     "DTypeRefused",
     "DeviceRefused",
     "NotOnThisBackend",
+    "ClosedEventRefused",
 ]
 
 
@@ -181,3 +182,8 @@ class DeviceRefused(ValueError):
 
 class NotOnThisBackend(NotImplementedError):
     """The active backend does not implement the requested operation or dtype."""
+
+
+class ClosedEventRefused(ValueError):
+    """An event handle 0 (an event closed or never created) handed to record, wait or synchronize: waiting on it would
+    order nothing, so the host could read bytes the device has not written yet. A caller bug, refused by name."""

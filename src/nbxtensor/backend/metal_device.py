@@ -43,10 +43,11 @@ here ever hands back host memory pretending it is device memory, and nothing
 degrades to CPU.
 
 What Metal has no honest equivalent for is **omitted rather than stubbed**:
-events, `memcpy_async`, the stream-ordered allocator. The seam already turns
-a missing key into an explicit
-`RuntimeError("... unsupported on backend 'metal'")`, so omission is the
-loud refusal and a no-op stub would have been the silent wrong.
+the stream-ordered allocator, peer access. The seam turns a missing key into
+an explicit refusal naming the backend, so omission is the loud refusal and
+a no-op stub would have been the silent wrong. What Metal satisfies another
+way is DECLARED in its table, never inferred from an absent key: its
+asynchronous copy is its synchronous one (`memcpy_async_by`).
 
 R33 preserved - no torch, at the boundary included.
 R34 preserved - nothing here is keyed on a model name.
@@ -1270,9 +1271,6 @@ class MetalRuntime:
 #
 # Keys ABSENT here are absent on purpose - Metal has no honest equivalent -
 # and the seam turns each into an explicit refusal naming the backend:
-#   memcpy_async
-#       there is no asynchronous copy to make: the copy is a CPU memmove
-#       over memory both processors already share.
 #   malloc_async / free_async
 #       the stream-ordered allocator has no counterpart, and it is disabled
 #       on CUDA here anyway.
@@ -1299,6 +1297,9 @@ METAL_BACKEND = {
     "event_sync": "event_sync",
     "event_elapsed": "event_elapsed",
     "stream_wait_event": "stream_wait_event",
+    # No asynchronous copy to make: a host copy is a memmove over memory both processors already share and a device
+    # copy a blit ordered on the allocator's queue (`memcpy`), so `DeviceAllocator.memcpy_async` IS `memcpy` here.
+    "memcpy_async_by": "memcpy",
 }
 
 
