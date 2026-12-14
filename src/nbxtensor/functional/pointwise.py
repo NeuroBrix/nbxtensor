@@ -373,7 +373,18 @@ def isin(elements, test_elements, *, assume_unique=False, invert=False):
 
 
 def bucketize(input, boundaries, *, out_int32=False, right=False, out=None):
-    """The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`)."""
+    """The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`).
+
+    As ATen's `bucketize` and NumPy's `searchsorted`: entry v gets the number of boundaries below it
+    (`right=False`: `boundaries[i-1] < v <= boundaries[i]`) or at or below it (`right=True`:
+    `boundaries[i-1] <= v < boundaries[i]`); a NaN gets the number of boundaries (it sorts last).
+
+    Inputs: `input` of any shape and any integer or floating dtype the library holds; `boundaries` one 1-D
+    vector sorted ascending (not checked, as in ATen), of any integer or floating dtype (compared after the
+    usual promotion). An empty `boundaries` gives all zeros.
+    Output: a new tensor of `input`'s shape on `input`'s device, int64 (int32 with `out_int32=True`); the
+    inputs are read, never written.
+    Errors: `ValueError` when `boundaries` is not 1-D; `out=` is refused by name."""
     _refuse("bucketize", out=out)
     return _op("bucketize")(input, boundaries, out_int32, right)
 

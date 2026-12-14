@@ -4,7 +4,9 @@
 aten::bucketize semantics: for each element v, the returned index i
 counts the boundaries that sort strictly before v (right=False,
 ``boundaries[i-1] < v <= boundaries[i]``) or before-or-equal
-(right=True, ``boundaries[i-1] <= v < boundaries[i]``).
+(right=True, ``boundaries[i-1] <= v < boundaries[i]``). A NaN sorts
+after every boundary, as in ATen and NumPy: its index is the count of
+boundaries (no comparison with NaN is true, so it is set apart).
 
 Boundary vectors on this path are decode-control scale (block-diagonal
 attention masks: one boundary per temporal frame / packed segment -
@@ -37,4 +39,5 @@ def bucketize_kernel(
             acc += (b <= x).to(tl.int64)
         else:
             acc += (b < x).to(tl.int64)
+    acc = tl.where(x != x, tl.zeros_like(acc) + n_boundaries, acc)   # NaN sorts last; x != x only for a NaN
     tl.store(out_ptr + offs, acc, mask=in_range)
