@@ -1059,11 +1059,17 @@ def read_stored_constants(path, keys: "Optional[Iterable[str]]" = None) -> "Dict
     # read of the range that covers them; a missing key, an unknown dtype code or a short file is refused by name.
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
+def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
+        "Dict[str, Tensor]"
+    # The tensors of a safetensors file read by positioned reads, never a mapping: on the host as views of their
+    # run's buffer, to a card through a ring of `slots` page-locked slots with non-blocking uploads, straight into a
+    # unified card's bytes (`nbxtensor.io.direct`).
 ```
 
 ```python
 from nbxtensor import io
 reader = io.Reader(ceiling=8)                                # parallel reads, width grown up to 8 (Growth: the rule)
+weights = io.read_safetensors("shard_000.safetensors", device="cuda:0", reader=reader, chunk_bytes=64 << 20, slots=2)
 array, dt = io.constant_array(raw_bytes, "bfloat16", (4, 4), "float32", stores_fp64=False)
 blob = io.archived_storage(open("constant.pt", "rb").read())
 stored = io.read_stored_constants("components/text_encoder/constants.safetensors")   # one read, every constant
@@ -1181,7 +1187,8 @@ set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
-load_to_pinned_host, held_form, place_in_arena, place_held
+load_to_pinned_host, held_form, place_in_arena, place_held, convert_into
+read_safetensors, ShardLayout, coalesce, read_bound, direct_storage_status
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
 def export_ew_proofs(kept_path, shipped_path) -> str   # merge kept ew proofs into a shipped table; TileUnproven on a disagreeing variant; CLI python -m nbxtensor.tuning export-ew-proofs
@@ -4553,8 +4560,10 @@ class Reader(ceiling: int, start: Optional[int] = None)
     # one reader serves every weight load of a process; `start`: the width an earlier load settled on, as the CALLER
     # kept it (the library keeps nothing), from which it starts settled and goes on measuring
     .ceiling -> int   .width -> int
-    def io(self)                                    # (width, executor) for safetensors.read_bytes / cast / to_bf16_bits / split_across_workers
-    def read_bytes(self, fd: int, offset: int, nbytes: int)   # nbytes of the file at offset, read across the width, timed
+    def io(self)                                    # (width, executor) for safetensors.read_bytes / convert_into /
+                                                    # split_across_workers
+    def read_bytes(self, fd: int, offset: int, nbytes: int, out=None)   # nbytes of the file at offset, read across
+                                                    # the width, timed; into `out` (a uint8 array of nbytes) when given
     def map(self, fn, items, nbytes) -> Iterator   # fn(item) for every item, `width` in flight, results as they complete
     def close(self) -> None                         # the read threads ended; the reader's maker owns its life
     def measured(self) -> Dict[str, object]         # the width settled on, or, unsettled, what the loads measured
@@ -4580,16 +4589,44 @@ def drop_pages(mapping, offset, nbytes) -> (start, length)
     # the page-aligned range given back to the kernel (madvise MADV_DONTNEED); refused by name where mmap cannot advise
 ```
 
+### `nbxtensor.io.direct`: safetensors files read by positioned reads into the memory the tensors end in
+
+```python
+def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: int, slots: int, hold_as=None)
+        -> Dict[str, Tensor]
+    # {key: Tensor} for `keys` (all when None; a key the file lacks is not returned), never mapping the file. Host:
+    # a tensor held as stored is a view of its run's read buffer, a converted one owns its bytes (the two read in runs
+    # apart). A card with its own memory: a ring of `slots` page-locked slots of the bound, each chunk read straight
+    # into a slot and uploaded non-blocking; a slot is reused only once the event after its copies completed; bfloat16
+    # held as float16 narrowed on the card in its own bytes (saturating), another conversion made on the host into the
+    # slot. A card drawing on host memory (unified): read or converted straight into its bytes, no ring.
+    # `reader`: the process's io.Reader; `chunk_bytes`, `slots`: integers >= 1, the caller's; `hold_as(stored)`: the
+    # held DType (a non-DType, or a pair the library cannot convert, refused before any read). Refusals:
+    # errors.ReadRefused, by name.
+class ShardLayout(path, header=None, data_start=None)
+    # a file's tensors (`entries`: key -> Entry(code, dtype, shape, begin, end), absolute byte ranges) from its header,
+    # read once; a range outside the payload or not its shape's size, an overlap, a truncated file: ReadRefused
+def coalesce(layout, keys, max_run: int, gap: int = MERGE_GAP) -> List[Run]
+    # runs of adjacent tensors (at most `gap` = 64 KiB apart) within `max_run` bytes, in file order
+def read_bound(largest: int, chunk_bytes: int) -> int
+    # chunk_bytes, never above the largest tensor read, rounded up to READ_ALIGN (4096)
+def direct_storage_status(path) -> DirectStorageStatus(available, used, reason)
+    # whether GPUDirect Storage (cuFile) could read `path` into device memory, and the named reason when not; the
+    # reader has no cuFile read path (`used` is False), a staged load logs the reason once per file system type
+```
+
 ### `nbxtensor.io.safetensors`: the host conversions of a loaded weight, split across the loader's workers
 
 ```python
 def mapped_view(mapping, offset: int, shape: tuple, sf_dtype: str) -> Tensor
     # A host tensor over one weight's stored bytes inside a read-only mapped shard, no byte copied, the mapping its base.
-def to_bf16_bits(arr: np.ndarray, io) -> np.ndarray   # float32 / float16 -> bfloat16 patterns (uint16), the
-                                                      # bytes of one f32_to_bf16_bits call, one span per worker
-def read_bytes(fd: int, offset: int, nbytes: int, io) -> np.ndarray
-    # nbytes of the file at offset, read by the loader's workers into one buffer (page-aligned spans, each read until
-    # full: preadv may return short)
+def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray
+    # the elements stored as `stored` in `raw` written into `out` (uint8, the held bytes) as `held`: the one host
+    # conversion of every loader (bfloat16 -> float16 saturating at +-65504, a float -> bfloat16 to nearest even,
+    # numpy's cast otherwise; another pair refused by name), split across the workers when `io` is given
+def read_bytes(fd: int, offset: int, nbytes: int, io, out=None) -> np.ndarray
+    # nbytes of the file at offset, read by the loader's workers into one buffer, or into `out` (a writable
+    # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short)
 def spans(n: int, unit: int, align: int, workers: int)
     # [start, end) element spans of an n-element run, one per worker, each a multiple of `align`; a run under one page
     # per worker stays whole
@@ -4604,21 +4641,24 @@ def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: 
                    arena: ComponentArena, target_dev: int, io) -> Tensor
     # one safetensors tensor's raw bytes placed in a component's device arena at its target dtype
 def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: WeightArenas, held_dtype,
-                     devices: Mapping[str, int], default_device: int, host_keys=frozenset(), only=None, krsc=None,
-                     keep=None, weights=None) -> Dict[str, Tensor]
-    # one shard's tensors read into the arenas: each at held_dtype(stored), on devices.get(name, default_device) or
-    # in page-locked host memory (host_keys); every decision the caller's, passed as data; an unknown dtype refused
+                     devices: Mapping[str, int], default_device: int, chunk_bytes: int, slots: int,
+                     host_keys=frozenset(), only=None, krsc=None, keep=None, weights=None) -> Dict[str, Tensor]
+    # one shard's tensors read into the arenas by the direct reader (io.direct: runs, the staging ring, no mapping):
+    # each at held_dtype(stored), on devices.get(name, default_device) or in page-locked host memory (host_keys);
+    # every decision the caller's, passed as data; a bad range, an overlap, an unknown dtype, a held dtype that is not
+    # a DType or has no conversion from the stored one: ReadRefused by name
 def stack_shards(sources: Sequence[ShardRef | ShardConcat | ShardStack], axis: int, out_dtype=None) -> Tensor
 def concat_shards(sources, axis: int, out_dtype=None) -> Tensor
     # ONE host tensor from stored tensors (ShardRef(path, name)), bit-equal to nbxtensor.stack / cat; peak memory =
     # result + one source; a source may itself be a ShardConcat / ShardStack (concat per expert, then stack, no
-    # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes: ShardsRefused by name)
+    # intermediate); dtype kept (out_dtype other than the stored one, mixed dtypes or shapes, a byte range that is
+    # not its shape's size: ShardsRefused by name)
 def half_in_place(ptr: int, count: int, device_idx: int)
     # the loader's raw bf16 buffer at `ptr` rewritten in place as float16 by the library's one device conversion
-    # (ops.wrappers.bf16_to_fp16_gpu with `out=` the same buffer)
+    # (ops.wrappers.bf16_to_fp16_gpu with `out=` the same buffer, saturating at +-65504)
 def bf16_abs_maxima(path, header: dict, data_start: int)
     # (key, element count, largest magnitude) of every bfloat16 tensor of a safetensors file, read from its stored
-    # 16-bit patterns through a read-only map; no tensor built (Prism's float16-safety scan)
+    # 16-bit patterns by positioned reads a fixed step at a time, never mapped; no tensor built
 ```
 
 ### `nbxtensor.io.constants`: a graph constant's stored bytes as a host array, without a tensor library

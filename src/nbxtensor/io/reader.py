@@ -12,7 +12,7 @@ Two shapes of load use it:
 * `map(fn, items, nbytes)`: whole pieces (a shard file each) read by `fn` in parallel, `width` in flight; a width is
   judged on one round (as many pieces completed as the width), its rate the bytes they hold over the round's seconds.
 * `read_bytes(fd, offset, n)` and `io`: one tensor's bytes split into page-aligned spans across `width` threads
-  (`safetensors.read_bytes`), and the same split for the host conversions (`safetensors.cast`...); a width is judged
+  (`safetensors.read_bytes`), and the same split for the host conversions (`safetensors.convert_into`); a width is judged
   on a round of as many reads as the width, each large enough for the split at the ceiling (a smaller tensor is its
   latency, not the width's rate, and only counts).
 
@@ -102,7 +102,7 @@ class Reader:
 
     @property
     def io(self):
-        """(width, executor): the split `safetensors.read_bytes` / `cast` / `to_bf16_bits` / `split_across_workers`
+        """(width, executor): the split `safetensors.read_bytes` / `convert_into` / `split_across_workers`
         take, at the width the reader stands at now."""
         return self._growth.width, self._pool
 
@@ -113,8 +113,9 @@ class Reader:
             if judged:
                 self._growth.note(width, nbytes, seconds)
 
-    def read_bytes(self, fd: int, offset: int, nbytes: int):
-        """`nbytes` of the file at `offset`, read across the current width (`safetensors.read_bytes`), timed. A width
+    def read_bytes(self, fd: int, offset: int, nbytes: int, out=None):
+        """`nbytes` of the file at `offset`, read across the current width (`safetensors.read_bytes`), timed, into
+        `out` when given (a writable contiguous uint8 array of `nbytes`: a staging slot, a tensor's own bytes). A width
         is judged on a round of reads, as `map` judges it: as many reads as the width, each one the library's split
         would cut at the ceiling (`safetensors.spans`: at least a page per read at the most this reader may use) - a
         smaller read is its latency, not the width's rate, and only counts (the first smoke on Kokoro-82M judged
@@ -122,7 +123,7 @@ class Reader:
         from nbxtensor.io import safetensors as _sf
         width = self._growth.width
         t0 = time.perf_counter()
-        buf = _sf.read_bytes(fd, offset, nbytes, (width, self._pool))
+        buf = _sf.read_bytes(fd, offset, nbytes, (width, self._pool), out)
         dt = time.perf_counter() - t0
         eligible = len(_sf.spans(nbytes, 1, _sf.PAGE, self.ceiling)) == self.ceiling or self.ceiling == 1
         with self._lock:

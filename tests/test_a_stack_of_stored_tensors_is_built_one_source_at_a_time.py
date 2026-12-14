@@ -114,3 +114,17 @@ def test_a_missing_tensor_a_bad_axis_and_a_conversion_are_refused_by_name(tmp_pa
         stack_shards([ShardRef(p, "a")], 0, out_dtype=DType.float32)
     with pytest.raises(ShardsRefused, match="non-empty"):
         stack_shards([], 0)
+
+
+@pytest.mark.parametrize("axis", [0, 1], ids=["contiguous", "strided"])
+@pytest.mark.parametrize("join", [stack_shards, concat_shards])
+def test_a_source_whose_byte_range_is_not_its_shape_s_size_is_refused_by_name(tmp_path, join, axis):
+    """`a` is F32 [2, 2] given 8 bytes by its data_offsets (its shape's size is 16): refused from the header, the
+    same on the contiguous branch of the read (axis 0, each source's slice whole) and the strided one (axis 1)."""
+    h = json.dumps({"a": {"dtype": "F32", "shape": [2, 2], "data_offsets": [0, 8]},
+                    "b": {"dtype": "F32", "shape": [2, 2], "data_offsets": [8, 24]}}).encode()
+    p = tmp_path / "w.safetensors"
+    p.write_bytes(struct.pack("<Q", len(h)) + h + bytes(24))
+    with pytest.raises(ShardsRefused, match=r"ZERO FALLBACK: .*w.safetensors:a \(F32 \[2, 2\]\) is given 8 bytes "
+                                            r"by its data_offsets \[0, 8\], not its shape's 16"):
+        join([ShardRef(str(p), "b"), ShardRef(str(p), "a")], axis)
