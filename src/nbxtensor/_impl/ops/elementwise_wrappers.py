@@ -12,7 +12,7 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name
+from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
@@ -341,11 +341,11 @@ def gelu(x, approximate: str = 'none', out=None) :
 
 
 def sigmoid_wrapper(x) :
-    return _flat_unary(x, sigmoid_forward_kernel)
+    return _flat_unary(_promote_int_unary(x), sigmoid_forward_kernel)
 
 
 def tanh_wrapper(x) :
-    return _flat_unary(x, tanh_forward_kernel)
+    return _flat_unary(_promote_int_unary(x), tanh_forward_kernel)
 
 
 def hardsigmoid(x) :
@@ -425,7 +425,7 @@ def exp(x) :
         b = x.imag.contiguous()
         ea = exp(a)
         return complex_wrapper(mul(ea, cos(b)), mul(ea, sin(b)))
-    x = x.contiguous()
+    x = _promote_int_unary(x).contiguous()
     output = _nt.empty_like(x)
     set_device(x)
     exp_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
@@ -433,16 +433,17 @@ def exp(x) :
 
 
 def sin(x) :
-    return _flat_unary(x, sin_forward_kernel)
+    return _flat_unary(_promote_int_unary(x), sin_forward_kernel)
 
 
 def cos(x) :
-    return _flat_unary(x, cos_forward_kernel)
+    return _flat_unary(_promote_int_unary(x), cos_forward_kernel)
 
 
 def _promote_int_unary(x):
-    """Float-math unary ops (rsqrt/sqrt/log/exp/reciprocal/...) promote integer
-    or bool input to float32, matching PyTorch type promotion. Without it the
+    """Float-math unary ops (exp/log/sin/cos/tan/sigmoid/tanh/sqrt/rsqrt/erf/
+    reciprocal/exp2) read integer or bool input at the default float
+    (`float_math_input`), matching PyTorch type promotion. Without it the
     kernel computes in the integer dtype AND Tensor.empty_like keeps the int
     output - e.g. rsqrt(int64 2) truncates 0.7071 to 0, which silently collapsed
     the Kokoro AdainResBlk1d residual `(h + sc) * rsqrt(2)` to all-zeros (the
@@ -517,7 +518,7 @@ def pow_wrapper(x, exponent) :
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
     if x_is_t and not e_is_t:
-        x = x.contiguous()
+        x = x.to(_core._result_dtype(x, exponent)).contiguous()
         output = _nt.empty_like(x)
         set_device(x)
         # A small integer exponent takes the exact multiplication route at
@@ -590,46 +591,39 @@ def ceil_wrapper(x):
 
 
 def floor_divide_wrapper(a, b):
-    """aten::floor_divide - floor(a / b), result in a's dtype.
-
-    Two integer operands divide in the integers (`_int_divide`), exact at every magnitude. A
-    float operand uses the float division (floor(a/b) is the ATen semantic, no exactness cliff
-    involved); an integer tensor beside it widens through the backend's float
-    (`_int_division_widening_dtype`)."""
-    if _both_integer(a, b):
-        return _int_divide(a, b, floor=True)
-    a_dtype = a.dtype
-    _is_int = hasattr(a_dtype, "is_floating") and not a_dtype.is_floating()
-    if _is_int:
-        wide = _core._int_division_widening_dtype(a, b)
-        a_f = a.to(wide)
-        b_f = b.to(wide) if hasattr(b, "to") else b
-    else:
-        a_f = a
-        b_f = b
-    out = floor_wrapper(div(a_f, b_f))
-    return out.to(a_dtype) if out.dtype != a_dtype else out
+    """aten::floor_divide - floor(a / b), in the operands' result dtype (`_core._result_dtype`)."""
+    return _rounded_divide(a, b, floor=True)
 
 
-def _both_integer(a, b):
-    return _core._is_integer_operand(a) and _core._is_integer_operand(b) and (isinstance(a, Tensor) or isinstance(b, Tensor))
+def _rounded_divide(a, b, floor):
+    """a / b rounded down (`floor`) or toward zero, in the operands' result dtype: an integer result divides in the
+    integers (`_int_divide`), exact at every magnitude; a floating one rounds the true division (`div`)."""
+    dtype = _core._result_dtype(a, b)
+    if kind(canonical_name(dtype)) in ("int", "uint"):
+        return _int_divide(a, b, dtype, floor)
+    q = div(a, b)
+    return floor_wrapper(q) if floor else trunc_wrapper(q)
 
 
-def _int_divide(a, b, floor):
-    """Integer // integer in the integers (`int_div_kernel`): truncated, or floored when `floor`.
-    A Python int operand takes the tensor's dtype; two tensors take the wider; both broadcast."""
+def _int_operands(a, b, dtype):
+    """Two operands of an integer kernel that reads both element by element, in their order: each a tensor at the
+    result `dtype` (a Python int placed at it), on one device, broadcast and contiguous; and the output."""
     import numpy as np
-    ref = a if isinstance(a, Tensor) else b
-    dtype = _core._wider_dtype(a.dtype, b.dtype) if isinstance(a, Tensor) and isinstance(b, Tensor) else ref.dtype
     a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(np.array(x, dtype=np.dtype(dtype.name)))
             for x in (a, b))
     if hasattr(a, "_device_idx") and hasattr(b, "_device_idx") and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
-    a, b = (x if x.dtype == dtype else x.to(dtype) for x in (a, b))
+    a, b = (x.to(dtype) for x in (a, b))
     shape = broadcast_shapes(a.shape, b.shape)
     a, b = (x.expand(shape).contiguous() if tuple(x.shape) != tuple(shape) else x.contiguous() for x in (a, b))
     set_device(a)
-    output = _nt.empty_like(a)
+    return a, b, _nt.empty_like(a)
+
+
+def _int_divide(a, b, dtype, floor):
+    """Integer // integer in the integers (`int_div_kernel`) at the result `dtype`: truncated, or floored when
+    `floor`."""
+    a, b, output = _int_operands(a, b, dtype)
     n = output.numel()
     if n:
         int_div_kernel[_1d_grid(n)](a, b, output, n, FLOOR=floor, **_ew_meta(n))
@@ -888,28 +882,25 @@ def mul(a, b) :
 def div(a, b, rounding_mode=None) :
     # aten::div carries an optional rounding_mode kwarg ("floor"/"trunc",
     # e.g. the SD3-class pos_embed crop offset (max-h)//2 builds as
-    # div(rounding_mode=floor) on a 0-dim int64). Routed onto the
-    # existing bricks - floor_divide_wrapper's fp64 int discipline for
-    # floor, the same composition with trunc for trunc.
-    if rounding_mode == "floor":
-        return floor_divide_wrapper(a, b)
-    if rounding_mode == "trunc":
-        if _both_integer(a, b):
-            return _int_divide(a, b, floor=False)
-        a_dtype = a.dtype
-        _is_int = hasattr(a_dtype, "is_floating") and not a_dtype.is_floating()
-        if _is_int:
-            wide = _core._int_division_widening_dtype(a, b)
-            a_f = a.to(wide)
-            b_f = b.to(wide) if hasattr(b, "to") else b
-        else:
-            a_f, b_f = a, b
-        out = trunc_wrapper(div(a_f, b_f))
-        return out.to(a_dtype) if out.dtype != a_dtype else out
+    # div(rounding_mode=floor) on a 0-dim int64). Both modes are
+    # `_rounded_divide`: in the integers for an integer result, the
+    # true division rounded otherwise.
+    if rounding_mode in ("floor", "trunc"):
+        return _rounded_divide(a, b, floor=rounding_mode == "floor")
     if rounding_mode is not None:
         raise RuntimeError(
             f"ZERO FALLBACK: aten::div rounding_mode '{rounding_mode}' "
             "is not a known ATen mode (floor/trunc/None).")
+    # A true division is floating math: integer or bool operands are read at the default float (`float_math_input`)
+    result = _core._result_dtype(a, b)
+    quotient = parse_dtype(float_math_input(canonical_name(result)))
+    if quotient != result:
+        a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
+    if isinstance(b, Tensor) and b.ndim and not (isinstance(a, Tensor) and a.ndim):
+        # `_prepare_binary` moves a Python scalar or a 0-d operand second (its contract serves commutative ops); a
+        # dividend keeps its place: it is spread to the divisor's shape, so `2.5 / t` is never computed as `t / 2.5`
+        a = (a.to(b._dtype).expand(*b.shape).contiguous() if isinstance(a, Tensor)
+             else _nt.empty(tuple(b.shape), b._dtype, b.device).fill_(a))
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
@@ -951,7 +942,7 @@ def rsub(a, b) :
     """Reverse subtraction: b - a."""
     if isinstance(b, Tensor):
         return sub(b, a)
-    a, _, _, n, dev_ctx, _ = _core._prepare_binary(a, a)  # just prepare a
+    a, _, _, n, dev_ctx, _ = _core._prepare_binary(a.to(_core._result_dtype(a, b)), a)  # just prepare a
     output = _nt.empty_like(a)
     rsub_forward_kernel[_1d_grid(n)](a, output, n, float(_core._to_scalar(b)), **_ew_meta(n))
     return output
@@ -1814,32 +1805,31 @@ def logical_xor_wrapper(a, b) :
     return output
 
 
-def bitwise_left_shift_wrapper(a, b) :
-    a = a.contiguous()
-    output = _nt.empty_like(a)
-    if isinstance(b, Tensor):
-        b = b.contiguous()
+def _shift(a, b, kernel, scalar_kernel):
+    """a shifted by b, in the operands' result dtype (`_core._result_dtype`): a Python int amount by the scalar
+    kernel, a tensor amount element by element once both are broadcast (`_int_operands`)."""
+    dtype = _core._result_dtype(a, b)
+    if isinstance(a, Tensor) and not isinstance(b, Tensor):
+        a = a.to(dtype).contiguous()
+        output = _nt.empty_like(a)
         set_device(a)
-        bitwise_left_shift_kernel[_1d_grid(a.numel())](a, b, output, a.numel(), **_ew_meta(a.numel()))
-    else:
-        from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_scalar_kernel
-        set_device(a)
-        bitwise_left_shift_scalar_kernel[_1d_grid(a.numel())](a, output, a.numel(), int(b), **_ew_meta(a.numel()))
+        scalar_kernel[_1d_grid(a.numel())](a, output, a.numel(), int(b), **_ew_meta(a.numel()))
+        return output
+    a, b, output = _int_operands(a, b, dtype)
+    n = output.numel()
+    if n:
+        kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
+
+
+def bitwise_left_shift_wrapper(a, b) :
+    from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_scalar_kernel
+    return _shift(a, b, bitwise_left_shift_kernel, bitwise_left_shift_scalar_kernel)
 
 
 def bitwise_right_shift_wrapper(a, b) :
-    a = a.contiguous()
-    output = _nt.empty_like(a)
-    if isinstance(b, Tensor):
-        b = b.contiguous()
-        set_device(a)
-        bitwise_right_shift_kernel[_1d_grid(a.numel())](a, b, output, a.numel(), **_ew_meta(a.numel()))
-    else:
-        from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_scalar_kernel
-        set_device(a)
-        bitwise_right_shift_scalar_kernel[_1d_grid(a.numel())](a, output, a.numel(), int(b), **_ew_meta(a.numel()))
-    return output
+    from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_scalar_kernel
+    return _shift(a, b, bitwise_right_shift_kernel, bitwise_right_shift_scalar_kernel)
 
 
 def addr_wrapper(input, vec1, vec2,
