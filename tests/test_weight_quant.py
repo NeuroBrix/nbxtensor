@@ -318,8 +318,8 @@ def test_quantized_matmul_scale_sensitivity_cpu():
         np.testing.assert_allclose(out_scaled, out_base * 0.25, rtol=1e-4, atol=1e-4)
 
 
-def test_quantized_matmul_gpu_splitk_accuracy_determinism_and_stream_capture():
-    """Card-tier GPU test: accuracy, bit-determinism, and captured stream replay for Split-K GEMV vs reference."""
+def test_quantized_matmul_gpu_splitk_accuracy_and_determinism():
+    """Card-tier GPU test: accuracy and bit-determinism of Split-K GEMV vs reference."""
     from nbxtensor.backend.runtime import gpu_backend
     try:
         _probe = Tensor.from_numpy(np.zeros((1,), dtype=np.float16), device=f"{gpu_backend()}:0")
