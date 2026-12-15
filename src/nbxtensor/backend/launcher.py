@@ -2884,8 +2884,8 @@ def _as_float64(blob: bytes, canon: str):
     import numpy as np
 
     if canon == "bfloat16":
-        bits = np.frombuffer(blob, dtype=np.uint16).astype(np.uint32) << 16
-        return bits.view(np.float32).astype(np.float64)
+        from nbxtensor.dtype.convert import bf16_bits_to_f32
+        return bf16_bits_to_f32(np.frombuffer(blob, dtype=np.uint16)).astype(np.float64)
     return np.frombuffer(blob, dtype=np.dtype(canon)).astype(np.float64)
 
 

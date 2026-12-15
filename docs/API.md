@@ -1141,6 +1141,8 @@ def resolve_op(op_name: str)
     # Resolve a canonical or graph operation name through the backend seam.
 def measure_ms(fn, warmup: int = 25, rep: int = 100) -> "float"
     # Measure median execution time of `fn` in milliseconds.
+def bench_flush_to_allocate() -> "int"
+    # Bytes the next timed bench allocates for its cache flush on the current device: 0 once it holds its scratch.
 ```
 
 ```python

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `nbxtensor.tuning.bench_flush_to_allocate()` says how many bytes the next timed bench allocates for its cache flush on the current device (0 once that device holds its scratch), so a caller prices a bench from the library's own figure.
 - Op plans are keyed on which inputs share a buffer: `matmul(a, a)`, `scaled_dot_product_attention(q, q, q)` and `cat([a, a])` replay from their own plan, and a call on distinct buffers records another, each with its own bytes.
 - The non-Metal op plans (CUDA, HIP, Level Zero) carry a kernel's scratch buffers and cached biases the way the Metal ones do, so attention replays from a plan there too.
 - `scaled_dot_product_attention` replays from the native op plan after its first call at a given shape, scratch buffers and cached bias included, with the same bytes as before.
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A Metal runtime reset drops the attention bias caches with the rest of the runtime's state: a zero or causal bias cached before the reset was bound by the next attention at the same shape, an address the new runtime never issued (refused by name).
 - After a Metal runtime reset, the native fast paths (matmul, attention, element-wise ops, a cat along the first dimension) encode on the new runtime: they kept the dropped runtime, whose encoder never runs, and returned zeros or stale values.
+- Converting bfloat16 to float16 or float32 on the host holds one float32-sized temporary on every Python: on 3.14 and later it held two, so a weight load priced for one ran over its budget on unified-memory devices.
 - The autotune memory gates (`bench_flush_to_allocate`, `config_footprint_fits`, `bench_would_swap`) decide on a host without a device again: before any device holds its bench flush scratch, what the next bench allocates is the device file's size whichever device runs it, so the device is asked only once a scratch is held.
 - A replaced device runtime leaves no free block behind in the native pool: the native free lists are one per device for the whole process and outlived the pool object a new allocation epoch replaces, so the first allocation after a Metal runtime reset was served an address of the dropped runtime, and every launch touching it was refused ("pointer lies in no allocation of this Metal runtime"). The new epoch empties them.
 - On Apple GPUs, a concatenation along the first dimension of a view that starts inside its storage (a narrowed or selected slice) copies that view, not the start of its storage; `roll` with no dimension (over the flattened tensor) now matches NumPy there.
