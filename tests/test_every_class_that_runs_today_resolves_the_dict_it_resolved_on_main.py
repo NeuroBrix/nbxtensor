@@ -76,6 +76,12 @@ _REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")
 #: move.
 _ADDED_COMPLETION_BOUND = (("autotune", "completion_bound_s"), 60)
 
+#: Named, justified difference since main 65b0ed47295b: every device file states `memory.last_level_cache_bytes`, the
+#: last cache before memory, with its source; an autotune sweep sizes its one cache-flush scratch from it
+#: (`launcher.bench_flush_bytes`) where it took 256 MiB per call. It is popped from now's side for every capability and
+#: must be a positive integer; a `memory` section left empty is the key's own; nothing else may move.
+_ADDED_LAST_LEVEL_CACHE = ("memory", "last_level_cache_bytes")
+
 #: Named, justified difference since main e39aa252a736: Volta's device file states `gemv_rows.max_rows` (5), how far above
 #: 4 rows `mm` still runs as one weight-once GEMV launch (`launch_keys.gemv_rows_max`; absent = 4). Popped from now's side
 #: for these capabilities and it must be 5; nothing else may move.
@@ -109,6 +115,10 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     profile = copy.deepcopy(now["profile"])
     path, bound = _ADDED_COMPLETION_BOUND
     assert _pop(profile, path) == bound, (capability, path)
+    cache = _pop(profile, _ADDED_LAST_LEVEL_CACHE)
+    assert isinstance(cache, int) and cache > 0, (capability, cache)
+    if profile.get("memory") == {} and "memory" not in then["profile"]:
+        del profile["memory"]
     if capability in _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES:
         buckets = (profile.get("autotune") or {}).pop("buckets", None)
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability

@@ -22,7 +22,7 @@ from nbxtensor.memory import slab as S
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 
 MIB = 1 << 20
-FLUSH = 256 * MIB          # what `do_bench` allocates per call (`launcher._BENCH_FLUSH_BYTES`)
+FLUSH = 256 * MIB          # a sweep scratch allocated and freed in the sweep (the size `do_bench` once took per call)
 
 
 @pytest.fixture

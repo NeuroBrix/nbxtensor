@@ -10,3 +10,9 @@ autotune:
   # completing launches of a runtime sweep, MoE align stage 3 at n = 229 376, took 0.29-4.45 s each; 60 s is above
   # every completing launch measured, with margin. Uncertified for any other device.
   completion_bound_s: 60
+memory:
+  # the last cache in front of device memory, in bytes, read when no device file is in force: the bench flush is
+  # a multiple of it (launcher.bench_flush_bytes); source: upstream Triton flushes 256 MiB on any card
+  # (triton.runtime.driver get_empty_cache_for_benchmark); 128 MiB keeps the generic flush at that size.
+  # Uncertified for any device.
+  last_level_cache_bytes: 134217728
