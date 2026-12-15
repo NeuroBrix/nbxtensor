@@ -40,7 +40,8 @@ def _conv_args(rng, N=1, C=8, H=48, W=48, OC=8, K=3):
     return x, wt, b
 
 
-def test_a_biased_conv_allocates_one_output_not_two():
+def test_a_biased_conv_allocates_one_output_not_two(counted_allocations):
+    """The conv wrapper's own output-sized allocations, native fast paths stepped aside: one, the output."""
     _gpu_or_skip()
     rng = np.random.default_rng(17)
     x, wt, b = _conv_args(rng)
@@ -52,21 +53,9 @@ def test_a_biased_conv_allocates_one_output_not_two():
     # must see the EPILOGUE's behavior, not autotune's.
     _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
 
-    big = []
-    orig = DeviceAllocator.alloc_device
-
-    def counting(cls_or_size, *a, **k):
-        # classmethod signature tolerance: first arg may be size
-        size = cls_or_size if isinstance(cls_or_size, int) else a[0]
-        if size >= out_nbytes:
-            big.append(size)
-        return orig(cls_or_size, *a, **k)
-
-    DeviceAllocator.alloc_device = counting          # type: ignore[assignment]
-    try:
-        out = _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
-    finally:
-        DeviceAllocator.alloc_device = orig          # type: ignore[assignment]
+    sizes = counted_allocations()
+    out = _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
+    big = [s for s in sizes if s >= out_nbytes]
 
     assert len(big) == 1, (
         f"a biased conv allocated {len(big)} output-sized blocks "
