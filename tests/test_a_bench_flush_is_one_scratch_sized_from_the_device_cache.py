@@ -255,3 +255,41 @@ def test_a_driver_reporting_no_cache_is_no_reading(monkeypatch, answer):
     used and nothing is cross-checked, never a size of 0."""
     F = _driver_answering(monkeypatch, lambda: answer)
     assert F.driver_cache_bytes(0) is None
+
+
+def _no_device():
+    # a host without a device cannot answer; the suite would turn its own phrase into a skip, so this one names itself
+    raise AssertionError("the device was asked before any device holds a flush scratch")
+
+
+def test_the_decision_before_any_bench_asks_no_device(bench, monkeypatch):
+    """Before any device holds a scratch, what the next bench allocates is the device file's size whichever device it
+    runs on: the gates (`bench_flush_to_allocate`, `config_footprint_fits`, `bench_would_swap`) answer from the file
+    alone, so a host without a device decides too. The device is asked only once a scratch is held."""
+    from nbxtensor.backend import device_facts, host_memory, launcher as L
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.ops import autotune_refusals as R
+    _in_force(monkeypatch, 6 << 20)
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(_no_device))
+    flush = L.BENCH_FLUSH_CACHE_MULTIPLE * (6 << 20)
+    assert L.bench_flush_to_allocate() == flush
+
+    fits, _avail, footprint = R.config_footprint_fits(arg_bytes=100 << 20, config_scratch_bytes=0, available_mb=8000)
+    assert fits is True and footprint >= (100 << 20) / 2**20
+
+    monkeypatch.setattr(device_facts, "host_shares_memory_with_device", lambda: True)
+
+    class State:
+        available_mb = 1.0
+    monkeypatch.setattr(host_memory, "memory_state", lambda: State())
+    assert L.bench_would_swap(0)[0] is True
+
+
+def test_once_a_scratch_is_held_the_decision_asks_which_device_runs(bench, monkeypatch):
+    from nbxtensor.backend import launcher as L
+    _in_force(monkeypatch, 6 << 20)
+    L.do_bench(lambda: None, warmup=1, rep=1, budget_ms=1e9)
+    assert L.bench_flush_to_allocate() == 0                      # device 0 holds it
+    from nbxtensor.memory.allocator import DeviceAllocator
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 1))
+    assert L.bench_flush_to_allocate() == L.BENCH_FLUSH_CACHE_MULTIPLE * (6 << 20)   # device 1 does not

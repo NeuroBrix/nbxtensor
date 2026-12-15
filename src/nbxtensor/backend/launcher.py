@@ -3066,9 +3066,13 @@ def bench_flush_bytes() -> int:
 
 def bench_flush_to_allocate() -> int:
     """What the next `do_bench` on the current device allocates for its flush: 0 once the device holds its scratch
-    at the size in force, else `bench_flush_bytes()`. The memory gates count THIS, so they cannot drift from it."""
+    at the size in force, else `bench_flush_bytes()`. The memory gates count THIS, so they cannot drift from it.
+    Before any device holds a scratch the answer is the file's size whichever device runs next, so the device is asked
+    only once one is held: a host without a device (the card-free suites) decides from the file alone."""
     from nbxtensor.memory.allocator import DeviceAllocator
     nbytes = bench_flush_bytes()
+    if not _BENCH_FLUSH:
+        return nbytes
     held = _BENCH_FLUSH.get(int(DeviceAllocator.get_device()))
     return 0 if held is not None and held._nbytes == nbytes else nbytes
 
