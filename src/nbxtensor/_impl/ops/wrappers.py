@@ -472,11 +472,22 @@ def _prepare_unary(x):
     return x, x.numel(), None
 
 
-def _prepare_binary(a, b):
+def _spread_first_operand(a, b):
+    """A scalar or 0-d first operand of a non-commutative op, spread to `b`'s shape on `b`'s device at the result
+    dtype: the op then runs on two tensors and `a` keeps its place (`2.5 - t` is never computed as `t - 2.5`)."""
+    dtype = _result_dtype(a, b)
+    if isinstance(a, Tensor) and (a._device, getattr(a, "_device_idx", None)) == (
+            b._device, getattr(b, "_device_idx", None)):
+        return a.to(dtype).expand(*b.shape).contiguous()
+    return _nt.empty(tuple(b.shape), dtype, b.device).fill_(_to_scalar(a))
+
+
+def _prepare_binary(a, b, commutative=True):
     """Prepare two tensors for a binary element-wise kernel.
 
     UNIVERSAL CONTRACT:
-      - Scalar position normalized: tensor ALWAYS in `a`, scalar ALWAYS in `b`
+      - Scalar position normalized: tensor ALWAYS in `a`, scalar ALWAYS in `b`; a scalar or 0-d `a` of a
+        non-commutative op (`commutative=False`) is never moved: it is spread to `b`'s shape (`_spread_first_operand`)
       - Dtype aligned: the tensor (both tensors) at the result dtype `_result_dtype` gives
       - Device aligned: both on same GPU
       - Shape broadcast: expanded to common shape
@@ -506,6 +517,9 @@ def _prepare_binary(a, b):
                 f"no float64: the device-scalar kernels would read it as garbage. Pass the scalar as a host value, "
                 f"or place it at a dtype this backend has.")
         return True
+
+    if not commutative and _is_scalar(a) and not _is_scalar(b):
+        a = _spread_first_operand(a, b)
 
     if _is_scalar(b):
         a = a.to(_result_dtype(a, b)).contiguous()
@@ -622,7 +636,8 @@ def _prepare_comparison(a, b):
     Same guards as _prepare_binary (dtype align, device align, broadcast,
     contiguous) but output tensor is always bool dtype.
 
-    CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`.
+    CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`. The swap of a Python scalar `a` keeps the
+    meaning of a symmetric comparison only: an ordered one (lt, le, gt, ge) mirrors itself before coming here.
     """
     if _is_scalar(b) and not isinstance(b, Tensor):
         a = a.contiguous()

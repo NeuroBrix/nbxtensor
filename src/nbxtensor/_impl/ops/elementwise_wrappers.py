@@ -896,11 +896,6 @@ def div(a, b, rounding_mode=None) :
     quotient = parse_dtype(float_math_input(canonical_name(result)))
     if quotient != result:
         a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
-    if isinstance(b, Tensor) and b.ndim and not (isinstance(a, Tensor) and a.ndim):
-        # `_prepare_binary` moves a Python scalar or a 0-d operand second (its contract serves commutative ops); a
-        # dividend keeps its place: it is spread to the divisor's shape, so `2.5 / t` is never computed as `t / 2.5`
-        a = (a.to(b._dtype).expand(*b.shape).contiguous() if isinstance(a, Tensor)
-             else _nt.empty(tuple(b.shape), b._dtype, b.device).fill_(a))
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
@@ -908,7 +903,7 @@ def div(a, b, rounding_mode=None) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":
         div_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
@@ -928,7 +923,7 @@ def sub(a, b, alpha: float = 1.0) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":
         add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, -float(alpha), **_ew_meta(n))
     elif scalar:
@@ -977,6 +972,8 @@ def minimum_wrapper(a, b) :
 # ===========================================================================
 
 def gt(a, b) :
+    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
+        return lt(b, a)   # a Python scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         gt_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
@@ -986,6 +983,8 @@ def gt(a, b) :
 
 
 def ge(a, b) :
+    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
+        return le(b, a)   # a Python scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ge_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
@@ -995,6 +994,8 @@ def ge(a, b) :
 
 
 def lt(a, b) :
+    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
+        return gt(b, a)   # a Python scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         lt_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
@@ -1314,6 +1315,8 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 # ===========================================================================
 
 def le(a, b) :
+    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
+        return ge(b, a)   # a Python scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         le_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
@@ -1335,7 +1338,7 @@ def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
 def remainder_wrapper(a, b) :
     """Remainder (modulo): a % b."""
     from nbxtensor._impl.ops.remainder import remainder_forward_kernel, remainder_scalar_kernel
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
         b, scalar = _core._to_scalar(b), True
     if scalar:
