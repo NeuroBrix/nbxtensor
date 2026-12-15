@@ -26,7 +26,7 @@ def test_cat_dim0_uses_single_cat_copy_kernel_4(monkeypatch):
     t2 = nt.Tensor(0x2000, (256, 1024), (1024, 1), DType.float16, "cuda:0", 0, device_idx=0)
     out = nt.Tensor(0x3000, (512, 1024), (1024, 1), DType.float16, "cuda:0", 0, device_idx=0)
 
-    monkeypatch.setattr(nt, "_CAT_COPY_KERNEL_4", _FakeKernel())
+    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _FakeKernel(), 8: _FakeKernel(), 16: _FakeKernel()})
     monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: out)
     monkeypatch.setattr(nt.DeviceAllocator, "set_device", lambda idx: None)
     monkeypatch.setattr(nt._rt, "set_device", lambda t: None)
@@ -42,6 +42,47 @@ def test_cat_dim0_uses_single_cat_copy_kernel_4(monkeypatch):
     res = nt.cat([t1, t2], dim=0)
     assert res is out
     assert len(launched) == 1
+
+
+def test_a_cat_takes_the_narrowest_form_that_holds_its_inputs(monkeypatch):
+    """Each launch takes the narrowest of the 4, 8 and 16-slot forms that holds the inputs left (every slot is bound,
+    live or not, so a wider form than needed costs more than it saves): 5 to 8 inputs one 8-slot launch, 9 to 16 one
+    16-slot launch, past 16 a 16-slot launch per 16 then the narrowest form for the rest; each launch's grid covers
+    only its live inputs."""
+    calls = []
+
+    class _Kernel:
+        def __init__(self, width):
+            self.width = width
+
+        def __getitem__(self, grid):
+            def _call(*args, **kwargs):
+                calls.append((self.width, grid[1], len(args)))
+            return _call
+
+    def cat_of(n):
+        calls.clear()
+        ins = [nt.Tensor(0x1000 * (i + 1), (2, 8), (8, 1), DType.float16, "cuda:0", 0, device_idx=0) for i in range(n)]
+        out = nt.Tensor(0x100000, (2, 8 * n), (8 * n, 1), DType.float16, "cuda:0", 0, device_idx=0)
+        monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: out)
+        nt.cat(ins, dim=1)
+        return list(calls)
+
+    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _Kernel(4), 8: _Kernel(8), 16: _Kernel(16)})
+    monkeypatch.setattr(nt.DeviceAllocator, "set_device", lambda idx: None)
+    monkeypatch.setattr(nt._rt, "set_device", lambda t: None)
+    monkeypatch.setattr(nt._rt, "gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(nt, "_ew_meta", lambda n: {"BLOCK_SIZE": 256, "num_warps": 4})
+    monkeypatch.setattr(nt, "_ew_grid_of", lambda n, y: (n, y))
+    monkeypatch.setattr(nt, "_per_tile", lambda n: (n + 255) // 256)
+    # (kernel width, live inputs on the grid's second axis, arguments: out + 4 per slot + 2)
+    assert cat_of(3) == [(4, 3, 19)]
+    assert cat_of(5) == [(8, 5, 35)]
+    assert cat_of(8) == [(8, 8, 35)]
+    assert cat_of(9) == [(16, 9, 67)]
+    assert cat_of(16) == [(16, 16, 67)]
+    assert cat_of(21) == [(16, 16, 67), (8, 5, 35)]
+    assert cat_of(20) == [(16, 16, 67), (4, 4, 19)]
 
 
 def test_strided_copy_2d_transpose_uses_transpose_2d_kernel(monkeypatch):

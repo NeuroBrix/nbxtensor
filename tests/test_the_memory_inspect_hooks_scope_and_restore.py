@@ -58,7 +58,9 @@ def test_shadowed_card_scopes_counters_and_vmm_and_restores():
     assert after_vars == orig_vars
 
 
-def test_allocation_bytes_accepts_documented_types_and_rejects_raw_int():
+def test_allocation_bytes_accepts_documented_types_and_rejects_raw_int(native_paths_stepped_aside):
+    """The span `allocation_bytes` reads is the allocator's RECORD of a Python-path allocation, so the native fast
+    paths step aside: a native take from the process-wide free list an earlier test filled is not this cell's."""
     import nbxtensor.inspect as inspect
     from nbxtensor._impl.shadow import shadow_range
     from nbxtensor.memory.allocator import DeviceAllocator as DA

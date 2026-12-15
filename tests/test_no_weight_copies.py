@@ -31,7 +31,11 @@ def _has_gpu() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _has_gpu(), reason="a CUDA device is needed")
+# Every cell counts or names the launches of a wrapper's own Python path (`_Count`, `_Launches`): the allocator's
+# door stands for each one (`native_paths_stepped_aside`), so a native fast path, which launches without the Python
+# launcher, never answers in the wrapper's place.
+pytestmark = [pytest.mark.skipif(not _has_gpu(), reason="a CUDA device is needed"),
+              pytest.mark.usefixtures("native_paths_stepped_aside")]
 
 
 @pytest.fixture(autouse=True)
