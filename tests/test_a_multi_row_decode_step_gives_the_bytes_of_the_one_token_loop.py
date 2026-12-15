@@ -125,7 +125,7 @@ def test_a_spilled_cache_a_quantized_cache_and_a_query_of_other_rows_are_each_re
     spilled = _cache()
     _prefill(spilled, 50)
     spilled.spilled = 1
-    _refused(spilled, "spilled cache")
+    _refused(spilled, "spills to the host")
     quant = PagedKVCache(LAYERS, HK, D, D, max_cache_len=640, dtype=DType.float16, page_tokens=PT,
                          async_release=False, kv_quant="int8")
     _prefill(quant, 50)
@@ -134,6 +134,34 @@ def test_a_spilled_cache_a_quantized_cache_and_a_query_of_other_rows_are_each_re
     _prefill(plain, 50)
     _refused(plain, "q has 1 rows", q_rows=1)
     _refused(plain, "one query row per new position", kv_rows=3)
+
+
+def test_a_cache_that_spills_to_the_host_is_refused_before_it_reserves():
+    """At the card's last page, two more rows would spill the oldest positions to the host, and the rows kernel reads
+    the card's pages only: the step is refused before any reserve, nothing spilled, nothing appended, and it has no
+    replay key."""
+    from nbxtensor.memory.host_spill import HostSpill
+    c = _cache(card_pages=1, host_spill=HostSpill(LAYERS, HK, D, D, 1 << 30))
+    _prefill(c, PT)                                   # the card's one page, full
+    pages = [len(t.pages) for t in c.tables]
+    _refused(c, "spills to the host")
+    assert (c.spilled, c.length, [len(t.pages) for t in c.tables]) == (0, PT, pages)
+
+
+def test_a_cache_that_can_spill_is_refused_even_where_this_step_would_not():
+    """Below the card's page end two rows still lie in the reserved page and nothing would spill: the rule is the
+    cache's (it CAN spill), so the step is refused and has no multi-row replay key, which only the host-spill clause
+    decides here (the rows fit the reserved page)."""
+    from nbxtensor.memory.host_spill import HostSpill
+    c = _cache(card_pages=1, host_spill=HostSpill(LAYERS, HK, D, D, 1 << 30))
+    _prefill(c, PT - 4)
+    assert c.length + 2 <= len(c.tables[0].pages) * PT
+    _refused(c, "spills to the host")
+    assert c.length == PT - 4 and c.spilled == 0
+    assert c.replay_key(0, rows=2) is None
+    plain = _cache()
+    _prefill(plain, PT - 4)
+    assert plain.replay_key(0, rows=2) is not None                # the same step without a host spill has its key
 
 
 def test_a_step_that_decode_rows_would_refuse_has_no_replay_key():

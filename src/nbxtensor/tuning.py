@@ -23,6 +23,7 @@ __all__ = [
     "autotuner",
     "autotuners",
     "axis_slices",
+    "bench_flush_to_allocate",
     "bind_hardware",
     "bind_hardware_file",
     "capture_autotune",
@@ -220,6 +221,14 @@ def resolve_op(op_name: str):
     """Resolve a canonical or graph operation name through the backend seam."""
     from nbxtensor._impl.backend import resolve_op as _resolve_op
     return _resolve_op(op_name)
+
+
+def bench_flush_to_allocate() -> int:
+    """Bytes the next timed bench on the current device allocates for its cache flush: 0 once that device holds its
+    flush scratch at the size in force (kept for the process), else the size the device file declares. A memory
+    price for a bench counts THIS figure, so it never counts a held scratch twice nor guesses a fixed one."""
+    from nbxtensor.backend.launcher import bench_flush_to_allocate as _to_allocate
+    return int(_to_allocate())
 
 
 def measure_ms(fn, warmup: int = 25, rep: int = 100) -> float:

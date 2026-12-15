@@ -61,11 +61,20 @@ def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndar
     return bits.reshape(a.shape) if out is None else out
 
 
+def _widen(bits: np.ndarray) -> np.ndarray:
+    """The float32 values of contiguous `uint16` bfloat16 patterns, shifted in place in the one `uint32` copy:
+    `(b.astype(np.uint32) << 16)` holds a second temporary of the same size on interpreters where numpy cannot
+    elide it (Python 3.14 and later), so the peak would depend on the interpreter."""
+    wide = bits.astype(np.uint32)
+    np.left_shift(wide, np.uint32(16), out=wide)
+    return wide.view(np.float32)
+
+
 def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray:
     """The exact float32 values of bfloat16 patterns (`uint16`, or the 2-byte void carrier): a bfloat16 is the top
     sixteen bits of a float32, so the widening loses nothing."""
     b = np.ascontiguousarray(bf16_bits(bits))
-    return (b.astype(np.uint32) << np.uint32(16)).view(np.float32).reshape(b.shape)
+    return _widen(b).reshape(b.shape)
 
 
 def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturate: bool = False) -> np.ndarray:
@@ -77,7 +86,7 @@ def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturat
     infinity); a NaN stays a NaN. The weight loaders narrow with it (`nbxtensor.io`)."""
     src = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
     dst = np.empty(src.shape, dtype=np.float16) if out is None else out.reshape(-1)
-    wide = (src.astype(np.uint32) << np.uint32(16)).view(np.float32)
+    wide = _widen(src)                                        # one float32 temporary, whatever the interpreter
     if saturate:
         with np.errstate(over="ignore"):                       # the infinities an overflow makes are clamped next
             np.copyto(dst, wide, casting="unsafe")
@@ -93,7 +102,8 @@ def bf16_abs_max(bits: np.ndarray) -> float:
     flat = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
     top = 0.0
     for i in range(0, flat.size, _STEP):
-        v = np.abs((flat[i:i + _STEP].astype(np.uint32) << np.uint32(16)).view(np.float32))
+        v = _widen(flat[i:i + _STEP])
+        np.abs(v, out=v)
         v = v[~np.isnan(v)]
         if v.size:
             top = max(top, float(v.max()))

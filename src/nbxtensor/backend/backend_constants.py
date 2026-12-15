@@ -99,6 +99,26 @@ LAUNCH = {
         "docs/BACKENDS.md)")}},
 }
 
+#: whether the host reads a device tensor at its device address, with no copy (`Tensor.host_view`): a fact of how
+#: the library allocates on each backend, read by `device_facts.launch_facts`
+HOST_READS_DEVICE_ADDRESS = {
+    "cuda": {"value": False, "source": (
+        "nbxtensor allocates device tensors with cudaMalloc / cuMemCreate: a device address, not mapped into the "
+        "host's address space (CUDA Programming Guide, Device Memory)")},
+    "hip": {"value": False, "source": (
+        "nbxtensor allocates device tensors with hipMalloc: a device address (HIP Programming Guide, Memory "
+        "Management)")},
+    "xpu": {"value": False, "source": (
+        "nbxtensor allocates device tensors with zeMemAllocDevice: device memory the host cannot read in place "
+        "(Level Zero Specification, Memory)")},
+    "metal": {"value": True, "source": (
+        "nbxtensor allocates device tensors as MTLResourceStorageModeShared buffers: contents() is the address a "
+        "kernel receives, one address valid from host and device (backend/metal_device.py; Apple, Choosing a "
+        "Resource Storage Mode for Apple GPUs)")},
+}
+for _backend, _entry in HOST_READS_DEVICE_ADDRESS.items():
+    LAUNCH[_backend]["host_reads_device_address"] = _entry
+
 #: the library's own policies: {description key: policy} (`device_files._policy_value` forms, each with its `source`),
 #: the last level of `device_files.merged`, below every stated, read, measured, launch and documented answer. A policy
 #: is a conservative choice that is never wrong, only less fast; an application's policy for the same key replaces it.

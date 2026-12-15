@@ -41,3 +41,31 @@ def test_the_output_equals_numpys_concatenate(shape, dim, widths, dtype):
     want = np.concatenate(parts, axis=dim)
     assert got.shape == want.shape
     assert np.array_equal(got.view(np.uint8), want.view(np.uint8))
+
+
+#: Views that start inside their storage (a narrowed or selected slab) and a strided view: a cat along dim 0 must read
+#: each from where the view starts, not from its storage's first element (the Metal fast path read the storage base).
+_VIEWS = {
+    "narrowed": lambda t: t.narrow(0, 3, 9),
+    "selected": lambda t: t.view(3, 5).select(0, 2),
+    "strided": lambda t: t.view(3, 5).narrow(1, 1, 2).contiguous().view(-1).narrow(0, 1, 4),
+}
+
+
+@pytest.mark.parametrize("entry", ["functional", "tensor"])
+@pytest.mark.parametrize("view", sorted(_VIEWS))
+def test_a_cat_along_dim_0_reads_each_view_from_where_it_starts(view, entry):
+    import nbxtensor.tensor as _tensor_module
+    base = np.arange(15, dtype=np.float32)
+    a = _VIEWS[view](Tensor.from_numpy(base).to_device(D.current()))
+    b = Tensor.from_numpy(base[:3].copy()).to_device(D.current())
+    want = np.concatenate([_VIEWS[view](Tensor.from_numpy(base)).numpy(), base[:3]])
+    cat = nt.functional.cat if entry == "functional" else _tensor_module.cat
+    got = cat([a, b], 0).to_host().numpy()
+    np.testing.assert_array_equal(got, want)
+
+
+def test_a_roll_over_the_flattened_tensor_wraps_as_numpy_does():
+    base = np.arange(15, dtype=np.float32).reshape(3, 5)
+    got = nt.functional.roll(Tensor.from_numpy(base).to_device(D.current()), -3).to_host().numpy()
+    np.testing.assert_array_equal(got, np.roll(base, -3))

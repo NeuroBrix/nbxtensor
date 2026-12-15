@@ -96,6 +96,12 @@ Apple MLX, tinygrad, Hugging Face candle. (vLLM did not: it is built on torch.)
     the standard leaves open is decided once and written in the README:
     arrays across kinds and two half floats as PyTorch does, scalars as NEP 50
     does. Conformance is measured by a test over the standard's tables.
+    Amended 14/12: a Python float
+    with an integer or bool array gives the default float (float32) on every
+    backend, as PyTorch does, not NEP 50's float64: a result dtype that
+    depends on the card (float64 on one, float32 on another) breaks
+    portability, and the compiled branch, the referee, computes in float32.
+    NEP 50 stays the rule for every other scalar case.
 14. **The CPU uses every core it is given** (Hocine Benkelaya, 29/10 18:11). Host work
     over a large array is cut into contiguous pieces run on one thread pool
     (`nbxtensor.backend.cpu.pool`), each piece a numpy call that releases the

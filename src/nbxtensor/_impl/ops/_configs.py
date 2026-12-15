@@ -215,7 +215,7 @@ def _announce_first_sweep(tuned):
         key = _resolve_key(tuned, args, kwargs, _census, _confirm)
         before = len(cache)
         # A launch whose key the tuner does not hold sweeps first: what the sweep allocates (candidates, screening
-        # copies, the bench's flush scratch) is freed when it ends and is not the step's memory - kept out of the
+        # copies; the bench's flush scratch, once per device) is not the step's memory - kept out of the
         # watermark a replay slab is sized from (`memory.slab.unmeasured`), else the slab holds it for the plan's life.
         sweeps = key is None or key not in cache
         try:

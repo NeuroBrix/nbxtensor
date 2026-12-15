@@ -7,6 +7,9 @@ architecture: blackwell_consumer
 compute_capability: "12.0"
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA RTX
+  # Blackwell GPU Architecture whitepaper: full GB202 128 MB L2 (RTX PRO 6000; RTX 5090 96 MB).
+  last_level_cache_bytes: 134217728
   # Compute capability 12.x has asynchronous copies (cp.async) and the flash kernel is the fast path, as on
   # ampere and hopper: math attention is never taken on size. 0 = never (the VALUE is the gate).
   # hand_curated_from_docs, the same reasoning as ampere.yml and hopper.yml; not measured on this class.

@@ -20,6 +20,10 @@ profile declares); with none provided, the library's reading here is the answer.
   backend this machine does not have is proven on recorded answers.
   It serves the library and the Triton branch of an application ONLY: a PyTorch branch reads its facts with its own
   framework's calls and never calls nbxtensor (NeuroBrix red line R34).
+- `driver_cache_bytes(device_index)`: the largest cache the device's driver reports (CUDA and HIP: the L2 attribute;
+  Level Zero: the largest of zeDeviceGetCacheProperties), None where the driver reports none (Metal asks nothing).
+  Never the bench flush's size, which is the device file's `memory.last_level_cache_bytes`: the launcher reads it once
+  per device to refuse a file that understates the card (`launcher._bench_flush_scratch`).
 - `launch_facts(backend)`: how the library launches on the backend (`async_release`), the backend table's.
 - `host_shares_memory_with_device()`: the current device's `unified_memory`, through the same reader.
 - `kernels_carry_fp64()`: whether the backend's kernels compute float64 - Metal: no (the Metal Shading Language has
@@ -39,8 +43,9 @@ import copy
 import os
 from pathlib import Path
 
-__all__ = ["read", "facts_from", "launch_facts", "DeviceFactUnreadable", "host_shares_memory_with_device",
-           "kernels_carry_fp64", "certified_dir", "memory_gb", "declare_device_memory", "device_memory_gb"]
+__all__ = ["read", "facts_from", "launch_facts", "driver_cache_bytes", "DeviceFactUnreadable",
+           "host_shares_memory_with_device", "kernels_carry_fp64", "certified_dir", "memory_gb",
+           "declare_device_memory", "device_memory_gb"]
 
 _FP64 = {"cuda": True, "hip": True, "metal": False}
 _DECLARED_MEMORY: dict = {}          # device index -> bytes an application declared
@@ -125,6 +130,9 @@ class _CudaAnswers:
     def multiprocessor_count(self):
         return self._driver().multiprocessor_count(self.index)
 
+    def cache_size(self):
+        return self._driver().l2_cache_size(self.index)
+
     def vmm_granularity(self):
         """The minimum granularity, or None when the device has no virtual memory management."""
         from nbxtensor.memory.vmm import Vmm
@@ -161,6 +169,9 @@ class _HipAnswers:
 
     def multiprocessor_count(self):
         return self._driver().multiprocessor_count(self.index)
+
+    def cache_size(self):
+        return self._driver().l2_cache_size(self.index)
 
     def vmm_granularity(self):
         """The minimum granularity, or None when the device has no virtual memory management."""
@@ -201,6 +212,9 @@ class _LevelZeroAnswers:
 
     def cache_line_size(self):
         return self._rt().cache_line_size(self.index)
+
+    def cache_size(self):
+        return self._rt().cache_size(self.index)
 
     def vmm_granularity(self):
         return self._rt().vmm_page_size(self.index)
@@ -352,8 +366,24 @@ def read(device_index: "int | None" = 0) -> dict:
     return facts_from(backend, _ANSWERS[backend](int(device_index)))
 
 
+def driver_cache_bytes(device_index: int) -> "int | None":
+    """The largest cache device `device_index`'s driver reports, in bytes, asked now; None where the backend's driver
+    reports none (Metal: no query) or answers 0. A failed call is refused by name with the driver's words."""
+    from nbxtensor.backend import runtime as _rt
+    backend = _rt.gpu_backend()
+    call = getattr(_ANSWERS[backend](int(device_index)), "cache_size", None) if backend in _ANSWERS else None
+    if call is None:
+        return None
+    try:
+        value = call()
+    except Exception as exc:                                        # the driver's words, never swallowed
+        raise DeviceFactUnreadable("cache_size", backend, f"{type(exc).__name__}: {exc}") from exc
+    return int(value) if value else None
+
+
 def launch_facts(backend: "str | None" = None) -> dict:
-    """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"}}."""
+    """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"},
+    "host_reads_device_address": {"value", "source"}}."""
     from nbxtensor.backend import backend_constants as table
     if backend is None:
         from nbxtensor.backend import runtime as _rt

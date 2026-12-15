@@ -23,16 +23,15 @@ def _has_gpu() -> bool:
 pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 
-def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(monkeypatch):
+def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(counted_allocations):
+    """The fused SwiGLU wrapper's own allocations, native fast paths stepped aside: one, the output."""
     from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
     rng = np.random.default_rng(0)
     host = rng.standard_normal((2, 7, 64)).astype(np.float32)
     fused = Tensor.from_numpy(host).to_device(0)
     gate, up = fused[:, :, :32], fused[:, :, 32:]
-    sizes = []
-    orig = DeviceAllocator.malloc_direct
-    monkeypatch.setattr(DeviceAllocator, "malloc_direct",
-                        staticmethod(lambda n, *a, **k: (sizes.append(n), orig(n, *a, **k))[1]))
+    _nbx_elementwise_wrappers.swiglu_fused_wrapper(gate, up)   # a process's first launch allocates once beside
+    sizes = counted_allocations()
     out = _nbx_elementwise_wrappers.swiglu_fused_wrapper(gate, up)
     assert sizes == [2 * 7 * 32 * 4], f"allocations beside the output: {sizes}"
     g, u = host[:, :, :32], host[:, :, 32:]

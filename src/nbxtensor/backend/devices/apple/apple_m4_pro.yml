@@ -73,6 +73,10 @@ block_sizes:
 # certify (`launch_keys.flash_tiles_certified`), not read from a hand table.
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). Here the SLC
+  # (System Level Cache), the last level before memory. Apple publishes no SLC size: third-party, notebookcheck.net M4
+  # Pro spec (24 MB), the same tier's figure as M1's (AnandTech, anandtech.com/show/17024).
+  last_level_cache_bytes: 25165824
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null

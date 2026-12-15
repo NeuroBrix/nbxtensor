@@ -164,7 +164,8 @@ if _MALLOC_TRACE_FILE:
 
 
 
-from nbxtensor.errors import DeviceQueryFailed, DeviceUnreadable, OutOfDeviceMemory
+from nbxtensor.errors import (ClosedEventRefused, DeviceQueryFailed, DeviceUnreadable, NotOnThisBackend,
+                              OutOfDeviceMemory)
 
 
 class AllocatorInterceptor:
@@ -666,7 +667,10 @@ class DeviceAllocator:
         # remainder stayed carvable and the next allocation took an address the new runtime never issued (every
         # later launch touching it refused: the "intermittent" kernel-suite failures after
         # test_metal_runtime_lifetime, 2026-11-13). The pool starts empty with the new epoch; a survivor's later
-        # free is the epoch's (above), never the pool's.
+        # free is the epoch's (above), never the pool's. The native free lists the pool shares are the process's, one
+        # per device, and outlive the pool object: they are emptied too, else the next pool reaches the same lists and
+        # serves the old runtime's free blocks (the first allocation after a Metal reset, 2026-12-15).
+        cls._POOL.forget_shared_native()
         cls._POOL = SegmentPool(on_block=cls._block_reported, shared_native=True)
         return cls._alloc_epoch
 
@@ -1727,27 +1731,37 @@ class DeviceAllocator:
         return int(getattr(rt, fn_name)()) if fn_name else 0
 
     @staticmethod
-    def _rt_call(key: str, *args):
-        rt = _rt.gpu_runtime()
+    def _rt_call(primitive: str, key: str, *args):
+        """The stream and event primitives' one driver call: the backend table's entry `key` called with `args`, done
+        or raised by name. No entry is `NotOnThisBackend` (a backend whose semantics make the primitive unnecessary
+        declares how it is satisfied, never by leaving the key out); a status other than 0 is a `DeviceStatusError`
+        carrying `primitive`, the entry, the status and the backend, the sticky last error cleared first."""
         fn_name = _rt.backend_table().get(key)
         if fn_name is None:
-            raise RuntimeError(f"{key} unsupported on backend {_rt.gpu_backend()!r}")
-        ret = getattr(rt, fn_name)(*args)
+            raise NotOnThisBackend(f"{primitive}: the backend table of {_rt.gpu_backend()!r} has no {key!r} entry")
+        ret = getattr(_rt.gpu_runtime(), fn_name)(*args)
+        if not isinstance(ret, int):
+            # every driver entry answers an integer status; one that answers nothing has not said it succeeded
+            raise TypeError(f"{primitive}: {fn_name} answered {ret!r}, not a status, on backend {_rt.gpu_backend()!r}")
         if ret != 0:
-            DeviceAllocator.clear_last_error()
-            raise RuntimeError(f"{fn_name} failed (error {ret})")
+            DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
+            from nbxtensor.backend.faults import DeviceStatusError
+            backend = _rt.gpu_backend()
+            raise DeviceStatusError(f"{primitive} failed: {fn_name} answered {ret} on backend {backend!r}", fn_name,
+                                    int(ret), primitive=primitive, backend=backend)
+
+    @staticmethod
+    def _open_event(primitive: str, event: int) -> None:
+        """Refuse event handle 0 (closed or never created) by name: ordering on it would order nothing."""
+        if not event:
+            raise ClosedEventRefused(f"{primitive}: event handle 0 - the event was closed or never created")
 
     @staticmethod
     def destroy_stream(stream: int):
         """Destroy a stream created by create_stream. No-op for default (0)."""
         if not stream:
             return
-        rt = _rt.gpu_runtime()
-        backend = _rt.backend_table()
-        fn_name = backend.get("stream_destroy")
-        if fn_name is None:
-            return
-        getattr(rt, fn_name)(ctypes.c_void_p(stream))
+        DeviceAllocator._rt_call("destroy_stream", "stream_destroy", ctypes.c_void_p(stream))
 
     @staticmethod
     def holds(ptr: int) -> bool:
@@ -1884,12 +1898,7 @@ class DeviceAllocator:
     @staticmethod
     def stream_synchronize(stream: int):
         """Block the caller until the given stream drains."""
-        rt = _rt.gpu_runtime()
-        backend = _rt.backend_table()
-        fn_name = backend.get("stream_sync")
-        if fn_name is None:
-            return
-        getattr(rt, fn_name)(ctypes.c_void_p(stream))
+        DeviceAllocator._rt_call("stream_synchronize", "stream_sync", ctypes.c_void_p(stream))
 
     @staticmethod
     def create_event(timing: bool = True) -> int:
@@ -1927,38 +1936,23 @@ class DeviceAllocator:
 
     @staticmethod
     def destroy_event(event: int):
-        """Destroy an event created by create_event."""
+        """Destroy an event created by create_event (0: already closed, nothing to do)."""
         if not event:
             return
-        rt = _rt.gpu_runtime()
-        backend = _rt.backend_table()
-        fn_name = backend.get("event_destroy")
-        if fn_name is None:
-            return
-        getattr(rt, fn_name)(ctypes.c_void_p(event))
+        DeviceAllocator._rt_call("destroy_event", "event_destroy", ctypes.c_void_p(event))
 
     @staticmethod
     def record_event(event: int, stream: int = 0):
         """Capture the current state of `stream` into `event`."""
-        rt = _rt.gpu_runtime()
-        backend = _rt.backend_table()
-        fn_name = backend.get("event_record")
-        if fn_name is None:
-            return
-        getattr(rt, fn_name)(
-            ctypes.c_void_p(event), ctypes.c_void_p(stream))
+        DeviceAllocator._open_event("record_event", event)
+        DeviceAllocator._rt_call("record_event", "event_record", ctypes.c_void_p(event), ctypes.c_void_p(stream))
 
     @staticmethod
     def stream_wait_event(stream: int, event: int, flags: int = 0):
         """Make `stream` wait for `event` without blocking the host."""
-        rt = _rt.gpu_runtime()
-        backend = _rt.backend_table()
-        fn_name = backend.get("stream_wait_event")
-        if fn_name is None:
-            return
-        getattr(rt, fn_name)(
-            ctypes.c_void_p(stream), ctypes.c_void_p(event),
-            ctypes.c_uint(flags))
+        DeviceAllocator._open_event("stream_wait_event", event)
+        DeviceAllocator._rt_call("stream_wait_event", "stream_wait_event", ctypes.c_void_p(stream),
+                                 ctypes.c_void_p(event), ctypes.c_uint(flags))
 
     @staticmethod
     def memcpy_async(dst: int, src: int, nbytes: int,
@@ -1967,38 +1961,30 @@ class DeviceAllocator:
 
         kind: 0=H2H, 1=H2D, 2=D2H, 3=D2D (matches cudaMemcpyKind).
         For H2D to actually overlap with compute, `src` must be pinned.
+
+        A backend with no asynchronous copy declares the copy that is its
+        asynchronous one (`memcpy_async_by`, a `DeviceAllocator` copy, e.g.
+        "memcpy" where host and device share one memory); no entry and no
+        declaration is refused by name.
         """
         if nbytes <= 0:
             return
-        rt = _rt.gpu_runtime()
         backend = _rt.backend_table()
-        fn_name = backend.get("memcpy_async")
-        if fn_name is None:
-            # Fallback to synchronous memcpy if async is unsupported.
-            DeviceAllocator.memcpy(dst, src, nbytes, kind)
+        declared = backend.get("memcpy_async_by") if backend.get("memcpy_async") is None else None
+        if declared is not None:
+            getattr(DeviceAllocator, declared)(dst, src, nbytes, kind)
             return
         mark = _profile.SESSION.begin(stream) if _profile.SESSION is not None and kind in _profile.COPY_ROWS else None
-        getattr(rt, fn_name)(
-            ctypes.c_void_p(dst), ctypes.c_void_p(src),
-            ctypes.c_size_t(nbytes), ctypes.c_int(kind),
-            ctypes.c_void_p(stream))
+        DeviceAllocator._rt_call("memcpy_async", "memcpy_async", ctypes.c_void_p(dst), ctypes.c_void_p(src),
+                                 ctypes.c_size_t(nbytes), ctypes.c_int(kind), ctypes.c_void_p(stream))
         if mark is not None:
             mark[0].end(mark, _profile.COPY_ROWS[kind])
 
     @staticmethod
     def event_synchronize(event: int):
         """Block the host until `event` has been reached."""
-        if not event:
-            return
-        rt = _rt.gpu_runtime()
-        fn_name = _rt.backend_table().get("event_sync")
-        if fn_name is None:
-            DeviceAllocator.sync_device()
-            return
-        ret = getattr(rt, fn_name)(ctypes.c_void_p(event))
-        if ret != 0:
-            DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
-            raise RuntimeError(f"event synchronize failed (error {ret})")
+        DeviceAllocator._open_event("event_synchronize", event)
+        DeviceAllocator._rt_call("event_synchronize", "event_sync", ctypes.c_void_p(event))
 
     @staticmethod
     def event_elapsed_ms(start: int, end: int) -> float:

@@ -33,6 +33,7 @@ __all__ = [
     "DTypeRefused",
     "DeviceRefused",
     "NotOnThisBackend",
+    "ClosedEventRefused",
 ]
 
 
@@ -181,3 +182,13 @@ class DeviceRefused(ValueError):
 
 class NotOnThisBackend(NotImplementedError):
     """The active backend does not implement the requested operation or dtype."""
+
+
+class HostViewRefused(ValueError):
+    """A host view (`Tensor.host_view`) asked of a tensor the host cannot read in place: on a backend whose device
+    addresses are not host addresses, or a strided tensor (its elements are not one run). `numpy()` copies instead."""
+
+
+class ClosedEventRefused(ValueError):
+    """An event handle 0 (an event closed or never created) handed to record, wait or synchronize: waiting on it would
+    order nothing, so the host could read bytes the device has not written yet. A caller bug, refused by name."""

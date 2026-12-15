@@ -287,6 +287,13 @@ class SegmentPool:
 
     # -- segments ------------------------------------------------------------------------------------------------------
 
+    def forget_shared_native(self) -> None:
+        """Empty the process-wide native free lists this pool shares (`shared_native`): one per device for the whole
+        process, they outlive this pool object, so a runtime replaced under them would leave its free blocks there for
+        the next pool to serve (an address the new runtime never issued). Called when the runtime is replaced."""
+        for np in self._native.values():
+            np.clear()
+
     def devices(self) -> List[int]:
         """Every device the pool holds memory for: its Python free index, its native pools (`shared_native`, where the
         free index stays empty) and its expandable ranges."""

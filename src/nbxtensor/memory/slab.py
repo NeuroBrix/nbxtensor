@@ -317,8 +317,9 @@ class SlabInterceptor(AllocatorInterceptor):
 @contextlib.contextmanager
 def unmeasured():
     """Allocations made inside are not the measured run's: a runtime sweep (`ops._configs.run_with_notice`) allocates
-    its candidates, its screening copies and `do_bench`'s flush scratch, frees them before it returns and releases them
-    to the driver (`backend.launcher.screen_configs`). Counted, they sized every replay slab measured over a sweep and
+    its candidates and its screening copies, frees them before it returns and releases them to the driver
+    (`backend.launcher.screen_configs`), and allocates `do_bench`'s flush scratch at the device's first bench, kept for
+    the process's life and never the step's. Counted, they sized every replay slab measured over a sweep and
     stayed held for the plan's life (a 1 MB lm_head plan measured 269 MB). A counted pointer freed inside still leaves
     the count. Without a slab interceptor in force, nothing changes."""
     i = DeviceAllocator._interceptor

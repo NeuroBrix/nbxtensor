@@ -274,7 +274,7 @@ def _index_wide(n_elements: int, *max_offsets: int) -> bool:
 
 
 _TRANSPOSE_2D_KERNEL = None
-_CAT_COPY_KERNEL_4 = None
+_CAT_COPY_KERNELS = None
 
 
 def _strided_copy(src: 'Tensor', dst: 'Tensor'):
@@ -1072,6 +1072,30 @@ class Tensor(_TensorBase):
         out = view.copy()
         del view, buf                                   # nothing outlives the host buffer
         return out
+
+    def host_view(self):
+        """A numpy array over this tensor's own memory, with NO copy: on a backend where the host reads a device
+        tensor at its device address (the launch fact `host_reads_device_address`, Metal's shared storage), and for
+        a tensor already on the host. The kernels encoded so far retire first; a kernel launched after the view
+        writes what the array shows once the host waits for it again (`backend.metal_device.host_reads`). The array
+        holds the tensor alive and writes through it are the tensor's. Refused by name (`HostViewRefused`) on a
+        backend whose device addresses the host cannot read, and for a strided tensor: `numpy()` copies there."""
+        import numpy as np
+        from nbxtensor.errors import HostViewRefused
+        if self._device != 'cpu':
+            from nbxtensor.backend.device_facts import launch_facts
+            fact = launch_facts()["host_reads_device_address"]
+            if not fact["value"]:
+                raise HostViewRefused(f"the host cannot read a {self._device} tensor in place ({fact['source']}): "
+                                      f"numpy() copies it")
+        if not self.is_contiguous():
+            raise HostViewRefused(f"a strided tensor (shape {tuple(self._shape)}, strides {tuple(self._strides)}) "
+                                  f"is not one run of memory: contiguous() first, or numpy()")
+        if self._numel == 0:
+            return np.empty(tuple(self._shape), dtype=np.dtype(_DTYPE_TYPESTR[self._dtype]))
+        from nbxtensor.backend.metal_device import host_reads
+        host_reads()
+        return np.asarray(_HostView(self))
 
     def pin_host(self) -> 'Tensor':
         """Promote an unpinned CPU tensor to pinned host memory.
@@ -2164,12 +2188,13 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
         from nbxtensor.backend.metal_device import runtime as _metal_rt
         import objc as _objc
         rt = _metal_rt()
-        dst_buf_off = rt.buffer_for_pointer(out._data_ptr)
+        dst_buf_off = rt.buffer_for_pointer(out.data_ptr())
         if dst_buf_off is not None and dst_buf_off[0] is not None:
             srcs = []
             ok = True
             for t in tensors:
-                bo = rt.buffer_for_pointer(t._data_ptr)
+                # where the view starts (`data_ptr`, its offset in), never its storage's first element
+                bo = rt.buffer_for_pointer(t.data_ptr())
                 if bo is None or bo[0] is None:
                     ok = False
                     break
@@ -2196,12 +2221,13 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
             offset += tc._numel
         return out
 
-    # Single-launch cat_copy_kernel_4 for dim == 0 (non-Metal) and dim > 0 (groups of 4).
-    global _CAT_COPY_KERNEL_4
-    if _CAT_COPY_KERNEL_4 is None:
-        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as _cck4
-        _CAT_COPY_KERNEL_4 = _cck4
-    cat_copy_kernel_4 = _CAT_COPY_KERNEL_4
+    # One launch per group of inputs, in the narrowest form that holds the inputs left (4, 8 or 16 slots): every slot
+    # is bound whether live or not, and on Metal each bound buffer costs, so a wider form than needed is slower than
+    # one more launch. Metal binds at most 31 buffers: 16 inputs and the output is the widest form every backend binds.
+    global _CAT_COPY_KERNELS
+    if _CAT_COPY_KERNELS is None:
+        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4, cat_copy_kernel_8, cat_copy_kernel_16
+        _CAT_COPY_KERNELS = {4: cat_copy_kernel_4, 8: cat_copy_kernel_8, 16: cat_copy_kernel_16}
 
     dim_size_out = out_shape[dim]
     # Product of dims after cat dim
@@ -2209,14 +2235,15 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     for d in range(dim + 1, len(out_shape)):
         dim_prod_post *= out_shape[d]
 
-    # Process tensors in groups of 4 (kernel handles up to 4)
     dim_offset = 0
-    for batch_start in range(0, len(tensors), 4):
-        batch = tensors[batch_start:batch_start + 4]
-        # Pad to 4 with dummy (zero-element) tensors
+    batch_start = 0
+    while batch_start < len(tensors):
+        width = next(w for w in (4, 8, 16) if w >= min(len(tensors) - batch_start, 16))
+        batch = tensors[batch_start:batch_start + width]
+        batch_start += len(batch)
+        # Pad to the kernel's width with dummy (zero-element) slots: the grid's second axis is the live inputs only
         contig = [t.contiguous() for t in batch]
-        while len(contig) < 4:
-            contig.append(out)  # dummy, total_elements=0
+        contig += [out] * (width - len(batch))
 
         sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
         totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
@@ -2233,18 +2260,24 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
         BLOCK = _m['BLOCK_SIZE']
         grid = _ew_grid_of(_per_tile(max_total), len(batch))
         _rt.set_device(out)
-        cat_copy_kernel_4[grid](
-            out,
-            contig[0], contig[1], contig[2], contig[3],
-            sizes[0], sizes[1], sizes[2], sizes[3],
-            dim_size_out, dim_prod_post,
-            offsets[0], offsets[1], offsets[2], offsets[3],
-            totals[0], totals[1], totals[2], totals[3],
-            BLOCK_X=BLOCK, num_warps=_m['warps' if False else 'num_warps'],
+        _CAT_COPY_KERNELS[width][grid](
+            out, *contig, *sizes, dim_size_out, dim_prod_post, *offsets, *totals,
+            BLOCK_X=BLOCK, num_warps=_m['num_warps'],
         )
         dim_offset = off
 
     return out
+
+
+class _HostView:
+    """The array interface of a contiguous tensor at its own address, the tensor held by the view (numpy keeps this
+    object as the array's base, so the memory outlives every array over it)."""
+
+    def __init__(self, tensor):
+        """The view of `tensor`, which it keeps alive."""
+        self.tensor = tensor
+        self.__array_interface__ = {"shape": tuple(tensor._shape), "typestr": _DTYPE_TYPESTR[tensor._dtype],
+                                    "data": (tensor.data_ptr(), False), "version": 3}
 
 
 def stack(tensors: list, dim: int = 0) -> 'Tensor':
