@@ -40,6 +40,9 @@ sdpa_thresholds:
     num_warps: 4
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). Intel Arc A770
+  # / Data Center GPU Flex 170 (ACM-G10): 16 MB L2 (Intel spec; chipsandcheese.com A770 microbenchmarks).
+  last_level_cache_bytes: 16777216
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null

@@ -7,6 +7,10 @@ architecture: maxwell
 compute_capability: "5.0"
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA GM200
+  # (GeForce GTX TITAN X, Tesla M40) spec: 3 MB L2; the largest of the class's cards; a smaller card of the class is
+  # covered by it.
+  last_level_cache_bytes: 3145728
   # Compute capability 5.x has no asynchronous copies, like volta (sm_70), where the flash kernel
   # holds no advantage and scores up to 2 GiB go to the deterministic math attention (volta.yml, measured
   # there). UNCERTIFIED on this class: volta's measured value for the same missing feature, not measured here.

@@ -265,6 +265,10 @@ autotune:
       - {up_to: null, step: 131072}
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA Tesla
+  # V100 GPU Architecture whitepaper (GV100): 6144 KB L2; the largest of the class's cards; a smaller card of the
+  # class is covered by it.
+  last_level_cache_bytes: 6291456
   max_shared_memory_per_block: 98304    # 96 KB (Volta opt-in)
   # EVERY documented minor of this major is listed here, its figures written even where they equal the base's: a
   # minor the list does not name is REFUSED by name (`_configs._profiles_for`), never handed this file's figures.

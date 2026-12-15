@@ -9,6 +9,9 @@ architecture: blackwell
 compute_capability: "10.0"
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA
+  # Blackwell Tuning Guide (docs.nvidia.com/cuda/blackwell-tuning-guide): 126 MB L2 (B200, GB200).
+  last_level_cache_bytes: 132120576
   # Compute capability 10.x has asynchronous copies (cp.async) and the flash kernel is the fast path, as on
   # ampere and hopper: math attention is never taken on size. 0 = never (the VALUE is the gate).
   # hand_curated_from_docs, the same reasoning as ampere.yml and hopper.yml; not measured on this class.

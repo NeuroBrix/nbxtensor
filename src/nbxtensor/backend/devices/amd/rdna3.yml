@@ -41,6 +41,9 @@ sdpa_thresholds:
     num_warps: 4
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). AMD Radeon RX
+  # 7900 XTX / PRO W7900 spec: 96 MB AMD Infinity Cache, the last level (6 MB L2); the class's largest.
+  last_level_cache_bytes: 100663296
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null

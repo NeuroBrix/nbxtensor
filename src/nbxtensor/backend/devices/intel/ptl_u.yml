@@ -44,6 +44,9 @@ sdpa_thresholds:
     num_warps: 4
 
 memory:
+  # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). Panther Lake-U
+  # Xe3: no per-SKU figure confirmed; the Xe3-LPG family's largest sourced L2 (Arc B390, 16 MB), an upper bound.
+  last_level_cache_bytes: 16777216
   # The runtime's own context outside every allocator block: not measured on this class (null). The chunk rule
   # has no entry for this class, so nothing reads it; a class given a rule entry carries its measured figure here.
   runtime_context_mb: null

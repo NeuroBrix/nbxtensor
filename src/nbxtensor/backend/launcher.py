@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 from types import SimpleNamespace
 import weakref
 
@@ -61,7 +62,6 @@ def prewarm_compiler() -> None:
     `triton_key()`, the sha256 of libtriton and of Triton's sources (1.3 s on the V100 rack, 2026-11-06, the largest fixed
     cost of a small model's Triton run). An application calls it at start, while it loads weights; the first compile then
     finds the key computed (`functools.lru_cache`). Nothing is computed differently."""
-    import threading
     from triton.runtime.cache import triton_key
     threading.Thread(target=triton_key, name="nbxtensor-triton-key", daemon=True).start()
 
@@ -532,6 +532,7 @@ class CudaDriver(ModuleDriver):
     CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN = 97
     CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
     CU_DEVICE_ATTRIBUTE_INTEGRATED = 18        # the device draws on the host's memory (CUdevice_attribute)
+    CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE = 38     # the L2 in bytes (CUdevice_attribute, cuda.h)
 
     @classmethod
     def instance(cls) -> "CudaDriver":
@@ -651,6 +652,10 @@ class CudaDriver(ModuleDriver):
         """The device's streaming multiprocessors (CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT; `ordinal` None: the
         current device)."""
         return self._attribute(self.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, ordinal)
+
+    def l2_cache_size(self, ordinal: Optional[int] = None) -> int:
+        """The device's L2 in bytes (CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE; `ordinal` None: the current device)."""
+        return self._attribute(self.CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE, ordinal)
 
     def load(self, binary: bytes, name: str, shared: int):
         self._ensure_context()
@@ -779,6 +784,7 @@ class HipDriver(ModuleDriver):
     ATTR_MAX_SHARED_PER_BLOCK = 74
     ATTR_MULTIPROCESSOR_COUNT = 63    # hipDeviceAttributeMultiprocessorCount, the same header
     ATTR_INTEGRATED = 16              # hipDeviceAttributeIntegrated, the same header
+    ATTR_L2_CACHE_SIZE = 19           # hipDeviceAttributeL2CacheSize, the same header (0: the device has no L2)
     ATTR_VMM_SUPPORTED = 89           # hipDeviceAttributeVirtualMemoryManagementSupported, the same header
     ATTR_PCI_BUS, ATTR_PCI_DEVICE, ATTR_PCI_DOMAIN = 67, 68, 69   # hipDeviceAttributePci{BusId,DeviceId,DomainID}
     _SYMBOLS = ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel", "hipDeviceGetAttribute",
@@ -853,6 +859,10 @@ class HipDriver(ModuleDriver):
     def integrated(self, ordinal: Optional[int] = None) -> int:
         """1 when the device draws on the host's memory (hipDeviceAttributeIntegrated)."""
         return self._attribute(self.ATTR_INTEGRATED, ordinal)
+
+    def l2_cache_size(self, ordinal: Optional[int] = None) -> int:
+        """The device's L2 in bytes, 0 when it has none (hipDeviceAttributeL2CacheSize)."""
+        return self._attribute(self.ATTR_L2_CACHE_SIZE, ordinal)
 
     def pci_location(self, ordinal: Optional[int] = None) -> Tuple[int, int, int]:
         """(PCI domain, bus, device) of the visible device `ordinal` (None: the current one): what matches it to its
@@ -1282,11 +1292,16 @@ def reset_caches() -> None:
     refuses a perfectly good tensor.
 
     Called by `metal_device.reset_runtime_for_tests`, which is the only thing
-    that replaces a runtime today. The caches and the runtime have one
-    lifetime; clearing a subset is worse than clearing none.
+    that replaces a runtime today, and by `device_context` when a context is
+    released. The caches and the runtime have one lifetime; clearing a subset
+    is worse than clearing none: the bench flush scratch (`_BENCH_FLUSH`) is a
+    pointer of the dead context too, and a bench that reused it would write
+    through it.
     """
     global _TARGET
     _binders.clear()
+    with _BENCH_FLUSH_LOCK:
+        _BENCH_FLUSH.clear()
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
@@ -3012,20 +3027,92 @@ def _largest_agreement(results, buffers):
     return max(clusters, key=len)
 
 
-#: what `do_bench` allocates on top of the arguments, once per call -
-#: an L2-sized scratch flushed before every timed launch.
-_BENCH_FLUSH_BYTES = 256 * 1024 * 1024
+#: The bench flush is this many times the device's last-level cache (`memory.last_level_cache_bytes`, a fact of the
+#: device file). One cache-sized write evicts every line only under a true LRU over a linear index; the caches timed
+#: here hash their set index and replace by an adaptive or pseudo-random policy, so a single pass can leave lines of
+#: the candidate's operands resident. Writing twice the capacity is the common practice that makes the eviction hold
+#: whatever the policy, at a cost still far below upstream Triton's fixed 256 MiB on every card but the largest.
+BENCH_FLUSH_CACHE_MULTIPLE = 2
+
+#: device ordinal -> the one flush scratch `do_bench` fills there, allocated at the device's first bench and kept for
+#: the device context's life: every sweep reuses it (it was allocated and zero-filled anew on every call). A pointer of
+#: the context that allocated it: `reset_caches` (a context released, a runtime replaced) drops every entry.
+_BENCH_FLUSH: dict = {}
+#: held while a device's scratch is created, so two threads at its first bench allocate it once
+_BENCH_FLUSH_LOCK = threading.Lock()
+
+
+class BenchFlushUndeclared(RuntimeError):
+    """The bench flush cannot be sized: the device file in force states no `memory.last_level_cache_bytes`, or the
+    device's driver reports a cache larger than the file states. Corrected at its source, the device file."""
+
+
+def bench_flush_bytes() -> int:
+    """The bench flush's size in bytes: `BENCH_FLUSH_CACHE_MULTIPLE` times the last-level cache the device file in
+    force states (with no device file in force, the library's generic entry `device_files.unbound`). A file that
+    states none is refused by name, never given a size in code."""
+    from nbxtensor._impl.ops._configs import active_vendor_profile
+    from nbxtensor.backend import device_files
+    profile = active_vendor_profile() or {}
+    where = (f"the device file {profile.get('_vendor')}/{profile.get('_profile')}" if profile
+             else f"the library's generic device entry {device_files.UNBOUND}")
+    llc = ((profile or device_files.unbound()).get("memory") or {}).get("last_level_cache_bytes")
+    if isinstance(llc, bool) or not isinstance(llc, int) or llc <= 0:
+        raise BenchFlushUndeclared(
+            f"ZERO FALLBACK: {where} states no memory.last_level_cache_bytes (a positive byte count; read {llc!r}): "
+            f"the bench flush is sized from it, added at its source (backend/devices/<vendor>/<class>.yml)")
+    return BENCH_FLUSH_CACHE_MULTIPLE * llc
+
+
+def bench_flush_to_allocate() -> int:
+    """What the next `do_bench` on the current device allocates for its flush: 0 once the device holds its scratch
+    at the size in force, else `bench_flush_bytes()`. The memory gates count THIS, so they cannot drift from it."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    nbytes = bench_flush_bytes()
+    held = _BENCH_FLUSH.get(int(DeviceAllocator.get_device()))
+    return 0 if held is not None and held._nbytes == nbytes else nbytes
+
+
+def _bench_flush_scratch():
+    """The current device's flush scratch, allocated at its first bench (or when the size in force changes) and kept.
+    At that allocation the device's driver is asked once for its own cache size (`device_facts.driver_cache_bytes`;
+    nothing on a backend whose driver does not report it): the file's value is the one used, and a driver reading
+    LARGER than it is refused with both numbers, since a flush sized below the card's cache would leave the
+    candidate's operands resident. A smaller reading is a card of the file's class with less cache than the class's
+    largest, which the file's value covers."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.backend import device_facts
+    import nbxtensor.tensor as _nt
+    from nbxtensor.dtype.nbx_dtype import DType
+    device = int(DeviceAllocator.get_device())
+    nbytes = bench_flush_bytes()
+    held = _BENCH_FLUSH.get(device)
+    if held is not None and held._nbytes == nbytes:
+        return held
+    with _BENCH_FLUSH_LOCK:                              # one creation per device, whatever thread arrives second
+        held = _BENCH_FLUSH.get(device)
+        if held is not None and held._nbytes == nbytes:
+            return held
+        stated = nbytes // BENCH_FLUSH_CACHE_MULTIPLE
+        read = device_facts.driver_cache_bytes(device)
+        if read is not None and read > stated:
+            raise BenchFlushUndeclared(
+                f"the device file in force states memory.last_level_cache_bytes {stated} for device {device}, and its "
+                f"driver reports a cache of {read} bytes: a flush sized from the file would not evict the card's "
+                f"cache; the file is corrected at its source")
+        _BENCH_FLUSH[device] = _nt.empty((-(-nbytes // 4),), dtype=DType.float32, device="cuda")
+        return _BENCH_FLUSH[device]
 
 
 def bench_would_swap(total_bytes: int):
     """(True, available_mb) when timing candidates would measure the swap.
 
-    The comparison carries NO TUNING MARGIN, and that is a different claim from
-    "no constant at all" -- it used to say the latter, and stopped being true
-    when `_BENCH_FLUSH_BYTES` was added (2026-09-17, after hat-s-x4 reached
-    SIGKILL with the door open). What is added is not a cushion: it is the
-    scratch `do_bench` REALLY ALLOCATES on every call, at the same name it
-    allocates it with, so the two cannot drift. Nothing here is free to tune.
+    The comparison carries NO TUNING MARGIN. What is added to the arguments is
+    not a cushion: it is the flush scratch `do_bench` REALLY ALLOCATES next
+    (`bench_flush_to_allocate`: the device file's size until the device holds
+    it, then nothing), read from the same function `do_bench` sizes it with, so
+    the two cannot drift (2026-09-17: hat-s-x4 reached SIGKILL with the door
+    open while the door counted the arguments alone). Nothing here is free to tune.
 
     `available_mb` comes from `nbxtensor.backend.host_memory` -- our own authority for this
     quantity, never `Pages free` -- and is read live, never cached: pressure is
@@ -3039,18 +3126,23 @@ def bench_would_swap(total_bytes: int):
         host_shares_memory_with_device, memory_state = _facts.host_shares_memory_with_device, _hm.memory_state
         if not host_shares_memory_with_device():
             return False, None                         # discrete memory: the host is not the bench
+    except Exception:                                  # noqa: BLE001
+        return False, None
+    # Outside the guard: a device file that cannot size the flush is refused by name (`BenchFlushUndeclared`),
+    # never answered "no swap" (ZERO FALLBACK).
+    flush = bench_flush_to_allocate()
+    try:
         avail_mb = memory_state().available_mb
     except Exception:                                  # noqa: BLE001
         return False, None
     if avail_mb is None:
         return False, None
-    # The sweep does not only hold the arguments: `do_bench` allocates a
-    # 256 MiB L2 flush buffer per call, and Triton times one candidate after
-    # another. Comparing the arguments alone therefore UNDERSTATES what the
-    # sweep needs, which is how hat-s-x4 reached SIGKILL with the door open
-    # (2026-09-17: a baddbmm key carrying 5.92 GB of arguments, the door
-    # answering False, and the machine dying).
-    need = total_bytes + _BENCH_FLUSH_BYTES
+    # The sweep does not only hold the arguments: `do_bench` allocates its flush
+    # scratch at the device's first bench. Comparing the arguments alone
+    # UNDERSTATES what the sweep needs, which is how hat-s-x4 reached SIGKILL
+    # with the door open (2026-09-17: a baddbmm key carrying 5.92 GB of
+    # arguments, the door answering False, and the machine dying).
+    need = total_bytes + flush
     import os as _os_bws
     if _os_bws.environ.get("NBX_BENCH_DOOR_DIAG"):
         _acct = ""
@@ -3063,7 +3155,7 @@ def bench_would_swap(total_bytes: int):
                      f"{_n} live pointers")
         except Exception as _e:
             _acct = f" | allocator accounting unavailable: {type(_e).__name__}"
-        _log.debug(f"[BENCH_DOOR] args {total_bytes} + flush {_BENCH_FLUSH_BYTES} "
+        _log.debug(f"[BENCH_DOOR] args {total_bytes} + flush {flush} "
                    f"= {need} bytes vs {avail_mb} MB available -> "
                    f"{'REFUSE' if need > avail_mb * 2 ** 20 else 'allow'}{_acct}")
     return need > avail_mb * 2 ** 20, avail_mb
@@ -3109,8 +3201,8 @@ def _call_screen_oracle(provider, tuner, key, buffers, meta):
 def screen_configs(tuner, configs, key, meta=None, record_key=None):
     """Screen a key's candidates, then RELEASE what the sweep cached.
 
-    A sweep allocates: the candidates' own buffers, and a 256 MiB L2 flush
-    buffer per `do_bench` call. The allocator pool retains freed blocks by
+    A sweep allocates the candidates' own buffers (the bench flush scratch is
+    allocated once per device and kept). The allocator pool retains freed blocks by
     design, and its release path is flush-on-OOM - which never runs on unified
     memory, because the OS KILLS the process instead of returning an allocation
     failure. So one key's sweep leaves its blocks resident and the next key
@@ -3633,21 +3725,15 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     if size_repetitions_by not in ("repetition", "kernel"):
         raise ValueError(f"size_repetitions_by={size_repetitions_by!r}: 'repetition' or 'kernel'")
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
-    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.backend import completion_bound as _completion
     fn()
     # the candidate's first completion waited on within the device file's bound: one that never completes is
     # refused by name (`completion_bound`), never a hang of the sweep
     _completion.wait(lambda: DeviceAllocator.stream_synchronize(0), _completion.bound_s(),
                      getattr(fn, "__qualname__", "a sweep candidate"))
-    # an L2-sized scratch flushed before every timed call, as upstream does.
-    # The SIZE is `_BENCH_FLUSH_BYTES`, not a literal repeated here:
-    # `bench_would_swap` counts this allocation when it decides whether a sweep
-    # would measure the swap, and a gate counting a different number from the
-    # one actually allocated is a gate about nothing.
-    flush = _nt.empty((_BENCH_FLUSH_BYTES // 4,), dtype=DType.float32, device="cuda")
+    # the device's caches flushed before every timed call, as upstream does, with the device's one scratch sized
+    # from its device file (`_bench_flush_scratch`); `bench_would_swap` counts the same allocation from the same size
+    flush = _bench_flush_scratch()
     t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()

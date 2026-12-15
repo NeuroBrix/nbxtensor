@@ -144,5 +144,9 @@ def test_an_unbound_do_bench_runs_and_is_bounded_by_the_library_generic_entry(mo
     monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
     monkeypatch.setattr(DeviceAllocator, "fill_device_bytes", staticmethod(lambda *a: None))
     monkeypatch.setattr(T, "empty", lambda *a, **k: Flush())
+    monkeypatch.setattr(launcher, "_BENCH_FLUSH", {})                           # this test's own scratch
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
+    from nbxtensor.backend import device_facts
+    monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
     launcher.do_bench(lambda: None, warmup=1, rep=1, budget_ms=1e9)
     assert seen.get("bound") == float(generic["autotune"]["completion_bound_s"])

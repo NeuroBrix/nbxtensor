@@ -4,9 +4,9 @@ The free-list pool in `DeviceAllocator` cut the cold xlong triton prefill
 by 41 % (one cudaMalloc + one cudaFree per op output, 82 s of host API
 time on a 172 s run). Turning it on by default needed two more bricks,
 found by the re-attribution run itself: the pool parked the LOAD phase's
-temporaries, and the first attention chunk's autotune benchmark (a
-256 MiB allocation the library does not own) found 121 MiB free on a
-32 GB card.
+temporaries, and the first attention chunk's autotune benchmark (its cache-flush scratch,
+then 256 MiB on every call, now sized from the device file's last-level
+cache and taken once per device) found 121 MiB free on a 32 GB card.
 
 Pins (CPU-only - no device, no driver):
   1. Default semantics: the pool is on unless NBX_ALLOC_POOL=0.
