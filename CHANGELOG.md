@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `nbxtensor.tuning.bench_flush_to_allocate()` says how many bytes the next timed bench allocates for its cache flush on the current device (0 once that device holds its scratch), so a caller prices a bench from the library's own figure.
 - Op plans are keyed on which inputs share a buffer: `matmul(a, a)`, `scaled_dot_product_attention(q, q, q)` and `cat([a, a])` replay from their own plan, and a call on distinct buffers records another, each with its own bytes.
 - The non-Metal op plans (CUDA, HIP, Level Zero) carry a kernel's scratch buffers and cached biases the way the Metal ones do, so attention replays from a plan there too.
 - `scaled_dot_product_attention` replays from the native op plan after its first call at a given shape, scratch buffers and cached bias included, with the same bytes as before.
