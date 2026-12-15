@@ -274,7 +274,7 @@ def _index_wide(n_elements: int, *max_offsets: int) -> bool:
 
 
 _TRANSPOSE_2D_KERNEL = None
-_CAT_COPY_KERNEL_4 = None
+_CAT_COPY_KERNELS = None
 
 
 def _strided_copy(src: 'Tensor', dst: 'Tensor'):
@@ -2197,12 +2197,12 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
             offset += tc._numel
         return out
 
-    # Single-launch cat_copy_kernel_4 for dim == 0 (non-Metal) and dim > 0 (groups of 4).
-    global _CAT_COPY_KERNEL_4
-    if _CAT_COPY_KERNEL_4 is None:
-        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4 as _cck4
-        _CAT_COPY_KERNEL_4 = _cck4
-    cat_copy_kernel_4 = _CAT_COPY_KERNEL_4
+    # One launch per group of inputs: the 16-slot kernel while more than 4 remain (Metal binds at most 31 buffers, so
+    # 16 inputs and the output is the widest form every backend binds), the 4-slot kernel for the last 4 or fewer.
+    global _CAT_COPY_KERNELS
+    if _CAT_COPY_KERNELS is None:
+        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4, cat_copy_kernel_16
+        _CAT_COPY_KERNELS = {4: cat_copy_kernel_4, 16: cat_copy_kernel_16}
 
     dim_size_out = out_shape[dim]
     # Product of dims after cat dim
@@ -2210,14 +2210,15 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     for d in range(dim + 1, len(out_shape)):
         dim_prod_post *= out_shape[d]
 
-    # Process tensors in groups of 4 (kernel handles up to 4)
     dim_offset = 0
-    for batch_start in range(0, len(tensors), 4):
-        batch = tensors[batch_start:batch_start + 4]
-        # Pad to 4 with dummy (zero-element) tensors
+    batch_start = 0
+    while batch_start < len(tensors):
+        width = 16 if len(tensors) - batch_start > 4 else 4
+        batch = tensors[batch_start:batch_start + width]
+        batch_start += len(batch)
+        # Pad to the kernel's width with dummy (zero-element) slots: the grid's second axis is the live inputs only
         contig = [t.contiguous() for t in batch]
-        while len(contig) < 4:
-            contig.append(out)  # dummy, total_elements=0
+        contig += [out] * (width - len(batch))
 
         sizes = [c._shape[dim] if i < len(batch) else 0 for i, c in enumerate(contig)]
         totals = [c._numel if i < len(batch) else 0 for i, c in enumerate(contig)]
@@ -2234,18 +2235,24 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
         BLOCK = _m['BLOCK_SIZE']
         grid = _ew_grid_of(_per_tile(max_total), len(batch))
         _rt.set_device(out)
-        cat_copy_kernel_4[grid](
-            out,
-            contig[0], contig[1], contig[2], contig[3],
-            sizes[0], sizes[1], sizes[2], sizes[3],
-            dim_size_out, dim_prod_post,
-            offsets[0], offsets[1], offsets[2], offsets[3],
-            totals[0], totals[1], totals[2], totals[3],
-            BLOCK_X=BLOCK, num_warps=_m['warps' if False else 'num_warps'],
+        _CAT_COPY_KERNELS[width][grid](
+            out, *contig, *sizes, dim_size_out, dim_prod_post, *offsets, *totals,
+            BLOCK_X=BLOCK, num_warps=_m['num_warps'],
         )
         dim_offset = off
 
     return out
+
+
+class _HostView:
+    """The array interface of a contiguous tensor at its own address, the tensor held by the view (numpy keeps this
+    object as the array's base, so the memory outlives every array over it)."""
+
+    def __init__(self, tensor):
+        """The view of `tensor`, which it keeps alive."""
+        self.tensor = tensor
+        self.__array_interface__ = {"shape": tuple(tensor._shape), "typestr": _DTYPE_TYPESTR[tensor._dtype],
+                                    "data": (tensor.data_ptr(), False), "version": 3}
 
 
 def stack(tensors: list, dim: int = 0) -> 'Tensor':
