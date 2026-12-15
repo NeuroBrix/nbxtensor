@@ -85,6 +85,7 @@ def test_unpinned_cpu_tensor_drop_never_calls_device_free(monkeypatch):
     from nbxtensor import DType, Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
 
+    gc.collect()                 # the earlier tests' dead device tensors are freed now, not counted as this one's
     device_frees = []
     pinned_frees = []
     monkeypatch.setattr(DeviceAllocator, "free_device", staticmethod(lambda *a, **kw: device_frees.append((a, kw))))

@@ -1298,13 +1298,16 @@ def reset_caches() -> None:
     pointer of the dead context too, and a bench that reused it would write
     through it.
     """
-    global _TARGET
+    global _TARGET, _METAL_RT
     _binders.clear()
     with _BENCH_FLUSH_LOCK:
         _BENCH_FLUSH.clear()
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
+    _METAL_RT = None             # the native fast paths' runtime: its encoder is the dead runtime's, never committed
+    from nbxtensor.functional import creation as _creation
+    _creation.forget_runtime()
     drop_op_plans()
 
 

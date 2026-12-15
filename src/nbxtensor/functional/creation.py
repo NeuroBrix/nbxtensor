@@ -28,6 +28,13 @@ _CAT_METAL_RT = None
 _CAT_BACKEND_CODE = None
 
 
+def forget_runtime() -> None:
+    """Drop the Metal runtime the dim-0 cat fast path holds: after a runtime reset its blit encoder belongs to the
+    dead runtime, and a cat encoded on it never runs (`backend.launcher.reset_caches` calls this)."""
+    global _CAT_METAL_RT
+    _CAT_METAL_RT = None
+
+
 def _init_fast():
     global _FAST_INIT, _launcher, _rt, _alloc, _nt_mod, _NATIVE, _DA, _DTYPE_SIZES, _TENSOR_CLS, _FAST_EMPTY, _DEV_CACHE, _DEV_GEN
     from nbxtensor.backend import launcher as launcher_mod, runtime as rt_mod
