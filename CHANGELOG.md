@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `Tensor.host_view()`: a numpy array over a tensor's own memory with no copy, where the device memory is host-addressable and for a tensor already on the host; writes through it are the tensor's and the array keeps the tensor alive. Where the memory is not host-addressable, or for a strided tensor, it refuses by name (`HostViewRefused`) and `numpy()` copies. Each backend states whether the host reads its device addresses, with its source (`device_facts.launch_facts()['host_reads_device_address']`).
 - `nbxtensor.tuning.bench_flush_to_allocate()` says how many bytes the next timed bench allocates for its cache flush on the current device (0 once that device holds its scratch), so a caller prices a bench from the library's own figure.
 - Op plans are keyed on which inputs share a buffer: `matmul(a, a)`, `scaled_dot_product_attention(q, q, q)` and `cat([a, a])` replay from their own plan, and a call on distinct buffers records another, each with its own bytes.
 - The non-Metal op plans (CUDA, HIP, Level Zero) carry a kernel's scratch buffers and cached biases the way the Metal ones do, so attention replays from a plan there too.
@@ -22,9 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.io.safetensors.convert_into(raw, stored, held, out, io=None)`: the one host conversion of every loader of the library, written straight into the destination's bytes and split across the loader's workers; a pair it cannot convert is refused by name. `Reader.read_bytes` and `safetensors.read_bytes` take `out=`, a buffer the bytes land in.
 
 ### Changed
+- `cat` of more than four tensors takes one launch per group of up to 16 inputs (it was one per group of four), each in the narrowest of the 4, 8 and 16-input forms that holds the group. Same bytes as before. Measured on an Apple M4 Pro: a 16 to 20-input cat of small tensors (64x128) is 12 to 19 % faster; on larger tensors (256x1024) a 5 to 12-input cat is up to 5 % slower and 16 to 20 inputs unchanged.
 - The stream capture and replay is named neutrally in the library's source, logs and documentation (stream capture, captured stream replay, replay graph); the driver binding class is now `_StreamGraphDriverAPI`, and the real driver entry points it loads (`cuGraphLaunch`, `cuStreamBeginCapture`, ...) are unchanged. A card-free test scans `src/nbxtensor/` and `docs/` and refuses a vendor or engine name for the capture and any U+2014 character.
 
 ### Fixed
+- `PagedKVCache.decode_rows` refuses a cache that spills to the host before reserving anything: a multi-row step that crossed the card's last page used to spill the oldest positions first, and the rows kernel then attended without them. One row at a time (`decode`) still serves such a cache.
 - A Metal runtime reset drops the attention bias caches with the rest of the runtime's state: a zero or causal bias cached before the reset was bound by the next attention at the same shape, an address the new runtime never issued (refused by name).
 - After a Metal runtime reset, the native fast paths (matmul, attention, element-wise ops, a cat along the first dimension) encode on the new runtime: they kept the dropped runtime, whose encoder never runs, and returned zeros or stale values.
 - Converting bfloat16 to float16 or float32 on the host holds one float32-sized temporary on every Python: on 3.14 and later it held two, so a weight load priced for one ran over its budget on unified-memory devices.

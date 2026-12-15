@@ -382,7 +382,8 @@ def driver_cache_bytes(device_index: int) -> "int | None":
 
 
 def launch_facts(backend: "str | None" = None) -> dict:
-    """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"}}."""
+    """How the library launches on `backend` (None: the backend in force): {"async_release": {"value", "source"},
+    "host_reads_device_address": {"value", "source"}}."""
     from nbxtensor.backend import backend_constants as table
     if backend is None:
         from nbxtensor.backend import runtime as _rt

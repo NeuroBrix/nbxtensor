@@ -81,6 +81,8 @@ def test_nn_functional_gated_delta_rule_doors_and_device_install_help():
 
 
 def test_unpinned_cpu_tensor_drop_never_calls_device_free(monkeypatch):
+    """Dropping an unpinned host tensor frees nothing through the device or pinned doors. Only frees of ITS address
+    are this cell's: the collection below may also drop an earlier test's device tensors, whose frees are theirs."""
     import gc
     from nbxtensor import DType, Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
@@ -88,18 +90,21 @@ def test_unpinned_cpu_tensor_drop_never_calls_device_free(monkeypatch):
     gc.collect()                 # the earlier tests' dead device tensors are freed now, not counted as this one's
     device_frees = []
     pinned_frees = []
-    monkeypatch.setattr(DeviceAllocator, "free_device", staticmethod(lambda *a, **kw: device_frees.append((a, kw))))
-    monkeypatch.setattr(DeviceAllocator, "free_host_pinned", staticmethod(lambda *a, **kw: pinned_frees.append((a, kw))))
+    monkeypatch.setattr(DeviceAllocator, "free_device",
+                        staticmethod(lambda *a, **kw: device_frees.append(a[0] if a else kw.get("ptr"))))
+    monkeypatch.setattr(DeviceAllocator, "free_host_pinned",
+                        staticmethod(lambda *a, **kw: pinned_frees.append(a[0] if a else kw.get("ptr"))))
 
     t = Tensor.empty_host((4, 4), DType.float32, pinned=False)
     assert t._owns_data is True
     assert t._device == "cpu"
     assert t._pinned is False
+    ptr = t.data_ptr()
     del t
     gc.collect()
 
-    assert device_frees == []
-    assert pinned_frees == []
+    assert ptr not in device_frees
+    assert ptr not in pinned_frees
 
 
 def test_random_mt_randn_remains_callable_after_generator_and_rng_stream():
