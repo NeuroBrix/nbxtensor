@@ -2164,12 +2164,13 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
         from nbxtensor.backend.metal_device import runtime as _metal_rt
         import objc as _objc
         rt = _metal_rt()
-        dst_buf_off = rt.buffer_for_pointer(out._data_ptr)
+        dst_buf_off = rt.buffer_for_pointer(out.data_ptr())
         if dst_buf_off is not None and dst_buf_off[0] is not None:
             srcs = []
             ok = True
             for t in tensors:
-                bo = rt.buffer_for_pointer(t._data_ptr)
+                # where the view starts (`data_ptr`, its offset in), never its storage's first element
+                bo = rt.buffer_for_pointer(t.data_ptr())
                 if bo is None or bo[0] is None:
                     ok = False
                     break
