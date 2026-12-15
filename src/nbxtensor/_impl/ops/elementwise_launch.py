@@ -45,7 +45,7 @@ _MEMO = {}          # {the element count's class: {'BLOCK_SIZE': ..., 'num_warps
 
 def ew_bucket(n_elements: int) -> int:
     """The class of an element-wise launch of `n_elements` (`autotune.buckets.elements`, else the profile's
-    `default`): the key `launch_keys.elementwise_launches` forms for the census."""
+    `default`): the class `launch_keys.elementwise_launches` keys for the census."""
     from nbxtensor.ops.autotune_bucket import bucket_of
     return bucket_of("elements", max(1, int(n_elements)))
 
@@ -60,7 +60,6 @@ def ew_meta(n_elements: int) -> dict:
     if hit is not None:
         return hit
     from nbxtensor.ops.autotune_bucket import class_floor
-    from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops.launch_observer import launch_observer
