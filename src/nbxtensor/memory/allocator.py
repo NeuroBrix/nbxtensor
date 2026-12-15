@@ -667,7 +667,10 @@ class DeviceAllocator:
         # remainder stayed carvable and the next allocation took an address the new runtime never issued (every
         # later launch touching it refused: the "intermittent" kernel-suite failures after
         # test_metal_runtime_lifetime, 2026-11-13). The pool starts empty with the new epoch; a survivor's later
-        # free is the epoch's (above), never the pool's.
+        # free is the epoch's (above), never the pool's. The native free lists the pool shares are the process's, one
+        # per device, and outlive the pool object: they are emptied too, else the next pool reaches the same lists and
+        # serves the old runtime's free blocks (the first allocation after a Metal reset, 2026-12-15).
+        cls._POOL.forget_shared_native()
         cls._POOL = SegmentPool(on_block=cls._block_reported, shared_native=True)
         return cls._alloc_epoch
 
