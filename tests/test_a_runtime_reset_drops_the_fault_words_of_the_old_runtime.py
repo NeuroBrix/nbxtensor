@@ -62,3 +62,17 @@ def test_an_armed_launch_after_the_reset_binds_a_fresh_word_and_still_refuses():
         _, bad = _embedding([1, 9])
         bad.numpy()
         faults.check_device_faults()
+
+
+def test_the_reset_leaves_no_attention_bias_of_the_old_runtime():
+    """The attention bias caches hold device tensors keyed by shape: kept across the reset, the next attention at a
+    cached shape bound an address of the dropped runtime and was refused by name."""
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor.dtype.nbx_dtype import DType
+    EW._get_zero_bias(0, 4, 8, DType.float32)
+    EW._get_causal_bias(0, 4, 8, DType.float32)
+    assert EW._zero_bias_cache and EW._causal_bias_cache, "the attention bias caches were not filled"
+    metal_device.reset_runtime_for_tests()
+    assert not EW._zero_bias_cache and not EW._causal_bias_cache, (
+        f"the reset left {len(EW._zero_bias_cache)} zero and {len(EW._causal_bias_cache)} causal biases of the "
+        f"dropped runtime cached")

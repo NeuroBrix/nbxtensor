@@ -21,6 +21,24 @@ import pytest
 from nbxtensor.backend import frozen_plan as FP
 
 
+@pytest.fixture(autouse=True)
+def _seams_undone(monkeypatch):
+    """`install_seams` installs the recording seams once for the process (the launch property, the allocator's
+    interceptor, `Tensor.item`): this file's tests put back what they found, so a later file's op plans are recorded
+    by the launcher's own scratch recorder and not intercepted by the frozen plan's state."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.tensor import Tensor
+    monkeypatch.setattr(FP, "_INSTALLED", FP._INSTALLED)
+    try:
+        from triton.compiler.compiler import CompiledKernel
+    except ImportError:                     # no Triton on this host: no launch property to put back
+        CompiledKernel = None
+    if CompiledKernel is not None:
+        monkeypatch.setattr(CompiledKernel, "run", CompiledKernel.run)
+    monkeypatch.setattr(DeviceAllocator, "_interceptor", DeviceAllocator._interceptor)
+    monkeypatch.setattr(Tensor, "item", Tensor.item)
+
+
 def _metal():
     from nbxtensor.backend.runtime import gpu_backend
     if gpu_backend() != "metal":
