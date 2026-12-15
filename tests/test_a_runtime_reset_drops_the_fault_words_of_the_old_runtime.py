@@ -62,3 +62,37 @@ def test_an_armed_launch_after_the_reset_binds_a_fresh_word_and_still_refuses():
         _, bad = _embedding([1, 9])
         bad.numpy()
         faults.check_device_faults()
+
+
+def test_the_reset_leaves_no_attention_bias_of_the_old_runtime():
+    """The attention bias caches hold device tensors keyed by shape: kept across the reset, the next attention at a
+    cached shape bound an address of the dropped runtime and was refused by name."""
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    from nbxtensor.dtype.nbx_dtype import DType
+    EW._get_zero_bias(0, 4, 8, DType.float32)
+    EW._get_causal_bias(0, 4, 8, DType.float32)
+    assert EW._zero_bias_cache and EW._causal_bias_cache, "the attention bias caches were not filled"
+    metal_device.reset_runtime_for_tests()
+    assert not EW._zero_bias_cache and not EW._causal_bias_cache, (
+        f"the reset left {len(EW._zero_bias_cache)} zero and {len(EW._causal_bias_cache)} causal biases of the "
+        f"dropped runtime cached")
+
+
+def test_the_native_fast_paths_encode_on_the_new_runtime_after_the_reset():
+    """The native fast paths keep the Metal runtime whose encoder they write into (`launcher._METAL_RT`, and the
+    dim-0 cat's `functional.creation._CAT_METAL_RT`): kept across the reset, an op after it was encoded on the dead
+    runtime's encoder, never committed, and its output read as zeros or stale bytes."""
+    import nbxtensor as nt
+    from nbxtensor.backend import launcher
+    from nbxtensor.functional import creation
+    rng = np.random.default_rng(3)
+    a_h, b_h = rng.standard_normal((16, 32)).astype(np.float32), rng.standard_normal((32, 8)).astype(np.float32)
+
+    def up(h):
+        return Tensor.from_numpy(h).to_device(0)
+    nt.matmul(up(a_h), up(b_h)).numpy()
+    nt.functional.cat([up(a_h), up(a_h)], 0).numpy()
+    metal_device.reset_runtime_for_tests()
+    assert launcher._METAL_RT is None and creation._CAT_METAL_RT is None, "the reset kept the dropped runtime"
+    np.testing.assert_allclose(nt.matmul(up(a_h), up(b_h)).numpy(), a_h @ b_h, rtol=1e-4, atol=1e-4)
+    np.testing.assert_array_equal(nt.functional.cat([up(a_h), up(b_h.T)], 0).numpy(), np.concatenate([a_h, b_h.T]))

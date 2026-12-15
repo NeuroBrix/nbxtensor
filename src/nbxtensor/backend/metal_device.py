@@ -1511,6 +1511,12 @@ def reset_runtime_for_tests() -> None:
         _nbx_allocator.DeviceAllocator.new_allocation_epoch()
     except Exception:                                   # pragma: no cover
         pass
+    # The attention bias caches (`_zero_bias_cache`, `_causal_bias_cache`) hold device tensors keyed by shape: kept
+    # across the reset, the next attention at a cached shape bound the dropped runtime's address and was refused (the
+    # oracle's sequence-256 cells after test_metal_runtime_lifetime, 2026-12-15). Dropped AFTER the new epoch, so their
+    # free is a dead runtime's pointer whose bookkeeping is dropped, never a release into a pool already flushed.
+    from nbxtensor._impl.ops import elementwise_wrappers as _nbx_ew
+    _nbx_ew.clear_bias_caches()
 
     with _RUNTIME_LOCK:
         _RUNTIME = None
