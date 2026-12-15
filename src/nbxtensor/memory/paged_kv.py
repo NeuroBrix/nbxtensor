@@ -404,7 +404,7 @@ class PagedKVCache:
         the device length, advance it by `n`, and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]`
         (causal inside the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged.
         Each row reduces exactly as a one-token decode at its length would, so the attention bytes are the one-token
-        loop's. Refused by name: one sequence only, no spilled cache, no quantized KV, `n` above `max_decode_rows`."""
+        loop's. Refused by name: one sequence only, no cache that spills to the host, no quantized KV, `n` above `max_decode_rows`."""
         n = int(k.shape[2])
         if n == 1:
             return self.decode(layer_idx, q, k, v, scale, q_round=q_round, q_scale=q_scale, k_scale=k_scale)
@@ -419,8 +419,11 @@ class PagedKVCache:
                                f"one query row per new position")
         if self.batch != 1:
             raise RuntimeError(f"PagedKVCache.decode_rows: {n} rows over a batch of {self.batch} - one sequence only")
-        if self.spilled:
-            raise RuntimeError("PagedKVCache.decode_rows: a spilled cache runs host code - one row at a time (`decode`)")
+        if self.spilled or self.host_spill is not None:
+            # refused BEFORE any reserve: a reservation past the card's pages spills the oldest positions to the host,
+            # and the rows kernel and its attention read the card's pages only, so they would drop out of the pass
+            raise RuntimeError("PagedKVCache.decode_rows: a cache that spills to the host runs host code - one row at "
+                               "a time (`decode`)")
         if self.kv_quant != "none":
             raise RuntimeError(f"PagedKVCache.decode_rows: kv_quant {self.kv_quant!r} - several rows need the fp cache")
         new_len = self.length + n
@@ -526,7 +529,8 @@ class PagedKVCache:
         nxt = self.length + int(rows)                    # the last of the step's `rows` positions
         if nxt > len(self.tables[0].pages) * self.page_tokens:
             return None
-        if rows > 1 and (self.batch != 1 or self.kv_quant != "none" or rows > self.max_decode_rows):
+        if rows > 1 and (self.batch != 1 or self.kv_quant != "none" or rows > self.max_decode_rows
+                         or self.host_spill is not None):
             return None                                  # `decode_rows` would refuse it: no plan to record
         key = ("kv_decode_paged", paged_decode_splits(nxt), self.batch, self._uid, self.generation)
         return key if rows == 1 else key + (int(rows),)
