@@ -2221,12 +2221,13 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
             offset += tc._numel
         return out
 
-    # One launch per group of inputs: the 16-slot kernel while more than 4 remain (Metal binds at most 31 buffers, so
-    # 16 inputs and the output is the widest form every backend binds), the 4-slot kernel for the last 4 or fewer.
+    # One launch per group of inputs, in the narrowest form that holds the inputs left (4, 8 or 16 slots): every slot
+    # is bound whether live or not, and on Metal each bound buffer costs, so a wider form than needed is slower than
+    # one more launch. Metal binds at most 31 buffers: 16 inputs and the output is the widest form every backend binds.
     global _CAT_COPY_KERNELS
     if _CAT_COPY_KERNELS is None:
-        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4, cat_copy_kernel_16
-        _CAT_COPY_KERNELS = {4: cat_copy_kernel_4, 16: cat_copy_kernel_16}
+        from nbxtensor._impl.ops.cat_op import cat_copy_kernel_4, cat_copy_kernel_8, cat_copy_kernel_16
+        _CAT_COPY_KERNELS = {4: cat_copy_kernel_4, 8: cat_copy_kernel_8, 16: cat_copy_kernel_16}
 
     dim_size_out = out_shape[dim]
     # Product of dims after cat dim
@@ -2237,7 +2238,7 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     dim_offset = 0
     batch_start = 0
     while batch_start < len(tensors):
-        width = 16 if len(tensors) - batch_start > 4 else 4
+        width = next(w for w in (4, 8, 16) if w >= min(len(tensors) - batch_start, 16))
         batch = tensors[batch_start:batch_start + width]
         batch_start += len(batch)
         # Pad to the kernel's width with dummy (zero-element) slots: the grid's second axis is the live inputs only

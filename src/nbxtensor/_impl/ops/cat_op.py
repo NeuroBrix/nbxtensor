@@ -63,6 +63,7 @@ def _cat_recipe(S, slots: str):
 
 
 _cat_recipe_4 = _cat_recipe_for("abcd")
+_cat_recipe_8 = _cat_recipe_for("abcdefgh")
 _cat_recipe_16 = _cat_recipe_for("abcdefghijklmnop")
 
 
@@ -150,6 +151,103 @@ def cat_copy_kernel_4(
     tl.store(out_ptr + out_idx, data, mask=mask)
 
 
+@synthetic(_cat_recipe_8)
+@tile_independent
+@kernel_identity("cat.copy_8")
+@triton.jit
+def cat_copy_kernel_8(
+    out_ptr,
+    in_ptr_a,
+    in_ptr_b,
+    in_ptr_c,
+    in_ptr_d,
+    in_ptr_e,
+    in_ptr_f,
+    in_ptr_g,
+    in_ptr_h,
+    dim_size_in_a,
+    dim_size_in_b,
+    dim_size_in_c,
+    dim_size_in_d,
+    dim_size_in_e,
+    dim_size_in_f,
+    dim_size_in_g,
+    dim_size_in_h,
+    dim_size_out,
+    dim_prod_post,
+    dim_offset_a,
+    dim_offset_b,
+    dim_offset_c,
+    dim_offset_d,
+    dim_offset_e,
+    dim_offset_f,
+    dim_offset_g,
+    dim_offset_h,
+    total_elements_a,
+    total_elements_b,
+    total_elements_c,
+    total_elements_d,
+    total_elements_e,
+    total_elements_f,
+    total_elements_g,
+    total_elements_h,
+    BLOCK_X: tl.constexpr,
+):
+    """`cat_copy_kernel_4` for up to 8 inputs in one launch: the same index law, program axis 1 selecting
+    the input (`cat` picks the narrowest form that holds the inputs left)."""
+    pid_x = tl.program_id(0).to(tl.int64)
+    pid_y = tl.program_id(1).to(tl.int64)
+    if pid_y == 0:
+        in_ptr = in_ptr_a
+    elif pid_y == 1:
+        in_ptr = in_ptr_b
+    elif pid_y == 2:
+        in_ptr = in_ptr_c
+    elif pid_y == 3:
+        in_ptr = in_ptr_d
+    elif pid_y == 4:
+        in_ptr = in_ptr_e
+    elif pid_y == 5:
+        in_ptr = in_ptr_f
+    elif pid_y == 6:
+        in_ptr = in_ptr_g
+    else:
+        in_ptr = in_ptr_h
+    # the per-input scalars chosen by tl.where, outside the pointer branches, as in the 4-slot kernel (their
+    # widths unify there)
+    dim_size_in = tl.where(pid_y == 0, dim_size_in_a,
+                  tl.where(pid_y == 1, dim_size_in_b,
+                  tl.where(pid_y == 2, dim_size_in_c,
+                  tl.where(pid_y == 3, dim_size_in_d,
+                  tl.where(pid_y == 4, dim_size_in_e,
+                  tl.where(pid_y == 5, dim_size_in_f,
+                  tl.where(pid_y == 6, dim_size_in_g,
+                  dim_size_in_h)))))))
+    dim_offset = tl.where(pid_y == 0, dim_offset_a,
+                 tl.where(pid_y == 1, dim_offset_b,
+                 tl.where(pid_y == 2, dim_offset_c,
+                 tl.where(pid_y == 3, dim_offset_d,
+                 tl.where(pid_y == 4, dim_offset_e,
+                 tl.where(pid_y == 5, dim_offset_f,
+                 tl.where(pid_y == 6, dim_offset_g,
+                 dim_offset_h)))))))
+    total_elements = tl.where(pid_y == 0, total_elements_a,
+                     tl.where(pid_y == 1, total_elements_b,
+                     tl.where(pid_y == 2, total_elements_c,
+                     tl.where(pid_y == 3, total_elements_d,
+                     tl.where(pid_y == 4, total_elements_e,
+                     tl.where(pid_y == 5, total_elements_f,
+                     tl.where(pid_y == 6, total_elements_g,
+                     total_elements_h)))))))
+    idx = pid_x * BLOCK_X + tl.arange(0, BLOCK_X)
+    mask = idx < total_elements
+    slab = dim_size_in * dim_prod_post
+    pre_idx = idx // slab
+    out_idx = (pre_idx * dim_size_out * dim_prod_post + dim_offset.to(tl.int64) * dim_prod_post
+               + (idx - pre_idx * slab))
+    tl.store(out_ptr + out_idx, tl.load(in_ptr + idx, mask=mask), mask=mask)
+
+
 @synthetic(_cat_recipe_16)
 @tile_independent
 @kernel_identity("cat.copy_16")
@@ -224,9 +322,8 @@ def cat_copy_kernel_16(
     total_elements_p,
     BLOCK_X: tl.constexpr,
 ):
-    """`cat_copy_kernel_4` for up to 16 inputs in one launch: the same index law, program axis 1 selecting the
-    input. A cat of 5 to 16 inputs was 2 to 4 launches of the 4-slot kernel; Metal binds at most 31 buffers to a
-    kernel, so 16 inputs and the output is the widest form every backend binds."""
+    """`cat_copy_kernel_4` for up to 16 inputs in one launch: the same index law, program axis 1 selecting
+    the input (`cat` picks the narrowest form that holds the inputs left)."""
     pid_x = tl.program_id(0).to(tl.int64)
     pid_y = tl.program_id(1).to(tl.int64)
     if pid_y == 0:

@@ -26,7 +26,7 @@ def test_cat_dim0_uses_single_cat_copy_kernel_4(monkeypatch):
     t2 = nt.Tensor(0x2000, (256, 1024), (1024, 1), DType.float16, "cuda:0", 0, device_idx=0)
     out = nt.Tensor(0x3000, (512, 1024), (1024, 1), DType.float16, "cuda:0", 0, device_idx=0)
 
-    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _FakeKernel(), 16: _FakeKernel()})
+    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _FakeKernel(), 8: _FakeKernel(), 16: _FakeKernel()})
     monkeypatch.setattr(nt, "empty", lambda shape, dtype, dev: out)
     monkeypatch.setattr(nt.DeviceAllocator, "set_device", lambda idx: None)
     monkeypatch.setattr(nt._rt, "set_device", lambda t: None)
@@ -44,10 +44,11 @@ def test_cat_dim0_uses_single_cat_copy_kernel_4(monkeypatch):
     assert len(launched) == 1
 
 
-def test_a_cat_of_more_than_four_inputs_is_one_launch_per_sixteen(monkeypatch):
-    """5 to 16 inputs take one launch of the 16-slot kernel (were 2 to 4 launches of the 4-slot one); past 16, each
-    group of more than 4 left takes 16 slots and the last 4 or fewer the 4-slot form; each launch's grid covers only
-    its live inputs."""
+def test_a_cat_takes_the_narrowest_form_that_holds_its_inputs(monkeypatch):
+    """Each launch takes the narrowest of the 4, 8 and 16-slot forms that holds the inputs left (every slot is bound,
+    live or not, so a wider form than needed costs more than it saves): 5 to 8 inputs one 8-slot launch, 9 to 16 one
+    16-slot launch, past 16 a 16-slot launch per 16 then the narrowest form for the rest; each launch's grid covers
+    only its live inputs."""
     calls = []
 
     class _Kernel:
@@ -67,7 +68,7 @@ def test_a_cat_of_more_than_four_inputs_is_one_launch_per_sixteen(monkeypatch):
         nt.cat(ins, dim=1)
         return list(calls)
 
-    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _Kernel(4), 16: _Kernel(16)})
+    monkeypatch.setattr(nt, "_CAT_COPY_KERNELS", {4: _Kernel(4), 8: _Kernel(8), 16: _Kernel(16)})
     monkeypatch.setattr(nt.DeviceAllocator, "set_device", lambda idx: None)
     monkeypatch.setattr(nt._rt, "set_device", lambda t: None)
     monkeypatch.setattr(nt._rt, "gpu_backend", lambda: "cuda")
@@ -76,9 +77,11 @@ def test_a_cat_of_more_than_four_inputs_is_one_launch_per_sixteen(monkeypatch):
     monkeypatch.setattr(nt, "_per_tile", lambda n: (n + 255) // 256)
     # (kernel width, live inputs on the grid's second axis, arguments: out + 4 per slot + 2)
     assert cat_of(3) == [(4, 3, 19)]
-    assert cat_of(5) == [(16, 5, 67)]
+    assert cat_of(5) == [(8, 5, 35)]
+    assert cat_of(8) == [(8, 8, 35)]
+    assert cat_of(9) == [(16, 9, 67)]
     assert cat_of(16) == [(16, 16, 67)]
-    assert cat_of(21) == [(16, 16, 67), (16, 5, 67)]
+    assert cat_of(21) == [(16, 16, 67), (8, 5, 35)]
     assert cat_of(20) == [(16, 16, 67), (4, 4, 19)]
 
 

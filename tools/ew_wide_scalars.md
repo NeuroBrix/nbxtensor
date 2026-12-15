@@ -17,8 +17,8 @@ kernel (launched with `ew_meta`, or declaring a synthetic recipe), its integer a
 
 ## How the proof carries them (`Synth.carry`)
 
-- A **count** (the ladder's, and the extents a recipe names in `counts`: `cat_copy_kernel_4`'s and
-  `cat_copy_kernel_16`'s other totals) stays small, 64-bit by declaration (`Int64`): the same binary met in kilobytes.
+- A **count** (the ladder's, and the extents a recipe names in `counts`: the cat kernels'
+  other totals) stays small, 64-bit by declaration (`Int64`): the same binary met in kilobytes.
 - Every other **i64** integer is carried past 2^31: its small value + 2^31 (the same divisibility by 16, never 1).
   An i32 one keeps its small value, a 'D' one a multiple of 16, a constant 1 stays 1.
 - A wide value is harmless where the kernel never dereferences it: a batch stride whose index the ladder keeps at 0
@@ -51,6 +51,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `bitwise_right_shift_scalar_kernel` | n_elements, shift_amount | - | - |
 | `cat_copy_kernel_16` | total_elements_a, total_elements_b, total_elements_c, total_elements_d, total_elements_e, total_elements_f, total_elements_g, total_elements_h, total_elements_i, total_elements_j, total_elements_k, total_elements_l, total_elements_m, total_elements_n, total_elements_o, total_elements_p | dim_offset_b, dim_offset_c, dim_offset_d, dim_offset_e, dim_offset_f, dim_offset_g, dim_offset_h, dim_offset_i, dim_offset_j, dim_offset_k, dim_offset_l, dim_offset_m, dim_offset_n, dim_offset_o, dim_offset_p, dim_prod_post, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_in_d, dim_size_in_e, dim_size_in_f, dim_size_in_g, dim_size_in_h, dim_size_in_i, dim_size_in_j, dim_size_in_k, dim_size_in_l, dim_size_in_m, dim_size_in_n, dim_size_in_o, dim_size_out | dim_offset_a, dim_size_in_p |
 | `cat_copy_kernel_4` | total_elements_a, total_elements_b, total_elements_c, total_elements_d | dim_offset_b, dim_offset_c, dim_offset_d, dim_prod_post, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_out | dim_offset_a, dim_size_in_d |
+| `cat_copy_kernel_8` | total_elements_a, total_elements_b, total_elements_c, total_elements_d, total_elements_e, total_elements_f, total_elements_g, total_elements_h | dim_offset_b, dim_offset_c, dim_offset_d, dim_offset_e, dim_offset_f, dim_offset_g, dim_offset_h, dim_prod_post, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_in_d, dim_size_in_e, dim_size_in_f, dim_size_in_g, dim_size_out | dim_offset_a, dim_size_in_h |
 | `celu_forward_kernel` | alpha, n_elements | - | - |
 | `clamp_forward_kernel` | max_val, min_val, n_elements | - | - |
 | `clamp_min_forward_kernel` | min_val, n_elements | - | - |
