@@ -1073,6 +1073,30 @@ class Tensor(_TensorBase):
         del view, buf                                   # nothing outlives the host buffer
         return out
 
+    def host_view(self):
+        """A numpy array over this tensor's own memory, with NO copy: on a backend where the host reads a device
+        tensor at its device address (the launch fact `host_reads_device_address`, Metal's shared storage), and for
+        a tensor already on the host. The kernels encoded so far retire first; a kernel launched after the view
+        writes what the array shows once the host waits for it again (`backend.metal_device.host_reads`). The array
+        holds the tensor alive and writes through it are the tensor's. Refused by name (`HostViewRefused`) on a
+        backend whose device addresses the host cannot read, and for a strided tensor: `numpy()` copies there."""
+        import numpy as np
+        from nbxtensor.errors import HostViewRefused
+        if self._device != 'cpu':
+            from nbxtensor.backend.device_facts import launch_facts
+            fact = launch_facts()["host_reads_device_address"]
+            if not fact["value"]:
+                raise HostViewRefused(f"the host cannot read a {self._device} tensor in place ({fact['source']}): "
+                                      f"numpy() copies it")
+        if not self.is_contiguous():
+            raise HostViewRefused(f"a strided tensor (shape {tuple(self._shape)}, strides {tuple(self._strides)}) "
+                                  f"is not one run of memory: contiguous() first, or numpy()")
+        if self._numel == 0:
+            return np.empty(tuple(self._shape), dtype=np.dtype(_DTYPE_TYPESTR[self._dtype]))
+        from nbxtensor.backend.metal_device import host_reads
+        host_reads()
+        return np.asarray(_HostView(self))
+
     def pin_host(self) -> 'Tensor':
         """Promote an unpinned CPU tensor to pinned host memory.
 
