@@ -146,7 +146,22 @@ def test_a_cache_that_spills_to_the_host_is_refused_before_it_reserves():
     pages = [len(t.pages) for t in c.tables]
     _refused(c, "spills to the host")
     assert (c.spilled, c.length, [len(t.pages) for t in c.tables]) == (0, PT, pages)
+
+
+def test_a_cache_that_can_spill_is_refused_even_where_this_step_would_not():
+    """Below the card's page end two rows still lie in the reserved page and nothing would spill: the rule is the
+    cache's (it CAN spill), so the step is refused and has no multi-row replay key, which only the host-spill clause
+    decides here (the rows fit the reserved page)."""
+    from nbxtensor.memory.host_spill import HostSpill
+    c = _cache(card_pages=1, host_spill=HostSpill(LAYERS, HK, D, D, 1 << 30))
+    _prefill(c, PT - 4)
+    assert c.length + 2 <= len(c.tables[0].pages) * PT
+    _refused(c, "spills to the host")
+    assert c.length == PT - 4 and c.spilled == 0
     assert c.replay_key(0, rows=2) is None
+    plain = _cache()
+    _prefill(plain, PT - 4)
+    assert plain.replay_key(0, rows=2) is not None                # the same step without a host spill has its key
 
 
 def test_a_step_that_decode_rows_would_refuse_has_no_replay_key():

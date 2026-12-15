@@ -404,7 +404,8 @@ class PagedKVCache:
         the device length, advance it by `n`, and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]`
         (causal inside the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged.
         Each row reduces exactly as a one-token decode at its length would, so the attention bytes are the one-token
-        loop's. Refused by name: one sequence only, no cache that spills to the host, no quantized KV, `n` above `max_decode_rows`."""
+        loop's. Refused by name: one sequence only, no cache that spills to the host, no quantized KV, `n` above
+        `max_decode_rows`."""
         n = int(k.shape[2])
         if n == 1:
             return self.decode(layer_idx, q, k, v, scale, q_round=q_round, q_scale=q_scale, k_scale=k_scale)
