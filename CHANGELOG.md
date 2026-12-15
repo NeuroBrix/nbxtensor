@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nbxtensor.io.safetensors.convert_into(raw, stored, held, out, io=None)`: the one host conversion of every loader of the library, written straight into the destination's bytes and split across the loader's workers; a pair it cannot convert is refused by name. `Reader.read_bytes` and `safetensors.read_bytes` take `out=`, a buffer the bytes land in.
 
 ### Changed
-- `cat` of more than four tensors takes one launch per group of up to 16 inputs (it was one per group of four), each in the narrowest of the 4, 8 and 16-input forms that holds the group. Same bytes as before; on Apple GPUs a 16 to 20-input cat of small tensors is 12 to 19 % faster, other counts unchanged.
+- `cat` of more than four tensors takes one launch per group of up to 16 inputs (it was one per group of four), each in the narrowest of the 4, 8 and 16-input forms that holds the group. Same bytes as before. Measured on an Apple M4 Pro: a 16 to 20-input cat of small tensors (64x128) is 12 to 19 % faster; on larger tensors (256x1024) a 5 to 12-input cat is up to 5 % slower and 16 to 20 inputs unchanged.
 - The stream capture and replay is named neutrally in the library's source, logs and documentation (stream capture, captured stream replay, replay graph); the driver binding class is now `_StreamGraphDriverAPI`, and the real driver entry points it loads (`cuGraphLaunch`, `cuStreamBeginCapture`, ...) are unchanged. A card-free test scans `src/nbxtensor/` and `docs/` and refuses a vendor or engine name for the capture and any U+2014 character.
 
 ### Fixed
