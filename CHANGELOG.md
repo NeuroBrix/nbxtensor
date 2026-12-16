@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `ShardMaps.give_back(view, *, forget=False)`: `forget=True` removes the noted span record after giving its pages back (even if eviction raises), so one-shot mapped readers leave no accumulated span records behind.
 - `Tensor.host_view()`: a numpy array over a tensor's own memory with no copy, where the device memory is host-addressable and for a tensor already on the host; writes through it are the tensor's and the array keeps the tensor alive. Where the memory is not host-addressable, or for a strided tensor, it refuses by name (`HostViewRefused`) and `numpy()` copies. Each backend states whether the host reads its device addresses, with its source (`device_facts.launch_facts()['host_reads_device_address']`).
 - `nbxtensor.tuning.bench_flush_to_allocate()` says how many bytes the next timed bench allocates for its cache flush on the current device (0 once that device holds its scratch), so a caller prices a bench from the library's own figure.
 - Op plans are keyed on which inputs share a buffer: `matmul(a, a)`, `scaled_dot_product_attention(q, q, q)` and `cat([a, a])` replay from their own plan, and a call on distinct buffers records another, each with its own bytes.

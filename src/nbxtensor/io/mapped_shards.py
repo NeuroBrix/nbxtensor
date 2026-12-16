@@ -174,10 +174,6 @@ class ShardMaps:
         """`view` (any tensor with `data_ptr()`) is over `nbytes` at `offset` in `shard`: its pages can be given back."""
         self._spans[int(view.data_ptr())] = (self.map(shard), int(offset), int(nbytes), shard)
 
-    def forget(self, view) -> bool:
-        """Remove the noted span record for `view`. Returns True if a span was removed, False otherwise."""
-        return self._spans.pop(int(view.data_ptr()), None) is not None
-
     def give_back(self, view, *, forget: bool = False) -> Tuple[int, int]:
         """The pages of the span `view` was noted over, given back (`drop_pages`, plus `advise_no_cache` on the file
         when `no_cache=True`). When `forget=True`, the noted span record is also removed so one-shot streaming views

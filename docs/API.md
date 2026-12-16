@@ -4580,9 +4580,9 @@ class Growth(ceiling: int, start: Optional[int] = None)   # the width rule alone
 class ShardMaps(access=mmap.ACCESS_COPY, no_cache=False)
     # map(shard) -> the shard's one mapping (ACCESS_COPY: views a framework may wrap; ACCESS_READ: pages the GPU
     # reads in place; no_cache=True drops cached file pages at map time and evicts span pages via advise_no_cache
-    # on give_back); note(view, shard, offset, nbytes): the span a host view is over; give_back(view) -> (start,
-    # length): that span's pages given back after a copy, found by the view's address (refused by name for a
-    # tensor over no noted span); len()
+    # on give_back); note(view, shard, offset, nbytes): the span a host view is over; give_back(view, *,
+    # forget=False) -> (start, length): that span's pages given back after a copy, found by the view's address
+    # (refused by name for a tensor over no noted span; forget=True also drops the noted span record in finally); len()
 def advise_no_cache(target, offset=0, length=0, *, strict=False) -> bool
     # path: evict cached pages (msync(MS_INVALIDATE) on macOS, posix_fadvise(POSIX_FADV_DONTNEED) elsewhere);
     # fd or file-like: F_NOCACHE on macOS (reads through that fd skip the cache) or posix_fadvise elsewhere;
