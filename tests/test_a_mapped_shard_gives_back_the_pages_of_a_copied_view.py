@@ -240,3 +240,31 @@ def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
     assert ShardMaps is MS.ShardMaps
     assert advise_no_cache is MS.advise_no_cache
     assert "torch" not in sys.modules
+
+
+def test_shard_maps_one_shot_give_back_forget_releases_spans_and_pops_on_error(tmp_path, monkeypatch):
+    shard = _shard(tmp_path, 0, mmap.PAGESIZE * 2)
+    maps = MS.ShardMaps(mmap.ACCESS_READ, no_cache=False)
+
+    # Default give_back keeps the span so repeated give_back calls succeed
+    v_keep = _Host(1001)
+    maps.note(v_keep, shard, 0, mmap.PAGESIZE)
+    maps.give_back(v_keep)
+    maps.give_back(v_keep)
+
+    # give_back(view, forget=True) drops each span record so a second give_back is refused by name
+    for i in range(5):
+        v = _Host(2000 + i)
+        maps.note(v, shard, 0, mmap.PAGESIZE)
+        maps.give_back(v, forget=True)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            maps.give_back(v)
+
+    # Finally path: if drop_pages raises under forget=True, the span record is still removed
+    v_err = _Host(3001)
+    maps.note(v_err, shard, 0, mmap.PAGESIZE)
+    monkeypatch.setattr(MS, "drop_pages", lambda *_a: (_ for _ in ()).throw(OSError("madvise failed")))
+    with pytest.raises(OSError, match="madvise failed"):
+        maps.give_back(v_err, forget=True)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        maps.give_back(v_err)

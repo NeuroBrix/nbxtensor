@@ -174,18 +174,24 @@ class ShardMaps:
         """`view` (any tensor with `data_ptr()`) is over `nbytes` at `offset` in `shard`: its pages can be given back."""
         self._spans[int(view.data_ptr())] = (self.map(shard), int(offset), int(nbytes), shard)
 
-    def give_back(self, view) -> Tuple[int, int]:
+    def give_back(self, view, *, forget: bool = False) -> Tuple[int, int]:
         """The pages of the span `view` was noted over, given back (`drop_pages`, plus `advise_no_cache` on the file
-        when `no_cache=True`). A tensor over no noted span is refused by name."""
-        span = self._spans.get(int(view.data_ptr()))
+        when `no_cache=True`). When `forget=True`, the noted span record is also removed so one-shot streaming views
+        do not accumulate entries. A tensor over no noted span is refused by name."""
+        key = int(view.data_ptr())
+        span = self._spans.get(key)
         if span is None:
             raise RuntimeError("ZERO FALLBACK: a copied host tensor is no view of a mapped weight file - nothing to "
                                "give back, and nothing should have been copied from it")
         m, offset, nbytes, shard = span
-        start, length = drop_pages(m, offset, nbytes)
-        if self._no_cache:
-            advise_no_cache(shard, start, length)
-        return start, length
+        try:
+            start, length = drop_pages(m, offset, nbytes)
+            if self._no_cache:
+                advise_no_cache(shard, start, length)
+            return start, length
+        finally:
+            if forget:
+                self._spans.pop(key, None)
 
 
 __all__ = ["ShardMaps", "advise_no_cache", "can_drop_pages", "drop_pages"]
