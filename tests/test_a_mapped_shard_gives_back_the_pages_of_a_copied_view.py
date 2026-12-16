@@ -242,7 +242,6 @@ def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
     assert "torch" not in sys.modules
 
 
-
 def test_shard_maps_one_shot_give_back_forget_releases_spans_and_pops_on_error(tmp_path, monkeypatch):
     shard = _shard(tmp_path, 0, mmap.PAGESIZE * 2)
     maps = MS.ShardMaps(mmap.ACCESS_READ, no_cache=False)
