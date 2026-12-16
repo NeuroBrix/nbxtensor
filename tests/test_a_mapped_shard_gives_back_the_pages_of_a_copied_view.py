@@ -240,3 +240,27 @@ def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
     assert ShardMaps is MS.ShardMaps
     assert advise_no_cache is MS.advise_no_cache
     assert "torch" not in sys.modules
+
+
+def test_shard_maps_one_shot_forget_leaves_no_accumulated_spans(tmp_path):
+    shard = _shard(tmp_path, 0, mmap.PAGESIZE * 2)
+    maps = MS.ShardMaps(mmap.ACCESS_READ, no_cache=False)
+
+    # Default give_back keeps the span so repeated give_back calls work
+    v_keep = _Host(1001)
+    maps.note(v_keep, shard, 0, mmap.PAGESIZE)
+    maps.give_back(v_keep)
+    assert len(maps._spans) == 1
+    maps.give_back(v_keep)
+    assert maps.forget(v_keep) is True
+    assert maps.forget(v_keep) is False
+    assert len(maps._spans) == 0
+
+    # give_back(view, forget=True) leaves 0 spans after N one-shot reads
+    for i in range(5):
+        v = _Host(2000 + i)
+        maps.note(v, shard, 0, mmap.PAGESIZE)
+        maps.give_back(v, forget=True)
+    assert len(maps._spans) == 0
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        maps.give_back(_Host(2000))
