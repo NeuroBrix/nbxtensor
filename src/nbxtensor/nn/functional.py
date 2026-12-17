@@ -30,7 +30,7 @@ from nbxtensor.functional.creation import conv3d, pad
 from nbxtensor.functional.linear import conv1d, conv2d, conv_transpose1d, conv_transpose2d
 from nbxtensor.functional.shape import pixel_shuffle, pixel_unshuffle
 
-__all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
+__all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "band_streamed_chain", "batch_norm", "celu",
            "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding",
            "fold", "fused_moe",
            "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
@@ -271,6 +271,11 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
 
 
 # --- pooling, resampling, patches ----------------------------------------------------------------------------------
+
+def avg_pool1d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True):
+    """The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`)."""
+    return _op("avg_pool1d")(input, kernel_size, stride, padding, ceil_mode, count_include_pad)
+
 
 def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True,
                divisor_override=None):
