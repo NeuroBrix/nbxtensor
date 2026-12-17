@@ -80,8 +80,6 @@ def transpose_2d_kernel(
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
 
-    m64 = M.to(tl.int64)
-    n64 = N.to(tl.int64)
     z64 = pid_z
 
     src_ptrs = (
@@ -96,8 +94,8 @@ def transpose_2d_kernel(
 
     dst_ptrs = (
         dst_ptr
-        + z64 * (m64 * n64)
-        + offs_m[:, None].to(tl.int64) * n64
+        + (z64 * M) * N
+        + offs_m[:, None].to(tl.int64) * N
         + offs_n[None, :].to(tl.int64)
     )
     mask_dst = (offs_m[:, None] < M) & (offs_n[None, :] < N)
