@@ -45,3 +45,19 @@ def test_a_list_with_nothing_left_is_refused_by_name(monkeypatch):
     monkeypatch.setattr(CV, "fits_shared_memory", lambda nbytes: False)
     with pytest.raises(RuntimeError, match="max_shared_memory_per_block"):
         CV.conv2d_candidates(CV._CONV2D_AUTOTUNE)
+
+
+def test_conv2d_candidates_have_no_dead_block_size_inf_duplicates():
+    # BLOCK_SIZE_INF no longer changes the compiled conv2d program (CONV_INF_SUB=16 is fixed),
+    # so every candidate must be unique on the active axes (BHW, OUTF, SPATIAL_FAST, stages, warps).
+    seen = set()
+    for c in CV._CONV2D_AUTOTUNE:
+        key = (
+            c.kwargs["BLOCK_SIZE_BHW"],
+            c.kwargs["BLOCK_SIZE_OUTF"],
+            bool(c.kwargs.get("SPATIAL_FAST", False)),
+            c.num_stages,
+            c.num_warps,
+        )
+        assert key not in seen, f"duplicate conv2d candidate on active axes: {c}"
+        seen.add(key)
