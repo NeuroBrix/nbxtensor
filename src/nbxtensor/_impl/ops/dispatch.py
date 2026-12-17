@@ -1072,6 +1072,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "baddbmm": _nbx_linalg_wrappers.baddbmm_wrapper,
         "_weight_norm": _meta_weight_norm,
         "addmv": _nbx_linalg_wrappers.addmv_wrapper,
+        "linalg_norm": _nbx_norm_wrappers.linalg_norm_wrapper,
         "linalg_vector_norm": _nbx_norm_wrappers.vector_norm_wrapper,
         "addr": _nbx_elementwise_wrappers.addr_wrapper,
         "trace": _nbx_elementwise_wrappers.trace_wrapper,

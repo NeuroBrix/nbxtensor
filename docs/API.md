@@ -1273,7 +1273,7 @@ exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, f
 floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu,
 grid_sampler_2d, group_norm, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
 index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf,
-isnan, istft, item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_vector_norm, linear, linspace,
+isnan, istft, item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace,
 log, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt,
 masked_fill, masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d,
 max_pool3d_with_indices, maximum, mean, min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul,
@@ -1353,6 +1353,7 @@ def quantile(input, q: float, dim=None, keepdim=False) -> Tensor
 def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1) -> Tensor   # op `convolution`
 def finfo(dtype) -> FInfo                                    # `dtype.itemsize.finfo`
 # nbxtensor.linalg (`nbxtensor/linalg.py`)
+def norm(x, ord=None, dim=None, keepdim=False, dtype=None) -> Tensor   # op `linalg_norm`
 def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> Tensor   # op `linalg_vector_norm`
 ```
 
@@ -2457,8 +2458,10 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-05)
     # GroupNorm.
 def native_group_norm_wrapper(input, weight, bias, N, C, HxW, num_groups, eps)
     # Adapter for ATen's low-level `aten::native_group_norm`.
-def batch_norm_wrapper(x, weight, bias, running_mean, running_var, training: bool=False, momentum: float=0.1, eps: float=1e-05)
+def batch_norm_wrapper(x, weight, bias, running_mean, running_var, training: bool=False, momentum: float=0.1, eps: float=1e-05, cudnn_enabled: bool=False)
     # BatchNorm / InstanceNorm forward (kernel from FlagGems).
+def linalg_norm_wrapper(x, ord=None, dim=None, keepdim: bool=False, dtype=None)
+    # General norm (aten::linalg_norm): defaults ord=None/'fro' to L2 vector norm.
 def vector_norm_wrapper(x, ord: float=2.0, dim=None, keepdim=False)
     # Vector norm: dispatches by ord to L0/L1/L2/Linf/Lp kernels.
 def weight_norm_interface_wrapper(v, g, dim: int=0)
