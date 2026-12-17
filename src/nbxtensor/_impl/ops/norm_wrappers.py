@@ -400,6 +400,7 @@ def batch_norm_wrapper(
     x, weight, bias,
     running_mean, running_var,
     training: bool = False, momentum: float = 0.1, eps: float = 1e-5,
+    cudnn_enabled: bool = False,
 ) :
     """BatchNorm / InstanceNorm forward (kernel from FlagGems).
 
@@ -420,6 +421,7 @@ def batch_norm_wrapper(
             "batch_norm eval mode (training=False) requires running_mean and "
             "running_var; got None. For statistics-from-input use training=True."
         )
+    orig_shape = x.shape
     if x.ndim == 2:
         x = x.unsqueeze(-1)
     elif x.ndim >= 4:
@@ -452,7 +454,16 @@ def batch_norm_wrapper(
         momentum, eps,
         is_train=training,
     )
-    return output
+    return output.reshape(orig_shape) if output.shape != orig_shape else output
+
+
+def linalg_norm_wrapper(x, ord=None, dim=None, keepdim: bool = False, dtype=None):
+    """General norm (aten::linalg_norm): maps ord=None or 'fro' to L2 vector norm."""
+    eff_ord = 2.0 if (ord is None or ord == "fro") else ord
+    out = vector_norm_wrapper(x, ord=eff_ord, dim=dim, keepdim=keepdim)
+    if dtype is not None:
+        out = out.to(dtype)
+    return out
 
 
 def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False) :
