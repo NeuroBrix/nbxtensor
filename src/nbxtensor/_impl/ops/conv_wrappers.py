@@ -259,6 +259,26 @@ _NBX_CONV3D_EAGER_FREE_BYTES = 1 << 30
 _NBX_CONV2D_TRACE = os.environ.get("NBX_CONV2D_TRACE", "0") == "1"
 
 
+def _conv_out_dtype(fallback):
+    """Output dtype for convolution wrappers.
+
+    Under float16 compute without an activations_fp16_safe calibration contract,
+    kernels accumulate in fp32 and store into fp32 (mirroring _matmul_out_dtype
+    in linalg_wrappers.py) so activations above fp16 max (65504) do not overflow
+    to Inf/NaN on fp16-only hardware (Volta sm_70). When activations_fp16_safe is
+    True, or under bfloat16/float32 compute, stores at the compute dtype.
+    """
+    comp = _core._compute()
+    if comp.dtype is None:
+        return fallback
+    if (comp.dtype == DType.float16
+            and not comp.activations_fp16_safe
+            and comp.graph_dtype is not None
+            and comp.graph_dtype != DType.float16):
+        return DType.float32
+    return comp.dtype
+
+
 def _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w):
     """The width a convolution's autotune key carries. A convolution whose spatial extent is
     ONE ROW is a 1-D convolution over a sequence - a vocoder's frames, a mel spectrogram's
@@ -323,7 +343,7 @@ def conv_transpose_wrapper(
 
     x_c = x.contiguous()
     w_c = weight.contiguous()
-    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
+    out_dtype = _conv_out_dtype(x.dtype)
 
     N, C_in, IH, IW = x_c.shape
     _, C_out_per_g, KH, KW = w_c.shape
@@ -400,8 +420,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     N, C_in, L_in = x.shape
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
-    comp_dt = _core._compute().dtype
-    out_dtype = comp_dt if comp_dt is not None else x_nbx
+    out_dtype = _conv_out_dtype(x_nbx)
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, L_out), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -450,8 +469,7 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
     hw_out = OH * OW
-    comp_dt = _core._compute().dtype
-    out_dtype = comp_dt if comp_dt is not None else x_nbx
+    out_dtype = _conv_out_dtype(x_nbx)
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, OH, OW), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -525,7 +543,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
         # 2026-10-21). The first tap writes the output; each later one writes a tap buffer added to it.
         Ho = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         Wo = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
-        out_dt = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
+        out_dt = _conv_out_dtype(x.dtype)
         out = None
         for kti in range(kt):
             start = kti * dt
@@ -594,7 +612,7 @@ def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1
     pt, ph, pw = _triple(padding)
     dt, dh, dw = _triple(dilation)
     ds_in = dtype_size(x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
-    ds_out = dtype_size(_core._compute().dtype) if _core._compute().dtype is not None else ds_in
+    ds_out = dtype_size(_conv_out_dtype(x.nbx_dtype if hasattr(x, "nbx_dtype") else x._dtype))
     _need, frame = _ts.conv3d_need(x.shape, weight.shape, (st, sh, sw), (pt, ph, pw), (dt, dh, dw),
                                    ds_in, ds_out)
     return _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw, dt, dh, dw, groups, frame)
@@ -824,7 +842,7 @@ def conv2d_wrapper(
 
     # Step 4: output dtype = compute_dtype from per-component Prism context.
     # Falls back to x.dtype when no TritonSequence is active.
-    out_dtype = _core._compute().dtype if _core._compute().dtype is not None else x.dtype
+    out_dtype = _conv_out_dtype(x.dtype)
 
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
@@ -834,7 +852,7 @@ def conv2d_wrapper(
     # remains allocated for downstream consumers in the DAG.
     # x.dtype returns a triton.language dtype; use x.nbx_dtype for the
     # DType used by dtype_size().
-    out_nbx_dtype = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype
+    out_nbx_dtype = out_dtype if isinstance(out_dtype, DType) else (x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
     out_dtype_bytes = dtype_size(out_nbx_dtype)
     if _NBX_CONV2D_TRACE:
         out_mb = N * out_c * out_h * out_w * out_dtype_bytes / 1024 / 1024

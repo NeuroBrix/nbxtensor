@@ -197,6 +197,7 @@ class Compute:
     native_bf16: bool = True
     hardware_profile: object = None
     decode_rows_full_precision: object = None
+    graph_dtype: object = None
 
 
 _HELD = [Compute()]                 # the one record; replaced whole, never mutated
