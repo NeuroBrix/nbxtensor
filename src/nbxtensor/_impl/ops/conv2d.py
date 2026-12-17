@@ -36,8 +36,10 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 # 2 * 2 * (128*64 + 64*128) = 65 KB → fits 96 KB sm_70.
 # BLOCK_BHW=128, BLOCK_INF=64, BLOCK_OUTF=128, stages=3 → 98 KB → over.
 # Triton ejects over-SMEM configs at compile time via native fallback.
+# BLOCK_SIZE_INF no longer changes the program (CONV_INF_SUB=16 is fixed in the kernel);
+# keep one canonical BLOCK_SIZE_INF per distinct (BLOCK_SIZE_BHW, BLOCK_SIZE_OUTF, num_stages,
+# num_warps) tuple so uncertified sweeps do not compile and time duplicate kernels (#3315).
 _CONV2D_AUTOTUNE_VOLTA = [
-    triton.Config({'BLOCK_SIZE_BHW': 32,  'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 16}, num_stages=2, num_warps=2),
     triton.Config({'BLOCK_SIZE_BHW': 32,  'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=2),
     triton.Config({'BLOCK_SIZE_BHW': 32,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=2),
     triton.Config({'BLOCK_SIZE_BHW': 32,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 32}, num_stages=3, num_warps=4),
@@ -45,14 +47,10 @@ _CONV2D_AUTOTUNE_VOLTA = [
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 16}, num_stages=2, num_warps=2),
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 32}, num_stages=3, num_warps=4),
-    triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 16}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 32}, num_stages=3, num_warps=4),
-    triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 64}, num_stages=2, num_warps=4),
-    triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 128, 'BLOCK_SIZE_INF': 16}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 64,  'BLOCK_SIZE_OUTF': 128, 'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 128, 'BLOCK_SIZE_OUTF': 32,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
-    triton.Config({'BLOCK_SIZE_BHW': 128, 'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 16}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 128, 'BLOCK_SIZE_OUTF': 64,  'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
     triton.Config({'BLOCK_SIZE_BHW': 128, 'BLOCK_SIZE_OUTF': 128, 'BLOCK_SIZE_INF': 32}, num_stages=2, num_warps=4),
 ]
