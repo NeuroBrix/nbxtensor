@@ -129,7 +129,4 @@ def depthwise_conv2d_kernel(
     out_addr = (out_ptr + pid_n * out_n_stride + offs_c[:, None, None] * out_c_stride
                 + oh[None, :, None] * out_h_stride + ow[None, None, :] * out_w_stride)
     out_mask = c_mask[:, None, None] & (oh < H_out)[None, :, None] & (ow < W_out)[None, None, :]
-    if fp16:
-        tl.store(out_addr, accum.to(tl.float16), mask=out_mask)
-    else:
-        tl.store(out_addr, accum, mask=out_mask)
+    tl.store(out_addr, accum.to(out_ptr.dtype.element_ty), mask=out_mask)

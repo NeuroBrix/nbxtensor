@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The stream capture and replay is named neutrally in the library's source, logs and documentation (stream capture, captured stream replay, replay graph); the driver binding class is now `_StreamGraphDriverAPI`, and the real driver entry points it loads (`cuGraphLaunch`, `cuStreamBeginCapture`, ...) are unchanged. A card-free test scans `src/nbxtensor/` and `docs/` and refuses a vendor or engine name for the capture and any U+2014 character.
 
 ### Fixed
+- Fix `depthwise_conv2d_kernel` to store `accum.to(out_ptr.dtype.element_ty)` instead of truncating to `tl.float16` when `fp16=True` and the output buffer is `float32` (conservative wider-graph conv store).
 - Fix `transpose_2d_kernel` Triton compilation failure (`AttributeError: 'int' object has no attribute 'to'`) when `M == 1` or `N == 1` (specialized as Python `int` constexpr) by widening via already-`int64` `pid_z` and `offs_m` (`(z64 * M) * N` and `offs_m[:, None].to(tl.int64) * N`).
 - `PagedKVCache.decode_rows` refuses a cache that spills to the host before reserving anything: a multi-row step that crossed the card's last page used to spill the oldest positions first, and the rows kernel then attended without them. One row at a time (`decode`) still serves such a cache.
 - A Metal runtime reset drops the attention bias caches with the rest of the runtime's state: a zero or causal bias cached before the reset was bound by the next attention at the same shape, an address the new runtime never issued (refused by name).
