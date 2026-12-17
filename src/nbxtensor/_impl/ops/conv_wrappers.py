@@ -1219,6 +1219,48 @@ def avg_pool2d_wrapper(
     return output
 
 
+def avg_pool1d_wrapper(
+    x, kernel_size, stride=None, padding=0,
+    ceil_mode=False, count_include_pad=True,
+):
+    """Average pooling 1D forward over [N, C, L] or [C, L] by delegating to avg_pool2d_wrapper."""
+    if x.ndim not in (2, 3):
+        raise ValueError(f"avg_pool1d expects 2D [C, L] or 3D [N, C, L] input, got shape {tuple(x.shape)}")
+    k = int(kernel_size[0]) if isinstance(kernel_size, (list, tuple)) else int(kernel_size)
+    if stride is None or (isinstance(stride, (list, tuple)) and not stride):
+        s = k
+    elif isinstance(stride, (list, tuple)):
+        s = int(stride[0])
+    else:
+        s = int(stride)
+    if isinstance(padding, (list, tuple)):
+        pad = int(padding[0]) if padding else 0
+    else:
+        pad = int(padding)
+    xc = x.contiguous()
+    if xc.ndim == 2:
+        C, L = xc.shape
+        out4 = avg_pool2d_wrapper(
+            xc.reshape((1, C, 1, L)),
+            (1, k),
+            (1, s),
+            (0, pad),
+            ceil_mode=ceil_mode,
+            count_include_pad=count_include_pad,
+        )
+        return out4.reshape((C, out4.shape[3]))
+    N, C, L = xc.shape
+    out4 = avg_pool2d_wrapper(
+        xc.reshape((N, C, 1, L)),
+        (1, k),
+        (1, s),
+        (0, pad),
+        ceil_mode=ceil_mode,
+        count_include_pad=count_include_pad,
+    )
+    return out4.reshape((N, C, out4.shape[3]))
+
+
 # ---------------------------------------------------------------------------
 # Max Pool 2D
 # ---------------------------------------------------------------------------

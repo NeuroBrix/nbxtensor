@@ -995,6 +995,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "upsample_linear1d": _nbx_linalg_wrappers.upsample_linear1d_wrapper,
         "interpolate": _nbx_shape_wrappers.interpolate_wrapper,
         "adaptive_avg_pool2d": _nbx_conv_wrappers.adaptive_avg_pool2d_wrapper,
+        "avg_pool1d": _nbx_conv_wrappers.avg_pool1d_wrapper,
         "avg_pool2d": _nbx_conv_wrappers.avg_pool2d_wrapper,
         "max_pool2d": _nbx_conv_wrappers.max_pool2d_wrapper,
         # with_indices variants return (values, indices) tuples - the

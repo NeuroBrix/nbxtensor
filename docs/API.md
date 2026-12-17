@@ -593,6 +593,8 @@ nt.empty_like(a).shape
 ```python
 def adaptive_avg_pool2d(input, output_size)
     # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`).
+def avg_pool1d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True)
+    # The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`).
 def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
     # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`).
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05)
@@ -1261,7 +1263,7 @@ _scaled_dot_product_attention, _scaled_dot_product_cudnn_attention, _scaled_dot_
 _scaled_dot_product_flash_attention, _scaled_dot_product_flash_attention_for_cpu, _softmax, _to_copy,
 _unsafe_view, _upsample_nearest_exact1d, _upsample_nearest_exact2d, _weight_norm, _weight_norm_interface,
 abs, adaptive_avg_pool2d, add, addcdiv, addcmul, addmm, addmm_epilogue, addmv, addr, alias, all, amax,
-angle, any, arange, argmax, argmin, as_strided, atleast_1d, atleast_2d, avg_pool2d, baddbmm, batch_norm,
+angle, any, arange, argmax, argmin, as_strided, atleast_1d, atleast_2d, avg_pool1d, avg_pool2d, baddbmm, batch_norm,
 bernoulli, bfloat16, bincount, bitwise_and, bitwise_left_shift, bitwise_not, bitwise_or,
 bitwise_right_shift, bmm, broadcast_tensors, bucketize, cat, ceil, celu, chunk, clamp, clamp_min, clip,
 clone, complex, concat, constant_pad_nd, contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d,
@@ -2352,6 +2354,8 @@ def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0, output_p
     # aten::conv_transpose1d: 1D transposed convolution.
 def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
     # aten::conv_transpose2d: 2D transposed convolution.
+def avg_pool1d_wrapper(x, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True)
+    # Average pooling 1D forward over [N, C, L] or [C, L] by delegating to avg_pool2d_wrapper.
 def avg_pool2d_wrapper(x, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
     # Average pooling 2D forward.
 def max_pool2d_wrapper(x, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)

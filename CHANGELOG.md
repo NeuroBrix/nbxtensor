@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`avg_pool1d` operator & public functional API:** Added `avg_pool1d_wrapper`, registered `avg_pool1d` in op dispatch, and exposed `nbxtensor.nn.functional.avg_pool1d` supporting 2D `[C, L]` and 3D `[N, C, L]` inputs with scalar or 1-element sequence parameters (#3549).
 - `Compute.graph_dtype` and `_conv_out_dtype`: under float16 compute without an `activations_fp16_safe` calibration contract, convolution wrappers (`conv2d_wrapper`, `conv1d_wrapper`, `conv_transpose_wrapper`, `_conv3d_via_conv2d`) store their fp32 accumulator into float32 for wider-dtype graphs (`float32`/`bfloat16`) to prevent fp16 store overflow (> 65504) on fp16-only hardware, while keeping vendor-native float16 graphs and calibrated runs in float16.
 - `ShardMaps.give_back(view, *, forget=False)`: `forget=True` removes the noted span record after giving its pages back (even if eviction raises), so one-shot mapped readers leave no accumulated span records behind.
 - `Tensor.host_view()`: a numpy array over a tensor's own memory with no copy, where the device memory is host-addressable and for a tensor already on the host; writes through it are the tensor's and the array keeps the tensor alive. Where the memory is not host-addressable, or for a strided tensor, it refuses by name (`HostViewRefused`) and `numpy()` copies. Each backend states whether the host reads its device addresses, with its source (`device_facts.launch_facts()['host_reads_device_address']`).
