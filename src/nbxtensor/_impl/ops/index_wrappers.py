@@ -481,8 +481,11 @@ def masked_scatter_wrapper(x, mask, source) :
 
 def scatter_wrapper(input, dim: int, index,
                     src) :
-    """Scatter: out[outer][index_val][inner] = src[outer][dim][inner]."""
+    """Scatter: out[outer][index_val][inner] = src[outer][dim][inner] (supports tensor or scalar src)."""
     input = input.contiguous()
+    if not isinstance(src, Tensor):
+        import nbxtensor as _nbx_top
+        src = _nbx_top.full(index.shape, src, dtype=input.dtype, device=input.device)
     src = src.contiguous()
     index = index.contiguous()
     dim = dim % input.ndim

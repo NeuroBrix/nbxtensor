@@ -113,7 +113,7 @@ def offload(k_pools: Sequence, v_pools: Sequence, pages: Sequence[int], host: Ho
         raise ValueError(f"kv_host_pages.offload: {len(pages)} device pages, {len(host_pages)} host pages")
     for i in range(host.num_layers):
         for which, pools, nb in (("k", k_pools, host.k_page_bytes), ("v", v_pools, host.v_page_bytes)):
-            if _page_bytes(pools[i]) != nb:
+            if _page_bytes(pools[i]) > nb:
                 raise ValueError(f"kv_host_pages: layer {i}'s {which} page is {_page_bytes(pools[i])} B, the host "
                                  f"page holds {nb}")
     devices = {int(p._device_idx) for p in (*k_pools, *v_pools)}
@@ -122,10 +122,9 @@ def offload(k_pools: Sequence, v_pools: Sequence, pages: Sequence[int], host: Ho
     for page, hp in zip(pages, host_pages):
         for i in range(host.num_layers):
             DeviceAllocator.set_device(k_pools[i]._device_idx)
-            DeviceAllocator.memcpy(host.address(hp, i, "k"), k_pools[i].data_ptr() + int(page) * host.k_page_bytes,
-                                   host.k_page_bytes, _D2H)
-            DeviceAllocator.memcpy(host.address(hp, i, "v"), v_pools[i].data_ptr() + int(page) * host.v_page_bytes,
-                                   host.v_page_bytes, _D2H)
+            kb_i, vb_i = _page_bytes(k_pools[i]), _page_bytes(v_pools[i])
+            DeviceAllocator.memcpy(host.address(hp, i, "k"), k_pools[i].data_ptr() + int(page) * kb_i, kb_i, _D2H)
+            DeviceAllocator.memcpy(host.address(hp, i, "v"), v_pools[i].data_ptr() + int(page) * vb_i, vb_i, _D2H)
 
 
 def restore(k_pools: Sequence, v_pools: Sequence, host: HostPages, host_pages: Sequence[int],
@@ -139,10 +138,9 @@ def restore(k_pools: Sequence, v_pools: Sequence, host: HostPages, host_pages: S
     for hp, page in zip(host_pages, pages):
         for i in range(host.num_layers):
             DeviceAllocator.set_device(k_pools[i]._device_idx)
-            DeviceAllocator.memcpy(k_pools[i].data_ptr() + int(page) * host.k_page_bytes, host.address(hp, i, "k"),
-                                   host.k_page_bytes, _H2D)
-            DeviceAllocator.memcpy(v_pools[i].data_ptr() + int(page) * host.v_page_bytes, host.address(hp, i, "v"),
-                                   host.v_page_bytes, _H2D)
+            kb_i, vb_i = _page_bytes(k_pools[i]), _page_bytes(v_pools[i])
+            DeviceAllocator.memcpy(k_pools[i].data_ptr() + int(page) * kb_i, host.address(hp, i, "k"), kb_i, _H2D)
+            DeviceAllocator.memcpy(v_pools[i].data_ptr() + int(page) * vb_i, host.address(hp, i, "v"), vb_i, _H2D)
     if fence is not None:
         fence.record()
 
