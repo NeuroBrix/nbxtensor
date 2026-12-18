@@ -34,7 +34,9 @@ def max_kernel_mid(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     inp_ptrs = inp + offset
     mask = offset < M
-    inp_val = tl.load(inp_ptrs, mask=mask, other=float('-inf'))
+    dtype = inp.type.element_ty
+    neg_inf = -(1 << 63) if dtype is tl.int64 else (-(1 << 31) if dtype is tl.int32 else (-(1 << 15) if dtype is tl.int16 else (-128 if dtype is tl.int8 else (0 if (dtype is tl.uint8 or dtype is tl.int1) else float('-inf')))))
+    inp_val = tl.load(inp_ptrs, mask=mask, other=neg_inf)
     max_val = tl.max(inp_val)
     mid_ptr = mid + pid
     tl.store(mid_ptr, max_val)
@@ -47,7 +49,9 @@ def max_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     offset = tl.arange(0, BLOCK_MID)
     mid_ptrs = mid + offset
     mask = offset < mid_size
-    mid_val = tl.load(mid_ptrs, mask=mask, other=float('-inf'))
+    dtype = mid.type.element_ty
+    neg_inf = -(1 << 63) if dtype is tl.int64 else (-(1 << 31) if dtype is tl.int32 else (-(1 << 15) if dtype is tl.int16 else (-128 if dtype is tl.int8 else (0 if (dtype is tl.uint8 or dtype is tl.int1) else float('-inf')))))
+    mid_val = tl.load(mid_ptrs, mask=mask, other=neg_inf)
     max_val = tl.max(mid_val)
     tl.store(out, max_val)
 
@@ -78,14 +82,15 @@ def max_kernel(
 
     dtype = inp.type.element_ty
     acc_type = tl.float32 if dtype is tl.bfloat16 else dtype
-    result_value = tl.full([BLOCK_M], value=float('-inf'), dtype=acc_type)
+    neg_inf = -(1 << 63) if acc_type is tl.int64 else (-(1 << 31) if acc_type is tl.int32 else (-(1 << 15) if acc_type is tl.int16 else (-128 if acc_type is tl.int8 else (0 if (acc_type is tl.uint8 or acc_type is tl.int1) else float('-inf')))))
+    result_value = tl.full([BLOCK_M], value=neg_inf, dtype=acc_type)
     result_index = tl.zeros([BLOCK_M], dtype=tl.int64)
     for i in range(0, N, BLOCK_N):
         n_offset = i + tl.arange(0, BLOCK_N)
         offset = m_offset[:, None] * N + n_offset[None, :]
         mask = (m_offset[:, None] < M) & (n_offset[None, :] < N)
         inp_ptrs = inp + offset
-        inp_vals = tl.load(inp_ptrs, mask=mask, other=float('-inf'))
+        inp_vals = tl.load(inp_ptrs, mask=mask, other=neg_inf)
         max_value, max_index = tl.max(inp_vals, axis=1, return_indices=True)
         update_mask = max_value > result_value
         result_value = tl.where(update_mask, max_value, result_value)
