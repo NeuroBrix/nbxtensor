@@ -147,8 +147,8 @@ class PagedKVCache:
             return
         DeviceAllocator.set_device(dev)
         self.layer_device[layer_idx] = dev
-        kd = int(k.shape[3]) if getattr(k, 'ndim', 0) == 4 else self.k_head_dim
-        vd = int(v.shape[3]) if (v is not None and getattr(v, 'ndim', 0) == 4) else (
+        kd = int(k.shape[-1]) if getattr(k, 'ndim', 0) in (3, 4) else self.k_head_dim
+        vd = int(v.shape[-1]) if (v is not None and getattr(v, 'ndim', 0) in (3, 4)) else (
             kd if self.k_head_dim == self.v_head_dim else self.v_head_dim)
         if kd > self.k_head_dim or vd > self.v_head_dim:
             raise RuntimeError(f'ZERO FALLBACK: layer {layer_idx} head dims ({kd}, {vd}) exceed planned KV cache ({self.k_head_dim}, {self.v_head_dim})')

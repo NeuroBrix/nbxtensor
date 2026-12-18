@@ -67,3 +67,8 @@ def test_paged_kv_hybrid_per_layer_dims_and_tier_layout():
     host = HostPages.fixed(2, layers, kb, vb, pinned=False)
     assert host.k_page_bytes == kb
     assert host.v_page_bytes == vb
+
+
+def test_paged_kv_ensure_layer_reads_3d_and_4d_head_dim():
+    src = inspect.getsource(PagedKVCache._ensure_layer)
+    assert "in (3, 4)" in src and "shape[-1]" in src
