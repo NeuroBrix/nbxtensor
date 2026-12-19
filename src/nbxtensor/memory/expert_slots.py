@@ -400,6 +400,15 @@ class ExpertSlotStore:
             DA.destroy_event(ev)
         self._inflight.clear()
         self.table_pins.end()
+        if self._bound:
+            # Unified-memory in-place store: unbind every mapped expert page range
+            # before the caller unmaps the shard files, so Metal neither leaks
+            # MTLBuffers across requests nor retains stale host-buffer bases over
+            # recycled virtual addresses.
+            for ptrs, _ in self._bound.values():
+                for ptr in ptrs:
+                    DA.unbind_mapped(ptr)
+            self._bound.clear()
         DA.set_device(self.device_idx)
         if self._stream:
             DA.stream_synchronize(self._stream)
