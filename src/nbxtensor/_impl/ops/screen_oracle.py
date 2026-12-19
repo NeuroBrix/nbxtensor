@@ -335,6 +335,13 @@ def windowed_reference(tuner, meta, rows) -> Optional[np.ndarray]:
         x, w = named.get(entry.input_name), named.get(entry.weight_name)
         if x is None or w is None:
             raise ValueError(f"its arguments {entry.input_name!r}/{entry.weight_name!r} are not among the live arguments")
+        _out_name = (_conv.ORACLES.get(name) or (None, None))[1]
+        _out = named.get(_out_name) if _out_name else None
+        for _arg_label, _arg in ((entry.input_name, x), (entry.weight_name, w), (_out_name or "output", _out)):
+            if _arg is not None and not getattr(_arg, "is_contiguous", lambda: True)():
+                raise ValueError(
+                    f"non-contiguous conv tensor {_arg_label!r} cannot be compared as contiguous flat rows"
+                )
         weight = _to_f64(w)
         if weight is None:
             raise ValueError("its weight could not be read here")
