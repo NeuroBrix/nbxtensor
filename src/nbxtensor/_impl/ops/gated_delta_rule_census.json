@@ -146,6 +146,108 @@
    ],
    "chunked_from_length": null,
    "proof": null
+  },
+  {
+   "B": 1,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "float32",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
+  },
+  {
+   "B": 4,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "float32",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
+  },
+  {
+   "B": 1,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "float16",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
+  },
+  {
+   "B": 4,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "float16",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
+  },
+  {
+   "B": 1,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "bfloat16",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
+  },
+  {
+   "B": 4,
+   "Hk": 48,
+   "Hv": 48,
+   "dk": 128,
+   "dv": 128,
+   "dtype": "bfloat16",
+   "lengths": [
+    512,
+    2048,
+    4096,
+    8192,
+    16384
+   ],
+   "chunked_from_length": null,
+   "proof": null
   }
  ]
 }

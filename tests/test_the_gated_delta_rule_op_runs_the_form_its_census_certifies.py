@@ -49,7 +49,7 @@ def test_the_shipped_census_holds_and_certifies_no_cell_yet():
     doc = G._gated_delta_rule_census()
     assert doc["format"] == G._GATED_DELTA_RULE_CENSUS_FORMAT
     dims = {(c["B"], c["Hk"], c["Hv"], c["dk"], c["dv"], c["dtype"]) for c in doc["cells"]}
-    assert dims == {(b, 16, 48, 128, 128, dt) for b in (1, 4) for dt in ("float32", "float16", "bfloat16")}
+    assert dims == {(b, hk, 48, 128, 128, dt) for hk in (16, 48) for b in (1, 4) for dt in ("float32", "float16", "bfloat16")}
     assert all(c["chunked_from_length"] is None and c["proof"] is None for c in doc["cells"])
     for b in (1, 4):
         for dt in (F32, F16, BF16):
