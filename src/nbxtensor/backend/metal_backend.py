@@ -502,21 +502,56 @@ def metal_shader_compiler_available() -> bool:
 _DELEGATION_ANNOUNCED = False
 
 
-def _metal_runs(env_extra: "dict | None" = None) -> bool:
+_METAL_PROBE_TIMEOUT_S = 30.0
+_METAL_PROBE_RETRY_BACKOFF_S = 0.5
+
+
+def _metal_runs(
+    env_extra: "dict | None" = None,
+    *,
+    timeout: float = _METAL_PROBE_TIMEOUT_S,
+    retry_backoff_s: float = _METAL_PROBE_RETRY_BACKOFF_S,
+) -> bool:
     """True when `xcrun metal` can actually EXECUTE (not merely be found).
 
     `xcrun --find metal` resolves the Xcode default-toolchain SHIM, which is
     present even when it cannot run - so the find-probe says yes on a machine
     where nothing compiles. This runs `metal --version`, which is what the
-    compile pipeline needs."""
+    compile pipeline needs.
+
+    Under heavy unified-memory pressure on macOS 26+ (e.g. right after a large
+    layer_streaming run), `cryptexd` can page out the mounted MetalToolchain
+    cryptex and need a few seconds to fault it back in on the first probe. A
+    `TimeoutExpired` is therefore retried once after a short backoff, whereas a
+    genuine non-zero exit code or `OSError` fails immediately without retry."""
     import os as _os
+    import time as _time
+
     env = dict(_os.environ, **(env_extra or {}))
-    try:
-        return subprocess.run(["xcrun", "metal", "--version"], env=env,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=20).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    for attempt in range(2):
+        try:
+            proc = subprocess.run(
+                ["xcrun", "metal", "--version"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+            )
+            return proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            if attempt == 0:
+                _log.debug(
+                    "[metal] xcrun metal --version timed out after %.1fs "
+                    "(transient cryptexd mount wakeup); retrying once.",
+                    timeout,
+                )
+                if retry_backoff_s > 0:
+                    _time.sleep(retry_backoff_s)
+                continue
+            return False
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return False
 
 
 def ensure_metal_toolchain_selected() -> None:
