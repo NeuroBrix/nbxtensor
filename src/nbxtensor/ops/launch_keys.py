@@ -816,9 +816,10 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
     M = (H // Hk) * Tq
     # the scores are the first product's output (`bmm_out`: the caller's product, q's and k's dtype or the widest of
     # the two, on the matrix unit and off it alike): the route's softmax runs on B * H * Tq rows of Tk columns at that
-    # dtype (`wrappers.softmax`)
-    scores = bmm_out(M, q, k, native_bf16, force_accum, contract_half)
-    return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, contract_half)
+    # dtype (`wrappers.softmax`). They are an intermediate no graph op names, so they are never under the fp16
+    # contract (the route passes contract_half=False); the second product, the attention's output, is.
+    scores = bmm_out(M, q, k, native_bf16, force_accum, False)
+    return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, False)
             + softmax_launches(B * H * Tq, Tk, False, scores, scores)
             + bmm_launches(M, Tk, Dv, v, v, native_bf16, force_accum, contract_half))
 

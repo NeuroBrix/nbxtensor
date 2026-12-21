@@ -529,8 +529,12 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     k_3d_t = k.merge_dims(0, 1).transpose(-2, -1)
     v_3d = v.merge_dims(0, 1)
 
-    # scores = q @ k^T (bmm returns fp32 on V100 via force_fp32)
-    scores = _la.bmm(q_3d, k_3d_t, allow_strided_b=True)  # [BH, M, T_k]
+    # scores = q @ k^T, unscaled, stored at the conservative width (fp32 where the hardware has no native bf16):
+    # the scores are an intermediate of this composite that no graph op names, so the engine's census never
+    # measured them and the fp16 precision contract does not speak for them (the reference computes them inside
+    # its fused attention, never stored half). Under the contract they were stored fp16 before the scale: a model
+    # with a small attention scale (larger raw dot products) lost its prompt (Granite 3.1, Volta, 2026-12-21).
+    scores = _la.bmm(q_3d, k_3d_t, allow_strided_b=True, contract_half=False)  # [BH, M, T_k]
     scores = _ew.mul(scores, float(scale))
 
     # Causal/explicit mask handling - additive bias on scores.
@@ -559,8 +563,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
         scores = _ew.add(scores, mask_3d.contiguous())
 
     # softmax along K dim - kernel handles fp16/fp32 internally,
-    # returns same dtype as input. Score is fp32 from bmm so softmax
-    # output is fp32.
+    # returns same dtype as input (the scores' conservative width above).
     lse = _scores_lse(scores) if return_lse else None   # [BH, M] = [B, H, T_q] in q's head order, before they die
     p = softmax(scores, dim=-1)
     # Fully-masked-row guard - parity with PyTorch's fused SDPA backends
@@ -586,8 +589,9 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     if p.nbx_dtype != v_3d.nbx_dtype:
         p = p.to(v_3d.nbx_dtype)
 
-    # out = p @ v (bmm again returns fp32 on V100). Strided B: v_3d may
-    # be the merged bucketed-cache view (row pitch = buffer capacity).
+    # out = p @ v: this product IS the attention's output, the value the
+    # census observed, so it stays under the bound contract. Strided B: v_3d
+    # may be the merged bucketed-cache view (row pitch = buffer capacity).
     out_3d = _la.bmm(p, v_3d, allow_strided_b=True)  # [BH, M, D_v]
     del p
     if out_3d.nbx_dtype != q.nbx_dtype:
@@ -1723,7 +1727,8 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
     q3 = C.Spec((BH, M, D), contiguous_strides((BH, M, D)), q.dtype)
     ks = k.strides
     k3t = C.Spec((BH, D, Tk), (ks[1], ks[3], ks[2]), k.dtype)            # merged (B, Hk), transposed: a view
-    s_cost = _lw.bmm_cost(q3, k3t, allow_strided_b=True, **facts)
+    # the scores are never under the contract (no graph op names them: `_math_attention`), the output's product is
+    s_cost = _lw.bmm_cost(q3, k3t, allow_strided_b=True, **dict(facts, contract_half=False))
     scores_dt = next(b for b in s_cost.buffers if b.returned)
     sdt = None
     for name in ("float32", "float16", "bfloat16", "float64"):

@@ -746,7 +746,7 @@ def mm(a, b, _epilogue: int = 0) :
     return c
 
 
-def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
+def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half=None) :
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
@@ -761,6 +761,10 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
 
     `_epilogue` selects an in-kernel unary epilogue (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid).
 
+    `contract_half` is the fp16 precision contract this product is under; None reads the bound policy
+    (`activations_fp16_safe`). The contract speaks for the products the engine observed: a library composite
+    passes False for an intermediate product no graph op names (its census cannot have measured it).
+
     One batched 3D-grid launch via `baddbmm_kernel` (HAS_BIAS=False) for
     every M - P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
     matmul_kernel loop (prefill) and per-batch × per-row mv loop (decode
@@ -773,14 +777,15 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     tiles (fp reassociation-level difference only - products are exact in
     the fp32 accumulator for half inputs).
     """
+    if contract_half is None:
+        contract_half = bool(_core._compute().activations_fp16_safe)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
     if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
-            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
-            bool(_core._compute().activations_fp16_safe)))
+            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half))
 
     # The matrix unit takes two operands of its operand dtype as they are in memory: the widening below exists
     # because the tl.dot kernel has no PROMOTE_A, and an fp16 value is exact in fp32 with fp16 x fp16 products
@@ -789,7 +794,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0) :
     # The store is the caller's product (`launch_keys.bmm_out`), on the unit and off it, decided before any widening:
     # a copy widened for the launch never decides what the caller gets back.
     out_dtype = _lk.bmm_out(a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
-                            bool(_core._compute().activations_fp16_safe))
+                            contract_half)
     _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
     if _mu_tile is not None:
         a = a.contiguous()
@@ -1581,7 +1586,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
             a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
         if not allow_strided_b and not is_contiguous(b.shape, b.strides):
             b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b made contiguous")
-        out = _lk.matmul_out_dtype(ad, M, True, native_bf16, force_accum, contract_half)
+        out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
         st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
         return st.done(flops)
     a_to, b_to, _promote = _lk.bmm_dtypes(ad, bd, native_bf16, force_accum)
@@ -1593,6 +1598,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
         a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
     if not allow_strided_b and not is_contiguous(b.shape, b.strides):
         b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b made contiguous")
-    out = _lk.matmul_out_dtype(DType[a.dtype], M, True, native_bf16, force_accum, contract_half)
+    # the store is the caller's product (`bmm_out`, as the wrapper), never decided from the copies widened above
+    out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
     st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
     return st.done(flops)
