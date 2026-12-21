@@ -23,14 +23,34 @@ is covered by binding the shadow to its profile, not by a refusal here.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["NO_DEFAULT", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of"]
+__all__ = ["NO_DEFAULT", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_tops"]
+
+
+@dataclass(frozen=True)
+class PerOctave:
+    """The step of a GEOMETRIC row: `n` classes an octave. From the row's lower bound `lo` (the previous row's bound),
+    the octave [lo * 2**j, lo * 2**(j+1)] is cut in `n` equal steps of lo * 2**j / n, so a class is at most a 1/n
+    octave wide whatever the size, and no class straddles two octaves. A fixed step past a few million cuts a
+    request-scale dimension into a class per step forever: the GEMM row ladder's open 524 288 step made 1 020 classes
+    of one MoE combine's rows (2.6 to 537 million) where a quarter-octave makes 32 (certification r5, 2026-12-21)."""
+    n: int
+
+    def at(self, lo: int, v: int) -> int:
+        """The step of the octave from `lo` that holds `v` (> lo)."""
+        start = lo
+        while v > 2 * start:
+            start *= 2
+        return start // self.n
+
 
 #: A ladder is a list of [upper_bound, step] rows in ascending bound order: a value v takes
-#: the smallest multiple of `step` >= v within the first row whose bound is >= v. A step of
-#: 1 is "exact". The last row's bound may be null (open).
-Ladder = Sequence[Tuple[Optional[int], int]]
+#: the smallest multiple of the row's step >= v within the first row whose bound is >= v. A step of
+#: 1 is "exact". The last row's bound may be null (open). A row may instead say `per_octave: n`
+#: (`PerOctave`): its step grows with the octave the value lies in, from the previous row's bound.
+Ladder = Sequence[Tuple[Optional[int], Union[int, PerOctave]]]
 
 
 _PARSED: Dict[str, Ladder] = {}
@@ -61,19 +81,48 @@ def parse_ladder(rows: Any) -> Ladder:
 
 
 def _parse_ladder(rows: Any) -> Ladder:
-    out: List[Tuple[Optional[int], int]] = []
+    out: List[Tuple[Optional[int], Union[int, PerOctave]]] = []
     for r in rows or []:
+        per = None
         if isinstance(r, dict):
-            bound, step = r.get("up_to"), r.get("step")
+            bound, step, per = r.get("up_to"), r.get("step"), r.get("per_octave")
         else:
             bound, step = r[0], r[1]
+        if per is not None:
+            if step is not None:
+                raise ValueError(f"ZERO FALLBACK: a bucket ladder row says a step OR per_octave, not both: {r!r}")
+            if int(per) < 1:
+                raise ValueError(f"ZERO FALLBACK: a geometric ladder row needs per_octave >= 1: {r!r}")
+            out.append((None if bound is None else int(bound), PerOctave(int(per))))
+            continue
         if step is None or int(step) < 1:
             raise ValueError(f"ZERO FALLBACK: a bucket ladder row needs a step >= 1: {r!r}")
         out.append((None if bound is None else int(bound), int(step)))
     for i in range(1, len(out)):
         if out[i - 1][0] is None or (out[i][0] is not None and out[i][0] <= out[i - 1][0]):
             raise ValueError(f"ZERO FALLBACK: bucket ladder bounds must ascend and only the last may be open: {rows!r}")
+    for i, (bound, step) in enumerate(out):
+        if not isinstance(step, PerOctave):
+            continue
+        lo = out[i - 1][0] if i else None
+        if lo is None or lo < 1:
+            raise ValueError(f"ZERO FALLBACK: a geometric ladder row needs the previous row's bound as its first "
+                             f"octave, and row {i} has none: {rows!r}")
+        if lo % step.n:
+            raise ValueError(f"ZERO FALLBACK: a geometric row from {lo} cannot cut its octaves in {step.n} whole "
+                             f"steps ({lo} is not a multiple of {step.n}): {rows!r}")
+        if bound is not None and (bound % lo or (bound // lo) & (bound // lo - 1)):
+            raise ValueError(f"ZERO FALLBACK: a geometric row's bound must close an octave of {lo} "
+                             f"(lo x a power of two), not {bound}: {rows!r}")
     return out
+
+
+def _row_step(ladder: Ladder, i: int, v: int) -> int:
+    """The step row `i` of `ladder` takes at value `v` (a value its row holds)."""
+    step = ladder[i][1]
+    if isinstance(step, PerOctave):
+        return step.at(int(ladder[i - 1][0]), v)
+    return step
 
 
 def bucket(value: int, ladder: Ladder) -> int:
@@ -81,10 +130,11 @@ def bucket(value: int, ladder: Ladder) -> int:
     v = int(value)
     if v <= 0:
         return v
-    for bound, step in ladder:
+    for i, (bound, _step) in enumerate(ladder):
         if bound is None or v <= bound:
+            step = _row_step(ladder, i, v)
             return -(-v // step) * step
-    bound, step = ladder[-1]
+    step = _row_step(ladder, len(ladder) - 1, v)
     return -(-v // step) * step
 
 
@@ -146,14 +196,36 @@ def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) ->
     t = int(top)
     if t <= 0:
         return t
+    ladder = ladder_for(dim, profile)
     prev = 0
-    for bound, step in ladder_for(dim, profile):
+    for i, (bound, _step) in enumerate(ladder):
         if bound is None or t <= bound:
-            return max(prev + 1, t - step + 1)
+            return max(prev + 1, t - _row_step(ladder, i, t) + 1)
         prev = bound
-    return max(prev + 1, t - ladder_for(dim, profile)[-1][1] + 1)
+    return max(prev + 1, t - _row_step(ladder, len(ladder) - 1, t) + 1)
 
 
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The bucket a dimension's value falls in, on that dimension's ladder (the profile's, else the active one)."""
     return bucket(value, ladder_for(dim, profile))
+
+
+def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]] = None) -> Iterator[int]:
+    """The top of every class of `dim` whose floor is at most `largest`, in ascending order: what a census walks
+    when it must name every class a dimension up to `largest` can form (`launch_keys.elementwise_classes`)."""
+    ladder = ladder_for(dim, profile)
+    largest = max(1, int(largest))
+    prev = 0
+    for i, (bound, step) in enumerate(ladder):
+        hi = largest if bound is None else min(bound, largest)
+        v = prev + 1
+        while v <= hi:
+            s = _row_step(ladder, i, v)
+            top = -(-v // s) * s
+            yield top
+            v = top + 1
+            if bound is not None and v > bound:
+                break
+        if bound is None or largest <= bound:
+            return
+        prev = bound

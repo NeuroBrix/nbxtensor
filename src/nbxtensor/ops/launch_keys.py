@@ -1163,21 +1163,8 @@ def elementwise_classes(largest: int) -> List[Launch]:
     the component holds - an element-wise launch writes or reads at most one tensor's elements (an op's output, a
     copy, a cast, a weight converted at load). Keyed as the shared copy is (`ew_launch_kernel`: the class's top and
     its two fp32 operands)."""
-    from nbxtensor.ops.autotune_bucket import ladder_for
-    largest = max(1, int(largest))
-    out, prev = [], 0
-    for bound, step in ladder_for("elements"):
-        hi = largest if bound is None else min(bound, largest)
-        top = -(-(prev + 1) // step) * step
-        while prev < hi and top - step < hi:
-            out.append((ELEMENTWISE, (top, "fp32", "fp32")))
-            top += step
-            if bound is not None and top > bound:
-                break
-        if bound is None or largest <= bound:
-            break
-        prev = bound
-    return out
+    from nbxtensor.ops.autotune_bucket import class_tops
+    return [(ELEMENTWISE, (top, "fp32", "fp32")) for top in class_tops("elements", largest)]
 
 
 def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool, has_bias: bool, x: DType,

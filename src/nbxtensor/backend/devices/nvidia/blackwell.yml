@@ -150,7 +150,7 @@ autotune:
       - {up_to: 524288, step: 65536}
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
-      - {up_to: null, step: 524288}
+      - {up_to: null, per_octave: 4}
     W:
       - {up_to: 64, step: 1}
       - {up_to: 256, step: 16}
@@ -162,7 +162,7 @@ autotune:
       - {up_to: 131072, step: 16384}
       - {up_to: 262144, step: 32768}
       - {up_to: 524288, step: 65536}
-      - {up_to: null, step: 131072}
+      - {up_to: null, per_octave: 4}
 
 # sdpa_thresholds: absent on purpose (2026-12-04). No card of this architecture has been run, so no
 # hand table of flash tiles is stated: the flash kernel takes its certified path
