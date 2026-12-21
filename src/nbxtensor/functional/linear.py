@@ -35,9 +35,7 @@ __all__ = ["addmm", "addmm_epilogue", "addmv", "addr", "baddbmm", "bmm", "bmm_ep
 def matmul(input, other, *, contract_half: bool = False, out=None):
     """The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`)."""
     _refuse("matmul", out=out)
-    if contract_half:
-        # the native plan cache keys a call by its operands alone: a plan holds the conservative store only
-        return _op("matmul")(input, other, contract_half=True)
+    contract_half = bool(contract_half)
     if not _FAST_INIT:
         _init_fast()
     if (
@@ -58,18 +56,20 @@ def matmul(input, other, *, contract_half: bool = False, out=None):
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
         stream, rt = _launcher._fast_op_stream()
-        res = _NATIVE.op_matmul_fast(_nt_mod.Tensor, input, other, stream, gen)
+        # the store width is part of the plan key: a half-store plan is never served to a conservative call
+        res = _NATIVE.op_matmul_fast(_nt_mod.Tensor, input, other, contract_half, stream, gen)
         if res is not None:
             if rt is not None:
                 rt.note_dispatch(0)
             return res
         dt_key = (int(input._dtype) << 8) | (int(other._dtype) & 0xff)
-        shape_extra = (input._shape[0], input._shape[1], other._shape[1], other._strides[0], other._strides[1])
+        shape_extra = (input._shape[0], input._shape[1], other._shape[1], other._strides[0], other._strides[1],
+                       int(contract_half))
         return _launcher.record_op_plan(
             3, input._device_idx, dt_key, shape_extra,
-            [input, other], lambda: _op("matmul")(input, other),
+            [input, other], lambda: _op("matmul")(input, other, contract_half=contract_half),
         )
-    return _op("matmul")(input, other)
+    return _op("matmul")(input, other, contract_half=contract_half)
 
 
 def mm(input, mat2, *, contract_half: bool = False, out_dtype=None, out=None):

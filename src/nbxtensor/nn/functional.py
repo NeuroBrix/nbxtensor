@@ -331,11 +331,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `contract_half`:
     the output product's store width the caller decided (False: conservative; the raw scores always are)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
-    if contract_half:
-        # the native plan cache keys a call by its operands alone: a plan holds the conservative store only
-        return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
-                                                   k_pre_transposed=True if k_pre_transposed else None,
-                                                   contract_half=True)
+    contract_half = bool(contract_half)
     if not _FAST_INIT:
         _init_fast()
     if (
@@ -361,8 +357,9 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         scale_bits = 0 if scale is None else struct.unpack("<q", struct.pack("<d", float(scale)))[0]
         gen = _alloc.DeviceAllocator._device_generation.get(query._device_idx, 0)
         stream, rt = _launcher._fast_op_stream()
+        # the store width is part of the plan key: a half-store plan is never served to a conservative call
         res = _NATIVE.op_sdpa_fast(
-            _nt_mod.Tensor, query, key, value, causal_i, scale_bits, stream, gen
+            _nt_mod.Tensor, query, key, value, causal_i, scale_bits, contract_half, stream, gen
         )
         if res is not None:
             if rt is not None:
@@ -374,17 +371,21 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
             len(query._shape), *query._shape,
             len(key._shape), *key._shape,
             len(value._shape), *value._shape,
+            int(contract_half),
         )
         return _launcher.record_op_plan(
             4, query._device_idx, int(query._dtype), shape_extra,
             [query, key, value],
-            lambda: _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale),
+            lambda: _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
+                                                        contract_half=contract_half),
         )
     if k_pre_transposed:
         return _op("scaled_dot_product_attention")(
-            query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed=True
+            query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed=True,
+            contract_half=contract_half,
         )
-    return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale)
+    return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
+                                               contract_half=contract_half)
 
 
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None):

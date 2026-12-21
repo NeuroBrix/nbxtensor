@@ -316,7 +316,7 @@ def test_the_public_doors_forward_the_argument(monkeypatch):
         c(contract_half=True)
     assert [t for _, t in seen] == [False, True] * len(calls), seen
     seen.clear()
-    FL.matmul(a, b, contract_half=True)                     # told: the op map, never the native plan cache
+    FL.matmul(a, b, contract_half=True)                     # an op map stand-in: the plain path, told
     NF.scaled_dot_product_attention(a, a, a, contract_half=True)
     assert seen == [("matmul", True), ("scaled_dot_product_attention", True)]
 

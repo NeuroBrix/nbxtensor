@@ -80,8 +80,8 @@ def test_dynamic_arbitrary_prime_shapes_fast_empty_and_op_cache():
     assert native.op_softmax_fast(nt.Tensor, a_37x113, -1, 0, 0) is None
     assert native.op_softmax_fast(nt.Tensor, non_contig, -1, 0, 0) is None
     assert native.op_rms_norm_fast(nt.Tensor, a_37x113, w_113, 0, 0, 0) is None
-    assert native.op_matmul_fast(nt.Tensor, a_37x113, b_113x37, 0, 0) is None
-    assert native.op_sdpa_fast(nt.Tensor, c_5x19x64, c_5x19x64, c_5x19x64, 0, 0, 0, 0) is None
+    assert native.op_matmul_fast(nt.Tensor, a_37x113, b_113x37, False, 0, 0) is None
+    assert native.op_sdpa_fast(nt.Tensor, c_5x19x64, c_5x19x64, c_5x19x64, 0, 0, False, 0, 0) is None
     assert native.op_cat_fast(nt.Tensor, [a_37x113, a_37x113], 0, 0, 0) is None
     assert native.op_cat_dim0_memcpy_fast(nt.Tensor, [a_37x113, non_contig], 0, 0, "cuda", 0) is None
     assert native.op_contig_strided_fast(nt.Tensor, non_contig, 0, 0) is None
