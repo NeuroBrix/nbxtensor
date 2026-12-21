@@ -185,7 +185,7 @@ def test_metal_buffer_registry_and_op_fast_misses():
     t3 = nt._make_contig_tensor(0xA02000, (4, 8), (8, 1), DType.float16, "cuda", 0, 32, 2, 64)
     t3._owns_data = False
 
-    assert native.op_sdpa_fast(nt.Tensor, t1, t2, t3, 0, 0, 0, 0) is None
+    assert native.op_sdpa_fast(nt.Tensor, t1, t2, t3, 0, 0, False, 0, 0) is None
     assert native.op_contig_strided_fast(nt.Tensor, t1, 0, 0) is None  # contiguous -> None
 
     t_non_contig = nt.Tensor(0xA00000, (8, 4), (1, 8), DType.float16, "cuda", device_idx=0)

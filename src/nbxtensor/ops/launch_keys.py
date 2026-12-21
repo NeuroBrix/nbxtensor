@@ -38,7 +38,7 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
            "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
            "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key",
-           "conv_width_representative", "conv_dtypes", "conv_out_hw", "conv2d_route", "ConvRowOverBand",
+           "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route", "ConvRowOverBand",
            "conv2d_band_rows", "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
            "layer_norm_launches", "rms_norm_launches", "residual_rms_norm_launches", "elementwise_launches",
@@ -108,9 +108,10 @@ def matmul_out_dtype(dt: DType, M: int, force_fp32: bool, native_bf16: bool,
                      force_accum: bool = False, contract_half: bool = False) -> DType:
     """The store dtype of mm/bmm/addmm/mv/addmv (see `wrappers._matmul_out_dtype` for the why):
     fp32 for any half input under NBX_FORCE_FP32_ACCUM; fp32 for fp16 on hardware without native
-    bf16 UNLESS the component's precision contract holds (`contract_half`: the calibration measured
-    its activations fp16-safe - the compiled branch stores fp16 there, `_FP16_GEMM_OPS` under the
-    contract, and a half graph is served half on both engines, the owner 2026-10-25 20:36); fp32
+    bf16 UNLESS the caller passes `contract_half=True` (its calibration measured this product's
+    output fp16-safe; False, the default, is the conservative store, and no process-wide switch
+    decides it; the compiled branch stores fp16 there, `_FP16_GEMM_OPS` under the contract, and a
+    half graph is served half on both engines, the owner 2026-10-25 20:36); fp32
     for a half input on a decode row (M <= `declared_decode_rows()`) or when forced, on hardware without native bf16 and no contract;
     otherwise the input dtype. An island's GEMM reaches here with fp32 operands and stores fp32."""
     half = dt in _HALF
@@ -883,6 +884,20 @@ def conv_dtypes(x: DType, w: DType) -> Tuple[DType, DType]:
     return x, w
 
 
+def conv_out_dtype(x: DType, compute: Optional[DType], graph: Optional[DType] = None,
+                   contract_half: bool = False) -> DType:
+    """The dtype a convolution stores (`conv_wrappers._conv_out_dtype`, its key and its cost): the input's when no
+    compute dtype is set; under a float16 compute dtype in a graph traced wider (`graph`, the component's graph dtype)
+    float32, the conservative store, UNLESS the caller passes `contract_half=True` (its dtype engine measured this
+    op's output fp16-safe); otherwise the compute dtype. No process-wide switch decides it: without the argument, the
+    conservative store."""
+    if compute is None:
+        return x
+    if compute == F16 and not contract_half and graph is not None and graph != F16:
+        return F32
+    return compute
+
+
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw) -> Tuple[int, int]:
     """The output height and width of a 2-D convolution with these sizes."""
     return ((in_h + 2 * ph - dh * (kh - 1) - 1) // sh + 1,
@@ -923,19 +938,20 @@ def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int,
 def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int, kw: int,
                     sh: int, sw: int, ph: int, pw: int, dh: int, dw: int, groups: int,
                     x: DType, w: DType, compute: Optional[DType], band_bytes: int,
-                    depthwise_enabled: bool = True, unit: Optional[dict] = None) -> List[Launch]:
+                    depthwise_enabled: bool = True, unit: Optional[dict] = None, graph: Optional[DType] = None,
+                    contract_half: bool = False) -> List[Launch]:
     """`conv2d_wrapper` on a 4-D weight: narrowing; the depthwise stencil when groups == in_c ==
     out_c at dilation 1; band streaming (per-band recursion at the original padding) when the
     output, sized at the INPUT's dtype, exceeds `band_bytes`; otherwise one `conv2d_forward_kernel`
-    launch. The output dtype is the run's compute dtype when set (`Compute.dtype`), else the
-    input's. The `fp16` key flag names an fp16 input (fixed 2026-09-29, aaad1c48; the entries were
+    launch. The output dtype is `conv_out_dtype` of the run's compute dtype (`compute`), the component's graph dtype
+    (`graph`) and the caller's `contract_half` (False: the conservative store), as the wrapper. The `fp16` key flag names an fp16 input (fixed 2026-09-29, aaad1c48; the entries were
     re-keyed in place)."""
     from nbxtensor.dtype.nbx_dtype import dtype_size
     out_h, out_w = conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
     if out_h <= 0 or out_w <= 0:
         return []
     x, w = conv_dtypes(x, w)
-    out = compute if compute is not None else x
+    out = conv_out_dtype(x, compute, graph, contract_half)
     route = conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, x, band_bytes, depthwise_enabled)
     if route == "depthwise":
         iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, 1)
@@ -952,7 +968,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
             if ih1 <= ih0:
                 continue
             for l in conv2d_launches(N, in_c, ih1 - ih0, in_w, out_c, kh, kw, sh, sw, ph, pw, dh, dw,
-                                     groups, x, w, compute, band_bytes, depthwise_enabled, unit):
+                                     groups, x, w, compute, band_bytes, depthwise_enabled, unit, graph, contract_half):
                 if l not in out_launches:
                     out_launches.append(l)
         return out_launches
@@ -972,10 +988,10 @@ def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: in
 def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: int, kw: int,
                           sh: int, sw: int, ph: int, pw: int, dh: int, dw: int, groups: int,
                           x: DType, w: DType, compute: Optional[DType], band_bytes: int,
-                          tile_factor: int) -> List[Launch]:
+                          tile_factor: int, graph: Optional[DType] = None, contract_half: bool = False) -> List[Launch]:
     """The launches of an op-level tiled conv: per band of `tiled_conv2d_bands`, the band's rows
     (padded by the image-edge rows, and by pad_w on both sides whenever any padding applies) run
-    through `conv2d_wrapper` at padding 0."""
+    through `conv2d_wrapper` at padding 0, at the store the caller decided (`graph`, `contract_half`: `conv_out_dtype`)."""
     out_h = (IH + 2 * ph - dh * (kh - 1) - 1) // sh + 1
     out: List[Launch] = []
     for _o0, _o1, start, end, pt, pb, _ht in tiled_conv2d_bands(IH, out_h, kh, sh, dh, ph, tile_factor):
@@ -983,7 +999,7 @@ def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: i
         bh = end - start + pt + pb
         bw = IW + 2 * pw if padded else IW
         for l in conv2d_launches(N, in_c, bh, bw, out_c, kh, kw, sh, sw, 0, 0, dh, dw, groups,
-                                 x, w, compute, band_bytes):
+                                 x, w, compute, band_bytes, graph=graph, contract_half=contract_half):
             if l not in out:
                 out.append(l)
     return out
@@ -992,8 +1008,11 @@ def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: i
 def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool, groups: int,
                   x: DType, w: DType, compute: Optional[DType], band_bytes: int,
                   depthwise_enabled: bool = True, native_bf16: Optional[bool] = None, contract_half: bool = False,
-                  output_padding=0) -> List[Launch]:
-    """`conv2d_wrapper` by the weight's rank: a transposed convolution with `groups == 1` derives `mm_launches` (grouped forms no autotuned key); a
+                  output_padding=0, graph: Optional[DType] = None) -> List[Launch]:
+    """`conv2d_wrapper` by the weight's rank, at the store the caller decided (`graph`, `contract_half`:
+    `conv_out_dtype`; False, the default, the conservative store): a transposed convolution with `groups == 1` derives
+    `mm_launches` of its GEMM, an intermediate no graph op names and so always at the conservative store (grouped forms
+    no autotuned key); a
     3-D weight is conv1d as conv2d at H = 1; a 5-D weight is conv3d as kt conv2d launches over
     [B*T_out, Cin, H, W] (identical keys). REPRODUCED as the census forms it: the chunked conv3d
     variant is gated by the driver's free bytes, which a census answers -1 - a live run can chunk
@@ -1010,17 +1029,17 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
             narrowest = next(d for d in (F16, DType.bfloat16, F32) if d in (x, w)) if x != w else x
             if len(w_shape) == 3:
                 return mm_launches(int(x_shape[2]), int(w_shape[0]), int(w_shape[1]) * int(w_shape[2]),
-                                   narrowest, narrowest, native_bf16, contract_half=contract_half)
+                                   narrowest, narrowest, native_bf16)
             m_rows = int(x_shape[0]) * int(x_shape[2]) * int(x_shape[3])
             n_cols = int(w_shape[1]) * int(w_shape[2]) * int(w_shape[3])
-            return mm_launches(m_rows, int(w_shape[0]), n_cols, narrowest, narrowest, native_bf16, contract_half=contract_half)
+            return mm_launches(m_rows, int(w_shape[0]), n_cols, narrowest, narrowest, native_bf16)
         return []
     if len(w_shape) == 3:
         N, C, L = x_shape
         Co, Cg, K = w_shape
         s, p, d = _n(stride, 1)[0], _n(padding, 1)[0], _n(dilation, 1)[0]
         return conv2d_launches(N, C, 1, L, Co, 1, K, 1, s, 0, p, 1, d, groups, x, w, compute,
-                               band_bytes, depthwise_enabled)
+                               band_bytes, depthwise_enabled, graph=graph, contract_half=contract_half)
     if len(w_shape) == 5:
         B, Cin, T, H, W = x_shape
         Cout, Cg, kt, kh, kw = w_shape
@@ -1035,14 +1054,15 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
         # strides: the frames of every sample stacked, [B*T_out, Cin, H, W]. Keyed B*T_out for both, a guidance-batch
         # conv3d (SANA-Video's patch embed, B=2) formed a key the census never derived (W1+Apple gate, 2026-10-22).
         return conv2d_launches(T_out if st == 1 else B * T_out, Cin, H, W, Cout, kh, kw, sh, sw, ph, pw, dh, dw,
-                               groups, x, w, compute, band_bytes, depthwise_enabled)
+                               groups, x, w, compute, band_bytes, depthwise_enabled, graph=graph,
+                               contract_half=contract_half)
     N, C, H, W = x_shape
     Co, Cg, kh, kw = w_shape
     sh, sw = _n(stride, 2)
     ph, pw = _n(padding, 2)
     dh, dw = _n(dilation, 2)
     return conv2d_launches(N, C, H, W, Co, kh, kw, sh, sw, ph, pw, dh, dw, groups, x, w, compute,
-                           band_bytes, depthwise_enabled)
+                           band_bytes, depthwise_enabled, graph=graph, contract_half=contract_half)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1050,14 +1070,16 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
 # ---------------------------------------------------------------------------------------------
 
 def causal_conv1d_launches(x_shape, w_shape, x: DType, w: DType, compute: Optional[DType],
-                           band_bytes: int, depthwise_enabled: bool = True) -> List[Launch]:
+                           band_bytes: int, depthwise_enabled: bool = True, graph: Optional[DType] = None,
+                           contract_half: bool = False) -> List[Launch]:
     """`causal_conv1d_wrapper` on an input [B, C, L] and a depthwise weight of K taps: the state
     (or K-1 zero columns) joined before the input (a copy, no autotuned key), then ONE depthwise
     conv1d without padding over [B, C, K-1+L] (`conv_launches`'s keys). Whether a state is given
-    changes no launch; the refusals are the wrapper's (`ops._causal_conv1d.causal_conv1d_contract`)."""
+    changes no launch; the refusals are the wrapper's (`ops._causal_conv1d.causal_conv1d_contract`). The store is the
+    caller's (`graph`, `contract_half`: `conv_out_dtype`)."""
     B, C, L, K = causal_conv1d_contract(x_shape, x, w_shape)
     return conv_launches((B, C, K - 1 + L), (C, 1, K), 1, 0, 1, False, C, x, w, compute, band_bytes,
-                         depthwise_enabled)
+                         depthwise_enabled, contract_half=contract_half, graph=graph)
 
 
 #: The longest row the single-program softmax holds (a row's padded length in registers); a longer one runs the looped

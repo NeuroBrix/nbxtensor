@@ -1,4 +1,4 @@
-"""The process's compute settings (compute dtype, fp16-safe verdict, native bfloat16, hardware profile) are ONE frozen
+"""The process's compute settings (compute dtype, native bfloat16, hardware profile) are ONE frozen
 record in `nbxtensor.dtype.policy` (API.md rule 11), replaced whole; the kernel wrappers' doors are the same
 functions, and no module keeps a writable global of its own."""
 import dataclasses
@@ -20,9 +20,9 @@ def test_the_record_is_frozen_and_replaced_whole():
     first = P.compute()
     with pytest.raises(dataclasses.FrozenInstanceError):
         first.dtype = "float16"
-    previous = P.set_compute(dtype="float16", activations_fp16_safe=True)
+    previous = P.set_compute(dtype="float16", native_bf16=False)
     assert previous is first and P.compute() is not first
-    assert (P.compute().dtype, P.compute().activations_fp16_safe) == ("float16", True)
+    assert (P.compute().dtype, P.compute().native_bf16) == ("float16", False)
     assert first.dtype is None                                      # the record replaced is untouched
 
 
@@ -33,9 +33,7 @@ def test_an_unknown_setting_is_refused():
 
 def test_the_doors_read_and_write_the_record():
     P.set_compute_dtype("bfloat16")
-    P.set_activations_fp16_safe(1)
     assert P.get_compute_dtype() == "bfloat16" == P.compute().dtype
-    assert P.get_activations_fp16_safe() is True
 
 
 def test_a_hardware_profile_binds_its_bfloat16_fact(monkeypatch):
@@ -53,8 +51,7 @@ def test_a_hardware_profile_binds_its_bfloat16_fact(monkeypatch):
     assert W.get_hardware_profile() is prof
 
 
-@pytest.mark.parametrize("name", ["has_native_bf16", "set_compute_dtype", "get_compute_dtype", "set_activations_fp16_safe",
-                                  "get_activations_fp16_safe"])
+@pytest.mark.parametrize("name", ["has_native_bf16", "set_compute_dtype", "get_compute_dtype"])
 def test_the_wrappers_doors_are_the_policy_s_functions(name):
     assert getattr(W, name) is getattr(P, name)
 

@@ -459,12 +459,15 @@ pub fn op_softmax_fast(
     execute_prebound(py, tensor_cls, &plan, &[in_ptr], stream, gen)
 }
 
+/// The cached plan of a 2-D matmul. `store_half` is the output store width its caller passed (`contract_half`): it is part
+/// of the key, so a half-store plan and a conservative-store plan of the same operands are two plans, never one for the other.
 #[pyfunction]
 pub fn op_matmul_fast(
     py: Python<'_>,
     tensor_cls: &Bound<'_, PyAny>,
     a: &Bound<'_, NativeTensorBase>,
     b: &Bound<'_, NativeTensorBase>,
+    store_half: bool,
     stream: u64,
     gen: u64,
 ) -> PyResult<Option<Py<PyAny>>> {
@@ -497,7 +500,7 @@ pub fn op_matmul_fast(
         dev_idx,
         dt_id: (dt_a << 8) | (dt_b & 0xff),
         align_mask: compute_align_mask(&[a_ptr, b_ptr]),
-        shape_extra: vec![m, k, n, sb0, sb1, compute_alias_mask(&[a_ptr, b_ptr])],
+        shape_extra: vec![m, k, n, sb0, sb1, store_half as i64, compute_alias_mask(&[a_ptr, b_ptr])],
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
     let Some(plan) = plan_opt else {
@@ -564,6 +567,8 @@ pub fn op_cat_fast(
     execute_prebound(py, tensor_cls, &plan, &in_ptrs, stream, gen)
 }
 
+/// The cached plan of an attention call. `store_half` is the output product's store width its caller passed
+/// (`contract_half`), part of the key like in `op_matmul_fast`.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub fn op_sdpa_fast(
@@ -574,6 +579,7 @@ pub fn op_sdpa_fast(
     v: &Bound<'_, NativeTensorBase>,
     is_causal: i64,
     scale_bits: i64,
+    store_half: bool,
     stream: u64,
     gen: u64,
 ) -> PyResult<Option<Py<PyAny>>> {
@@ -607,7 +613,7 @@ pub fn op_sdpa_fast(
     let qs = qb._shape.bind(py);
     let ks = kb._shape.bind(py);
     let vs = vb._shape.bind(py);
-    let mut shape_extra = Vec::with_capacity(5 + qs.len() + ks.len() + vs.len());
+    let mut shape_extra = Vec::with_capacity(6 + qs.len() + ks.len() + vs.len());
     shape_extra.push(is_causal);
     shape_extra.push(scale_bits);
     shape_extra.push(qs.len() as i64);
@@ -625,6 +631,7 @@ pub fn op_sdpa_fast(
     drop(qb);
     drop(kb);
     drop(vb);
+    shape_extra.push(store_half as i64);
     shape_extra.push(compute_alias_mask(&[q_ptr, k_ptr, v_ptr]));
 
     let key = OpKey {

@@ -19,9 +19,10 @@ def _qkv(nbx, dev, seed, shape=(2, 8, 256, 64)):
     return [nbx.tensor(rng.normal(size=shape).astype(np.float16), device=dev) for _ in range(3)]
 
 
-def _hit(nbx, F, q, k, v, causal, scale_bits=0):
+def _hit(nbx, F, q, k, v, causal, scale_bits=0, store_half=False):
     from nbxtensor.backend import launcher as L
-    res = F._NATIVE.op_sdpa_fast(nbx.Tensor, q, k, v, 1 if causal else 0, scale_bits, L._fast_op_stream()[0], 0)
+    res = F._NATIVE.op_sdpa_fast(nbx.Tensor, q, k, v, 1 if causal else 0, scale_bits, store_half,
+                                 L._fast_op_stream()[0], 0)
     return res
 
 
@@ -88,10 +89,10 @@ def test_a_reset_drops_the_plan_and_the_next_call_is_the_same(dev_nbx):
     assert _sdpa(nbx, q, k, v).numpy().tobytes() == first.tobytes()
 
 
-def _matmul_hit(nbx, a, b):
+def _matmul_hit(nbx, a, b, store_half=False):
     from nbxtensor.backend import launcher as L
     import nbxtensor.nn.functional as F
-    return F._NATIVE.op_matmul_fast(nbx.Tensor, a, b, L._fast_op_stream()[0], 0)
+    return F._NATIVE.op_matmul_fast(nbx.Tensor, a, b, store_half, L._fast_op_stream()[0], 0)
 
 
 @pytest.mark.parametrize("pattern", ["qqq", "qkk", "qkv"])
@@ -141,3 +142,17 @@ def test_a_call_with_several_launches_falls_back_to_the_plain_path(dev_nbx):
     ref = _sdpa(nbx, q, k, v, attn_mask=mask).numpy()
     for _ in range(3):
         assert _sdpa(nbx, q, k, v, attn_mask=mask).numpy().tobytes() == ref.tobytes()
+
+
+def test_a_told_matmul_replays_its_own_plan_and_never_the_conservative_one(dev_nbx):
+    from nbxtensor.backend import launcher as L
+    nbx, dev = dev_nbx
+    a = nbx.tensor(np.random.default_rng(8).normal(size=(64, 64)).astype(np.float16), device=dev)
+    b = nbx.tensor(np.random.default_rng(9).normal(size=(64, 64)).astype(np.float16), device=dev)
+    L.reset_caches()
+    for _ in range(3):
+        told = nbx.matmul(a, b, contract_half=True)
+    hit = _matmul_hit(nbx, a, b, store_half=True)
+    assert hit is not None, "a warm told matmul must replay from its native plan"
+    assert hit.dtype == told.dtype and hit.numpy().tobytes() == told.numpy().tobytes()
+    assert _matmul_hit(nbx, a, b, store_half=False) is None, "a told plan is never served to a conservative call"

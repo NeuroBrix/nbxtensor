@@ -259,24 +259,18 @@ _NBX_CONV3D_EAGER_FREE_BYTES = 1 << 30
 _NBX_CONV2D_TRACE = os.environ.get("NBX_CONV2D_TRACE", "0") == "1"
 
 
-def _conv_out_dtype(fallback):
-    """Output dtype for convolution wrappers.
+def _conv_out_dtype(fallback, contract_half: bool = False):
+    """Output dtype for convolution wrappers: `launch_keys.conv_out_dtype` (the rule its key and its cost read).
 
-    Under float16 compute without an activations_fp16_safe calibration contract,
-    kernels accumulate in fp32 and store into fp32 (mirroring _matmul_out_dtype
-    in linalg_wrappers.py) so activations above fp16 max (65504) do not overflow
-    to Inf/NaN on fp16-only hardware (Volta sm_70). When activations_fp16_safe is
-    True, or under bfloat16/float32 compute, stores at the compute dtype.
+    Under float16 compute in a graph traced wider, kernels accumulate in fp32 and
+    store into fp32 (mirroring _matmul_out_dtype in linalg_wrappers.py) so
+    activations above fp16 max (65504) do not overflow to Inf/NaN on fp16-only
+    hardware (Volta sm_70), unless the caller passes `contract_half=True` (its
+    dtype engine measured this op's output fp16-safe). Under bfloat16/float32
+    compute, stores at the compute dtype; without a compute dtype, at `fallback`.
     """
     comp = _core._compute()
-    if comp.dtype is None:
-        return fallback
-    if (comp.dtype == DType.float16
-            and not comp.activations_fp16_safe
-            and comp.graph_dtype is not None
-            and comp.graph_dtype != DType.float16):
-        return DType.float32
-    return comp.dtype
+    return _lk.conv_out_dtype(fallback, comp.dtype, comp.graph_dtype, bool(contract_half))
 
 
 def _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w):
@@ -293,7 +287,7 @@ def _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w):
 
 def conv_transpose_wrapper(
     x, weight, bias=None,
-    stride=1, padding=0, dilation=1, output_padding=0, groups=1,
+    stride=1, padding=0, dilation=1, output_padding=0, groups=1, contract_half: bool = False,
 ):
     """Transposed convolution - aten::convolution(transposed=True).
 
@@ -307,18 +301,22 @@ def conv_transpose_wrapper(
     UPSAMPLES: out = (in-1)*stride - 2*pad + dil*(k-1) + output_padding + 1. The
     Kokoro F0/N ProsodyPredictor pool is a depthwise ConvTranspose1d (stride 2,
     groups=512) that stays on the single-launch scatter path.
+
+    `contract_half`: the output's store width the caller decided (`_conv_out_dtype`; False, the default, the
+    conservative store). The GEMM's columns are an intermediate no graph op names: always the conservative store.
     """
     is_1d = (weight.ndim == 3)
     if is_1d and groups == 1:
         return _conv_transpose1d_gemm(
             x, weight, bias, _first1(stride), _first1(padding), _first1(output_padding), _first1(dilation),
+            contract_half=contract_half,
         )
     if not is_1d and groups == 1:
         sh, sw = _pair2(stride)
         ph, pw = _pair2(padding)
         dh, dw = _pair2(dilation)
         oph, opw = _pair2(output_padding)
-        return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw)
+        return _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph, opw, dh, dw, contract_half=contract_half)
     if is_1d:
         x = x.unsqueeze(2)            # [N, C_in, 1, L]
         weight = weight.unsqueeze(2)  # [C_in, C_out/g, 1, K]
@@ -343,7 +341,7 @@ def conv_transpose_wrapper(
 
     x_c = x.contiguous()
     w_c = weight.contiguous()
-    out_dtype = _conv_out_dtype(x.dtype)
+    out_dtype = _conv_out_dtype(x.dtype, contract_half)
 
     N, C_in, IH, IW = x_c.shape
     _, C_out_per_g, KH, KW = w_c.shape
@@ -405,7 +403,7 @@ def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int
     return (g, s_prime, inv_d, taps)
 
 
-def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1):
+def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1, contract_half=False):
     """A 1-D transposed convolution (groups=1) as a single batched GEMM (`matmul`) + `col2im1d_kernel` (N=1)
     or batched `col2im2d_kernel` (N>1) via `_nbx_launcher.launch` (20-307x faster than the scatter kernel on vocoder upsamplers)."""
     _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
@@ -420,7 +418,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     N, C_in, L_in = x.shape
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
-    out_dtype = _conv_out_dtype(x_nbx)
+    out_dtype = _conv_out_dtype(x_nbx, contract_half)
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, L_out), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -453,7 +451,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     return output
 
 
-def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1):
+def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1, contract_half=False):
     """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
     _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
     x_nbx = x._dtype if hasattr(x, "_dtype") else x.dtype
@@ -469,7 +467,7 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
     hw_out = OH * OW
-    out_dtype = _conv_out_dtype(x_nbx)
+    out_dtype = _conv_out_dtype(x_nbx, contract_half)
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, OH, OW), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -503,7 +501,7 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     return output
 
 
-def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
+def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contract_half=False):
     """conv3d via temporal decomposition: conv3d(x, w) = sum over the temporal
     kernel positions kt of conv2d on the kt-th temporally-shifted frames. The
     spatial (H, W) convolution is delegated to conv2d_wrapper (this same triton
@@ -543,7 +541,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
         # 2026-10-21). The first tap writes the output; each later one writes a tap buffer added to it.
         Ho = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         Wo = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
-        out_dt = _conv_out_dtype(x.dtype)
+        out_dt = _conv_out_dtype(x.dtype, contract_half)
         out = None
         for kti in range(kt):
             start = kti * dt
@@ -552,7 +550,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
             for b in range(B):
                 x2 = x[b][:, start:start + T_out].permute(1, 0, 2, 3)
                 conv2d_wrapper(x2, w2, None, (sh, sw), (ph, pw), (dh, dw), False, 0, groups,
-                               out=tap[b].permute(1, 0, 2, 3))
+                               out=tap[b].permute(1, 0, 2, 3), contract_half=contract_half)
             # each later tap added INTO the sum (the same add kernel, the same order: the same bits): `out + tap` held
             # the old sum, the tap and the new sum at once - three output-sized buffers where the plan priced one
             # (mochi-1-preview's VAE at the 8 GB rung, 1.5 GB each, 2026-10-28)
@@ -579,7 +577,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
         # (contiguous-guard pattern).
         w2 = weight[:, :, kti:kti + 1].contiguous().reshape(Cout, Cin_g, kh, kw)
         y2 = conv2d_wrapper(x2, w2, None, (sh, sw), (ph, pw), (dh, dw),
-                            False, 0, groups)
+                            False, 0, groups, contract_half=contract_half)
         # #37: conv2d has produced y2, so the input contiguous-copy x2 is dead.
         # Drop it now for large (video-VAE) slices so the live set does not
         # accumulate input + x2 + y2 + y + out simultaneously (CogVideoX 5D
@@ -603,23 +601,25 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups):
 
 
 def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1,
-                           transposed=False, output_padding=0, groups=1, *args, **kwargs):
+                           transposed=False, output_padding=0, groups=1, *args, contract_half: bool = False, **kwargs):
     """A 3-D convolution Prism planned to chunk (op-level tiling, `conv3d_chunks`): the chunked
-    path, the chunk sized from the folded bytes per output frame (`tiling_sizes.chunk_frames`)."""
+    path, the chunk sized from the folded bytes per output frame (`tiling_sizes.chunk_frames`), at the store the
+    caller decided (`contract_half`, False: conservative)."""
     def _triple(v):
         return (v[0], v[1], v[2]) if isinstance(v, (list, tuple)) else (v, v, v)
     st, sh, sw = _triple(stride)
     pt, ph, pw = _triple(padding)
     dt, dh, dw = _triple(dilation)
     ds_in = dtype_size(x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
-    ds_out = dtype_size(_conv_out_dtype(x.nbx_dtype if hasattr(x, "nbx_dtype") else x._dtype))
+    ds_out = dtype_size(_conv_out_dtype(x.nbx_dtype if hasattr(x, "nbx_dtype") else x._dtype, contract_half))
     _need, frame = _ts.conv3d_need(x.shape, weight.shape, (st, sh, sw), (pt, ph, pw), (dt, dh, dw),
                                    ds_in, ds_out)
-    return _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw, dt, dh, dw, groups, frame)
+    return _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw, dt, dh, dw, groups, frame,
+                                      contract_half=contract_half)
 
 
 def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
-                               dt, dh, dw, groups, frame_bytes):
+                               dt, dh, dw, groups, frame_bytes, contract_half=False):
     """Temporal chunk-streaming variant of _conv3d_via_conv2d - identical
     math, bounded live set (`tiling_sizes.conv3d_need` is the gate).
 
@@ -665,7 +665,7 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
             x2 = xs.permute(0, 2, 1, 3, 4).contiguous().reshape(
                 B * n, Cin, H, W)
             y2 = conv2d_wrapper(x2, w2s[kti], None, (sh, sw), (ph, pw),
-                                (dh, dw), False, 0, groups)
+                                (dh, dw), False, 0, groups, contract_half=contract_half)
             x2 = None  # fold copy dead once conv2d returned
             acc = y2 if acc is None else acc + y2
             y2 = None
@@ -729,7 +729,7 @@ def _conv_reads_strided(x) -> bool:
 def conv2d_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1,
-    transposed=False, output_padding=0, groups=1, out=None,
+    transposed=False, output_padding=0, groups=1, out=None, contract_half: bool = False,
 ) :
     """Convolution forward. Handles both 1D (3D tensors) and 2D (4D tensors).
     Routes to conv1d_wrapper for 3D inputs, and to conv_transpose_wrapper when
@@ -740,24 +740,28 @@ def conv2d_wrapper(
     splits along the H output dimension and streams band-by-band. Each band
     re-enters this same wrapper with a smaller H, so the recursion bottoms
     out automatically. The full output stays allocated for downstream
-    consumers."""
+    consumers.
+
+    `contract_half`: the store width the caller decided for this convolution (`_conv_out_dtype`, True when its dtype
+    engine measured the output fp16-safe); False, the default, stores conservative. Every route (1-D, transposed, 3-D,
+    bands) takes it."""
     # Transposed convolutions (1D or 2D) - route BEFORE the 1D delegation, which
     # historically dropped the transposed/output_padding flags (Kokoro F0/N
     # ConvTranspose1d was computed as a regular strided conv → halved instead of
     # doubled the frame axis).
     if transposed:
         return conv_transpose_wrapper(x, weight, bias, stride, padding, dilation,
-                                      output_padding, groups)
+                                      output_padding, groups, contract_half=contract_half)
 
     # Route 1D convolutions to conv1d_wrapper
     if weight.ndim == 3:
-        return conv1d_wrapper(x, weight, bias, stride, padding, dilation, groups)
+        return conv1d_wrapper(x, weight, bias, stride, padding, dilation, groups, contract_half=contract_half)
 
     # 5D (video) conv3d -> temporal decomposition into conv2d (R33-pure: reuses
     # this same conv2d kernel per temporal-kernel slice). Wan video models use
     # Conv3D (transformer patch_embed + VAE temporal convs).
     if weight.ndim == 5:
-        return _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups)
+        return _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contract_half=contract_half)
 
     assert weight.ndim == 4
 
@@ -842,7 +846,7 @@ def conv2d_wrapper(
 
     # Step 4: output dtype = compute_dtype from per-component Prism context.
     # Falls back to x.dtype when no TritonSequence is active.
-    out_dtype = _conv_out_dtype(x.dtype)
+    out_dtype = _conv_out_dtype(x.dtype, contract_half)
 
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
@@ -885,7 +889,7 @@ def conv2d_wrapper(
             x_c.contiguous(), w_c, bias,
             N, in_c, in_h, in_w, out_c, out_h, out_w,
             kh, kw, stride_h, stride_w, pad_h, pad_w, dil_h, dil_w,
-            groups, out_dtype, out_dtype_bytes,
+            groups, out_dtype, out_dtype_bytes, contract_half,
         )
 
     if out is not None:
@@ -1024,7 +1028,7 @@ def _conv2d_band_streamed(
     x_c, w_c, bias,
     N, in_c, IH, IW, out_c, out_h, out_w,
     kh, kw, stride_h, stride_w, pad_h, pad_w, dil_h, dil_w,
-    groups, out_dtype, out_dtype_bytes,
+    groups, out_dtype, out_dtype_bytes, contract_half=False,
 ):
     """Band-streaming inner path for conv2d_wrapper. The full output tensor
     is allocated up front (downstream consumers expect it whole); per band
@@ -1061,6 +1065,7 @@ def _conv2d_band_streamed(
             padding=(pad_h, pad_w),
             dilation=(dil_h, dil_w),
             groups=groups,
+            contract_half=contract_half,
         )
         actual_band_h = oh_end - oh_start
         band_first_oh = ih_start // stride_h
@@ -1082,10 +1087,11 @@ def _conv2d_band_streamed(
 
 def conv1d_wrapper(
     x, weight, bias=None,
-    stride=1, padding=0, dilation=1, groups=1,
+    stride=1, padding=0, dilation=1, groups=1, contract_half: bool = False,
 ) :
     """Conv1D via conv2d with unsqueeze. Reuses the V100-compatible attorch conv2d kernel.
-    Input [N,C,L] → unsqueeze → [N,C,1,L] → conv2d → [N,Co,1,Lo] → squeeze → [N,Co,Lo]."""
+    Input [N,C,L] → unsqueeze → [N,C,1,L] → conv2d → [N,Co,1,Lo] → squeeze → [N,Co,Lo].
+    `contract_half`: the store width the caller decided (False: conservative), as `conv2d_wrapper`."""
     # Convert 1D → 2D by adding H=1 dimension
     x_2d = x.unsqueeze(2)  # [N, C_in, 1, L]
     w_2d = weight.unsqueeze(2)  # [C_out, C_in/groups, 1, K]
@@ -1100,11 +1106,11 @@ def conv1d_wrapper(
     out_2d = conv2d_wrapper(
         x_2d, w_2d, bias,
         stride=(1, stride), padding=(0, padding),
-        dilation=(1, dilation), groups=groups)
+        dilation=(1, dilation), groups=groups, contract_half=contract_half)
 
     return out_2d.squeeze(2)  # [N, C_out, L_out]
 
-def causal_conv1d_wrapper(x, weight, bias=None, state=None):
+def causal_conv1d_wrapper(x, weight, bias=None, state=None, contract_half: bool = False):
     """The causal depthwise convolution over the sequence, with its state: (y, state_out).
 
     x [B, C, L] at the model dtype; weight [C, K] or [C, 1, K] (depthwise, K taps); bias [C] or None; state the last
@@ -1113,19 +1119,20 @@ def causal_conv1d_wrapper(x, weight, bias=None, state=None):
     depthwise kernel, no padding, over the joined [B, C, K-1+L]); state_out [B, C, K-1] is the joined input's last K-1
     columns, a new tensor. One pass over a length equals any prefix followed by the rest. The activation after the
     convolution is not part of this op. What the op does not take is refused by name
-    (`ops._causal_conv1d.causal_conv1d_contract`)."""
+    (`ops._causal_conv1d.causal_conv1d_contract`). `contract_half`: y's store width the caller decided (False:
+    conservative), as `conv1d_wrapper`."""
     B, C, L, K = causal_conv1d_contract(
         x.shape, x.nbx_dtype, weight.shape, None if bias is None else bias.shape,
         None if state is None else state.shape, None if state is None else state.nbx_dtype)
     w3 = weight if weight.ndim == 3 else weight.unsqueeze(1)          # [C, 1, K]
     past = state if state is not None else _nt.zeros((B, C, K - 1), dtype=x.nbx_dtype, device=x.device)
     joined = _nt.cat([past, x], 2)                               # [B, C, K-1+L]
-    y = conv1d_wrapper(joined, w3, bias, stride=1, padding=0, dilation=1, groups=C)
+    y = conv1d_wrapper(joined, w3, bias, stride=1, padding=0, dilation=1, groups=C, contract_half=contract_half)
     return y, joined.narrow(2, L, K - 1).contiguous()
 
 
 def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
-                             output_padding=0, groups=1, dilation=1) :
+                             output_padding=0, groups=1, dilation=1, contract_half: bool = False) :
     """aten::conv_transpose1d - 1D transposed convolution. conv_transpose_wrapper
     already handles the 1D case (weight.ndim == 3, H=1 unsqueeze); this thin
     adapter only reorders the positional args from the aten signature
@@ -1134,18 +1141,18 @@ def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0,
     return conv_transpose_wrapper(
         x, weight, bias,
         stride=stride, padding=padding, dilation=dilation,
-        output_padding=output_padding, groups=groups)
+        output_padding=output_padding, groups=groups, contract_half=contract_half)
 
 
 def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0,
-                             output_padding=0, groups=1, dilation=1):
+                             output_padding=0, groups=1, dilation=1, contract_half: bool = False):
     """aten::conv_transpose2d - 2D transposed convolution. Delegates to
     `conv_transpose_wrapper`, reordering positional args from the aten signature
     to the wrapper's keyword order."""
     return conv_transpose_wrapper(
         x, weight, bias=bias,
         stride=stride, padding=padding, dilation=dilation,
-        output_padding=output_padding, groups=groups)
+        output_padding=output_padding, groups=groups, contract_half=contract_half)
 
 
 # ---------------------------------------------------------------------------
@@ -1615,14 +1622,15 @@ def _pair(v):
 
 
 def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, out_given=False,
-                krsc=False, unit=None, depthwise_enabled=True):
+                krsc=False, unit=None, depthwise_enabled=True, contract_half: bool = False):
     """`conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s): the operands narrowed to the narrowest of the
     pair when they differ (a copy each), the input made contiguous unless the implicit GEMM reads it where it lies, a
     weight not stored KRSC made contiguous, then the route - depthwise (a contiguous input, its output), band (the whole
     output, each band's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
     on the matrix unit the input made contiguous and, for a caller's view, a dense result copied into it. The bias is
-    added in place. `out_dtype`: the component's compute dtype the wrapper writes (`Compute.dtype`), the input's
-    when None. `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
+    added in place. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype`
+    of the input's dtype under the store width `contract_half` the caller passes the wrapper, False the conservative
+    one). `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.ops import tiling_sizes as _tsz
     from nbxtensor.shape import contiguous_strides, is_contiguous
@@ -1645,7 +1653,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
         st.alloc("input made contiguous", x.nbytes)
     if not krsc and not is_contiguous(w.shape, w.strides):
         st.alloc("weight made contiguous", w.nbytes)
-    out_dt = out_dtype or x.dtype
+    out_dt = out_dtype or _conv_out_dtype(DType[x.dtype], contract_half).name
     out_bytes = N * out_c * out_h * out_w * dtype_size(DType[out_dt])
     route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, DType[x.dtype],
                              _tsz.conv2d_band_bytes(), depthwise_enabled=depthwise_enabled)
@@ -1687,14 +1695,15 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     return st.done(2 * N * out_c * out_h * out_w * kh * kw * (in_c // max(1, groups)))
 
 
-def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None):
+def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None,
+                contract_half: bool = False):
     """`_conv3d_via_conv2d` on an input `x` [B, Cin, T, H, W] and a weight `w` [Cout, Cin_g, kt, kh, kw]: the temporal
     pad (a padded copy, alive to the return), then - at temporal stride 1 - each tap's 2-D weight slice, its tap buffer
     and its per-batch conv2d writing into the tap's view (`conv2d_cost(out_given=True)`: on the matrix unit the
     frames made contiguous and a dense result), the first tap kept as the output and each later one added into it and
     dropped; at a larger stride each tap's frames gathered and folded (a copy), its conv2d output, its result permuted
-    back (a copy) and the running sum (a new buffer per tap). The bias adds a new output. `out_dtype`: the compute
-    dtype the wrapper writes, the input's when None."""
+    back (a copy) and the running sum (a new buffer per tap). The bias adds a new output. `out_dtype`: the dtype the
+    wrapper writes; when None, the wrapper's own store under `contract_half` (as `conv2d_cost`)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import contiguous_strides
 
@@ -1705,7 +1714,7 @@ def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     dt, dh, dw = _triple(dilation)
     B, Cin, T, H, W = (int(d) for d in x.shape)
     Cout, Cin_g, kt, kh, kw = (int(d) for d in w.shape)
-    out_dt = out_dtype or x.dtype
+    out_dt = out_dtype or _conv_out_dtype(DType[x.dtype], contract_half).name
     st = C._Steps()
     if pt > 0:
         x = C.Spec.contiguous((B, Cin, T + 2 * pt, H, W), x.dtype)

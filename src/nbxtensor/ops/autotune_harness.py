@@ -382,9 +382,10 @@ def _mm(k):
     a = k.arr((M, K), k.d(0, "fp16"))
     b = k.arr((K, N), k.d(1, "fp16"))
     if not addmm:
-        return (lambda: LW.mm(upload(a), upload(b))), (F.matmul_oracle(a, b) if k.values else None), "c_ptr"
+        return ((lambda contract_half=False: LW.mm(upload(a), upload(b), contract_half=contract_half)),
+                (F.matmul_oracle(a, b) if k.values else None), "c_ptr")
     bias = k.arr((N,), k.d(2, "fp16"))
-    return ((lambda: LW.addmm(upload(bias), upload(a), upload(b))),
+    return ((lambda contract_half=False: LW.addmm(upload(bias), upload(a), upload(b), contract_half=contract_half)),
             (F.matmul_oracle(a, b, bias[None, :]) if k.values else None), "c_ptr")
 
 
@@ -417,9 +418,11 @@ def _gemv(k):
     mat = k.arr((N, K), mat_dt)
     vec = k.arr((K,), vec_dt)
     if not addmv:
-        return (lambda: LW.mv_wrapper(upload(mat), upload(vec))), (F.gemv_oracle(mat, vec) if k.values else None), "C_ptr"
+        return ((lambda contract_half=False: LW.mv_wrapper(upload(mat), upload(vec), contract_half=contract_half)),
+                (F.gemv_oracle(mat, vec) if k.values else None), "C_ptr")
     bias = k.arr((N,), k.d(2, k.out_dt))
-    return ((lambda: LW.addmv_wrapper(upload(bias), upload(mat), upload(vec))),
+    return ((lambda contract_half=False: LW.addmv_wrapper(upload(bias), upload(mat), upload(vec),
+                                                          contract_half=contract_half)),
             (F.gemv_oracle(mat, vec, bias) if k.values else None), "out_ptr")
 
 
@@ -433,9 +436,11 @@ def _bmm(k):
     a = k.arr((B, M, K), k.d(0, "fp16"))
     b = k.arr((B, K, N), k.d(1, "fp16"))
     if not has_bias:
-        return (lambda: LW.bmm(upload(a), upload(b))), (F.matmul_oracle(a, b) if k.values else None), "out_ptr"
+        return ((lambda contract_half=False: LW.bmm(upload(a), upload(b), contract_half=contract_half)),
+                (F.matmul_oracle(a, b) if k.values else None), "out_ptr")
     bias = k.arr((B, M, N), bias_dt)
-    return ((lambda: LW.baddbmm_wrapper(upload(bias), upload(a), upload(b))),
+    # baddbmm stores batch1's dtype: no width to decide, the keyword taken and unused
+    return ((lambda contract_half=False: LW.baddbmm_wrapper(upload(bias), upload(a), upload(b))),
             (F.matmul_oracle(a, b, bias) if k.values else None), "out_ptr")
 
 
@@ -453,8 +458,9 @@ def _flash(k):
     q, kk, v = (k.arr(sh, dt) for sh, dt in shapes[:3])
     mask = k.arr((B, H, tq, tk), k.dts[3]) if masked else None
     scale = 1.0 / float(np.sqrt(hd))
-    run = lambda: AW.scaled_dot_product_attention_wrapper(  # noqa: E731
-        upload(q), upload(kk), upload(v), attn_mask=upload(mask) if masked else None, k_pre_transposed=False)
+    run = lambda contract_half=False: AW.scaled_dot_product_attention_wrapper(  # noqa: E731
+        upload(q), upload(kk), upload(v), attn_mask=upload(mask) if masked else None, k_pre_transposed=False,
+        contract_half=contract_half)
     return run, (F.attention_oracle(q, kk, v, mask, scale) if k.values else None), "Out"
 
 
@@ -838,8 +844,9 @@ def _conv(k):
                   k.short)
     x = k.arr((n, ci, h, w), x_dt)
     wt = k.arr((co, ci // max(groups, 1), kh, kw), w_dt)
-    run = lambda: CW.conv2d_wrapper(upload(x), _upload_conv_weight(wt, groups), None, (sh, sw), (ph, pw),  # noqa: E731
-                                    (dh, dw), False, 0, groups)
+    run = lambda contract_half=False: CW.conv2d_wrapper(  # noqa: E731
+        upload(x), _upload_conv_weight(wt, groups), None, (sh, sw), (ph, pw), (dh, dw), False, 0, groups,
+        contract_half=contract_half)
     return run, (F.conv_oracle(x, wt, (sh, sw), (ph, pw), (dh, dw), groups) if k.values else None), "output_pointer"
 
 
@@ -850,7 +857,8 @@ def _depthwise(k):
     k.room.refuse([((1, c, h, w), x_dt), ((c, 1, kh, kw), w_dt), ((1, c, oh, ow), k.out_dt)], k.short)
     x = k.arr((1, c, h, w), x_dt)
     wt = k.arr((c, 1, kh, kw), w_dt)
-    run = lambda: CW.conv2d_wrapper(upload(x), upload(wt), None, (sh, sw), (ph, pw), (1, 1), False, 0, c)  # noqa: E731
+    run = lambda contract_half=False: CW.conv2d_wrapper(  # noqa: E731
+        upload(x), upload(wt), None, (sh, sw), (ph, pw), (1, 1), False, 0, c, contract_half=contract_half)
     return run, (F.conv_oracle(x, wt, (sh, sw), (ph, pw), (1, 1), c) if k.values else None), "out_ptr"
 
 
@@ -1030,6 +1038,10 @@ def _gdr_stage_oracle(short: str, named: Dict[str, Any]):
     return F.WithOutputs(refs[main], outputs(refs).also, variants={"no state": no_state})
 
 
+#: The kernel families whose synthesised `call` launches a product wrapper that takes `contract_half` (its store width).
+CONTRACT_HALF_FAMILIES = frozenset({"matmul", "matmul.addmm", "gemv_vec", "addmv", "baddbmm", "attention.flash_m8n8k4",
+                                    "attention.flash.forward", "conv2d.forward", "depthwise_conv2d"})
+
 _FAMILIES = {"matmul": _mm, "matmul.addmm": _mm, "elementwise.launch": _ew, "gemv_vec": _gemv,
              "addmv": _gemv, "baddbmm": _bmm, "attention.flash_m8n8k4": _flash,
              "attention.flash.forward": _flash, "mean.forward": _row_reduce,
@@ -1052,6 +1064,10 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
                out_dt: Optional[str] = None) -> Optional[Tuple[Callable[[], Any], Optional[Callable[[], Any]], str]]:
     """(call, oracle_fn, output argument name) for `key` of the kernel `qual`, or None when this module has no
     synthesis for it. `call` runs the kernel's wrapper on operands drawn from `rng` at the key's shapes and dtypes;
+    `call(contract_half=...)` passes the store width to the product wrapper it launches (the families of
+    `CONTRACT_HALF_FAMILIES`; every other `call` takes the keyword and has no store it decides). The default, False, is
+    the wrapper's conservative store: a certifier tries the store each key names, the argument per call, never a
+    process-wide switch;
     `oracle_fn` computes their float64 reference LAZILY (only once the wrapper's key is known to be the one asked for).
 
     `room`: the capacity a discrete card's key is drawn within (`Room`; unbounded by default). `filed_key`: the key the
@@ -1062,7 +1078,11 @@ def synthesize(qual: str, tuner, key: tuple, rng, room: Optional[Room] = None, v
     family = _FAMILIES.get(qual)
     if family is None:
         return None
-    return family(_Key(qual, key, rng, room or Room(), values, filed_key or key, out_dt))
+    built = family(_Key(qual, key, rng, room or Room(), values, filed_key or key, out_dt))
+    if built is None or qual in CONTRACT_HALF_FAMILIES:
+        return built
+    run, oracle, out = built
+    return (lambda contract_half=False: run()), oracle, out
 
 
 # ---------------------------------------------------------------------------------------------------------------------

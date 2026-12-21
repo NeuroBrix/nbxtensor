@@ -348,11 +348,10 @@ from nbxtensor._impl.ops.repeat_interleave import repeat_interleave_tensor_kerne
 from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid as _ew_grid
 
 
-# The process's compute settings (compute dtype, fp16-safe verdict, native bfloat16, hardware profile) live in ONE
+# The process's compute settings (compute dtype, native bfloat16, hardware profile) live in ONE
 # record, `nbxtensor.dtype.policy.Compute`; these names are its doors, imported (the same functions), never copies.
 from nbxtensor.dtype.policy import (compute as _compute, set_compute as _set_compute,  # noqa: E402,F401
-                                    has_native_bf16, set_compute_dtype, get_compute_dtype,
-                                    set_activations_fp16_safe, get_activations_fp16_safe)
+                                    has_native_bf16, set_compute_dtype, get_compute_dtype)
 
 
 def set_hardware_profile(profile) -> None:

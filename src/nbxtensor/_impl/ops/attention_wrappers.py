@@ -429,7 +429,7 @@ def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int:
     return h
 
 
-def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False):
+def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False, contract_half=False):
     """Math-decomposed attention - deterministic for any head_dim.
 
     Used for non-power-of-2 head_dim (PixArt 72, Sana 112) where the
@@ -440,6 +440,9 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
 
     Shapes: q [B, H, T_q, D], k [B, H_k, T_k, D], v [B, H_k, T_k, D_v]
     (D_v may differ from D). Returns [B, H, T_q, D_v].
+
+    `contract_half`: the store width the caller decided for the attention's output, given to the p.v product (the
+    product that IS the output); the raw scores are an intermediate no graph op names, always the conservative store.
 
     Algorithm:
         scores = Q @ K^T * scale       (bmm)
@@ -590,9 +593,9 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
         p = p.to(v_3d.nbx_dtype)
 
     # out = p @ v: this product IS the attention's output, the value the
-    # census observed, so it stays under the bound contract. Strided B: v_3d
+    # census observed, so it takes the caller's store width. Strided B: v_3d
     # may be the merged bucketed-cache view (row pitch = buffer capacity).
-    out_3d = _la.bmm(p, v_3d, allow_strided_b=True)  # [BH, M, D_v]
+    out_3d = _la.bmm(p, v_3d, allow_strided_b=True, contract_half=contract_half)  # [BH, M, D_v]
     del p
     if out_3d.nbx_dtype != q.nbx_dtype:
         out_3d = out_3d.to(q.nbx_dtype)
@@ -620,7 +623,7 @@ def _scores_lse(scores):
 
 
 def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
-                            chunk_rows, return_lse=False):
+                            chunk_rows, return_lse=False, contract_half=False):
     """Deterministic math attention for scores tensors OVER the budget -
     the P-NONDET-LONG-ROW fix (2026-08-23).
 
@@ -675,7 +678,7 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
                       else attn_mask[:, :, q0:q0 + c, :])
         try:
             o = _math_attention(q_c, k, v, attn_mask=mask_c,
-                                is_causal=False, scale=scale, return_lse=return_lse)
+                                is_causal=False, scale=scale, return_lse=return_lse, contract_half=contract_half)
         except OutOfDeviceMemory as _oom:
             _asked = _ts.sdpa_scores_bytes(B, H, c, T_k)
             raise OutOfDeviceMemory(
@@ -988,7 +991,7 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
 def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                                           dropout_p=0.0, is_causal=False,
                                           scale=None, k_pre_transposed=None,
-                                          return_lse=False, **kwargs):
+                                          return_lse=False, contract_half: bool = False, **kwargs):
     """aten::scaled_dot_product_attention via Triton Flash Attention.
 
     Args:
@@ -1003,6 +1006,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             and masked scores; -inf for a fully masked row), from the route that computes the attention - what a
             caller merging this attention with another over other keys needs (the KV spill's prefill chunk). The
             vector decode route, which keeps no per-row statistic past its splits' reduce, is not taken then.
+        contract_half: the store width the caller decided for the attention's output product (True: its output was
+            measured fp16-safe); False, the default, the conservative store. The math routes give it to their p.v
+            product (the raw scores stay conservative); the flash and vector routes accumulate in fp32 and store
+            q's dtype, which the argument does not change.
 
     Reference: Dao-AILab _flash_attn_forward signature and grid computation.
     """
@@ -1272,7 +1279,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                        f"use_math={_use_math}")
     if _use_math == "chunked":
         return _math_attention_chunked(_q_cast(q), k, v, attn_mask, is_causal,
-                                       softmax_scale, _chunk_rows, return_lse=return_lse)
+                                       softmax_scale, _chunk_rows, return_lse=return_lse, contract_half=contract_half)
     if _use_math:
         # ---- VECTOR (SIMT) DECODE ATTENTION - DEFAULT on the math
         # route at Tq == 1 (ADOPTED 2026-08-23, three-outcome verdict
@@ -1297,7 +1304,8 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             if _dv_out is not None:
                 return _dv_out
         return _math_attention(_q_cast(q), k, v, attn_mask=attn_mask,
-                                is_causal=is_causal, scale=softmax_scale, return_lse=return_lse)
+                                is_causal=is_causal, scale=softmax_scale, return_lse=return_lse,
+                                contract_half=contract_half)
 
     # Flash path from here on: flat-indexed kernel - materialise the K/V
     # views that the math path above consumes strided (see the entry
@@ -1357,7 +1365,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             scale=softmax_scale,
             # K was normalised above; saying so keeps the inner call from
             # re-reading a layout off a shape it can no longer interpret.
-            k_pre_transposed=False, return_lse=return_lse, **_kw)
+            k_pre_transposed=False, return_lse=return_lse, contract_half=contract_half, **_kw)
         if return_lse:                   # the zero-padded dims add nothing to a score: the inner LSE is this one
             out, lse = out
             return out.narrow(-1, 0, _dv).contiguous(), lse
@@ -1695,13 +1703,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 # ---------------------------------------------------------------------------
 
 def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None,
-                        contract_half=None, unit=None):
+                        contract_half: bool = False, unit=None):
     """`_math_attention` on q [B, H, Tq, D], k [B, Hk, Tk, D], v [B, Hk, Tk, Dv] and an optional additive `mask`
     (`operand.Spec`s; q as the wrapper hands it, contiguous): the scores' product (`bmm_cost`, k walked by its strides),
     the scale (a new buffer, the product dropped), the bias added (a mask broadcast to the grouped scores and made
     dense at the scores' dtype, then the sum; the causal bias is the cached one), the softmax (`_cost.softmax`), the
     scores dropped, the probabilities cleaned in place, cast to the value's dtype when they differ, the output's
-    product (`bmm_cost`), the probabilities dropped, the output cast to q's dtype when they differ."""
+    product (`bmm_cost`, at the store `contract_half` names, False the conservative one, as the wrapper's argument),
+    the probabilities dropped, the output cast to q's dtype when they differ."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor._impl.ops import linalg_wrappers as _lw
     from nbxtensor.shape import contiguous_strides
@@ -1769,7 +1778,7 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
 
 
 def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=False, native_bf16=None,
-                                force_accum=None, contract_half=None, unit=None):
+                                force_accum=None, contract_half: bool = False, unit=None):
     """`_math_attention_chunked`: the whole output at q's dtype, then per chunk of `chunk_rows` query rows (the last
     one shorter) the chunk's query made dense and its math attention (`math_attention_cost`, the chunk's mask rows),
     the chunk's result copied into the output. Python's lifetimes, as the wrapper has them: `q_c` and `o` are rebound,

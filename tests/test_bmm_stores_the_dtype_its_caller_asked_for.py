@@ -47,7 +47,7 @@ def test_the_census_key_stores_what_the_wrapper_stores():
 @pytest.fixture
 def no_native_bf16_under_the_contract():
     before = P.compute()
-    P.set_compute(native_bf16=False, activations_fp16_safe=True)
+    P.set_compute(native_bf16=False)
     yield
     P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
 
@@ -62,7 +62,7 @@ def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
     a_np = rng.standard_normal((B, M, K)).astype(np.float16)
     b_np = rng.standard_normal((B, K, N)).astype(np.float16)
     a, b = (Tensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
-    c = W.bmm(a, b)
+    c = W.bmm(a, b, contract_half=True)
     assert c.nbx_dtype == F16, c.nbx_dtype
     ref = np.matmul(a_np.astype(np.float64), b_np.astype(np.float64))
     np.testing.assert_allclose(c.numpy().astype(np.float64), ref, rtol=2e-3, atol=2e-2)
@@ -79,5 +79,5 @@ def test_the_matrix_unit_stores_the_caller_product_as_the_batched_kernel_does(no
     monkeypatch.setattr(W, "_gemm_m8n8k4", lambda a, b, bias, c, *rest: stored.append(c.nbx_dtype))
     a = Tensor.from_numpy(np.zeros((2, 64, 32), np.float16))
     b = Tensor.from_numpy(np.zeros((2, 32, 48), np.float32))
-    W.bmm(a, b)
+    W.bmm(a, b, contract_half=True)
     assert stored == [LK.bmm_out(64, F16, F32, False, contract_half=True)] == [F32]

@@ -362,13 +362,15 @@ def _rank(q: float, n: int, dtype) -> float:
     return float(np_dt(q) * np_dt(n - 1))
 
 
-def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
+def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool = False):
     """A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op
-    `convolution`, its five-dimensional route)."""
+    `convolution`, its five-dimensional route); `contract_half` the store width the caller decided (False:
+    conservative)."""
     if input.ndim != 5 or weight.ndim != 5:
         raise ValueError(f"nbxtensor.conv3d: input and weight are five-dimensional, got {input.ndim} and "
                          f"{weight.ndim}")
-    return _op("convolution")(input, weight, bias, stride, padding, dilation, False, 0, groups)
+    return _op("convolution")(input, weight, bias, stride, padding, dilation, False, 0, groups,
+                              contract_half=contract_half)
 
 
 def _size(size) -> tuple:

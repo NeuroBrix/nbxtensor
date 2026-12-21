@@ -15,8 +15,6 @@ def test_engine_needed_public_doors_present_and_documented():
     for name in (
         "set_compute_dtype",
         "get_compute_dtype",
-        "set_activations_fp16_safe",
-        "get_activations_fp16_safe",
         "attention_operand_alignment",
         "contraction_accumulator_dtype",
         "saturate_scalar",

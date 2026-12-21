@@ -46,7 +46,7 @@ def _patch_lstm_env(monkeypatch):
     return add_calls, kernel_calls
 
 
-def test_lstm_run_direction_steps_uses_fused_kernel_and_preallocated_out(monkeypatch):
+def test_lstm_run_direction_uses_fused_kernel_and_preallocated_out(monkeypatch):
     B, T, I, H = 2, 5, 4, 8
     x = _FakeTensor((B, T, I))
     w_ih_t = _FakeTensor((I, 4 * H))
@@ -59,7 +59,7 @@ def test_lstm_run_direction_steps_uses_fused_kernel_and_preallocated_out(monkeyp
 
     add_calls, kernel_calls = _patch_lstm_env(monkeypatch)
 
-    out, h_n, c_n = EW._lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h0, c0, H, reverse=False)
+    out, h_n, c_n = EW._lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h0, c0, H, reverse=False)
     assert out.shape == (B, T, H)
     assert h_n.shape == (B, H)
     assert c_n.shape == (B, H)
@@ -82,7 +82,7 @@ def test_lstm_run_direction_steps_uses_fused_kernel_and_preallocated_out(monkeyp
     assert kernel_calls[1][1][10] == H
 
 
-def test_lstm_run_direction_steps_reverse_order(monkeypatch):
+def test_lstm_run_direction_reverse_order(monkeypatch):
     B, T, I, H = 2, 4, 3, 6
     x = _FakeTensor((B, T, I))
     w_ih_t = _FakeTensor((I, 4 * H))
@@ -91,7 +91,7 @@ def test_lstm_run_direction_steps_reverse_order(monkeypatch):
     c0 = _FakeTensor((B, H))
 
     add_calls, kernel_calls = _patch_lstm_env(monkeypatch)
-    out, _, _ = EW._lstm_run_direction_steps(x, w_ih_t, w_hh_t, None, None, h0, c0, H, reverse=True)
+    out, _, _ = EW._lstm_run_direction(x, w_ih_t, w_hh_t, None, None, h0, c0, H, reverse=True)
     assert out.shape == (B, T, H)
     assert add_calls == []
     expected_steps = list(range(T - 1, -1, -1))

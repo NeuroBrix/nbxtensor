@@ -829,25 +829,27 @@ def require_causal_mask(attn_mask, rows: int, memo: Dict, where: str) -> None:
 
 
 def chunk_attention(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
-                    memo: Dict):
+                    memo: Dict, contract_half: bool = False):
     """A prefill chunk of q's rows at cached position `start` (its K/V already appended) attending over the cache's
     keys gathered as WHOLE PAGES: every key read back from the pages (the cache's dtype, widened exactly to the
     query's), the key length rounded up to whole pages, the explicit 0/-inf mask (`chunk_mask`) - then the existing
-    attention, unchanged. `heads`: the query heads when the graph handed expanded K/V, else the KV heads."""
+    attention, unchanged. `heads`: the query heads when the graph handed expanded K/V, else the KV heads.
+    `contract_half`: the attention output's store width the caller decided (False: conservative), given to every
+    attention this chunk runs (`scaled_dot_product_attention_wrapper`)."""
     from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
     if cache.spilled:
-        return _chunk_attention_spilled(cache, layer_idx, q, start, heads, scale, dropout_p, memo)
+        return _chunk_attention_spilled(cache, layer_idx, q, start, heads, scale, dropout_p, memo, contract_half)
     rows = int(q.shape[2])
     keys = -(-(int(start) + rows) // cache.page_tokens) * cache.page_tokens
     kg = cache.gather_pages(layer_idx, "k", keys, heads, q._dtype)
     vg = cache.gather_pages(layer_idx, "v", keys, heads, q._dtype)
     mask = chunk_mask(int(q._device_idx), int(start), rows, keys, memo)
     return scaled_dot_product_attention_wrapper(q, kg, vg, attn_mask=mask, dropout_p=dropout_p, is_causal=False,
-                                                scale=scale, k_pre_transposed=False)
+                                                scale=scale, k_pre_transposed=False, contract_half=contract_half)
 
 
 def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
-                             memo: Dict):
+                             memo: Dict, contract_half: bool = False):
     """A prefill chunk of a sequence whose first `cache.spilled` positions live in host memory (memory/host_spill.py):
     the card's part through the same attention over its own pages, with its rows' log-sum-exp (return_lse); the
     spilled positions (all precede the chunk: no key masked) through the SAME attention on the card, handed back in
@@ -872,7 +874,8 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
         return (out.to(DType.float32).numpy().reshape(nheads * rows, -1).astype(np.float64),
                 lse.numpy().reshape(nheads * rows).astype(np.float64))
     parts = [host(scaled_dot_product_attention_wrapper(q, kg, vg, attn_mask=mask, dropout_p=dropout_p, is_causal=False,
-                                                       scale=scale, k_pre_transposed=False, return_lse=True))]
+                                                       scale=scale, k_pre_transposed=False, return_lse=True,
+                                                       contract_half=contract_half))]
     del kg, vg
     host_dtype = {DType.float16: np.float16, DType.float32: np.float32}.get(q._dtype)
 
@@ -889,7 +892,7 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
         vd = up(vb)
         parts.append(host(scaled_dot_product_attention_wrapper(q, kd, vd, attn_mask=open_, dropout_p=dropout_p,
                                                                is_causal=False, scale=scale, k_pre_transposed=False,
-                                                               return_lse=True)))
+                                                               return_lse=True, contract_half=contract_half)))
     out, lse = parts[0]
     with np.errstate(invalid="ignore"):
         for o2, l2 in parts[1:]:                                           # fixed order: deterministic

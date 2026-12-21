@@ -961,8 +961,8 @@ class Policy(param: "str" = "float32", compute: "str" = "float32", output: "str"
 def get_policy(spec: "str", classes: "Optional[Mapping[str, Sequence[str]]]" = None) -> "Policy"
     # A policy from jmp's spelling: `"params=float32,compute=float16,output=float32"` (also `p=`, `c=`, `o=`,
     # and `"float16"` alone for all three); `classes` replaces the shipped op classes.
-class Compute(dtype: "object" = None, activations_fp16_safe: "bool" = False, native_bf16: "bool" = True,
-        hardware_profile: "object" = None)
+class Compute(dtype: "object" = None, native_bf16: "bool" = True, hardware_profile: "object" = None,
+        decode_rows_full_precision: "object" = None, graph_dtype: "object" = None)
     # The process's compute settings, read by the kernel wrappers at call time (the module docstring).
 def compute() -> "Compute"
     # The process's compute settings now.
@@ -975,10 +975,6 @@ def set_compute_dtype(dtype) -> None
     # Set the active compute dtype policy.
 def get_compute_dtype() -> "str"
     # Return the active compute dtype policy name.
-def set_activations_fp16_safe(safe: "bool") -> None
-    # Set whether activations are safe in float16.
-def get_activations_fp16_safe() -> "bool"
-    # Return whether activations are safe in float16.
 def attention_operand_alignment(q_dtype, k_dtype, v_dtype, native_bf16: "bool")
     # Return aligned operand dtypes for attention.
 def contraction_accumulator_dtype(a_dtype, b_dtype, native_bf16: "bool", force_accum: "bool" = False)
@@ -4278,10 +4274,6 @@ def get_hardware_profile()
     # The hardware profile given to set_hardware_profile, or None.
 def get_compute_dtype()
     # Return the active per-component compute dtype, or None if not set.
-def set_activations_fp16_safe(safe: bool)
-    # Set the activations-fp16-safe opt-in flag for the active component.
-def get_activations_fp16_safe()
-    # Return the activations-fp16-safe flag for the active component.
 ```
 
 `nbxtensor.ops.zeros_op`
@@ -4704,12 +4696,13 @@ def default_classes() -> Dict[str, FrozenSet[str]]
 CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "creation_fill")
 # the process's compute settings the kernel wrappers read at call time: ONE frozen record, replaced whole
 @dataclass(frozen=True)
-class Compute:   # dtype (the component's compute dtype, None: the input's), activations_fp16_safe (the calibration's
-    # verdict), native_bf16 (the device computes bfloat16 natively), hardware_profile (as the application gave it)
+class Compute:   # dtype (the component's compute dtype, None: the input's), native_bf16 (the device computes
+    # bfloat16 natively), hardware_profile (as the application gave it), decode_rows_full_precision, graph_dtype
+# a product's fp16 store is not a setting: each matrix product, convolution and attention takes `contract_half=True`
+# from its caller (False, the default: the conservative store)
 def compute() -> Compute                                    # the settings now
 def set_compute(**changes) -> Compute                       # replaced by a copy with `changes`; the record replaced
 def set_compute_dtype(dt) -> None; def get_compute_dtype()  # Compute.dtype (also `ops.wrappers`' names: the same functions)
-def set_activations_fp16_safe(safe: bool) -> None; def get_activations_fp16_safe() -> bool
 def has_native_bf16() -> bool
 # ops.wrappers.set_hardware_profile / get_hardware_profile (section 11: going back to the engine) write and read
 # Compute.hardware_profile and Compute.native_bf16

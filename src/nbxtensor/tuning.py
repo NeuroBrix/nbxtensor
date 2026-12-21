@@ -65,7 +65,7 @@ def math_attention_cost(
     native_bf16=None,
     force_accum=None,
     head_dim_ok: bool = True,
-    contract_half=None,
+    contract_half: bool = False,
     unit=None,
 ):
     """Estimate memory and compute cost for unfused math attention."""
@@ -92,7 +92,7 @@ def chunked_math_attention_cost(
     is_causal: bool = False,
     native_bf16=None,
     force_accum=None,
-    contract_half=None,
+    contract_half: bool = False,
     unit=None,
 ):
     """Estimate memory and compute cost for row-chunked math attention."""
@@ -121,8 +121,10 @@ def conv3d_cost(
     bias: bool = False,
     out_dtype=None,
     unit=None,
+    contract_half: bool = False,
 ):
-    """Estimate workspace and output cost for a 3D convolution."""
+    """Estimate workspace and output cost for a 3D convolution (`contract_half`: the store width the caller passes the
+    convolution, False the conservative one; read when `out_dtype` is None)."""
     from nbxtensor._impl.ops.conv_wrappers import conv3d_cost as _cost
     return _cost(
         x,
@@ -134,6 +136,7 @@ def conv3d_cost(
         bias=bias,
         out_dtype=out_dtype,
         unit=unit,
+        contract_half=contract_half,
     )
 
 

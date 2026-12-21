@@ -110,16 +110,16 @@ def test_strided_copy_2d_transpose_uses_transpose_2d_kernel(monkeypatch):
     assert launched[0][0] == (16, 8, 1)
 
 
-def test_matmul_out_dtype_public_fp16_and_engine_contract():
-    """Public matmul(fp16, fp16) -> fp16 on prefill rows when Compute.dtype is None; engine contract keeps fp32."""
+def test_matmul_out_dtype_is_the_caller_s_word_whatever_the_compute_dtype():
+    """fp16 x fp16 on prefill rows without native bf16: fp32 (conservative) unless the caller passes contract_half=True,
+    with or without a compute dtype bound (no rule of its own for a call outside an engine)."""
     prev = P.compute()
     try:
         a = SimpleNamespace(nbx_dtype=DType.float16, dtype=DType.float16)
-        P.set_compute(dtype=None, native_bf16=False, activations_fp16_safe=False)
-        assert LW._matmul_out_dtype(a, M=1024) == DType.float16
-
-        P.set_compute(dtype=DType.float16, native_bf16=False, activations_fp16_safe=False)
-        assert LW._matmul_out_dtype(a, M=1024) == DType.float32
+        for dt in (None, DType.float16):
+            P.set_compute(dtype=dt, native_bf16=False)
+            assert LW._matmul_out_dtype(a, M=1024) == DType.float32
+            assert LW._matmul_out_dtype(a, M=1024, contract_half=True) == DType.float16
     finally:
         P.set_compute(**{f.name: getattr(prev, f.name) for f in dataclasses.fields(prev)})
 
