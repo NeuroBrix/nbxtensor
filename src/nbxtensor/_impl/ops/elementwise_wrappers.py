@@ -2234,21 +2234,12 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
         c = f*c + i*g_;  h = o*tanh(c)
     mm/bmm accumulate in fp32 (Triton tl.dot) → matches cuDNN's fp16 math.
 
-    The fp16 precision contract does NOT reach the recurrence: the calibration that grants it observed the graph's
-    ops, and an LSTM is ONE graph op whose internal products it never saw - their state is carried through T steps,
-    and fp16 stores there drift the recurrence (Kokoro-82M's predictor, 2026-10-26: the speech became gibberish under
-    the contract, correct with it off inside this function only). The products run under the conservative store.
+    The fp16 store never reaches the recurrence: the calibration that measures a graph op's output observed the
+    graph's ops, and an LSTM is ONE graph op whose internal products it never saw - their state is carried through T
+    steps, and fp16 stores there drift the recurrence (Kokoro-82M's predictor, 2026-10-26: the speech became gibberish
+    with fp16 stores, correct with them off inside this function only). Its products are called without
+    `contract_half`: the conservative store (fused gate+state step, pre-allocated output).
     """
-    _contract = _core.get_activations_fp16_safe()
-    _core.set_activations_fp16_safe(False)
-    try:
-        return _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse)
-    finally:
-        _core.set_activations_fp16_safe(_contract)
-
-
-def _lstm_run_direction_steps(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
-    """`_lstm_run_direction`'s body, under the conservative store (fused gate+state step, pre-allocated output)."""
     B = x.shape[0]
     T = x.shape[1]
     H = hidden

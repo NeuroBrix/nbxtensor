@@ -1,6 +1,6 @@
 """A product no graph op names is never under the fp16 precision contract.
 
-The contract (`activations_fp16_safe`) is the engine's word for the op outputs its census MEASURED. A library composite
+The contract (`contract_half=True`, passed per call) is the engine's word for the op outputs its census MEASURED. A library composite
 has products of its own that no graph op names: `_math_attention` (the route scaled-dot-product attention takes on
 hardware whose flash kernel cannot serve the shape) forms the raw scores q.k^T before the scale. The census sees the
 attention's OUTPUT only, so it never measured those scores, and the reference computes them inside its fused kernel,
@@ -8,8 +8,8 @@ never stored half. Under the contract `bmm` stored them fp16 on hardware without
 scale 1/64, so raw dot products 8x those of a 1/sqrt(64) model) lost its prompt and answered end-of-text (Volta,
 2026-12-21; the class bisection kept every product under the contract but this one and got the vendor answer back).
 
-The rule: the scores product passes contract_half=False; the second product, p.v, IS the attention's output and stays
-under the bound contract. The census key (`math_attention_launches`) and the route agree.
+The rule: the scores product passes contract_half=False; the second product, p.v, IS the attention's output and takes
+the argument the attention's caller passes. The census key (`math_attention_launches`) and the route agree.
 
 What it would do if the claim were wrong: the scores launch is keyed (and stored) fp16 under the contract - red."""
 import dataclasses
@@ -49,9 +49,9 @@ def test_the_contract_still_narrows_a_plain_bmm():
 
 
 @pytest.fixture
-def no_native_bf16_under_the_contract():
+def no_native_bf16():
     before = P.compute()
-    P.set_compute(native_bf16=False, activations_fp16_safe=True)
+    P.set_compute(native_bf16=False)
     yield
     P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
 
@@ -80,9 +80,9 @@ class _Fake:
         return _Fake(s)
 
 
-def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16_under_the_contract, monkeypatch):
-    """The route's call: the first product it asks of `bmm` carries contract_half=False, decided at the call site and
-    not by the bound policy (which says True here)."""
+def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16, monkeypatch):
+    """The route's call: the first product it asks of `bmm` carries contract_half=False, decided at the call site
+    whatever the attention's caller passed (True here)."""
     from nbxtensor._impl.ops import attention_wrappers as A
     asked = []
 
@@ -92,13 +92,13 @@ def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16_under_the
 
     monkeypatch.setattr(A._la, "bmm", _bmm)
     with pytest.raises(_Stop):
-        A._math_attention(_Fake((B, H, TQ, D)), _Fake((B, HK, TK, D)), _Fake((B, HK, TK, D)), is_causal=True)
+        A._math_attention(_Fake((B, H, TQ, D)), _Fake((B, HK, TK, D)), _Fake((B, HK, TK, D)), is_causal=True,
+                          contract_half=True)
     assert asked == [False]
 
 
-def test_the_wrapper_reads_the_policy_when_not_told(no_native_bf16_under_the_contract, monkeypatch):
-    """`bmm` without contract_half keeps reading the bound policy, so every graph-op bmm is unchanged; told False, it
-    stores the conservative width. Device-free: the operands are shape-only stand-ins, the allocation and the matrix
+def test_the_wrapper_stores_conservative_when_not_told(no_native_bf16, monkeypatch):
+    """`bmm` without contract_half stores the conservative width; told True, the half one. Device-free: the operands are shape-only stand-ins, the allocation and the matrix
     unit's launch are intercepted, the store dtype is what the wrapper decided."""
     from nbxtensor._impl.ops import linalg_wrappers as W
     stored = []
@@ -115,8 +115,8 @@ def test_the_wrapper_reads_the_policy_when_not_told(no_native_bf16_under_the_con
     monkeypatch.setattr(W, "_gemm_unit_tile", lambda a, b, m, n: (64, 64, 32))
     monkeypatch.setattr(W, "_gemm_m8n8k4", lambda a, b, bias, c, *rest: stored.append(c.nbx_dtype))
     a, b = _Op((2, 64, 32), F16), _Op((2, 32, 48), F16)
+    W.bmm(a, b, contract_half=True)
     W.bmm(a, b)
-    W.bmm(a, b, contract_half=False)
     assert stored == [LK.bmm_out(64, F16, F16, False, contract_half=True),
                       LK.bmm_out(64, F16, F16, False, contract_half=False)] == [F16, F32]
 

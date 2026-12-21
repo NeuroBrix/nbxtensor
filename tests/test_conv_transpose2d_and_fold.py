@@ -46,14 +46,17 @@ def test_public_api_exports_and_dispatch():
 def test_conv_transpose2d_wrapper_delegates_to_conv_transpose_wrapper(monkeypatch):
     captured = {}
 
-    def fake_ct(x, weight, bias=None, stride=1, padding=0, dilation=1, output_padding=0, groups=1):
-        captured["args"] = (x, weight, bias, stride, padding, dilation, output_padding, groups)
+    def fake_ct(x, weight, bias=None, stride=1, padding=0, dilation=1, output_padding=0, groups=1,
+                contract_half=False):
+        captured["args"] = (x, weight, bias, stride, padding, dilation, output_padding, groups, contract_half)
         return "ok"
 
     monkeypatch.setattr(conv_wrappers, "conv_transpose_wrapper", fake_ct)
     res = conv_wrappers.conv_transpose2d_wrapper("x", "w", "b", 2, 1, 1, 2, 3)
     assert res == "ok"
-    assert captured["args"] == ("x", "w", "b", 2, 1, 3, 1, 2)
+    assert captured["args"] == ("x", "w", "b", 2, 1, 3, 1, 2, False)
+    conv_wrappers.conv_transpose2d_wrapper("x", "w", "b", 2, 1, 1, 2, 3, contract_half=True)
+    assert captured["args"][-1] is True
 
 
 # ---------------------------------------------------------------------------

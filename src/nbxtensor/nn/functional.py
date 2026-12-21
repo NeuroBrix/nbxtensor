@@ -181,9 +181,10 @@ def dropout(input, p=0.5, training=True, inplace=False):
 
 # --- linear, embedding, normalisation ------------------------------------------------------------------------------
 
-def linear(input, weight, bias=None):
-    """input @ weight.T + bias (op `linear`)."""
-    return _op("linear")(input, weight, bias)
+def linear(input, weight, bias=None, *, contract_half: bool = False):
+    """input @ weight.T + bias (op `linear`); `contract_half` the product's store width the caller decided (False:
+    conservative)."""
+    return _op("linear")(input, weight, bias, contract_half=contract_half)
 
 
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False):
@@ -325,10 +326,16 @@ def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
 # --- attention and losses ------------------------------------------------------------------------------------------
 
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
-                                 enable_gqa=False, k_pre_transposed: bool = False):
+                                 enable_gqa=False, k_pre_transposed: bool = False, *, contract_half: bool = False):
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
-    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first)."""
+    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `contract_half`:
+    the output product's store width the caller decided (False: conservative; the raw scores always are)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    if contract_half:
+        # the native plan cache keys a call by its operands alone: a plan holds the conservative store only
+        return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
+                                                   k_pre_transposed=True if k_pre_transposed else None,
+                                                   contract_half=True)
     if not _FAST_INIT:
         _init_fast()
     if (
@@ -429,19 +436,22 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     )
 
 
-def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor):
-    """Run band-streaming 2D convolution (op `tiled_conv2d`)."""
+def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor, *,
+                 contract_half: bool = False):
+    """Run band-streaming 2D convolution (op `tiled_conv2d`); `contract_half` its store width (False: conservative)."""
     return _op("tiled_conv2d")(
-        input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor
+        input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor,
+        contract_half=contract_half,
     )
 
 
 def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilation,
-                          transposed, output_padding, groups, tile_factor):
-    """Run fused band-streaming upsample and 2D convolution (op `tiled_upsample_conv2d`)."""
+                          transposed, output_padding, groups, tile_factor, *, contract_half: bool = False):
+    """Run fused band-streaming upsample and 2D convolution (op `tiled_upsample_conv2d`); `contract_half` its store
+    width (False: conservative)."""
     return _op("tiled_upsample_conv2d")(
         proxy_or_tensor, weight, bias, stride, padding, dilation,
-        transposed, output_padding, groups, tile_factor,
+        transposed, output_padding, groups, tile_factor, contract_half=contract_half,
     )
 
 

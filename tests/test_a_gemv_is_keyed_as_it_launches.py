@@ -7,8 +7,6 @@ Injection (seen red, then restored green, 2026-10-22): `mm_launches` keyed on th
 weight as its matrix -> red."""
 from __future__ import annotations
 
-import dataclasses
-
 import numpy as np
 import pytest
 
@@ -95,20 +93,15 @@ def test_the_small_m_addmm_launch_is_its_key(monkeypatch, M, K, N, a_dt, b_dt, b
 
 @pytest.mark.parametrize("M,K,N", [(3, 4096, 512), (1, 2048, 32000)])
 def test_under_the_fp16_contract_the_small_m_launch_and_its_key_store_fp16(monkeypatch, M, K, N):
-    """The derived census's key function takes the component's contract (`contract_half`), as the launch does
-    through the active flag: under it an fp16 GEMM stores fp16 on hardware without native bf16 (the aligned Triton
+    """The derived census's key function takes the caller's store width (`contract_half`), as the launch does
+    through the same argument: with it an fp16 GEMM stores fp16 on hardware without native bf16 (the aligned Triton
     branch, 2026-10-26). Seen red on e5aa3894: the census keyed fp32 stores while the runtime launched fp16 ones -
     17 gate cells refused their keys (KeyNotCertified)."""
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel as K_
     seen = _capture(monkeypatch, K_)
-    before = P.compute()
-    P.set_compute(activations_fp16_safe=True)
-    try:
-        a, b = _t((M, K), F16), _t((K, N), F16)
-        with pytest.raises(_Launched):
-            _nbx.mm(a, b)
-    finally:
-        P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
+    a, b = _t((M, K), F16), _t((K, N), F16)
+    with pytest.raises(_Launched):
+        _nbx.mm(a, b, contract_half=True)
     nb, fa = _flags()
     want = LK.mm_launches(M, K, N, F16, F16, nb, fa, contract_half=True)
     assert seen == [want[0][1]] and want[0][0] == LK.GEMV_VEC, (seen, want)

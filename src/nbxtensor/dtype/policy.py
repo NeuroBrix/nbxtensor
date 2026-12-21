@@ -18,8 +18,9 @@ An application builds the policy from what it knows (NeuroBrix: its DtypeEngine,
 container) and passes it; the library knows no model and no profile.
 
 The process's compute settings (`Compute`): what the kernel wrappers read at call time where no policy is passed to
-them - the component's compute dtype, the calibration's fp16-safe verdict, whether the device computes bfloat16
-natively, and the hardware profile the application gave. ONE frozen record (rule 11: a struct), read with `compute()`
+them - the component's compute dtype, whether the device computes bfloat16 natively, and the hardware profile the
+application gave. The fp16 store of a product is not one of them: it is the caller's word on each call (`contract_half`,
+the matrix products, the convolutions and the attention), so no process-wide switch decides it. ONE frozen record (rule 11: a struct), read with `compute()`
 and replaced whole with `set_compute(...)`, which returns the record it replaced for the caller to restore; the
 setters and getters below are one-line doors to it. No other module keeps a copy.
 """
@@ -37,8 +38,7 @@ _FILE = Path(__file__).resolve().parent / "policy.yml"
 CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "creation_fill")
 
 __all__ = ["Policy", "default_classes", "get_policy", "CLASSES", "Compute", "compute", "set_compute",
-           "set_compute_dtype", "get_compute_dtype", "set_activations_fp16_safe", "get_activations_fp16_safe",
-           "has_native_bf16", "shipped_decode_rows_full_precision"]
+           "set_compute_dtype", "get_compute_dtype", "has_native_bf16", "shipped_decode_rows_full_precision"]
 
 
 @functools.lru_cache(maxsize=1)
@@ -182,8 +182,6 @@ class Compute:
 
     - `dtype`: the running component's compute dtype (an `DType`; None: an op writes its input's dtype). A
       self-managed wrapper (the convolutions) writes its output in it.
-    - `activations_fp16_safe`: the calibration's verdict for the running component; under a float16 compute dtype an
-      op that computes in float32 casts its output back to it when True.
     - `native_bf16`: whether the device computes bfloat16 natively (the hardware profile's `has_native_bf16`); the
       matrix products keep a float32 output from half inputs when False.
     - `hardware_profile`: the profile the application gave (`ops.wrappers.set_hardware_profile`, a name API.md
@@ -193,7 +191,6 @@ class Compute:
       evidence (`shipped_decode_rows_full_precision`); an application declares another here."""
 
     dtype: object = None
-    activations_fp16_safe: bool = False
     native_bf16: bool = True
     hardware_profile: object = None
     decode_rows_full_precision: object = None
@@ -227,16 +224,6 @@ def set_compute_dtype(dt) -> None:
 def get_compute_dtype():
     """`Compute.dtype`, None when no component set one."""
     return _HELD[0].dtype
-
-
-def set_activations_fp16_safe(safe: bool) -> None:
-    """The running component's fp16-safe verdict (`Compute.activations_fp16_safe`)."""
-    set_compute(activations_fp16_safe=bool(safe))
-
-
-def get_activations_fp16_safe() -> bool:
-    """`Compute.activations_fp16_safe`."""
-    return _HELD[0].activations_fp16_safe
 
 
 def has_native_bf16() -> bool:

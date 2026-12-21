@@ -110,7 +110,7 @@ def test_addmm_wrapper_passes_explicit_scalars_to_gemm_route(monkeypatch):
         "split_a": False, "split_b": False,
     }
     monkeypatch.setattr(LW, "_gemm_unit_tile", lambda a, b, M, N: unit_tile)
-    monkeypatch.setattr(LW, "_matmul_out_dtype", lambda a, M, force_fp32=False: DType.float32)
+    monkeypatch.setattr(LW, "_matmul_out_dtype", lambda a, M, force_fp32=False, contract_half=False: DType.float32)
     monkeypatch.setattr(LW._nt, "empty", lambda shape, device=None, dtype=None: _FakeAddmmTensor(shape, dtype, device=device))
 
     def _spy_route(*args, **kwargs):

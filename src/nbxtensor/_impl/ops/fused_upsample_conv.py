@@ -210,7 +210,7 @@ def pair(v):
 
 def tiled_conv2d(
     input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
-    dh, dw, groups, tile_factor,
+    dh, dw, groups, tile_factor, contract_half: bool = False,
 ):
     """Band-streaming standalone conv with REAL halo (no zero-pad seams).
 
@@ -227,6 +227,9 @@ def tiled_conv2d(
     `constant_pad_nd_wrapper` with the original `pad_h` only on the top of
     the first band and the bottom of the last band. Bit-identical to the
     non-tiled `conv2d_wrapper` + `_torch` backend.
+
+    `contract_half`: each band's store width, the caller's decision for this convolution (False: conservative), as
+    `conv2d_wrapper`.
     """
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
@@ -269,7 +272,7 @@ def tiled_conv2d(
         conv_band = conv2d_wrapper(
             in_band, weight, None,
             stride=(sh_st, sw_st), padding=(0, 0),
-            dilation=(dh, dw), groups=groups,
+            dilation=(dh, dw), groups=groups, contract_half=contract_half,
         )
 
         actual_band_h = oh_end - oh_start
@@ -301,11 +304,12 @@ def tiled_conv2d(
 
 def tiled_upsample_conv2d(
     proxy_or_tensor, weight, bias, stride, padding, dilation,
-    transposed, output_padding, groups, tile_factor,
+    transposed, output_padding, groups, tile_factor, contract_half: bool = False,
 ):
     """Tensor flavor - uses the existing Triton upsample + conv2d
     wrappers per band. Identical algorithm to the torch path; the only
     differences are the backend ops and explicit Tensor allocations.
+    `contract_half`: the convolution's store width, the caller's decision (False: conservative).
     """
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
@@ -320,7 +324,7 @@ def tiled_upsample_conv2d(
         return conv2d_wrapper(
             proxy_or_tensor, weight, bias,
             stride=(sh_st, sw_st), padding=(pad_h, pad_w),
-            dilation=(dh, dw), groups=groups,
+            dilation=(dh, dw), groups=groups, contract_half=contract_half,
         )
 
     proxy = proxy_or_tensor
@@ -385,7 +389,7 @@ def tiled_upsample_conv2d(
         conv_band = conv2d_wrapper(
             up_band, weight, None,
             stride=(sh_st, sw_st), padding=(0, 0),
-            dilation=(dh, dw), groups=groups,
+            dilation=(dh, dw), groups=groups, contract_half=contract_half,
         )
 
         actual_band_h = oh_end - oh_start
@@ -416,8 +420,7 @@ def tiled_upsample_conv2d(
 #   - the nested per-band calls delegate to conv2d_wrapper which is
 #     itself self-managed (narrowing + output = compute_dtype)
 #   - rms_norm tiled wrapper delegates to the rms_norm wrapper which
-#     follows AMP_FP32_OPS via DtypeEngine (or the opt-in cast-back
-#     variant when activations_fp16_safe is enabled)
+#     follows AMP_FP32_OPS via DtypeEngine
 tiled_upsample_conv2d.self_manages_dtype = True
 tiled_conv2d.self_manages_dtype = True
 # (the public dispatchers, mode-agnostic, are marked in the engine's fused_upsample_conv_torch.py)

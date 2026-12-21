@@ -173,9 +173,9 @@ def test_mm_addmm_and_bmm_launch_with_the_flag_the_census_keys(monkeypatch, a_dt
     proxy = _Compute.__new__(_Compute)
     proxy.__dict__.update(real.__dict__)
     _Compute.native_bf16 = property(lambda self: native_bf16)
-    # an engine contract is in force (dtype set, fp16 not declared safe): half rows are widened as the census assumes
+    # an engine compute dtype is in force and no product is told contract_half: half rows are widened as the census
+    # assumes
     object.__setattr__(proxy, "dtype", "float16")
-    object.__setattr__(proxy, "activations_fp16_safe", False)
     monkeypatch.setattr(LW._core, "_compute", lambda: proxy)
     _tf32(monkeypatch, tf32)
     seen = []

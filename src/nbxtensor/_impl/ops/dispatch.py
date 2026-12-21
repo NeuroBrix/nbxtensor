@@ -531,7 +531,7 @@ def _meta_index(x, indices):
     return sel.reshape(*out_shape)
 
 
-def _meta_sdpa_efficient(*args, **kwargs):
+def _meta_sdpa_efficient(*args, contract_half: bool = False, **kwargs):
     """aten::_scaled_dot_product_efficient_attention / _flash_attention.
 
     These fused-backend SDPA variants have a DIFFERENT positional signature
@@ -564,7 +564,9 @@ def _meta_sdpa_efficient(*args, **kwargs):
         # The graph's recorded K layout, when the caller bound it onto this
         # meta-op. Dropping it here would leave the wrapper reading the
         # layout off a shape that cannot express it at seq_len == head_dim.
-        k_pre_transposed=kwargs.get("k_pre_transposed"))
+        k_pre_transposed=kwargs.get("k_pre_transposed"),
+        # the store width the caller decided for the output's product (False: conservative)
+        contract_half=contract_half)
 
 
 def _meta_weight_norm(v, g, dim=0, **kwargs):

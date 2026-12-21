@@ -224,6 +224,7 @@ def band_streamed_chain_nbx(
     chain_weights: Dict[str, Any],
     tile_factor: int,
     halo: int,
+    contract_half: bool = False,
 ) -> "Any":
     """Tensor band-streamed residual chain (R33-pure mirror of
     `band_streamed_chain_torch`).
@@ -236,6 +237,8 @@ def band_streamed_chain_nbx(
         the executor is in triton mode.
       tile_factor: number of bands along H.
       halo: rows of halo on each side per band.
+      contract_half: the store width of the chain's two convolutions, the caller's decision (True only when it
+        measured both outputs fp16-safe); False, the default, the conservative store.
 
     Returns: t_base (mutated).
 
@@ -325,6 +328,7 @@ def band_streamed_chain_nbx(
             padding=tuple(chain_weights["conv1_padding"]),
             dilation=tuple(chain_weights["conv1_dilation"]),
             groups=chain_weights["conv1_groups"],
+            contract_half=contract_half,
         )
 
         # silu
@@ -341,6 +345,7 @@ def band_streamed_chain_nbx(
             padding=tuple(chain_weights["conv2_padding"]),
             dilation=tuple(chain_weights["conv2_dilation"]),
             groups=chain_weights["conv2_groups"],
+            contract_half=contract_half,
         )
 
         # permute NCHW → NHWC (R33-pure Tensor.permute)

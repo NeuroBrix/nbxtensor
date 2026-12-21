@@ -215,7 +215,7 @@ _GRID_Z_MAX = 65535
 # MATMUL WRAPPERS
 # ===========================================================================
 
-def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
+def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False, contract_half: bool = False):
     """Output dtype for mm/bmm/addmm/mv/addmv.
 
     Kernels accumulate in fp32. Three overlapping policies decide the
@@ -247,8 +247,15 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     `force_fp32=True` overrides everything (used by bmm for diffusion
     attention on all hardware).
 
+    `contract_half` is the caller's word for THIS product: True when the
+    caller's dtype engine measured its output fp16-safe (an fp16 product
+    above the decode rows then stores fp16 on hardware without native
+    bf16). False, the default, is the conservative store. No process-wide
+    switch decides it: a caller that says nothing gets the conservative
+    width.
+
     **Phase 1.5 attempt (2026-05) - REVERTED.** A bypass of hardware
-    gate (1) when `activations_fp16_safe=True` was prototyped on the
+    gate (1) for fp16-safe activations was prototyped on the
     intuition that fp16-safe activations would unlock HMMA-fp16 via
     Triton. Empirical measurement on Sana 1024 (M=2048×2240) refuted
     this: pure fp16 path was 6.52 ms vs 2.82 ms current path (2.3×
@@ -263,12 +270,8 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False):
     dt = a.nbx_dtype if hasattr(a, 'nbx_dtype') else a.dtype
     # The decision is `launch_keys.matmul_out_dtype` - the one the derived census computes keys
     # with (NBX_FORCE_FP32_ACCUM first, then the hardware gate, then the M / force_fp32 gate).
-    comp = _core._compute()
-    # Public API outside an engine DtypeEngine contract (`comp.dtype is None` and not `force_fp32`):
-    # prefill/spatial rows (M > declared_decode_rows) honour the half input dtype instead of forcing fp32.
-    contract_half = bool(comp.activations_fp16_safe) or (comp.dtype is None)
-    return _lk.matmul_out_dtype(dt, M, force_fp32, comp.native_bf16, NBX_FORCE_FP32_ACCUM,
-                                contract_half=contract_half)
+    return _lk.matmul_out_dtype(dt, M, force_fp32, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
+                                contract_half=bool(contract_half))
 
 
 def _apply_matmul_epilogue(c, epilogue_code: int):
@@ -363,7 +366,7 @@ def _dequant_gemv_block_n(N: int) -> int:
     return bn
 
 
-def _mm_quantized(a, qt, _epilogue: int = 0):
+def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
     """mm where B is an int4-g128-asym QuantizedTensor (weight triplet).
 
     The graph's `t(weight) -> mm` marks the triplet transposed - which
@@ -424,7 +427,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0):
         num_warps=NUM_WARPS, num_stages=2)
     dense = dense32.to(a.nbx_dtype) if a.nbx_dtype != DType.float32 \
         else dense32
-    return mm(a, dense, _epilogue)
+    return mm(a, dense, _epilogue, contract_half=contract_half)
 
 
 _MM_UNIT_TILE_CACHE: dict[tuple, object] = {}
@@ -573,7 +576,7 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
             num_warps=tile["warps_m"] * tile["warps_n"], **lay)
 
 
-def mm(a, b, _epilogue: int = 0) :
+def mm(a, b, _epilogue: int = 0, contract_half: bool = False) :
     """Matrix multiplication: C = A @ B.
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles fp16/bf16 overflow protection externally.
@@ -583,6 +586,9 @@ def mm(a, b, _epilogue: int = 0) :
     per-stage rounding emulation - see kernels/ops/matmul.py. The
     M <= 4 decode path stays UNFUSED (mv routing + standalone epilogue
     wrapper) so decode bytes are untouched by construction.
+
+    `contract_half`: the store width the caller decided for this product (`_matmul_out_dtype`); False, the default,
+    stores conservative.
 
     Small-M fast path (`launch_keys.gemv_takes`: M <= 4, and up to 8 where the matrix unit does not take the GEMM): the
     rows' GEMVs, one weight read for all of them (`_gemv_rows`). matmul_kernel
@@ -594,7 +600,7 @@ def mm(a, b, _epilogue: int = 0) :
     """
     from nbxtensor.quant.quantized_tensor import QuantizedTensor
     if isinstance(b, QuantizedTensor):
-        return _mm_quantized(a, b, _epilogue)
+        return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
     # Multi-device: align b to a's device
@@ -610,7 +616,7 @@ def mm(a, b, _epilogue: int = 0) :
     # Tensor.dtype returns triton.language.dtype (for kernel dispatch);
     # Tensor.nbx_dtype returns the DType enum used by these guards.
     #
-    # NOTE (Phase 1.5 attempt, reverted): an activations_fp16_safe opt-in
+    # NOTE (Phase 1.5 attempt, reverted): an fp16-safe opt-in
     # bypass was prototyped but empirically slower on Sana 1024 (6.5 vs
     # 2.8 ms - Triton fp16×fp16 does NOT lower to HMMA on Volta in this
     # kernel; cuBLAS reaches 0.295 ms via dedicated HMMA path we cannot
@@ -690,9 +696,9 @@ def mm(a, b, _epilogue: int = 0) :
         set_device(a)
         a = a.contiguous()
         bt = b.t()  # (N, K); contiguous if b came from pre-transpose
-        dtype_out = _matmul_out_dtype(a, M)
+        dtype_out = _matmul_out_dtype(a, M, contract_half=contract_half)
         c = _nt.empty((M, N), device=a.device, dtype=dtype_out)
-        _gemv_rows(bt, a, c, M)
+        _gemv_rows(bt, a, c, M, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
 
     a = a.contiguous()
@@ -704,7 +710,7 @@ def mm(a, b, _epilogue: int = 0) :
     # integer analysis assumes every stride positive.
     if any(st == 0 for st in b.stride()):
         b = b.contiguous()
-    out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
+    out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
     # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, on a
@@ -746,7 +752,7 @@ def mm(a, b, _epilogue: int = 0) :
     return c
 
 
-def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half=None) :
+def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
@@ -761,9 +767,9 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half=N
 
     `_epilogue` selects an in-kernel unary epilogue (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid).
 
-    `contract_half` is the fp16 precision contract this product is under; None reads the bound policy
-    (`activations_fp16_safe`). The contract speaks for the products the engine observed: a library composite
-    passes False for an intermediate product no graph op names (its census cannot have measured it).
+    `contract_half` is the store width the caller decided for this product (True: its output was measured
+    fp16-safe); False, the default, stores conservative. The caller speaks for the products it observed: a library
+    composite leaves an intermediate product no graph op names at False (its census cannot have measured it).
 
     One batched 3D-grid launch via `baddbmm_kernel` (HAS_BIAS=False) for
     every M - P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
@@ -777,8 +783,7 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half=N
     tiles (fp reassociation-level difference only - products are exact in
     the fp32 accumulator for half inputs).
     """
-    if contract_half is None:
-        contract_half = bool(_core._compute().activations_fp16_safe)
+    contract_half = bool(contract_half)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
     if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
@@ -867,8 +872,9 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half=N
     return c
 
 
-def matmul_wrapper(a, b):
-    """General matmul dispatcher: routes to mm, bmm, or mv based on input dims.
+def matmul_wrapper(a, b, contract_half: bool = False):
+    """General matmul dispatcher: routes to mm, bmm, or mv based on input dims; `contract_half`, the store width the
+    caller decided (False: conservative), goes to the product the route takes.
 
     Matches torch.matmul semantics:
     - 2D × 2D → mm
@@ -878,18 +884,18 @@ def matmul_wrapper(a, b):
     """
     route = _lk.matmul_route(a.ndim, b.ndim)      # the route the derived census keys with
     if route == "mm":
-        return mm(a, b)
+        return mm(a, b, contract_half=contract_half)
     if route == "bmm":
-        return bmm(a, b)
+        return bmm(a, b, contract_half=contract_half)
     if route == "mv":
-        return mv_wrapper(a, b)
+        return mv_wrapper(a, b, contract_half=contract_half)
     if route == "batched":
         # Batched: reshape a to (batch, M, K), mm each, reshape back
         orig_shape = a.shape
         M, K = orig_shape[-2], orig_shape[-1]
         batch = a.numel() // (M * K)
         a_3d = a.contiguous().view(batch, M, K)
-        result = bmm(a_3d, b.unsqueeze(0).expand(batch, K, b.shape[1]))
+        result = bmm(a_3d, b.unsqueeze(0).expand(batch, K, b.shape[1]), contract_half=contract_half)
         return result.view(*orig_shape[:-1], b.shape[1])
     if route == "general":
         # General batched matmul. bmm is strictly 3D, so collapse the leading
@@ -908,12 +914,12 @@ def matmul_wrapper(a, b):
         elif batch_a == 1 and batch_b != 1:
             a_3d = a_3d.expand(batch_b, M, K)
             lead = list(b_c.shape[:-2])
-        result = bmm(a_3d, b_3d)
+        result = bmm(a_3d, b_3d, contract_half=contract_half)
         return result.view(*lead, M, N)
     raise RuntimeError(f"matmul: unsupported shapes {a.shape} × {b.shape}")
 
 
-def linear_wrapper(input, weight, bias=None):
+def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     """aten::linear - y = input @ weight.T + bias.
 
     Signature matches torch.nn.functional.linear:
@@ -924,20 +930,20 @@ def linear_wrapper(input, weight, bias=None):
 
     Routes through the existing mm / bmm / addmm primitives with an
     implicit transpose on `weight`. No new kernel launches beyond what
-    these helpers already do.
+    these helpers already do. `contract_half`: the product's store width the caller decided (False: conservative).
     """
     w_t = weight.t()
     if bias is None:
-        return matmul_wrapper(input, w_t)
+        return matmul_wrapper(input, w_t, contract_half=contract_half)
     # matmul then broadcast-add - matches torch's handling for ND inputs.
     # For pure 2D we could use addmm directly, but matmul_wrapper already
     # takes the mm path and `add` broadcasts cleanly.
-    out = matmul_wrapper(input, w_t)
+    out = matmul_wrapper(input, w_t, contract_half=contract_half)
     return _ew.add(out, bias)
 
 
 def addmm(bias, a, b,
-          beta: float = 1.0, alpha: float = 1.0, _epilogue: int = 0) :
+          beta: float = 1.0, alpha: float = 1.0, _epilogue: int = 0, contract_half: bool = False) :
     """C = beta * bias + alpha * (A @ B).
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles overflow protection externally.
@@ -948,6 +954,9 @@ def addmm(bias, a, b,
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
     (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) with per-stage rounding
     emulation in-kernel; M <= 4 decode path stays unfused (see mm()).
+
+    `contract_half`: the store width the caller decided for this product (`_matmul_out_dtype`); False, the default,
+    stores conservative.
     """
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
@@ -973,7 +982,7 @@ def addmm(bias, a, b,
         K_ = a.shape[-1]
         batch = a.numel() // K_
         a2d = a.contiguous().view(batch, K_)
-        out2d = addmm(bias, a2d, b, beta=beta, alpha=alpha, _epilogue=_epilogue)
+        out2d = addmm(bias, a2d, b, beta=beta, alpha=alpha, _epilogue=_epilogue, contract_half=contract_half)
         return out2d.view(*orig_lead, out2d.shape[-1])
 
     M, K = a.shape
@@ -992,7 +1001,7 @@ def addmm(bias, a, b,
         bias = bias.contiguous()
         bt = b.t()
         c = _nt.empty((M, N), device=a.device,
-                            dtype=_matmul_out_dtype(a, M))
+                            dtype=_matmul_out_dtype(a, M, contract_half=contract_half))
         bias_per_row = (bias.ndim == 2 and bias.shape[0] == M)
         if bias.ndim == 2 and bias.shape[0] == 1:
             bias_shared = bias[0]
@@ -1002,7 +1011,7 @@ def addmm(bias, a, b,
             bias_shared = None
         for i in range(M):
             br = bias[i] if bias_per_row else bias_shared
-            c[i] = addmv_wrapper(br, bt, a[i], beta=beta, alpha=alpha)
+            c[i] = addmv_wrapper(br, bt, a[i], beta=beta, alpha=alpha, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
 
     if bias.ndim == 2 and bias.shape[0] != 1:
@@ -1017,7 +1026,7 @@ def addmm(bias, a, b,
     if any(st == 0 for st in b.stride()):
         b = b.contiguous()
     bias = bias.contiguous()
-    out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a)
+    out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
     # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. The
@@ -1080,32 +1089,32 @@ def _apply_binary_epilogue(out, binary_op: str, other):
 
 
 def mm_epilogue_wrapper(a, b, epilogue: str = "silu",
-                        approximate: str = "none", other=None):
+                        approximate: str = "none", other=None, contract_half: bool = False):
     """custom::mm_epilogue - aten::mm fused with a unary or binary
     elementwise epilogue (fusion_vertical pass, EXACT gate). One kernel launch
     for unary epilogues; byte-identical to the unfused pair via per-stage
     rounding emulation + shared autotune config (same kernel function)."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
-    out = mm(a, b, _epilogue=code)
+    out = mm(a, b, _epilogue=code, contract_half=contract_half)
     return _apply_binary_epilogue(out, binary_op, other) if binary_op else out
 
 
 def addmm_epilogue_wrapper(bias, a, b, beta: float = 1.0,
                            alpha: float = 1.0, epilogue: str = "silu",
-                           approximate: str = "none", other=None):
+                           approximate: str = "none", other=None, contract_half: bool = False):
     """custom::addmm_epilogue - aten::addmm fused with a unary or binary
     elementwise epilogue (fusion_vertical pass, EXACT gate)."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
-    out = addmm(bias, a, b, beta=beta, alpha=alpha, _epilogue=code)
+    out = addmm(bias, a, b, beta=beta, alpha=alpha, _epilogue=code, contract_half=contract_half)
     return _apply_binary_epilogue(out, binary_op, other) if binary_op else out
 
 
 def bmm_epilogue_wrapper(a, b, epilogue: str = "silu",
-                         approximate: str = "none", other=None):
+                         approximate: str = "none", other=None, contract_half: bool = False):
     """custom::bmm_epilogue - aten::bmm with a unary (fused in-kernel) or
     binary (separate add/mul launch) elementwise epilogue."""
     code, binary_op = _resolve_epilogue(epilogue, approximate, other)
-    out = bmm(a, b, _epilogue=code)
+    out = bmm(a, b, _epilogue=code, contract_half=contract_half)
     return _apply_binary_epilogue(out, binary_op, other) if binary_op else out
 #: A matmul launch whose OUTPUT holds more than this many elements is split along M. The
 #: boundary is 2^31 because that is where an int32 element offset wraps; the margin below it
@@ -1144,27 +1153,27 @@ def dot_wrapper(x, y) :
 # MV (matrix-vector multiply)
 # ---------------------------------------------------------------------------
 
-def _gemv_rows(bt, a, c, M: int) -> None:
+def _gemv_rows(bt, a, c, M: int, contract_half: bool = False) -> None:
     """The M rows' GEMVs into the output `c`: one launch that reads each weight tile once for all rows (`gemv_rows_kernel`,
     2 to 8 rows) - bit-for-bit M launches of the GEMV kernel - or the GEMV itself at one row. Written in place when the
     product's dtype is the output's, else converted from a product of its own dtype, the same rounding as before."""
-    row_out = _matmul_out_dtype(bt)
+    row_out = _matmul_out_dtype(bt, contract_half=contract_half)
     if M == 1:
         if row_out == c.nbx_dtype:
-            mv_wrapper(bt, a[0], out=c[0])
+            mv_wrapper(bt, a[0], out=c[0], contract_half=contract_half)
         else:
-            c[0] = mv_wrapper(bt, a[0])
+            c[0] = mv_wrapper(bt, a[0], contract_half=contract_half)
         return
     out = c if row_out == c.nbx_dtype else _nt.empty(tuple(c.shape), device=c.device, dtype=row_out)
-    gemv_rows_wrapper(bt, a, out)
+    gemv_rows_wrapper(bt, a, out, contract_half=contract_half)
     if out is not c:
         c.copy_(out)
 
 
-def gemv_rows_wrapper(mat, vecs, out) -> None:
+def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
     """`out[r, i] = sum_j(mat[i, j] * vecs[r, j])` for 2 to 8 rows `r`, in one launch: bit-for-bit the rows `mv_wrapper`
     gives, the weight read once. `mat` [N, K] (K-contiguous rows, else copied once), `vecs` [M, K] contiguous, `out`
-    [M, N] of `_matmul_out_dtype(mat)`.
+    [M, N] of `_matmul_out_dtype(mat, contract_half=contract_half)`.
 
     The tile is the GEMV's own certified one for the key (the N and K buckets, the dtypes): asked from its tuner
     without launching it (`certified_config`) - served the same certificate, nothing swept for the rows kernel; a key
@@ -1185,7 +1194,7 @@ def gemv_rows_wrapper(mat, vecs, out) -> None:
              mat.stride(0), mat.stride(1), vecs.stride(1), out.stride(1))
     cfg = certified_config(gemv_vec_kernel, probe, {})
     if cfg is None:
-        mv_wrapper(mat, vecs[0], out=out[0])         # the GEMV sweeps its key (row 0, as at one row) and keeps it
+        mv_wrapper(mat, vecs[0], out=out[0], contract_half=contract_half)    # the GEMV sweeps its key (row 0, as at one row) and keeps it
         cfg = certified_config(gemv_vec_kernel, probe, {})
         if cfg is None:
             raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={N}, K={K}) after its sweep; "
@@ -1202,7 +1211,7 @@ def gemv_rows_wrapper(mat, vecs, out) -> None:
     )
 
 
-def mv_wrapper(mat, vec, out=None) :
+def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
     """Matrix-vector multiply: out[i] = sum_j(mat[i, j] * vec[j]); written into `out` (a vector of N, any stride, the
     matmul's output dtype) when given - a small-M matmul's row, so no result is copied twice.
 
@@ -1210,7 +1219,8 @@ def mv_wrapper(mat, vec, out=None) :
     per-chunk-reduced accumulator, all of K inside one program in fixed order - no split-K atomics). Its tile -
     rows per program, K chunk, warps, stages - is the certified configuration of the key (workstream 1, small-M
     GEMM): the N and K buckets from the launcher's own `bucket_of` and the dtypes of its tensors, the key the derived
-    census forms (`launch_keys.mv_launches`).
+    census forms (`launch_keys.mv_launches`). `contract_half`: the store width the caller decided (False:
+    conservative), as `mm`.
     """
     # A wrapper that copies whatever it is given cannot honour a caller that took care not to
     # give it a copy. The gemv kernels take the matrix's two strides and the vector's one; what
@@ -1222,11 +1232,11 @@ def mv_wrapper(mat, vec, out=None) :
     if vec.stride(0) == 0:
         vec = vec.contiguous()          # justified: a broadcast vector has no stride to walk
     N, K = mat.shape
+    store = _matmul_out_dtype(mat, contract_half=contract_half)
     if out is None:
-        out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
-    elif tuple(out.shape) != (N,) or out.nbx_dtype != _matmul_out_dtype(mat):
-        raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) "
-                         f"{_matmul_out_dtype(mat)}")
+        out = _nt.empty(N, device=mat.device, dtype=store)
+    elif tuple(out.shape) != (N,) or out.nbx_dtype != store:
+        raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) {store}")
     set_device(mat)
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel
     gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
@@ -1319,13 +1329,14 @@ def baddbmm_wrapper(
 
 def addmv_wrapper(
     input, mat, vec,
-    beta: float = 1.0, alpha: float = 1.0,
+    beta: float = 1.0, alpha: float = 1.0, contract_half: bool = False,
 ) :
-    """Matrix-vector with bias: out = beta * input + alpha * (mat @ vec)."""
+    """Matrix-vector with bias: out = beta * input + alpha * (mat @ vec); `contract_half` the store width the caller
+    decided (False: conservative), as `mm`."""
     mat, vec = mat.contiguous(), vec.contiguous()
     input = input.contiguous()
     N, M = mat.shape
-    out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat))
+    out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat, contract_half=contract_half))
     set_device(mat)
     # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) - the N and M
     # buckets and the dtypes of its tensors, the key the derived census forms (`launch_keys.addmv_launches`)
@@ -1416,7 +1427,7 @@ def upsample_linear1d_wrapper(x, output_size, align_corners: bool = False,
     return result_4d.squeeze(2)
 
 
-def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contract_half=None):
+def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contract_half: bool = False):
     """`mm` on `a` [M, K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order: the operands cast to
     `launch_keys.mm_dtypes` (a dense copy each); then, at M <= 4, `a` made contiguous, the output [M, N] and, per row,
     the GEMV's own output (N at `matmul_out_dtype` for one row) only when that dtype is not the output's (else the row
@@ -1426,12 +1437,13 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     the GEMM's is alive; above, `a` made contiguous, `b` only when broadcast (a zero stride), the output at
     `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the kernel allocating nothing more (row bands
     are views, the epilogue runs in the kernel). A local rebound frees its old buffer after the new one exists; the
-    rest die at the return."""
+    rest die at the return. `contract_half`: the store width the caller passes `mm` (False, the default:
+    conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
+    contract_half = bool(contract_half)
     st = C._Steps()
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
@@ -1477,7 +1489,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     return st.done(flops)
 
 
-def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contract_half=None):
+def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contract_half: bool = False):
     """`addmm` on `bias` ([N], [1, N] or [M, N]), `a` [..., K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order:
     the three operands cast to `launch_keys.addmm_dtypes` (a dense copy each); an `a` of more than two dims made
     contiguous and flattened, the product computed on the flat rows (its view returned); then, at M <= 4, `a` and the
@@ -1486,12 +1498,13 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     weight; a pre-transposed weight view is) - each freed once copied into the output's row, then an epilogue's output
     beside the GEMM's; above, `a` and the bias made contiguous, `b` only when broadcast, the output at
     `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused by
-    name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper)."""
+    name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper). `contract_half`:
+    the store width the caller passes `addmm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
+    contract_half = bool(contract_half)
     st = C._Steps()
     held = {}
 
@@ -1552,20 +1565,20 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     return st.done(flops)
 
 
-def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=None, contract_half=None,
+def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=None, contract_half: bool = False,
              unit=None):
     """`bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s): on the matrix unit (`launch_keys.matrix_unit_operands`)
     `a` made contiguous and `b` unless the caller lets it be walked by its strides, then the output; otherwise the
     operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, then the output at
-    `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the component's precision
-    contract holds). The facts the wrapper reads from the run (`native_bf16`, `force_accum`, `contract_half`) are the
-    run's in force when None; `unit` the profile's matrix unit when None. A local rebound frees its old buffer after
+    `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the caller passes
+    `contract_half=True`, as to the wrapper; False, the default, prices the conservative store). The facts the wrapper
+    reads from the run (`native_bf16`, `force_accum`) are the run's in force when None; `unit` the profile's matrix unit when None. A local rebound frees its old buffer after
     the new one exists; the rest die at the return."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
-    contract_half = bool(_core._compute().activations_fp16_safe) if contract_half is None else contract_half
+    contract_half = bool(contract_half)
     st = C._Steps()
     Bz, M, K = (int(d) for d in a.shape)
     N = int(b.shape[2])
