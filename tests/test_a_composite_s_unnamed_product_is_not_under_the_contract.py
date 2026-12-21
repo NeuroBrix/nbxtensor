@@ -37,6 +37,8 @@ def test_the_census_keys_the_scores_conservative_and_the_output_under_the_contra
     assert len(bmms) == 2, launches
     assert _store_key(bmms[0]) == LK.key_dtype_name(F32)    # the scores: never measured, never narrowed
     assert _store_key(bmms[1]) == LK.key_dtype_name(F16)    # the output: measured, under the contract
+    (soft,) = [l for l in launches if l[0].startswith("softmax")]
+    assert soft[1][-2:] == (LK.key_dtype_name(F32),) * 2    # the softmax runs at the scores' (conservative) dtype
 
 
 def test_the_contract_still_narrows_a_plain_bmm():
@@ -58,11 +60,30 @@ class _Stop(Exception):
     pass
 
 
+class _Fake:
+    """A shape-only stand-in for a tensor: the route reads shapes and builds views before its first product, which is
+    all this test needs (device-free; the product itself is intercepted)."""
+
+    def __init__(self, shape):
+        self.shape = tuple(shape)
+
+    def reshape(self, *shape):
+        return _Fake(shape)
+
+    def merge_dims(self, a, b):
+        s = self.shape
+        return _Fake(s[:a] + (s[a] * s[b],) + s[b + 1:])
+
+    def transpose(self, a, b):
+        s = list(self.shape)
+        s[a], s[b] = s[b], s[a]
+        return _Fake(s)
+
+
 def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16_under_the_contract, monkeypatch):
     """The route's call: the first product it asks of `bmm` carries contract_half=False, decided at the call site and
     not by the bound policy (which says True here)."""
     from nbxtensor._impl.ops import attention_wrappers as A
-    from nbxtensor.tensor import Tensor
     asked = []
 
     def _bmm(a, b, allow_strided_b=False, _epilogue=0, contract_half=None):
@@ -70,28 +91,34 @@ def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16_under_the
         raise _Stop
 
     monkeypatch.setattr(A._la, "bmm", _bmm)
-    q = Tensor.from_numpy(np.zeros((B, H, TQ, D), np.float16))
-    k = Tensor.from_numpy(np.zeros((B, HK, TK, D), np.float16))
-    v = Tensor.from_numpy(np.zeros((B, HK, TK, D), np.float16))
     with pytest.raises(_Stop):
-        A._math_attention(q, k, v, is_causal=True)
+        A._math_attention(_Fake((B, H, TQ, D)), _Fake((B, HK, TK, D)), _Fake((B, HK, TK, D)), is_causal=True)
     assert asked == [False]
 
 
 def test_the_wrapper_reads_the_policy_when_not_told(no_native_bf16_under_the_contract, monkeypatch):
-    """`bmm` without contract_half keeps reading the bound policy, so every graph-op bmm is unchanged."""
+    """`bmm` without contract_half keeps reading the bound policy, so every graph-op bmm is unchanged; told False, it
+    stores the conservative width. Device-free: the operands are shape-only stand-ins, the allocation and the matrix
+    unit's launch are intercepted, the store dtype is what the wrapper decided."""
     from nbxtensor._impl.ops import linalg_wrappers as W
-    from nbxtensor.tensor import Tensor
     stored = []
+
+    class _Op:
+        def __init__(self, shape, dt):
+            self.shape, self.nbx_dtype, self.device = tuple(shape), dt, "cuda:0"
+
+        def contiguous(self):
+            return self
+
+    monkeypatch.setattr(W._core, "_ensure_cuda", lambda t: t)
+    monkeypatch.setattr(W._nt, "empty", lambda shape, device=None, dtype=None: _Op(shape, dtype))
     monkeypatch.setattr(W, "_gemm_unit_tile", lambda a, b, m, n: (64, 64, 32))
     monkeypatch.setattr(W, "_gemm_m8n8k4", lambda a, b, bias, c, *rest: stored.append(c.nbx_dtype))
-    a = Tensor.from_numpy(np.zeros((2, 64, 32), np.float16))
-    b = Tensor.from_numpy(np.zeros((2, 32, 48), np.float16))
+    a, b = _Op((2, 64, 32), F16), _Op((2, 32, 48), F16)
     W.bmm(a, b)
     W.bmm(a, b, contract_half=False)
     assert stored == [LK.bmm_out(64, F16, F16, False, contract_half=True),
-                      LK.bmm_out(64, F16, F16, False, contract_half=False)]
-    assert stored[1] == F32
+                      LK.bmm_out(64, F16, F16, False, contract_half=False)] == [F16, F32]
 
 
 def test_the_cost_model_prices_the_scores_as_the_route_stores_them():
@@ -106,3 +133,27 @@ def test_the_cost_model_prices_the_scores_as_the_route_stores_them():
     under = A.math_attention_cost(q, k, v, None, True, native_bf16=False, force_accum=False, contract_half=True)
     (scores,) = [b for b in under.buffers if b.name == "scores: output"]
     assert scores.nbytes == B * H * TQ * TK * 4, under.buffers
+
+
+UNIT = {"mm": [{"block_m": 16}], "operand_dtype": "float16",
+        "fp32_split": {"mm": [{"block_m": 16}], "operands": ["float32"]}}
+
+
+@pytest.mark.parametrize("Bz, M, K, N, a, b, unit", [
+    (2, TQ, D, TK, "float16", "float16", None),     # off the unit: fp16 operands widened for the launch
+    (2, 64, 32, 48, "float16", "float32", UNIT),    # on the unit: an fp16 activation over an fp32 operand
+])
+def test_bmm_cost_stores_what_the_wrapper_stores(Bz, M, K, N, a, b, unit):
+    """`bmm_cost` prices the store `bmm_out` decides from the caller's dtypes (the wrapper's), never the copy it
+    widens for the launch: under the contract without native bf16 an fp16 product stores fp16 off the unit, and a
+    mixed product stores the widest on it."""
+    from nbxtensor._impl.ops import _cost as C
+    from nbxtensor._impl.ops import linalg_wrappers as W
+    from nbxtensor.dtype.nbx_dtype import dtype_size
+    if unit is None and LK.matrix_unit_takes(F16, F16, M):
+        pytest.skip("the matrix unit takes this product here")
+    cost = W.bmm_cost(C.Spec.contiguous((Bz, M, K), a), C.Spec.contiguous((Bz, K, N), b),
+                      native_bf16=False, force_accum=False, contract_half=True, unit=unit)
+    (out,) = [x for x in cost.buffers if x.returned]
+    want = LK.bmm_out(M, LK.DType[a], LK.DType[b], False, contract_half=True)
+    assert out.nbytes == Bz * M * N * dtype_size(want), (cost.buffers, want)
