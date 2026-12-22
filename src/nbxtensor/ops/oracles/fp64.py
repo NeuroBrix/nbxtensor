@@ -17,7 +17,8 @@ Moved from the NeuroBrix certifier (2026-11-12), which keeps which keys, at whic
 """
 from __future__ import annotations
 
-from typing import Any, Callable, List, Optional, Tuple
+from functools import partial
+from typing import Any, Callable, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -143,12 +144,16 @@ class WindowedOracle:
 class RowWindowedOracle:
     """The float64 reference on row windows of an output whose rows are its second-to-last axis (a product's [M, N] or
     [B, M, N], an attention's [B, H, Tq, D], a row op's [rows, feat]); measured on those rows only. A row REDUCTION's
-    output is one value a row ([rows]): its rows are the LAST axis (`row_axis=-1`)."""
+    output is one value a row ([rows]): its rows are the LAST axis (`row_axis=-1`).
+
+    A block's reference is an array, or a function of no argument that computes it: called when its window is measured
+    and let go before the next, so one reference is held at a time, computed again for each candidate. Held together,
+    the three of a 16 777 216 x 128 row norm kept its key 361 MiB over an 18 GB Mac (Sana 4K's decoder, 2026-12-22)."""
 
     def __init__(self, blocks, m, row_axis: int = -2):
         if row_axis not in (-1, -2):
             raise ValueError(f"a row window cuts the last or the second-to-last axis, not {row_axis}")
-        self.blocks = blocks                              # [((r0, r1), float64 array [..., r1-r0, N] or [r1-r0])]
+        self.blocks = blocks                              # [((r0, r1), float64 array [..., r1-r0, N] or [r1-r0], or its function)]
         self.row_axis = row_axis
         self.describe = (f"on {len(blocks)} row window(s) of the output (" +
                          "; ".join(f"rows {r0}-{r1}" for (r0, r1), _ in blocks) + f") of {m} rows")
@@ -158,13 +163,19 @@ class RowWindowedOracle:
         return (slice(None),) * (rank - len(tail)) + tail
 
     def slices(self, out):
-        for (r0, r1), ref in self.blocks:
-            yield out[self._cut(np.ndim(out), r0, r1)], ref
+        yield from self._measured(lambda r0, r1: out[self._cut(np.ndim(out), r0, r1)])
 
     def device_slices(self, t):
         """The same row windows, cut on the tensor where it lives, whatever its rank."""
-        for (r0, r1), ref in self.blocks:
-            yield materialise(t[self._cut(len(tuple(t.shape)), r0, r1)]), ref
+        yield from self._measured(lambda r0, r1: materialise(t[self._cut(len(tuple(t.shape)), r0, r1)]))
+
+    def _measured(self, piece: Callable[[int, int], Any]):
+        """(the output's rows, their reference) a window: the reference first, its working arrays gone before the rows
+        are cut; nothing of a window kept here once the next is asked for."""
+        for (r0, r1), block in self.blocks:
+            ref = block() if callable(block) else block
+            yield piece(r0, r1), ref
+            del ref
 
 
 class HostWindows:
@@ -189,11 +200,12 @@ def oracle_rows(x):
 
 
 def _by_rows(rows: Callable[[int, int], np.ndarray], m: int, n: int) -> Callable[[], Any]:
-    """A row-wise reference: `rows(r0, r1)` whole under the cap in bytes, on row windows above it."""
+    """A row-wise reference: `rows(r0, r1)` whole under the cap in bytes, on row windows above it, each window's
+    computed when it is measured."""
     wins = row_windows(m, n, ROW_F64_ARRAYS * 8)
     if wins is None:
         return lambda: rows(0, m)
-    return lambda: RowWindowedOracle([((r0, r1), rows(r0, r1)) for (r0, r1) in wins], m)
+    return lambda: RowWindowedOracle([((r0, r1), partial(rows, r0, r1)) for (r0, r1) in wins], m)
 
 
 def conv_out_hw(h, wd, kh, kw, stride, padding, dilation) -> Tuple[int, int]:
@@ -717,6 +729,23 @@ def materialise(piece):
     return contiguous() if callable(contiguous) else piece
 
 
+#: Elements compared at once: a comparison holds a few float64 arrays of this length beside the output and the
+#: reference, not of their whole length.
+_DEVIATION_CHUNK = 1 << 20
+
+
+def _largest_deviation(slices: Iterable) -> float:
+    """The largest deviation over a windowed oracle's (piece, reference) pairs, each pair let go before the next is
+    made: the next window's reference may be computed only then (`RowWindowedOracle`)."""
+    worst = 0.0
+    pairs = iter(slices)
+    while (pair := next(pairs, None)) is not None:
+        piece, ref = pair
+        worst = max(worst, oracle_deviation(host_values(piece) if hasattr(piece, "data_ptr") else piece, ref))
+        del pair, piece, ref
+    return worst
+
+
 def deviation_against(out_tensor, oracle) -> float:
     """The deviation of a kernel's output against `oracle`, reading from the device only what the oracle measures (a
     windowed oracle's windows, cut where the output lives). Of a several-output reference (`WithOutputs`), its main
@@ -724,8 +753,7 @@ def deviation_against(out_tensor, oracle) -> float:
     if isinstance(oracle, WithOutputs):
         oracle = oracle.main
     if hasattr(oracle, "device_slices"):
-        return max(oracle_deviation(host_values(piece) if hasattr(piece, "data_ptr") else piece, ref)
-                   for piece, ref in oracle.device_slices(out_tensor))
+        return _largest_deviation(oracle.device_slices(out_tensor))
     return oracle_deviation(host_values(out_tensor), oracle)
 
 
@@ -733,23 +761,31 @@ def oracle_deviation(out: np.ndarray, oracle) -> float:
     """max |out - oracle| relative to the oracle's own magnitude; inf when one side is not finite where the other is,
     or the shapes differ. A windowed oracle is measured on its windows, the largest deviation among them."""
     if hasattr(oracle, "slices"):
-        return max(oracle_deviation(piece, ref) for piece, ref in oracle.slices(np.asarray(out)))
-    x = np.asarray(out, dtype=np.float64).reshape(-1)
-    band = None
-    if isinstance(oracle, Bracketed):
-        band = (np.asarray(oracle.lo, dtype=np.float64).reshape(-1), np.asarray(oracle.hi, dtype=np.float64).reshape(-1))
-    y = np.asarray(oracle, dtype=np.float64).reshape(-1)
+        return _largest_deviation(oracle.slices(np.asarray(out)))
+    flat = lambda a: np.asarray(a).reshape(-1)                                                   # noqa: E731
+    x, y = flat(out), flat(oracle)
+    band = (flat(oracle.lo), flat(oracle.hi)) if isinstance(oracle, Bracketed) else None
     if x.shape != y.shape:
         return float("inf")
-    fx, fy = np.isfinite(x), np.isfinite(y)
-    if not np.array_equal(fx, fy):
-        return float("inf")
-    if not fy.any():
+    scale, far, measured = 0.0, 0.0, False    # the reference's magnitude, the largest distance to it, any finite value
+    for at in range(0, x.size, _DEVIATION_CHUNK):
+        cut = slice(at, at + _DEVIATION_CHUNK)
+        a, b = x[cut].astype(np.float64), y[cut].astype(np.float64)
+        finite = np.isfinite(b)
+        if not np.array_equal(np.isfinite(a), finite):
+            return float("inf")
+        if not finite.any():
+            continue
+        measured = True
+        scale = max(scale, float(np.abs(b[finite]).max()))
+        if band is None:
+            distance = np.abs(a[finite] - b[finite])
+        else:                             # the distance outside the band; inside it the output is right
+            lo, hi = (edge[cut].astype(np.float64)[finite] for edge in band)
+            distance = np.maximum(np.maximum(lo - a[finite], a[finite] - hi), 0.0)
+        far = max(far, float(distance.max()))
+    if not measured:
         return 0.0
-    scale = float(np.abs(y[fy]).max())
-    if scale == 0.0:
+    if scale == 0.0:                      # a reference of zeros is met exactly or not at all
         return 0.0 if np.array_equal(x, y) else float("inf")
-    if band is not None:                  # the distance outside the band; inside it the output is right
-        outside = np.maximum(np.maximum(band[0][fy] - x[fy], x[fy] - band[1][fy]), 0.0)
-        return float(outside.max() / scale)
-    return float(np.abs(x[fy] - y[fy]).max() / scale)
+    return far / scale

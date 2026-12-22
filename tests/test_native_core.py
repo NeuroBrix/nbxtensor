@@ -6,7 +6,9 @@ import pytest
 
 import nbxtensor.memory.pool as pool_mod
 
-from nbxtensor import _nbxtensor_native as native
+from nbxtensor._native_loader import load_native
+
+native = load_native()
 
 
 def test_native_segment_pool_alloc_free_coalesce():

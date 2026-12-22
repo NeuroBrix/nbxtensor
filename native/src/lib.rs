@@ -10,6 +10,8 @@ use pyo3::prelude::*;
 
 #[pymodule]
 fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("SOURCE_FINGERPRINT", env!("NBXTENSOR_NATIVE_SOURCE"))?; // build.rs; read by nbxtensor/_native_loader.py
+    m.add("CRATE_VERSION", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<pool::NativeSegmentPool>()?;
     m.add_class::<tensor_base::NativeTensorBase>()?;
     m.add_function(wrap_pyfunction!(tensor_base::register_fallback_free, m)?)?;
