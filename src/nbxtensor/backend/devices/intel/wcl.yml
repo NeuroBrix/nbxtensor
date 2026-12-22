@@ -165,7 +165,7 @@ autotune:
       - {up_to: 524288, step: 65536}
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
-      - {up_to: null, step: 524288}
+      - {up_to: null, per_octave: 4}
     # The width of a ONE-ROW convolution (a 1-D convolution over a sequence: a vocoder's
     # samples, a mel spectrogram's frames) is the request's length, unbounded by any
     # resolution - chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the
@@ -183,7 +183,7 @@ autotune:
       - {up_to: 131072, step: 16384}
       - {up_to: 262144, step: 32768}
       - {up_to: 524288, step: 65536}
-      - {up_to: null, step: 131072}
+      - {up_to: null, per_octave: 4}
 
 # The flash kernel at a power-of-two head dim >= 128 is NOT measured on this architecture: the zero-pad
 # detour stays (launch_keys.flash_headdim_detour). Declared, never left absent: true only where the

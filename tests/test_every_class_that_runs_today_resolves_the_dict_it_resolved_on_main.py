@@ -97,6 +97,21 @@ _ADDED_FP32_DOT_CAPABILITIES = frozenset({
 })
 
 
+#: Named, justified difference since main 4a9a6ebc6328 (card 3702, 2026-12-21): the OPEN row of a bucket ladder
+#: (`up_to: null`) is a quarter-octave (`per_octave: 4`, `autotune_bucket.PerOctave`), as the files' comments already
+#: called those rows, instead of a fixed step forever. Every bounded row stays. On main's side each ladder's open row is
+#: rewritten so, and it must then equal now's; the `elements` ladder (not a dimension) keeps its open step.
+_OPEN_ROW_PER_OCTAVE = {"up_to": None, "per_octave": 4}
+
+
+def _open_rows_per_octave(profile):
+    """`profile` with each dimension ladder's open row written as a quarter-octave (main's side of the difference)."""
+    for dim, rows in ((profile.get("autotune") or {}).get("buckets") or {}).items():
+        if dim != "elements" and rows and isinstance(rows[-1], dict) and rows[-1].get("up_to") is None:
+            rows[-1] = dict(_OPEN_ROW_PER_OCTAVE)
+    return profile
+
+
 def _pop(profile, path):
     """Remove the key at `path` (a tuple of keys) from `profile`; its value, or None when absent."""
     *parents, leaf = path
@@ -141,4 +156,5 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert _pop(copy.deepcopy(profile), ("block_sizes", key)) is None, (capability, key)
     if main.get("block_sizes") == {}:
         del main["block_sizes"]
+    _open_rows_per_octave(main)
     assert profile == main, capability
