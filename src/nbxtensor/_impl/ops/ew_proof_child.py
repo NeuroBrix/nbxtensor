@@ -51,6 +51,7 @@ from nbxtensor.errors import ProofCouldNotRun, DeviceFault
 # by the worker it starts: it carries dtype objects and constexpr values JSON cannot hold. Nothing outside this
 # process pair writes it.
 
+_DYING_SECONDS = 10          # a worker whose pipe closed is ending by itself: its own exit code is waited for this long
 _CHILD_SECONDS = 600         # a candidate that hangs this long is recorded as a fault, not waited on
 #: THE IDLE BOUND: a worker that receives no job for this many seconds EXITS - its device context (about 300 MB on a
 #: V100) and anything it held leave the card while the parent runs (Flex.1-alpha, 16 GB V100, 23/11/2026: a worker
@@ -361,14 +362,25 @@ class _Worker:
             raise
         if reply:
             return 0, ""
-        if self.proc.poll() is None:
-            self.proc.kill()
-        code = self.proc.wait()
+        code = self._end(dying=reply is not None)
         self.err.seek(mark)
         text = self.err.read()
         self.err.seek(0, 2)
         return (code if reply is not None else TIMED_OUT), (text if reply is not None
                                                      else f"timed out after {limit:g} s: {text[-400:]}")
+
+    def _end(self, dying: bool) -> int:
+        """The exit code of a worker that did not reply. `dying`: its pipe is closed, so it is ending by itself and its
+        own code is waited for: killed at once, a Python error read "killed by signal 9". One that never ends, or that
+        ran out of its time, is killed."""
+        if dying:
+            try:
+                return self.proc.wait(timeout=_DYING_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.proc.poll() is None:
+            self.proc.kill()
+        return self.proc.wait()
 
     def kill(self):
         """End the live worker now, whatever it is doing, and reap it: a job in flight is abandoned with it."""

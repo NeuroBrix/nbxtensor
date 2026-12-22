@@ -85,7 +85,7 @@ def _fake_compile_stack(monkeypatch, drv):
 
 def _spec(where):
     with open(os.path.join(where, "compile.pkl"), "wb") as fh:
-        pickle.dump({"module": "m", "name": "fake_kernel", "args": [("val", 1)], "kwargs": {}}, fh)
+        pickle.dump({"module": "m", "name": "fake_kernel", "path": [], "args": [("val", 1)], "kwargs": {}}, fh)
 
 
 def test_the_worker_s_compile_never_retains_a_context_nor_loads_a_module(monkeypatch, tmp_path):

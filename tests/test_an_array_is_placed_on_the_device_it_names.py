@@ -7,6 +7,7 @@ and read as its own - a wrong result with no error."""
 import numpy as np
 import pytest
 
+from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
@@ -26,10 +27,13 @@ def order(monkeypatch):
     return log
 
 
-@pytest.mark.parametrize("device, index", [(3, 3), ("cuda:2", 2), (0, 0)])
-def test_the_named_device_is_selected_before_the_array_s_memory_is_taken(order, device, index):
-    t = Tensor.from_numpy(np.arange(6, dtype=np.float32), device=device)
-    assert order == [("select", index), ("alloc",)]
+@pytest.mark.parametrize("name", [lambda i: i, lambda i: f"{gpu_backend()}:{i}"], ids=["ordinal", "text"])
+@pytest.mark.parametrize("away", [0, 2, 3])
+def test_the_named_device_is_selected_before_the_array_s_memory_is_taken(order, name, away):
+    index = DeviceAllocator.get_device() + away
+    t = Tensor.from_numpy(np.arange(6, dtype=np.float32), device=name(index))
+    # the current device is not selected again: the call costs a driver round trip and changes nothing
+    assert order == ([("select", index)] if away else []) + [("alloc",)]
     assert np.array_equal(t.numpy(), np.arange(6, dtype=np.float32))
 
 

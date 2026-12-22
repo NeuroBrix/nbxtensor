@@ -30,19 +30,27 @@ other: Dict[str, int] = {}
 
 
 def device_named(target) -> Optional[str]:
-    """The device `target` names - "cpu" or "cuda:N" - or None when it names none (a bare "cuda", a dtype, anything
-    else)."""
+    """The device `target` names - "cpu", or "kind:N" of any backend the library has - or None when it names none (a
+    bare "cuda", a dtype, anything else)."""
+    from nbxtensor.device import Device, DeviceNotNamed
     if isinstance(target, str):
         text = target
-    elif getattr(target, "type", None) in ("cpu", "cuda"):
+    elif isinstance(target, Device):
+        return "cpu" if target.kind == "cpu" else str(target)
+    elif isinstance(getattr(target, "type", None), str):         # a device object of another library
         index = getattr(target, "index", None)
-        text = "cpu" if target.type == "cpu" else ("cuda" if index is None else f"cuda:{index}")
+        text = target.type if index is None else f"{target.type}:{index}"
     else:
         return None
-    if text == "cpu":
-        return "cpu"
     head, _, tail = text.partition(":")
-    return f"cuda:{int(tail)}" if head == "cuda" and tail.isdigit() else None
+    if head == "cpu":
+        return "cpu"
+    if not tail.isdigit():
+        return None
+    try:
+        return str(Device.parse(text))
+    except DeviceNotNamed:
+        return None
 
 
 def count_device_naming(location: str, target, depth: int = 1) -> None:

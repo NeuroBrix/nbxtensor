@@ -138,7 +138,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
     topk_w = _nbx(rng.random(M * top_k).astype(np.float32))
     sorted_ids, expert_ids, num_post = moe_align_block_size(
         _nbx(topk_ids), BLOCK_M, E, a._device_idx)
-    EM = int(_dl(num_post, np.int32).reshape(-1)[0]) if num_post.dtype == DType.int32 \
+    EM = int(_dl(num_post, np.int32).reshape(-1)[0]) if num_post.nbx_dtype == DType.int32 \
         else int(_dl(num_post, np.int64).reshape(-1)[0])
     n_valid = M * top_k
     grid = (triton.cdiv(EM, BLOCK_M) * triton.cdiv(N, BLOCK_N),)
