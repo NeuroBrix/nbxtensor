@@ -88,6 +88,12 @@ class TritonExtDriver(Driver):
     #: stages: "msl" then "metallib"). The fork emits the text.
     artifact_kind = "metallib"
 
+    #: Metal takes the threadgroup count as `MTLSize` (NSUInteger, 64 bits): no group count wraps. A kernel's thread
+    #: position along an axis is a 32-bit `uint` (`thread_position_in_grid`), and a grid of 2**24 threadgroups of 256
+    #: threads ran no work-item at all (M4 Pro, 2026-12-22): groups x threads of an axis is bounded to 32 bits.
+    grid_count_bits = None
+    grid_item_bits = 32
+
     #: Their launcher builds its argument mask from the kernel SIGNATURE, so two
     #: extra scratch pointers would trip its own arity check:
     #: "flat arg count does not match signature keep-mask length".

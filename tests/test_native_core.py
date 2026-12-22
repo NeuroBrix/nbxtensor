@@ -446,7 +446,11 @@ def test_ze_launch_resolves_cmd_list_and_passes_shared_arg(monkeypatch):
 
     kernel = SimpleNamespace(__name__="ze_k", _nbx_param_modes=b"\x01")
     spec = (2, 0xCAFE, 64, 1, 1, 2048, (0,), (0,), (None,))
-    monkeypatch.setattr(launcher, "_fast_cache", lambda k: {(0, 1, (), 1): (None, (), spec, ("x",))})
+    # the seam checks the grid against the driver's dispatch widths on this path too, with the prepared kernel's block
+    from nbxtensor.backend.level_zero_driver import LevelZeroDriver
+    monkeypatch.setattr(launcher, "active_driver", lambda: LevelZeroDriver)
+    prep = SimpleNamespace(block=(64, 1, 1))
+    monkeypatch.setattr(launcher, "_fast_cache", lambda k: {(0, 1, (), 1): (prep, (), spec, ("x",))})
 
     launcher.launch(kernel, (4, 1, 1), SimpleNamespace(_data_ptr=0x1000))
     assert len(calls) == 1

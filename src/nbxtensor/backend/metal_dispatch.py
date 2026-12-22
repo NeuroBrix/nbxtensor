@@ -94,10 +94,12 @@ BUFFER_SLOTS = 31
 
 def check_launch(pipe: Pipeline, n_buffers: int, grid, block, barrier: bool) -> None:
     """The launch-ABI checks triton-ext's own launcher makes, each refused by name before anything is encoded:
-    the threads of a threadgroup within what the pipeline accepts, the bound buffers within Metal's argument table
+    the grid within the 32-bit thread position a Metal kernel reads (`launcher.grid_refusal`), the threads of a
+    threadgroup within what the pipeline accepts, the bound buffers within Metal's argument table
     (scalars travel packed in one block, so a kernel of any number of scalars fits), and a grid-barrier kernel's grid
     no wider than the threadgroups the GPU holds at once (Metal never preempts a spinning threadgroup: a wider grid
     never completes)."""
+    _launcher._refuse_a_wide_grid(pipe, grid, block, _launcher.active_driver())
     threads = int(block[0]) * int(block[1]) * int(block[2])
     limit = pipe.max_total_threads_per_threadgroup
     if threads > limit:

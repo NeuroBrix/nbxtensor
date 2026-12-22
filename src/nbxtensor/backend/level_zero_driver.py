@@ -22,6 +22,12 @@ class LevelZeroDriver(ModuleDriver):
 
     _inst: Optional["LevelZeroDriver"] = None
 
+    #: `zeCommandListAppendLaunchKernel` takes the grid as `ze_group_count_t`, three `uint32_t` group counts (Level Zero
+    #: specification), and `_GroupCount` packs them as ctypes `c_uint32`, which masks a larger int: the counts are
+    #: bounded; a work-item's global id is the kernel's own (size_t), so no work-item width is.
+    grid_count_bits = 32
+    grid_item_bits = None
+
     @classmethod
     def instance(cls) -> "LevelZeroDriver":
         if cls._inst is None:
