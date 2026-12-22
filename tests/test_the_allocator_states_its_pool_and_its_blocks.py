@@ -78,3 +78,17 @@ def test_a_range_and_a_python_free_block_are_memory_to_give_back():
     assert pool.parks(0) and pool.free_block_count(0) == 1
     pool.ranges[1] = [object()]
     assert pool.parks(1) and pool.free_block_count(1) == 0
+
+
+def test_a_refused_allocation_says_how_many_blocks_its_native_pool_parks(native_pool, monkeypatch):
+    """The refusal's text and its `pool_blocks` count the native pool's free blocks: read in the Python index, 48 MB
+    parked in two blocks were announced as "(0 blocks)"."""
+    from types import SimpleNamespace
+    pool, _table = native_pool
+    dev, base, mib = 63, 1 << 40, 1 << 20
+    pool.add_free_segment(dev, base, 32 * mib, 32 * mib)
+    pool.add_free_segment(dev, base + 64 * mib, 16 * mib, 16 * mib)
+    monkeypatch.setattr(DA, "_POOL", pool)
+    monkeypatch.setattr(DA, "clear_last_error", staticmethod(lambda: None))
+    err = DA._oom(dev, 1 << 30, 2, SimpleNamespace(mem_get_info=lambda: (0, 100 * mib, 1 << 34)))
+    assert "pool_cached=48MB (2 blocks)" in str(err) and err.pool_blocks == 2
