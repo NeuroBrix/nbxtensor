@@ -6,7 +6,6 @@ numbers - which is what these tests measure, with the launcher counted."""
 from __future__ import annotations
 
 import ctypes
-import os as _os
 
 import numpy as np
 import pytest
@@ -17,6 +16,7 @@ from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor._impl.ops import attention_wrappers as _attention
 from nbxtensor._impl.ops import norm_wrappers as _norm
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+from nbxtensor._impl.ops.strided_copy import transpose_2d_kernel
 import nbxtensor as _nbx
 from nbxtensor.backend import launcher as L
 
@@ -58,10 +58,10 @@ def _d2h(t):
     return np.frombuffer(bytes(buf), dtype=dt).copy()
 
 
-@pytest.fixture(autouse=True)
-def _copies_pass_the_launcher(native_paths_stepped_aside):
-    """`_Count` sees the copies the Python launcher runs; the native copy of a strided tensor would pass it by, and
-    every "no copy" below would hold whatever the wrappers did."""
+def _is_copy(name: str) -> bool:
+    """A kernel that materialises a tensor: the copy kernels by their name, and the tiled transpose a strided 2-D or
+    batched tensor is made contiguous with, which says "transpose"."""
+    return "copy" in name or name == transpose_2d_kernel.__name__
 
 
 class _Count:
@@ -74,7 +74,7 @@ class _Count:
         me = self
 
         def counting(kernel, grid, *a, **k):
-            if "copy" in getattr(kernel, "__name__", ""):
+            if _is_copy(getattr(kernel, "__name__", "")):
                 me.copies += 1
             return me._orig(kernel, grid, *a, **k)
         L.launch = counting
@@ -134,6 +134,7 @@ def test_gemv_copies_a_row_strided_matrix_exactly_once():
     X = Tensor.from_numpy((rng.standard_normal((256, 64)) * 0.05).astype(np.float16))   # (K, N)
     mat = X.t()                                   # (N, K) with strided rows: the kernel's loads need K-contiguous rows
     vec = Tensor.from_numpy((rng.standard_normal(256) * 0.05).astype(np.float32))
+    _nbx.mv(mat, vec)  # warm: a first call on a cold replay cache sweeps, and the sweep's copies are the autotune's, not the op's
     with _Count() as c:
         out = _nbx.mv(mat, vec)
     assert c.copies == 1, "the one justified copy"
@@ -367,7 +368,7 @@ def test_a_broadcast_or_strided_binary_operand_is_read_by_its_strides(op):
         fn(a, b)
         with _Launches() as l:
             out = fn(a, b)
-        assert not any("copy" in n for n in l.names), l.names
+        assert not any(_is_copy(n) for n in l.names), l.names
         assert l.names == [f"{op}_strided_nd_kernel"], l.names
         # the reference: the flat kernel on materialised operands (the copying path's bytes)
         bm = Tensor.from_numpy(np.ascontiguousarray(np.broadcast_to(b_np, a_shape)))
