@@ -74,7 +74,7 @@ VARIADIC = {"size", "tensors", "repeats", "self"}
 #: ... and for the whole list of these, which route by value; each has a value cell below
 ROUTED = {"normal", "repeat_interleave", "stft", "to"}
 #: keywords whose value changes where or how a result is laid out, never what it holds
-PLACEMENT = {"layout", "pin_memory", "memory_format", "non_blocking", "copy"}
+PLACEMENT = {"layout", "pin_memory", "memory_format", "non_blocking"}
 #: a legal value of these leaves the result as it is: the training side, a choice of kernel, an order always given, a
 #: size the input already says
 WITHOUT_EFFECT = {"scale_grad_by_freq", "sparse", "padding_idx", "sparse_grad", "implicit", "cudnn_enabled", "cudnn_enable",

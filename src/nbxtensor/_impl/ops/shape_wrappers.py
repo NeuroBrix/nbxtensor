@@ -318,9 +318,6 @@ def upsample_nearest1d_wrapper(
     x_2d = x.unsqueeze(2)  # [N, C, 1, L]
     (scale_w,) = axis_scales((scales,))
     (out_w,) = upsampled_size("upsample_nearest1d", output_size or None, (x.shape[-1],), (scale_w,))
-    # When a scale is present the 2D wrapper recomputes OW = IW * scale from the LIVE input - exactly what a
-    # variable-length audio vocoder (HiFiGAN/iSTFTNet/DAC/S3Gen) needs so the
-    # output tracks the runtime token count rather than the baked build length.
     out_2d = upsample_nearest2d_wrapper(x_2d, [1, out_w], scales_h=None, scales_w=scale_w)
     return out_2d.squeeze(2)
 
@@ -330,30 +327,12 @@ def upsample_nearest2d_wrapper(
 ) :
     """Upsample nearest 2D. Wrapper from FlagGems.
 
-    PyTorch's built graph stores both `output_size` (concrete build
-    value) and `scales_h/w` (the upsampling ratio). When the runtime
-    input size differs from the build size - Sana 4Kpx: build 64×64
-    latent → runtime 128×128, and every cascading decoder upsample
-    inherits the doubling - `output_size` no longer matches
-    `IH * scales_h`. Native PyTorch recomputes from the live input
-    when scale factors are present; the wrapper must do the same so
-    the cascade scales correctly. When `scales_h/w` is None we keep
-    the literal `output_size` (path used by audio paths that don't
-    rebind spatial dims).
-    """
+    The output is `output_size`, or without one the input times the scales, rounded down; a scale beside a size sets the
+    sampling step alone, as ATen's does."""
     assert x.ndim == 4
     N, C, IH, IW = x.shape
     scales_h, scales_w = axis_scales((scales_h, scales_w))
     OH, OW = upsampled_size("upsample_nearest2d", output_size, (IH, IW), (scales_h, scales_w))
-
-    # Recompute output size from runtime input when scale factors are
-    # given. Bit-identical when build == runtime; corrects the cascade
-    # when they differ (Sana 4Kpx and any other graph built at a
-    # smaller spatial size than runtime).
-    if scales_h is not None:
-        OH = int(IH * float(scales_h))
-    if scales_w is not None:
-        OW = int(IW * float(scales_w))
 
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
     reciprocal_scale_w = (1.0 / scales_w) if scales_w is not None else (IW / OW)

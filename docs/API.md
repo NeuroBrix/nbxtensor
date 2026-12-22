@@ -254,6 +254,8 @@ def cumsum(input, dim, *, dtype=None, out=None)
     # The running sum along `dim`, in `dtype` when given (op `cumsum`).
 def equal(input, other) -> "bool"
     # True when both have the same shape and entries (op `equal`).
+def histc(input, bins=100, min=0, max=0, *, out=None)
+    # How many entries of a floating point `input` fall in each of `bins` equal bins over [min, max], in `input`'s dtype; `max` itself is in the last bin, an entry outside in none. Equal ends ask for the range of `input` (op `histc`).
 def is_nonzero(input) -> "bool"
     # Whether a one-entry tensor's entry is non-zero; refused for any other size (op `is_nonzero`).
 def max(input, dim=None, keepdim=False, *, out=None)
@@ -262,6 +264,8 @@ def mean(input, dim=None, keepdim=False, *, dtype=None, out=None)
     # The mean of `input`'s entries along `dim`, computed in `dtype` when given (op `mean`).
 def min(input, dim=None, keepdim=False, *, out=None)
     # The smallest entry (`dim` None), or (values, indices) along `dim` (ops `min`, `minimum`).
+def nonzero(input, *, out=None, as_tuple=False)
+    # The coordinates of the non-zero entries, int64 [count, input.ndim], in row-major order (op `nonzero`).
 def norm(input, p="fro", dim=None, keepdim=False, out=None, dtype=None)
     # The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s), the input cast to `dtype` first when given (op `norm`).
 def numel(input) -> "int"
@@ -316,6 +320,8 @@ nt.bincount(a, minlength=9)
 nt.trace(a)
 nt.numel(a)
 nt.equal(a, a)
+nt.histc(a, 8, -1, 1)
+nt.nonzero(a)
 nt.is_nonzero(a)
 nt.atleast_1d(nt.sum(a))
 ```
@@ -1890,6 +1896,7 @@ def range_reclaimable(pool: SegmentPool, dev: int) -> List[Tuple[Range, int]]
 `nbxtensor.inspect` - shadow-device simulation and virtual-memory replay probes
 
 ```python
+# nbxtensor.inspect
 def enable_shadow_devices(device_count: int = 1) -> None
     # Turn this process into a shadow of `device_count` devices: no device memory, no launch, no value; idempotent; refused (`DevicesVisible`) while the driver sees a device
 class DevicesVisible(RuntimeError)
@@ -2405,6 +2412,8 @@ def scatter_add_wrapper(input, dim: int, index, src)
     # Scatter add
 def index_add_wrapper(x, dim: int, index, source, alpha: float=1.0)
     # Index add
+def nonzero_wrapper(x)
+    # aten::nonzero: int64 [count, x.ndim], the coordinates of every non-zero element, row-major.
 def nonzero_1d_wrapper(mask, expected=None)
     # Ascending int64 indices of the True elements of a 1-D mask.
 def bucketize_wrapper(x, boundaries, out_int32: bool=False, right: bool=False)
@@ -3759,13 +3768,6 @@ def nll_loss_backward_kernel(out_grad_ptr, tgt_ptr, wgt_ptr, inp_grad_ptr, ignor
 def nonzero_1d_kernel(mask_ptr, out_ptr, count_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
 ```
 
-`nbxtensor.ops.nonzero_op`
-
-```python
-def nonzero_kernel(inp, prefix_sum, out, n_elements, shape, ndim: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # Write indices of non-zero elements into output tensor.
-```
-
 `nbxtensor.ops.ones_op`
 
 ```python
@@ -4433,6 +4435,7 @@ def copy_to_address(tensor, address: int) -> None
     # The values, in C order, copied into a buffer another library owns on the same device heap (`interop.handoff`).
 def host_bytes(tensor) -> bytearray
     # The values, in C order, as host bytes for another library to type itself (`interop.handoff`).
+```
 
 ### `nbxtensor.backend.metal_dispatch`: Triton's compiled Metal kernels, run on nbxtensor's own stream
 
@@ -4936,6 +4939,51 @@ class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded ho
 
 The run-scoped stream (`rng_stream`, `rng_pin`) stays for the graphs' seeded draws; an application that holds its
 own draws holds a `Generator`.
+
+### 8.1 `nbxtensor.audio`: what a sound goes through before a model
+
+Three fixed filters, computed on the host (one sound, once, before the first launch): the same numbers on every backend,
+no kernel key. The answer is fp32, on the input's device. No parameter of a filter has a default: the caller states what
+the model's own preprocessing uses.
+
+```python
+nbxtensor.audio.resample(waveform, source_rate, target_rate, *, lowpass_filter_width, rolloff, method, beta=None)
+nbxtensor.audio.mel_spectrogram(waveform, *, sample_rate, n_fft, win_length, hop_length, n_mels, f_min, f_max)
+nbxtensor.audio.kaldi_fbank(waveform, *, sample_rate, mel_bins, frame_length_ms, frame_shift_ms, low_freq, high_freq,
+                            preemphasis, window, snip_edges, remove_dc_offset)
+
+sound_16k = nbxtensor.audio.resample(sound, 24000, 16000, lowpass_filter_width=6, rolloff=0.99, method="sinc_interp_hann")
+power = nbxtensor.audio.mel_spectrogram(sound_16k, sample_rate=16000, n_fft=512, win_length=400, hop_length=160,
+                                        n_mels=80, f_min=0.0, f_max=8000.0)
+features = nbxtensor.audio.kaldi_fbank(sound_16k, sample_rate=16000, mel_bins=80, frame_length_ms=25.0,
+                                       frame_shift_ms=10.0, low_freq=20.0, high_freq=0.0, preemphasis=0.97, window="povey",
+                                       snip_edges=True, remove_dc_offset=True)
+```
+
+`resample` takes `[.., time]` and gives `[.., ceil(time * target_rate / source_rate)]`, the length torchaudio gives (its
+fp32 quotient past 2 ** 23 samples included). `mel_spectrogram` takes `[.., time]` and gives `[.., n_mels,
+frames]`, torchaudio's `MelSpectrogram` in its usual form: centred frames reflected at the ends, a periodic Hann window,
+the squared magnitude, HTK mel triangles of height 1, no logarithm. `kaldi_fbank` takes one sound `[time]` and gives `[frames, mel_bins]`: no
+dither, no energy column, the floor before the logarithm is fp32's epsilon. The mean of each bin, when a model
+wants it removed, is the caller's.
+
+### 8.2 `nbxtensor.vision`: what a picture goes through before a model
+
+torchvision's antialiased bicubic change of size, computed on the host in numpy: a host array in, a host array out, the
+same numbers on every backend.
+
+```python
+nbxtensor.vision.resize_bicubic(pixels, height, width, *, in_float32)
+
+small = nbxtensor.vision.resize_bicubic(picture, 448, 448, in_float32=False)   # uint8 [3, H, W] -> [3, 448, 448]
+```
+
+`pixels` is `[.., H, W]`, uint8 or float32, and the answer has its dtype. `in_float32` says in what an 8-bit picture is
+computed, because torchvision's two functions differ by a level here and there. `False` is
+`torchvision.transforms.v2.functional.resize` on the host: whole numbers, rounded to 8 bits after each axis, the same
+bytes on every processor. `True` is `torchvision.transforms.functional.resize`: fp32, clamped to 0..255, rounded once. A
+float32 picture is computed in fp32 either way, neither clamped nor rounded. There is no default: the caller states
+which of the two the model's own preparation calls.
 
 ## 9. What v1 does not keep (rule 11), from today's code
 

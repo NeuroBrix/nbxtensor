@@ -232,15 +232,8 @@ def _meta_fill(x, value):
     # wrong addresses under flat-indexed fill.
     import nbxtensor.tensor as _nt
     if value is None:
-        # Orphan scalar constant: an in-forward `mask[slice] = cnt` count baked
-        # as a `param::constant` with NO data in the container, consumed by
-        # aten::fill. The native compiled path materialises it as a 0-dim default
-        # (bind_weights `[]`, commit c0a1445) and the triton-sequential resolver
-        # mirrors that (graph_executor._resolve_sequential_arg) - but the triton
-        # COMPILED arena leaves the slot None, so the value reaches fill as None.
-        # Default to 0 here so both triton paths match the native 0-default (HAT
-        # OCAB counter; the value is a build-time artefact, not runtime data).
-        value = 0
+        from nbxtensor._impl.ops import wrappers
+        wrappers.refuse_argument("fill", "value", None, "the graph names a value nobody gave")
     out = _nt.empty(x._shape, x._dtype, f"{_gpu_backend()}:{x._device_idx}")
     return out.fill_(value)
 
@@ -311,9 +304,13 @@ def _split_with_sizes(x, split_sizes, dim=0):
 def _meta_to(x, *args, dtype=None, layout=None, device=None, pin_memory=None, non_blocking=False, copy=False,
              memory_format=None, **placed):
     """aten::to and aten::_to_copy in any of their lists: `Tensor.to` reads the positional ones (a device, a dtype or
-    another tensor first, a dtype beside a device). `placed` is `Tensor.to`'s own: its stream and pinning."""
+    another tensor first, a dtype beside a device). With `copy`, the answer never shares the input's memory.
+    `placed` is `Tensor.to`'s own: its stream and pinning."""
     asked = {"dtype": dtype, "device": device, "non_blocking": non_blocking or None}
-    return x.to(*args, **{k: v for k, v in asked.items() if v is not None}, **placed)
+    flags = [a for a in args[1:] if isinstance(a, bool)]            # by position: non_blocking, then copy
+    copy = copy or flags[1:2] == [True]
+    out = x.to(*args, **{k: v for k, v in asked.items() if v is not None}, **placed)
+    return out.clone() if copy and out.data_ptr() == x.data_ptr() else out
 
 def _meta_type_as(x, other):
     return x.type_as(other)
@@ -552,28 +549,23 @@ def _create_empty(size=(), *, dtype=None, layout=None, device=None, pin_memory=N
     return _nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend())
 
 
-def _create_full(size=(), fill_value=0, *, dtype=None, layout=None, device=None, pin_memory=None):
-    """aten::full - fill with arbitrary value via Triton fill kernel."""
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
-    from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = _nt.empty(size, dtype=dtype, device=device or _gpu_backend())
-    n = out.numel()
-    if n > 0:
-        set_device(out)
-        fill_kernel[_1d_grid_fixed(n)](out, float(fill_value), n, **_ew(n))
-    return out
+def _filled(out, value):
+    """`out` with every element `value`. A whole number goes to a whole-number tensor as it is: through a float, it is
+    rounded past 2 ** 24."""
+    exact = isinstance(value, int) and not isinstance(value, bool) and not (out.is_floating_point() or out.is_complex())
+    return out.fill_(value if exact else float(value))
 
 
-def _create_scalar_tensor(value=0, *, dtype=None, layout=None, device=None, pin_memory=None):
-    """aten::scalar_tensor - single-element tensor."""
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
-    from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = _nt.empty((1,), dtype=dtype, device=device or _gpu_backend())
-    set_device(out)
-    fill_kernel[_1d_grid_fixed(1)](out, float(value) if value is not None else 0.0, 1, **_ew(1))
-    return out
+def _create_full(size, fill_value, *, dtype=None, layout=None, device=None, pin_memory=None):
+    """aten::full. Without a dtype, the value's own: bool, int64 for a whole number, else float32."""
+    from nbxtensor.functional.creation import _scalar_dtype
+    dtype = _scalar_dtype(fill_value) if dtype is None else dtype
+    return _filled(_nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend()), fill_value)
+
+
+def _create_scalar_tensor(value, *, dtype=None, layout=None, device=None, pin_memory=None):
+    """aten::scalar_tensor: one element and no axis; float32 without a dtype, whatever the value."""
+    return _filled(_nt_mod().empty((), dtype=dtype, device=device or _gpu_backend()), value)
 
 
 def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
@@ -639,15 +631,7 @@ def _create_empty_like(x, *, dtype=None, layout=None, device=None,
 
 def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
                       pin_memory=None, memory_format=None):
-    from nbxtensor.tensor import Tensor
-    import nbxtensor.tensor as _nt
-    from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = _nt.empty_like(x, dtype=dtype, device=device)
-    n = out.numel()
-    if n > 0:
-        set_device(out)
-        fill_kernel[_1d_grid_fixed(n)](out, float(fill_value), n, **_ew(n))
-    return out
+    return _filled(_nt_mod().empty_like(x, dtype=dtype, device=device), fill_value)
 
 
 def _create_linspace(start, end, steps, *, dtype=None, layout=None,
@@ -921,6 +905,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "scatter_reduce": _nbx_reduction_wrappers.scatter_reduce_wrapper,
         "index_add": _nbx_index_wrappers.index_add_wrapper,
         "bincount": _nbx_elementwise_wrappers.bincount_wrapper,
+        "histc": _nbx_elementwise_wrappers.histc_wrapper,
 
         # --- Triangular ---
         "triu": _nbx_shape_wrappers.triu_wrapper,
@@ -1064,6 +1049,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "select_scatter": _meta_select_scatter,
         "unbind": _meta_unbind,
         "bucketize": _nbx_index_wrappers.bucketize_wrapper,
+        "nonzero": _nbx_index_wrappers.nonzero_wrapper,
         "view_as": _meta_view_as,
         "reshape_as": _meta_reshape_as,
         "as_strided": _meta_as_strided,

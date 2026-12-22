@@ -666,6 +666,21 @@ def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
     return out[:k]
 
 
+def nonzero_wrapper(x) -> "Tensor":
+    """aten::nonzero: int64 [count, x.ndim], the coordinates of every non-zero element (a NaN is one), row-major."""
+    step = x.numel()
+    at = nonzero_1d_wrapper(x.reshape([step]))
+    if x.ndim == 1:
+        return at.unsqueeze(1)
+    out = _nt.empty([int(at.shape[0]), x.ndim], dtype=DType.int64, device=at.device)
+    if out.numel() == 0:
+        return out
+    for axis, size in enumerate(int(n) for n in x.shape):
+        step //= size
+        out.select(1, axis).copy_(_ew.remainder_wrapper(_ew.floor_divide_wrapper(at, step), size))
+    return out
+
+
 def bucketize_wrapper(x, boundaries, out_int32: bool = False,
                       right: bool = False) -> "Tensor":
     """aten::bucketize.Tensor - per-element boundary index (linear scan

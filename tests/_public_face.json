@@ -17,6 +17,7 @@
   "argmin",
   "atleast_1d",
   "atleast_2d",
+  "audio",
   "baddbmm",
   "bernoulli",
   "bincount",
@@ -62,6 +63,7 @@
   "gather",
   "ge",
   "gt",
+  "histc",
   "imag",
   "index_add",
   "index_select",
@@ -94,6 +96,7 @@
   "narrow",
   "ne",
   "neg",
+  "nonzero",
   "norm",
   "numel",
   "ones",
@@ -147,6 +150,7 @@
   "var",
   "view_as_complex",
   "view_as_real",
+  "vision",
   "where",
   "zeros",
   "zeros_like"
@@ -212,6 +216,7 @@
   "gather",
   "ge",
   "gt",
+  "histc",
   "imag",
   "index_add",
   "index_select",
@@ -244,6 +249,7 @@
   "narrow",
   "ne",
   "neg",
+  "nonzero",
   "norm",
   "numel",
   "ones",
@@ -491,5 +497,13 @@
   "tiling_sizes",
   "unit_flash_takes",
   "without_matrix_unit"
+ ],
+ "nbxtensor.audio": [
+  "kaldi_fbank",
+  "mel_spectrogram",
+  "resample"
+ ],
+ "nbxtensor.vision": [
+  "resize_bicubic"
  ]
 }

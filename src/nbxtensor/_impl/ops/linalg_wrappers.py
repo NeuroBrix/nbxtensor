@@ -1417,30 +1417,14 @@ def upsample_linear1d_wrapper(x, output_size, align_corners: bool = False,
                               scales=None) :
     """upsample_linear1d via bilinear2d: [N,C,L] → unsqueeze → [N,C,1,L] → bilinear2d → squeeze.
 
-    Like upsample_nearest2d_wrapper: the built graph stores BOTH the concrete
-    build output_size AND the scale factor. When the runtime input length differs
-    from build (variable-length audio decoders - Kokoro iSTFT source generator
-    runs at 124 vs the 256 build), the baked output_size is stale; PyTorch
-    recomputes from the live input when a scale is present, so we do the same:
-    out_l = round(runtime_input_len * scale). Bit-identical when build == runtime
-    (input_len * scale == baked output_size). Without this, a linear upsample
-    would desync from its sibling nearest upsample (which already scale-recomputes).
-    """
+    The length is `output_size`, or without one the input's times the scale, rounded down (`upsampled_size`); a scale
+    beside a size sets the sampling step alone."""
     x = _core._ensure_cuda(x).contiguous()
     x_4d = x.unsqueeze(2)  # [N, C, 1, L]
 
-    scale_val = None
-    if scales is not None:
-        scale_val = scales[0] if isinstance(scales, (list, tuple)) else float(scales)
-
-    if output_size is None:
-        (out_l,) = _sh.upsampled_size("upsample_linear1d", None, (x.shape[-1],), (scale_val,))
-    elif scale_val is not None:
-        out_l = int(round(x.shape[-1] * scale_val))
-    else:
-        out_l = output_size[0] if isinstance(output_size, (list, tuple)) else int(output_size)
-
-    result_4d = upsample_bilinear2d_wrapper(x_4d, [1, out_l], align_corners, None, scale_val)
+    (scale,) = _sh.axis_scales((scales,))
+    (out_l,) = _sh.upsampled_size("upsample_linear1d", output_size, (x.shape[-1],), (scale,))
+    result_4d = upsample_bilinear2d_wrapper(x_4d, [1, out_l], align_corners, None, scale)
     return result_4d.squeeze(2)
 
 

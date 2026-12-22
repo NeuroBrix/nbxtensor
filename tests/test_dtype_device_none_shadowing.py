@@ -135,11 +135,8 @@ def test_like_and_new_methods_preserve_dtype_and_device_when_none(monkeypatch, d
     _nt.zeros_like(x, dtype=None, device=None)
     _nt.ones_like(x, dtype=None, device=None)
     _nt.empty_like(x, dtype=None, device=None)
-    import nbxtensor._impl.ops.dispatch as _disp
-    monkeypatch.setattr(_disp, "_ew", lambda _n: {})
-    monkeypatch.setattr("nbxtensor._impl.ops.fill_op.fill_kernel", type("_K", (), {"__getitem__": lambda self, _g: (lambda *a, **kw: None)})())
+    monkeypatch.setattr(_nt, "_fill_constant", lambda tensor, _value: tensor)   # the fake tensor is on no real card
     monkeypatch.setattr("nbxtensor.backend.runtime.gpu_backend", lambda: "cuda")
-    monkeypatch.setattr(_disp, "set_device", lambda _t: None)   # the fake tensor is on no real card
     nbxtensor.full_like(x, 1.0, dtype=None, device=None)
     x.new_zeros((4,), dtype=None, device=None)
     x.new_ones((4,), dtype=None, device=None)

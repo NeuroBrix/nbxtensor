@@ -6,8 +6,8 @@ import builtins
 
 from nbxtensor.functional._door import _dtype, _op, _refuse
 
-__all__ = ["all", "amax", "any", "argmax", "argmin", "bincount", "cumsum", "equal", "is_nonzero", "max", "mean", "min",
-           "norm", "numel", "prod", "softmax", "sort", "std", "sum", "trace", "var"]
+__all__ = ["all", "amax", "any", "argmax", "argmin", "bincount", "cumsum", "equal", "histc", "is_nonzero", "max", "mean",
+           "min", "nonzero", "norm", "numel", "prod", "softmax", "sort", "std", "sum", "trace", "var"]
 
 
 def _dims(dim):
@@ -124,6 +124,20 @@ def bincount(input, weights=None, minlength=0):
     """How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins, or with
     `weights` the sum of the weights that fall in each bin (op `bincount`)."""
     return _op("bincount")(input, weights, minlength)
+
+
+def histc(input, bins=100, min=0, max=0, *, out=None):
+    """How many entries of a floating point `input` fall in each of `bins` equal bins over [min, max], in `input`'s
+    dtype; `max` itself is in the last bin, an entry outside in none. Equal ends ask for the range of `input`
+    (op `histc`)."""
+    _refuse("histc", out=out)
+    return _op("histc")(input, bins, min, max)
+
+
+def nonzero(input, *, out=None, as_tuple=False):
+    """The coordinates of the non-zero entries, int64 [count, input.ndim], in row-major order (op `nonzero`)."""
+    _refuse("nonzero", out=out, as_tuple=as_tuple or None)
+    return _op("nonzero")(input)
 
 
 def trace(input):
