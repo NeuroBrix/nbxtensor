@@ -448,9 +448,14 @@ def fft_irfft_wrapper(x, n: int = None, dim: int = -1, norm: str = None) :
 def stft_op(x, n_fft, hop_length=None, win_length=None, window=None, *rest, **kwargs):
     """The operation `stft` in either of ATen's two lists: (.., window, normalized, onesided, return_complex,
     align_to_window), framed as given (`stft_wrapper`), or `aten::stft.center`'s (.., window, center, pad_mode,
-    normalized, onesided, return_complex, align_to_window), told by the padding mode standing seventh: the input is
-    first padded by n_fft // 2 on both sides in that mode."""
-    if len(rest) < 2 and "center" not in kwargs or len(rest) > 1 and not isinstance(rest[1], str):
+    normalized, onesided, return_complex, align_to_window), told by the padding mode standing seventh or named:
+    the input is first padded by n_fft // 2 on both sides in that mode. One lone value after the window is `normalized`
+    in one list and `center` in the other: refused."""
+    if len(rest) == 1 and not {"center", "pad_mode", "normalized"} & set(kwargs):
+        _core.refuse_argument("stft", "argument after the window", rest[0], "name it: normalized or center")
+    centred = isinstance(rest[1], str) if len(rest) > 1 else (
+        bool({"center", "pad_mode"} & set(kwargs)) or len(rest) == 1 and "normalized" in kwargs)
+    if not centred:
         return stft_wrapper(x, n_fft, hop_length, win_length, window, *rest, **kwargs)
     return _centred_stft(x, n_fft, hop_length, win_length, window, *rest, **kwargs)
 
@@ -464,6 +469,15 @@ def _centred_stft(x, n_fft, hop_length=None, win_length=None, window=None, cente
         padded = _shp.pad_wrapper(lead.contiguous().view(-1, 1, x.shape[-1]), [half, half], pad_mode)
         x = padded.view(*x.shape[:-1], padded.shape[-1])
     return stft_wrapper(x, n_fft, hop_length, win_length, window, normalized, onesided, return_complex, align_to_window)
+
+
+def _frame_window(window, win_length, n_fft, like):
+    """The window of a whole frame of `n_fft`: a shorter one is centred in it, zeros around it; None for all ones."""
+    if win_length == n_fft:
+        return window
+    left = (n_fft - win_length) // 2
+    window = _nt.ones([win_length], dtype=like.nbx_dtype, device=like.device) if window is None else window
+    return _shp.constant_pad_nd_wrapper(window, [left, n_fft - win_length - left], 0.0)
 
 
 def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
@@ -493,15 +507,10 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     if squeezed:
         x = x.unsqueeze(0)                                 # [1, signal]
 
-    # frame: [..., num_frames, win_length]
-    frames = x.unfold(-1, win_length, hop_length).contiguous()
+    frames = x.unfold(-1, n_fft, hop_length).contiguous()     # [..., num_frames, n_fft]
+    window = _frame_window(window, win_length, n_fft, x)
     if window is not None:
-        frames = _ew.mul(frames, window)                       # broadcast [win_length]
-    # centre a short window inside the n_fft buffer (uncommon; here win == n_fft)
-    if win_length < n_fft:
-        pad_total = n_fft - win_length
-        left = pad_total // 2
-        frames = constant_pad_nd(frames, [left, pad_total - left], 0.0)
+        frames = _ew.mul(frames, window)
     if normalized:
         frames = _ew.mul(frames, n_fft ** -0.5)
 
@@ -542,23 +551,24 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     frames = fft_c2r_wrapper(xt, dim=-1, last_dim_size=n_fft)
     if normalized:
         frames = _ew.mul(frames, n_fft ** 0.5)
+    window = _frame_window(window, win_length, n_fft, frames)
     if window is not None:
         frames = _ew.mul(frames, window)                       # synthesis window
 
-    sig_len = (n_frames - 1) * hop_length + win_length
+    sig_len = (n_frames - 1) * hop_length + n_fft
     # overlap-add the windowed frames back into the signal
-    signal = _cnv.unfold_backward_wrapper(frames, [batch, sig_len], 1, win_length, hop_length)
+    signal = _cnv.unfold_backward_wrapper(frames, [batch, sig_len], 1, n_fft, hop_length)
     # window-energy envelope (sum of squared windows at each position) - torch.istft
     # divides by this so overlapping windows reconstruct unit gain.
     if window is not None:
         win_sq = _ew.mul(window, window)
     else:
-        win_sq = _nt.ones((win_length,), dtype=frames.nbx_dtype, device=frames.device)
-    win_sq_b = win_sq.reshape([1, 1, win_length])
-    win_sq_frames = _ew.mul(_nt.ones((batch, n_frames, win_length),
+        win_sq = _nt.ones((n_fft,), dtype=frames.nbx_dtype, device=frames.device)
+    win_sq_b = win_sq.reshape([1, 1, n_fft])
+    win_sq_frames = _ew.mul(_nt.ones((batch, n_frames, n_fft),
                                        dtype=frames.nbx_dtype, device=frames.device),
                         win_sq_b)
-    win_env = _cnv.unfold_backward_wrapper(win_sq_frames, [batch, sig_len], 1, win_length, hop_length)
+    win_env = _cnv.unfold_backward_wrapper(win_sq_frames, [batch, sig_len], 1, n_fft, hop_length)
     signal = _ew.div(signal, _ew.clamp(win_env, 1e-11, None))
 
     if center:
@@ -569,7 +579,7 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
         if length <= cur:
             signal = signal.narrow(-1, 0, length)
         else:
-            signal = constant_pad_nd(signal, [0, length - cur], 0.0)
+            signal = _shp.constant_pad_nd_wrapper(signal, [0, length - cur], 0.0)
     if squeezed:
         signal = signal.squeeze(0)
     return signal

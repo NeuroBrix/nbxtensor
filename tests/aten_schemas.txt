@@ -147,6 +147,7 @@ gt.Scalar: self other
 gt.Tensor: self other
 hardsigmoid: self
 hardswish: self
+histc: self bins min max
 im2col: self kernel_size dilation padding stride
 imag: self
 index.Tensor: self indices
@@ -233,6 +234,7 @@ new_empty: self size | dtype layout device pin_memory
 new_ones: self size | dtype layout device pin_memory
 new_zeros: self size | dtype layout device pin_memory
 nll_loss: self target weight reduction ignore_index
+nonzero: self
 norm.Scalar: self p
 norm.ScalarOpt_dim: self p dim keepdim
 norm.ScalarOpt_dim_dtype: self p dim keepdim | dtype

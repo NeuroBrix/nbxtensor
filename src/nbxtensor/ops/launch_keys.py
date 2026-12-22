@@ -557,13 +557,11 @@ def dft_c2r_launches(M: int, bins: int, N: int, native_bf16: bool) -> List[Launc
 def stft_launches(lead: int, length: int, n_fft: int, hop_length: Optional[int],
                   win_length: Optional[int], onesided: Optional[bool],
                   native_bf16: bool) -> List[Launch]:
-    """`stft_wrapper` on a signal of `lead` rows x `length` samples: frames of win_length every
-    hop_length (`unfold`, defaults n_fft // 4 and n_fft as the wrapper's), each zero-padded to
-    n_fft, then `fft_r2c_wrapper` over [lead x frames, n_fft] - `dft_r2c_launches`'s rule (a
+    """`stft_wrapper` on a signal of `lead` rows x `length` samples: frames of n_fft every
+    hop_length (`unfold`, default n_fft // 4 as the wrapper's; a shorter window is centred in its frame), then `fft_r2c_wrapper` over [lead x frames, n_fft] - `dft_r2c_launches`'s rule (a
     power-of-two n_fft runs the butterfly: no autotuned key)."""
     hop = (n_fft // 4) if hop_length in (None, 0) else int(hop_length)
-    win = n_fft if win_length in (None, 0) else int(win_length)
-    frames = (int(length) - win) // hop + 1
+    frames = (int(length) - int(n_fft)) // hop + 1
     return dft_r2c_launches(int(lead) * frames, int(n_fft),
                             True if onesided is None else bool(onesided), native_bf16)
 

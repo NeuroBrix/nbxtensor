@@ -1696,6 +1696,33 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
     return Tensor.from_numpy(counts)
 
 
+def histc_wrapper(x, bins: int = 100, min=0, max=0):
+    """aten::histc: how many elements of `x`, any shape, fall in each of `bins` equal bins over [min, max], in `x`'s
+    dtype. min == max asks for the range of `x` itself, one wider on each side when every element is the same."""
+    from nbxtensor._impl.ops.histc_op import histc_kernel
+    bins, low, high = int(bins), float(min), float(max)
+    if not x.is_floating_point():
+        _core.refuse_argument("histc", "self", x.nbx_dtype.name, "ATen counts floating point elements")
+    if bins <= 0:
+        _core.refuse_argument("histc", "bins", bins, "at least one bin is needed")
+    x = _core._ensure_cuda(x).contiguous()
+    n = x.numel()
+    if low == high and n > 0:
+        held = x.numpy()
+        low, high = float(held.min()), float(held.max())
+    if low == high:
+        low, high = low - 1.0, high + 1.0
+    if not (low < high and high - low < float("inf")):
+        _core.refuse_argument("histc", "range", (low, high), "it is a finite one, its lower end first")
+    if n == 0:
+        return _nt.zeros((bins,), dtype=x.dtype, device=x.device)
+    out = _nt.empty((bins,), dtype=x.dtype, device=x.device)
+    BLOCK, BINS_BLOCK = 256, 16
+    _core.set_device(x)
+    histc_kernel[(triton.cdiv(bins, BINS_BLOCK),)](x, out, low, high, n, bins, BINS_BLOCK=BINS_BLOCK, BLOCK_SIZE=BLOCK)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Sort (radix sort - complex, uses Triton radix sort kernels)
 # ---------------------------------------------------------------------------

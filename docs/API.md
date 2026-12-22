@@ -254,6 +254,8 @@ def cumsum(input, dim, *, dtype=None, out=None)
     # The running sum along `dim`, in `dtype` when given (op `cumsum`).
 def equal(input, other) -> "bool"
     # True when both have the same shape and entries (op `equal`).
+def histc(input, bins=100, min=0, max=0, *, out=None)
+    # How many entries of a floating point `input` fall in each of `bins` equal bins over [min, max], in `input`'s dtype; `max` itself is in the last bin, an entry outside in none. Equal ends ask for the range of `input` (op `histc`).
 def is_nonzero(input) -> "bool"
     # Whether a one-entry tensor's entry is non-zero; refused for any other size (op `is_nonzero`).
 def max(input, dim=None, keepdim=False, *, out=None)
@@ -262,6 +264,8 @@ def mean(input, dim=None, keepdim=False, *, dtype=None, out=None)
     # The mean of `input`'s entries along `dim`, computed in `dtype` when given (op `mean`).
 def min(input, dim=None, keepdim=False, *, out=None)
     # The smallest entry (`dim` None), or (values, indices) along `dim` (ops `min`, `minimum`).
+def nonzero(input, *, out=None, as_tuple=False)
+    # The coordinates of the non-zero entries, int64 [count, input.ndim], in row-major order (op `nonzero`).
 def norm(input, p="fro", dim=None, keepdim=False, out=None, dtype=None)
     # The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s), the input cast to `dtype` first when given (op `norm`).
 def numel(input) -> "int"
@@ -316,6 +320,8 @@ nt.bincount(a, minlength=9)
 nt.trace(a)
 nt.numel(a)
 nt.equal(a, a)
+nt.histc(a, 8, -1, 1)
+nt.nonzero(a)
 nt.is_nonzero(a)
 nt.atleast_1d(nt.sum(a))
 ```
@@ -2405,6 +2411,8 @@ def scatter_add_wrapper(input, dim: int, index, src)
     # Scatter add
 def index_add_wrapper(x, dim: int, index, source, alpha: float=1.0)
     # Index add
+def nonzero_wrapper(x)
+    # aten::nonzero: int64 [count, x.ndim], the coordinates of every non-zero element, row-major.
 def nonzero_1d_wrapper(mask, expected=None)
     # Ascending int64 indices of the True elements of a 1-D mask.
 def bucketize_wrapper(x, boundaries, out_int32: bool=False, right: bool=False)
@@ -3755,13 +3763,6 @@ def nll_loss_backward_kernel(out_grad_ptr, tgt_ptr, wgt_ptr, inp_grad_ptr, ignor
 
 ```python
 def nonzero_1d_kernel(mask_ptr, out_ptr, count_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.nonzero_op`
-
-```python
-def nonzero_kernel(inp, prefix_sum, out, n_elements, shape, ndim: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # Write indices of non-zero elements into output tensor.
 ```
 
 `nbxtensor.ops.ones_op`
