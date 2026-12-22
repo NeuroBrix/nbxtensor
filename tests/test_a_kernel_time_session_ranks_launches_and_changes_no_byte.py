@@ -81,7 +81,9 @@ def test_a_heavier_kernel_ranks_heavier_and_each_launch_is_counted_by_its_name()
     light = next(v for k, v in rows.items() if "spin_light" in k)
     heavy = next(v for k, v in rows.items() if "spin_heavy" in k)
     assert light[0] == 3 and heavy[0] == 3 and table.unsampled == 0
-    assert heavy[1] >= 50 * light[1], (light, heavy)
+    # 256 times the work; the light launch is mostly its fixed cost, which moves from run to run (on an M4 Pro the totals
+    # stood at 36 and 48 to 1 in 2 runs of 12): 10 to 1 says whose time is whose, a ratio of the two would not
+    assert heavy[1] >= 10 * light[1], (light, heavy)
     assert table.ranked()[0][0] == next(k for k in rows if "spin_heavy" in k)
     assert "a ranking" in table.format()
 

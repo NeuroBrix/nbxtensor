@@ -30,7 +30,7 @@ def _device():
     import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam
     try:
         DeviceAllocator.set_device(0)
-        _nt.zeros((1,), dtype=DType.float32, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float32)
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")
@@ -42,7 +42,7 @@ def test_a_pinned_host_buffer_is_released_only_after_the_queue_retired(monkeypat
     from nbxtensor._impl.ops import elementwise_wrappers as E
     rt = M.runtime()
     ptr = A.malloc_host_pinned(1 << 20)
-    x = T.from_numpy(np.ones(N, dtype=np.float32), device="cuda:0")
+    x = T.from_numpy(np.ones(N, dtype=np.float32))
     rt.sync()
     seen = []
     real = rt._unexpose

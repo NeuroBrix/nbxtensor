@@ -243,6 +243,7 @@ class SegmentPool:
         if entry is not None:
             dev, sz = entry
             self._native[dev].release(ptr, sz)
+            self.on_block(ptr, None, dev)        # a free block of a native pool is in no per-pointer table
             return sz
         blk = self.blocks[ptr]
         dev = blk[4]
@@ -298,6 +299,16 @@ class SegmentPool:
         """Every device the pool holds memory for: its Python free index, its native pools (`shared_native`, where the
         free index stays empty) and its expandable ranges."""
         return sorted(set(self.free) | set(self._native) | set(self.ranges))
+
+    def parks(self, dev: int) -> bool:
+        """Whether the pool holds memory on `dev` its owner could give back: free blocks, whichever index keeps them
+        (`free` or the native pool), or an expandable range."""
+        return self.free_block_count(dev) > 0 or bool(self.ranges.get(dev))
+
+    def free_block_count(self, dev: int) -> int:
+        """The free blocks on `dev`, those of its native pool included."""
+        native = self._native.get(dev)
+        return sum(len(ptrs) for ptrs in self.free.get(dev, {}).values()) + (native.block_count() if native else 0)
 
     def free_segments(self, dev: int) -> List[Tuple[int, int]]:
         """The wholly free segments on `dev`, largest first: (ptr, bytes)."""

@@ -948,8 +948,7 @@ class DeviceAllocator:
         DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
         # Diagnostic: how much live + how big the pool was at OOM time.
         live_now = DeviceAllocator._cuda_live_bytes.get(dev, 0)
-        per_dev = DeviceAllocator._POOL.free.get(dev, {})
-        pool_count = sum(len(ptrs) for ptrs in per_dev.values())
+        pool_count = DeviceAllocator._POOL.free_block_count(dev)
         pool_total = DeviceAllocator._POOL.mapped_cached_bytes(dev)
         read_ok = True
         try:
