@@ -5128,6 +5128,7 @@ def reset_announcements() -> None          # forget what has been said
 def arch_fingerprint() -> Optional[str]   # the architecture key a record is filed under: device.target_name(), None when the driver cannot say
 def key_of(at, args, kwargs) -> tuple     # the Autotuner's cache key for a call, as Autotuner.run forms it
 def capture() -> int                      # merge every selected config into the local artifact; the count merged
+def forget(qual: str, key: tuple) -> bool # drop one key's setting (one a launch refuses): `capture` never replaces it
 def note_timings(at, key: tuple, timings) -> None
     # keep a key's bench just measured: the best time, the second best and the margin between them
 def mark_unmeasured(at, key) -> None      # this tuner's choice for `key` was not a clean measurement (see above)

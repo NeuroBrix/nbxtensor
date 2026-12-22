@@ -208,10 +208,11 @@ class _NBXLaunch:
     def bind(self, g0, g1, g2, vals):
         """This launch resolved once by the active driver (`prepare_launch`), or None: a driver without one, or a launch
         it keeps live."""
-        from nbxtensor.backend.launcher import active_driver
+        from nbxtensor.backend.launcher import active_driver, refuse_a_wide_grid
         prepare = getattr(active_driver(), "prepare_launch", None)
         if prepare is None:
             return None
+        refuse_a_wide_grid(self.prep, (g0, g1, g2), self.prep.block, active_driver())
         return prepare(self.prep.function, (g0, g1, g2), self.prep.block, self.prep.shared, list(zip(self.kinds, vals)),
                        names=self.names, types=self.types, trailing=self.prep.trailing, **self.extra)
 
@@ -219,7 +220,8 @@ class _NBXLaunch:
             launch_md, enter_hook, exit_hook, *vals):
         # The stream is the CALLER's: the graph capture hands its own capture stream
         # because the recorded one may be the uncapturable legacy stream.
-        from nbxtensor.backend.launcher import active_driver
+        from nbxtensor.backend.launcher import active_driver, refuse_a_wide_grid
+        refuse_a_wide_grid(self.prep, (g0, g1, g2), self.prep.block, active_driver())
         # `trailing` travels with the PREPARATION, not with the recorded tuple:
         # it is what the compiled kernel declares beyond the call, so dropping
         # it here would replay a launch that binds fewer buffers than the kernel
