@@ -4935,6 +4935,28 @@ class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded ho
 The run-scoped stream (`rng_stream`, `rng_pin`) stays for the graphs' seeded draws; an application that holds its
 own draws holds a `Generator`.
 
+### 8.1 `nbxtensor.audio`: what a sound goes through before a model
+
+Two fixed filters, computed on the host (one sound, once, before the first launch): the same numbers on every backend,
+no kernel key. The answer is fp32, on the input's device. No parameter of a filter has a default: the caller states what
+the model's own preprocessing uses.
+
+```python
+nbxtensor.audio.resample(waveform, source_rate, target_rate, *, lowpass_filter_width, rolloff, method, beta=None)
+nbxtensor.audio.kaldi_fbank(waveform, *, sample_rate, mel_bins, frame_length_ms, frame_shift_ms, low_freq, high_freq,
+                            preemphasis, window, snip_edges, remove_dc_offset)
+
+sound_16k = nbxtensor.audio.resample(sound, 24000, 16000, lowpass_filter_width=6, rolloff=0.99, method="sinc_interp_hann")
+features = nbxtensor.audio.kaldi_fbank(sound_16k, sample_rate=16000, mel_bins=80, frame_length_ms=25.0,
+                                       frame_shift_ms=10.0, low_freq=20.0, high_freq=0.0, preemphasis=0.97, window="povey",
+                                       snip_edges=True, remove_dc_offset=True)
+```
+
+`resample` takes `[.., time]` and gives `[.., ceil(time * target_rate / source_rate)]`, the length torchaudio gives (its
+fp32 quotient past 2 ** 23 samples included). `kaldi_fbank` takes one sound `[time]` and gives `[frames, mel_bins]`: no
+dither, no energy column, the floor before the logarithm is fp32's epsilon. The mean of each bin, when a model
+wants it removed, is the caller's.
+
 ## 9. What v1 does not keep (rule 11), from today's code
 
 | today | where | v1 |

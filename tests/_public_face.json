@@ -17,6 +17,7 @@
   "argmin",
   "atleast_1d",
   "atleast_2d",
+  "audio",
   "baddbmm",
   "bernoulli",
   "bincount",
@@ -491,5 +492,9 @@
   "tiling_sizes",
   "unit_flash_takes",
   "without_matrix_unit"
+ ],
+ "nbxtensor.audio": [
+  "kaldi_fbank",
+  "resample"
  ]
 }

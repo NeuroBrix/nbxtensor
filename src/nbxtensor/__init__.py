@@ -43,7 +43,7 @@ _LAZY = {
     "fused_adaln_modulate": "nbxtensor.fused_ops",
 }
 
-_NAMESPACES = ("device", "errors", "inspect", "inspection", "interop", "io", "kernel_names", "linalg", "memory", "nn", "profile", "random", "shape", "tuning")
+_NAMESPACES = ("audio", "device", "errors", "inspect", "inspection", "interop", "io", "kernel_names", "linalg", "memory", "nn", "profile", "random", "shape", "tuning")
 
 __all__: list = ["Device", *_LAZY, *_NAMESPACES]
 
