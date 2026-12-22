@@ -45,6 +45,12 @@ RAISED = {
     'offset': [[4.4751, 4.7015, 4.413, 5.6772, 6.7892, 7.2667]],
 }
 
+MEL = {"sample_rate": 16000, "n_fft": 512, "win_length": 400, "hop_length": 160, "n_mels": 8, "f_min": 60.0,
+       "f_max": 7000.0}
+#: torchaudio.transforms.MelSpectrogram of the golden sound: its first two frames
+MEL_FRAMES = [[203.32587, 736.9317, 216.29185, 113.47266, 33.51532, 2.25908, 0.17726, 0.0944],
+              [218.10938, 1477.65918, 44.67378, 109.90873, 217.09976, 257.27551, 115.81109, 7.5853]]
+
 
 def _host(a):
     return nbxtensor.from_numpy(np.asarray(a), device="cpu")
@@ -177,3 +183,35 @@ def test_the_answer_lies_on_the_input_s_device():
         got = run(on_card)
         assert str(got.device) == str(on_card.device) and str(run(_host(x)).device) == str(_host(x).device)
         np.testing.assert_array_equal(got.numpy(), run(_host(x)).numpy())
+
+
+def test_the_mel_spectrogram_is_torchaudio_s():
+    got = audio.mel_spectrogram(_host(_golden_sound()), **MEL).numpy()
+    assert got.dtype == np.float32 and got.shape == (8, 5)
+    np.testing.assert_allclose(got[:, :2].T, MEL_FRAMES, rtol=2e-5, atol=2e-5)
+
+
+@pytest.mark.parametrize("n_fft,frames", [(512, 26), (511, 25)])
+def test_every_channel_has_its_own_spectrogram_and_a_chunk_edge_changes_nothing(n_fft, frames, monkeypatch):
+    x, mel = np.random.default_rng(5).uniform(-1, 1, (2, 3, 4000)).astype(np.float32), {**MEL, "n_fft": n_fft}
+    whole = audio.mel_spectrogram(_host(x), **mel).numpy()
+    assert whole.shape == (2, 3, 8, frames)
+    np.testing.assert_array_equal(whole[1, 2], audio.mel_spectrogram(_host(x[1, 2]), **mel).numpy())
+    monkeypatch.setattr(audio, "_CHUNK_BYTES", 8 * n_fft * 2)             # two frames a product
+    np.testing.assert_allclose(audio.mel_spectrogram(_host(x), **mel).numpy(), whole, rtol=1e-6)
+    assert audio.mel_spectrogram(_host(np.ones((0, 4000), np.float32)), **mel).shape == (0, 8, frames)
+
+
+@pytest.mark.parametrize("change,says", [
+    ({"n_fft": 0}, "n_fft"), ({"hop_length": 1.5}, "hop_length"), ({"n_mels": 0}, "n_mels"),
+    ({"win_length": 513}, "window of 513"), ({"f_max": 60.0}, "band"), ({"f_max": 8001.0}, "band"),
+    ({"f_min": -1.0}, "band")])
+def test_a_spectrogram_that_cannot_be_is_refused_by_name(change, says):
+    with pytest.raises(ValueError, match=says):
+        audio.mel_spectrogram(_host(np.ones(900, np.float32)), **{**MEL, **change})
+
+
+def test_a_sound_too_short_to_reflect_is_refused():
+    assert audio.mel_spectrogram(_host(np.ones(257, np.float32)), **MEL).shape == (8, 2)
+    with pytest.raises(ValueError, match="too short"):
+        audio.mel_spectrogram(_host(np.ones(256, np.float32)), **MEL)

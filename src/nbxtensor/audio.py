@@ -1,6 +1,7 @@
-"""Fixed filters a sound goes through before a model hears it: a change of sampling rate, a Kaldi log filterbank.
+"""Fixed filters a sound goes through before a model hears it: a change of sampling rate, a mel spectrogram, a Kaldi log
+filterbank.
 
-Neither is a network: a sound is read once, on the host, before the first launch. Both are computed there, in numpy, so
+None is a network: a sound is read once, on the host, before the first launch. All are computed there, in numpy, so
 every backend gives the same numbers and no kernel key is asked of a card; the answer is put on the input's device. The
 definitions are the public ones torchaudio follows (a windowed sinc evaluated at each output instant, Smith 2002;
 Kaldi's `compute-fbank-feats`), written from their formulas. No parameter of a filter has a default: a value nobody
@@ -12,7 +13,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-__all__ = ["kaldi_fbank", "resample"]
+__all__ = ["kaldi_fbank", "mel_spectrogram", "resample"]
 
 _METHODS = ("sinc_interp_hann", "sinc_interp_kaiser")
 _WINDOWS = ("povey", "hanning", "hamming", "rectangular")
@@ -94,6 +95,53 @@ def _filtered(sound: np.ndarray, filters: np.ndarray, reach: int, step: int) -> 
     rows = max(1, _CHUNK_BYTES // (4 * filters.shape[1]))
     return np.concatenate([(np.ascontiguousarray(windows[i:i + rows]) @ filters.T).ravel()
                            for i in range(0, len(windows), rows)])
+
+
+def _hertz_triangles(n_fft: int, sample_rate: float, n_mels: int, f_min: float, f_max: float) -> np.ndarray:
+    """[n_mels, n_fft // 2 + 1]: triangles whose corners are even on the HTK mel scale and whose sides are straight in
+    hertz, of height 1."""
+    corners = 700.0 * (np.exp(np.linspace(_mel(f_min), _mel(f_max), n_mels + 2) / 1127.0) - 1.0)[:, None]
+    at = np.linspace(0, sample_rate // 2, n_fft // 2 + 1)[None]
+    rise, fall = (at - corners[:-2]) / np.diff(corners[:-1], axis=0), (corners[2:] - at) / np.diff(corners[1:], axis=0)
+    return np.maximum(0.0, np.minimum(rise, fall))
+
+
+def mel_spectrogram(waveform, *, sample_rate: int, n_fft: int, win_length: int, hop_length: int, n_mels: int,
+                    f_min: float, f_max: float):
+    """The mel power spectrogram of `waveform` [.., time]: fp32 [.., n_mels, frames], on the input's device, no
+    logarithm taken; an even n_fft gives 1 + time // hop_length frames.
+
+    Frames of `n_fft` samples centred on each hop, the sound reflected at its ends, under a periodic Hann window of
+    `win_length` centred in the frame; the squared magnitude through HTK mel triangles between `f_min` and `f_max`
+    (hertz). A sound no longer than n_fft // 2 has nothing to reflect and is refused."""
+    name = "nbxtensor.audio.mel_spectrogram"
+    x = _host_samples("mel_spectrogram", waveform)
+    for label, value in (("sample_rate", sample_rate), ("n_fft", n_fft), ("win_length", win_length),
+                         ("hop_length", hop_length), ("n_mels", n_mels)):
+        if int(value) != value or value <= 0:
+            raise ValueError(f"{name}: {label} is a positive whole number, got {value!r}")
+    if win_length > n_fft:
+        raise ValueError(f"{name}: a window of {win_length} samples does not fit a frame of {n_fft}")
+    if not 0 <= f_min < f_max <= sample_rate / 2:
+        raise ValueError(f"{name}: the band {f_min} to {f_max} Hz does not lie within 0 to {sample_rate / 2} Hz")
+    half = n_fft // 2
+    if x.ndim == 0 or x.shape[-1] <= half:
+        raise ValueError(f"{name}: a sound of shape {tuple(x.shape)} is too short to reflect {half} samples")
+    window, left = np.zeros(n_fft), (n_fft - win_length) // 2
+    window[left:left + win_length] = np.hanning(win_length + 1)[:-1]
+    triangles = _hertz_triangles(n_fft, sample_rate, n_mels, f_min, f_max).T
+    out = np.empty((x.size // x.shape[-1], n_mels, 1 + (x.shape[-1] + 2 * half - n_fft) // hop_length), np.float32)
+    for row, sound in zip(out, x.reshape(-1, x.shape[-1])):
+        row[:] = _mel_frames(np.pad(sound, half, mode="reflect"), window, hop_length, triangles)
+    return _back(out.reshape(*x.shape[:-1], *out.shape[1:]), waveform)
+
+
+def _mel_frames(padded: np.ndarray, window: np.ndarray, hop: int, triangles: np.ndarray) -> np.ndarray:
+    frames = np.lib.stride_tricks.sliding_window_view(padded, len(window))[::hop]
+    rows = max(1, _CHUNK_BYTES // (8 * len(window)))
+    bands = [np.abs(np.fft.rfft(frames[i:i + rows] * window, axis=1)) ** 2 @ triangles
+             for i in range(0, len(frames), rows)]
+    return np.concatenate(bands).T
 
 
 def _mel(hertz):
