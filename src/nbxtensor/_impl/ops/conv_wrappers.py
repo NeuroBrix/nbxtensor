@@ -726,6 +726,12 @@ def _conv_reads_strided(x) -> bool:
     return len(st) == 4 and all(int(v) >= 0 for v in st) and (int(st[3]) == 1 or int(x.shape[3]) == 1)
 
 
+def aten_conv2d_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool = False):
+    """aten::conv2d. `groups` is its seventh argument, where `aten::convolution`'s (`conv2d_wrapper`) is `transposed`:
+    each operation's list is read at its own positions."""
+    return conv2d_wrapper(x, weight, bias, stride, padding, dilation, False, 0, groups, contract_half=contract_half)
+
+
 def conv2d_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1,

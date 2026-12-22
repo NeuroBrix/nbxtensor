@@ -466,9 +466,14 @@ def linalg_norm_wrapper(x, ord=None, dim=None, keepdim: bool = False, dtype=None
     return out
 
 
-def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False) :
-    """Vector norm - dispatches by ord to L0/L1/L2/Linf/Lp kernels. Triton kernel compute."""
+def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None) :
+    """Vector norm - dispatches by ord to L0/L1/L2/Linf/Lp kernels. Triton kernel compute. `dtype`: the input is cast
+    to it first and the norm carries it, as `aten::sum`'s."""
     import math as _math
+
+    dtype = _core._reduction_dtype("linalg_vector_norm", dtype)
+    if dtype is not None and x.nbx_dtype != dtype:
+        x = x.to(dtype)
 
     if dim is None:
         dim_list = list(range(x.ndim))

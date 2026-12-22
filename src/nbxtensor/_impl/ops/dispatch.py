@@ -93,11 +93,12 @@ def _meta_t(x):
 def _meta_contiguous(x, *args, **kwargs):
     return x.contiguous()
 
-def _meta_expand(x, size):
+def _meta_expand(x, size, implicit=False):
     """The graph's aten.expand, at the graph's size: one that does not broadcast the input is refused by name
     (`nbxtensor.shape.broadcast_strides`, the engine's `core/runtime/expand_size.py` rule), never replaced by the
     input's own extent - that repair hid every dimension frozen in a container on the Triton branch while the
-    PyTorch branch refused the same container."""
+    PyTorch branch refused the same container. `implicit` tells a derivative how the expand was written, never its
+    values."""
     return x.expand(*size) if isinstance(size, (list, tuple)) else x.expand(size)
 
 def _meta_expand_as(x, other):
@@ -828,9 +829,9 @@ def _build_op_map() -> Dict[str, Callable]:
         "batch_norm": _nbx_norm_wrappers.batch_norm_wrapper,
 
         # --- Softmax ---
-        "softmax": _nbx_attention_wrappers.softmax,
+        "softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
         "_softmax": _nbx_attention_wrappers.softmax,
-        "_safe_softmax": _nbx_attention_wrappers.softmax,
+        "_safe_softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
         "log_softmax": _nbx_attention_wrappers.log_softmax,
         "_log_softmax": _nbx_attention_wrappers.log_softmax,
 
@@ -891,7 +892,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "max_pool3d_with_indices": _nbx_conv_wrappers.max_pool3d_with_indices_wrapper,
 
         # --- Conv ---
-        "conv2d": _nbx_conv_wrappers.conv2d_wrapper,
+        "conv2d": _nbx_conv_wrappers.aten_conv2d_wrapper,
         "convolution": _nbx_conv_wrappers.conv2d_wrapper,
         "conv1d": _nbx_conv_wrappers.conv1d_wrapper,
         "conv_transpose1d": _nbx_conv_wrappers.conv_transpose1d_wrapper,
