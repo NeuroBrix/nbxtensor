@@ -21,6 +21,8 @@ from nbxtensor.backend import frozen_plan as R
 
 
 class _Driver:
+    grid_count_bits = grid_item_bits = None        # a dispatch wider than any grid
+
     def __init__(self):
         self.calls = []
 

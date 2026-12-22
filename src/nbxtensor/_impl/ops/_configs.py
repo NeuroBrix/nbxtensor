@@ -254,10 +254,14 @@ def _announce_first_sweep(tuned):
             else:
                 result = original(*args, **kwargs)
         except Exception as exc:
-            refused = every_candidate_refused(tuned, key, exc)
-            if refused is not None:
-                raise refused from exc
-            raise
+            if not _census.active() and not _confirm and _kept_setting_refused(tuned, key, exc, sweeps):
+                before, sweeps = _forget_refused(tuned, key, exc, args, kwargs, _census), True
+                result = _sweep_again(tuned, key, launch, args, kwargs)
+            else:
+                refused = every_candidate_refused(tuned, key, exc)
+                if refused is not None:
+                    raise refused from exc
+                raise
         if sweeps and len(cache) > before:
             if _census.active():
                 # THE DOOR: a shadow benches nothing, so a grown tuner cache here means a
@@ -284,6 +288,54 @@ def _announce_first_sweep(tuned):
 
     tuned.run = run_with_notice
     return tuned
+
+
+def _kept_setting_refused(tuned, key, exc: BaseException, swept: bool) -> bool:
+    """Whether the launch just refused for its width (`LaunchTooWide`) took a setting KEPT from before - the user's
+    replay cache, Triton's own file, a smaller launch of the same key in this process - and not the outcome of a sweep
+    just run, which excludes such a candidate itself: when that one is refused, every candidate is. `swept`: the key was
+    not held when the call began."""
+    from nbxtensor.ops.autotune_refusals import all_refused
+    if not isinstance(exc, _errors.LaunchTooWide) or key is None or key not in tuned.cache or len(tuned.configs) < 2:
+        return False
+    if not swept:
+        return True
+    only_one = len(getattr(tuned, "_nbx_pruned", None) or ()) == 1
+    timings = getattr(tuned, "configs_timings", None)
+    return not only_one and bool(timings) and not all_refused(timings)
+
+
+def _forget_refused(tuned, key, exc: BaseException, args, kwargs, census) -> int:
+    """The kept setting of `key`, refused at launch, thrown away - from the tuner and from the user's replay cache -
+    and said. The directory is asked again: a setting it serves for the key IS the certificate, never thrown away, and
+    its refusal is raised by name. The number of keys the tuner holds without it."""
+    from nbxtensor.ops import autotune_cache as _atc
+    kept = tuned.cache.pop(key)
+    qual = _atc.qual_of(tuned)
+    _atc.forget(qual, key)
+    _resolve_key(tuned, args, kwargs, census, False)
+    if key in tuned.cache:
+        raise _errors.LaunchTooWide(f"{exc} - the setting is the certified one of {qual} at key {key} ({kept}): the "
+                                    f"certificate does not fit this launch") from exc
+    _log.warning(f"[autotune] {qual} at key {key}: the kept setting ({kept}) is refused at launch and thrown away, the "
+                 f"key is swept again. {exc}")
+    return len(tuned.cache)
+
+
+def _sweep_again(tuned, key, launch, args, kwargs):
+    """The launch of a key whose kept setting was thrown away: measured on this very launch, never read back from
+    Triton's own file of timings, which holds the refused setting as the fastest."""
+    reads_file, tuned.cache_results = getattr(tuned, "cache_results", False), False
+    try:
+        with _slab.unmeasured():
+            return launch(*args, **kwargs)
+    except Exception as exc:
+        refused = every_candidate_refused(tuned, key, exc)
+        if refused is not None:
+            raise refused from exc
+        raise
+    finally:
+        tuned.cache_results = reads_file
 
 
 def every_candidate_refused(tuned, key, exc: BaseException):
