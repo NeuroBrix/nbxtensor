@@ -174,7 +174,8 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
     current, real_set, real_from = [0], DeviceAllocator.set_device, Tensor.from_numpy
 
     def set_device(d):
-        real_set(d)
+        if int(d) not in (98, 99):                                         # the ordinals this test invents, below: a
+            real_set(d)                                                    # caller restoring one touches no card
         current[0] = int(d)
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(set_device))
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: current[0]))   # what an upload asks
@@ -220,7 +221,8 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
     for a in range(0, prompt, chunk):
         memo = {}
         for layer in range(LAYERS):
-            cache.prefill(layer, real_from(k[:, :, a:a + chunk]), real_from(v[:, :, a:a + chunk]))
-            chunk_attention(cache, layer, real_from(q[:, :, a:a + chunk]), a, HK, D ** -0.5, 0.0, memo)
+            q_c, k_c, v_c = (real_from(x[:, :, a:a + chunk], device=0) for x in (q, k, v))   # the caller's, on its card
+            cache.prefill(layer, k_c, v_c)
+            chunk_attention(cache, layer, q_c, a, HK, D ** -0.5, 0.0, memo)
     assert cache.spilled > 0 and spilled_uploads and wanted
     assert all(u == wanted[0] for u in spilled_uploads), spilled_uploads[:6]
