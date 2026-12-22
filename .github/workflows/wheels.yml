@@ -49,6 +49,19 @@ jobs:
           sccache: "false"
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment || '' }}
+      - name: The wheel's module is compiled from this checkout's native source
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check numpy pyyaml
+          python -m pip install --disable-pip-version-check --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          python - "$GITHUB_WORKSPACE" <<'PY'
+          import pathlib, sys
+          from nbxtensor._native_loader import load_native, native_source_fingerprint
+          carried, source = load_native().SOURCE_FINGERPRINT, native_source_fingerprint(pathlib.Path(sys.argv[1], "native"))
+          print("module", carried, "source", source)
+          sys.exit(carried != source)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.arch }}
