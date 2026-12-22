@@ -5,7 +5,7 @@ masked row - a silent zero for a row that reads keys. A row that reads no key at
 import numpy as np
 import pytest
 
-from nbxtensor import Tensor, device
+from nbxtensor import DType, Tensor, device
 from nbxtensor._impl.ops import attention_wrappers as A
 from nbxtensor.backend import launcher
 
@@ -23,16 +23,17 @@ def _mask(kind):
     return out
 
 
-@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+@pytest.mark.parametrize("dtype", [DType.float16, DType.float32, DType.bfloat16], ids=["fp16", "fp32", "bf16"])
 @pytest.mark.parametrize("route", ["unit", "dot", "math"])
 @pytest.mark.parametrize("kind", ["window", "left padding", "a row with no key"])
 def test_a_row_whose_first_keys_are_masked_reads_the_others(kind, route, dtype, monkeypatch):
     if device.count() == 0:
         pytest.skip("needs a GPU device: none visible on this host")
     rng = np.random.default_rng(11)
-    q, k, v = (rng.standard_normal((1, h, t, D)).astype(dtype) for h, t in ((H, TQ), (HK, TK), (HK, TK)))
     up = lambda a: Tensor.from_numpy(np.ascontiguousarray(a), device=0)
-    qt, kt, vt = up(q), up(k), up(v)
+    qt, kt, vt = (up(rng.standard_normal((1, h, t, D)).astype(np.float32)).to(dtype)
+                  for h, t in ((H, TQ), (HK, TK), (HK, TK)))
+    q, k, v = (t.to(DType.float32).numpy() for t in (qt, kt, vt))              # the values as `dtype` holds them
     if route == "unit" and A._lk.unit_flash(D, qt._dtype, kt._dtype, vt._dtype) is None:
         pytest.skip("the profile declares no matrix unit for these operands")
     if route == "dot":
@@ -44,7 +45,7 @@ def test_a_row_whose_first_keys_are_masked_reads_the_others(kind, route, dtype, 
     got, lse = A.scaled_dot_product_attention_wrapper(qt, kt, vt, attn_mask=mask, scale=scale, k_pre_transposed=False,
                                                       return_lse=True)
     launcher.drop_op_plans()
-    got, lse = got.numpy()[0].astype(np.float64), lse.numpy()[0].astype(np.float64)
+    got, lse = got.to(DType.float32).numpy()[0].astype(np.float64), lse.numpy()[0].astype(np.float64)
     reads = ok.any(-1)
     for h in range(H):
         kh, vh = (x[0, h // (H // HK)].astype(np.float64) for x in (k, v))

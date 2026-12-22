@@ -23,6 +23,18 @@ FIXTURE = Path(__file__).with_name("_device_dicts_on_main_50597afcc7a3.json")
 MAIN = json.loads(FIXTURE.read_text())["capabilities"]
 
 
+@pytest.fixture(autouse=True)
+def _the_card_s_own_profile_comes_back():
+    """`resolve` leaves the last capability it resolved in force: a later test of the same process ran its kernels on
+    a V100 under the dict of an Intel class (no matrix unit, so another flash route and another tile)."""
+    from nbxtensor._impl.ops import _configs
+    held = [(d, dict(d)) for d in (_configs._ACTIVE_PROFILE, _configs._DEVICE_FACTS)]
+    yield
+    for d, before in held:
+        d.clear()
+        d.update(before)
+
+
 def test_the_fixture_was_recorded_on_main_for_every_capability_listed_today():
     """Every capability a device file lists today is in main's fixture, and each resolved to a dict on main."""
     listed = set(listed_capabilities())

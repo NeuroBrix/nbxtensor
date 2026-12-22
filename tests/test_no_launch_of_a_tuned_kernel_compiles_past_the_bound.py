@@ -89,14 +89,14 @@ class _Compiled(Exception):
 
 
 def _launcher_stood_in(monkeypatch):
-    import triton.runtime.jit as J
     from nbxtensor.backend import launcher as L
     from nbxtensor.backend import runtime as RT
     cache = {}
     monkeypatch.setattr(L._triton_floor, "ensure", lambda: None)
     monkeypatch.setattr(L, "_binder", lambda k: (cache, None, None))
     monkeypatch.setattr(L, "_bind", lambda k, a, kw: (dict(kw), {}, (kw.get("BLOCK"),), {}))
-    monkeypatch.setattr(J, "compute_cache_key", lambda kc, spec, opts: ("key",) + tuple(spec))
+    # the launcher's own copy, kept from the process's first real launch: Triton's module is not read again
+    monkeypatch.setattr(L, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: ("key",) + tuple(spec))
     monkeypatch.setattr(RT, "_cached_device_idx", lambda: 0)
 
     def compile_(*a):
