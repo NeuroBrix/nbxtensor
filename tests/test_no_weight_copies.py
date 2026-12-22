@@ -58,6 +58,12 @@ def _d2h(t):
     return np.frombuffer(bytes(buf), dtype=dt).copy()
 
 
+@pytest.fixture(autouse=True)
+def _copies_pass_the_launcher(native_paths_stepped_aside):
+    """`_Count` sees the copies the Python launcher runs; the native copy of a strided tensor would pass it by, and
+    every "no copy" below would hold whatever the wrappers did."""
+
+
 class _Count:
     """Copy-kernel launches through the NeuroBrix launcher during a block."""
     def __init__(self):
