@@ -142,22 +142,29 @@ class WindowedOracle:
 
 class RowWindowedOracle:
     """The float64 reference on row windows of an output whose rows are its second-to-last axis (a product's [M, N] or
-    [B, M, N], an attention's [B, H, Tq, D], a row op's [rows, feat]); measured on those rows only."""
+    [B, M, N], an attention's [B, H, Tq, D], a row op's [rows, feat]); measured on those rows only. A row REDUCTION's
+    output is one value a row ([rows]): its rows are the LAST axis (`row_axis=-1`)."""
 
-    def __init__(self, blocks, m):
-        self.blocks = blocks                              # [((r0, r1), float64 array [..., r1-r0, N])]
+    def __init__(self, blocks, m, row_axis: int = -2):
+        if row_axis not in (-1, -2):
+            raise ValueError(f"a row window cuts the last or the second-to-last axis, not {row_axis}")
+        self.blocks = blocks                              # [((r0, r1), float64 array [..., r1-r0, N] or [r1-r0])]
+        self.row_axis = row_axis
         self.describe = (f"on {len(blocks)} row window(s) of the output (" +
                          "; ".join(f"rows {r0}-{r1}" for (r0, r1), _ in blocks) + f") of {m} rows")
 
+    def _cut(self, rank: int, r0: int, r1: int) -> tuple:
+        tail = (slice(r0, r1),) if self.row_axis == -1 else (slice(r0, r1), slice(None))
+        return (slice(None),) * (rank - len(tail)) + tail
+
     def slices(self, out):
         for (r0, r1), ref in self.blocks:
-            yield out[..., r0:r1, :], ref
+            yield out[self._cut(np.ndim(out), r0, r1)], ref
 
     def device_slices(self, t):
         """The same row windows, cut on the tensor where it lives, whatever its rank."""
         for (r0, r1), ref in self.blocks:
-            cut = t[(slice(None),) * (len(tuple(t.shape)) - 2) + (slice(r0, r1), slice(None))]
-            yield materialise(cut), ref
+            yield materialise(t[self._cut(len(tuple(t.shape)), r0, r1)]), ref
 
 
 class HostWindows:
@@ -359,18 +366,29 @@ def rownorm_oracle(x, w, b, layer: bool, round_to: Optional[str] = None) -> Call
     return _by_rows(rows, x.shape[-2], x.shape[-1])
 
 
-def row_reduce_oracle(x, red: str) -> Callable[[], np.ndarray]:
-    """The reference of a row reduction ("mean", "sum" or "amax") of x [rows, feat], a window of rows at a time."""
+def row_reduce_oracle(x, red: str) -> Callable[[], Any]:
+    """The reference of a row reduction ("mean", "sum" or "amax") of x [rows, feat]: whole while the input in float64
+    fits `ORACLE_MAX_MACS` bytes, else on three row windows (`row_windows`: the first, the middle and the last rows) of
+    the output, which is then measured on those rows only, cut on the device (`RowWindowedOracle`, `row_axis=-1`).
+
+    Whole, a reduction of the MoE combine (rows = tokens x hidden, up to 537 million on a 32 GB V100) cost the
+    certifier its whole output across to the host in float64 for EACH of its 24 candidates: 230 s of a 243 s key whose
+    kernel runs in 21 ms (r5, 2026-12-21). The windows are the ones every other row-wise reference already takes."""
     m, n = x.shape[-2], x.shape[-1]
     op = {"mean": np.mean, "sum": np.sum, "amax": np.max}[red]
+    step = max(1, ORACLE_MAX_MACS // (8 * max(1, n)))          # a slice of ORACLE_MAX_MACS bytes in float64
 
-    def run():
-        out = np.empty(m, dtype=np.float64)
-        step = max(1, ORACLE_MAX_MACS // (8 * max(1, n)))      # a window of ORACLE_MAX_MACS bytes in float64
-        for r0 in range(0, m, step):
-            out[r0:r0 + step] = op(f64(x[r0:r0 + step, :]), axis=-1)
+    def rows(r0: int, r1: int) -> np.ndarray:
+        out = np.empty(r1 - r0, dtype=np.float64)
+        for s0 in range(r0, r1, step):
+            s1 = min(r1, s0 + step)
+            out[s0 - r0:s1 - r0] = op(f64(x[s0:s1, :]), axis=-1)
         return out
-    return run
+
+    wins = row_windows(m, n, 8)
+    if wins is None:
+        return lambda: rows(0, m)
+    return lambda: RowWindowedOracle([((r0, r1), rows(r0, r1)) for (r0, r1) in wins], m, row_axis=-1)
 
 
 def groupnorm_oracle(x, w, b) -> Callable[[], Any]:
