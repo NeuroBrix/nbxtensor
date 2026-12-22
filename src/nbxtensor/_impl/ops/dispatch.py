@@ -13,21 +13,11 @@ Dependencies: wrappers.py, Tensor. Used exclusively in --triton mode.
 
 
 from typing import Optional, Callable, Dict
-import os
 import triton
 
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.shape import view_strides
+from nbxtensor.shape import view_shape, view_strides
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
-
-# Diagnostic (default-off): log when the metadata expand/view runtime-resolution
-# fixes actually fire. Used for R23 footprint screening (does a fix fire on a
-# build==runtime model like an LLM?). Zero cost when unset.
-_META_RESOLVE_DEBUG = os.environ.get("NBX_DEBUG_META_RESOLVE")
-def _meta_resolve_log(msg):
-    if _META_RESOLVE_DEBUG:
-        import sys
-        sys.stderr.write(f"[META_RESOLVE] {msg}\n")
 
 _OP_MAP: Optional[Dict[str, Callable]] = None
 
@@ -66,120 +56,21 @@ def _tensor_to_int_or_none(val):
 # METADATA OPS - pure Python, Tensor methods, CPU stride math
 # ============================================================================
 
-def _report_invented_shape(x, shape):
-    """Report-only twin of the instrument in `metadata_ops._reshape`, at MODE 2's site.
-
-    Step one of the maintainer's two-step decision (2026-09-24): know which containers a refusing
-    reshape would reject before writing the refusal. The first instrument sat in the compiled
-    op set, which a `--modes triton,triton-sequential` census never enters, so it could not
-    fire (a Kokoro-82M census with it set never created the file). `NBX_RESHAPE_REPORT=<file>`
-    appends one record per call whose target has no -1 and whose element count does not match
-    the input: an INVENTED shape. A -1 target is an inference and is not recorded. A 1-D
-    target is not exempt, because `Tensor.view` does not validate numel. The call has no
-    op uid here, so a record carries shapes, not a uid. Default off, one env lookup per call,
-    no behaviour change."""
-    rep = os.environ.get("NBX_RESHAPE_REPORT")
-    if not rep or -1 in shape:
-        return
-    numel = 1
-    for d in x.shape:
-        numel *= d
-    target = 1
-    for d in shape:
-        target *= d
-    if numel == target:
-        return
-    try:
-        import json
-        with open(rep, "a") as fh:
-            json.dump({
-                "model": os.environ.get("NBX_RESHAPE_REPORT_MODEL", ""),
-                "site": "dispatch._resolve_view_shape",
-                "op_uid": "",
-                "in_shape": [int(d) for d in x.shape],
-                "in_numel": int(numel),
-                "target": [int(d) for d in shape],
-                "target_numel": int(target),
-                "ratio": (numel / target) if target else None,
-            }, fh)
-            fh.write("\n")
-    except Exception:
-        pass          # an instrument must never change the run it measures
-
-
-def _resolve_view_shape(x, shape):
-    """Reconcile a build-baked view/reshape shape with the runtime numel.
-
-    Tensor.view does NOT validate numel - it re-strides blindly over the same
-    data_ptr, so a baked build dim that differs at runtime becomes a silent
-    out-of-bounds view (not an error, unlike torch). The graph bakes build-time
-    shapes; a variable-length model's runtime numel can differ (Kokoro predictor
-    view::9: input [1,640,14], baked shape [1,640,23]). Mirror of compiled_ops.py
-    view_or_reshape's -1 inference: when the baked product mismatches the input
-    numel, infer the single changed dim, preferring the axis whose inferred size
-    matches the input's actual dim there. Bit-identical when product == numel
-    (build==runtime) → returns the shape unchanged. Returns a list.
-    """
-    shape = list(shape)
-    _report_invented_shape(x, shape)
-    if -1 in shape or len(shape) < 2:
-        return shape  # explicit infer dim, or scalar/1D - view handles it
-    numel = 1
-    for d in x.shape:
-        numel *= d
-    prod = 1
-    for d in shape:
-        prod *= d
-    if prod == numel:
-        return shape  # exact (build==runtime) - no change, byte-identical
-    # numel mismatch: collect positions whose -1 inference divides evenly
-    candidates = []
-    for i in range(len(shape)):
-        rest = 1
-        for j, d in enumerate(shape):
-            if j != i:
-                rest *= d
-        if rest > 0 and numel % rest == 0:
-            candidates.append((i, numel // rest))
-    if not candidates:
-        return shape  # unresolvable (≥2 dims changed) - leave to caller
-    _orig = tuple(shape)
-    # prefer the axis whose inferred size matches the input's actual dim
-    for i, inferred in candidates:
-        if i < len(x.shape) and inferred == x.shape[i]:
-            shape[i] = inferred
-            _meta_resolve_log(f"view infer: in={tuple(x.shape)} baked={_orig} -> {tuple(shape)} (axis {i}, match)")
-            return shape
-    i, inferred = candidates[0]
-    shape[i] = inferred
-    _meta_resolve_log(f"view infer: in={tuple(x.shape)} baked={_orig} -> {tuple(shape)} (axis {i}, first)")
-    return shape
-
-
 def _meta_view(x, shape):
     """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included - the
     graph was built under ATen, where this op copies nothing. `Tensor.view` copies a non-contiguous input, and
-    mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28)."""
-    if isinstance(shape, (list, tuple)):
-        shape = tuple(_resolve_view_shape(x, shape))
-    else:
-        shape = (shape,)
+    mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28).
+    The graph's shape is taken as it is: one of another element count is refused by name
+    (`nbxtensor.shape.view_shape`), never re-guessed from the input."""
+    shape = view_shape(x.numel(), shape if isinstance(shape, (list, tuple)) else (shape,))
     if not x.is_contiguous():
-        if -1 in shape:
-            known = 1
-            for s in shape:
-                if s != -1:
-                    known *= s
-            shape = tuple(x.numel() // known if s == -1 else s for s in shape)
         strides = view_strides(tuple(x.shape), tuple(x.stride()), shape)
         if strides is not None:
             return x.as_strided(shape, tuple(strides))
     return x.view(*shape)
 
 def _meta_reshape(x, shape):
-    if isinstance(shape, (list, tuple)):
-        return x.reshape(*_resolve_view_shape(x, shape))
-    return x.reshape(shape)
+    return x.reshape(*shape) if isinstance(shape, (list, tuple)) else x.reshape(shape)
 
 def _meta_flatten(x, start_dim=0, end_dim=-1):
     return x.flatten(start_dim, end_dim)
@@ -203,21 +94,10 @@ def _meta_contiguous(x, *args, **kwargs):
     return x.contiguous()
 
 def _meta_expand(x, size):
-    # Multi-resolution fix - mirror of compiled_ops.py _make_expand. The graph
-    # bakes build-time expand sizes; at runtime a variable-length model's actual
-    # input dim can differ (Kokoro predictor: d.T seq 23->14, alignment frames
-    # 34->62). expand can only broadcast from 1, so when the input's actual dim is
-    # non-1 and differs from the baked target, the actual dim is the only valid
-    # size - use it. Bit-identical for build==runtime models (actual == target →
-    # no override); restores R30 parity with compiled.
-    if isinstance(size, (list, tuple)) and len(size) == len(x.shape):
-        new_size = list(size)
-        for i, (actual, target) in enumerate(zip(x.shape, size)):
-            if actual != 1 and actual != target and target != -1:
-                new_size[i] = actual
-        if _META_RESOLVE_DEBUG and new_size != list(size):
-            _meta_resolve_log(f"expand override: in={tuple(x.shape)} baked={tuple(size)} -> {tuple(new_size)}")
-        return x.expand(*new_size)
+    """The graph's aten.expand, at the graph's size: one that does not broadcast the input is refused by name
+    (`nbxtensor.shape.broadcast_strides`, the engine's `core/runtime/expand_size.py` rule), never replaced by the
+    input's own extent - that repair hid every dimension frozen in a container on the Triton branch while the
+    PyTorch branch refused the same container."""
     return x.expand(*size) if isinstance(size, (list, tuple)) else x.expand(size)
 
 def _meta_expand_as(x, other):
