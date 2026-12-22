@@ -596,6 +596,9 @@ def test_a_number_beside_a_tensor_and_a_repeat_of_no_axis():
     repeat = resolve_op("repeat_interleave")
     assert np.array_equal(_n(repeat(_t(IDS), 2)), IDS.repeat(2)) and np.array_equal(_n(repeat(_t(IDS), 2, 1)), IDS.repeat(2, 1))
     assert np.array_equal(_n(repeat(_t(IDS), _t(np.array([1, 0, 2, 1], np.int64)))), IDS.repeat([1, 0, 2, 1]))
+    wide = np.arange(6, dtype=np.int64).reshape(2, 3)
+    for dim in (1, -1):                                        # along the named axis, and not the first
+        assert np.array_equal(_n(repeat(_t(wide), _t(np.array([2, 0, 1], np.int64)), dim)), wide.repeat([2, 0, 1], 1))
 
 
 @card
