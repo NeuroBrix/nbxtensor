@@ -22,8 +22,11 @@ Rewrite the names after a torch upgrade: python tests/test_a_handler_takes_its_g
 """
 import ast
 import dis
+import importlib.util
 import inspect
 import os
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -155,10 +158,15 @@ def test_an_overload_told_apart_by_value_does_not_fit_and_exists():
 
 
 def test_the_names_are_torch_s():
-    torch = pytest.importorskip("torch", reason="the schemas are torch's: not installed here")
-    if not torch.__version__.startswith(SCHEMA_TORCH):
-        pytest.skip(f"the names are torch {SCHEMA_TORCH}'s, this is {torch.__version__}")
-    assert SCHEMAS.read_text() == _written(_overloads())
+    """Read in a child process: the suite's own process never holds torch."""
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("the schemas are torch's: not installed here")
+    child = subprocess.run([sys.executable, __file__, "--print"], capture_output=True, text=True, timeout=300)
+    assert child.returncode == 0, child.stderr[-2000:]
+    version, _, names = child.stdout.partition("\n")
+    if not version.startswith(SCHEMA_TORCH):
+        pytest.skip(f"the names are torch {SCHEMA_TORCH}'s, this is {version}")
+    assert SCHEMAS.read_text() == names
 
 
 def unread(handler):
@@ -672,4 +680,8 @@ def test_equal_keys_keep_their_order_when_sorted():
 
 
 if __name__ == "__main__":
-    SCHEMAS.write_text(_written(_overloads()))
+    names = _written(_overloads())
+    if "--print" in sys.argv:
+        print(sys.modules["torch"].__version__, names, sep="\n", end="")
+    else:
+        SCHEMAS.write_text(names)

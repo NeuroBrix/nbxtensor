@@ -334,12 +334,12 @@ def test_every_op_map_product_entry_takes_the_keyword():
         assert p is not None and p.default is False, name
 
 
-def test_the_meta_attention_forwards_the_argument_beside_the_k_layout(monkeypatch):
+def test_the_fused_attention_forwards_the_argument_beside_the_k_layout(monkeypatch):
     from nbxtensor._impl.ops import attention_wrappers as A, dispatch as D
     seen = []
     monkeypatch.setattr(A, "scaled_dot_product_attention_wrapper", lambda *a, **kw: seen.append(kw))
-    D._meta_sdpa_efficient("q", "k", "v", None, False, 0.0, True, None, k_pre_transposed=True, contract_half=True)
-    D._meta_sdpa_efficient("q", "k", "v")
+    D._sdpa_efficient("q", "k", "v", None, False, 0.0, True, k_pre_transposed=True, contract_half=True)
+    D._sdpa_efficient("q", "k", "v")
     assert [(s["k_pre_transposed"], s["contract_half"]) for s in seen] == [(True, True), (None, False)]
 
 

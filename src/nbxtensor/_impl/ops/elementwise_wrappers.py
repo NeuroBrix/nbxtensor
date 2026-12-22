@@ -2048,7 +2048,7 @@ def bernoulli_wrapper(x, p=None, *, generator=None) :
     _rnd._launch_state_rng(rand_state_kernel, temp, n, stateless_kernel=rand_kernel)
     # rand < p gives 1, else 0
     chance = x if p is None else p
-    output.copy_(lt(temp, chance.float() if isinstance(chance, Tensor) else float(chance)).to(output.dtype))
+    output.copy_(lt(temp, float(chance) if isinstance(chance, (int, float)) else chance.float()).to(output.dtype))
     return output
 
 
