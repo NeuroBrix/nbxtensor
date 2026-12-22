@@ -150,6 +150,7 @@
   "var",
   "view_as_complex",
   "view_as_real",
+  "vision",
   "where",
   "zeros",
   "zeros_like"
@@ -501,5 +502,8 @@
   "kaldi_fbank",
   "mel_spectrogram",
   "resample"
+ ],
+ "nbxtensor.vision": [
+  "resize_bicubic"
  ]
 }

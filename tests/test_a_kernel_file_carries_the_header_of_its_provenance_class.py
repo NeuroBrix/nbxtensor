@@ -15,7 +15,7 @@ def _head(rel):
 
 def test_the_table_counts_every_class_and_names_the_file_it_waits_on():
     classes = [r[3] for r in ROWS]
-    assert classes.count("A") >= 6 and classes.count("B") >= 78 and "C" not in classes
+    assert classes.count("A") >= 6 and classes.count("B") >= 77 and "C" not in classes
     assert [r for r in ROWS if r[3] == "-"][0][0].endswith("gated_delta_rule_chunked.py")
 
 

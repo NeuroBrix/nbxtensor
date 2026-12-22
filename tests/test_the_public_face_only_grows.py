@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORDED = json.loads((ROOT / "tests" / "_public_face.json").read_text())
 FACES = ["nbxtensor", "nbxtensor.functional", "nbxtensor.nn.functional", "nbxtensor.linalg", "nbxtensor.memory",
          "nbxtensor.dtype", "nbxtensor.random", "nbxtensor.io", "nbxtensor.quant", "nbxtensor.interop",
-         "nbxtensor.tuning", "nbxtensor.audio"]
+         "nbxtensor.tuning", "nbxtensor.audio", "nbxtensor.vision"]
 NAMESPACES = {"linalg", "nn", "random"}           # the top level's sub-namespaces, documented as namespaces
 
 

@@ -9,6 +9,7 @@ import pytest
 
 import nbxtensor
 from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor.ops import launch_keys
 from nbxtensor.tensor import Tensor
 from nbxtensor.tuning import resolve_op
 
@@ -159,6 +160,16 @@ def test_a_window_shorter_than_the_frame_is_centred_in_it():
     back = resolve_op("istft")(centred, 16, 2, 8, _t(np.hanning(10)[1:9].astype(np.float32)), True)
     np.testing.assert_allclose(back.numpy(), x, atol=1e-5)
     assert tuple(resolve_op("istft")(centred, 16, 2, 8, None, True, length=70).shape) == (70,)
+
+
+@pytest.mark.parametrize("length,n_fft,hop,window", [(64, 12, 4, 8), (64, 12, 4, 12), (50, 12, None, 5)])
+def test_the_keys_of_a_transform_count_the_frames_it_computes(length, n_fft, hop, window):
+    """The kernel key of an stft is its product's, whose rows are the frames: whole frames of n_fft, whatever the
+    window's length."""
+    x = _t(np.random.default_rng(5).normal(size=(2, length)).astype(np.float32))
+    frames = resolve_op("stft")(x, n_fft, hop, window, None, False, True, True).shape[-1]
+    assert launch_keys.stft_launches(2, length, n_fft, hop, window, True, False) \
+        == launch_keys.dft_r2c_launches(2 * frames, n_fft, True, False) != []
 
 
 def test_the_public_doors_are_the_operations():

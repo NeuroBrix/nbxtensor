@@ -1896,6 +1896,7 @@ def range_reclaimable(pool: SegmentPool, dev: int) -> List[Tuple[Range, int]]
 `nbxtensor.inspect` - shadow-device simulation and virtual-memory replay probes
 
 ```python
+# nbxtensor.inspect
 def enable_shadow_devices(device_count: int = 1) -> None
     # Turn this process into a shadow of `device_count` devices: no device memory, no launch, no value; idempotent; refused (`DevicesVisible`) while the driver sees a device
 class DevicesVisible(RuntimeError)
@@ -4432,6 +4433,7 @@ def copy_to_address(tensor, address: int) -> None
     # The values, in C order, copied into a buffer another library owns on the same device heap (`interop.handoff`).
 def host_bytes(tensor) -> bytearray
     # The values, in C order, as host bytes for another library to type itself (`interop.handoff`).
+```
 
 ### `nbxtensor.backend.metal_dispatch`: Triton's compiled Metal kernels, run on nbxtensor's own stream
 
@@ -4962,6 +4964,24 @@ frames]`, torchaudio's `MelSpectrogram` in its usual form: centred frames reflec
 the squared magnitude, HTK mel triangles of height 1, no logarithm. `kaldi_fbank` takes one sound `[time]` and gives `[frames, mel_bins]`: no
 dither, no energy column, the floor before the logarithm is fp32's epsilon. The mean of each bin, when a model
 wants it removed, is the caller's.
+
+### 8.2 `nbxtensor.vision`: what a picture goes through before a model
+
+torchvision's antialiased bicubic change of size, computed on the host in numpy: a host array in, a host array out, the
+same numbers on every backend.
+
+```python
+nbxtensor.vision.resize_bicubic(pixels, height, width, *, in_float32)
+
+small = nbxtensor.vision.resize_bicubic(picture, 448, 448, in_float32=False)   # uint8 [3, H, W] -> [3, 448, 448]
+```
+
+`pixels` is `[.., H, W]`, uint8 or float32, and the answer has its dtype. `in_float32` says in what an 8-bit picture is
+computed, because torchvision's two functions differ by a level here and there. `False` is
+`torchvision.transforms.v2.functional.resize` on the host: whole numbers, rounded to 8 bits after each axis, the same
+bytes on every processor. `True` is `torchvision.transforms.functional.resize`: fp32, clamped to 0..255, rounded once. A
+float32 picture is computed in fp32 either way, neither clamped nor rounded. There is no default: the caller states
+which of the two the model's own preparation calls.
 
 ## 9. What v1 does not keep (rule 11), from today's code
 

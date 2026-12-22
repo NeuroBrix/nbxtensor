@@ -21,7 +21,7 @@ def histc_kernel(
 ):
     """out[b] = how many x fall in bin b of `n_bins` equal ones over [low, high]; `high` itself is in the last bin, and
     an element outside the range, a NaN included, in none."""
-    bins = tl.program_id(0) * BINS_BLOCK + tl.arange(0, BINS_BLOCK)
+    bins = tl.program_id(0).to(tl.int64) * BINS_BLOCK + tl.arange(0, BINS_BLOCK)
     count = tl.zeros((BINS_BLOCK,), dtype=tl.int64)
     for start in range(0, n_elements, BLOCK_SIZE):
         offs = start + tl.arange(0, BLOCK_SIZE)

@@ -26,7 +26,7 @@ def test_the_matmul_epilogue_is_its_chain_bit_for_bit(rows, dt, code):
     b = Tensor.from_numpy((rng.standard_normal((256, 384)) * 0.1).astype(np.float32)).to(dt)
     c = LW.mm(a, b)
     want = EW.silu(c) if code == 1 else EW.gelu(c, approximate="tanh" if code == 3 else "none")
-    got = LW.mm(a, b, code)
+    got = LW.mm(a, b, _epilogue=code)
     assert got.nbx_dtype == want.nbx_dtype
     x, y = got.to(D.float32).numpy().reshape(-1), want.to(D.float32).numpy().reshape(-1)
     assert np.array_equal(x, y), (int((x != y).sum()), x.size, float(np.abs(x - y).max()))

@@ -304,7 +304,8 @@ def _split_with_sizes(x, split_sizes, dim=0):
 def _meta_to(x, *args, dtype=None, layout=None, device=None, pin_memory=None, non_blocking=False, copy=False,
              memory_format=None, **placed):
     """aten::to and aten::_to_copy in any of their lists: `Tensor.to` reads the positional ones (a device, a dtype or
-    another tensor first, a dtype beside a device). With `copy`, the answer never shares the input's memory. `placed` is `Tensor.to`'s own: its stream and pinning."""
+    another tensor first, a dtype beside a device). With `copy`, the answer never shares the input's memory.
+    `placed` is `Tensor.to`'s own: its stream and pinning."""
     asked = {"dtype": dtype, "device": device, "non_blocking": non_blocking or None}
     flags = [a for a in args[1:] if isinstance(a, bool)]            # by position: non_blocking, then copy
     copy = copy or flags[1:2] == [True]

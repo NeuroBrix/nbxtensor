@@ -668,14 +668,13 @@ def nonzero_1d_wrapper(mask, expected=None) -> "Tensor":
 
 def nonzero_wrapper(x) -> "Tensor":
     """aten::nonzero: int64 [count, x.ndim], the coordinates of every non-zero element (a NaN is one), row-major."""
-    whole = x.contiguous()
-    at = nonzero_1d_wrapper(whole.reshape([whole.numel()]))
+    step = x.numel()
+    at = nonzero_1d_wrapper(x.reshape([step]))
     if x.ndim == 1:
         return at.unsqueeze(1)
     out = _nt.empty([int(at.shape[0]), x.ndim], dtype=DType.int64, device=at.device)
     if out.numel() == 0:
         return out
-    step = whole.numel()
     for axis, size in enumerate(int(n) for n in x.shape):
         step //= size
         out.select(1, axis).copy_(_ew.remainder_wrapper(_ew.floor_divide_wrapper(at, step), size))
