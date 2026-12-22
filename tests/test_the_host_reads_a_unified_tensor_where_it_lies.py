@@ -35,7 +35,7 @@ def test_a_backend_whose_device_addresses_the_host_cannot_read_refuses_by_name(m
 
 def test_a_host_tensor_is_viewed_without_a_copy_and_a_strided_one_is_refused():
     a = np.arange(12, dtype=np.float32).reshape(3, 4)
-    t = Tensor.from_numpy(a)
+    t = Tensor.from_numpy(a, device="cpu")
     v = t.host_view()
     assert v.ctypes.data == t.data_ptr() and np.array_equal(v, a)
     with pytest.raises(HostViewRefused, match="strided tensor"):

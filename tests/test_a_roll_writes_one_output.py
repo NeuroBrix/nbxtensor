@@ -28,7 +28,7 @@ def test_roll_equals_numpy_roll(shifts, dims, strided):
     t = a
     if strided:
         x, t = x.permute(0, 2, 1, 3), np.transpose(t, (0, 2, 1, 3))
-    got = roll_wrapper(x, list(shifts), list(dims)).to_numpy()
+    got = roll_wrapper(x, list(shifts), list(dims)).numpy()
     assert np.array_equal(got, np.roll(t, shifts, dims))
 
 

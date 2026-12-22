@@ -25,9 +25,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor._impl.ops import wrappers as W
 from nbxtensor._impl.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor import Tensor
+from nbxtensor import Tensor, ones
 
 C_IN, H = 64, 6000                      # 2 304 000 000 input elements; the boundary falls inside channel 59
 C_PAST = 60                             # first channel entirely past 2^31 (2^31 // (H*H) = 59, so channel 60 starts at 2 160 000 000)
@@ -56,7 +55,7 @@ def test_the_channels_past_the_boundary_are_read():
     if free < NEEDED_BYTES:
         pytest.skip(f"needs {NEEDED_BYTES / 2**30:.1f} GB free on the card, {free / 2**30:.1f} GB free")
 
-    x = Tensor.ones((1, C_IN, H, H), dtype="float16", device="cuda")
+    x = ones((1, C_IN, H, H), dtype="float16", device="cuda")
     x[:, C_PAST:].fill_(2.0)                 # one contiguous tail block: channels 60..63, all past 2^31
     weight = Tensor.from_numpy(np.full((3, C_IN, 3, 3), 1.0 / (C_IN * 9), dtype=np.float16)).to("cuda")
 
