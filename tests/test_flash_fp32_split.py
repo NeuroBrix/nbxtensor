@@ -190,7 +190,7 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
         kw = {"attn_mask": nb(mask)} if mask is not None else {}
         out = _nbx_nn_f.scaled_dot_product_attention(nb(q), nb(k), nb(v), k_pre_transposed=False, **kw)
         if dtype is not None:
-            assert out.dtype == dtype, f"the output is {out.dtype}, not the operands' {dtype}"
+            assert out.nbx_dtype == dtype, f"the output is {out.nbx_dtype}, not the operands' {dtype}"
             out = out.to(DType.float32)
         return out.numpy().astype(np.float64), (taken[0] if taken else None)
     finally:
