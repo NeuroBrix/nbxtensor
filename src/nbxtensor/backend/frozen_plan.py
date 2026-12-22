@@ -507,7 +507,7 @@ class FrozenPlan:
         for _d in self.other_slabs:
             devs.add(int(_d))
         for _d in sorted(devs):
-            if DeviceAllocator._POOL.free.get(_d) or DeviceAllocator._POOL.ranges.get(_d):
+            if DeviceAllocator._POOL.parks(_d):
                 DeviceAllocator.return_to_driver(_d)
         if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1":
             self._dump_actions(recs)
@@ -714,7 +714,7 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     reaches over the measured run's allocations and frees, never less than the live peak -, {another card the run
     allocated on: its slab}, the live peak the verify pass holds)."""
     _dev = int(device_idx) if device_idx is not None else int(DeviceAllocator.get_device())
-    if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
+    if DeviceAllocator._POOL.parks(_dev):
         DeviceAllocator.return_to_driver(_dev)
     mapped_before = DeviceAllocator.pool_cached_bytes(_dev)
     STATE.open_measurement()

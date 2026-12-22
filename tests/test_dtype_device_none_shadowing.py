@@ -8,6 +8,7 @@ import nbxtensor.tensor as _nt
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import norm_wrappers as _nw
 from nbxtensor._impl.ops import random_wrappers as _rw
+from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.device import Device
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
@@ -106,7 +107,7 @@ def test_normal_wrapper_explicit_none_defaults(monkeypatch):
     monkeypatch.setattr(_rw, "_launch_state_rng", lambda *_a, **_kw: None)
     out = _nw.normal_wrapper(mean=None, std=None, size=(2, 2), dtype=None, device=None)
     assert out._dtype == DType.float32
-    assert seen == [((2, 2), DType.float32, "cuda")]
+    assert seen == [((2, 2), DType.float32, gpu_backend())]
 
 
 @pytest.mark.parametrize("dt", [DType.float16, DType.bfloat16, DType.float32])
@@ -138,6 +139,7 @@ def test_like_and_new_methods_preserve_dtype_and_device_when_none(monkeypatch, d
     monkeypatch.setattr(_disp, "_ew", lambda _n: {})
     monkeypatch.setattr("nbxtensor._impl.ops.fill_op.fill_kernel", type("_K", (), {"__getitem__": lambda self, _g: (lambda *a, **kw: None)})())
     monkeypatch.setattr("nbxtensor.backend.runtime.gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(_disp, "set_device", lambda _t: None)   # the fake tensor is on no real card
     nbxtensor.full_like(x, 1.0, dtype=None, device=None)
     x.new_zeros((4,), dtype=None, device=None)
     x.new_ones((4,), dtype=None, device=None)

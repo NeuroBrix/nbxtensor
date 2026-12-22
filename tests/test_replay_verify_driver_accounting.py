@@ -16,7 +16,8 @@ def test_measure_accounts_driver_delta_while_keeping_logical_own(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "_cuda_live_bytes", live)
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DeviceAllocator, "return_to_driver", staticmethod(lambda d: flushed.append(int(d))))
-    monkeypatch.setitem(DeviceAllocator._POOL.free, 0, {1: [0x100]})
+    monkeypatch.setattr(DeviceAllocator._POOL, "parks", lambda d: d == 0)
+    monkeypatch.setattr(DeviceAllocator, "pool_cached_bytes", staticmethod(lambda d: 0))   # given back, not a neighbour's
     monkeypatch.setattr(fp.STATE, "measuring", False)
 
     def _run_big():
@@ -98,8 +99,7 @@ def test_frozen_plan_replay_defers_graph_capture_past_verify_and_flushes_pool(mo
     monkeypatch.setattr(rg, "capable", lambda: True)
     monkeypatch.setattr(rg, "CapturedPlan", _FakeGraph)
     monkeypatch.setattr(DeviceAllocator, "return_to_driver", staticmethod(lambda d: flushed.append(int(d))))
-    monkeypatch.setitem(DeviceAllocator._POOL.free, 0, {1: [0x100]})
-    monkeypatch.setitem(DeviceAllocator._POOL.free, 2, {1: [0x200]})
+    monkeypatch.setattr(DeviceAllocator._POOL, "parks", lambda d: d in (0, 2))
 
     slab = SimpleNamespace(device=0)
     plan = fp.FrozenPlan([], slab, [], ())

@@ -404,6 +404,7 @@ def test_col2im2d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
 def test_tensor_cpu_copies_while_gpu_avoids_redundant_host_copy(monkeypatch):
     """nt.tensor copies on CPU to isolate mutations, but skips extra host copy before GPU H2D memcpy."""
     import nbxtensor as nt
+    from nbxtensor.backend.runtime import gpu_backend
     from nbxtensor.tensor import Tensor
 
     src = np.arange(16, dtype=np.float32).reshape(4, 4)
@@ -414,7 +415,7 @@ def test_tensor_cpu_copies_while_gpu_avoids_redundant_host_copy(monkeypatch):
     seen = []
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, dtype=None, device=None: seen.append((arr, device)) or "OK"))
     gpu_arr = np.ones((4, 4), dtype=np.float16)
-    res = nt.tensor(gpu_arr, device="cuda:0")
+    res = nt.tensor(gpu_arr, device=f"{gpu_backend()}:0")
     assert res == "OK"
     assert seen[0][0] is gpu_arr
 
