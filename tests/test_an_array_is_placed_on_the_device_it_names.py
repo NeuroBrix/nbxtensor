@@ -42,8 +42,15 @@ def test_without_a_device_nothing_is_selected(order):
     assert order == [("alloc",)]
 
 
-@pytest.mark.parametrize("device", ["cuda", "cuda:x", -1, True, 2.0])
-def test_a_device_that_names_no_index_is_refused_never_read_as_device_0(order, device):
+def test_a_bare_backend_name_is_its_device_0(order):
+    """`Device.parse`: "kind" alone names device 0 of that backend."""
+    Tensor.from_numpy(np.zeros(4, np.float32), device=gpu_backend())
+    away = DeviceAllocator.get_device() != 0
+    assert order == ([("select", 0)] if away else []) + [("alloc",)]
+
+
+@pytest.mark.parametrize("device", ["cuda:x", "tape", "cuda:0,cuda:1", -1, True, 2.0])
+def test_a_device_the_library_cannot_name_is_refused_never_read_as_device_0(order, device):
     with pytest.raises(DeviceNotNamed):
         Tensor.from_numpy(np.zeros(4, np.float32), device=device)
     assert order == []
