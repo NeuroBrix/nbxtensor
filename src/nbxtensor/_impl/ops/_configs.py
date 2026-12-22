@@ -173,12 +173,15 @@ def _resolve_key(tuned, args, kwargs, census, confirm):
 
 
 def certified_config(tuned, args, kwargs):
-    """The configuration `tuned` would launch with for these arguments - from its cache, the certified directory or
-    the machine's own earlier sweep - WITHOUT launching, or None when none of them has it (the caller then lets the
-    tuner sweep, by launching it). A launch of another kernel that takes the tile of this one's certified key
-    (`gemv_vec`'s rows kernel) asks here, so it is served the same certificate and sweeps nothing of its own."""
+    """The configuration `tuned` would launch with for these arguments - from its cache, the certified directory, the
+    machine's own earlier sweep, or the tuner's only candidate - WITHOUT launching, or None when none of them has it
+    (the caller then lets the tuner sweep, by launching it). A launch of another kernel that takes the tile of this
+    one's certified key (`gemv_vec`'s rows kernel) asks here, so it is served the same certificate and sweeps nothing
+    of its own."""
     from nbxtensor.ops.launch_observer import launch_observer
     key = _resolve_key(tuned, args, kwargs, launch_observer(), False)
+    if len(tuned.configs) == 1:             # one candidate: Triton launches it as it is and files nothing under the key
+        return tuned.configs[0]
     return None if key is None else tuned.cache.get(key)
 
 

@@ -43,6 +43,7 @@ def test_a_window_that_is_no_positive_whole_number_is_refused():
 def test_a_span_the_chunk_cuts_is_refused_and_one_outside_it_is_not_read():
     assert _whole_spans(((0, 4), (10, 14), (30, 34)), 8, 16) == ((10, 14),)
     assert _whole_spans(((8, 24),), 8, 16) == ((8, 24),)
+    assert _whole_spans(((0, 8), (24, 30)), 8, 16) == ()        # one ends where the chunk starts, one starts where it ends
     for cut in ((6, 10), (20, 26), (0, 40)):
         with pytest.raises(RuntimeError, match="two-way span"):
             _whole_spans((cut,), 8, 16)
@@ -122,6 +123,26 @@ def test_a_decode_step_reads_its_window(quant, window):
                        window=window).numpy()[0].astype(np.float64)
         want = _attend(q, k[:, :p + 1], v[:, :p + 1], [p], window)
         assert np.sqrt(np.mean((got - want) ** 2)) < BOUND[quant]
+
+
+@pytest.mark.parametrize("window", [None, 1, 65, 300])
+def test_a_bfloat16_decode_step_reads_its_window(window):
+    """The same read over a bfloat16 cache (computed there on a card with no bfloat16 unit too): the reference attends
+    the values as bfloat16 holds them, and the bound is the output's own rounding."""
+    _gpu()
+    rng, t = np.random.default_rng(5), 700
+    bf16 = lambda a: Tensor.from_numpy(np.ascontiguousarray(a), device=0).to(DType.bfloat16)
+    held = lambda a: bf16(a).to(DType.float32).numpy()
+    k, v = (rng.standard_normal((HK, t + 3, D)).astype(np.float32) for _ in range(2))
+    kh, vh = held(k), held(v)
+    c = PagedKVCache(1, HK, D, D, max_cache_len=16 * PT, dtype=DType.bfloat16, page_tokens=PT, async_release=False)
+    c.prefill(0, bf16(k[None, :, :t]), bf16(v[None, :, :t]))
+    for p in range(t, t + 3):
+        q = rng.standard_normal((H, 1, D)).astype(np.float32)
+        out = c.decode(0, bf16(q[None]), bf16(k[None, :, p:p + 1]), bf16(v[None, :, p:p + 1]), SCALE, window=window)
+        assert out.nbx_dtype == DType.bfloat16
+        got = out.to(DType.float32).numpy()[0].astype(np.float64)
+        assert np.sqrt(np.mean((got - _attend(held(q), kh[:, :p + 1], vh[:, :p + 1], [p], window)) ** 2)) < 5e-3
 
 
 def test_a_window_past_the_sequence_gives_the_bytes_of_no_window():
