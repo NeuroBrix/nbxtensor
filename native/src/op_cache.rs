@@ -750,7 +750,6 @@ pub fn op_rms_norm_fast(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pool::get_device_pool;
 
     #[test]
     fn alias_mask_follows_the_pair_order_the_recorder_uses() {
@@ -765,8 +764,6 @@ mod tests {
     #[test]
     fn op_key_lookup_and_clear() {
         clear_op_cache();
-        let pool = get_device_pool(99);
-        pool.lock().unwrap().clear();
         let key = OpKey {
             op_id: OP_SOFTMAX,
             dev_idx: 99,

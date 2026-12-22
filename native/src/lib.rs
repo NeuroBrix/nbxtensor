@@ -14,7 +14,7 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("CRATE_VERSION", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<pool::NativeSegmentPool>()?;
     m.add_class::<tensor_base::NativeTensorBase>()?;
-    m.add_function(wrap_pyfunction!(tensor_base::register_fallback_free, m)?)?;
+    m.add_function(wrap_pyfunction!(tensor_base::register_free_callbacks, m)?)?;
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty, m)?)?;
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty_like, m)?)?;
     m.add_function(wrap_pyfunction!(backends::cuda_launch, m)?)?;

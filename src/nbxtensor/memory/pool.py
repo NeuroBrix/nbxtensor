@@ -289,9 +289,10 @@ class SegmentPool:
     # -- segments ------------------------------------------------------------------------------------------------------
 
     def forget_shared_native(self) -> None:
-        """Empty the process-wide native free lists this pool shares (`shared_native`): one per device for the whole
+        """Retire the process-wide native free lists this pool shares (`shared_native`): one per device for the whole
         process, they outlive this pool object, so a runtime replaced under them would leave its free blocks there for
-        the next pool to serve (an address the new runtime never issued). Called when the runtime is replaced."""
+        the next pool to serve (an address the new runtime never issued). A block still held gives nothing back when
+        its owner dies. Called when the runtime is replaced."""
         for np in self._native.values():
             np.clear()
 

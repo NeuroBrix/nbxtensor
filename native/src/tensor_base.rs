@@ -7,6 +7,7 @@ use pyo3::types::{PyDict, PyString, PyTuple};
 use std::sync::{Arc, Mutex, OnceLock};
 
 static FALLBACK_FREE_CB: OnceLock<Mutex<Option<Py<PyAny>>>> = OnceLock::new();
+static DEAD_FREE_CB: OnceLock<Mutex<Option<Py<PyAny>>>> = OnceLock::new();
 static TENSOR_NEW: OnceLock<(Py<PyAny>, Py<PyAny>)> = OnceLock::new();
 
 fn get_tensor_new<'py>(py: Python<'py>, tensor_cls: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -21,10 +22,13 @@ fn get_tensor_new<'py>(py: Python<'py>, tensor_cls: &Bound<'py, PyAny>) -> PyRes
     Ok(new_fn)
 }
 
+/// The allocator's two answers to a dying owner, each called with (ptr, device index, generation, pinned): `free` for
+/// a block no native pool issued, `dead_free` for one whose device context or runtime is gone.
 #[pyfunction]
-pub fn register_fallback_free(cb: Py<PyAny>) {
-    let lock = FALLBACK_FREE_CB.get_or_init(|| Mutex::new(None));
-    *lock.lock().unwrap() = Some(cb);
+pub fn register_free_callbacks(free: Py<PyAny>, dead_free: Py<PyAny>) {
+    for (slot, cb) in [(&FALLBACK_FREE_CB, free), (&DEAD_FREE_CB, dead_free)] {
+        *slot.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(cb);
+    }
 }
 
 #[pyclass(subclass)]
@@ -68,6 +72,41 @@ impl NativeTensorBase {
         self._data_ptr
             .wrapping_add((self._offset as u64).wrapping_mul(self._elem_size as u64))
     }
+
+    /// Hands this dying owner to the allocator. The slot's lock is let go before the call: what runs there may free
+    /// another tensor, whose drop comes back here on the same thread.
+    fn call_back(&self, slot: &OnceLock<Mutex<Option<Py<PyAny>>>>) {
+        let Some(lock) = slot.get() else {
+            return;
+        };
+        if unsafe { pyo3::ffi::Py_IsInitialized() == 0 } {
+            return;
+        }
+        Python::with_gil(|py| {
+            let Some(cb) = lock.lock().unwrap().as_ref().map(|cb| cb.clone_ref(py)) else {
+                return;
+            };
+            let (ptr, dev_idx, pinned) = (self._data_ptr, self._device_idx, self._pinned);
+            let dev_str = self._device.bind(py).to_str().unwrap_or("");
+            if dev_str.is_empty() {
+                eprintln!(
+                    "[NBX-NATIVE-ERROR] NativeTensorBase::drop skipped owning tensor with empty _device (ptr={:#x}, dev_idx={}, pinned={})",
+                    ptr, dev_idx, pinned
+                );
+                return;
+            }
+            if dev_str == "cpu" && !pinned {
+                return;
+            }
+            let saved_err = PyErr::take(py);
+            if let Err(e) = cb.call1(py, (ptr, dev_idx, self._generation, pinned)) {
+                e.write_unraisable(py, None);
+            }
+            if let Some(err) = saved_err {
+                err.restore(py);
+            }
+        });
+    }
 }
 
 #[pymethods]
@@ -106,40 +145,14 @@ impl Drop for NativeTensorBase {
             return;
         }
         if let Some((pool, alloc_sz)) = self.pool_owner.take() {
-            pool_release_aligned(&pool, self._data_ptr, alloc_sz);
+            if !pool_release_aligned(&pool, self._data_ptr, alloc_sz) {
+                // The address may be a live tensor's of the new generation: nothing is given back, and it is said
+                // by the allocator's own rule for a dead generation.
+                self.call_back(&DEAD_FREE_CB);
+            }
             return;
         }
-        if let Some(lock) = FALLBACK_FREE_CB.get() {
-            if let Some(cb) = lock.lock().unwrap().as_ref() {
-                let ptr = self._data_ptr;
-                let dev_idx = self._device_idx;
-                let gen = self._generation;
-                let pinned = self._pinned;
-                if unsafe { pyo3::ffi::Py_IsInitialized() == 0 } {
-                    return;
-                }
-                Python::with_gil(|py| {
-                    let dev_str = self._device.bind(py).to_str().unwrap_or("");
-                    if dev_str.is_empty() {
-                        eprintln!(
-                            "[NBX-NATIVE-ERROR] NativeTensorBase::drop skipped owning tensor with empty _device (ptr={:#x}, dev_idx={}, pinned={})",
-                            ptr, dev_idx, pinned
-                        );
-                        return;
-                    }
-                    if dev_str == "cpu" && !pinned {
-                        return;
-                    }
-                    let saved_err = PyErr::take(py);
-                    if let Err(e) = cb.call1(py, (ptr, dev_idx, gen, pinned)) {
-                        e.write_unraisable(py, None);
-                    }
-                    if let Some(err) = saved_err {
-                        err.restore(py);
-                    }
-                });
-            }
-        }
+        self.call_back(&FALLBACK_FREE_CB);
     }
 }
 

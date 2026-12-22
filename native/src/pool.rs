@@ -14,6 +14,8 @@ pub struct PoolState {
     by_addr: BTreeMap<u64, u64>,
     segments: Vec<(u64, u64)>,
     pub free_bytes: u64,
+    /// The device context or runtime that issued these addresses is gone: nothing is given back to this pool again.
+    retired: bool,
 }
 
 impl Default for PoolState {
@@ -29,6 +31,7 @@ impl PoolState {
             by_addr: BTreeMap::new(),
             segments: Vec::new(),
             free_bytes: 0,
+            retired: false,
         }
     }
 
@@ -80,6 +83,11 @@ impl PoolState {
     }
 
     pub fn release_raw(&mut self, mut ptr: u64, mut size: u64) -> Result<(), String> {
+        if self.retired {
+            return Err(format!(
+                "release of a block at {ptr:#x} whose device context or runtime is gone"
+            ));
+        }
         if size == 0 {
             return Err("cannot release zero-sized block".to_string());
         }
@@ -164,11 +172,13 @@ impl PoolState {
         seg_sz
     }
 
-    pub fn clear(&mut self) {
-        self.by_size.clear();
-        self.by_addr.clear();
-        self.segments.clear();
-        self.free_bytes = 0;
+    /// The generation that issued this pool's addresses is over: a new one may hand the same addresses out, so no block
+    /// of this one is served, nor taken back, again.
+    pub fn retire(&mut self) {
+        *self = Self {
+            retired: true,
+            ..Self::new()
+        };
     }
 }
 
@@ -181,6 +191,14 @@ pub fn get_device_pool(dev: i32) -> Arc<Mutex<PoolState>> {
         .entry(dev)
         .or_insert_with(|| Arc::new(Mutex::new(PoolState::new())))
         .clone()
+}
+
+/// The device's pool is retired; its next user finds a new one, empty.
+fn retire_device_pool(dev: i32) {
+    let old = DEVICE_POOLS.get().and_then(|map| map.lock().unwrap().remove(&dev));
+    if let Some(pool) = old {
+        pool.lock().unwrap().retire();
+    }
 }
 
 #[inline]
@@ -196,41 +214,57 @@ pub fn pool_take_aligned(dev: i32, nbytes: u64) -> Option<(Arc<Mutex<PoolState>>
     Some((pool, ptr, want))
 }
 
+/// Gives a block back to the pool it was taken from; false, and nothing done, when that pool is retired.
 #[inline]
-pub fn pool_release_aligned(pool: &Arc<Mutex<PoolState>>, ptr: u64, size: u64) {
-    if let Err(msg) = pool.lock().unwrap().release_raw(ptr, size) {
+pub fn pool_release_aligned(pool: &Arc<Mutex<PoolState>>, ptr: u64, size: u64) -> bool {
+    let mut state = pool.lock().unwrap();
+    if state.retired {
+        return false;
+    }
+    if let Err(msg) = state.release_raw(ptr, size) {
         eprintln!("nbxtensor_native: pool_release_aligned refused: {msg}");
     }
+    true
 }
 
+/// The pool of a device, by its name: every handle of one device reaches the pool of its current generation, never one
+/// retired since the handle was made. A pool of no device (`dev` -1) is the handle's own.
 #[pyclass]
 pub struct NativeSegmentPool {
     dev: i32,
-    state: Arc<Mutex<PoolState>>,
+    own: Arc<Mutex<PoolState>>,
 }
 
 impl NativeSegmentPool {
     pub fn new_empty() -> Self {
         Self {
             dev: -1,
-            state: Arc::new(Mutex::new(PoolState::new())),
+            own: Arc::default(),
+        }
+    }
+
+    fn state(&self) -> Arc<Mutex<PoolState>> {
+        if self.dev >= 0 {
+            get_device_pool(self.dev)
+        } else {
+            self.own.clone()
         }
     }
 
     pub fn take_raw(&mut self, size: u64) -> Option<u64> {
-        self.state.lock().unwrap().take_raw(size)
+        self.state().lock().unwrap().take_raw(size)
     }
 
     pub fn release_raw(&mut self, ptr: u64, size: u64) -> Result<(), String> {
-        self.state.lock().unwrap().release_raw(ptr, size)
+        self.state().lock().unwrap().release_raw(ptr, size)
     }
 
     pub fn block_count_raw(&self) -> usize {
-        self.state.lock().unwrap().block_count()
+        self.state().lock().unwrap().block_count()
     }
 
     pub fn free_bytes_raw(&self) -> u64 {
-        self.state.lock().unwrap().free_bytes
+        self.state().lock().unwrap().free_bytes
     }
 }
 
@@ -239,24 +273,19 @@ impl NativeSegmentPool {
     #[new]
     #[pyo3(signature = (dev = -1))]
     pub fn py_new(dev: i32) -> Self {
-        let state = if dev >= 0 {
-            get_device_pool(dev)
-        } else {
-            Arc::new(Mutex::new(PoolState::new()))
-        };
-        Self { dev, state }
+        Self { dev, own: Arc::default() }
     }
 
     pub fn register_segment(&self, base: u64, size: u64) {
-        self.state.lock().unwrap().register_segment(base, size);
+        self.state().lock().unwrap().register_segment(base, size);
     }
 
     pub fn take(&self, size: u64) -> Option<u64> {
-        self.state.lock().unwrap().take_raw(size)
+        self.state().lock().unwrap().take_raw(size)
     }
 
     pub fn release(&self, ptr: u64, size: u64) -> PyResult<()> {
-        self.state
+        self.state()
             .lock()
             .unwrap()
             .release_raw(ptr, size)
@@ -265,23 +294,30 @@ impl NativeSegmentPool {
 
     #[getter]
     pub fn free_bytes(&self) -> u64 {
-        self.state.lock().unwrap().free_bytes
+        self.state().lock().unwrap().free_bytes
     }
 
     pub fn block_count(&self) -> usize {
-        self.state.lock().unwrap().block_count()
+        self.state().lock().unwrap().block_count()
     }
 
     pub fn free_segments(&self) -> Vec<(u64, u64)> {
-        self.state.lock().unwrap().free_segments()
+        self.state().lock().unwrap().free_segments()
     }
 
     pub fn drop_segment(&self, ptr: u64) -> u64 {
-        self.state.lock().unwrap().drop_segment(ptr)
+        self.state().lock().unwrap().drop_segment(ptr)
     }
 
-    pub fn clear(&self) {
-        self.state.lock().unwrap().clear();
+    /// Everything the pool held is forgotten and a new generation starts on an empty one: a block taken before gives
+    /// nothing back when its owner dies (its device's context, or its runtime, is gone).
+    pub fn clear(&mut self) {
+        if self.dev >= 0 {
+            retire_device_pool(self.dev);
+        } else {
+            self.own.lock().unwrap().retire();
+            self.own = Arc::default();
+        }
     }
 
     #[getter]
@@ -347,5 +383,27 @@ mod tests {
         // Valid release restores whole segment, then drop_segment succeeds
         pool.release_raw(0x2000, 0x400).unwrap();
         assert_eq!(pool.drop_segment(0x2000), 0x1000);
+    }
+
+    #[test]
+    fn a_retired_device_pool_takes_nothing_back_and_the_new_one_keeps_its_live_block() {
+        let dev = 98;
+        let grow = || {
+            let pool = get_device_pool(dev);
+            let mut state = pool.lock().unwrap();
+            state.register_segment(0x4000, 0x1000);
+            state.release_raw(0x4000, 0x1000).unwrap();
+        };
+        grow();
+        let (old, ptr, size) = pool_take_aligned(dev, 0x400).unwrap();
+        retire_device_pool(dev);
+        grow();
+        let (new, live, _) = pool_take_aligned(dev, 0x400).unwrap();
+        assert_eq!(live, ptr);
+        assert!(!pool_release_aligned(&old, ptr, size));
+        assert!(old.lock().unwrap().release_raw(ptr, size).unwrap_err().contains("is gone"));
+        assert_ne!(pool_take_aligned(dev, 0x400).unwrap().1, live);
+        assert!(pool_release_aligned(&new, live, size));
+        retire_device_pool(dev);
     }
 }
