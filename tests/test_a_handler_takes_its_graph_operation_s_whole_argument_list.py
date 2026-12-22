@@ -174,7 +174,9 @@ def unread(handler):
     if handler.__name__ == "<lambda>":
         code = handler.__code__
         params = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
-        read = {i.argval for i in dis.get_instructions(code)} | set(code.co_cellvars)
+        # from Python 3.13 one instruction may read two names: its argval is then the pair
+        named = [i.argval if isinstance(i.argval, tuple) else (i.argval,) for i in dis.get_instructions(code)]
+        read = {name for pair in named for name in pair} | set(code.co_cellvars)
     else:
         params = inspect.signature(handler).parameters
         body = ast.parse(textwrap.dedent(inspect.getsource(handler))).body[0].body
