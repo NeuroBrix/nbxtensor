@@ -1,4 +1,4 @@
-"""The library carries one version number: `nbxtensor/pyproject.toml` and `nbxtensor.__version__` state the same, and
+"""The library carries one version number: `nbxtensor/pyproject.toml` and `nbxtensor.__version__` state the same, as does the native crate, and
 it follows the numbering of nbxtensor/docs/design/DESIGN.md section 7 - plain MAJOR.MINOR.PATCH, no pre-release label.
 
 What this test would do if the code were wrong: a version bumped in one place only (red), a label such as "0.0.1a1"
@@ -15,6 +15,13 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 def test_one_version_number():
     declared = re.search(r'^version\s*=\s*"([^"]+)"', PYPROJECT.read_text(), re.M).group(1)
+    assert declared == nbxtensor.__version__, (declared, nbxtensor.__version__)
+
+
+def test_the_native_crate_carries_the_same_version():
+    # the loader compares the two on an installed wheel, where no native source is there to compare
+    crate = PYPROJECT.parent / "native" / "Cargo.toml"
+    declared = re.search(r'^version\s*=\s*"([^"]+)"', crate.read_text(), re.M).group(1)
     assert declared == nbxtensor.__version__, (declared, nbxtensor.__version__)
 
 

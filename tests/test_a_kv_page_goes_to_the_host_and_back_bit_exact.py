@@ -50,13 +50,22 @@ def test_a_page_round_trips_bit_exact_into_the_same_addresses(pinned):
         host.close()
 
 
-def test_a_page_size_that_does_not_match_the_pool_is_refused():
+def test_a_page_larger_than_its_host_page_is_refused_and_a_smaller_one_round_trips():
+    """A host page is sized for the largest layer (a hybrid model's layers differ in K and V width): a pool's page may
+    be smaller than it, never larger."""
     _accelerator()
     rng = np.random.default_rng(1)
     k, v = _pools(rng, DK), _pools(rng, DV)
-    host = HostPages.fixed(1, LAYERS, HEADS * TOKENS * DK * 2, HEADS * TOKENS * DK * 2, pinned=False)   # V sized as K
+    want = [p.numpy().copy() for p in (*k, *v)]
+    short = HostPages.fixed(1, LAYERS, HEADS * TOKENS * DK * 2, HEADS * TOKENS * DV * 2 - 2, pinned=False)
     with pytest.raises(ValueError, match="v page"):
-        offload(k, v, [0], host, [0])
+        offload(k, v, [0], short, [0])
+    roomy = HostPages.fixed(1, LAYERS, HEADS * TOKENS * DK * 2, HEADS * TOKENS * DK * 2, pinned=False)   # V sized as K
+    offload(k, v, [0], roomy, [0])
+    restore(k, v, roomy, [0], [3])
+    for pool, before in zip((*k, *v), want):
+        assert np.array_equal(pool.numpy()[3], before[0])
+        assert np.array_equal(np.delete(pool.numpy(), 3, 0), np.delete(before, 3, 0))
 
 
 def test_consecutive_host_pages_in_two_slices_are_never_one_copy():

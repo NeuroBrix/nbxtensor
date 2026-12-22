@@ -9,9 +9,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from nbxtensor import _nbxtensor_native as native
+from nbxtensor._native_loader import load_native
 from nbxtensor.backend import device_facts, device_files
 from nbxtensor.dtype.nbx_dtype import DType
+
+native = load_native()
 
 DEVICES_DIR = pathlib.Path(__file__).resolve().parents[1] / "src" / "nbxtensor" / "backend" / "devices"
 
