@@ -3650,12 +3650,14 @@ def measure_miss_copy(nbytes: int, reps: int, blocks, warps, experts: int)
 `nbxtensor.ops.moe_wrappers`
 
 ```python
+def launch_fused_moe(hidden_states, expert_ptrs, output, topk_weights, aligned_at, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
+    # One grouped-GEMM pass on the kernel the rule gives it (the matrix unit at its tile, else the FMA kernel), whatever share of the layer it computes; `aligned_at(block_m)`: the share's routing aligned at that row block
 def invoke_fused_moe(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
     # Launch fused MoE grouped GEMM kernel (absolute pointer table).
 def fused_moe_unit_tiles(hidden_states)
     # the matrix-unit tiles a fused MoE launch on these activations can run at (fp16 only): its certification's candidates
 def fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
-    # the matrix unit's tile a fused MoE launch runs at when its certificate measured the unit faster, else None
+    # the matrix unit's tile a fused MoE launch runs at (fp16 experts on a profile that declares a unit), else None
 def invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, tile, mul_routed_weight=False, topk_divide=True)
     # invoke_fused_moe on the m8n8k4 matrix unit at `tile`, the routing aligned at the tile's rows
 def invoke_fused_moe_wna16(hidden_states, qw_ptrs, sc_ptrs, mn_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_qk, stride_qn, stride_sg, stride_sn, top_k, mul_routed_weight=False, topk_divide=True)
@@ -3676,7 +3678,7 @@ MOE_INT4_GROUP
 
 ```python
 def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *, norm_topk_prob: bool = True, topk_indices=None, topk_weights=None, weights_per_call: bool = False, store=None, layer=None, int4_band: bool = True, split_down: bool = True, dump=None, label: str = "", log_memory: bool = False)
-    # One mixture-of-experts layer: [tokens, K] (or [B, S, K]) -> the routed SwiGLU sum, on the activations' device (current again on return). Routing: the router's logits (`gate_scores`, top-k then renormalised when `norm_topk_prob`), or a blended `topk_indices` + `topk_weights` pair taken verbatim. Experts: one weight per expert and projection (dense [N, K] / [K, N], or int4-g128 `QuantizedTensor`), on devices or on the host (promoted for the call); `weights_per_call` when the caller promoted them for this call; `store` an `ExpertSlotStore` serving `layer`. Path: the one-token SIMT band (int4 when `int4_band`, its down split when `split_down`; half precision), the grouped GEMMs on one device, the store's runs of experts, or the split-layer op. Refuses by name, before any device, missing activations, half a blended routing, no routing, and a backend that cannot read through a pointer loaded from memory. `dump(label, tensor)`: called with the intermediate values (and the placement and stride lines logged under `label`); `log_memory`: the device's live bytes logged around a host promotion
+    # One mixture-of-experts layer: [tokens, K] (or [B, S, K]) -> the routed SwiGLU sum, on the activations' device (current again on return). Routing: the router's scores (`gate_scores`, any softmax already run, top-k then renormalised when `norm_topk_prob`), or a blended `topk_indices` + `topk_weights` pair taken verbatim. Experts: one weight per expert and projection (dense [N, K] / [K, N], or int4-g128 `QuantizedTensor`), on devices or on the host (promoted for the call); `weights_per_call` when the caller promoted them for this call; `store` an `ExpertSlotStore` serving `layer`. Path: the one-token SIMT band (int4 when `int4_band`, its down split when `split_down`; half precision), the grouped GEMMs on one device, the store's runs of experts, or the split-layer op. Refuses by name, before any device, missing activations, half a blended routing, no routing, and a backend that cannot read through a pointer loaded from memory. `dump(label, tensor)`: called with the intermediate values (and the placement and stride lines logged under `label`); `log_memory`: the device's live bytes logged around a host promotion
 class StackedSlabPromotion(fetch, device_idx: int)
     # A fetch wrapper for a stacked expert slab reader: a host-resident slab brought to `device_idx` once and whole; `.per_call` True once one was (the call's weights then live for it alone)
 ```
@@ -3684,7 +3686,7 @@ class StackedSlabPromotion(fetch, device_idx: int)
 `nbxtensor.ops.moe_multi_device`
 
 ```python
-def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int, n_gate: int, block_m: int, act_dev: int)
+def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int, n_gate: int, act_dev: int)
     # The routed SwiGLU sum of a layer whose experts sit on several devices, [M, K] on `act_dev`: for each device of `tables.device_experts`, the pairs routed to its experts are aligned there and mapped back to their flat positions, the three grouped passes run against the device's own table, and its per-token share crosses back and is added. `tables`: the layer's `PtrTables`; `n_gate`: the experts' intermediate width; `block_m`: the alignment's block (`moe_wrappers.MOE_BLOCK_M`)
 ```
 

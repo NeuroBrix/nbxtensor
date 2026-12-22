@@ -82,7 +82,8 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     """The routed SwiGLU sum of one mixture-of-experts layer: [M, K] (or the activations' [B, S, K]) on the
     activations' device.
 
-    gate_scores: the router's logits [tokens, E], None when the routing is supplied (`topk_indices` and
+    gate_scores: the router's scores [tokens, E], the weights as they are applied (a creator's softmax or sigmoid is
+    run by the caller), None when the routing is supplied (`topk_indices` and
     `topk_weights` together, [tokens, top_k]: a multi-gate layer's blend, consumed verbatim - `norm_topk_prob` is then
     not applied). hidden_states: [tokens, K] or [B, S, K]. gate/up/down_weights: one weight per expert ([N, K] /
     [K, N] linear layout, or int4-g128 `QuantizedTensor`s), on devices or on the host (promoted for this call).
@@ -322,14 +323,20 @@ def _grouped(c: _Call):
         # a layer whose experts sit on several devices: one share per device, summed (the placement is the caller's,
         # read from the tables); each device aligns its own share, so the layer's whole routing is never aligned
         return fused_moe_across_devices(c.hidden, c.flat_indices, c.flat_scores, c.tables, c.top_k, c.num_experts,
-                                        c.n_gate, _moe.MOE_BLOCK_M, c.act_dev)
+                                        c.n_gate, c.act_dev)
     aligned = _moe.moe_align_block_size(c.flat_indices, _moe.MOE_BLOCK_M, c.num_experts, c.act_dev)
     dev = next(iter(c.tables.device_experts))
     hidden, scores, *aligned = _onto(c, dev, c.hidden, c.flat_scores, *aligned)
     if c.dump is not None:
         _log_placement(c, dev, hidden, scores, aligned)
     indices = c.flat_indices if dev == c.act_dev else on_device(c.flat_indices, dev)
-    result = _three_passes(c, dev, hidden, (scores, tuple(aligned), indices, {}))
+    made = {_moe.MOE_BLOCK_M: tuple(aligned)}
+
+    def aligned_at(bm: int):
+        if bm not in made:
+            made[bm] = _moe.moe_align_block_size(indices, bm, c.num_experts, dev)
+        return made[bm]
+    result = _three_passes(c, dev, hidden, scores, aligned_at)
     if dev != c.act_dev:
         result = on_device(result, c.act_dev)
         _use(c.act_dev)
@@ -377,25 +384,25 @@ def _log_strides(c: _Call, dev: int, aligned) -> None:
                f"M={c.M} top_k={c.top_k} N_gate={c.n_gate} K={c.K}")
 
 
-def _three_passes(c: _Call, dev: int, hidden, route):
-    """Gate and up, SwiGLU, down weighted by the scores, the sum over top_k: [M, K] on `dev`. `route`: (scores, the
-    alignment (sorted ids, block experts, padded count), the flat indices on `dev`, the alignments made at a unit
-    tile's rows so far)."""
+def _three_passes(c: _Call, dev: int, hidden, scores, aligned_at):
+    """Gate and up, SwiGLU, down weighted by the scores, the sum over top_k: [M, K] on `dev`. `aligned_at`: the
+    call's routing aligned at a row block (`moe_wrappers.launch_fused_moe`)."""
     dt = hidden.nbx_dtype
-    padded = route[1][0].shape[0]
+    aligned = aligned_at(_moe.MOE_BLOCK_M)
+    padded = aligned[0].shape[0]
     if c.dump is not None:
-        _log_strides(c, dev, route[1])
+        _log_strides(c, dev, aligned)
     gate_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"{_gpu_backend()}:{dev}")
-    _projection(c, dev, "gate", hidden, gate_out, (c.n_gate, c.K, False, True), route)
+    _projection(c, c.tables, dev, "gate", hidden, gate_out, scores, aligned_at)
     _dump(c, "gate_out", gate_out)
     up_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"{_gpu_backend()}:{dev}")
-    _projection(c, dev, "up", hidden, up_out, (c.n_gate, c.K, False, True), route)
+    _projection(c, c.tables, dev, "up", hidden, up_out, scores, aligned_at)
     _dump(c, "up_out", up_out)
     gate_silu = _elementwise.silu(gate_out)
     activated = _elementwise.mul(gate_silu, up_out)
     _dump(c, "activated", activated)
     down_out = _nt.zeros((padded, c.K), dtype=dt, device=f"{_gpu_backend()}:{dev}")
-    _projection(c, dev, "down", activated, down_out, (c.K, c.n_gate, True, False), route)
+    _projection(c, c.tables, dev, "down", activated, down_out, scores, aligned_at)
     _dump(c, "down_out", down_out)
     result = down_out.narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
     result = _reduction.sum_wrapper(result, dim=1)
@@ -403,48 +410,59 @@ def _three_passes(c: _Call, dev: int, hidden, route):
     return result
 
 
-def _projection(c: _Call, dev: int, name: str, x, out, dims, route) -> None:
-    """One grouped-GEMM pass: W4 when the tables are quantized; else on the matrix unit where the rule gives it
-    to the unit (`moe_wrappers.fused_moe_unit_tile`, the routing aligned again at the unit tile's rows, once per block
-    size), on the FMA kernel otherwise. `dims`: (N, K, the routing weight multiplied, divided by top_k)."""
-    n, k, mul_routed, topk_div = dims
-    scores, aligned, indices, unit_aligned = route
-    t = c.tables
+def _projection(c: _Call, t, dev: int, name: str, x, out, scores, aligned_at) -> None:
+    """One grouped-GEMM pass over the tables `t`: the gate and the up take the tokens' rows, the down the pairs' rows,
+    weighted by their scores. W4 when the tables are quantized, else the kernel the rule gives the pass
+    (`moe_wrappers.launch_fused_moe`)."""
+    down = name == "down"
+    n, k = (c.K, c.n_gate) if down else (c.n_gate, c.K)
+    flags = dict(mul_routed_weight=down, topk_divide=not down)
     ptrs, sbk, sbn = (getattr(t, f"{name}_ptrs")[dev], getattr(t, f"{name}_stride_bk")[dev],
                       getattr(t, f"{name}_stride_bn")[dev])
     if t.quantized:
         sc_t, mn_t, sg, sn = t.q_tables[name][dev]
-        _moe.invoke_fused_moe_wna16(x, ptrs, sc_t, mn_t, out, scores, *aligned, n, k, sbk, sbn, sg, sn, c.top_k,
-                                    mul_routed_weight=mul_routed, topk_divide=topk_div)
+        _moe.invoke_fused_moe_wna16(x, ptrs, sc_t, mn_t, out, scores, *aligned_at(_moe.MOE_BLOCK_M), n, k, sbk, sbn,
+                                    sg, sn, c.top_k, **flags)
         return
-    launch = (x, ptrs, out, scores, *aligned, n, k, sbk, sbn, c.top_k)
-    tile = _moe.fused_moe_unit_tile(*launch, mul_routed_weight=mul_routed, topk_divide=topk_div)
-    if tile is None:
-        _moe.invoke_fused_moe(*launch, mul_routed_weight=mul_routed, topk_divide=topk_div)
-        return
-    bm = int(tile["block_m"])
-    if bm not in unit_aligned:
-        unit_aligned[bm] = _moe.moe_align_block_size(indices, bm, c.num_experts, dev)
-    sids, eids, npad = unit_aligned[bm]
-    _moe.invoke_fused_moe_m8n8k4(x, ptrs, out, scores, sids, eids, npad, n, k, sbk, sbn, c.top_k, tile,
-                                 mul_routed_weight=mul_routed, topk_divide=topk_div)
+    _moe.launch_fused_moe(x, ptrs, out, scores, aligned_at, n, k, sbk, sbn, c.top_k, **flags)
 
 
-def _runs_of_experts(block_experts, n_slots: int, n_blocks: int) -> list:
-    """The aligned blocks (each block's expert, sorted by expert) cut into runs of consecutive experts of at most
-    `n_slots` distinct ones: [(first block, end block, [experts])]."""
-    groups = []
-    lo, experts = 0, []
-    for b, e in enumerate(block_experts):
-        if experts and e == experts[-1]:
-            continue
-        if len(experts) == n_slots:
-            groups.append((lo, b, experts))
-            lo, experts = b, []
-        experts.append(e)
-    if experts:
-        groups.append((lo, n_blocks, experts))
-    return groups
+def _runs_of_experts(block_experts, n_slots: int) -> list:
+    """The experts of the aligned blocks (one entry a block, sorted by expert) cut into runs of at most `n_slots`
+    distinct ones, in their order."""
+    routed = list(dict.fromkeys(block_experts))
+    return [routed[i:i + n_slots] for i in range(0, len(routed), n_slots)]
+
+
+class _StoreAlignments:
+    """The one routing of a call aligned at each row block its passes run at, and the blocks of a run in it: the
+    blocks are sorted by expert, so a run of consecutive experts is one range of them at every block size."""
+
+    def __init__(self, c: _Call):
+        self._c, self._made = c, {}
+
+    def whole(self, bm: int):
+        """(sorted ids, block experts, the experts on the host, one entry a block that holds pairs)."""
+        if bm not in self._made:
+            c = self._c
+            sorted_ids, expert_ids, padded = _moe.moe_align_block_size(c.flat_indices, bm, c.num_experts, c.act_dev)
+            blocks = int(padded.numpy().ravel()[0]) // bm
+            self._made[bm] = (sorted_ids, expert_ids,
+                              [int(e) for e in expert_ids.narrow(0, 0, blocks).numpy().ravel().tolist()])
+        return self._made[bm]
+
+    def of_run(self, experts):
+        """`aligned_at` of the run of these experts: views of the call's alignment, the run's padded count."""
+        views = {}
+
+        def aligned_at(bm: int):
+            if bm not in views:
+                sorted_ids, expert_ids, held = self.whole(bm)
+                lo, count = held.index(experts[0]), sum(e in experts for e in held)
+                views[bm] = (sorted_ids.narrow(0, lo * bm, count * bm), expert_ids.narrow(0, lo, count),
+                             Tensor.from_numpy(np.array([count * bm], dtype=np.int64)))
+            return views[bm]
+        return aligned_at
 
 
 def _store_grouped(c: _Call):
@@ -453,46 +471,35 @@ def _store_grouped(c: _Call):
     each run acquires its experts and launches the three grouped GEMMs on its own range of blocks (a view of the one
     alignment).
 
-    Byte for byte the ungrouped pass: every block computes the same rows against the same expert with the same launch
-    constants, the kernels write rows keyed by token, never by block, the SwiGLU is elementwise, and the top_k reduce
-    runs once over the whole result."""
-    bm, dev = _moe.MOE_BLOCK_M, c.act_dev
-    sorted_ids, expert_ids, ntpp = _moe.moe_align_block_size(c.flat_indices, bm, c.num_experts, dev)
-    n_blocks = int(ntpp.numpy().ravel()[0]) // bm
-    blk = [int(e) for e in expert_ids.narrow(0, 0, n_blocks).numpy().ravel().tolist()]
-    groups = _runs_of_experts(blk, c.store.residency.n_slots, n_blocks)
+    Byte for byte the ungrouped pass: every block computes the same rows against the same expert on the same kernel
+    with the same launch constants, the kernels write rows keyed by token, never by block, the SwiGLU is elementwise,
+    and the top_k reduce runs once over the whole result."""
+    dev = c.act_dev
+    alignments = _StoreAlignments(c)
+    sorted_ids, _expert_ids, blk = alignments.whole(_moe.MOE_BLOCK_M)
     dt = c.hidden.nbx_dtype
     padded = sorted_ids.shape[0]
     DeviceAllocator.set_device(dev)
     outs = (_nt.zeros((padded, c.n_gate), dtype=dt, device=f"{_gpu_backend()}:{dev}"),
             _nt.zeros((padded, c.n_gate), dtype=dt, device=f"{_gpu_backend()}:{dev}"),
             _nt.zeros((padded, c.K), dtype=dt, device=f"{_gpu_backend()}:{dev}"))
-    for lo, hi, experts in groups:
-        _store_run(c, (sorted_ids, expert_ids), (lo, hi), experts, outs)
+    for experts in _runs_of_experts(blk, c.store.residency.n_slots):
+        _store_run(c, experts, alignments.of_run(experts), outs)
     result = outs[2].narrow(0, 0, c.M * c.top_k).reshape(c.M, c.top_k, c.K)
     output = _shaped_back(c, _reduction.sum_wrapper(result, dim=1))
     _use(c.act_dev)
     return output
 
 
-def _store_run(c: _Call, aligned, blocks, experts, outs) -> None:
-    """One run of `_store_grouped`: its experts acquired into the slots, the three grouped GEMMs over blocks [lo, hi)."""
-    (sorted_ids, expert_ids), (lo, hi), bm, dev = aligned, blocks, _moe.MOE_BLOCK_M, c.act_dev
+def _store_run(c: _Call, experts, aligned_at, outs) -> None:
+    """One run of `_store_grouped`: its experts acquired into the slots, the three grouped GEMMs over its blocks."""
+    dev = c.act_dev
     gate_out, up_out, down_out = outs
     g, u, d = c.store.acquire(c.layer, experts, c.num_experts, c.host)
     tables = _pt.build_ptr_tables(g, u, d)
     _use(dev)
-    s_g = sorted_ids.narrow(0, lo * bm, (hi - lo) * bm)
-    e_g = expert_ids.narrow(0, lo, hi - lo)
-    n_g = Tensor.from_numpy(np.array([(hi - lo) * bm], dtype=np.int64))
-    for name, out in (("gate", gate_out), ("up", up_out)):
-        _moe.invoke_fused_moe(
-            c.hidden, getattr(tables, f"{name}_ptrs")[dev], out, c.flat_scores, s_g, e_g, n_g,
-            c.n_gate, c.K, getattr(tables, f"{name}_stride_bk")[dev],
-            getattr(tables, f"{name}_stride_bn")[dev], c.top_k, mul_routed_weight=False)
+    _projection(c, tables, dev, "gate", c.hidden, gate_out, c.flat_scores, aligned_at)
+    _projection(c, tables, dev, "up", c.hidden, up_out, c.flat_scores, aligned_at)
     activated = _elementwise.mul(_elementwise.silu(gate_out), up_out)
-    _moe.invoke_fused_moe(
-        activated, tables.down_ptrs[dev], down_out, c.flat_scores, s_g, e_g, n_g,
-        c.K, c.n_gate, tables.down_stride_bk[dev], tables.down_stride_bn[dev], c.top_k,
-        mul_routed_weight=True, topk_divide=False)
+    _projection(c, tables, dev, "down", activated, down_out, c.flat_scores, aligned_at)
     _pt.end_call_pins(tables, c.store.table_pins)
