@@ -389,6 +389,9 @@ def fft_c2r_wrapper(x, dim=-1, normalization=2, last_dim_size: int = None) :
     transformed back as complex axes."""
     x = _core._ensure_cuda(x)
     *others, last = _dims(dim, x.ndim)
+    n = 1
+    for d in others:
+        n *= x.shape[d]
     if others:
         x = fft_c2c_wrapper(x, others, 0, False)
     moved = last != x.ndim - 1
@@ -398,12 +401,9 @@ def fft_c2r_wrapper(x, dim=-1, normalization=2, last_dim_size: int = None) :
     if x.shape[-1] != N // 2 + 1:
         raise ValueError(f"ZERO FALLBACK: aten::_fft_c2r: {x.shape[-1]} frequencies for a signal of {N}; "
                          f"it has {N // 2 + 1}")
-    n = N
-    for d in others:
-        n *= x.shape[-1 if moved and d == x.ndim - 1 else d]
     result = _dft_c2r(x, N)                                # its basis already divides by N
     if normalization != 2 or others:
-        result = _ew.mul(result, _scale_of("aten::_fft_c2r", normalization, n) * N)
+        result = _ew.mul(result, _scale_of("aten::_fft_c2r", normalization, n * N) * N)
     if moved:
         result = result.transpose(last, -1).contiguous()
     return result
