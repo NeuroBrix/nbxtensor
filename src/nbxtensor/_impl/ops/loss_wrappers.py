@@ -111,7 +111,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -200,6 +199,8 @@ from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid 
 from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
+from nbxtensor._impl.ops import reduction_wrappers as _red
+from nbxtensor._impl.ops import wrappers as _core
 
 
 # ---------------------------------------------------------------------------
@@ -238,9 +239,10 @@ def mse_loss_wrapper(input, target,
 # ---------------------------------------------------------------------------
 
 def nll_loss_wrapper(input, target,
-                     weight=None, ignore_index: int = -100,
-                     reduction: int = 1) :
-    """NLL Loss. reduction: 0=none, 1=mean, 2=sum."""
+                     weight=None, reduction: int = 1,
+                     ignore_index: int = -100) :
+    """aten::nll_loss: the negative log-likelihood of the classes `target` [N] under the log-probabilities `input`
+    [N, C], rows of class `ignore_index` left out. reduction: 0=none, 1=mean, 2=sum."""
     input = input.contiguous()
     target = target.contiguous()
     N, C = input.shape
@@ -277,33 +279,31 @@ def nll_loss_wrapper(input, target,
 # Cross Entropy Loss
 # ---------------------------------------------------------------------------
 
-def cross_entropy_wrapper(input, target,
-                          weight=None, reduction: int = 1) :
-    """Cross entropy loss: -log(softmax(input)[target])."""
-    input = input.contiguous()
-    target = target.contiguous()
-    batch_dim = input.shape[0]
-    feat_dim = input.shape[-1]
-
-    weighted = weight is not None
-    BLOCK_SIZE_BATCH = min(triton.next_power_of_2(batch_dim), 64)
-    num_blocks = triton.cdiv(batch_dim, BLOCK_SIZE_BATCH)
-
-    output = _nt.empty(num_blocks, dtype=DType.float32, device=input.device)
-    sum_weights = _nt.empty(num_blocks, dtype=DType.float32, device=input.device) if weighted else output
-
-    set_device(input)
-    cross_entropy_loss_forward_kernel[(num_blocks,)](
-        input, target,
-        weight.contiguous() if weighted else input,
-        sum_weights, output,
-        batch_dim, feat_dim,
-        input.stride(0), input.stride(1),
-        weighted=weighted,
-        BLOCK_SIZE_BATCH=BLOCK_SIZE_BATCH,
-    )
-
-    total_loss = output.sum()
-    if weighted and reduction == 1:
-        total_loss = total_loss / sum_weights.sum()
-    return total_loss.to(input.dtype)
+def cross_entropy_wrapper(input, target, weight=None, reduction: int = 1, ignore_index: int = -100,
+                          label_smoothing: float = 0.0) :
+    """aten::cross_entropy_loss of the classes `target` [N, *] under the scores `input` [N, C, *] (or [C] and one
+    class): the negative log-likelihood of log_softmax(input), rows of class `ignore_index` left out. `label_smoothing`
+    spreads that part of each row over every class. reduction: 0=none, 1=mean, 2=sum. A target of class probabilities
+    is refused by name."""
+    from nbxtensor._impl.ops.attention_wrappers import log_softmax
+    if target.is_floating_point():
+        _core.refuse_argument("cross_entropy_loss", "target", target.nbx_dtype.name, "it takes class numbers, not probabilities")
+    asked, rows = input.nbx_dtype, list(target.shape)
+    classes = input.shape[0] if input.ndim == 1 else input.shape[1]
+    scores = input if input.ndim < 3 else input.movedim(1, -1)
+    logp = log_softmax(scores.contiguous().view(-1, classes).to(DType.float32), -1)
+    target = target.contiguous().view(-1)
+    weight = None if weight is None else weight.to(DType.float32)
+    each = nll_loss_wrapper(logp, target, weight, 0, ignore_index)
+    kept = _ew.ne(target, ignore_index).to(DType.float32)
+    if label_smoothing:
+        spread = _ew.neg(_red.sum_wrapper(logp if weight is None else _ew.mul(logp, weight), -1))
+        each = _ew.add(_ew.mul(each, 1.0 - label_smoothing), _ew.mul(_ew.mul(spread, kept), label_smoothing / classes))
+    if reduction == 0:
+        return each.to(asked).view(rows)
+    total = _red.sum_wrapper(each)
+    if reduction == 1:
+        if weight is not None:                                   # the mean is over the weights of the rows kept
+            kept = _ew.neg(nll_loss_wrapper(_nt.ones_like(logp), target, weight, 0, ignore_index))
+        total = _ew.div(total, _red.sum_wrapper(kept))
+    return total.to(asked)

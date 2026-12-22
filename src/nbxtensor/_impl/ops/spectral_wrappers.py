@@ -111,7 +111,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -202,19 +201,20 @@ import math
 from nbxtensor._impl.ops import conv_wrappers as _cnv
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import linalg_wrappers as _la
+from nbxtensor._impl.ops import shape_wrappers as _shp
 from nbxtensor._impl.ops import wrappers as _core
 
 
 def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     """The radix-2 FFT of every row along the last dim, all rows in ONE launch per step:
-    one bit-reversal, log2(N) butterfly stages and, for the inverse, one 1/N scale.
+    one bit-reversal and log2(N) butterfly stages, unscaled in both directions.
     Returns (real, imag) in the input's shape. N must be a power of 2.
 
     The rows were launched one at a time from the host - an STFT of a spoken sentence
     is thousands of frames, so thousands of launches per stage: chatterbox's census
     walk spent every py-spy sample inside that loop (2026-09-28), and every live
     Triton run through `aten::stft` paid the same per-frame cost."""
-    from nbxtensor._impl.ops.fft_op import bit_reverse_rows_kernel, fft_stage_rows_kernel, scale_kernel
+    from nbxtensor._impl.ops.fft_op import bit_reverse_rows_kernel, fft_stage_rows_kernel
 
     N = x_real.shape[-1]
     assert N > 0 and (N & (N - 1)) == 0, f"FFT size must be power of 2, got {N}"
@@ -233,21 +233,12 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     for stage in range(1, log2n + 1):
         fft_stage_rows_kernel[_ew._1d_grid(pairs)](out_real, out_imag, N, pairs, stage,
                                                INVERSE=inverse, **_ew_meta(pairs))
-    if inverse:
-        # 1/N through the house scale kernel (a Tensor has no torch-style in-place
-        # multiply - found by the 2026-09-05 bit gate).
-        scale_kernel[_ew._1d_grid(total)](out_real, out_imag, total, 1.0 / N, **_ew_meta(total))
     return out_real.reshape(orig_shape), out_imag.reshape(orig_shape)
 
 
 def _triton_fft_forward(x_real, x_imag) -> tuple:
     """Forward FFT of every row along the last dim. Returns (real, imag). N a power of 2."""
     return _triton_fft_rows(x_real, x_imag, inverse=False)
-
-
-def _triton_ifft(x_real, x_imag) -> tuple:
-    """Inverse FFT of every row along the last dim, scaled by 1/N. Returns (real, imag)."""
-    return _triton_fft_rows(x_real, x_imag, inverse=True)
 
 
 def _dft_rfft_matrices(N, N_bins, ref):
@@ -311,107 +302,168 @@ def _dft_c2r(x_complex, N):
     return real_out.reshape(*lead, N)
 
 
-def fft_r2c_wrapper(x, dim=-1, norm: str = None,
-                     onesided: bool = True) :
-    """_fft_r2c: real-to-complex rfft → complex64 Tensor.
+def _dims(dim, ndim):
+    """The transformed axes of an ATen `dim` (int or int[]), counted from the front."""
+    dims = list(dim) if isinstance(dim, (list, tuple)) else [dim]
+    return [d % ndim for d in dims]
 
-    pow2 N: radix-2 butterfly (_triton_fft_forward), returning the FULL complex
-    pair (the old code dropped the imaginary part). non-pow2 N (e.g. iSTFT
-    n_fft=20): DFT-via-matmul (the standard small-N path). Model-agnostic - routes
-    on N, never on model identity. R33-pure."""
-    if isinstance(dim, (list, tuple)):
-        dim = dim[0] if dim else -1
+
+def _scale_of(op, normalization, n):
+    """The factor ATen's `normalization` puts on a transform of `n` points: 0 none, 1 one over sqrt(n), 2 one over n."""
+    if normalization not in (0, 1, 2):
+        raise ValueError(f"ZERO FALLBACK: {op}: normalization={normalization!r}; ATen's are 0 (none), "
+                         f"1 (by the root of the length) and 2 (by the length)")
+    return (1.0, n ** -0.5, 1.0 / n)[normalization]
+
+
+def _scaled(real, imag, scale):
+    """The pair (real, imag), both the caller's own, scaled in place."""
+    from nbxtensor._impl.ops.fft_op import scale_kernel
+    if scale != 1.0:
+        total = real.numel()
+        set_device(real)
+        scale_kernel[_ew._1d_grid(total)](real, imag, total, scale, **_ew_meta(total))
+    return real, imag
+
+
+def _transform(real, imag, forward):
+    """The unscaled complex transform of every row along the last axis, of any length: a power of two through the
+    radix-2 butterfly, another length as a product by its basis matrix. Returns (real, imag)."""
+    N = real.shape[-1]
+    if N & (N - 1) == 0:
+        return _triton_fft_rows(real, imag, inverse=not forward)
+    cos_mat, nsin_mat = (m.transpose(0, 1).contiguous() for m in _dft_rfft_matrices(N, N, real))
+    if not forward:
+        nsin_mat = _ew.mul(nsin_mat, -1.0)
+    xr, xi = (t.reshape(real.numel() // N, N).contiguous() for t in (real, imag))
+    out_real = _ew.sub(_la.matmul_wrapper(xr, cos_mat), _la.matmul_wrapper(xi, nsin_mat))
+    out_imag = _ew.add(_la.matmul_wrapper(xr, nsin_mat), _la.matmul_wrapper(xi, cos_mat))
+    return out_real.reshape(real.shape), out_imag.reshape(real.shape)
+
+
+def fft_c2c_wrapper(x, dim, normalization, forward) :
+    """`aten::_fft_c2c`: the complex transform over the axes `dim`, forward or inverse, scaled as `normalization`
+    asks (`_scale_of`)."""
+    x = _core._ensure_cuda(x)
+    n = 1
+    for d in _dims(dim, x.ndim):
+        n *= x.shape[d]
+        turned = x.transpose(d, -1).contiguous()
+        out = _transform(turned.real.contiguous(), turned.imag.contiguous(), forward)
+        x = _ew.complex_wrapper(*out).transpose(d, -1).contiguous()
+    scale = _scale_of("aten::_fft_c2c", normalization, n)
+    return x if scale == 1.0 else _ew.complex_wrapper(*_scaled(x.real.contiguous(), x.imag.contiguous(), scale))
+
+
+def fft_r2c_wrapper(x, dim=-1, normalization=0, onesided: bool = True) :
+    """`aten::_fft_r2c`: the transform of a real tensor, complex64. The last axis of `dim` is the real one, halved
+    when `onesided`; the others are then transformed as complex axes. The length may be any: a power of two goes
+    through the radix-2 butterfly, another one through a product by its basis matrix."""
     x = _core._ensure_cuda(x).contiguous()
-    moved = (dim != -1 and dim != x.ndim - 1)
+    *others, last = _dims(dim, x.ndim)
+    n = 1
+    for d in (*others, last):
+        n *= x.shape[d]
+    moved = last != x.ndim - 1
     if moved:
-        x = x.transpose(dim, -1).contiguous()
+        x = x.transpose(last, -1).contiguous()
     N = x.shape[-1]
     if N > 1 and (N & (N - 1)) == 0:
-        # power of 2 → radix-2 butterfly
         x_real = x.to(DType.float32) if x.nbx_dtype != DType.float32 else x
-        x_imag = _nt.zeros_like(x_real)
-        out_real, out_imag = _triton_fft_forward(x_real, x_imag)
+        out_real, out_imag = _triton_fft_forward(x_real, _nt.zeros_like(x_real))
         if onesided:
             half = N // 2 + 1
             out_real = out_real.narrow(-1, 0, half).contiguous()
             out_imag = out_imag.narrow(-1, 0, half).contiguous()
     else:
-        # non-power-of-2 → DFT-via-matmul
         out_real, out_imag = _dft_r2c(x, onesided)
-    result = _ew.complex_wrapper(out_real, out_imag)
+    result = _ew.complex_wrapper(*_scaled(out_real, out_imag, _scale_of("aten::_fft_r2c", normalization, n)))
     if moved:
-        result = result.transpose(dim, -1).contiguous()
-    return result
+        result = result.transpose(last, -1).contiguous()
+    return fft_c2c_wrapper(result, others, 0, True) if others else result
 
 
-def fft_c2r_wrapper(x, dim: int = -1, norm: str = None,
-                     last_dim_size: int = None) :
-    """_fft_c2r: complex-to-real irfft → real, via inverse-DFT-via-matmul.
-
-    Hermitian-symmetric inverse rfft, correct for any N; the small-N / non-pow2
-    case (Kokoro iSTFT n_fft=20) is the primary use. Unified on the DFT-matmul
-    path: the prior pow2 radix-2 _triton_ifft path was broken (it splatted the
-    Tensor.zeros shape and called a non-existent Tensor.flip) and was never
-    reachable for the audio decoders, so no working path is lost. Model-agnostic,
-    R33-pure. fft_r2c keeps its working pow2 butterfly (+ non-pow2 DFT)."""
-    # aten::_fft_c2r passes dim as int[] and last_dim_size as a (Sym)int; take ints.
-    if isinstance(dim, (list, tuple)):
-        dim = dim[0] if dim else -1
-    if isinstance(last_dim_size, (list, tuple)):
-        last_dim_size = last_dim_size[0] if last_dim_size else None
+def fft_c2r_wrapper(x, dim=-1, normalization=2, last_dim_size: int = None) :
+    """`aten::_fft_c2r`: the real signal of a one-sided spectrum, by a product with its basis matrix, of any
+    length. The last axis of `dim` is the halved one, `last_dim_size` long in the result; the others are first
+    transformed back as complex axes."""
     x = _core._ensure_cuda(x)
-    moved = (dim != -1 and dim != x.ndim - 1)
+    *others, last = _dims(dim, x.ndim)
+    n = 1
+    for d in others:
+        n *= x.shape[d]
+    if others:
+        x = fft_c2c_wrapper(x, others, 0, False)
+    moved = last != x.ndim - 1
     if moved:
-        x = x.transpose(dim, -1).contiguous()
-    half = x.shape[-1]
-    N = last_dim_size if last_dim_size is not None else (half - 1) * 2
-    result = _dft_c2r(x, N)
+        x = x.transpose(last, -1).contiguous()
+    N = (x.shape[-1] - 1) * 2 if last_dim_size is None else last_dim_size
+    if x.shape[-1] != N // 2 + 1:
+        raise ValueError(f"ZERO FALLBACK: aten::_fft_c2r: {x.shape[-1]} frequencies for a signal of {N}; "
+                         f"it has {N // 2 + 1}")
+    result = _dft_c2r(x, N)                                # its basis already divides by N
+    if normalization != 2 or others:
+        result = _ew.mul(result, _scale_of("aten::_fft_c2r", normalization, n * N) * N)
     if moved:
-        result = result.transpose(dim, -1).contiguous()
+        result = result.transpose(last, -1).contiguous()
     return result
 
 
-def fft_c2c_wrapper(x, dim: int = -1, norm: str = None,
-                     forward: bool = True) :
-    """_fft_c2c: complex-to-complex FFT."""
+def _resized(x, dim, length):
+    """`x` cut or padded with zeros at its end to `length` along `dim`, as torch.fft does with `n`."""
+    have = x.shape[dim]
+    if length < have:
+        return x.narrow(dim, 0, length).contiguous()
+    if length > have:
+        room = list(x.shape)
+        room[dim] = length - have
+        return _nt.cat([x.contiguous(), _nt.zeros(tuple(room), dtype=x.nbx_dtype, device=x.device)], dim=dim)
+    return x
+
+
+def _norm_mode(op, norm, forward):
+    """ATen's normalization of torch.fft's `norm` word, in the direction of the transform."""
+    modes = {None: 0 if forward else 2, "backward": 0 if forward else 2, "ortho": 1, "forward": 2 if forward else 0}
+    if norm not in modes:
+        raise ValueError(f"ZERO FALLBACK: {op}: norm={norm!r}; torch.fft's are None, 'backward', 'ortho', 'forward'")
+    return modes[norm]
+
+
+def fft_rfft_wrapper(x, n: int = None, dim: int = -1, norm: str = None) :
+    """`aten::fft_rfft`: the one-sided transform of a real signal cut or padded to `n`."""
     x = _core._ensure_cuda(x)
-
-    if dim != -1 and dim != x.ndim - 1:
-        x = x.transpose(dim, -1).contiguous()
-
-    N = x.shape[-1]
-    padded_N = _ew._next_power_of_2(N)
-
-    x_real = x.real.float().contiguous()
-    x_imag = x.imag.float().contiguous()
-
-    if padded_N != N:
-        x_real = x_real
-        x_imag = x_imag
-
-    if forward:
-        out_real, out_imag = _triton_fft_forward(x_real, x_imag)
-    else:
-        out_real, out_imag = _triton_ifft(x_real, x_imag)
-
-    result = out_real
-
-    if dim != -1 and dim != x.ndim - 1:
-        result = result.transpose(dim, -1).contiguous()
-
-    return result
+    x = x if n is None else _resized(x, dim % x.ndim, n)
+    return fft_r2c_wrapper(x, dim, _norm_mode("aten::fft_rfft", norm, True), True)
 
 
-def fft_rfft_wrapper(x, n: int = None, dim: int = -1,
-                      norm: str = None) :
-    """rfft equivalent via Triton kernel."""
-    return fft_r2c_wrapper(x, dim=dim, norm=norm, onesided=True)
+def fft_irfft_wrapper(x, n: int = None, dim: int = -1, norm: str = None) :
+    """`aten::fft_irfft`: the real signal of length `n` (twice the frequencies less one when absent) of a one-sided
+    spectrum, cut or padded to that length's frequencies."""
+    x = _core._ensure_cuda(x)
+    n = 2 * (x.shape[dim] - 1) if n is None else n
+    x = _resized(x, dim % x.ndim, n // 2 + 1)
+    return fft_c2r_wrapper(x, dim, _norm_mode("aten::fft_irfft", norm, False), n)
 
 
-def fft_irfft_wrapper(x, n: int = None, dim: int = -1,
-                       norm: str = None) :
-    """irfft equivalent via Triton kernel."""
-    return fft_c2r_wrapper(x, dim=dim, norm=norm, last_dim_size=n)
+def stft_op(x, n_fft, hop_length=None, win_length=None, window=None, *rest, **kwargs):
+    """The operation `stft` in either of ATen's two lists: (.., window, normalized, onesided, return_complex,
+    align_to_window), framed as given (`stft_wrapper`), or `aten::stft.center`'s (.., window, center, pad_mode,
+    normalized, onesided, return_complex, align_to_window), told by the padding mode standing seventh: the input is
+    first padded by n_fft // 2 on both sides in that mode."""
+    if len(rest) < 2 and "center" not in kwargs or len(rest) > 1 and not isinstance(rest[1], str):
+        return stft_wrapper(x, n_fft, hop_length, win_length, window, *rest, **kwargs)
+    return _centred_stft(x, n_fft, hop_length, win_length, window, *rest, **kwargs)
+
+
+def _centred_stft(x, n_fft, hop_length=None, win_length=None, window=None, center=True, pad_mode="reflect",
+                  normalized=False, onesided=None, return_complex=None, align_to_window=None):
+    """`aten::stft.center`, at its own positions."""
+    if center:
+        half = int(n_fft) // 2
+        lead = x if x.ndim > 1 else x.unsqueeze(0)
+        padded = _shp.pad_wrapper(lead.contiguous().view(-1, 1, x.shape[-1]), [half, half], pad_mode)
+        x = padded.view(*x.shape[:-1], padded.shape[-1])
+    return stft_wrapper(x, n_fft, hop_length, win_length, window, normalized, onesided, return_complex, align_to_window)
 
 
 def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,

@@ -489,13 +489,16 @@ def _device_index(device, door: str) -> int:
 
 
 def _positional_target(a):
-    """What a positional `.to()` argument asks: (the dtype to cast to, or None; True when it names a device or a
-    tensor - the call then returns the tensor as it is). A string is a device ("cuda:0", "cpu") or a dtype name; any
-    other object is read by its text (a device-like object says "cuda", "cpu" or "device")."""
+    """What a positional `.to()` argument asks: (the dtype to cast to, or None; True when it names a device). A string is
+    a device ("cuda:0", "cpu") or a dtype name; a tensor asks its own dtype; any other object is read by its text (a
+    device-like object says "cuda", "cpu" or "device")."""
     if isinstance(a, DType):
         return a, False
     if isinstance(a, Tensor):
-        return None, True
+        return a._dtype, False
+    if isinstance(a, type):                                   # a numpy scalar class, as numpy.float32
+        import numpy as np
+        a = np.dtype(a)
     s = a if isinstance(a, str) else str(a)
     from nbxtensor.device import Device
     if isinstance(a, Device):
@@ -1777,8 +1780,10 @@ class Tensor(_TensorBase):
             target, as_it_is = _positional_target(args[0])
             if as_it_is:
                 device_arg = args[0]
-                if len(args) > 1 and isinstance(args[1], DType):
-                    target = args[1]          # .to(device, dtype): the dtype is asked beside the device
+                if len(args) > 1 and args[1] is not None and not isinstance(args[1], bool):
+                    target, no_dtype = _positional_target(args[1])        # .to(device, dtype): asked beside the device
+                    if no_dtype:
+                        raise TypeError(f"Tensor.to({args[0]!r}, {args[1]!r}): the second is not a dtype")
         if kwargs.get('dtype') is not None:
             d = kwargs['dtype']
             target = d if isinstance(d, DType) else parse_dtype(str(d))

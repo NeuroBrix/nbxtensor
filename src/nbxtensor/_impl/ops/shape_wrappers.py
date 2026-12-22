@@ -111,7 +111,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -265,26 +264,64 @@ def copy_to(x, dtype: object) :
     return output
 
 
+def axis_scales(scales):
+    """One scale per axis (None where none is given). The `.vec` overloads give them as ONE list, which lands in the
+    first scale's place."""
+    first = scales[0]
+    if not isinstance(first, (list, tuple)):
+        return tuple(None if s is None else float(s) for s in scales)
+    if len(first) not in (0, len(scales)):
+        raise ValueError(f"an upsampling over {len(scales)} axes is given {len(first)} scale factors: {list(first)}")
+    return tuple(map(float, first)) or (None,) * len(scales)
+
+
+def upsampled_size(op: str, output_size, sizes, scales):
+    """The output size of an upsampling: `output_size` as given, or without one each input size times its scale,
+    rounded down as ATen rounds it."""
+    if output_size is not None:
+        given = output_size if isinstance(output_size, (list, tuple)) else (output_size,) * len(sizes)
+        return tuple(int(n) for n in given)
+    if any(s is None for s in scales):
+        _core.refuse_argument(op, "output_size", None, "neither a size nor a scale per axis is given")
+    return tuple(int(n * s) for n, s in zip(sizes, scales))
+
+
+def upsample_nearest_exact1d_wrapper(x, output_size, scales=None):
+    """aten::_upsample_nearest_exact1d, where it is `upsample_nearest1d` (see `_whole_steps`)."""
+    scales = axis_scales((scales,))
+    _whole_steps("_upsample_nearest_exact1d", output_size, x.shape[2:], scales)
+    return upsample_nearest1d_wrapper(x, output_size, *scales)
+
+
+def upsample_nearest_exact2d_wrapper(x, output_size, scales_h=None, scales_w=None):
+    """aten::_upsample_nearest_exact2d, where it is `upsample_nearest2d` (see `_whole_steps`)."""
+    scales = axis_scales((scales_h, scales_w))
+    _whole_steps("_upsample_nearest_exact2d", output_size, x.shape[2:], scales)
+    return upsample_nearest2d_wrapper(x, output_size, *scales)
+
+
+def _whole_steps(op: str, output_size, sizes, scales):
+    """The exact form reads the input entry under the middle of each output entry, the plain one the entry under its
+    start: the same entry when each input entry is repeated a whole number of times. Any other factor is refused."""
+    if all(s is not None and s >= 1 and s == int(s) for s in scales):
+        return
+    out = upsampled_size(op, output_size, sizes, scales)
+    if any(o % n for o, n in zip(out, sizes)) or any(s is not None and s != o / n for s, o, n in zip(scales, out, sizes)):
+        refused = [s if s is not None else o / n for s, o, n in zip(scales, out, sizes)]
+        _core.refuse_argument(op, "scale_factors", refused, "the kernel repeats each entry a whole number of times")
+
+
 def upsample_nearest1d_wrapper(
     x, output_size, scales=None
 ) :
     """Upsample nearest 1D via 2D: [N,C,L] → unsqueeze → [N,C,1,L] → upsample2d → squeeze."""
     x_2d = x.unsqueeze(2)  # [N, C, 1, L]
-    if isinstance(output_size, (list, tuple)):
-        out_size_2d = [1, output_size[0]] if len(output_size) else [1, None]
-    else:
-        out_size_2d = [1, output_size]
-    # aten::upsample_nearest1d.vec passes scale_factors as a 1-element LIST
-    # ([scale]); the 2D wrapper's scalar scales_w path does `float(scales_w)`,
-    # which raises on a list. Unwrap to a scalar. When a scale is present the 2D
-    # wrapper recomputes OW = IW * scale from the LIVE input - exactly what a
+    (scale_w,) = axis_scales((scales,))
+    (out_w,) = upsampled_size("upsample_nearest1d", output_size or None, (x.shape[-1],), (scale_w,))
+    # When a scale is present the 2D wrapper recomputes OW = IW * scale from the LIVE input - exactly what a
     # variable-length audio vocoder (HiFiGAN/iSTFTNet/DAC/S3Gen) needs so the
     # output tracks the runtime token count rather than the baked build length.
-    if isinstance(scales, (list, tuple)):
-        scale_w = scales[0] if len(scales) else None
-    else:
-        scale_w = scales
-    out_2d = upsample_nearest2d_wrapper(x_2d, out_size_2d, scales_h=None, scales_w=scale_w)
+    out_2d = upsample_nearest2d_wrapper(x_2d, [1, out_w], scales_h=None, scales_w=scale_w)
     return out_2d.squeeze(2)
 
 
@@ -306,10 +343,8 @@ def upsample_nearest2d_wrapper(
     """
     assert x.ndim == 4
     N, C, IH, IW = x.shape
-    if isinstance(output_size, (list, tuple)):
-        OH, OW = output_size[0], output_size[1]
-    else:
-        OH, OW = output_size, output_size
+    scales_h, scales_w = axis_scales((scales_h, scales_w))
+    OH, OW = upsampled_size("upsample_nearest2d", output_size, (IH, IW), (scales_h, scales_w))
 
     # Recompute output size from runtime input when scale factors are
     # given. Bit-identical when build == runtime; corrects the cascade
@@ -629,10 +664,8 @@ def upsample_nearest3d_wrapper(
     assert x.ndim == 5, f"Expected 5D input, got {x.ndim}D"
     x = x.contiguous()
     N, C, ID, IH, IW = x.shape
-    if isinstance(output_size, (list, tuple)):
-        OD, OH, OW = output_size[0], output_size[1], output_size[2]
-    else:
-        OD = OH = OW = output_size
+    scales_d, scales_h, scales_w = axis_scales((scales_d, scales_h, scales_w))
+    OD, OH, OW = upsampled_size("upsample_nearest3d", output_size, (ID, IH, IW), (scales_d, scales_h, scales_w))
 
     reciprocal_scale_d = (1.0 / scales_d) if scales_d is not None else (ID / OD)
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
@@ -652,12 +685,14 @@ def upsample_nearest3d_wrapper(
 
 
 def repeat_interleave_self_int_wrapper(
-    inp, repeats: int, dim: int = 0, output_size: int = None
+    inp, repeats: int, dim: int = None, output_size: int = None
 ) :
     """repeat_interleave with scalar repeats: stride trick + copy.
 
-    [1,2,3] with repeats=2 -> [1,1,2,2,3,3]
+    [1,2,3] with repeats=2 -> [1,1,2,2,3,3]. Without `dim` the input is flattened first, as ATen's.
     """
+    if dim is None:
+        inp, dim = inp.flatten(), 0
     if dim < 0:
         dim = dim + inp.ndim
     inp_shape = list(inp.shape)
@@ -691,6 +726,8 @@ def repeat_interleave_tensor_wrapper(
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)
     result_size = int(cumsum.select(0, -1).item())
+    if output_size is not None and int(output_size) != result_size:
+        raise ValueError(f"repeat_interleave: output_size {output_size} is not the {result_size} entries the repeats make")
 
     out = _nt.empty((result_size,), dtype=repeats.dtype, device=repeats.device)
     size = repeats.size(0)
@@ -704,7 +741,7 @@ def repeat_interleave_tensor_wrapper(
 
 
 def repeat_interleave_self_tensor_wrapper(
-    inp, repeats, dim: int = 0, output_size: int = None
+    inp, repeats, dim: int = None, output_size: int = None
 ) :
     """repeat_interleave with tensor repeats applied to input.
 
@@ -722,11 +759,11 @@ def repeat_interleave_self_tensor_wrapper(
             inp, repeats.item(), dim=dim, output_size=output_size
         )
 
-    indices = repeat_interleave_tensor_wrapper(repeats)
-    return inp
+    from nbxtensor._impl.ops.index_wrappers import index_select_wrapper
+    return index_select_wrapper(inp, dim, repeat_interleave_tensor_wrapper(repeats, output_size))
 
 
-def repeat_interleave_wrapper(*args, **kwargs):
+def repeat_interleave_wrapper(*args, output_size=None, **kwargs):
     """aten::repeat_interleave dispatcher - routes by args, since the bare
     op_type cannot distinguish the overloads:
       repeat_interleave(repeats: Tensor)            1 arg        -> .Tensor   (index build)
@@ -737,10 +774,10 @@ def repeat_interleave_wrapper(*args, **kwargs):
     the dispatch previously hardcoded self_int and dropped the `repeats` arg.
     """
     if len(args) == 1:
-        return repeat_interleave_tensor_wrapper(args[0], **kwargs)
+        return repeat_interleave_tensor_wrapper(args[0], output_size=output_size)
     if isinstance(args[1], Tensor):
-        return repeat_interleave_self_tensor_wrapper(*args, **kwargs)
-    return repeat_interleave_self_int_wrapper(*args, **kwargs)
+        return repeat_interleave_self_tensor_wrapper(*args, output_size=output_size, **kwargs)
+    return repeat_interleave_self_int_wrapper(*args, output_size=output_size, **kwargs)
 
 
 # ===========================================================================
@@ -1042,12 +1079,12 @@ def replication_pad3d_wrapper(x, pad_list) :
 # ===========================================================================
 
 def interpolate_wrapper(x, size=None, scale_factor=None,
-                        mode: str = "nearest", align_corners=None, **kwargs) :
+                        mode: str = "nearest", align_corners=None) :
     """F.interpolate via Triton upsample kernels."""
+    # the kernels take one scale per spatial axis; a size given wins over the scales, as torch's
+    scales = (None,) * (x.ndim - 2) if size is not None or scale_factor is None else \
+        tuple(scale_factor) if isinstance(scale_factor, (tuple, list)) else (scale_factor,) * (x.ndim - 2)
     if mode == "nearest":
-        # the kernels take one scale per spatial axis; a size given wins over the scales, as torch's
-        scales = (None,) * (x.ndim - 2) if size is not None or scale_factor is None else \
-            tuple(scale_factor) if isinstance(scale_factor, (tuple, list)) else (scale_factor,) * (x.ndim - 2)
         if x.ndim == 3:
             return upsample_nearest1d_wrapper(x, size, *scales)
         elif x.ndim == 4:
@@ -1055,9 +1092,9 @@ def interpolate_wrapper(x, size=None, scale_factor=None,
         elif x.ndim == 5:
             return upsample_nearest3d_wrapper(x, size, *scales)
     elif mode == "bilinear":
-        return _la.upsample_bilinear2d_wrapper(x, size, align_corners, scale_factor)
+        return _la.upsample_bilinear2d_wrapper(x, size, align_corners, *scales)
     elif mode == "linear":
-        return _la.upsample_linear1d_wrapper(x, size, align_corners, scale_factor)
+        return _la.upsample_linear1d_wrapper(x, size, align_corners, *scales)
     raise RuntimeError(
         f"[--triton mode] interpolate mode='{mode}' not implemented for {x.ndim}D input."
     )

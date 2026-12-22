@@ -1,0 +1,371 @@
+_fft_c2c: self dim normalization forward
+_fft_c2r: self dim normalization last_dim_size
+_fft_r2c: self dim normalization onesided
+_local_scalar_dense: self
+_log_softmax: self dim half_to_float
+_safe_softmax: self dim dtype
+_scaled_dot_product_cudnn_attention: query key value attn_bias compute_log_sumexp dropout_p is_causal return_debug_mask | scale
+_scaled_dot_product_efficient_attention: query key value attn_bias compute_log_sumexp dropout_p is_causal | scale
+_scaled_dot_product_flash_attention: query key value dropout_p is_causal return_debug_mask | scale
+_scaled_dot_product_flash_attention.quantized: query key value q_descale k_descale v_descale dropout_p is_causal return_debug_mask | scale
+_scaled_dot_product_flash_attention_for_cpu: query key value dropout_p is_causal | attn_mask scale
+_softmax: self dim half_to_float
+_to_copy: self | dtype layout device pin_memory non_blocking memory_format
+_unsafe_view: self size
+_upsample_nearest_exact1d: self output_size scales
+_upsample_nearest_exact1d.vec: input output_size scale_factors
+_upsample_nearest_exact2d: self output_size scales_h scales_w
+_upsample_nearest_exact2d.vec: input output_size scale_factors
+_weight_norm: v g dim
+_weight_norm_interface: v g dim
+abs: self
+adaptive_avg_pool2d: self output_size
+add.Scalar: self other alpha
+add.Tensor: self other | alpha
+addcdiv: self tensor1 tensor2 | value
+addcmul: self tensor1 tensor2 | value
+addmm: self mat1 mat2 | beta alpha
+addmm.dtype: self mat1 mat2 out_dtype | beta alpha
+addmv: self mat vec | beta alpha
+addr: self vec1 vec2 | beta alpha
+alias: self
+all: self
+all.dim: self dim keepdim
+all.dims: self dim keepdim
+amax: self dim keepdim
+angle: self
+any: self
+any.dim: self dim keepdim
+any.dims: self dim keepdim
+arange: end | dtype layout device pin_memory
+arange.start: start end | dtype layout device pin_memory
+arange.start_step: start end step | dtype layout device pin_memory
+argmax: self dim keepdim
+argmin: self dim keepdim
+as_strided: self size stride storage_offset
+atleast_1d: self
+atleast_1d.Sequence: tensors
+atleast_2d: self
+atleast_2d.Sequence: tensors
+avg_pool1d: self kernel_size stride padding ceil_mode count_include_pad
+avg_pool2d: self kernel_size stride padding ceil_mode count_include_pad divisor_override
+baddbmm: self batch1 batch2 | beta alpha
+baddbmm.dtype: self batch1 batch2 out_dtype | beta alpha
+batch_norm: input weight bias running_mean running_var training momentum eps cudnn_enabled
+bernoulli: self | generator
+bernoulli.Tensor: self p | generator
+bernoulli.p: self p | generator
+bincount: self weights minlength
+bitwise_and.Scalar: self other
+bitwise_and.Scalar_Tensor: self other
+bitwise_and.Tensor: self other
+bitwise_left_shift.Scalar_Tensor: self other
+bitwise_left_shift.Tensor: self other
+bitwise_left_shift.Tensor_Scalar: self other
+bitwise_not: self
+bitwise_or.Scalar: self other
+bitwise_or.Scalar_Tensor: self other
+bitwise_or.Tensor: self other
+bitwise_right_shift.Scalar_Tensor: self other
+bitwise_right_shift.Tensor: self other
+bitwise_right_shift.Tensor_Scalar: self other
+bmm: self mat2
+bmm.dtype: self mat2 out_dtype
+broadcast_tensors: tensors
+bucketize.Scalar: self boundaries | out_int32 right
+bucketize.Tensor: self boundaries | out_int32 right
+cat: tensors dim
+ceil: self
+celu: self alpha
+chunk: self chunks dim
+clamp: self min max
+clamp.Tensor: self min max
+clamp_min: self min
+clamp_min.Tensor: self min
+clip: self min max
+clip.Tensor: self min max
+clone: self | memory_format
+col2im: self output_size kernel_size dilation padding stride
+complex: real imag
+concat: tensors dim
+constant_pad_nd: self pad value
+contiguous: self | memory_format
+conv1d: input weight bias stride padding dilation groups
+conv1d.padding: input weight bias stride padding dilation groups
+conv2d: input weight bias stride padding dilation groups
+conv2d.padding: input weight bias stride padding dilation groups
+conv_transpose1d: input weight bias stride padding output_padding groups dilation
+conv_transpose2d.input: input weight bias stride padding output_padding groups dilation
+convolution: input weight bias stride padding dilation transposed output_padding groups
+copy: self src non_blocking
+copy_: self src non_blocking
+cos: self
+cross_entropy_loss: self target weight reduction ignore_index label_smoothing
+cudnn_batch_norm: input weight bias running_mean running_var training exponential_average_factor epsilon
+cumsum: self dim | dtype
+detach: self
+dim: self
+div.Scalar: self other
+div.Scalar_mode: self other | rounding_mode
+div.Tensor: self other
+div.Tensor_mode: self other | rounding_mode
+dot: self tensor
+dropout: input p train
+elu: self alpha scale input_scale
+embedding: weight indices padding_idx scale_grad_by_freq sparse
+empty.memory_format: size | dtype layout device pin_memory memory_format
+empty_like: self | dtype layout device pin_memory memory_format
+eq.Scalar: self other
+eq.Tensor: self other
+equal: self other
+erf: self
+exp: self
+exp2: self
+expand: self size | implicit
+expand_as: self other
+fft_irfft: self n dim norm
+fft_rfft: self n dim norm
+fill.Scalar: self value
+fill.Tensor: self value
+fill_.Scalar: self value
+fill_.Tensor: self value
+flatten.using_ints: self start_dim end_dim
+flip: self dims
+floor: self
+floor_divide: self other
+floor_divide.Scalar: self other
+full: size fill_value | dtype layout device pin_memory
+full_like: self fill_value | dtype layout device pin_memory memory_format
+gather: self dim index | sparse_grad
+ge.Scalar: self other
+ge.Tensor: self other
+gelu: self | approximate
+glu: self dim
+grid_sampler_2d: input grid interpolation_mode padding_mode align_corners
+group_norm: input num_groups weight bias eps cudnn_enabled
+gt.Scalar: self other
+gt.Tensor: self other
+hardsigmoid: self
+hardswish: self
+im2col: self kernel_size dilation padding stride
+imag: self
+index.Tensor: self indices
+index_add: self dim index source | alpha
+index_put: self indices values accumulate
+index_put_: self indices values accumulate
+index_select: self dim index
+is_contiguous: self
+is_contiguous.memory_format: self memory_format
+is_nonzero: self
+isfinite: self
+isin.Scalar_Tensor: element test_elements | assume_unique invert
+isin.Tensor_Scalar: elements test_element | assume_unique invert
+isin.Tensor_Tensor: elements test_elements | assume_unique invert
+isinf: self
+isnan: self
+istft: self n_fft hop_length win_length window center normalized onesided length return_complex
+item: self
+layer_norm: input normalized_shape weight bias eps cudnn_enable
+le.Scalar: self other
+le.Tensor: self other
+leaky_relu: self negative_slope
+lerp.Scalar: self end weight
+lerp.Tensor: self end weight
+lift_fresh: self
+linalg_norm: self ord dim keepdim | dtype
+linalg_norm.ord_str: self ord dim keepdim | dtype
+linalg_vector_norm: self ord dim keepdim | dtype
+linear: input weight bias
+linspace: start end steps | dtype layout device pin_memory
+linspace.Scalar_Tensor: start end steps | dtype layout device pin_memory
+linspace.Tensor_Scalar: start end steps | dtype layout device pin_memory
+linspace.Tensor_Tensor: start end steps | dtype layout device pin_memory
+log: self
+log_sigmoid: self
+log_softmax.int: self dim dtype
+logical_and: self other
+logical_not: self
+logical_or: self other
+logical_xor: self other
+lstm.data: data batch_sizes hx params has_biases num_layers dropout train bidirectional
+lstm.input: input hx params has_biases num_layers dropout train bidirectional batch_first
+lt.Scalar: self other
+lt.Tensor: self other
+masked_fill.Scalar: self mask value
+masked_fill.Tensor: self mask value
+masked_scatter: self mask source
+matmul: self other
+max: self
+max.dim: self dim keepdim
+max.other: self other
+max_pool2d: self kernel_size stride padding dilation ceil_mode
+max_pool2d_with_indices: self kernel_size stride padding dilation ceil_mode
+max_pool3d: self kernel_size stride padding dilation ceil_mode
+max_pool3d_with_indices: self kernel_size stride padding dilation ceil_mode
+maximum: self other
+mean: self | dtype
+mean.dim: self dim keepdim | dtype
+min: self
+min.dim: self dim keepdim
+min.other: self other
+minimum: self other
+mish: self
+mm: self mat2
+mm.dtype: self mat2 out_dtype
+movedim.int: self source destination
+movedim.intlist: self source destination
+mse_loss: self target reduction
+mul.Scalar: self other
+mul.Tensor: self other
+multinomial: self num_samples replacement | generator
+mv: self vec
+nan_to_num: self nan posinf neginf
+narrow: self dim start length
+narrow.Tensor: self dim start length
+native_batch_norm: input weight bias running_mean running_var training momentum eps
+native_dropout: input p train
+native_group_norm: input weight bias N C HxW group eps
+native_layer_norm: input normalized_shape weight bias eps
+ne.Scalar: self other
+ne.Tensor: self other
+neg: self
+new_empty: self size | dtype layout device pin_memory
+new_ones: self size | dtype layout device pin_memory
+new_zeros: self size | dtype layout device pin_memory
+nll_loss: self target weight reduction ignore_index
+norm.Scalar: self p
+norm.ScalarOpt_dim: self p dim keepdim
+norm.ScalarOpt_dim_dtype: self p dim keepdim | dtype
+norm.ScalarOpt_dtype: self p | dtype
+normal.Tensor_Tensor: mean std | generator
+normal.Tensor_float: mean std | generator
+normal.float_Tensor: mean std | generator
+normal.float_float: mean std size | generator dtype layout device pin_memory
+numel: self
+ones: size | dtype layout device pin_memory
+ones_like: self | dtype layout device pin_memory memory_format
+pad: self pad mode value
+permute: self dims
+pixel_shuffle: self upscale_factor
+pixel_unshuffle: self downscale_factor
+pow.Scalar: self exponent
+pow.Tensor_Scalar: self exponent
+pow.Tensor_Tensor: self exponent
+prod: self | dtype
+prod.dim_int: self dim keepdim | dtype
+rand: size | dtype layout device pin_memory
+rand_like: self | dtype layout device pin_memory memory_format
+randn: size | dtype layout device pin_memory
+randn_like: self | dtype layout device pin_memory memory_format
+real: self
+reciprocal: self
+reflection_pad1d: self padding
+reflection_pad2d: self padding
+reflection_pad3d: self padding
+relu: self
+remainder.Scalar: self other
+remainder.Scalar_Tensor: self other
+remainder.Tensor: self other
+repeat: self repeats
+repeat_interleave.Tensor: repeats | output_size
+repeat_interleave.self_Tensor: self repeats dim | output_size
+repeat_interleave.self_int: self repeats dim | output_size
+replication_pad1d: self padding
+replication_pad2d: self padding
+replication_pad3d: self padding
+reshape: self shape
+reshape_as: self other
+rms_norm: input normalized_shape weight eps
+roll: self shifts dims
+round: self
+round.decimals: self | decimals
+rsqrt: self
+rsub.Scalar: self other alpha
+rsub.Tensor: self other | alpha
+scalar_tensor: s | dtype layout device pin_memory
+scaled_dot_product_attention: query key value attn_mask dropout_p is_causal | scale enable_gqa
+scatter.reduce: self dim index src | reduce
+scatter.src: self dim index src
+scatter.value: self dim index value
+scatter.value_reduce: self dim index value | reduce
+scatter_add: self dim index src
+scatter_reduce.two: self dim index src reduce | include_self
+select.int: self dim index
+select_scatter: self src dim index
+selu: self
+sigmoid: self
+silu: self
+sin: self
+size.int: self dim
+slice.Tensor: self dim start end step
+slice_scatter: self src dim start end step
+softmax.int: self dim dtype
+softplus: self beta threshold
+sort: self dim descending
+sort.stable: self | stable dim descending
+split.Tensor: self split_size dim
+split.sizes: self split_size dim
+split_with_sizes: self split_sizes dim
+sqrt: self
+squeeze: self
+squeeze.dim: self dim
+squeeze.dims: self dim
+stack: tensors dim
+std: self unbiased
+std.correction: self dim | correction keepdim
+std.dim: self dim unbiased keepdim
+stft: self n_fft hop_length win_length window normalized onesided return_complex align_to_window
+stft.center: self n_fft hop_length win_length window center pad_mode normalized onesided return_complex align_to_window
+stride.int: self dim
+sub.Scalar: self other alpha
+sub.Tensor: self other | alpha
+sum: self | dtype
+sum.dim_IntList: self dim keepdim | dtype
+t: self
+tan: self
+tanh: self
+tensor_split.indices: self indices dim
+tensor_split.sections: self sections dim
+tensor_split.tensor_indices_or_sections: self tensor_indices_or_sections dim
+threshold: self threshold value
+to.device: self device dtype non_blocking copy memory_format
+to.dtype: self dtype non_blocking copy memory_format
+to.dtype_layout: self | dtype layout device pin_memory non_blocking copy memory_format
+to.other: self other non_blocking copy memory_format
+topk: self k dim largest sorted
+trace: self
+transpose.int: self dim0 dim1
+tril: self diagonal
+triu: self diagonal
+trunc: self
+type_as: self other
+unbind.int: self dim
+unfold: self dimension size step
+unfold_backward: grad_in input_sizes dim size step
+uniform: self from to | generator
+unsqueeze: self dim
+upsample_bilinear2d: self output_size align_corners scales_h scales_w
+upsample_bilinear2d.vec: input output_size align_corners scale_factors
+upsample_linear1d: self output_size align_corners scales
+upsample_linear1d.vec: input output_size align_corners scale_factors
+upsample_nearest1d: self output_size scales
+upsample_nearest1d.vec: input output_size scale_factors
+upsample_nearest2d: self output_size scales_h scales_w
+upsample_nearest2d.vec: input output_size scale_factors
+upsample_nearest3d: self output_size scales_d scales_h scales_w
+upsample_nearest3d.vec: input output_size scale_factors
+var: self unbiased
+var.correction: self dim | correction keepdim
+var.dim: self dim unbiased keepdim
+view: self size
+view.dtype: self dtype
+view_as: self other
+view_as_complex: self
+view_as_real: self
+where: condition
+where.Scalar: condition self other
+where.ScalarOther: condition self other
+where.ScalarSelf: condition self other
+where.self: condition self other
+zeros: size | dtype layout device pin_memory
+zeros_like: self | dtype layout device pin_memory memory_format

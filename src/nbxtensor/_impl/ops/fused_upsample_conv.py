@@ -314,8 +314,12 @@ def tiled_upsample_conv2d(
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.shape_wrappers import upsample_nearest2d_wrapper
+    from nbxtensor._impl.ops import wrappers as _core
     from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
 
+    if transposed:
+        _core.refuse_argument("tiled_upsample_conv2d", "transposed", transposed,
+                              f"the fused bands are a plain convolution's, without output_padding {output_padding}")
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
     dh, dw = pair(dilation)

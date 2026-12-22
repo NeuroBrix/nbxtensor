@@ -111,7 +111,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -200,6 +199,7 @@ from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid 
 from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
+from nbxtensor._impl.ops import shape_wrappers as _sh
 from nbxtensor._impl.ops import wrappers as _core
 import logging
 from nbxtensor._impl.kernel_identity import name_of as _name_of
@@ -427,7 +427,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
         num_warps=NUM_WARPS, num_stages=2)
     dense = dense32.to(a.nbx_dtype) if a.nbx_dtype != DType.float32 \
         else dense32
-    return mm(a, dense, _epilogue, contract_half=contract_half)
+    return mm(a, dense, _epilogue=_epilogue, contract_half=contract_half)
 
 
 _MM_UNIT_TILE_CACHE: dict[tuple, object] = {}
@@ -576,7 +576,14 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
             num_warps=tile["warps_m"] * tile["warps_n"], **lay)
 
 
-def mm(a, b, _epilogue: int = 0, contract_half: bool = False) :
+def _in_out_dtype(op: str, out_dtype, *operands):
+    """The operands of a product in the dtype its output is asked in (the `.dtype` overloads of `aten::mm`, `bmm`,
+    `addmm` and `baddbmm`): a half operand is exact in float32, so the product is the one ATen accumulates there."""
+    dtype = _core._reduction_dtype(op, out_dtype)
+    return operands if dtype is None else tuple(t if t.nbx_dtype == dtype else t.to(dtype) for t in operands)
+
+
+def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False) :
     """Matrix multiplication: C = A @ B.
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles fp16/bf16 overflow protection externally.
@@ -597,7 +604,11 @@ def mm(a, b, _epilogue: int = 0, contract_half: bool = False) :
     works for LLM decode (M=1), short-sequence audio, small-batch inference.
     For M > 4, stays on matmul_kernel which is optimal for larger GEMM
     (diffusion spatial mm with M in the thousands).
+
+    `out_dtype` (`aten::mm.dtype`): see `_in_out_dtype`.
     """
+    if out_dtype is not None:
+        a, b = _in_out_dtype("mm", out_dtype, a, b)
     from nbxtensor.quant.quantized_tensor import QuantizedTensor
     if isinstance(b, QuantizedTensor):
         return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
@@ -752,7 +763,7 @@ def mm(a, b, _epilogue: int = 0, contract_half: bool = False) :
     return c
 
 
-def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
+def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
@@ -782,7 +793,11 @@ def bmm(a, b, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: 
     config; the decode path leaves the mv reduction order for tl.dot
     tiles (fp reassociation-level difference only - products are exact in
     the fp32 accumulator for half inputs).
+
+    `out_dtype` (`aten::bmm.dtype`): see `_in_out_dtype`.
     """
+    if out_dtype is not None:
+        a, b = _in_out_dtype("bmm", out_dtype, a, b)
     contract_half = bool(contract_half)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
@@ -942,7 +957,7 @@ def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     return _ew.add(out, bias)
 
 
-def addmm(bias, a, b,
+def addmm(bias, a, b, out_dtype=None, *,
           beta: float = 1.0, alpha: float = 1.0, _epilogue: int = 0, contract_half: bool = False) :
     """C = beta * bias + alpha * (A @ B).
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
@@ -957,7 +972,11 @@ def addmm(bias, a, b,
 
     `contract_half`: the store width the caller decided for this product (`_matmul_out_dtype`); False, the default,
     stores conservative.
+
+    `out_dtype` (`aten::addmm.dtype`): see `_in_out_dtype`.
     """
+    if out_dtype is not None:
+        bias, a, b = _in_out_dtype("addmm", out_dtype, bias, a, b)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
     bias = _core._ensure_cuda(bias)
@@ -1254,10 +1273,11 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
 # ---------------------------------------------------------------------------
 
 def baddbmm_wrapper(
-    input, batch1, batch2,
+    input, batch1, batch2, out_dtype=None, *,
     beta: float = 1.0, alpha: float = 1.0,
 ) :
-    """Batched addmm: out = beta * input + alpha * (batch1 @ batch2)."""
+    """Batched addmm: out = beta * input + alpha * (batch1 @ batch2). `out_dtype`: see `_in_out_dtype`."""
+    input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
     batch1, batch2 = batch1.contiguous(), batch2.contiguous()
     input = input.contiguous()
     B, M, K = batch1.shape
@@ -1354,20 +1374,20 @@ def addmv_wrapper(
 
 def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
                                 scales_h=None, scales_w=None) :
-    """Bilinear upsampling."""
+    """Bilinear upsampling. The output is `output_size`, or without one the input times the scales, rounded down. A
+    scale given sets the sampling step (1 / scale) as ATen's does, unless `align_corners`; the `.vec` form gives both
+    scales as one list, in `scales_h`'s place."""
     N, C, IH, IW = x.shape
-    if isinstance(output_size, (list, tuple)):
-        OH, OW = output_size
-    else:
-        OH, OW = output_size, output_size
+    scales_h, scales_w = _sh.axis_scales((scales_h, scales_w))
+    OH, OW = _sh.upsampled_size("upsample_bilinear2d", output_size, (IH, IW), (scales_h, scales_w))
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
-    if align_corners and OH > 1:
-        scale_h = (IH - 1) / (OH - 1)
-        scale_w = (IW - 1) / (OW - 1)
+    if align_corners:                                  # an axis of one output entry reads the first input entry
+        scale_h = (IH - 1) / (OH - 1) if OH > 1 else 0.0
+        scale_w = (IW - 1) / (OW - 1) if OW > 1 else 0.0
         offset = 0.0
     else:
-        scale_h = IH / OH
-        scale_w = IW / OW
+        scale_h = 1.0 / scales_h if scales_h else IH / OH
+        scale_w = 1.0 / scales_w if scales_w else IW / OW
         offset = 0.5
     # Grid must match the kernel's axis use: program_id(0)→ow (OW, BLOCK_X),
     # program_id(1)→oh (OH, BLOCK_Y). The OH/OW axes were swapped here, which is
@@ -1413,17 +1433,14 @@ def upsample_linear1d_wrapper(x, output_size, align_corners: bool = False,
     if scales is not None:
         scale_val = scales[0] if isinstance(scales, (list, tuple)) else float(scales)
 
-    if scale_val is not None:
+    if output_size is None:
+        (out_l,) = _sh.upsampled_size("upsample_linear1d", None, (x.shape[-1],), (scale_val,))
+    elif scale_val is not None:
         out_l = int(round(x.shape[-1] * scale_val))
-    elif output_size is not None:
-        out_l = output_size[0] if isinstance(output_size, (list, tuple)) else int(output_size)
     else:
-        out_l = None
-    output_size_2d = [1, out_l] if out_l is not None else None
+        out_l = output_size[0] if isinstance(output_size, (list, tuple)) else int(output_size)
 
-    # Pass output_size only; bilinear2d derives its interpolation scale from the
-    # (input, output) shapes + align_corners.
-    result_4d = upsample_bilinear2d_wrapper(x_4d, output_size_2d, align_corners)
+    result_4d = upsample_bilinear2d_wrapper(x_4d, [1, out_l], align_corners, None, scale_val)
     return result_4d.squeeze(2)
 
 

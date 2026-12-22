@@ -111,7 +111,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -248,8 +247,9 @@ def _resolve_dtype(raw_dt, default_dt: DType) -> DType:
     return raw_dt if isinstance(raw_dt, DType) else parse_dtype(str(raw_dt))
 
 
-def rand_wrapper(*args, **kwargs) :
+def rand_wrapper(*args, generator=None, **kwargs) :
     """rand(size, ...) → uniform [0, 1) via Triton kernel."""
+    _core.refuse_generator("rand", generator)
     from nbxtensor._impl.ops.rand_op import rand_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_uniform
     # ATen signature: rand(SymInt[] size, ...)
@@ -275,8 +275,9 @@ def rand_wrapper(*args, **kwargs) :
     return output
 
 
-def randn_wrapper(*args, **kwargs) :
+def randn_wrapper(*args, generator=None, **kwargs) :
     """randn(size, ...) → standard normal N(0,1) via Triton kernel."""
+    _core.refuse_generator("randn", generator)
     from nbxtensor._impl.ops.rand_op import randn_state_kernel
     raw_size = args[0] if args else kwargs.get('size')
     size = [] if raw_size is None else raw_size
@@ -296,8 +297,9 @@ def randn_wrapper(*args, **kwargs) :
     return output
 
 
-def rand_like_wrapper(x, **kwargs) :
+def rand_like_wrapper(x, *, generator=None, **kwargs) :
     """rand_like(tensor) → uniform [0, 1) same shape/dtype/device."""
+    _core.refuse_generator("rand_like", generator)
     from nbxtensor._impl.ops.rand_op import rand_state_kernel
     dtype = _resolve_dtype(kwargs.get('dtype'), x._dtype)
     raw_dev = kwargs.get('device')
@@ -313,8 +315,9 @@ def rand_like_wrapper(x, **kwargs) :
     return output
 
 
-def randn_like_wrapper(x, **kwargs) :
+def randn_like_wrapper(x, *, generator=None, **kwargs) :
     """randn_like(tensor) → standard normal N(0,1) same shape/dtype/device."""
+    _core.refuse_generator("randn_like", generator)
     from nbxtensor._impl.ops.rand_op import randn_state_kernel
     from nbxtensor.random.rng_pin import pinned_seed, pinned_normal
     dtype = _resolve_dtype(kwargs.get('dtype'), x._dtype)
@@ -336,8 +339,9 @@ def randn_like_wrapper(x, **kwargs) :
 
 
 def uniform_wrapper(x, low: float = 0.0, high: float = 1.0,
-                    **kwargs) :
+                    *, generator=None) :
     """uniform_(tensor, low, high) → fill with uniform [low, high)."""
+    _core.refuse_generator("uniform", generator)
     from nbxtensor._impl.ops.rand_op import rand_kernel, rand_state_kernel
     x = _core._ensure_cuda(x).contiguous()
     n = x.numel()
@@ -353,13 +357,14 @@ def uniform_wrapper(x, low: float = 0.0, high: float = 1.0,
 
 
 def multinomial_wrapper(x, num_samples: int,
-                        replacement: bool = False, **kwargs) :
+                        replacement: bool = False, *, generator=None) :
     """multinomial(probs, num_samples) → sampled indices.
 
     Uses Gumbel-max trick: argmax(log(probs) + Gumbel) = categorical sample.
     Gumbel noise = -log(-log(uniform)).
     """
     from nbxtensor._impl.ops.rand_op import rand_kernel, rand_state_kernel
+    _core.refuse_generator("multinomial", generator)
     x = _core._ensure_cuda(x)
     # Normalize probabilities
     probs = x.float()
@@ -371,9 +376,8 @@ def multinomial_wrapper(x, num_samples: int,
 
     batch_size, n_categories = probs.shape
 
-    if num_samples == 1:
-        # Single sample: Gumbel-max trick
-        # gumbel = -log(-log(uniform(0,1)))
+    if num_samples == 1 or not replacement:
+        # gumbel = -log(-log(uniform(0,1))): the highest score is one sample, the k highest are k without replacement
         gumbel = _nt.empty_like(probs)
         n = gumbel.numel()
         _launch_state_rng(rand_state_kernel, gumbel, n, stateless_kernel=rand_kernel)
@@ -381,9 +385,10 @@ def multinomial_wrapper(x, num_samples: int,
         gumbel = _ew.neg(_ew.log_wrapper(_ew.neg(_ew.log_wrapper(gumbel))))
         log_probs = _ew.clamp(_ew.log_wrapper(probs), min_val=-1e30)
         scores = _ew.add(log_probs, gumbel)
-        indices = _red.argmax_wrapper(scores, dim=-1, keepdim=True)
+        indices = _red.argmax_wrapper(scores, dim=-1, keepdim=True) if num_samples == 1 else \
+            _ew.topk_wrapper(scores, num_samples, -1)[1]
     else:
-        # Multiple samples: repeated Gumbel-max
+        # with replacement: each sample is a draw of its own
         all_indices = []
         for _ in range(num_samples):
             gumbel = _nt.empty_like(probs)

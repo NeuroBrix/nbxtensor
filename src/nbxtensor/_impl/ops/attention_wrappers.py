@@ -113,7 +113,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -284,8 +283,16 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
     return output_2d if fast_2d else output_2d.view_as(x_perm).movedim(-1, dim)
 
 
-def log_softmax(x, dim: int = -1) :
-    """Log softmax over given dimension."""
+def aten_log_softmax_wrapper(x, dim: int = -1, dtype=None):
+    """aten::log_softmax: the input is cast to `dtype` first when one is asked."""
+    dtype = _core._reduction_dtype("log_softmax", dtype)
+    return log_softmax(x if dtype is None or x.nbx_dtype == dtype else x.to(dtype), dim)
+
+
+def log_softmax(x, dim: int = -1, half_to_float: bool = False) :
+    """aten::_log_softmax over the given dimension; `half_to_float` casts a half input to float32 first."""
+    if half_to_float:
+        x = x.to(DType.float32)
     dim = dim % x.ndim
     feat_dim = x.shape[dim]
     batch_dim = x.numel() // feat_dim

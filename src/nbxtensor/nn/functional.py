@@ -207,7 +207,7 @@ def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05):
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05):
     """`input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted
     per channel (op `group_norm`)."""
-    return _op("group_norm")(input, num_groups, weight, bias, eps)[0]     # the op answers (output, mean, rstd)
+    return _op("group_norm")(input, num_groups, weight, bias, eps)
 
 
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05):
@@ -397,8 +397,8 @@ def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", we
 
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean"):
     """The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`)."""
-    return _op("nll_loss")(input, target, weight, ignore_index,
-                           _reduction("nll_loss", reduction, size_average, reduce))
+    return _op("nll_loss")(input, target, weight, _reduction("nll_loss", reduction, size_average, reduce),
+                           ignore_index)
 
 
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None):

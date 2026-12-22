@@ -113,7 +113,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -635,7 +634,10 @@ def _int_divide(a, b, dtype, floor):
     return output
 
 
-def round_wrapper(x):
+def round_wrapper(x, *, decimals: int = 0):
+    """aten::round, half to even. `decimals` other than 0 is refused by name."""
+    if decimals:
+        _core.refuse_argument("round", "decimals", decimals, "the kernel rounds to whole numbers only")
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
@@ -1584,8 +1586,11 @@ def lerp_wrapper(input, end, weight) :
 # ---------------------------------------------------------------------------
 
 def min_wrapper(x, dim=None, keepdim=False):
-    """Min reduction. Two-pass global. Returns scalar for dim=None."""
+    """Min reduction. Two-pass global. Returns scalar for dim=None. A tensor in second place is `aten::min.other`:
+    the element-wise minimum of the two."""
     import math
+    if isinstance(dim, Tensor):
+        return minimum_wrapper(x, dim)
     x = x.contiguous()
     if dim is None:
         M = x.numel()
@@ -1627,8 +1632,11 @@ def min_wrapper(x, dim=None, keepdim=False):
 
 
 def max_wrapper(x, dim=None, keepdim=False):
-    """Max reduction. Two-pass global. Returns scalar for dim=None."""
+    """Max reduction. Two-pass global. Returns scalar for dim=None. A tensor in second place is `aten::max.other`:
+    the element-wise maximum of the two."""
     import math
+    if isinstance(dim, Tensor):
+        return maximum_wrapper(x, dim)
     x = x.contiguous()
     if dim is None:
         M = x.numel()
@@ -1673,16 +1681,17 @@ def max_wrapper(x, dim=None, keepdim=False):
 # Bincount - small histogram for MoE routing
 # ---------------------------------------------------------------------------
 
-def bincount_wrapper(x, minlength: int = 0):
-    """Bincount via CPU numpy (input is small 1D int tensor from MoE routing)."""
+def bincount_wrapper(x, weights=None, minlength: int = 0):
+    """aten::bincount on the host (the input is a small 1-D integer tensor). Counts are int64; with `weights`, the sum
+    of each bin's weights, in float32 for float32 weights and float64 for any other, as ATen's."""
     import numpy as np
-    import ctypes as _ctypes
-    # D2H transfer (small: num_tokens * top_k ints)
-    n = x.numel()
-    buf = (_ctypes.c_int64 * n)()
-    DeviceAllocator.memcpy(_ctypes.addressof(buf), x.data_ptr(), n * 8, kind=2)
-    arr = np.frombuffer(buf, dtype=np.int64)
-    counts = np.bincount(arr, minlength=minlength).astype(np.int64)
+    arr = np.asarray(x.contiguous().numpy()).astype(np.int64)
+    if weights is None:
+        counts = np.bincount(arr, minlength=int(minlength)).astype(np.int64)
+    else:
+        w = np.asarray(weights.contiguous().numpy())
+        counts = np.bincount(arr, weights=w, minlength=int(minlength)).astype(
+            np.float32 if weights.nbx_dtype == DType.float32 else np.float64)
     DeviceAllocator.set_device(x._device_idx)
     return Tensor.from_numpy(counts)
 
@@ -2023,9 +2032,11 @@ def _stream_draw(kind, shape, dtype, device):
     return out if out._dtype == dtype else out.to(dtype)
 
 
-def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
-    """bernoulli(tensor) → 0/1 values based on probabilities."""
+def bernoulli_wrapper(x, p=None, *, generator=None) :
+    """aten::bernoulli: 0/1 draws. Alone, `x` holds each entry's probability; with `p` (a number or a tensor), `x` gives
+    the shape and dtype only."""
     from nbxtensor._impl.ops.rand_op import rand_kernel
+    _core.refuse_generator("bernoulli", generator)
     x = _core._ensure_cuda(x)
     output = _nt.empty_like(x)
     # Generate uniform random values
@@ -2035,13 +2046,9 @@ def bernoulli_wrapper(x, p: float = 0.5, **kwargs) :
         return output
     from nbxtensor._impl.ops.rand_op import rand_state_kernel
     _rnd._launch_state_rng(rand_state_kernel, temp, n, stateless_kernel=rand_kernel)
-    # Compare with probability: if rand < p → 1.0, else → 0.0
-    # If x is the probability tensor, compare temp < x
-    if x.is_floating_point():
-        result = lt(temp, x.float()).to(output.dtype)
-    else:
-        result = lt(temp, p).to(output.dtype)
-    output.copy_(result)
+    # rand < p gives 1, else 0
+    chance = x if p is None else p
+    output.copy_(lt(temp, float(chance) if isinstance(chance, (int, float)) else chance.float()).to(output.dtype))
     return output
 
 
@@ -2297,7 +2304,12 @@ def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
     params : flat list per layer per direction: [W_ih, W_hh, b_ih, b_hh] (biases)
              or [W_ih, W_hh] (no biases); reverse direction follows forward.
     returns (output [B,T,num_dir*H], h_n, c_n).
+    A packed sequence (`aten::lstm.data`: data, batch_sizes, hx, ...) is refused by name.
     """
+    if isinstance(hx, Tensor):
+        _core.refuse_argument("lstm", "batch_sizes", tuple(hx.shape), "the wrapper runs padded sequences, not packed ones")
+    if train and dropout and num_layers > 1:
+        _core.refuse_argument("lstm", "dropout", dropout, "the wrapper drops nothing between its layers")
     num_dir = 2 if bidirectional else 1
     ppl = 4 if has_biases else 2
     stride = ppl * num_dir

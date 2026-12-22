@@ -113,7 +113,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -261,6 +260,27 @@ def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-5,
     return out[0] if isinstance(out, (tuple, list)) else out
 
 
+def rms_norm_op(x, *given, **kwargs):
+    """The operation `rms_norm` in either of its two lists. The library's own is (x, weight, eps, out_dtype,
+    weight_dtype) (`rms_norm`); `aten::rms_norm`'s is (input, normalized_shape, weight, eps), told by the sizes standing
+    in the second place."""
+    if "normalized_shape" in kwargs or given and isinstance(given[0], (int, list, tuple)):
+        return aten_rms_norm(x, *given, **kwargs)
+    return rms_norm(x, *given, **kwargs)
+
+
+def aten_rms_norm(input, normalized_shape, weight=None, eps=None):
+    """aten::rms_norm over the last axes `normalized_shape`; without `eps`, the input dtype's machine epsilon."""
+    from nbxtensor.dtype.itemsize import finfo
+    axes = [normalized_shape] if isinstance(normalized_shape, int) else [int(n) for n in normalized_shape]
+    if axes != list(input.shape[input.ndim - len(axes):]):
+        raise ValueError(f"aten::rms_norm's normalized_shape {axes} is not the end of the input's {list(input.shape)}")
+    flat = input.contiguous().view(*input.shape[:input.ndim - len(axes)], math.prod(axes))
+    scale = weight.contiguous().view(-1) if weight is not None else \
+        _nt.ones((flat.shape[-1],), dtype=input.nbx_dtype, device=input.device)
+    return rms_norm(flat, scale, finfo(input.nbx_dtype).eps if eps is None else float(eps)).view(*input.shape)
+
+
 def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=None):
     """RMSNorm wrapper. `out_dtype`: the dtype the output is stored in (default: x's).
     `weight_dtype`: the dtype the weight is DECLARED in (default: the weight tensor's own dtype). The normalised
@@ -328,8 +348,9 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
 rms_norm._nbx_widens_on_load = False
 
 
-def norm_wrapper(x, p=2, dim=None, keepdim=False):
-    """aten::norm(self, p, dim, keepdim) - Lp norm reduction over ``dim``.
+def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
+    """aten::norm(self, p, dim, keepdim, dtype) - Lp norm reduction over ``dim``, the input cast to ``dtype`` first
+    when one is asked.
 
     The DAC codec's only norm is weight-norm: ``||v|| = sqrt(sum(v*v, dim))``
     with p=2 over a single dim. Composed from existing triton kernels
@@ -342,6 +363,9 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False):
         raise NotImplementedError(
             f"aten::norm p={pv} unwired (DAC weight-norm uses p=2) - "
             "follow-up P-TRITON-NORM-GENERAL-P.")
+    dtype = _core._reduction_dtype("norm", dtype)
+    if dtype is not None and x.nbx_dtype != dtype:
+        x = x.to(dtype)
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 
 
@@ -379,6 +403,11 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-5):
         add_bias=(bias is not None),
     )
     return y, mean, rstd
+
+
+def aten_group_norm_wrapper(input, num_groups: int, weight=None, bias=None, eps: float = 1e-05, cudnn_enabled: bool = True):
+    """aten::group_norm: the normalised tensor alone. `cudnn_enabled` picks one of ATen's kernels, never its values."""
+    return group_norm_wrapper(input, int(num_groups), weight, bias, float(eps))[0]
 
 
 def native_group_norm_wrapper(input, weight, bias, N, C, HxW, num_groups, eps):
@@ -563,8 +592,10 @@ def weight_norm_interface_wrapper(
     return output, norm
 
 
-def normal_wrapper(*args, **kwargs) :
-    """normal(mean, std, size) → N(mean, std) via Triton randn + transform."""
+def normal_wrapper(*args, generator=None, **kwargs) :
+    """normal(mean, std, size) → N(mean, std) via Triton randn + transform. A mean or std given as a tensor gives the
+    shape and dtype of the draw when no size does."""
+    _core.refuse_generator("normal", generator)
     from nbxtensor._impl.ops.rand_op import randn_kernel
     # ATen: normal(float mean, float std, SymInt[] size, ...)
     raw_mean = args[0] if len(args) > 0 else kwargs.get('mean')
@@ -574,8 +605,9 @@ def normal_wrapper(*args, **kwargs) :
     mean = raw_mean if isinstance(raw_mean, Tensor) else float(raw_mean)
     std = raw_std if isinstance(raw_std, Tensor) else float(raw_std)
     raw_size = args[2] if len(args) > 2 else kwargs.get('size')
-    size = [] if raw_size is None else raw_size
-    raw_dt = kwargs.get('dtype')
+    given = [t for t in (mean, std) if isinstance(t, Tensor)]
+    size = raw_size if raw_size is not None else list(broadcast_shapes(*(t.shape for t in given))) if given else []
+    raw_dt = kwargs.get('dtype') or (given[0].nbx_dtype if given else None)
     dtype = DType.float32 if raw_dt is None else (raw_dt if isinstance(raw_dt, DType) else parse_dtype(str(raw_dt)))
     raw_dev = kwargs.get('device')
     device = _gpu_backend() if raw_dev is None else raw_dev

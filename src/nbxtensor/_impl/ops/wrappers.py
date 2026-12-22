@@ -246,7 +246,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 
 # === Simple element-wise (Phase 3) ===
 
@@ -697,6 +696,17 @@ def _nbx_to_numpy(t):
     import ctypes as _ct  # noqa: F401 - force DeviceAllocator path
     DeviceAllocator.memcpy(arr.ctypes.data, t.data_ptr(), arr.nbytes, kind=2)
     return arr
+
+
+def refuse_argument(op: str, name: str, value, computed: str):
+    """Raise on a legal value of a graph operation's argument the handler does not compute: named, never dropped."""
+    raise ValueError(f"ZERO FALLBACK: aten::{op}'s {name} is {value!r}; {computed}")
+
+
+def refuse_generator(op: str, generator) -> None:
+    """A generator given to a drawing operation is refused: the library draws from its own seeded stream."""
+    if generator is not None:
+        refuse_argument(op, "generator", generator, "the library draws from its own stream (nbxtensor.manual_seed)")
 
 
 def _reduction_dtype(op, dtype):

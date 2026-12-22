@@ -27,9 +27,9 @@ def mean(input, dim=None, keepdim=False, *, dtype=None, out=None):
 
 
 def prod(input, dim=None, keepdim=False, *, dtype=None):
-    """The product of `input`'s entries along one `dim`, or of all of them (op `prod`); `dtype` is refused."""
-    _refuse("prod", dtype=dtype)
-    return _op("prod")(input, dim, keepdim)
+    """The product of `input`'s entries along one `dim`, or of all of them, the input cast to `dtype` first when given
+    (op `prod`)."""
+    return _op("prod")(input, dim, keepdim, dtype=_dtype(dtype))
 
 
 def amax(input, dim=(), keepdim=False, *, out=None):
@@ -91,13 +91,13 @@ def var(input, dim=None, *, correction=1, keepdim=False, out=None):
 
 
 def norm(input, p="fro", dim=None, keepdim=False, out=None, dtype=None):
-    """The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s)
-    (op `norm`)."""
-    _refuse("norm", out=out, dtype=dtype)
+    """The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s), the
+    input cast to `dtype` first when given (op `norm`)."""
+    _refuse("norm", out=out)
     if p != "fro" and float(p) != 2.0:
         raise NotImplementedError(f"nbxtensor.norm: p={p!r}; this name takes 'fro' or 2, any other order is "
                                   f"nbxtensor.linalg.vector_norm(input, ord, dim, keepdim)")
-    return _op("norm")(input, 2, _dims(dim), keepdim)
+    return _op("norm")(input, 2, _dims(dim), keepdim, _dtype(dtype))
 
 
 def cumsum(input, dim, *, dtype=None, out=None):
@@ -121,10 +121,9 @@ def sort(input, dim=-1, descending=False, *, stable=False, out=None):
 
 
 def bincount(input, weights=None, minlength=0):
-    """How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins (op `bincount`);
-    `weights` is refused."""
-    _refuse("bincount", weights=weights)
-    return _op("bincount")(input, minlength)
+    """How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins, or with
+    `weights` the sum of the weights that fall in each bin (op `bincount`)."""
+    return _op("bincount")(input, weights, minlength)
 
 
 def trace(input):

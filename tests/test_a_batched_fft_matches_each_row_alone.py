@@ -8,8 +8,8 @@ sample inside that loop (2026-09-28, three samples of three), and every live Tri
 
 What each test would do if the code were wrong: a row offset missing from the batched kernels makes
 every row after the first read the first row's data - the bit-identity assertion fails on row 1; a
-wrong twiddle sign or bit reversal fails the numpy comparison; the inverse without its 1/N scale
-fails the round trip. (Seen red: the row offset removed from `fft_stage_rows_kernel`.)
+wrong twiddle sign or bit reversal fails the numpy comparison; an inverse that keeps
+the forward sign fails the round trip. (Seen red: the row offset removed from `fft_stage_rows_kernel`.)
 The byte identity against the one-row kernels this replaces is `tools/bare_return_bitgate.py`
 (`capture` on main vs on this branch, `compare`), recorded in the commit.
 """
@@ -49,10 +49,10 @@ def test_a_row_in_a_batch_is_the_row_alone_and_is_the_fft(rows, n):
 
 
 def test_the_inverse_undoes_the_forward_on_every_row():
-    from nbxtensor._impl.ops.spectral_wrappers import _triton_fft_forward, _triton_ifft
+    from nbxtensor._impl.ops.spectral_wrappers import _transform
     rng = np.random.default_rng(11)
     xr = rng.standard_normal((53, 512)).astype(np.float32)
     xi = rng.standard_normal((53, 512)).astype(np.float32)
-    fr, fi = _triton_fft_forward(_nbx(xr), _nbx(xi))
-    yr, yi = _triton_ifft(fr, fi)
-    assert np.abs(_np(yr) - xr).max() < 1e-4 and np.abs(_np(yi) - xi).max() < 1e-4
+    fr, fi = _transform(_nbx(xr), _nbx(xi), True)
+    yr, yi = _transform(fr, fi, False)
+    assert np.abs(_np(yr) / 512 - xr).max() < 1e-4 and np.abs(_np(yi) / 512 - xi).max() < 1e-4
