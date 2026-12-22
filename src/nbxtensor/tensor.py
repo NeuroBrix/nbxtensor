@@ -519,7 +519,14 @@ def _native_fallback_free(ptr: int, dev_idx: int, gen: int, pinned: bool) -> Non
         DeviceAllocator.free_device(ptr, dev_idx, gen)
 
 
-_NATIVE.register_fallback_free(_native_fallback_free)
+def _native_dead_free(ptr: int, dev_idx: int, gen: int, _pinned: bool) -> None:
+    """The free of a native pool's block whose device context or runtime is gone: the generation rule's named no-op."""
+    if sys.is_finalizing() or getattr(_alloc, "DeviceAllocator", None) is None:
+        return
+    DeviceAllocator._dead_free(ptr, dev_idx, gen)
+
+
+_NATIVE.register_free_callbacks(_native_fallback_free, _native_dead_free)
 
 
 class _TensorBase(_NATIVE.NativeTensorBase):
