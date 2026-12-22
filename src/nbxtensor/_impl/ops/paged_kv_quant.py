@@ -278,6 +278,7 @@ def paged_decode_attn_split_quant_kernel(
     Q_SATURATE: tl.constexpr = False,
     q_scale=1.0,
     HAS_Q_SCALE: tl.constexpr = False,
+    WINDOW: tl.constexpr = 0,         # > 0: the row at position q reads the keys k > q - WINDOW only; 0: every key
 ):
     """Split-KV decode attention over `int4_asymmetric` pools (fixed config, no autotune)."""
     pid_q = tl.program_id(0).to(tl.int64)
@@ -294,6 +295,8 @@ def paged_decode_attn_split_quant_kernel(
     seg_len = tl.cdiv(tl.cdiv(longest, n_split), SPLIT_ALIGN) * SPLIT_ALIGN
     seg_start = (pid_s * seg_len).to(tl.int32)
     seg_end = tl.minimum(seg_start + seg_len, T_b)
+    if WINDOW > 0:                    # the tiles wholly before the window hold no key this row reads
+        seg_start = tl.maximum(seg_start, tl.maximum(T_b - WINDOW, 0) // SPLIT_ALIGN * SPLIT_ALIGN)
 
     offs_h = tl.arange(0, BLOCK_D)
     mk = offs_h < (D // 2)
@@ -311,6 +314,8 @@ def paged_decode_attn_split_quant_kernel(
         page = tl.load(block_table_ptr + b * stride_bt + n0 // page_tokens).to(tl.int64)
         in_page = (n0 % page_tokens) + tl.arange(0, SPLIT_ALIGN)
         mask_n = (n0 + tl.arange(0, SPLIT_ALIGN)) < seg_end
+        if WINDOW > 0:
+            mask_n = mask_n & ((n0 + tl.arange(0, SPLIT_ALIGN)) >= T_b - WINDOW)
 
         ks_off = page * stride_ksp + h_kv * stride_ksh + in_page * stride_kss
         k_s = tl.load(k_scale_ptr + ks_off, mask=mask_n, other=1.0).to(tl.float32)
@@ -380,6 +385,7 @@ def paged_decode_attn_split_quant_int8_kernel(
     Q_SATURATE: tl.constexpr = False,
     q_scale=1.0,
     HAS_Q_SCALE: tl.constexpr = False,
+    WINDOW: tl.constexpr = 0,         # > 0: the row at position q reads the keys k > q - WINDOW only; 0: every key
 ):
     """Split-KV decode attention over `int8` pools (fixed config, zero dead pointer args)."""
     pid_q = tl.program_id(0).to(tl.int64)
@@ -396,6 +402,8 @@ def paged_decode_attn_split_quant_int8_kernel(
     seg_len = tl.cdiv(tl.cdiv(longest, n_split), SPLIT_ALIGN) * SPLIT_ALIGN
     seg_start = (pid_s * seg_len).to(tl.int32)
     seg_end = tl.minimum(seg_start + seg_len, T_b)
+    if WINDOW > 0:                    # the tiles wholly before the window hold no key this row reads
+        seg_start = tl.maximum(seg_start, tl.maximum(T_b - WINDOW, 0) // SPLIT_ALIGN * SPLIT_ALIGN)
 
     offs_h = tl.arange(0, BLOCK_D)
     mk_lo, mk_hi = (offs_h * 2) < D, (offs_h * 2 + 1) < D
@@ -413,6 +421,8 @@ def paged_decode_attn_split_quant_int8_kernel(
         page = tl.load(block_table_ptr + b * stride_bt + n0 // page_tokens).to(tl.int64)
         in_page = (n0 % page_tokens) + tl.arange(0, SPLIT_ALIGN)
         mask_n = (n0 + tl.arange(0, SPLIT_ALIGN)) < seg_end
+        if WINDOW > 0:
+            mask_n = mask_n & ((n0 + tl.arange(0, SPLIT_ALIGN)) >= T_b - WINDOW)
 
         k_s = tl.load(k_scale_ptr + page * stride_ksp + h_kv * stride_ksh + in_page * stride_kss,
                       mask=mask_n, other=1.0).to(tl.float32)
@@ -602,9 +612,12 @@ def paged_decode_attention_quant(
     softmax_scale: float, max_seq_len: int,
     kv_quant: str, k_head_dim: int, v_head_dim: int,
     *, q_round=None, host_partial=None, q_scale=None, k_scale_scalar=None,
+    window: int | None = None,
 ) -> Tensor:
-    """Split-K paged decode attention with on-the-fly int8 or int4_asymmetric dequantization."""
+    """Split-K paged decode attention with on-the-fly int8, fp8 or int4_asymmetric dequantization. `window`: as
+    `paged_decode_attention`."""
     from nbxtensor._impl.ops.attention_wrappers import decode_reduce, _TL_DTYPE, _fa_min_tile
+    from nbxtensor.memory.pages import key_window
     batch, nheads, tq, headdim = (int(x) for x in q.shape)
     _, nheads_k, page_tokens, _ = (int(x) for x in k_pool.shape)
     if tq != 1 or k_head_dim != headdim or nheads % nheads_k:
@@ -651,7 +664,7 @@ def paged_decode_attention_quant(
             GQA_GROUPS=groups, BLOCK_D=block_d, D=headdim, D_V=v_head_dim,
             SPLIT_ALIGN=PAGED_DECODE_SPLIT_ALIGN, Q_TO=q_to, Q_SATURATE=q_saturate,
             q_scale=float(q_scale) if has_q_scale else 1.0, HAS_Q_SCALE=has_q_scale,
-            num_warps=4,
+            WINDOW=key_window(window), num_warps=4,
         )
     else:
         (paged_decode_attn_split_quant_fp8_kernel if is_fp8 else paged_decode_attn_split_quant_int8_kernel)[(bhq, split)](
@@ -671,7 +684,7 @@ def paged_decode_attention_quant(
             GQA_GROUPS=groups, BLOCK_D=block_d, D=headdim, D_V=v_head_dim,
             SPLIT_ALIGN=PAGED_DECODE_SPLIT_ALIGN, Q_TO=q_to, Q_SATURATE=q_saturate,
             q_scale=float(q_scale) if has_q_scale else 1.0, HAS_Q_SCALE=has_q_scale,
-            num_warps=4,
+            WINDOW=key_window(window), num_warps=4,
         )
     if host_partial is not None:
         acc, m, l = (np.ascontiguousarray(x, dtype=np.float32) for x in host_partial)

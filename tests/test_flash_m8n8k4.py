@@ -64,6 +64,7 @@ CASES = [
     (1, 2, 2, 129, 129, 128, "causal"),
     (1, 4, 2, 65, 200, 80, "keypad"),      # GQA 2, Tq != Tk, D 80 -> 64 + 16
     (1, 2, 2, 50, 70, 64, "fullrow"),      # one query row with every key masked
+    (1, 4, 2, 65, 300, 96, "leftpad"),    # the first key tiles masked for every row, then keys read
     (1, 8, 1, 33, 513, 256, "none"),       # MQA, the largest head dim of the measured row
 ]
 
@@ -84,9 +85,9 @@ def test_m8n8k4_flash_matches_fp64(B, H, Hk, Tq, Tk, D, mask, monkeypatch):
     if mask == "causal":
         bias = np.where(np.tril(np.ones((Tq, Tk), bool)), 0.0, -np.inf)[None, None].repeat(B, 0).repeat(H, 1)
         kw["is_causal"] = True
-    elif mask in ("keypad", "fullrow"):
+    elif mask in ("keypad", "fullrow", "leftpad"):
         m = np.zeros((B, 1, Tq, Tk), np.float16)
-        m[..., Tk - Tk // 3:] = -np.inf                         # padded keys
+        m[..., slice(0, 2 * Tk // 3) if mask == "leftpad" else slice(Tk - Tk // 3, None)] = -np.inf   # padded keys
         if mask == "fullrow":
             m[..., 7, :] = -np.inf
         bias = np.broadcast_to(m.astype(np.float64), (B, H, Tq, Tk))

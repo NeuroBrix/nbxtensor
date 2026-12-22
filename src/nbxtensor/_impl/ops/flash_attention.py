@@ -210,7 +210,9 @@ def flash_attention_forward_kernel(
                                mask=(offs_m[:, None] < seqlen_q) & ((start_n + offs_n)[None, :] < seqlen_k),
                                other=0.0).to(tl.float32)
         qk = qk + bias          # Q already carries softmax_scale
-        m_ij = tl.maximum(tl.max(qk, 1), lse_i)
+        # Never -inf: a row whose keys so far are all masked would take -inf - (-inf) = NaN here and carry it through
+        # the later keys it does read. fp32's lowest finite value leaves every finite score's maximum as it was.
+        m_ij = tl.maximum(tl.maximum(tl.max(qk, 1), lse_i), -3.4028234663852886e+38)
         p = tl.exp(qk - m_ij[:, None])
         l_ij = tl.sum(p, 1)
 

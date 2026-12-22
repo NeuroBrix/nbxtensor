@@ -21,11 +21,11 @@ Zero torch (R33): Tensor and Triton only.
 from __future__ import annotations
 
 import nbxtensor.tensor as _nt
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_table
+from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_table, key_window
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
@@ -364,9 +364,10 @@ class PagedKVCache:
         if layer_idx == self.num_layers - 1:
             self.length = start + t
 
-    def decode(self, layer_idx: int, q, k, v, scale: float, q_round=None, q_scale=None, k_scale=None):
+    def decode(self, layer_idx: int, q, k, v, scale: float, q_round=None, q_scale=None, k_scale=None, window=None):
         """One decode step of one layer: append its new K / V `[B, H_kv, 1, D]` at the device length, advance it, and
-        attend `q [B, H, 1, D]` over the sequence's pages. Returns `[B, H, 1, D_v]`."""
+        attend `q [B, H, 1, D]` over the sequence's pages. `window`: the step at position p reads the keys
+        p - window < k <= p only, spilled ones included (None: every key). Returns `[B, H, 1, D_v]`."""
         import triton
         from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
         from nbxtensor.backend.runtime import set_device
@@ -377,6 +378,8 @@ class PagedKVCache:
         if layer_idx == 0 and new_len > self.spilled + len(self.tables[0].pages) * self.page_tokens:
             self._reserve(new_len)                              # past the request's reservation: one more page
             self._fits(new_len)
+        reach = key_window(window)
+        first = max(new_len - reach, 0) if reach else 0         # the first position this step reads
         k2, v2 = _step_rows(k), _step_rows(v)
         kp, vp, lens = self.k_pools[layer_idx], self.v_pools[layer_idx], self.lens[layer_idx]
         bt = self.block_tables[self.layer_device[layer_idx]]
@@ -392,34 +395,35 @@ class PagedKVCache:
                 BLOCK_D=max(triton.next_power_of_2(max(self._layer_k_dims[layer_idx], self._layer_v_dims[layer_idx])), 16),
                 D_K=self._layer_k_dims[layer_idx], D_V=self._layer_v_dims[layer_idx],
                 ADVANCE_LENS=True, NUM_KV_HEADS=self.num_kv_heads, num_warps=1)
-            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale) if self.spilled else None
+            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale, first=first) if self.spilled else None
             out = _nbx_attention_wrappers.paged_decode_attention(q, kp, vp, bt, lens, scale, new_len - self.spilled,
                                                                  q_round=q_round, host_partial=host,
-                                                                 q_scale=q_scale, k_scale=k_scale)
+                                                                 q_scale=q_scale, k_scale=k_scale, window=window)
         else:
             from nbxtensor._impl.ops.paged_kv_quant import paged_kv_append_step_quant, paged_decode_attention_quant
             ks, kz = self.k_scales[layer_idx], self.k_zps[layer_idx]
             vs, vz = self.v_scales[layer_idx], self.v_zps[layer_idx]
             paged_kv_append_step_quant(k2, v2, kp, ks, kz, vp, vs, vz, bt, lens, self.page_tokens,
                                        self.kv_quant, self._layer_k_dims[layer_idx], self._layer_v_dims[layer_idx], self.num_kv_heads)
-            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale) if self.spilled else None
+            host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale, first=first) if self.spilled else None
             out = paged_decode_attention_quant(q, kp, ks, kz, vp, vs, vz, bt, lens, scale, new_len - self.spilled,
                                                self.kv_quant, self.k_head_dim, self.v_head_dim,
-                                               q_round=q_round, host_partial=host, q_scale=q_scale, k_scale_scalar=k_scale)
+                                               q_round=q_round, host_partial=host, q_scale=q_scale, k_scale_scalar=k_scale,
+                                               window=window)
         if layer_idx == self.num_layers - 1:
             self.length = new_len
         return out
 
-    def decode_rows(self, layer_idx: int, q, k, v, scale: float, q_round=None, q_scale=None, k_scale=None):
+    def decode_rows(self, layer_idx: int, q, k, v, scale: float, q_round=None, q_scale=None, k_scale=None, window=None):
         """A multi-row decode step of one layer (a speculative verify pass): append its `n` new K / V `[B, H_kv, n, D]` at
         the device length, advance it by `n`, and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]`
-        (causal inside the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged.
+        (causal inside the n rows, the whole cache before them; under a `window`, its last `window` keys). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged.
         Each row reduces exactly as a one-token decode at its length would, so the attention bytes are the one-token
         loop's. Refused by name: one sequence only, no cache that spills to the host, no quantized KV, `n` above
         `max_decode_rows`."""
         n = int(k.shape[2])
         if n == 1:
-            return self.decode(layer_idx, q, k, v, scale, q_round=q_round, q_scale=q_scale, k_scale=k_scale)
+            return self.decode(layer_idx, q, k, v, scale, q_round=q_round, q_scale=q_scale, k_scale=k_scale, window=window)
         import triton
         from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers
         from nbxtensor.backend.runtime import set_device
@@ -456,18 +460,18 @@ class PagedKVCache:
             BLOCK_D=max(triton.next_power_of_2(max(self._layer_k_dims[layer_idx], self._layer_v_dims[layer_idx])), 16),
             D_K=self._layer_k_dims[layer_idx], D_V=self._layer_v_dims[layer_idx], ROWS=n, NUM_KV_HEADS=self.num_kv_heads, num_warps=1)
         out = _nbx_attention_wrappers.paged_decode_attention(q, kp, vp, bt, lens, scale, new_len - self.spilled,
-                                                             q_round=q_round, q_scale=q_scale, k_scale=k_scale)
+                                                             q_round=q_round, q_scale=q_scale, k_scale=k_scale, window=window)
         if layer_idx == self.num_layers - 1:
             self.length = new_len
         return out
 
-    def _host_partial(self, layer_idx: int, q, scale: float, q_round, q_scale=None):
-        """The spilled positions' partial for this step's query rows, q read as the card reads it (rounded to q_round)."""
+    def _host_partial(self, layer_idx: int, q, scale: float, q_round, q_scale=None, first: int = 0):
+        """The partial of the spilled positions from `first` on for this step's query rows, q read as the card reads it (rounded to q_round)."""
         heads = int(q.shape[1])
         qh = (q.to(q_round) if q_round is not None and q.nbx_dtype != q_round else q).to(DType.float32).numpy()
         if q_scale is not None:
             qh = qh * np.float32(q_scale)
-        return self.host_spill.partial(layer_idx, qh.reshape(heads, -1), heads // self.num_kv_heads, scale)
+        return self.host_spill.partial(layer_idx, qh.reshape(heads, -1), heads // self.num_kv_heads, scale, first=first)
 
     # -- a session's cache between turns (memory/kv_session.py) --------------------------------------------------
     def truncate(self, length: int) -> None:
@@ -783,73 +787,128 @@ def one_head_per_group(t, kv_heads: int, group: int):
     return t.view(b, kv_heads, group, s, d).select(2, 0)
 
 
-def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict) -> Tensor:
+def readable_keys(queries, keys, window=None, spans=()):
+    """[len(queries), len(keys)] bool: whether the row at each query position reads the key at each key position.
+    Causal (k <= q); under a `window`, k > q - window as well; then, whatever the distance, the positions of one span
+    `(first, past_last)` read each other both ways. Positions are the sequence's own."""
+    q, k = np.asarray(queries)[:, None], np.asarray(keys)[None, :]
+    ok = k <= q
+    reach = key_window(window)
+    if reach:
+        ok = ok & (k > q - reach)
+    for lo, hi in spans:
+        ok = ok | ((q >= lo) & (q < hi) & (k >= lo) & (k < hi))
+    return ok
+
+
+def _whole_spans(spans, start: int, rows: int) -> Tuple[Tuple[int, int], ...]:
+    """The spans this chunk holds whole; a span the chunk cuts is refused by name (its first rows would have to read
+    keys that are not in the cache yet)."""
+    kept = []
+    for lo, hi in spans:
+        lo, hi = int(lo), int(hi)
+        if hi <= lo:
+            raise ValueError(f"ZERO FALLBACK: the two-way span ({lo}, {hi}) holds no position")
+        if hi <= start or lo >= start + rows:
+            continue
+        if lo < start or hi > start + rows:
+            raise RuntimeError(f"ZERO FALLBACK: a prefill chunk of positions {start} .. {start + rows - 1} cuts the "
+                               f"two-way span {lo} .. {hi - 1}; the chunk must hold it whole")
+        kept.append((lo, hi))
+    return tuple(kept)
+
+
+def chunk_mask(device_idx: int, start: int, rows: int, keys: int, memo: Dict, window=None, spans=()) -> Tensor:
     """A prefill chunk's additive attention mask [rows, keys] (fp32): 0 where key j <= start + i (causal, bottom-right
     at the cached length), -inf elsewhere - the values the causal bias adds - which also masks the whole pages' keys
-    past the true end. One per device in `memo` (the caller's, per chunk): every layer reads it."""
-    m = memo.get(device_idx)
+    past the true end. `window` and `spans`: `readable_keys`. One per device, window and spans in `memo` (the
+    caller's, per chunk): every layer of that kind reads it."""
+    where = (device_idx, key_window(window), tuple(spans))
+    m = memo.get(where)
     if m is None:
-        host = np.where(np.arange(keys)[None, :] <= (start + np.arange(rows))[:, None], 0.0, -np.inf)
+        host = np.where(readable_keys(start + np.arange(rows), np.arange(keys), window, spans), 0.0, -np.inf)
         DeviceAllocator.set_device(device_idx)
         m = Tensor.from_numpy(host.astype(np.float32))
-        memo[device_idx] = m
+        memo[where] = m
     return m
 
 
-def require_causal_mask(attn_mask, rows: int, memo: Dict, where: str) -> None:
-    """A graph's own prefill mask may be replaced by the chunk's only when it IS the causal pattern over the chunk's
-    rows: a padding, window or bias mask has no reading over the cached keys, refused by name. Read once per mask
-    buffer in `memo` (a host copy of rows x rows)."""
+#: the bytes per element of a band the proof below holds at once beside the mask it reads (its boolean rule and
+#: comparisons): the bands are sized so that they never exceed the mask's own bytes
+_PROOF_BYTES_PER_ELEMENT = 8
+
+
+def _reads_the_pattern(m, rows: int, start: int, window, spans) -> bool:
+    """Whether every [rows, rows] slice of the mask `m` holds `readable_keys` over positions start .. start + rows - 1
+    (bool: True where the row reads the key; additive: exactly 0 there, -inf or its dtype's minimum elsewhere), read
+    where the mask lives in bands of rows, one scalar read back a band."""
+    import nbxtensor as nt
+    reach = key_window(window)
+    flat = m.contiguous().view(-1, rows, rows)
+    keys = nt.arange(start, start + rows, dtype=DType.int32, device=m.device).view(1, 1, rows)
+    band = max(1, rows * m.element_size() // _PROOF_BYTES_PER_ELEMENT)
+    for a in range(0, rows, band):
+        n = min(band, rows - a)
+        at = nt.arange(start + a, start + a + n, dtype=DType.int32, device=m.device).view(1, n, 1)
+        read = nt.le(keys, at)
+        if reach:
+            read = nt.logical_and(read, nt.gt(keys, nt.sub(at, reach)))
+        for lo, hi in spans:
+            row, key = (nt.logical_and(nt.ge(x, lo), nt.lt(x, hi)) for x in (at, keys))
+            read = nt.logical_or(read, nt.logical_and(row, key))
+        got = flat.narrow(1, a, n)
+        if m.nbx_dtype == DType.bool_:
+            wrong = nt.ne(got, read)
+        else:
+            closed = nt.le(got, float(np.finfo(np.float16).min))
+            wrong = nt.logical_or(nt.ne(nt.eq(got, 0.0), read), nt.eq(closed, read))
+        if bool(nt.any(wrong).item()):
+            return False
+    return True
+
+
+def require_causal_mask(attn_mask, rows: int, where: str, window=None, spans=(), start: int = 0) -> None:
+    """A graph's own prefill mask may be replaced by the chunk's only when it IS, over the chunk's rows, the pattern the
+    caller declares: causal, under its `window` and two-way `spans` when it has them (`readable_keys`, the chunk's
+    first position being `start`). Any other mask (padding, an undeclared window, a bias) has no reading over the
+    cached keys, refused by name. Read on the device at every call: a mask's address is no proof of its content, a
+    released buffer serves the next layer's mask."""
     if attn_mask is None:
         return
-    key = ("graph_mask", attn_mask.data_ptr())
-    if key in memo:
-        return
-    import ctypes
-    m = attn_mask.contiguous()
-    if m._dtype != DType.bool_:
-        m = m.to(DType.float32)
-    buf = (ctypes.c_char * m._nbytes)()
-    DeviceAllocator.set_device(m._device_idx)
-    DeviceAllocator.sync_device()
-    DeviceAllocator.memcpy(ctypes.addressof(buf), m.data_ptr(), m._nbytes, 2)
-    host = np.frombuffer(bytes(buf), dtype=(np.bool_ if m._dtype == DType.bool_ else np.float32))
-    host = host.reshape(tuple(int(x) for x in m.shape))
-    tri = np.tril(np.ones((rows, rows), dtype=bool))
-    ok = host.shape[-2:] == (rows, rows)
-    if ok:
-        flat = host.reshape(-1, rows, rows)
-        ok = bool((flat == tri).all()) if host.dtype == np.bool_ else bool(
-            ((flat == 0) == tri).all() and (np.isneginf(flat) | (flat <= np.finfo(np.float16).min))[:, ~tri].all())
-    if not ok:
+    spans = _whole_spans(spans, start, rows)
+    if tuple(int(x) for x in attn_mask.shape[-2:]) != (rows, rows) or not _reads_the_pattern(
+            attn_mask, rows, int(start), window, spans):
         raise RuntimeError(f"ZERO FALLBACK: a prefill chunk's attention ({where}) carries a graph mask "
-                           f"{tuple(m.shape)} that is not the causal pattern over its {rows} rows; it has no reading "
-                           f"over the cached keys")
-    memo[key] = True
+                           f"{tuple(attn_mask.shape)} that is not the causal pattern over its {rows} rows (window "
+                           f"{window}, two-way spans {list(spans)}); it has no reading over the cached keys")
 
 
 def chunk_attention(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
-                    memo: Dict, contract_half: bool = False):
+                    memo: Dict, contract_half: bool = False, window=None, spans=()):
     """A prefill chunk of q's rows at cached position `start` (its K/V already appended) attending over the cache's
     keys gathered as WHOLE PAGES: every key read back from the pages (the cache's dtype, widened exactly to the
     query's), the key length rounded up to whole pages, the explicit 0/-inf mask (`chunk_mask`) - then the existing
     attention, unchanged. `heads`: the query heads when the graph handed expanded K/V, else the KV heads.
     `contract_half`: the attention output's store width the caller decided (False: conservative), given to every
-    attention this chunk runs (`scaled_dot_product_attention_wrapper`)."""
+    attention this chunk runs (`scaled_dot_product_attention_wrapper`). `window`: a row reads its last `window` keys only
+    (None: every one before it); `spans`: position ranges (first, past_last) whose rows read each other both ways,
+    whatever the window - each whole inside this chunk, or outside it."""
     from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
-    if cache.spilled:
-        return _chunk_attention_spilled(cache, layer_idx, q, start, heads, scale, dropout_p, memo, contract_half)
     rows = int(q.shape[2])
+    spans = _whole_spans(spans, int(start), rows)
+    if cache.spilled:
+        return _chunk_attention_spilled(cache, layer_idx, q, start, heads, scale, dropout_p, memo, contract_half,
+                                        window, spans)
     keys = -(-(int(start) + rows) // cache.page_tokens) * cache.page_tokens
     kg = cache.gather_pages(layer_idx, "k", keys, heads, q._dtype)
     vg = cache.gather_pages(layer_idx, "v", keys, heads, q._dtype)
-    mask = chunk_mask(int(q._device_idx), int(start), rows, keys, memo)
+    mask = chunk_mask(int(q._device_idx), int(start), rows, keys, memo, window, spans)
     return scaled_dot_product_attention_wrapper(q, kg, vg, attn_mask=mask, dropout_p=dropout_p, is_causal=False,
                                                 scale=scale, k_pre_transposed=False, contract_half=contract_half)
 
 
 def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: int, heads: int, scale, dropout_p,
-                             memo: Dict, contract_half: bool = False):
+                             memo: Dict, contract_half: bool = False, window=None, spans=()):
     """A prefill chunk of a sequence whose first `cache.spilled` positions live in host memory (memory/host_spill.py):
     the card's part through the same attention over its own pages, with its rows' log-sum-exp (return_lse); the
     spilled positions (all precede the chunk: no key masked) through the SAME attention on the card, handed back in
@@ -867,7 +926,9 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
     keys = -(-(card_start + rows) // cache.page_tokens) * cache.page_tokens
     kg = cache._gather(layer_idx, "k", keys, heads, q._dtype)
     vg = cache._gather(layer_idx, "v", keys, heads, q._dtype)
-    mask = chunk_mask(int(dev), card_start, rows, keys, memo)
+    # the card's keys start at position cache.spilled: the window reads distances, the spans move with them
+    mask = chunk_mask(int(dev), card_start, rows, keys, memo, window,
+                      tuple((lo - cache.spilled, hi - cache.spilled) for lo, hi in spans))
 
     def host(pair):                                                        # (out, lse) of one part, on the host
         out, lse = pair
@@ -883,11 +944,18 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
         if host_dtype is not None:         # (the attention reads its groups itself), cast on the host - the bytes
             return Tensor.from_numpy(np.ascontiguousarray(x[None], dtype=host_dtype), device=dev)
         return Tensor.from_numpy(np.ascontiguousarray(x[None]), device=dev).to(q._dtype)   # numpy has no such dtype
+    reach, first = key_window(window), 0                                   # the block's first position
     for kb, vb in cache.host_spill.blocks(layer_idx, keys):
         n = int(kb.shape[1])
-        open_ = memo.get(("spill_block", dev, n))                # every key of a block is read: zeros,
-        if open_ is None:                                                  # the mask's own form (the same kernel)
-            open_ = memo[("spill_block", dev, n)] = Tensor.from_numpy(np.zeros((rows, n), np.float32), device=dev)
+        if reach and first + n <= int(start) - reach + 1:                  # wholly before the first row's window
+            first += n
+            continue
+        key = ("spill_block", dev, n, reach, first if reach else 0)
+        open_ = memo.get(key)                                              # without a window every key of a block is
+        if open_ is None:                                                  # read: zeros, the mask's own form
+            read = readable_keys(int(start) + np.arange(rows), first + np.arange(n), window)
+            open_ = memo[key] = Tensor.from_numpy(np.where(read, 0.0, -np.inf).astype(np.float32), device=dev)
+        first += n
         kd = up(kb)                        # one after the other: never K and V both in the wider dtype
         vd = up(vb)
         parts.append(host(scaled_dot_product_attention_wrapper(q, kd, vd, attn_mask=open_, dropout_p=dropout_p,
@@ -912,6 +980,7 @@ __all__ = [
     "device_positions",
     "keys_seq_major",
     "one_head_per_group",
+    "readable_keys",
     "chunk_mask",
     "require_causal_mask",
     "chunk_attention",
