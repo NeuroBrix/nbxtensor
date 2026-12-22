@@ -30,7 +30,7 @@ def test_sum_takes_its_dtype(dtype):
     from nbxtensor._impl.ops.reduction_wrappers import sum_wrapper
     a = np.array([[0.25, 0.5, 0.125], [1.0, 2.0, 4.0]], dtype=np.float32)
     out = sum_wrapper(_bf16(a), [-1], True, dtype=dtype)
-    assert out.dtype == DType.float32 and tuple(out.shape) == (2, 1)
+    assert out.nbx_dtype == DType.float32 and tuple(out.shape) == (2, 1)
     assert np.allclose(out.numpy().ravel(), a.sum(-1))
 
 
@@ -38,7 +38,7 @@ def test_mean_takes_its_dtype():
     from nbxtensor._impl.ops.reduction_wrappers import mean_wrapper
     a = np.array([[0.25, 0.5, 0.125, 1.0]], dtype=np.float32)
     out = mean_wrapper(_bf16(a), [-1], False, dtype="torch.float32")
-    assert out.dtype == DType.float32
+    assert out.nbx_dtype == DType.float32
     assert np.allclose(out.numpy().ravel(), a.mean(-1))
 
 
