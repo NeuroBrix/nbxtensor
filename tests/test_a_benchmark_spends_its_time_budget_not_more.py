@@ -33,6 +33,8 @@ def test_a_fast_kernel_behind_a_slow_flush_runs_within_the_budget(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
     from nbxtensor.backend import device_facts
     monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
+    L.do_bench(lambda: None, warmup=1, rep=1, budget_ms=1e9)                    # what the first call imports is not timed
+    clears.clear()
     began = time.perf_counter()
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9)
     spent = time.perf_counter() - began
