@@ -323,8 +323,11 @@ def test_an_argument_that_changes_the_value_is_computed():
         want = np.exp(X.astype(np.float16).astype(np.float64))
         assert soft.nbx_dtype == DType.float32
         assert np.allclose(soft.numpy(), want / want.sum(-1, keepdims=True), rtol=1e-5)
-    (grouped,) = _numpy(_run("conv2d", [IMG, _f(4, 1, 1, 1)], (None, [1, 1], [0, 0], [1, 1], 4), {}))
-    assert grouped.shape == IMG.shape
+        across = resolve_op(op)(half, 0, *args[1:]).numpy()
+        assert np.allclose(across, want / want.sum(0, keepdims=True), rtol=1e-5)
+    each = _f(4, 1, 1, 1)
+    (grouped,) = _numpy(_run("conv2d", [IMG, each], (None, [1, 1], [0, 0], [1, 1], 4), {}))
+    assert np.allclose(grouped, IMG * each.reshape(1, 4, 1, 1), atol=1e-6), "each channel is read by its own filter"
     (filled,) = _numpy(_run("pad", [X], ([1, 0], "constant", 2.5), {}))
     assert (filled[..., 0] == 2.5).all() and np.array_equal(filled[..., 1:], X)
 
