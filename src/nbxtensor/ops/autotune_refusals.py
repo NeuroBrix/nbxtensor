@@ -74,6 +74,9 @@ def _is_backend_refusal(exc: BaseException) -> bool:
     imported one vendor by name. One seam decides which backend runs; the engine
     does not branch to a vendor, here or anywhere else.
     """
+    from nbxtensor.errors import LaunchTooWide
+    if isinstance(exc, LaunchTooWide):          # the library's own refusal of a grid the dispatch would wrap
+        return True
     try:
         from nbxtensor.backend.metal_backend import is_backend_refusal
     except Exception:                      # the seam is not importable here

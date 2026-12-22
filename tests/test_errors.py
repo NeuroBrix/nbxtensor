@@ -16,6 +16,7 @@ def test_errors_exports_all_named_classes_without_error_suffix() -> None:
         "BackendUnavailable",
         "TiedWeightsRefused",
         "ExtentImpossible",
+        "LaunchTooWide",
         "DeviceNotNamed",
         "TargetNotDeclarable",
         "NoGpuRuntime",

@@ -325,6 +325,15 @@ class Driver:
     #: not ask and its launch is unchanged.
     wants_extents = False
 
+    #: The width in bits of the group count the dispatch carries per grid axis, or None when it is wider than any
+    #: grid: `cuLaunchKernel` takes `unsigned int gridDimX` (CUDA Driver API), and the ctypes `c_uint` this binding
+    #: packs it in masks a larger Python int without a word (`grid_refusal`).
+    grid_count_bits: Optional[int] = 32
+
+    #: The width in bits of the work-item position along one grid axis (groups x threads a group), or None when the
+    #: dispatch counts groups only and a kernel derives its own index: CUDA's `blockIdx`/`threadIdx` never form it.
+    grid_item_bits: Optional[int] = None
+
     def load(self, binary: bytes, name: str, shared: int):  # pragma: no cover - interface
         raise NotImplementedError
 
@@ -780,6 +789,10 @@ class HipDriver(ModuleDriver):
 
     _inst: Optional["HipDriver"] = None
     artifact_kind = "hsaco"
+    #: The kernel dispatch packet the runtime enqueues counts WORK-ITEMS per axis in 32 bits (HSA
+    #: `hsa_kernel_dispatch_packet_t.grid_size_x`, `uint32_t`, = gridDimX x blockDimX), so groups x threads of an axis
+    #: is bounded as well as the group count.
+    grid_item_bits = 32
     backend = "hip"
     ATTR_MAX_SHARED_PER_BLOCK = 74
     ATTR_MULTIPROCESSOR_COUNT = 63    # hipDeviceAttributeMultiprocessorCount, the same header
@@ -972,6 +985,31 @@ def register_driver(driver: Optional[Driver]) -> None:
     global _DRIVER, _TARGET
     _DRIVER = driver
     _TARGET = None          # the target is the driver's answer
+
+
+def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int]) -> Optional[str]:
+    """None when `grid` groups of `block` threads fit the dispatch's counters on every axis; else the refusal naming
+    the kernel, the axis and the numbers. `count_bits` bounds the group count of an axis and `item_bits` its groups x
+    threads (the driver's `grid_count_bits`, `grid_item_bits`). Past either, the dispatch wraps: on Metal a launch of
+    2**24 groups of 256 threads ran 0 work-items, and the autotuner timed it fastest and kept it (sum over 16 777 216
+    rows of 8, fp16, 16.3 million rows wrong, M4 Pro 2026-12-22)."""
+    for axis in range(3):
+        groups, threads = int(grid[axis]), int(block[axis])
+        if count_bits is not None and groups >= 1 << count_bits:
+            return (f"kernel {name!r}: grid axis {axis} has {groups} groups; this backend's dispatch counts them in "
+                    f"{count_bits} bits")
+        if item_bits is not None and groups * threads >= 1 << item_bits:
+            return (f"kernel {name!r}: grid axis {axis} has {groups} groups of {threads} threads, "
+                    f"{groups * threads} work-items; this backend's dispatch indexes them in {item_bits} bits")
+    return None
+
+
+def _refuse_a_wide_grid(kernel, grid, block, drv: "Driver") -> None:
+    """Raise `LaunchTooWide` when `grid_refusal` refuses the launch on the driver in force (the seam's one check)."""
+    why = grid_refusal(getattr(kernel, "__name__", None) or getattr(kernel, "name", "?"), grid, block, drv.grid_count_bits, drv.grid_item_bits)
+    if why is not None:
+        from nbxtensor.errors import LaunchTooWide
+        raise LaunchTooWide(f"ZERO FALLBACK: {why}; the launch is refused, never wrapped")
 
 
 def active_driver() -> Driver:
@@ -2234,6 +2272,7 @@ def launch(kernel, grid, *args, **kwargs):
                             return None
                         if len(grid) < 3:
                             grid = grid + (1,) * (3 - len(grid))
+                    _refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
                     if _OP_PLAN_RECORDER is not None and native_spec is not None:
                         _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
@@ -2290,6 +2329,7 @@ def launch(kernel, grid, *args, **kwargs):
         grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
         if 0 in grid:
             return None
+    _refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
     if _OP_PLAN_RECORDER is not None and fast_key is not None:
         fc_entry = fc.get(fast_key)
         if fc_entry is not None and fc_entry[2] is not None:

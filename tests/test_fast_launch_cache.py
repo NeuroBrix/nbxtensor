@@ -39,6 +39,8 @@ class _FakeTensor:
 class _FakeDriver:
     wants_scratch_params = False
     wants_extents = False
+    grid_count_bits = 32
+    grid_item_bits = None
 
     def __init__(self):
         self.calls = []

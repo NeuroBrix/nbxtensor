@@ -42,6 +42,24 @@ pub fn resolve_metal_ptr(addr: u64) -> Option<(u64, u64)> {
 
 const METAL_INLINE_CAP: usize = 32;
 
+/// Refuses a Metal grid whose threads along one axis do not fit the 32-bit `uint` of `thread_position_in_grid`: the
+/// dispatch would wrap them and run a fraction of the grid, a wrong result in silence (2**24 threadgroups of 256
+/// threads ran no work-item, M4 Pro 2026-12-22). The Python seam refuses first (`launcher.grid_refusal`); this is the
+/// native sink's own guard, reached by plan replays too. The bound is the width of the index type, `u32`.
+pub fn refuse_a_wrapping_metal_grid(grid: [u64; 3], block: [u64; 3]) -> Result<(), String> {
+    for axis in 0..3 {
+        let items = (grid[axis] as u128) * (block[axis] as u128);
+        if items > u32::MAX as u128 {
+            return Err(format!(
+                "ZERO FALLBACK: Metal grid axis {axis} has {} threadgroups of {} threads, {items} threads; a \
+                 kernel indexes them in 32 bits, so the launch is refused, never wrapped",
+                grid[axis], block[axis]
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch_metal_from_ptrs(
     encoder_ptr: u64,
@@ -187,6 +205,7 @@ mod imp {
         by: u64,
         bz: u64,
     ) -> Result<(), String> {
+        super::refuse_a_wrapping_metal_grid([gx, gy, gz], [bx, by, bz])?;
         let objc = get_objc()?;
         let enc = encoder_ptr as *mut c_void;
         let pso = pso_ptr as *mut c_void;
@@ -496,5 +515,16 @@ mod tests {
         assert_eq!(resolve_metal_ptr(0x09_FFFF), None);
         metal_unregister_buffer(0x10_0000);
         assert_eq!(resolve_metal_ptr(0x10_0000), None);
+    }
+
+    #[test]
+    fn a_metal_grid_past_32_bit_threads_on_an_axis_is_refused() {
+        // the grid the measurement caught: 2**24 threadgroups of 256 threads, 2**32 threads, wrapped to 0
+        let err = refuse_a_wrapping_metal_grid([1 << 24, 1, 1], [256, 1, 1]).unwrap_err();
+        assert!(err.contains("axis 0") && err.contains("4294967296"), "{err}");
+        // one thread short of the wrap launches; so does a grid that spreads the same threads over two axes
+        assert!(refuse_a_wrapping_metal_grid([(1 << 24) - 1, 1, 1], [256, 1, 1]).is_ok());
+        assert!(refuse_a_wrapping_metal_grid([1 << 23, 2, 1], [256, 1, 1]).is_ok());
+        assert!(refuse_a_wrapping_metal_grid([1, 1 << 30, 1], [1, 8, 1]).is_err());
     }
 }
