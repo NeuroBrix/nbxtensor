@@ -1769,10 +1769,10 @@ class Tensor(_TensorBase):
         if args:
             target, as_it_is = _positional_target(args[0])
             if as_it_is:
-                if not explicit_async:
-                    return self               # .to(device) / .to(tensor) - "already on device", whatever it names
                 device_arg = args[0]
-        if 'dtype' in kwargs:
+                if len(args) > 1 and isinstance(args[1], DType):
+                    target = args[1]          # .to(device, dtype): the dtype is asked beside the device
+        if kwargs.get('dtype') is not None:
             d = kwargs['dtype']
             target = d if isinstance(d, DType) else parse_dtype(str(d))
         if explicit_async and device_arg is not None:

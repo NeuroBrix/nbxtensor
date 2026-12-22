@@ -241,8 +241,17 @@ def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool):
     )
 
 
+def aten_softmax_wrapper(x, dim: int = -1, dtype=None):
+    """aten::softmax and aten::_safe_softmax: the input is cast to `dtype` first when one is asked. The third argument
+    of `aten::_softmax` (`softmax`) is another: each operation's list is read at its own positions."""
+    dtype = _core._reduction_dtype("softmax", dtype)
+    return softmax(x if dtype is None or x.nbx_dtype == dtype else x.to(dtype), dim)
+
+
 def softmax(x, dim: int = -1, half_to_float: bool = False) :
-    """Softmax over given dimension."""
+    """aten::_softmax over the given dimension; `half_to_float` casts a half input to float32 first."""
+    if half_to_float:
+        x = x.to(DType.float32)
     dim = dim % x.ndim
     # Reshape to [batch, feat] where feat = softmax dim
     feat_dim = x.shape[dim]
@@ -994,7 +1003,8 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
 def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                                           dropout_p=0.0, is_causal=False,
                                           scale=None, k_pre_transposed=None,
-                                          return_lse=False, contract_half: bool = False, **kwargs):
+                                          return_lse=False, contract_half: bool = False, enable_gqa: bool = False,
+                                          **kwargs):
     """aten::scaled_dot_product_attention via Triton Flash Attention.
 
     Args:
@@ -1019,6 +1029,9 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     import math
     from nbxtensor._impl.ops.flash_attention import flash_attention_forward_kernel
 
+    if enable_gqa:
+        raise ValueError("ZERO FALLBACK: aten::scaled_dot_product_attention's enable_gqa is True; the attention takes as "
+                         "many key and value heads as query heads: repeat them first")
     set_device(q)
     # A scale is a number: a numpy scalar (np.float64) carries a `.dtype`, and the autotuner - Triton's key and
     # `autotune_cache.key_of` alike - appends the dtype of every argument that has one, so the kernel's key grew a

@@ -256,8 +256,9 @@ def is_nonzero_wrapper(x):
 # EMBEDDING WRAPPER
 # ===========================================================================
 
-def embedding(weight, indices, padding_idx=-1, **kwargs) :
-    """Embedding lookup: output[i] = weight[indices[i]].
+def embedding(weight, indices, padding_idx=-1, scale_grad_by_freq=False, sparse=False) :
+    """aten::embedding: output[i] = weight[indices[i]]. `padding_idx`, `scale_grad_by_freq` and `sparse` shape a
+    gradient, never the rows read.
 
     Indices must be integer. Diffusion timestep embeddings sometimes arrive
     as fp32 (timestep is a scalar float in the scheduler); cast to int64 so
@@ -381,11 +382,12 @@ def index_select_wrapper(x, dim: int, index) :
     return out
 
 
-def gather_wrapper(input, dim: int, index) :
+def gather_wrapper(input, dim: int, index, sparse_grad: bool = False) :
     """Gather along dimension: out[i0..][index[...]][..in] = input at the index's coordinates, `dim`'s replaced by
     the index value. The INDEX's own extents define the walk (outer, dim, inner flattened over them); the input is
     reached through its own strides at the index's coordinates (`scatter_op.collapsed_strides`), so an index smaller
-    than the input on a dim other than `dim` (aten's contract) reads exactly its positions."""
+    than the input on a dim other than `dim` (aten's contract) reads exactly its positions. `sparse_grad` shapes a
+    gradient, never the values gathered."""
     input = input.contiguous()
     index = index.contiguous()
     dim = dim % input.ndim

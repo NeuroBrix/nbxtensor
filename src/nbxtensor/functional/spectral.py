@@ -20,7 +20,7 @@ def stft(input, n_fft, hop_length=None, win_length=None, window=None, center=Tru
         x = input if input.ndim == 3 else input.unsqueeze(0) if input.ndim == 2 else input.view(1, 1, -1)
         x = pad(x, (half, half), mode=pad_mode)
         input = x.view(*input.shape[:-1], x.shape[-1])
-    return _op("stft")(input, n_fft, hop_length, win_length, window, normalized, onesided, True, False, pad_mode)
+    return _op("stft")(input, n_fft, hop_length, win_length, window, normalized, onesided, True)
 
 
 def istft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, normalized=False, onesided=None,

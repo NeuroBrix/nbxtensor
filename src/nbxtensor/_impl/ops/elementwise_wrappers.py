@@ -380,7 +380,12 @@ def leaky_relu(x, negative_slope: float = 0.01, out=None) :
     return output
 
 
-def elu(x, alpha: float = 1.0, out=None) :
+def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out=None) :
+    """aten::elu: x where positive, alpha * (exp(x) - 1) elsewhere. The kernel computes `scale` and `input_scale` at 1;
+    another value is refused by name."""
+    for name, given in (("scale", scale), ("input_scale", input_scale)):
+        if given != 1:
+            raise ValueError(f"ZERO FALLBACK: aten::elu's {name} is {given!r}; its kernel computes it at 1 only")
     x = x.contiguous()
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
@@ -933,8 +938,10 @@ def sub(a, b, alpha: float = 1.0) :
     return output
 
 
-def rsub(a, b) :
-    """Reverse subtraction: b - a."""
+def rsub(a, b, alpha=1) :
+    """aten::rsub, reverse subtraction: b - alpha * a."""
+    if alpha != 1:
+        a = mul(a, alpha)
     if isinstance(b, Tensor):
         return sub(b, a)
     a, _, _, n, dev_ctx, _ = _core._prepare_binary(a.to(_core._result_dtype(a, b)), a)  # just prepare a
