@@ -159,3 +159,70 @@ def test_another_failure_of_a_kept_setting_throws_nothing_away(tuner, monkeypatc
     with pytest.raises(ValueError, match="a fault of the kernel"):
         tuner.run(WIDE, grid=None)
     assert tuner.cache[(WIDE,)].kwargs == {"ROWS": 1} and _stored(tuner) == {f"{QUAL}::{(WIDE,)!r}": 1}
+
+
+def test_a_twin_tuner_imported_later_is_not_handed_the_refused_setting(tuner, monkeypatch):
+    """The copy of the replay file read in memory, and its index by kernel, forget it with the file."""
+    monkeypatch.setattr(AC, "_SEEDED_TUNERS", set())
+    _keep(tuner)
+    assert AC._stored_by_qual()[QUAL]                                  # the file is read, its index built
+    assert AC.forget(QUAL, (WIDE,)) is True
+    twin = SimpleNamespace(cache={}, configs=[ONE, MANY], __kernel_name__=QUAL)
+    monkeypatch.setattr(AC, "qual_of", lambda _at: QUAL)
+    assert AC.seed_late(twin) == 0 and twin.cache == {}
+    assert f"{QUAL}::{(WIDE,)!r}" not in AC._stored()
+
+
+def test_a_dry_run_throws_nothing_away(tuner, monkeypatch, library_log):
+    from nbxtensor.ops import launch_observer as LO
+
+    def shadow(*_a, **_k):
+        raise LaunchTooWide("refused in the dry run")
+    observer = SimpleNamespace(active=lambda: True, shadow_run=shadow)
+    monkeypatch.setattr(LO, "launch_observer", lambda: observer)
+    monkeypatch.setattr(_configs, "_resolve_key", lambda *_a: (WIDE,))
+    del tuner.run                                                      # wrapped again, under this observer
+    _configs._announce_first_sweep(tuner)
+    tuner.cache[(WIDE,)] = ONE
+    with pytest.raises(RuntimeError, match="refused in the dry run"):
+        tuner.run(WIDE, grid=None)
+    assert tuner.cache[(WIDE,)] is ONE and tuner.launches.asked == 0 and "thrown away" not in library_log()
+
+
+def test_the_new_sweep_is_not_the_step_s_memory(tuner, monkeypatch):
+    """Inside a measured step, only the sweep's launches are `unmeasured`."""
+    from contextlib import contextmanager
+    inside, seen = [0], []
+
+    @contextmanager
+    def unmeasured():
+        inside[0] += 1
+        try:
+            yield
+        finally:
+            inside[0] -= 1
+    monkeypatch.setattr(_configs._slab, "unmeasured", unmeasured)
+    _keep(tuner)
+    real = tuner.launches.run
+    monkeypatch.setattr(tuner.launches, "run", lambda *a, **k: (seen.append(inside[0]), real(*a, **k))[1])
+    AC.seed_late(tuner)
+    assert tuner.run(WIDE, grid=None) == 64
+    assert seen[0] == 0 and len(seen) > 1 and set(seen[1:]) == {1}
+
+
+def test_the_one_setting_of_a_tuner_is_refused_without_a_word_of_a_sweep(tuner, library_log):
+    tuner.configs = [ONE]
+    tuner.cache[(WIDE,)] = ONE
+    with pytest.raises(RuntimeError, match="16777216 groups of 256 threads"):
+        tuner.run(WIDE, grid=None)
+    assert tuner.launches.asked == 1 and "thrown away" not in library_log()
+
+
+def test_the_one_setting_left_by_the_prune_is_not_a_kept_one(tuner, library_log):
+    """The timings of the sweep before are still on the tuner; the one the prune left was not timed by them."""
+    assert tuner.run(1024, grid=None) == 1
+    asked = tuner.launches.asked
+    tuner.prune_configs = lambda _kwargs: setattr(tuner, "_nbx_pruned", [ONE]) or [ONE]
+    with pytest.raises(LaunchTooWide, match="16777216 groups of 256 threads"):
+        tuner.run(WIDE, grid=None)
+    assert tuner.launches.asked == asked + 1 and "thrown away" not in library_log()

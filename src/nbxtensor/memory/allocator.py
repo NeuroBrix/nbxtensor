@@ -668,8 +668,9 @@ class DeviceAllocator:
         # later launch touching it refused: the "intermittent" kernel-suite failures after
         # test_metal_runtime_lifetime, 2026-11-13). The pool starts empty with the new epoch; a survivor's later
         # free is the epoch's (above), never the pool's. The native free lists the pool shares are the process's, one
-        # per device, and outlive the pool object: they are emptied too, else the next pool reaches the same lists and
-        # serves the old runtime's free blocks (the first allocation after a Metal reset, 2026-12-15).
+        # per device, and outlive the pool object: they are retired too, else the next pool reaches the same lists,
+        # serves the old runtime's free blocks (the first allocation after a Metal reset, 2026-12-15) and takes back a
+        # survivor's block at an address the new runtime issued again.
         cls._POOL.forget_shared_native()
         cls._POOL = SegmentPool(on_block=cls._block_reported, shared_native=True)
         return cls._alloc_epoch
@@ -1209,12 +1210,12 @@ class DeviceAllocator:
 
     @staticmethod
     def _dead_free(ptr: int, device: Optional[int], generation: int) -> None:
-        """The free of an allocation whose device context was given back (`free_device`'s generation rule): nothing to
-        give back; only the retired-address entry of that same allocation goes, never a table a new one owns."""
+        """The free of an allocation whose device context was given back (`free_device`'s generation rule), or whose
+        runtime was replaced, for a block of the native pool (it retires with either): nothing to give back; only the retired-address entry of that same allocation goes, never a table a new one owns."""
         if DeviceAllocator._retired_ptrs.get(ptr) == (device, generation):
             del DeviceAllocator._retired_ptrs[ptr]
-        _log.debug(f"[NBX-ALLOC] free of {ptr:#x} on device {device}: its generation {generation} was given back "
-                   f"(now {DeviceAllocator._device_generation.get(device, 0)}), nothing to free")
+        _log.debug(f"[NBX-ALLOC] free of {ptr:#x} on device {device}: the context (generation {generation}) or "
+                   f"the runtime that issued it is gone, nothing to free")
 
     @staticmethod
     def free_direct(ptr: int, device: Optional[int] = None, generation: Optional[int] = None):
