@@ -5,6 +5,7 @@ device. The rule gives a float16 launch the card's matrix unit (`moe_wrappers.fu
 shares launched the FMA kernel past it, whose fp32 accumulator rounds differently: the same weights, other bytes.
 
   * `launch_fused_moe` is the one launch: the unit's kernel at the unit tile's own alignment, else the FMA kernel;
+  * no module but the certifier's harness calls one of the two kernels' launchers itself;
   * `_StoreAlignments`: at every row block, a run's view holds the pairs of its experts, each once, and nothing else;
   * on a card: a store of 2, 3 and 5 slots, and the split op with every expert on one device, give the whole call's
     bytes, with the unit and without.
@@ -42,6 +43,17 @@ def test_the_one_launch_takes_the_kernel_the_rule_gives_at_its_own_alignment(mon
     assert seen[0] == ("rule", call, flags)
     assert seen[1:] == ([("fma", call, flags)] if tile is None
                         else [("unit", ("x", "p", "o", "s", *aligned(64), 1, 2, 3, 4, 5, tile), flags)])
+
+
+def test_no_module_launches_a_grouped_gemm_past_the_rule():
+    import ast
+    from pathlib import Path
+    root = Path(moe_wrappers.__file__).parents[2]
+    names = {"invoke_fused_moe", "invoke_fused_moe_m8n8k4"}
+    found = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
+                   if any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", None)) in names
+                          for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))))
+    assert found == ["_impl/ops/moe_wrappers.py", "ops/autotune_harness.py"], "the certifier measures one kernel by name"
 
 
 class _Array:
@@ -151,7 +163,7 @@ def test_the_split_op_on_one_device_gives_the_whole_calls_bytes(kernels):
     hidden, scores, experts = _layer()
     held = [[Tensor.from_numpy(w) for w in ws] for ws in experts]
     call = moe_fused._Call(TOP_K, E, None, None, None, "")
-    call.act_dev = 0
+    call.act_dev, call.experts = 0, tuple(held)
     moe_fused._shape_and_route(call, Tensor.from_numpy(hidden), Tensor.from_numpy(scores), None, None, False, False)
     ref = _whole(hidden, scores, held)
     tables = build_ptr_tables(*held)

@@ -82,7 +82,8 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     """The routed SwiGLU sum of one mixture-of-experts layer: [M, K] (or the activations' [B, S, K]) on the
     activations' device.
 
-    gate_scores: the router's logits [tokens, E], None when the routing is supplied (`topk_indices` and
+    gate_scores: the router's scores [tokens, E], the weights as they are applied (a creator's softmax or sigmoid is
+    run by the caller), None when the routing is supplied (`topk_indices` and
     `topk_weights` together, [tokens, top_k]: a multi-gate layer's blend, consumed verbatim - `norm_topk_prob` is then
     not applied). hidden_states: [tokens, K] or [B, S, K]. gate/up/down_weights: one weight per expert ([N, K] /
     [K, N] linear layout, or int4-g128 `QuantizedTensor`s), on devices or on the host (promoted for this call).
