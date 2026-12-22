@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from typing import Optional, Sequence, Tuple
 
+from nbxtensor.errors import ShapeRefused
+
 __all__ = ["numel", "contiguous_strides", "is_contiguous", "view_strides", "broadcast_shapes",
-           "broadcast_strides", "slice_bounds", "max_linear_offset", "MAX_NDIM"]
+           "broadcast_strides", "view_shape", "slice_bounds", "max_linear_offset", "MAX_NDIM"]
 
 # PyTorch's bound on the rank an op iterates (aten/src/ATen/TensorIterator.h, `MAX_DIMS == 25`); a kernel launch
 # beyond it is refused, never truncated.
@@ -111,22 +113,57 @@ def broadcast_strides(shape: Sequence[int], strides: Sequence[int],
                       target: Sequence[int]) -> Tuple[Tuple[int, ...], Tuple[int, ...]]:
     """(shape, strides) of the layout (`shape`, `strides`) EXPANDED to `target` without a copy: leading dims are
     prepended with extent 1, a dim of extent 1 stretches with stride 0, an entry of -1 keeps the dim as it is
-    (ATen `expand`)."""
+    (ATen `expand`). A target that does not broadcast the layout is refused by name (`ShapeRefused`, naming the
+    axis and both shapes): an aligned axis keeps its extent or grows from 1, a new leading axis takes a
+    non-negative extent, and the target has at least the layout's axes. Without the refusal a non-1 axis took the
+    target's extent at its old stride and the view walked past its storage; the graph dispatch then put the
+    input's own extent in place of the graph's, a silent repair that hid every size frozen in a container."""
+    shape, target = tuple(int(d) for d in shape), tuple(int(d) for d in target)
     pad = len(target) - len(shape)
-    old_s = (1,) * pad + tuple(shape)
+    if pad < 0:
+        raise ShapeRefused(f"expand of a layout {list(shape)} to the size {list(target)}: the size has "
+                           f"{len(target)} axes for an input of {len(shape)}")
+    old_s = (1,) * pad + shape
     old_st = (0,) * pad + tuple(strides)
     new_s, new_st = [], []
     for i, s in enumerate(target):
+        if i < pad and s < 0:
+            raise ShapeRefused(f"expand of a layout {list(shape)} to the size {list(target)}: new axis {i} "
+                               f"takes {s}")
         if s == -1:
             new_s.append(old_s[i])
             new_st.append(old_st[i])
         elif old_s[i] == 1:
             new_s.append(s)
             new_st.append(0)
-        else:
+        elif s == old_s[i]:
             new_s.append(s)
             new_st.append(old_st[i])
+        else:
+            raise ShapeRefused(f"expand of a layout {list(shape)} to the size {list(target)}: axis {i} holds "
+                               f"{old_s[i]} and the size asks {s}; only an axis of 1 grows")
     return tuple(new_s), tuple(new_st)
+
+
+def view_shape(count: int, shape: Sequence[int]) -> Tuple[int, ...]:
+    """The shape a view or reshape of `count` elements to `shape` takes: one entry of -1 is inferred from the
+    others, as ATen's `infer_size` does; a shape that does not hold exactly `count` elements, or more than one -1,
+    or a -1 the others do not divide, is refused by name (`ShapeRefused`). A view never re-strides blindly over
+    a different element count: before this rule `Tensor.view` read past or short of its storage, and the graph
+    dispatch guessed which axis of a graph's size had changed, a silent repair of a size frozen in a container."""
+    shape, count = tuple(int(d) for d in shape), int(count)
+    free = [i for i, d in enumerate(shape) if d == -1]
+    if len(free) > 1:
+        raise ShapeRefused(f"view of {count} elements to {list(shape)}: more than one axis is -1")
+    known = numel(d for d in shape if d != -1)
+    if free:
+        if known == 0 or count % known:
+            raise ShapeRefused(f"view of {count} elements to {list(shape)}: the other axes hold {known}, "
+                               f"which does not divide {count}")
+        return tuple(count // known if d == -1 else d for d in shape)
+    if known != count:
+        raise ShapeRefused(f"view of {count} elements to {list(shape)}: the shape holds {known}")
+    return shape
 
 
 def slice_bounds(start: Optional[int], stop: Optional[int], size: int, step: Optional[int] = None) -> Tuple[int, int]:

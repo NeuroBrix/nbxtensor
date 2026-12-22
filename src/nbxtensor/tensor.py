@@ -36,6 +36,7 @@ from nbxtensor.shape import (
     is_contiguous,
     max_linear_offset,
     slice_bounds,
+    view_shape,
 )
 from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, _DTYPE_SIZES,  # noqa: F401
                                       _DTYPE_TYPESTR, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP, dtype_size, parse_dtype)
@@ -1143,17 +1144,7 @@ class Tensor(_TensorBase):
             return self.contiguous().view(*shape)
         if len(shape) == 1 and isinstance(shape[0], (list, tuple)):
             shape = tuple(shape[0])
-        neg_idx = None
-        known = 1
-        for i, s in enumerate(shape):
-            if s == -1:
-                neg_idx = i
-            else:
-                known *= s
-        if neg_idx is not None:
-            shape = list(shape)
-            shape[neg_idx] = self._numel // known
-            shape = tuple(shape)
+        shape = view_shape(self._numel, shape)       # refuses a shape of another element count, by name
         return Tensor(self._data_ptr, shape, contiguous_strides(shape),
                          self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
 
