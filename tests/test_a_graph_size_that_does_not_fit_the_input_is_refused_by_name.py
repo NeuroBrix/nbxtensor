@@ -65,6 +65,7 @@ def test_a_view_shape_of_the_same_count_is_taken_and_one_minus_one_is_inferred()
     (8960, (1, 640, 23), "view of 8960 elements to \\[1, 640, 23\\]: the shape holds 14720"),
     (24, (-1, -1), "more than one axis is -1"),
     (24, (-1, 5), "the other axes hold 5, which does not divide 24"),
+    (24, (0, -1), "the other axes hold 0, which does not divide 24"),
 ])
 def test_a_view_shape_of_another_count_is_refused_by_name(count, shape, named):
     with pytest.raises(ShapeRefused, match=named):
@@ -84,6 +85,15 @@ def test_the_graph_view_and_reshape_take_the_graph_shape_and_never_guess_an_axis
     with pytest.raises(ShapeRefused, match="the shape holds 14720"):
         getattr(dispatch, op)(_layout(1, 640, 14), [1, 640, 23])
     assert getattr(dispatch, op)(_layout(1, 640, 14), [640, 14]).shape == (640, 14)
+
+
+def test_the_graph_view_of_a_strided_input_is_refused_before_it_is_copied(monkeypatch):
+    """`Tensor.view` copies a non-contiguous input, then checks the count: the dispatch refuses first, copying nothing."""
+    x = _layout(1, 14, 640).transpose(1, 2)
+    assert not x.is_contiguous()
+    monkeypatch.setattr(Tensor, "contiguous", lambda self: pytest.fail("the refused view copied its input"))
+    with pytest.raises(ShapeRefused, match="the shape holds 14720"):
+        dispatch._meta_view(x, [1, 640, 23])
 
 
 def test_no_repair_of_a_graph_size_is_left_in_the_dispatch():
