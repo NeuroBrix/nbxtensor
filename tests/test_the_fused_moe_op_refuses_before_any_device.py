@@ -65,13 +65,9 @@ def test_no_routing_at_all_is_refused(op):
 ])
 def test_a_store_call_is_cut_into_runs_of_whole_experts(blocks, n_slots):
     from nbxtensor._impl.ops.moe_fused import _runs_of_experts
-    runs = _runs_of_experts(blocks, n_slots, len(blocks))
-    assert runs[0][0] == 0 and runs[-1][1] == len(blocks), runs
-    for (lo, hi, experts), nxt in zip(runs, runs[1:] + [None]):
-        assert 0 < len(experts) <= n_slots, runs
-        assert experts == sorted(set(blocks[lo:hi])), (runs, "a run's experts are its blocks' experts")
-        assert nxt is None or nxt[0] == hi, (runs, "the runs tile the blocks")
-    named = [e for _, _, experts in runs for e in experts]
+    runs = _runs_of_experts(blocks, n_slots)
+    assert all(0 < len(experts) <= n_slots for experts in runs), runs
+    named = [e for experts in runs for e in experts]
     assert named == sorted(set(blocks)), (runs, "an expert is in exactly one run")
     if len(set(blocks)) <= n_slots:
         assert len(runs) == 1, runs

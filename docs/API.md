@@ -3641,12 +3641,14 @@ def measure_miss_copy(nbytes: int, reps: int, blocks, warps, experts: int)
 `nbxtensor.ops.moe_wrappers`
 
 ```python
+def launch_fused_moe(hidden_states, expert_ptrs, output, topk_weights, aligned_at, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
+    # One grouped-GEMM pass on the kernel the rule gives it (the matrix unit at its tile, else the FMA kernel), whatever share of the layer it computes; `aligned_at(block_m)`: the share's routing aligned at that row block
 def invoke_fused_moe(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
     # Launch fused MoE grouped GEMM kernel (absolute pointer table).
 def fused_moe_unit_tiles(hidden_states)
     # the matrix-unit tiles a fused MoE launch on these activations can run at (fp16 only): its certification's candidates
 def fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
-    # the matrix unit's tile a fused MoE launch runs at when its certificate measured the unit faster, else None
+    # the matrix unit's tile a fused MoE launch runs at (fp16 experts on a profile that declares a unit), else None
 def invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, tile, mul_routed_weight=False, topk_divide=True)
     # invoke_fused_moe on the m8n8k4 matrix unit at `tile`, the routing aligned at the tile's rows
 def invoke_fused_moe_wna16(hidden_states, qw_ptrs, sc_ptrs, mn_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_qk, stride_qn, stride_sg, stride_sn, top_k, mul_routed_weight=False, topk_divide=True)
@@ -3675,7 +3677,7 @@ class StackedSlabPromotion(fetch, device_idx: int)
 `nbxtensor.ops.moe_multi_device`
 
 ```python
-def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int, n_gate: int, block_m: int, act_dev: int)
+def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int, n_gate: int, act_dev: int)
     # The routed SwiGLU sum of a layer whose experts sit on several devices, [M, K] on `act_dev`: for each device of `tables.device_experts`, the pairs routed to its experts are aligned there and mapped back to their flat positions, the three grouped passes run against the device's own table, and its per-token share crosses back and is added. `tables`: the layer's `PtrTables`; `n_gate`: the experts' intermediate width; `block_m`: the alignment's block (`moe_wrappers.MOE_BLOCK_M`)
 ```
 

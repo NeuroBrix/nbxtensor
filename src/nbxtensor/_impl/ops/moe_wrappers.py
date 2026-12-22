@@ -273,6 +273,25 @@ def _fused_moe_launch(hidden_states, expert_ptrs, output, topk_weights, sorted_t
     return grid, args, kwargs
 
 
+def launch_fused_moe(hidden_states, expert_ptrs, output, topk_weights, aligned_at, N, K, stride_bk, stride_bn, top_k,
+                     mul_routed_weight=False, topk_divide=True):
+    """One grouped-GEMM pass on the kernel THE RULE gives it (`fused_moe_unit_tile`): the matrix unit at its tile, the
+    FMA kernel otherwise. Every caller launches through here, whatever share of the layer it computes (the whole, a
+    run of an expert store, one device's experts): two shares on two kernels would not add up to the whole's bytes.
+
+    `aligned_at(block_m)`: the share's routing aligned at that row block, (sorted ids, block experts, padded count) -
+    the unit's tile has its own; asked twice for one block, it answers with the same alignment."""
+    dims = (N, K, stride_bk, stride_bn, top_k)
+    flags = dict(mul_routed_weight=mul_routed_weight, topk_divide=topk_divide)
+    aligned = aligned_at(_MOE_BM)
+    tile = fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, *aligned, *dims, **flags)
+    if tile is None:
+        invoke_fused_moe(hidden_states, expert_ptrs, output, topk_weights, *aligned, *dims, **flags)
+        return
+    invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, *aligned_at(int(tile["block_m"])), *dims,
+                            tile, **flags)
+
+
 def fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids,
                         num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False,
                         topk_divide=True):
