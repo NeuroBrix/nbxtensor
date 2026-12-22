@@ -790,7 +790,7 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
 
 
 def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_scale, max_seq_len, q_round=None,
-                           host_partial=None, q_scale=None, k_scale=None):
+                           host_partial=None, q_scale=None, k_scale=None, window=None):
     """Decode attention (one query position) read through the page table - the vector split-KV kernel of
     ops/decode_attn_vec.py on paged K / V, merged by the fixed-order `flash_decode_reduce_kernel`.
 
@@ -801,7 +801,10 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     as `_decode_attn_vec` does; the output is written in it. Output [B, H, 1, D_v] in q_round, else q's dtype.
     host_partial: the partial over the pages a sequence spilled to host memory (ops/host_decode_partial.py: acc
     [B*H, D_v], m [B*H], l [B*H], numpy fp32; a row without spilled pages m = -inf, l = 0), joined as one more split
-    in the same fixed-order reduce - block_table and seq_lens then describe the card's pages only."""
+    in the same fixed-order reduce - block_table and seq_lens then describe the card's pages only (the caller gives the
+    host partial of the same window).
+    window: the row at position p reads the keys p - window < k <= p (a sliding window); None: every key."""
+    from nbxtensor.memory.pages import key_window
     from nbxtensor._impl.ops.paged_decode_attn import (
         paged_decode_attn_split_kernel,
         PAGED_DECODE_TILE_CANDIDATES,
@@ -860,7 +863,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
         GQA_GROUPS=groups, BLOCK_D=BLOCK_D, D=headdim, D_V=d_v, SPLIT_ALIGN=PAGED_DECODE_SPLIT_ALIGN,
         ROWS=rows, Q_TO=q_to, Q_SATURATE=q_saturate,
         q_scale=float(q_scale) if has_q_scale else 1.0,
-        HAS_Q_SCALE=has_q_scale)
+        HAS_Q_SCALE=has_q_scale, WINDOW=key_window(window))
     if host_partial is not None:
         import numpy as np
         acc, m, l = (np.ascontiguousarray(x, dtype=np.float32) for x in host_partial)

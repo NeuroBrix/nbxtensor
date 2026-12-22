@@ -157,6 +157,7 @@ def paged_decode_attn_split_quant_fp8_kernel(
     Q_SATURATE: tl.constexpr = False,
     q_scale=1.0,
     HAS_Q_SCALE: tl.constexpr = False,
+    WINDOW: tl.constexpr = 0,         # > 0: the row at position q reads the keys k > q - WINDOW only; 0: every key
 ):
     """Split-KV decode attention over `uint8` e4m3fn pools: the codes are decoded and scaled as they are read."""
     pid_q = tl.program_id(0).to(tl.int64)
@@ -173,6 +174,8 @@ def paged_decode_attn_split_quant_fp8_kernel(
     seg_len = tl.cdiv(tl.cdiv(longest, n_split), SPLIT_ALIGN) * SPLIT_ALIGN
     seg_start = (pid_s * seg_len).to(tl.int32)
     seg_end = tl.minimum(seg_start + seg_len, T_b)
+    if WINDOW > 0:                    # the tiles wholly before the window hold no key this row reads
+        seg_start = tl.maximum(seg_start, tl.maximum(T_b - WINDOW, 0) // SPLIT_ALIGN * SPLIT_ALIGN)
 
     offs = tl.arange(0, BLOCK_D)
     mk = offs < D
@@ -187,6 +190,8 @@ def paged_decode_attn_split_quant_fp8_kernel(
         page = tl.load(block_table_ptr + b * stride_bt + n0 // page_tokens).to(tl.int64)
         in_page = (n0 % page_tokens) + tl.arange(0, SPLIT_ALIGN)
         mask_n = (n0 + tl.arange(0, SPLIT_ALIGN)) < seg_end
+        if WINDOW > 0:
+            mask_n = mask_n & ((n0 + tl.arange(0, SPLIT_ALIGN)) >= T_b - WINDOW)
 
         k_s = tl.load(k_scale_ptr + page * stride_ksp + h_kv * stride_ksh + in_page * stride_kss,
                       mask=mask_n, other=1.0).to(tl.float32)

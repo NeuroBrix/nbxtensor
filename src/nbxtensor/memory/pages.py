@@ -208,7 +208,18 @@ def block_table(tables: Sequence[PageTable]) -> Tuple[array, int]:
         out.extend([-1] * (width - len(t.pages)))
     return out, width
 
+
+def key_window(window) -> int:
+    """A caller's key window as the kernels read it: 0 for None (every cached key), else a positive whole number of
+    positions; anything else is refused by name."""
+    if window is None:
+        return 0
+    if isinstance(window, bool) or int(window) != window or int(window) < 1:
+        raise ValueError(f"ZERO FALLBACK: a key window of {window!r} positions - a positive whole number, or None")
+    return int(window)
+
 __all__ = [
+    "key_window",
     "StateExhausted",
     "PagePool",
     "MetalStateFence",

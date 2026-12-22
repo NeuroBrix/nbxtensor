@@ -171,15 +171,21 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
     k = rng.standard_normal((1, HK, prompt, D)).astype(np.float16)
     v = rng.standard_normal((1, HK, prompt, D)).astype(np.float16)
     cache = _cache(card_pages)
-    log, real_set, real_from = [], DeviceAllocator.set_device, Tensor.from_numpy
-    monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda d: (log.append(("set", int(d))), real_set(d))[1]))
+    current, real_set, real_from = [0], DeviceAllocator.set_device, Tensor.from_numpy
+
+    def set_device(d):
+        if int(d) not in (98, 99):                                         # the ordinals this test invents, below: a
+            real_set(d)                                                    # caller restoring one touches no card
+        current[0] = int(d)
+    monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(set_device))
+    monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: current[0]))   # what an upload asks
     spilled_uploads = []
 
     real_malloc = DeviceAllocator.alloc_device
 
     def malloc(nbytes, *a, **kw):                                          # where an upload's memory is taken
         if recording[0] and uploading[0]:
-            spilled_uploads.append(log[-1] if log else None)
+            spilled_uploads.append(current[0])
         return real_malloc(nbytes, *a, **kw)
 
     def from_numpy(arr, *a, **kw):
@@ -195,7 +201,7 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
 
     def spilled(cache_, layer, qq, *a, **kw):
         qq_dev = int(qq._device_idx)
-        log.append(("set", -1))                                            # whatever was current is forgotten
+        current[0] = 98                                                    # whatever was current is forgotten
         recording[0] = True
         try:
             return real_spilled(cache_, layer, qq, *a, **kw)
@@ -209,13 +215,14 @@ def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkey
 
     def attention(*args, **kw):                                            # every attention leaves ANOTHER device
         out = real_attention(*args, **kw)                                  # current, as a cache on two cards may
-        log.append(("set", 99))
+        current[0] = 99
         return out
     monkeypatch.setattr(attention_wrappers, "scaled_dot_product_attention_wrapper", attention)
     for a in range(0, prompt, chunk):
         memo = {}
         for layer in range(LAYERS):
-            cache.prefill(layer, real_from(k[:, :, a:a + chunk]), real_from(v[:, :, a:a + chunk]))
-            chunk_attention(cache, layer, real_from(q[:, :, a:a + chunk]), a, HK, D ** -0.5, 0.0, memo)
+            q_c, k_c, v_c = (real_from(x[:, :, a:a + chunk], device=0) for x in (q, k, v))   # the caller's, on its card
+            cache.prefill(layer, k_c, v_c)
+            chunk_attention(cache, layer, q_c, a, HK, D ** -0.5, 0.0, memo)
     assert cache.spilled > 0 and spilled_uploads and wanted
-    assert all(u == ("set", wanted[0]) for u in spilled_uploads), spilled_uploads[:6]
+    assert all(u == wanted[0] for u in spilled_uploads), spilled_uploads[:6]
