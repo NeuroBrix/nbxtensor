@@ -415,13 +415,14 @@ def fft_irfft_wrapper(x, n: int = None, dim: int = -1,
 
 
 def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
-                 normalized=False, onesided=None, return_complex=True,
-                 center=False, pad_mode="reflect") :
+                 normalized=False, onesided=None, return_complex=None,
+                 align_to_window=None) :
     """aten::stft - framing + window + rfft → complex spectrogram
     [.., n_fft//2+1, num_frames]. Built on the existing rfft (fft_r2c_wrapper,
     which already covers pow2 and non-pow2 N); framing via Tensor.unfold.
-    `center` is applied upstream by the built graph (an explicit pad op), so the
-    op-level stft frames without re-padding. Model-agnostic, R33-pure.
+    The input is framed as it is given: a centred transform pads it first (the graph's
+    explicit pad op, `nbxtensor.stft(center=True)`). `normalized` divides by sqrt(n_fft).
+    A real-pair answer (`return_complex=False`) and `align_to_window=True` are refused by name.
 
     Mirrors torch.stft: real input → onesided complex spectrogram. Used by the
     chatterbox/CosyVoice s3gen vocoder (n_fft=16, hop=4)."""
@@ -430,6 +431,10 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     hop_length = (n_fft // 4) if hop_length in (None, 0) else hop_length
     win_length = n_fft if win_length in (None, 0) else win_length
     onesided = True if onesided is None else bool(onesided)
+    if return_complex is False:
+        raise ValueError("ZERO FALLBACK: aten::stft's return_complex is False; the wrapper answers complex values")
+    if align_to_window:
+        raise ValueError("ZERO FALLBACK: aten::stft's align_to_window is True; the wrapper frames by n_fft only")
 
     x = _core._ensure_cuda(x).contiguous()
     squeezed = (x.ndim == 1)
@@ -445,6 +450,8 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
         pad_total = n_fft - win_length
         left = pad_total // 2
         frames = constant_pad_nd(frames, [left, pad_total - left], 0.0)
+    if normalized:
+        frames = _ew.mul(frames, n_fft ** -0.5)
 
     spec = fft_r2c_wrapper(frames, dim=-1, onesided=onesided)  # [..., num_frames, freq]
     spec = spec.transpose(-1, -2).contiguous()             # [..., freq, num_frames]
@@ -459,7 +466,13 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     """aten::istft - inverse STFT: irfft each frame + windowed overlap-add +
     window-envelope normalisation. Built on fft_c2r_wrapper (irfft) and
     unfold_backward_wrapper (the overlap-add scatter). Model-agnostic, R33-pure.
-    Used by the chatterbox/CosyVoice s3gen vocoder (n_fft=16, hop=4)."""
+    Used by the chatterbox/CosyVoice s3gen vocoder (n_fft=16, hop=4).
+    `normalized` multiplies by sqrt(n_fft), the inverse of `stft_wrapper`'s; a two-sided input and
+    `return_complex=True` are refused by name."""
+    if return_complex:
+        raise ValueError("ZERO FALLBACK: aten::istft's return_complex is True; the wrapper answers a real signal")
+    if onesided is False:
+        raise ValueError("ZERO FALLBACK: aten::istft's onesided is False; the wrapper reads a real signal's bins only")
     if isinstance(n_fft, (list, tuple)):
         n_fft = n_fft[0]
     hop_length = (n_fft // 4) if hop_length in (None, 0) else hop_length
@@ -475,6 +488,8 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     batch = xt.shape[0]
     # irfft each frame -> real [batch, frames, n_fft]
     frames = fft_c2r_wrapper(xt, dim=-1, last_dim_size=n_fft)
+    if normalized:
+        frames = _ew.mul(frames, n_fft ** 0.5)
     if window is not None:
         frames = _ew.mul(frames, window)                       # synthesis window
 

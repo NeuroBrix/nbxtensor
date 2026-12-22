@@ -833,7 +833,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
 
 
 def pad_wrapper(x, pad_list, mode: str = "constant",
-                value: float = 0.0) :
+                value=None) :
     """F.pad via Triton - routes by mode + padded-dim count (len(pad_list)//2).
 
     `aten::pad` is the generic functional pad; PyTorch carries the mode as an
@@ -843,9 +843,10 @@ def pad_wrapper(x, pad_list, mode: str = "constant",
     (flip + narrow + cat - no new kernel), so reflect/replicate are
     real Triton paths, not torch fallbacks. The padded-dim count is the last-
     dim-first PyTorch convention: 2 entries → 1 dim, 4 → 2 dims.
+    `value` None is aten's own way to say a constant pad fills with 0.
     """
     if mode == "constant":
-        return constant_pad_nd_wrapper(x, pad_list, value)
+        return constant_pad_nd_wrapper(x, pad_list, 0.0 if value is None else value)
     ndim_padded = len(pad_list) // 2
     if mode in ("reflect", "reflection"):
         if ndim_padded == 1:
