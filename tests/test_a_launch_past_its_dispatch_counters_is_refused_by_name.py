@@ -10,7 +10,7 @@ and the autotuner scores the refused candidate out on every backend. CPU only.
 """
 from __future__ import annotations
 
-import inspect
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -61,18 +61,104 @@ def test_the_seam_refuses_with_the_named_error():
     drv = SimpleNamespace(grid_count_bits=None, grid_item_bits=32)
     kernel = SimpleNamespace(__name__="sum_forward_kernel")
     with pytest.raises(LaunchTooWide, match="ZERO FALLBACK: kernel 'sum_forward_kernel': grid axis 0"):
-        launcher._refuse_a_wide_grid(kernel, (1 << 24, 1, 1), (256, 1, 1), drv)
-    launcher._refuse_a_wide_grid(kernel, (1 << 20, 1, 1), (256, 1, 1), drv)
+        launcher.refuse_a_wide_grid(kernel, (1 << 24, 1, 1), (256, 1, 1), drv)
+    launcher.refuse_a_wide_grid(kernel, (1 << 20, 1, 1), (256, 1, 1), drv)
 
 
-def test_both_paths_of_the_seam_ask_before_recording_or_launching():
-    """The cached fast path and the first launch each resolve a grid; each asks the rule before its plan recorder
-    and before its launch, so a refused grid is never recorded for a replay either."""
-    src = inspect.getsource(launcher.launch)
-    assert src.count("_refuse_a_wide_grid(kernel, grid, prep.block, active_driver())") == 2
-    for at in [i for i in range(len(src)) if src.startswith("_refuse_a_wide_grid(", i)]:
-        rest = src[at:]
-        assert rest.index("_refuse_a_wide_grid(") < rest.index("_OP_PLAN_RECORDER")
+class _Kernel:
+    __name__ = "sum_forward_kernel"
+    params = [SimpleNamespace(name=n, is_constexpr=False, has_default=False, default=None, do_not_specialize=False,
+                              do_not_specialize_on_alignment=False, annotation_type=None) for n in ("x", "n")]
+
+
+class _Driver:
+    """A driver whose dispatch counts groups in 32 bits, noting what reaches it."""
+    wants_scratch_params = wants_extents = False
+    grid_count_bits, grid_item_bits = 32, None
+
+    def __init__(self):
+        self.launched = []
+
+    def launch(self, _function, grid, *_rest, **_names):
+        self.launched.append(grid)
+
+
+def _prepared():
+    return launcher._Prepared(function="fn", signature={"x": "*fp16", "n": "i32"}, shared=0, num_warps=4,
+                              name="sum_forward_kernel", block=(128, 1, 1))
+
+
+@pytest.fixture
+def seam(monkeypatch):
+    """`launcher.launch` down to a driver that only notes: (the kernel, the driver, the preparations made, the
+    launches noted for a plan)."""
+    kernel, driver, prepared, planned = _Kernel(), _Driver(), [], []
+
+    def prepare(k, args, _kwargs):
+        prepared.append(args)
+        launcher._binders[id(k)] = (weakref.ref(k), {}, {}, None, {})
+        return _prepared(), dict(zip(("x", "n"), args))
+    monkeypatch.setattr(launcher, "prepare", prepare)
+    monkeypatch.setattr(launcher, "active_driver", lambda: driver)
+    monkeypatch.setattr(launcher, "_stream", lambda: 0)
+    monkeypatch.setattr(launcher, "_build_native_spec", lambda *_a: "native")
+    monkeypatch.setattr(launcher, "_BUILD", None)
+    monkeypatch.setattr(launcher, "_RECORDER", None)
+    monkeypatch.setattr(launcher, "_OP_PLAN_RECORDER", planned)
+    monkeypatch.setattr(launcher._rt, "_cached_device_idx", lambda: 0)
+    yield kernel, driver, prepared, planned
+    launcher._binders.pop(id(kernel), None)
+
+
+TOO_WIDE = (1 << 32, 1, 1)
+
+
+@pytest.mark.parametrize("grid", [TOO_WIDE, lambda _args: TOO_WIDE], ids=["numbers", "callable"])
+def test_a_first_launch_too_wide_reaches_neither_the_driver_nor_a_plan(seam, grid):
+    kernel, driver, prepared, planned = seam
+    with pytest.raises(LaunchTooWide, match="axis 0 has 4294967296 groups"):
+        launcher.launch(kernel, grid, SimpleNamespace(data_ptr=lambda: 0x1000, dtype="float16"), 16)
+    assert len(prepared) == 1 and driver.launched == [] and planned == []
+
+
+@pytest.mark.parametrize("grid", [TOO_WIDE, lambda _args: TOO_WIDE], ids=["numbers", "callable"])
+def test_a_cached_launch_too_wide_reaches_neither_the_driver_nor_a_plan(seam, monkeypatch, grid):
+    """The same specialisation, launched once within the counters: the second launch takes the cached path (nothing is
+    prepared again)."""
+    kernel, driver, prepared, planned = seam
+    x = SimpleNamespace(data_ptr=lambda: 0x1000, dtype="float16")
+    launcher.launch(kernel, (4, 1, 1), x, 16)
+    assert driver.launched == [(4, 1, 1)] and len(planned) == 1
+    native = []
+    monkeypatch.setattr(launcher, "_NATIVE", SimpleNamespace(
+        fast_arg_sig_u128=launcher._NATIVE.fast_arg_sig_u128,
+        cuda_launch=lambda *a: native.append(a), hip_launch=lambda *a: native.append(a),
+        ze_launch=lambda *a: native.append(a)))
+    with pytest.raises(LaunchTooWide, match="axis 0 has 4294967296 groups"):
+        launcher.launch(kernel, grid, x, 16)
+    assert len(prepared) == 1, "the second launch did not take the cached path"
+    assert driver.launched == [(4, 1, 1)] and native == [] and len(planned) == 1
+
+
+@pytest.mark.parametrize("how", ["bind", "run"])
+def test_a_recorded_launch_asks_the_same_rule_bound_or_live(monkeypatch, how):
+    """A frozen plan hands its launches to the driver itself, not through the seam: bound once
+    (`prepare_launch`), or live on the stream of a capture."""
+    from nbxtensor.backend import frozen_plan
+    driver = _Driver()
+    driver.prepare_launch = lambda _function, grid, *_rest, **_names: driver.launched.append(grid)
+    monkeypatch.setattr(launcher, "active_driver", lambda: driver)
+    recorded = frozen_plan._NBXLaunch(_prepared(), ("ptr", "i32"))
+
+    def go(grid):
+        if how == "bind":
+            return recorded.bind(*grid, (0x1000, 16))
+        return recorded.run(*grid, 0, None, None, None, None, None, 0x1000, 16)
+    with pytest.raises(LaunchTooWide, match="sum_forward_kernel.*4294967296 groups"):
+        go(TOO_WIDE)
+    assert driver.launched == []
+    go((4, 1, 1))
+    assert driver.launched == [(4, 1, 1)]
 
 
 def test_metal_s_own_launch_checks_refuse_a_bound_plan_s_grid(monkeypatch):
