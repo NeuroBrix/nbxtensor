@@ -83,7 +83,7 @@ def _device():
     import nbxtensor._impl.ops.elementwise_wrappers  # noqa: F401  the launcher's seam, as every op module installs it
     try:
         DeviceAllocator.set_device(0)
-        _nt.zeros((1,), dtype=DType.float32, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float32, device="metal:0")
         M.runtime().sync()
     except Exception as e:                                         # pragma: no cover
         pytest.skip(f"no Metal device: {e}")
@@ -91,7 +91,7 @@ def _device():
 
 
 def _filled(T, D):
-    o = _nt.empty((N,), dtype=D.float32, device="cuda:0")
+    o = _nt.empty((N,), dtype=D.float32, device="metal:0")
     _slow_fill[(N // 1024,)](o, N, 1.5, REPS, BLOCK=1024)
     return o
 
@@ -105,7 +105,7 @@ def test_the_next_kernel_reads_what_the_last_one_wrote():
 
 def test_a_blit_reads_the_kernels_output():
     M, T, D, A = _device()
-    dst = T.from_numpy(np.full(N, -1.0, dtype=np.float32), device="cuda:0")
+    dst = T.from_numpy(np.full(N, -1.0, dtype=np.float32), device="metal:0")
     o = _filled(T, D)
     A.memcpy(dst.data_ptr(), o.data_ptr(), N * 4, kind=3)
     assert np.all(dst.numpy() == 3.0)
@@ -121,7 +121,7 @@ def test_a_freed_buffer_is_not_written_after_its_reuse():
     o = _filled(T, D)
     freed = o.data_ptr()
     del o
-    fresh = T.from_numpy(np.zeros(N, dtype=np.float32), device="cuda:0")
+    fresh = T.from_numpy(np.zeros(N, dtype=np.float32), device="metal:0")
     assert fresh.data_ptr() == freed                                # the freed memory, handed out again
     M.runtime().sync()                                              # every kernel done
     assert np.all(fresh.numpy() == 0.0)
@@ -129,7 +129,7 @@ def test_a_freed_buffer_is_not_written_after_its_reuse():
 
 def test_a_host_tensor_read_in_place_waits_for_the_kernels_before_it(monkeypatch):
     M, T, D, A = _device()
-    host = T.from_numpy(np.ones(4, dtype=np.float32), device="cuda:0").to_host()
+    host = T.from_numpy(np.ones(4, dtype=np.float32), device="metal:0").to_host()
     _filled(T, D)
     flushed = []
     real = M.runtime().flush
@@ -154,7 +154,7 @@ def test_five_launches_wait_for_nothing_between_them(monkeypatch):
 
 def test_a_view_inside_an_allocation_binds_at_its_offset():
     M, T, D, A = _device()
-    base = T.from_numpy(np.full(4096, -1.0, dtype=np.float32), device="cuda:0")
+    base = T.from_numpy(np.full(4096, -1.0, dtype=np.float32), device="metal:0")
     view = base[1000:2000]
     assert view.data_ptr() == base.data_ptr() + 4000
     _slow_fill[(1,)](view, 1000, 2.0, 200, BLOCK=1024)
@@ -164,7 +164,7 @@ def test_a_view_inside_an_allocation_binds_at_its_offset():
 
 def test_int64_and_float_scalars_arrive_as_given():
     M, T, D, A = _device()
-    o = _nt.empty((256,), dtype=D.float32, device="cuda:0")
+    o = _nt.empty((256,), dtype=D.float32, device="metal:0")
     _scalars[(1,)](o, 3 << 33, 0.5, 256, BLOCK=256)
     want = ((np.int64(3 << 33) + np.arange(256)).astype(np.float32) * np.float32(0.5))
     assert np.array_equal(o.numpy(), want)
@@ -174,13 +174,13 @@ def test_a_failed_device_assert_raises_and_a_kept_one_does_not():
     """The status block is checked after the launch, never by a wait for it: at the next flush (or the next launch,
     if the host already sees it), as triton-ext's own launcher does."""
     M, T, D, A = _device()
-    _checked[(1,)](T.from_numpy(np.ones(64, dtype=np.float32), device="cuda:0"), 64, BLOCK=64)
+    _checked[(1,)](T.from_numpy(np.ones(64, dtype=np.float32), device="metal:0"), 64, BLOCK=64)
     M.runtime().flush()                                             # a kept assert: nothing raised
-    bad = T.from_numpy(np.full(64, 200.0, dtype=np.float32), device="cuda:0")
+    bad = T.from_numpy(np.full(64, 200.0, dtype=np.float32), device="metal:0")
     with pytest.raises(Exception, match="100 or more"):
         _checked[(1,)](bad, 64, BLOCK=64)
         M.runtime().flush()
-    _checked[(1,)](T.from_numpy(np.ones(64, dtype=np.float32), device="cuda:0"), 64, BLOCK=64)
+    _checked[(1,)](T.from_numpy(np.ones(64, dtype=np.float32), device="metal:0"), 64, BLOCK=64)
     M.runtime().flush()                                             # reported once, then clear
 
 
@@ -197,7 +197,7 @@ _scalars33 = _ours(_scalars33)
 def test_a_kernel_of_more_than_31_arguments_reads_every_one():
     """34 arguments, more than Metal's 31 buffer slots: the scalars travel packed in one block."""
     M, T, D, A = _device()
-    o = _nt.zeros((1,), dtype=D.int32, device="cuda:0")
+    o = _nt.zeros((1,), dtype=D.int32, device="metal:0")
     _scalars33[(1,)](o, *range(1, 33), 7)
     assert int(o.numpy()[0]) == sum(range(1, 33)) + 7000
 
@@ -211,7 +211,16 @@ class _Encoder:
 
 
 def _spy(monkeypatch, M):
+    """The runtime's encoder and the native sink both record. A plain launch is encoded by the native module (an
+    address of each object, `_NATIVE.metal_dispatch_fast`), one that exposes or reads addresses by the encoder's own
+    calls: `enc.calls` holds what either was told."""
+    import objc
+    from types import SimpleNamespace
+    from nbxtensor.backend import metal_dispatch as MD
     enc = _Encoder()
+    monkeypatch.setattr(objc, "pyobjc_id", id)                      # the stand-ins are no Objective-C objects
+    monkeypatch.setattr(MD, "_NATIVE", SimpleNamespace(
+        metal_dispatch_fast=lambda *a: enc.calls.append(("metal_dispatch_fast", a))))
     monkeypatch.setattr(M.runtime(), "encoder_for", lambda stream, kind="compute": (None, enc))
     monkeypatch.setattr(M.runtime(), "note_dispatch", lambda stream: None)
     return enc
@@ -230,10 +239,15 @@ def test_the_threadgroup_memory_the_kernel_declares_is_set(monkeypatch):
     from nbxtensor.backend import metal_dispatch as MD
     M, T, D, A = _device()
     enc = _spy(monkeypatch, M)
-    MD.dispatch(_pipe(), 0, [], None, [], (1, 1, 1), (128, 1, 1), shared=4096)
+    for shared in (4096, 0):
+        MD.dispatch(_pipe(), 0, [], None, [], (1, 1, 1), (128, 1, 1), shared=shared)         # the native sink
+        (name, args), = enc.calls
+        assert (name, args[2]) == ("metal_dispatch_fast", shared)
+        enc.calls.clear()
+    MD.dispatch(_pipe(), 0, [], None, [], (1, 1, 1), (128, 1, 1), shared=4096, exposes=True)  # the encoder's calls
     assert ("setThreadgroupMemoryLength_atIndex_", (4096, 0)) in enc.calls
     enc.calls.clear()
-    MD.dispatch(_pipe(), 0, [], None, [], (1, 1, 1), (128, 1, 1))
+    MD.dispatch(_pipe(), 0, [], None, [], (1, 1, 1), (128, 1, 1), exposes=True)
     assert not any(c[0] == "setThreadgroupMemoryLength_atIndex_" for c in enc.calls)
 
 
@@ -267,11 +281,11 @@ def test_the_gpu_core_count_is_read_from_the_registry():
 def test_a_table_of_captured_addresses_is_read_through():
     from nbxtensor.backend.triton_ext_driver import pinned_addresses, pinned_gpu_address
     M, T, D, A = _device()
-    rows = [T.from_numpy(np.full(64, float(e + 1), dtype=np.float32), device="cuda:0") for e in range(4)]
+    rows = [T.from_numpy(np.full(64, float(e + 1), dtype=np.float32), device="metal:0") for e in range(4)]
     with pinned_addresses(*rows):
         table = T.from_numpy(np.array([pinned_gpu_address(r.data_ptr()) for r in rows], dtype=np.int64),
-                             device="cuda:0")
-        o = _nt.empty((4 * 64,), dtype=D.float32, device="cuda:0")
+                             device="metal:0")
+        o = _nt.empty((4 * 64,), dtype=D.float32, device="metal:0")
         _read_through[(4,)](table, o, 64, BLOCK=64)
         got = o.numpy().reshape(4, 64)
     assert np.array_equal(got, np.repeat(np.arange(1, 5, dtype=np.float32)[:, None], 64, axis=1))

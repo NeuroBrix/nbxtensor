@@ -18,7 +18,7 @@ inference. Found a bug on your hardware? [Open an issue](https://github.com/Neur
 pip install nbxtensor
 ```
 
-Prebuilt wheels ship with the `_nbxtensor_native` Rust `abi3` micro-core (`NativeTensorBase`, `NativeSegmentPool`, `OpFastPathCache`, and native CUDA/HIP/Level Zero/Metal dispatch). Building from source or installing in editable mode (`pip install -e .`) requires a Rust toolchain (`cargo` / `rustc`) and `maturin` (`pyproject.toml` build backend).
+Prebuilt wheels ship with the `_nbxtensor_native` Rust `abi3` micro-core (`NativeTensorBase`, `NativeSegmentPool`, `OpFastPathCache`, and native CUDA/HIP/Level Zero/Metal dispatch). Building from source or installing in editable mode (`pip install -e .`) requires a Rust toolchain (`cargo` / `rustc`) and `maturin` (`pyproject.toml` build backend). A module compiled from an older native source is refused at load, with the command that recompiles it.
 
 <!-- needs-gpu -->
 ```python
@@ -143,7 +143,7 @@ pyyaml and Triton 3.5.0 or later (on a Mac, `pyobjc-framework-Metal` and the Tri
 pip install nbxtensor
 ```
 
-Prebuilt wheels ship with the `_nbxtensor_native` Rust `abi3` micro-core (`NativeTensorBase`, `NativeSegmentPool`, `OpFastPathCache`, and native CUDA/HIP/Level Zero/Metal dispatch). Building from source or installing in editable mode (`pip install -e .`) requires a Rust toolchain (`cargo` / `rustc`) and `maturin` (`pyproject.toml` build backend).
+Prebuilt wheels ship with the `_nbxtensor_native` Rust `abi3` micro-core (`NativeTensorBase`, `NativeSegmentPool`, `OpFastPathCache`, and native CUDA/HIP/Level Zero/Metal dispatch). Building from source or installing in editable mode (`pip install -e .`) requires a Rust toolchain (`cargo` / `rustc`) and `maturin` (`pyproject.toml` build backend). A module compiled from an older native source is refused at load, with the command that recompiles it.
 
 **Linux, NVIDIA (CUDA).** Triton and the CUDA runtime library come from PyPI with the install above; the NVIDIA driver
 is the only other requirement.
