@@ -208,10 +208,11 @@ class _NBXLaunch:
     def bind(self, g0, g1, g2, vals):
         """This launch resolved once by the active driver (`prepare_launch`), or None: a driver without one, or a launch
         it keeps live."""
-        from nbxtensor.backend.launcher import active_driver
+        from nbxtensor.backend.launcher import active_driver, refuse_a_wide_grid
         prepare = getattr(active_driver(), "prepare_launch", None)
         if prepare is None:
             return None
+        refuse_a_wide_grid(self.prep, (g0, g1, g2), self.prep.block, active_driver())
         return prepare(self.prep.function, (g0, g1, g2), self.prep.block, self.prep.shared, list(zip(self.kinds, vals)),
                        names=self.names, types=self.types, trailing=self.prep.trailing, **self.extra)
 
@@ -219,7 +220,8 @@ class _NBXLaunch:
             launch_md, enter_hook, exit_hook, *vals):
         # The stream is the CALLER's: the graph capture hands its own capture stream
         # because the recorded one may be the uncapturable legacy stream.
-        from nbxtensor.backend.launcher import active_driver
+        from nbxtensor.backend.launcher import active_driver, refuse_a_wide_grid
+        refuse_a_wide_grid(self.prep, (g0, g1, g2), self.prep.block, active_driver())
         # `trailing` travels with the PREPARATION, not with the recorded tuple:
         # it is what the compiled kernel declares beyond the call, so dropping
         # it here would replay a launch that binds fewer buffers than the kernel
@@ -505,7 +507,7 @@ class FrozenPlan:
         for _d in self.other_slabs:
             devs.add(int(_d))
         for _d in sorted(devs):
-            if DeviceAllocator._POOL.free.get(_d) or DeviceAllocator._POOL.ranges.get(_d):
+            if DeviceAllocator._POOL.parks(_d):
                 DeviceAllocator.return_to_driver(_d)
         if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1":
             self._dump_actions(recs)
@@ -712,7 +714,7 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
     reaches over the measured run's allocations and frees, never less than the live peak -, {another card the run
     allocated on: its slab}, the live peak the verify pass holds)."""
     _dev = int(device_idx) if device_idx is not None else int(DeviceAllocator.get_device())
-    if DeviceAllocator._POOL.free.get(_dev) or DeviceAllocator._POOL.ranges.get(_dev):
+    if DeviceAllocator._POOL.parks(_dev):
         DeviceAllocator.return_to_driver(_dev)
     mapped_before = DeviceAllocator.pool_cached_bytes(_dev)
     STATE.open_measurement()

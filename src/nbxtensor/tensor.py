@@ -1973,7 +1973,7 @@ class Tensor(_TensorBase):
 
     def __repr__(self) -> str:
         return (f"Tensor(shape={self._shape}, dtype={self._dtype.name}, "
-                f"device={self._device}, ptr=0x{self._data_ptr:x})")
+                f"device={self.device}, ptr=0x{self._data_ptr:x})")
 
 
 # The allocations and joins of the library's own code (the public doors are `nbxtensor.empty`, ...):

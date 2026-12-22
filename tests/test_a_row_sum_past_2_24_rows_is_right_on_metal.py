@@ -55,6 +55,26 @@ def test_a_fresh_sweep_of_the_row_sum_over_2_24_rows_is_right(monkeypatch, tmp_p
                          for t in timed.values()), "the sweep did not run, or scored no candidate out"
 
 
+def test_the_wrapped_winner_a_user_s_cache_kept_is_swept_again(monkeypatch, tmp_path, library_log):
+    """The setting the sweep of before the refusal kept, in the tuner as a replay cache puts it there: the sum answers,
+    right, and the setting is gone."""
+    from nbxtensor._impl.ops.sum import sum_forward_kernel
+    from nbxtensor.ops import autotune_cache as AC
+    monkeypatch.setenv("NBX_AUTOTUNE_CERTIFIED", "off")
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))
+    rows = 1 << 24
+    x = _x(rows)
+    nbxtensor.sum(Tensor.from_numpy(x), -1)                         # the key this launch forms
+    key = next(k for k in sum_forward_kernel.cache if k[0] == rows)
+    wrapped = next(c for c in sum_forward_kernel.configs
+                   if rows // c.kwargs["BLOCK_SIZE_BATCH"] * 32 * c.num_warps >= 1 << 32)
+    sum_forward_kernel.cache[key] = wrapped
+    got = np.asarray(nbxtensor.sum(Tensor.from_numpy(x), -1).numpy()).astype(np.float64)
+    assert int((np.abs(got - x.astype(np.float64).sum(-1)) > 1e-2).sum()) == 0
+    assert AC.config_to_dict(sum_forward_kernel.cache[key]) != AC.config_to_dict(wrapped)
+    assert "is refused at launch and thrown away" in library_log()
+
+
 def _ours(fn):
     fn.__module__ = "nbxtensor.tests"
     return triton.jit(fn)

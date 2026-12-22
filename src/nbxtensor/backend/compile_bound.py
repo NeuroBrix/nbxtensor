@@ -159,9 +159,10 @@ _UNNAMED_SAID: set = set()
 
 def _named(kernel) -> bool:
     """Whether the worker can find `kernel` by its module and name, as `compile_in_worker` will: the module importable
-    and its attribute of that name holding this very function. A kernel written outside a module (a test's inline
-    kernel renamed into `nbxtensor.tests`) cannot be handed to a worker: it is compiled in-process, unbounded, said
-    once by name - never a worker sent to die on a module it cannot import (C16)."""
+    (never `__main__`, which is another program in the worker) and its attribute of that name holding this very
+    function. A kernel written outside a module (a test's inline kernel renamed into `nbxtensor.tests`) cannot be
+    handed to a worker: it is compiled in-process, unbounded, said once by name - never a worker sent to die on a
+    module it cannot import (C16)."""
     try:
         cached = kernel.__dict__.get("_nbx_named")
         if cached is not None:
@@ -171,7 +172,7 @@ def _named(kernel) -> bool:
     import importlib.util
     module = kernel.fn.__module__
     try:
-        found = importlib.util.find_spec(module) is not None
+        found = module != "__main__" and importlib.util.find_spec(module) is not None
     except (ImportError, ValueError):
         found = False
     named = found and jit_of_or_none(getattr(sys.modules.get(module), kernel.__name__, None)) is kernel
@@ -243,6 +244,7 @@ def spec_of(kernel, args: tuple, kwargs: Dict[str, Any]) -> Tuple[bytes, tuple]:
     holds for the on-disk cache the compile filled, nothing wider."""
     launch_only = _launch_only(kernel)
     spec = {"module": kernel.fn.__module__, "name": kernel.__name__, "args": [_describe(a) for a in args],
+            "path": [p or os.getcwd() for p in sys.path],        # where this process finds the kernel's module
             "kwargs": {k: _describe(v) for k, v in kwargs.items() if k not in launch_only}}
     blob = pickle.dumps(spec)
     return blob, (blob, os.environ.get("TRITON_CACHE_DIR"))
@@ -352,6 +354,7 @@ def compile_in_worker(where: str, target=None) -> None:
         from triton.backends.compiler import GPUTarget
         launcher.bind_target(GPUTarget(target[0], target[1], int(target[2])))
     spec = pickle.load(open(os.path.join(where, "compile.pkl"), "rb"))
+    sys.path.extend(p for p in spec["path"] if p not in sys.path)   # a kernel beside the caller's own script is found
     kernel = jit_of(getattr(importlib.import_module(spec["module"]), spec["name"]))
     rebuild = lambda d: (_View(0x10000 if d[1][1] else 0x10004, d[1][0], (), (), 0)  # noqa: E731
                          if d[0] == "ptr" else d[1])

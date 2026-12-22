@@ -33,7 +33,7 @@ from nbxtensor._impl.kernel_identity import name_of as _name_of
 __all__ = ["set_replay_cache_dir", "arch_fingerprint", "register_kernel_module_prefix", "config_to_dict",
            "config_from_dict", "COMPILE_DID_NOT_END", "record_compile_timeout", "compile_timed_out",
            "record_screen_exclusions", "screen_exclusions", "mark_unmeasured", "is_unmeasured", "capture",
-           "seed_late", "seed", "key_of", "qual_of", "note_timings", "artifact_path"]
+           "forget", "seed_late", "seed", "key_of", "qual_of", "note_timings", "artifact_path"]
 _log = logging.getLogger(__name__)
 
 # The machine's replay cache (the producer's accumulation across models, and
@@ -432,6 +432,26 @@ def capture() -> int:
         return len(new)
     except OSError:
         return 0
+
+
+def forget(qual: str, key: tuple) -> bool:
+    """Drop one key's setting from the artifact: `capture` never replaces an entry it finds, so a setting the launch
+    refuses would be read back by every later process. True when the artifact held it."""
+    path, name = _artifact_path(), f"{qual}::{key!r}"
+    if _STORED[0] is not None and _STORED[0].pop(name, None) is not None:
+        _STORED_BY_QUAL[0] = None                     # its index is built again from what is left
+    if path is None:
+        return False
+    try:
+        with open(path) as f:
+            stored = json.load(f)
+        if stored.pop(name, None) is None:
+            return False
+        with open(path, "w") as f:
+            json.dump(stored, f)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 _STORED: List[Optional[Dict[str, Dict]]] = [None]     # the artifact, read once per process (`_stored`)

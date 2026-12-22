@@ -1004,7 +1004,7 @@ def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: O
     return None
 
 
-def _refuse_a_wide_grid(kernel, grid, block, drv: "Driver") -> None:
+def refuse_a_wide_grid(kernel, grid, block, drv: "Driver") -> None:
     """Raise `LaunchTooWide` when `grid_refusal` refuses the launch on the driver in force (the seam's one check)."""
     why = grid_refusal(getattr(kernel, "__name__", None) or getattr(kernel, "name", "?"), grid, block, drv.grid_count_bits, drv.grid_item_bits)
     if why is not None:
@@ -2272,7 +2272,7 @@ def launch(kernel, grid, *args, **kwargs):
                             return None
                         if len(grid) < 3:
                             grid = grid + (1,) * (3 - len(grid))
-                    _refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
+                    refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
                     if _OP_PLAN_RECORDER is not None and native_spec is not None:
                         _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
@@ -2329,7 +2329,7 @@ def launch(kernel, grid, *args, **kwargs):
         grid = tuple(int(g) for g in grid) + (1,) * (3 - len(grid))
         if 0 in grid:
             return None
-    _refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
+    refuse_a_wide_grid(kernel, grid, prep.block, active_driver())
     if _OP_PLAN_RECORDER is not None and fast_key is not None:
         fc_entry = fc.get(fast_key)
         if fc_entry is not None and fc_entry[2] is not None:
