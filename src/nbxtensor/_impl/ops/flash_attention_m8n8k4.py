@@ -164,7 +164,9 @@ def flash_attention_m8n8k4_kernel(
     s_rows, s_cols = acc_rows_cols(LS, MB, NS)
     s_rows = m0 + s_rows
     RS: gl.constexpr = gl.SliceLayout(3, gl.SliceLayout(4, gl.SliceLayout(5, gl.SliceLayout(6, LS))))
-    m_i = gl.full([MB, 2, 8], float("-inf"), gl.float32, layout=RS)      # running max, log2 domain
+    # running max, log2 domain; from fp32's lowest finite value, never -inf: a row whose first key tile is all masked
+    # would take -inf - (-inf) = NaN there and carry it through the later keys it does read
+    m_i = gl.full([MB, 2, 8], -3.4028234663852886e+38, gl.float32, layout=RS)
     l_i = gl.zeros([MB, 2, 8], gl.float32, layout=RS)
     if SPLIT:
         inv_q = _bcast_rows(gl.reshape(_pow2(-eq), [MB, 2, 8]), LS)

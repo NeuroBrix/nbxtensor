@@ -75,14 +75,15 @@ class HostSpill:
             arrs[layer][:, self.held[layer]:end] = flat
         self.held[layer] = end
 
-    def partial(self, layer: int, q: np.ndarray, groups: int, scale: float):
+    def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
         """The attention partial of query rows q [H, D] (float32, rounded as the card reads them) over this layer's
-        spilled positions (acc, m, l)."""
+        spilled positions from `first` on (acc, m, l); none at or past it: the merge's neutral partial."""
         if self.k[layer] is None:
             return host_decode_partial(q, np.zeros((self.kv_heads, 0, self.k_dim), np.float32),
                                        np.zeros((self.kv_heads, 0, self.v_dim), np.float32), 0, groups, scale)
+        a = min(max(int(first), 0), self.held[layer])
         # the scores take, at once, at most what the budget leaves beside the spilled positions themselves
-        return host_decode_partial(q, self.k[layer], self.v[layer], self.held[layer], groups, scale,
+        return host_decode_partial(q, self.k[layer][:, a:], self.v[layer][:, a:], self.held[layer] - a, groups, scale,
                                    scores_bytes=max(0, self.budget_bytes - self.nbytes()))
 
     def blocks(self, layer: int, positions: int):

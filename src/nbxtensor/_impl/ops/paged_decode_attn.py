@@ -129,6 +129,7 @@ def paged_decode_attn_split_kernel(
     BLOCK_N: tl.constexpr = 32,
     q_scale=1.0,                      # optional scalar folded into Q on load (HAS_Q_SCALE=True)
     HAS_Q_SCALE: tl.constexpr = False,
+    WINDOW: tl.constexpr = 0,         # > 0: the row at position q reads the keys k > q - WINDOW only; 0: every key
 ):
     pid_q = tl.program_id(0).to(tl.int64)        # b * H_q + h_q
     pid_s = tl.program_id(1).to(tl.int64)        # split index
@@ -168,6 +169,8 @@ def paged_decode_attn_split_kernel(
     seg_len = tl.cdiv(tl.cdiv(longest, n_split), SPLIT_ALIGN) * SPLIT_ALIGN
     seg_start = (pid_s * seg_len).to(tl.int32)   # 32-bit loop bounds (the Metal lowering refuses a 64-bit scf.for bound)
     seg_end = tl.minimum(seg_start + seg_len, T_b).to(tl.int32)
+    if WINDOW > 0:                    # the tiles wholly before the window hold no key this row reads
+        seg_start = tl.maximum(seg_start, tl.maximum(T_b - WINDOW, 0) // SPLIT_ALIGN * SPLIT_ALIGN)
 
     m_i = float("-inf")
     l_i = 0.0
@@ -184,6 +187,8 @@ def paged_decode_attn_split_kernel(
         page = tl.load(block_table_ptr + b * stride_bt + n0 // page_tokens).to(tl.int64)
         in_page = (n0 % page_tokens) + tl.arange(0, SPLIT_ALIGN)
         mask_n = (n0 + tl.arange(0, SPLIT_ALIGN)) < seg_end
+        if WINDOW > 0:
+            mask_n = mask_n & ((n0 + tl.arange(0, SPLIT_ALIGN)) >= T_b - WINDOW)
 
         k_tile = tl.load(k_pool_ptr + page * stride_kp + h_kv * stride_kh
                          + in_page[:, None] * stride_ks + offs_d[None, :],
