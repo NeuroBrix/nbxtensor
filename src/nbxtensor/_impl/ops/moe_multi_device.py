@@ -25,19 +25,19 @@ from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
 from nbxtensor._impl.ops import elementwise_wrappers as _elementwise
 from nbxtensor._impl.ops import reduction_wrappers as _reduction
-from nbxtensor._impl.ops.moe_wrappers import invoke_fused_moe, moe_align_block_size
+from nbxtensor._impl.ops.moe_wrappers import launch_fused_moe, moe_align_block_size
 from nbxtensor.tensor import Tensor
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int,
-                             n_gate: int, block_m: int, act_dev: int):
+                             n_gate: int, act_dev: int):
     """The routed SwiGLU sum of a layer whose experts sit on several devices: [M, K] on `act_dev`.
 
     hidden_states [M, K] and the flat routing (`flat_indices` int64, `flat_scores`, both [M * top_k]) are on
     `act_dev`, the current device; `tables` are the layer's pointer tables (one entry per device in
-    `tables.device_experts`); `n_gate` the experts' intermediate width; `block_m` the row block the grouped kernel
-    runs at (the alignment's block). The current device is `act_dev` again on return."""
+    `tables.device_experts`); `n_gate` the experts' intermediate width. The current device is
+    `act_dev` again on return."""
     M, K = hidden_states.shape
     output = _nt.zeros((M, K), dtype=hidden_states.nbx_dtype, device=f"{_gpu_backend()}:{act_dev}")
     flat_ids = _int64_on_host(flat_indices)
@@ -47,8 +47,8 @@ def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, t
             continue
         positions = np.where(mask)[0]              # the flat positions [0..M*top_k) routed to this device
         _use(dev)
-        aligned = _aligned_at_flat_positions(flat_ids, positions, block_m, num_experts, dev, M * top_k)
-        down_out = _swiglu_passes(on_device(flat_scores, dev), on_device(hidden_states, dev), tables, dev, aligned,
+        down_out = _swiglu_passes(on_device(flat_scores, dev), on_device(hidden_states, dev), tables, dev,
+                                  _alignments(flat_ids, positions, num_experts, dev, M * top_k),
                                   (flat_ids.size, n_gate, K, top_k), hidden_states.nbx_dtype)
         # This device's share of every token: its rows summed over the token's top_k, added on the activations' device.
         share = on_device(_reduction.sum_wrapper(down_out.reshape(M, top_k, K), dim=1), act_dev)
@@ -78,6 +78,17 @@ def _int64_on_host(tensor) -> np.ndarray:
     return out
 
 
+def _alignments(flat_ids, positions, num_experts: int, dev: int, pairs: int):
+    """`aligned_at(block_m)` of one device's pairs (`moe_wrappers.launch_fused_moe`), each block's alignment made once."""
+    made = {}
+
+    def aligned_at(block_m: int):
+        if block_m not in made:
+            made[block_m] = _aligned_at_flat_positions(flat_ids, positions, block_m, num_experts, dev, pairs)
+        return made[block_m]
+    return aligned_at
+
+
 def _aligned_at_flat_positions(flat_ids, positions, block_m: int, num_experts: int, dev: int, pairs: int):
     """(sorted ids, block experts, padded count) of one device's pairs, the sorted ids naming the pairs' positions in
     the LAYER's flat routing. The experts keep their number in the layer: a device's pointer tables keep the layer's
@@ -92,20 +103,20 @@ def _aligned_at_flat_positions(flat_ids, positions, block_m: int, num_experts: i
     return Tensor.from_numpy(flat.astype(np.int64)), expert_ids, num_post_pad
 
 
-def _swiglu_passes(scores, hidden, tables, dev: int, aligned, dims, dtype):
+def _swiglu_passes(scores, hidden, tables, dev: int, aligned_at, dims, dtype):
     """The three grouped passes on one device. The kernel writes a pair's row at its flat position (the sorted id it
     reads) and indexes the scores by it, so the FULL scores are passed and every pass's output holds the layer's
     `rows` - this device's pairs filled, the others 0. Returns the down pass's [rows, K], weighted by the scores."""
     rows, n_gate, K, top_k = dims
     gate_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
-    invoke_fused_moe(hidden, tables.gate_ptrs[dev], gate_out, scores, *aligned, n_gate, K,
+    launch_fused_moe(hidden, tables.gate_ptrs[dev], gate_out, scores, aligned_at, n_gate, K,
                      tables.gate_stride_bk[dev], tables.gate_stride_bn[dev], top_k, mul_routed_weight=False)
     up_out = _nt.zeros((rows, n_gate), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
-    invoke_fused_moe(hidden, tables.up_ptrs[dev], up_out, scores, *aligned, n_gate, K,
+    launch_fused_moe(hidden, tables.up_ptrs[dev], up_out, scores, aligned_at, n_gate, K,
                      tables.up_stride_bk[dev], tables.up_stride_bn[dev], top_k, mul_routed_weight=False)
     activated = _elementwise.mul(_elementwise.silu(gate_out), up_out)
     down_out = _nt.zeros((rows, K), dtype=dtype, device=f"{_gpu_backend()}:{dev}")
-    invoke_fused_moe(activated, tables.down_ptrs[dev], down_out, scores, *aligned, K, n_gate,
+    launch_fused_moe(activated, tables.down_ptrs[dev], down_out, scores, aligned_at, K, n_gate,
                      tables.down_stride_bk[dev], tables.down_stride_bn[dev], top_k,
                      mul_routed_weight=True, topk_divide=False)
     return down_out

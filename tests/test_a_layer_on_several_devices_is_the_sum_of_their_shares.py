@@ -53,7 +53,6 @@ def test_the_layer_is_the_sum_of_each_devices_share(held):
     from nbxtensor.memory.device_transfer import transfer_tensor
     from nbxtensor.memory.pointer_tables import build_ptr_tables
     from nbxtensor._impl.ops.moe_multi_device import fused_moe_across_devices
-    from nbxtensor._impl.ops.moe_wrappers import MOE_BLOCK_M
     cards = DeviceAllocator.device_count()
     if cards == 0:
         pytest.skip("no accelerator on this machine")
@@ -82,7 +81,7 @@ def test_the_layer_is_the_sum_of_each_devices_share(held):
     DeviceAllocator.ensure_launch_device(here)
     out = fused_moe_across_devices(
         Tensor.from_numpy(h, device=here), Tensor.from_numpy(idx.reshape(-1).astype(np.int64), device=here),
-        Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, MOE_BLOCK_M, here)
+        Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, here)
     got = np.asarray(out.numpy(), dtype=np.float64).reshape(T, H)
     ref = _oracle(h, idx, sc, gate, up, down)
     rel = np.abs(got - ref).max() / np.abs(ref).max()
