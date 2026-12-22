@@ -12,6 +12,7 @@ Dependencies: wrappers.py, Tensor. Used exclusively in --triton mode.
 # NBX_LAUNCHER=triton keeps upstream's launcher for the differential arm.
 
 
+from numbers import Integral
 from typing import Optional, Callable, Dict
 import triton
 
@@ -32,6 +33,11 @@ def _1d_grid_fixed(n):
     """Grid for element-wise kernels at the certified tile of the count's class."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid
     return ew_grid(n)                           # a function of the launch's tile (elementwise_launch.ew_grid_of)
+
+
+def _refuse(op, name, value, computed):
+    from nbxtensor._impl.ops.wrappers import refuse_argument
+    refuse_argument(op, name, value, computed)
 
 
 def _tensor_to_int(val):
@@ -56,13 +62,17 @@ def _tensor_to_int_or_none(val):
 # METADATA OPS - pure Python, Tensor methods, CPU stride math
 # ============================================================================
 
-def _meta_view(x, shape):
+def _meta_view(x, size):
     """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included - the
     graph was built under ATen, where this op copies nothing. `Tensor.view` copies a non-contiguous input, and
     mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28).
     The graph's shape is taken as it is: one of another element count is refused by name
-    (`nbxtensor.shape.view_shape`), never re-guessed from the input."""
-    shape = view_shape(x.numel(), shape if isinstance(shape, (list, tuple)) else (shape,))
+    (`nbxtensor.shape.view_shape`), never re-guessed from the input. `aten::view.dtype` (the same bytes read as
+    another dtype) is refused by name."""
+    from nbxtensor.dtype.nbx_dtype import DType
+    if isinstance(size, DType) or not isinstance(size, (list, tuple, Integral)):
+        _refuse("view", "dtype", size, "the handler changes a shape, never how the bytes are read")
+    shape = view_shape(x.numel(), size if isinstance(size, (list, tuple)) else (size,))
     if not x.is_contiguous():
         strides = view_strides(tuple(x.shape), tuple(x.stride()), shape)
         if strides is not None:
@@ -90,7 +100,7 @@ def _meta_transpose(x, dim0, dim1):
 def _meta_t(x):
     return x.t()
 
-def _meta_contiguous(x, *args, **kwargs):
+def _meta_contiguous(x, *, memory_format=None):
     return x.contiguous()
 
 def _meta_expand(x, size, implicit=False):
@@ -182,7 +192,10 @@ def _meta_select_scatter(x, src, dim, index):
 
 def _tensor_split_narrow(x, sections, dim=0):
     """aten::tensor_split as views: an int n cuts `dim` into n parts, the first (length % n) one entry longer; a list
-    of indices cuts at each index (clamped to the axis, as torch's)."""
+    of indices cuts at each index (clamped to the axis, as torch's). A tensor holds either: a number or a list."""
+    from nbxtensor.tensor import Tensor
+    if isinstance(sections, Tensor):
+        sections = sections.numpy().tolist()
     length = x.shape[dim]
     if isinstance(sections, int):
         if sections <= 0:
@@ -202,7 +215,7 @@ def _each(fn, tensors):
     return fn(tensors[0]) if len(tensors) == 1 else tuple(fn(t) for t in tensors)
 
 
-def _meta_clone(x, *args, **kwargs):
+def _meta_clone(x, *, memory_format=None):
     return x.clone()
 
 def _meta_detach(x):
@@ -267,15 +280,40 @@ def _chunk_narrow(x, chunks, dim=0):
 def _meta_select_item(x):
     return x.item()
 
-def _meta_copy(x, src, *args, **kwargs):
+def _meta_copy(x, src, non_blocking=False):
     return x.copy_(src)
 
 def _meta_equal(x, y):
-    # Scalar comparison - returns bool
-    return x.numel() == y.numel()  # simplified
+    """aten::equal: True when both have the same shape and the same entries."""
+    return list(x.shape) == list(y.shape) and (x.numel() == 0 or bool(dispatch("all")(dispatch("eq")(x, y)).item()))
 
-def _meta_to(x, *args, **kwargs):
-    return x.to(*args, **kwargs)
+
+def _meta_is_contiguous(x, memory_format=None):
+    """aten::is_contiguous, asked of the row-major layout; another memory format is refused by name."""
+    if memory_format is not None and "contiguous_format" not in str(memory_format):
+        _refuse("is_contiguous", "memory_format", memory_format, "the library lays its tensors out row-major only")
+    return x.is_contiguous()
+
+
+def _split(x, split_size, dim=0):
+    """aten::split as views: parts of `split_size` entries, the last carrying the remainder, or parts of the listed
+    sizes."""
+    if isinstance(split_size, (list, tuple)):
+        return _split_with_sizes(x, split_size, dim)
+    return tuple(x.narrow(dim, i * split_size, min(split_size, x.shape[dim] - i * split_size))
+                 for i in range((x.shape[dim] + split_size - 1) // split_size))
+
+
+def _split_with_sizes(x, split_sizes, dim=0):
+    """aten::split_with_sizes as views."""
+    return tuple(x.narrow(dim, sum(split_sizes[:i]), n) for i, n in enumerate(split_sizes))
+
+def _meta_to(x, *args, dtype=None, layout=None, device=None, pin_memory=None, non_blocking=False, copy=False,
+             memory_format=None, **placed):
+    """aten::to and aten::_to_copy in any of their lists: `Tensor.to` reads the positional ones (a device, a dtype or
+    another tensor first, a dtype beside a device). `placed` is `Tensor.to`'s own: its stream and pinning."""
+    asked = {"dtype": dtype, "device": device, "non_blocking": non_blocking or None}
+    return x.to(*args, **{k: v for k, v in asked.items() if v is not None}, **placed)
 
 def _meta_type_as(x, other):
     return x.type_as(other)
@@ -412,45 +450,47 @@ def _meta_index(x, indices):
     return sel.reshape(*out_shape)
 
 
-def _meta_sdpa_efficient(*args, contract_half: bool = False, **kwargs):
-    """aten::_scaled_dot_product_efficient_attention / _flash_attention.
-
-    These fused-backend SDPA variants have a DIFFERENT positional signature
-    than plain ``scaled_dot_product_attention``: an extra ``compute_log_sumexp``
-    bool sits at arg[4], shifting ``dropout_p``→[5], ``is_causal``→[6],
-    ``scale``→[7]. The plain-SDPA wrapper expects
-    ``(q, k, v, attn_mask, dropout_p, is_causal, scale)``, so a *direct*
-    positional call mis-reads ``is_causal`` (from ``dropout_p``) and ``scale``
-    (from ``is_causal``) - silently dropping the decoder's causal mask and
-    using scale=1.0. Invisible at seq_len=1 (single-element softmax), it
-    corrupts every seq_len>=2 forward (constant-token garbage on whisper).
-
-    Remap explicitly. Mirrors ``triton_sequential`` (sequential.py:198) so the
-    two triton modes stay symmetric (R30).
-    """
-    from nbxtensor._impl.ops import wrappers as w
-    from nbxtensor._impl.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    q, k, v = args[0], args[1], args[2]
-    attn_mask = args[3] if len(args) > 3 and args[3] is not None else None
-    dropout_p = args[5] if len(args) > 5 else 0.0
-    is_causal = args[6] if len(args) > 6 else False
-    scale = kwargs.get("scale", args[7] if len(args) > 7 else None)
-    if not isinstance(dropout_p, float):
-        dropout_p = float(dropout_p)
-    if not isinstance(is_causal, bool):
-        is_causal = bool(is_causal)
-    return _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
-        q, k, v, attn_mask=attn_mask, dropout_p=dropout_p,
-        is_causal=is_causal, scale=scale,
-        # The graph's recorded K layout, when the caller bound it onto this
-        # meta-op. Dropping it here would leave the wrapper reading the
-        # layout off a shape that cannot express it at seq_len == head_dim.
-        k_pre_transposed=kwargs.get("k_pre_transposed"),
-        # the store width the caller decided for the output's product (False: conservative)
-        contract_half=contract_half)
+def _fused_sdpa(query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed, contract_half):
+    """A fused backend's attention through the library's one attention. `k_pre_transposed` is the graph's recorded K
+    layout, `contract_half` the store width the caller decided for the output's product (False: conservative)."""
+    from nbxtensor._impl.ops.attention_wrappers import scaled_dot_product_attention_wrapper
+    return scaled_dot_product_attention_wrapper(
+        query, key, value, attn_mask=attn_mask, dropout_p=float(dropout_p), is_causal=bool(is_causal), scale=scale,
+        k_pre_transposed=k_pre_transposed, contract_half=contract_half)
 
 
-def _meta_weight_norm(v, g, dim=0, **kwargs):
+# Each of these operations answers the attention first; what else its schema answers (a log-sum-exp, a debug mask, the
+# backward's sizes and seeds) serves a derivative and is not computed: `compute_log_sumexp` and `return_debug_mask` ask
+# for nothing the first answer depends on.
+
+def _sdpa_efficient(query, key, value, attn_bias=None, compute_log_sumexp=False, dropout_p=0.0, is_causal=False, *,
+                    scale=None, k_pre_transposed=None, contract_half: bool = False):
+    """aten::_scaled_dot_product_efficient_attention."""
+    return _fused_sdpa(query, key, value, attn_bias, dropout_p, is_causal, scale, k_pre_transposed, contract_half)
+
+
+def _sdpa_cudnn(query, key, value, attn_bias=None, compute_log_sumexp=False, dropout_p=0.0, is_causal=False,
+                return_debug_mask=False, *, scale=None, k_pre_transposed=None, contract_half: bool = False):
+    """aten::_scaled_dot_product_cudnn_attention."""
+    return _fused_sdpa(query, key, value, attn_bias, dropout_p, is_causal, scale, k_pre_transposed, contract_half)
+
+
+def _sdpa_flash(query, key, value, dropout_p=0.0, is_causal=False, return_debug_mask=False, *quantized,
+                scale=None, k_pre_transposed=None, contract_half: bool = False):
+    """aten::_scaled_dot_product_flash_attention, which takes no mask. Its quantized list (the scales of q, k and v
+    before `dropout_p`) is refused by name."""
+    if quantized:
+        _refuse("_scaled_dot_product_flash_attention", "q_descale", dropout_p, "it attends over real values only")
+    return _fused_sdpa(query, key, value, None, dropout_p, is_causal, scale, k_pre_transposed, contract_half)
+
+
+def _sdpa_flash_for_cpu(query, key, value, dropout_p=0.0, is_causal=False, *, attn_mask=None, scale=None,
+                        k_pre_transposed=None, contract_half: bool = False):
+    """aten::_scaled_dot_product_flash_attention_for_cpu."""
+    return _fused_sdpa(query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed, contract_half)
+
+
+def _meta_weight_norm(v, g, dim=0):
     """aten::_weight_norm(v, g, dim) → w = v * g / ‖v‖, where ‖v‖ is the L2 norm
     over ALL dims except `dim` (keepdim). Pure-Triton meta-op via the existing
     mul/sum/sqrt/div wrappers (no dedicated kernel needed). Used by vocoders'
@@ -480,20 +520,6 @@ def _meta_weight_norm(v, g, dim=0, **kwargs):
 # Signatures match aten::ones, aten::zeros, etc.
 # ============================================================================
 
-def _extract_creation_args(args, kwargs):
-    """Extract (size, dtype, device) from ATen creation op args.
-
-    ATen passes: (size_list, *, dtype=..., layout=..., device=..., pin_memory=...)
-    Compiled sequence may pass size as positional or keyword.
-    """
-    size = args[0] if args else kwargs.get('size', ())
-    if isinstance(size, (int, float)):
-        size = (int(size),)
-    dtype = kwargs.get('dtype')
-    device = kwargs.get('device', _gpu_backend())
-    return size, dtype, device
-
-
 _NT_MOD = None
 
 
@@ -505,11 +531,10 @@ def _nt_mod():
     return _NT_MOD
 
 
-def _create_ones(*args, **kwargs):
+def _create_ones(size=(), *, dtype=None, layout=None, device=None, pin_memory=None):
     """aten::ones - fill with 1.0 via Triton fill kernel."""
     from nbxtensor._impl.ops.fill_op import fill_kernel
-    size, dtype, device = _extract_creation_args(args, kwargs)
-    out = _nt_mod().empty(size, dtype=dtype, device=device)
+    out = _nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend())
     n = out.numel()
     if n > 0:
         set_device(out)
@@ -517,29 +542,21 @@ def _create_ones(*args, **kwargs):
     return out
 
 
-def _create_zeros(*args, **kwargs):
+def _create_zeros(size=(), *, dtype=None, layout=None, device=None, pin_memory=None):
     """aten::zeros - cudaMemset zero."""
-    size, dtype, device = _extract_creation_args(args, kwargs)
-    return _nt_mod().zeros(size, dtype=dtype, device=device)
+    return _nt_mod().zeros(size, dtype=dtype, device=device or _gpu_backend())
 
 
-def _create_empty(*args, **kwargs):
+def _create_empty(size=(), *, dtype=None, layout=None, device=None, pin_memory=None, memory_format=None):
     """aten::empty - uninitialized allocation."""
-    if len(args) == 1 and not kwargs:
-        return _nt_mod().empty(args[0])
-    size, dtype, device = _extract_creation_args(args, kwargs)
-    return _nt_mod().empty(size, dtype=dtype, device=device)
+    return _nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend())
 
 
-def _create_full(*args, **kwargs):
+def _create_full(size=(), fill_value=0, *, dtype=None, layout=None, device=None, pin_memory=None):
     """aten::full - fill with arbitrary value via Triton fill kernel."""
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
-    size = args[0] if args else kwargs.get('size', ())
-    fill_value = args[1] if len(args) > 1 else kwargs.get('fill_value', 0)
-    dtype = kwargs.get('dtype')
-    device = kwargs.get('device', _gpu_backend())
     out = _nt.empty(size, dtype=dtype, device=device or _gpu_backend())
     n = out.numel()
     if n > 0:
@@ -548,13 +565,11 @@ def _create_full(*args, **kwargs):
     return out
 
 
-def _create_scalar_tensor(value=0, **kwargs):
+def _create_scalar_tensor(value=0, *, dtype=None, layout=None, device=None, pin_memory=None):
     """aten::scalar_tensor - single-element tensor."""
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
-    dtype = kwargs.get('dtype')
-    device = kwargs.get('device', _gpu_backend())
     out = _nt.empty((1,), dtype=dtype, device=device or _gpu_backend())
     set_device(out)
     fill_kernel[_1d_grid_fixed(1)](out, float(value) if value is not None else 0.0, 1, **_ew(1))
@@ -562,7 +577,7 @@ def _create_scalar_tensor(value=0, **kwargs):
 
 
 def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
-                   layout=None, device=None, pin_memory=None, **kwargs):
+                   layout=None, device=None, pin_memory=None):
     """aten::arange - sequential values via Triton kernel.
 
     Reference: FlagGems ops/arange.py - uses triton arange_func kernel.
@@ -596,14 +611,14 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
 
 
 def _create_zeros_like(x, *, dtype=None, layout=None, device=None,
-                       pin_memory=None, **kwargs):
+                       pin_memory=None, memory_format=None):
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     return _nt.zeros_like(x, dtype=dtype, device=device)
 
 
 def _create_ones_like(x, *, dtype=None, layout=None, device=None,
-                      pin_memory=None, **kwargs):
+                      pin_memory=None, memory_format=None):
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
@@ -616,14 +631,14 @@ def _create_ones_like(x, *, dtype=None, layout=None, device=None,
 
 
 def _create_empty_like(x, *, dtype=None, layout=None, device=None,
-                       pin_memory=None, **kwargs):
+                       pin_memory=None, memory_format=None):
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     return _nt.empty_like(x, dtype=dtype, device=device)
 
 
 def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
-                      pin_memory=None, **kwargs):
+                      pin_memory=None, memory_format=None):
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.fill_op import fill_kernel
@@ -636,7 +651,7 @@ def _create_full_like(x, fill_value, *, dtype=None, layout=None, device=None,
 
 
 def _create_linspace(start, end, steps, *, dtype=None, layout=None,
-                     device=None, pin_memory=None, **kwargs):
+                     device=None, pin_memory=None):
     """aten::linspace - evenly spaced values via Triton kernel.
 
     Reference: FlagGems ops/linspace.py - bidirectional kernel
@@ -688,9 +703,9 @@ def _build_creation_ops():
         "ones_like": _create_ones_like,
         "empty_like": _create_empty_like,
         "full_like": _create_full_like,
-        "new_zeros": lambda x, size, **kw: x.new_zeros(size, **kw),
-        "new_ones": lambda x, size, **kw: x.new_ones(size, **kw),
-        "new_empty": lambda x, size, **kw: x.new_empty(size, **kw),
+        "new_zeros": lambda x, size, *, dtype=None, layout=None, device=None, pin_memory=None: x.new_zeros(size, dtype=dtype, device=device),
+        "new_ones": lambda x, size, *, dtype=None, layout=None, device=None, pin_memory=None: x.new_ones(size, dtype=dtype, device=device),
+        "new_empty": lambda x, size, *, dtype=None, layout=None, device=None, pin_memory=None: x.new_empty(size, dtype=dtype, device=device),
         "arange": _create_arange,
         "linspace": _create_linspace,
         # Cat/Stack
@@ -819,11 +834,11 @@ def _build_op_map() -> Dict[str, Callable]:
         # --- Normalization ---
         "native_layer_norm": _nbx_norm_wrappers.native_layer_norm,
         "layer_norm": _nbx_norm_wrappers.layer_norm_wrapper,
-        "rms_norm": _nbx_norm_wrappers.rms_norm,
+        "rms_norm": _nbx_norm_wrappers.rms_norm_op,
         "swiglu_fused": _nbx_elementwise_wrappers.swiglu_fused_wrapper,
         "rope_fused": _nbx_elementwise_wrappers.rope_fused_wrapper,
         "native_group_norm": _nbx_norm_wrappers.native_group_norm_wrapper,
-        "group_norm": _nbx_norm_wrappers.group_norm_wrapper,
+        "group_norm": _nbx_norm_wrappers.aten_group_norm_wrapper,
         "cudnn_batch_norm": _nbx_norm_wrappers.batch_norm_wrapper,
         "native_batch_norm": _nbx_norm_wrappers.batch_norm_wrapper,
         "batch_norm": _nbx_norm_wrappers.batch_norm_wrapper,
@@ -832,7 +847,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
         "_softmax": _nbx_attention_wrappers.softmax,
         "_safe_softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
-        "log_softmax": _nbx_attention_wrappers.log_softmax,
+        "log_softmax": _nbx_attention_wrappers.aten_log_softmax_wrapper,
         "_log_softmax": _nbx_attention_wrappers.log_softmax,
 
         # --- Matmul ---
@@ -869,10 +884,8 @@ def _build_op_map() -> Dict[str, Callable]:
         # --- Spatial ---
         "upsample_nearest1d": _nbx_shape_wrappers.upsample_nearest1d_wrapper,
         "upsample_nearest2d": _nbx_shape_wrappers.upsample_nearest2d_wrapper,
-        # nearest-exact variants: bit-identical to nearest for integer ×2
-        # (every Wan VAE upsample); reuse the nearest wrappers.
-        "_upsample_nearest_exact1d": _nbx_shape_wrappers.upsample_nearest1d_wrapper,
-        "_upsample_nearest_exact2d": _nbx_shape_wrappers.upsample_nearest2d_wrapper,
+        "_upsample_nearest_exact1d": _nbx_shape_wrappers.upsample_nearest_exact1d_wrapper,
+        "_upsample_nearest_exact2d": _nbx_shape_wrappers.upsample_nearest_exact2d_wrapper,
         "upsample_nearest3d": _nbx_shape_wrappers.upsample_nearest3d_wrapper,
         "upsample_bilinear2d": _nbx_linalg_wrappers.upsample_bilinear2d_wrapper,
         "upsample_linear1d": _nbx_linalg_wrappers.upsample_linear1d_wrapper,
@@ -1007,7 +1020,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "_fft_c2c": _nbx_spectral_wrappers.fft_c2c_wrapper,
         "fft_rfft": _nbx_spectral_wrappers.fft_rfft_wrapper,
         "fft_irfft": _nbx_spectral_wrappers.fft_irfft_wrapper,
-        "stft": _nbx_spectral_wrappers.stft_wrapper,
+        "stft": _nbx_spectral_wrappers.stft_op,
         "istft": _nbx_spectral_wrappers.istft_wrapper,
 
         # --- Complex ---
@@ -1016,20 +1029,11 @@ def _build_op_map() -> Dict[str, Callable]:
         # Attention - Dao-AILab Flash Attention v2 Triton kernel
         "scaled_dot_product_attention": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
         "_scaled_dot_product_attention": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
-        # Fused-backend variants have a shifted positional signature
-        # (extra compute_log_sumexp / return_debug_mask arg). Route through the
-        # remap shim so is_causal / scale read from the right slots - mirrors
-        # triton_sequential (sequential.py:198) for R30 symmetry.
-        # CAVEAT: _meta_sdpa_efficient reads is_causal from arg[6], correct for
-        # efficient + cudnn. The flash variant actually carries is_causal at
-        # arg[4] (no attn_bias slot), so a CAUSAL flash op would lose its mask
-        # here. No flash-backend model is in the current sweep; if one appears,
-        # give flash a dedicated remap that reads arg[4] (cf. the KV-cache path
-        # kv_cache.py::intercept_flash, which already does).
-        "_scaled_dot_product_flash_attention": _meta_sdpa_efficient,
-        "_scaled_dot_product_efficient_attention": _meta_sdpa_efficient,
-        "_scaled_dot_product_cudnn_attention": _meta_sdpa_efficient,
-        "_scaled_dot_product_flash_attention_for_cpu": _nbx_attention_wrappers.scaled_dot_product_attention_wrapper,
+        # The fused backends' operations, each read at its own positions
+        "_scaled_dot_product_flash_attention": _sdpa_flash,
+        "_scaled_dot_product_efficient_attention": _sdpa_efficient,
+        "_scaled_dot_product_cudnn_attention": _sdpa_cudnn,
+        "_scaled_dot_product_flash_attention_for_cpu": _sdpa_flash_for_cpu,
         "complex": _nbx_elementwise_wrappers.complex_wrapper,
         "fold": _nbx_conv_wrappers.col2im_wrapper,
         "col2im": _nbx_conv_wrappers.col2im_wrapper,
@@ -1059,14 +1063,6 @@ def _build_op_map() -> Dict[str, Callable]:
         "slice_scatter": _meta_slice_scatter,
         "select_scatter": _meta_select_scatter,
         "unbind": _meta_unbind,
-        # NOTE: split_with_sizes is bound ONCE, in the Split/chunk section
-        # below (narrow-based multi-output tuple). A historical
-        # `"split_with_sizes": _meta_slice  # simplified` entry sat here and
-        # was only harmless because the later duplicate key in this same
-        # dict literal shadowed it - removed so a reorder can never
-        # resurrect the wrong (single-output, wrong-signature) binding
-        # (P-TRITON-MLA: the MLA q nope/rope split [128, 64] rides on the
-        # narrow-based binding).
         "bucketize": _nbx_index_wrappers.bucketize_wrapper,
         "view_as": _meta_view_as,
         "reshape_as": _meta_reshape_as,
@@ -1123,7 +1119,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "dim": lambda x: x.dim(),
         "numel": lambda x: x.numel(),
         "stride": lambda x, dim=None: x.stride(dim) if dim is not None else x.stride(),
-        "is_contiguous": lambda x: x.is_contiguous,
+        "is_contiguous": _meta_is_contiguous,
 
         # Broadcast
         "broadcast_tensors": _nbx_shape_wrappers.broadcast_tensors_wrapper,
@@ -1133,17 +1129,9 @@ def _build_op_map() -> Dict[str, Callable]:
         "index_put": _nbx_index_wrappers.index_put_wrapper,
         "index_put_": _nbx_index_wrappers.index_put_wrapper,
 
-        # Split/chunk (use narrow internally). torch.split semantics:
-        # ceil(shape/size) chunks, the LAST carries the remainder - the
-        # floor-division form returned an EMPTY tuple whenever
-        # split_size > shape[dim] (the audio stem's conv_chunksize 500
-        # over 5 windows → None into the first convolution) and silently
-        # DROPPED the tail chunk in the general case.
-        "split": lambda x, size, dim=0: tuple(
-            x.narrow(dim, i * size, min(size, x.shape[dim] - i * size))
-            for i in range((x.shape[dim] + size - 1) // size)),
-        "split_with_sizes": lambda x, sizes, dim=0: tuple(
-            x.narrow(dim, sum(sizes[:i]), s) for i, s in enumerate(sizes)),
+        # Split/chunk
+        "split": _split,
+        "split_with_sizes": _split_with_sizes,
         "chunk": _chunk_narrow,
         "tensor_split": _tensor_split_narrow,
 
@@ -1151,10 +1139,6 @@ def _build_op_map() -> Dict[str, Callable]:
         "atleast_1d": lambda *t: _each(lambda x: x.view(1) if x.ndim == 0 else x, t),
         "atleast_2d": lambda *t: _each(lambda x: x.view(1, 1) if x.ndim == 0 else x.unsqueeze(0) if x.ndim == 1
                                        else x, t),
-
-        # Set/pack (identity)
-        "set": lambda x, *a, **k: x,
-        "_pack_padded_sequence": lambda inp, lengths, bf=False: inp,
     }
 
     # Add creation and recurrent ops

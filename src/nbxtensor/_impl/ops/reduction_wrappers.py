@@ -114,7 +114,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -687,10 +686,14 @@ def any_wrapper(x, dim=None, keepdim=False) :
 # Prod (product reduction)
 # ---------------------------------------------------------------------------
 
-def prod_wrapper(x, dim=None, keepdim=False) :
-    """Product reduction. Two-pass global or dim-specific."""
+def prod_wrapper(x, dim=None, keepdim=False, dtype=None) :
+    """Product reduction. Two-pass global or dim-specific. The input is cast to `dtype` first when one is asked, and
+    whole numbers multiply in int64, as `aten::sum`'s."""
     import math
-    x = x.contiguous()
+    dtype = _core._reduction_dtype("prod", dtype)
+    if dtype is None and not x.is_floating_point():
+        dtype = DType.int64
+    x = (x if dtype is None or x.nbx_dtype == dtype else x.to(dtype)).contiguous()
     if dim is None:
         M = x.numel()
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
@@ -727,14 +730,27 @@ def prod_wrapper(x, dim=None, keepdim=False) :
 # Std / Var
 # ---------------------------------------------------------------------------
 
+def _spread_over(dim, correction):
+    """(dim, correction) of a `std` / `var` call, whichever of `aten`'s lists it was written in: `unbiased` (a bool) may
+    stand in the second place, `correction` may be None (1), and no dim or an empty list is every dim."""
+    if isinstance(dim, bool):
+        dim, correction = None, dim
+    if isinstance(dim, (list, tuple)) and not dim:
+        dim = None
+    return dim, 1 if correction is None else correction
+
+
 def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Standard deviation. Global (map-reduce), single-dim, or multi-dim (the
     reduced dims are flattened to one axis so the correction divides by the
     total reduced count - matching torch.std over a list of dims)."""
     import math
     x = x.contiguous()
+    dim, correction = _spread_over(dim, correction)
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(std_wrapper, x, dim, keepdim, correction=correction)
+    if dim is None and keepdim:
+        return std_wrapper(x, None, correction).view([1] * x.ndim)
     if dim is None:
         N = x.numel()
         BLOCK_N = min(triton.next_power_of_2(math.ceil(math.sqrt(N))), 4096)
@@ -781,8 +797,11 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
     flattened to one axis → correction over the total reduced count)."""
     import math
     x = x.contiguous()
+    dim, correction = _spread_over(dim, correction)
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(var_wrapper, x, dim, keepdim, correction=correction)
+    if dim is None and keepdim:
+        return var_wrapper(x, None, correction).view([1] * x.ndim)
     if dim is None:
         N = x.numel()
         BLOCK_N = min(triton.next_power_of_2(math.ceil(math.sqrt(N))), 4096)

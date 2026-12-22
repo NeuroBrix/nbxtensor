@@ -249,7 +249,7 @@ def argmax(input, dim=None, keepdim=False)
 def argmin(input, dim=None, keepdim=False)
     # The index of the smallest entry, of the flattened input when `dim` is None (op `argmin`).
 def bincount(input, weights=None, minlength=0)
-    # How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins (op `bincount`); `weights` is refused.
+    # How many times each non-negative integer occurs in a 1-D `input`, at least `minlength` bins, or with `weights` the sum of the weights that fall in each bin (op `bincount`).
 def cumsum(input, dim, *, dtype=None, out=None)
     # The running sum along `dim`, in `dtype` when given (op `cumsum`).
 def equal(input, other) -> "bool"
@@ -263,11 +263,11 @@ def mean(input, dim=None, keepdim=False, *, dtype=None, out=None)
 def min(input, dim=None, keepdim=False, *, out=None)
     # The smallest entry (`dim` None), or (values, indices) along `dim` (ops `min`, `minimum`).
 def norm(input, p="fro", dim=None, keepdim=False, out=None, dtype=None)
-    # The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s) (op `norm`).
+    # The 2-norm of `input`'s entries along `dim` ("fro" or 2; other orders are `nbxtensor.linalg.vector_norm`'s), the input cast to `dtype` first when given (op `norm`).
 def numel(input) -> "int"
     # The number of entries of `input` (op `numel`).
 def prod(input, dim=None, keepdim=False, *, dtype=None)
-    # The product of `input`'s entries along one `dim`, or of all of them (op `prod`); `dtype` is refused.
+    # The product of `input`'s entries along one `dim`, or of all of them, the input cast to `dtype` first when given (op `prod`).
 def softmax(input, dim, *, dtype=None)
     # exp(input) / sum(exp(input)) along `dim`; the input is cast to `dtype` first when given, as torch's (op `softmax`).
 def sort(input, dim=-1, descending=False, *, stable=False, out=None)
@@ -1249,43 +1249,40 @@ class DeviceRefused(ValueError)             # Tensor device violates an op's con
 class NotOnThisBackend(NotImplementedError) # Operation is not implemented on the active backend.
 ```
 
-#### Backend FFI op-name list (283 fixed ops)
+#### Backend FFI op-name list (291 fixed ops)
 
 Every public operation reaches its implementation through `nbxtensor._impl.backend.execute(op_name, ...)` using plain-data `TensorDesc(ptr, shape, strides, dtype, device)` descriptors and scalar/tuple parameters so a Rust driver backend maps 1-to-1 without changing any public signature. Fixed op names:
 
 ```text
-_fft_c2c, _fft_c2r, _fft_r2c, _local_scalar_dense, _log_softmax, _pack_padded_sequence, _safe_softmax,
-_scaled_dot_product_attention, _scaled_dot_product_cudnn_attention, _scaled_dot_product_efficient_attention,
-_scaled_dot_product_flash_attention, _scaled_dot_product_flash_attention_for_cpu, _softmax, _to_copy,
-_unsafe_view, _upsample_nearest_exact1d, _upsample_nearest_exact2d, _weight_norm, _weight_norm_interface,
-abs, adaptive_avg_pool2d, add, addcdiv, addcmul, addmm, addmm_epilogue, addmv, addr, alias, all, amax,
-angle, any, arange, argmax, argmin, as_strided, atleast_1d, atleast_2d, avg_pool1d, avg_pool2d, baddbmm, batch_norm,
-bernoulli, bfloat16, bincount, bitwise_and, bitwise_left_shift, bitwise_not, bitwise_or,
-bitwise_right_shift, bmm, broadcast_tensors, bucketize, cat, ceil, celu, chunk, clamp, clamp_min, clip,
-clone, complex, concat, constant_pad_nd, contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d,
-conv_transpose2d, convolution, copy, copy_, cos, cross_entropy_loss, cudnn_batch_norm, cumsum,
-depthwise_conv2d, detach, dim, div, dot, dropout, elu, embedding, empty, empty_like, eq, equal, erf,
-exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, float, floor,
-floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu,
-grid_sampler_2d, group_norm, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
-index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf,
-isnan, istft, item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace,
-log, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt,
-masked_fill, masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d,
-max_pool3d_with_indices, maximum, mean, min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul,
-multinomial, mv, nan_to_num, narrow, native_batch_norm, native_dropout, native_group_norm,
-native_layer_norm, ne, neg, new_empty, new_ones, new_zeros, nll_loss, norm, normal, normalize, numel,
-ones, ones_like, pad, permute, pixel_shuffle, pixel_unshuffle, pow, prod, rand, rand_like, randn,
-randn_like, real, reciprocal, reflection_pad1d, reflection_pad2d, reflection_pad3d, relu, remainder,
-repeat, repeat_interleave, replication_pad1d, replication_pad2d, replication_pad3d, reshape, reshape_as,
-rms_norm, roll, rope_fused, round, rsqrt, rsub, scalar_tensor, scaled_dot_product_attention, scatter,
-scatter_add, scatter_reduce, select, select_scatter, selu, set, sigmoid, silu, sin, size, slice,
-slice_scatter, softmax, softplus, sort, split, split_with_sizes, sqrt, squeeze, stack, std, stft,
-stride, sub, sum, swiglu_fused, t, tan, tanh, tensor_split, threshold, tiled_conv2d,
-tiled_upsample_conv2d, to, topk, trace, transpose, tril, triu, trunc, type_as, unbind, unfold,
-unfold_backward, uniform, unsqueeze, upsample_bilinear2d, upsample_linear1d, upsample_nearest1d,
-upsample_nearest2d, upsample_nearest3d, var, view, view_as, view_as_complex, view_as_real, where, zeros,
-zeros_like
+_fft_c2c, _fft_c2r, _fft_r2c, _local_scalar_dense, _log_softmax, _safe_softmax, _scaled_dot_product_attention,
+_scaled_dot_product_cudnn_attention, _scaled_dot_product_efficient_attention, _scaled_dot_product_flash_attention,
+_scaled_dot_product_flash_attention_for_cpu, _softmax, _to_copy, _unsafe_view, _upsample_nearest_exact1d,
+_upsample_nearest_exact2d, _weight_norm, _weight_norm_interface, abs, adaptive_avg_pool2d, add, addcdiv, addcmul,
+addmm, addmm_epilogue, addmv, addr, alias, all, amax, angle, any, apply_token_bitmask, arange, argmax, argmin,
+as_strided, atleast_1d, atleast_2d, avg_pool1d, avg_pool2d, baddbmm, batch_norm, bernoulli, bfloat16, bincount,
+bitwise_and, bitwise_left_shift, bitwise_not, bitwise_or, bitwise_right_shift, bmm, bmm_epilogue, broadcast_tensors,
+bucketize, cat, ceil, celu, chunk, clamp, clamp_min, clip, clone, col2im, complex, concat, constant_pad_nd,
+contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d, conv_transpose2d, convolution, copy, copy_, cos,
+cross_entropy_loss, cudnn_batch_norm, cumsum, depthwise_conv2d, detach, dim, div, dot, dropout, elu, embedding, empty,
+empty_like, eq, equal, erf, exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, float,
+floor, floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu, grid_sampler_2d,
+group_norm, group_norm_apply, group_norm_statistics, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
+index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf, isnan, istft,
+item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace, log,
+log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt, masked_fill,
+masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d, max_pool3d_with_indices, maximum, mean,
+min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul, multinomial, mv, nan_to_num, narrow, native_batch_norm,
+native_dropout, native_group_norm, native_layer_norm, ne, neg, new_empty, new_ones, new_zeros, nll_loss, norm, normal,
+normalize, numel, ones, ones_like, outside_nucleus, pad, penalize_repeats, permute, pixel_shuffle, pixel_unshuffle,
+pool_hidden, pow, prod, rand, rand_like, randn, randn_like, real, reciprocal, reflection_pad1d, reflection_pad2d,
+reflection_pad3d, relu, remainder, repeat, repeat_interleave, replication_pad1d, replication_pad2d, replication_pad3d,
+reshape, reshape_as, rms_norm, roll, rope_fused, round, rsqrt, rsub, scalar_tensor, scaled_dot_product_attention,
+scatter, scatter_add, scatter_reduce, select, select_scatter, selu, sigmoid, silu, sin, size, slice, slice_scatter,
+softmax, softplus, sort, split, split_with_sizes, sqrt, squeeze, stack, std, stft, stride, sub, sum, swiglu_fused, t,
+tan, tanh, tensor_split, threshold, tiled_conv2d, tiled_upsample_conv2d, to, topk, trace, transpose, tril, triu,
+trunc, type_as, unbind, unfold, unfold_backward, uniform, unsqueeze, upsample_bilinear2d, upsample_linear1d,
+upsample_nearest1d, upsample_nearest2d, upsample_nearest3d, var, view, view_as, view_as_complex, view_as_real, where,
+zeros, zeros_like
 ```
 
 #### `nbxtensor.shape` and `nbxtensor.Device`
@@ -2155,7 +2152,7 @@ def floor_wrapper(x)
 def ceil_wrapper(x)
 def floor_divide_wrapper(a, b)
     # aten::floor_divide: floor(a / b), result in a's dtype.
-def round_wrapper(x)
+def round_wrapper(x, *, decimals: int=0)
 def trunc_wrapper(x)
 def add_inplace_nbx(target, other, alpha: float=1.0)
     # In-place element-wise add
@@ -2212,7 +2209,7 @@ def min_wrapper(x, dim=None, keepdim=False)
     # Min reduction.
 def max_wrapper(x, dim=None, keepdim=False)
     # Max reduction.
-def bincount_wrapper(x, minlength: int=0)
+def bincount_wrapper(x, weights=None, minlength: int=0)
     # Bincount via CPU numpy (input is small 1D int tensor from MoE routing).
 def sort_wrapper(x, dim: int=-1, descending: bool=False, stable: bool=False)
     # Sort via Triton radix sort.
@@ -2227,7 +2224,7 @@ def topk_wrapper(x, k: int, dim: int=-1, largest: bool=True, sorted: bool=True)
     # Top-k via 2-stage Triton pipeline.
 def trace_wrapper(x)
     # Sum of diagonal elements.
-def bernoulli_wrapper(x, p: float=0.5, **kwargs)
+def bernoulli_wrapper(x, p=None, *, generator=None)
     # bernoulli(tensor) → 0/1 values based on probabilities.
 def fold_wrapper(*args, **kwargs)
     # fold: NOT YET IMPLEMENTED in Triton.
@@ -2302,15 +2299,15 @@ def interpolate_wrapper(x, size=None, scale_factor=None, mode: str='nearest', al
 `nbxtensor.ops.linalg_wrappers`
 
 ```python
-def mm(a, b, _epilogue: int=0)
+def mm(a, b, out_dtype=None, *, _epilogue: int=0, contract_half: bool=False)
     # Matrix multiplication
-def bmm(a, b, allow_strided_b: bool=False)
+def bmm(a, b, out_dtype=None, *, allow_strided_b: bool=False, _epilogue: int=0, contract_half: bool=False)
     # Batched matrix multiplication
 def matmul_wrapper(a, b)
     # General matmul dispatcher
 def linear_wrapper(input, weight, bias=None)
     # aten::linear: y = input @ weight.T + bias.
-def addmm(bias, a, b, beta: float=1.0, alpha: float=1.0, _epilogue: int=0)
+def addmm(bias, a, b, out_dtype=None, *, beta: float=1.0, alpha: float=1.0, _epilogue: int=0, contract_half: bool=False)
     # C = beta * bias + alpha * (A @ B).
 def mm_epilogue_wrapper(a, b, epilogue: str='silu', approximate: str='none')
     # custom::mm_epilogue: aten::mm fused with a unary elementwise epilogue (fusion_vertical pass, EXACT gate).
@@ -2320,7 +2317,7 @@ def dot_wrapper(x, y)
     # Dot product
 def mv_wrapper(mat, vec)
     # Matrix-vector multiply
-def baddbmm_wrapper(input, batch1, batch2, beta: float=1.0, alpha: float=1.0)
+def baddbmm_wrapper(input, batch1, batch2, out_dtype=None, *, beta: float=1.0, alpha: float=1.0)
     # Batched addmm
 def addmv_wrapper(input, mat, vec, beta: float=1.0, alpha: float=1.0)
     # Matrix-vector with bias
@@ -2390,7 +2387,7 @@ def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
 `nbxtensor.ops.index_wrappers`
 
 ```python
-def where_wrapper(cond, x, y)
+def where_wrapper(cond, x=None, y=None)
 def masked_fill(x, mask, value: float)
 def is_nonzero_wrapper(x)
     # aten::is_nonzero: returns the scalar truthiness of a 1-element tensor.
@@ -2402,7 +2399,7 @@ def gather_wrapper(input, dim: int, index)
     # Gather along dimension.
 def masked_scatter_wrapper(x, mask, source)
     # aten::masked_scatter: fill mask-True elements of `x` from the flat `source` buffer in row-major order (torch semantics).
-def scatter_wrapper(input, dim: int, index, src)
+def scatter_wrapper(input, dim: int, index, src, *, reduce=None)
     # Scatter
 def scatter_add_wrapper(input, dim: int, index, src)
     # Scatter add
@@ -2437,7 +2434,7 @@ def all_wrapper(x, dim=None, keepdim=False)
     # Test if all elements are non-zero.
 def any_wrapper(x, dim=None, keepdim=False)
     # Test if any element is non-zero.
-def prod_wrapper(x, dim=None, keepdim=False)
+def prod_wrapper(x, dim=None, keepdim=False, dtype=None)
     # Product reduction.
 def std_wrapper(x, dim=None, correction=1, keepdim=False)
     # Standard deviation.
@@ -2456,7 +2453,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-05)
     # LayerNorm matching ATen native_layer_norm signature.
 def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-05, cudnn_enable=True)
     # aten::layer_norm: the high-level op returns ONLY the normalized output (native_layer_norm also returns mean/rstd).
-def norm_wrapper(x, p=2, dim=None, keepdim=False)
+def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None)
     # aten::norm(self, p, dim, keepdim): Lp norm reduction over ``dim``.
 def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-05)
     # GroupNorm.
@@ -2470,7 +2467,7 @@ def vector_norm_wrapper(x, ord: float=2.0, dim=None, keepdim=False)
     # Vector norm: dispatches by ord to L0/L1/L2/Linf/Lp kernels.
 def weight_norm_interface_wrapper(v, g, dim: int=0)
     # Weight normalization
-def normal_wrapper(*args, **kwargs)
+def normal_wrapper(*args, generator=None, **kwargs)
     # normal(mean, std, size) → N(mean, std) via Triton randn + transform.
 def group_norm_statistics(x, num_groups: int, eps: float)
     # (mean, rstd) [N, G] fp32 of `x` [N, C, ...] over each group: the first pass of an exact tiled group norm (`core/strategies/tiled_norm.py`), over the WHOLE input, without its normalised tensor.
@@ -2931,13 +2928,6 @@ def count_nonzero_kernel(x_ptr, out_ptr, numel, BLOCK_SIZE: tl.constexpr)
     # Count non-zero elements via block-local sum + atomic global add.
 def count_nonzero_dim_kernel(x_ptr, out_ptr, N, numel, BLOCK_SIZE: tl.constexpr)
     # Count non-zero elements along a dimension (after dim_compress).
-```
-
-`nbxtensor.ops.cross_entropy`
-
-```python
-def cross_entropy_loss_forward_kernel(input_pointer, target_pointer, weight_pointer, sum_weights_pointer, output_pointer, batch_dim, feat_dim, input_batch_stride, input_feat_stride, weighted: tl.constexpr, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Cross entropy loss
 ```
 
 `nbxtensor.ops.cummax`
@@ -3475,9 +3465,9 @@ def logical_xor_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.cons
 ```python
 def mse_loss_wrapper(input, target, reduction: int=1)
     # MSE Loss.
-def nll_loss_wrapper(input, target, weight=None, ignore_index: int=-100, reduction: int=1)
+def nll_loss_wrapper(input, target, weight=None, reduction: int=1, ignore_index: int=-100)
     # NLL Loss.
-def cross_entropy_wrapper(input, target, weight=None, reduction: int=1)
+def cross_entropy_wrapper(input, target, weight=None, reduction: int=1, ignore_index: int=-100, label_smoothing: float=0.0)
     # Cross entropy loss
 ```
 
@@ -3893,17 +3883,17 @@ def randn_kernel(output_ptr, n_elements, seed, BLOCK_SIZE: tl.constexpr)
 ```python
 def dropout_wrapper(x, p: float=0.5, train: bool=False)
     # Dropout at inference = identity.
-def rand_wrapper(*args, **kwargs)
+def rand_wrapper(*args, generator=None, **kwargs)
     # rand(size, ...) → uniform [0, 1) via Triton kernel.
-def randn_wrapper(*args, **kwargs)
+def randn_wrapper(*args, generator=None, **kwargs)
     # randn(size, ...) → standard normal N(0,1) via Triton kernel.
-def rand_like_wrapper(x, **kwargs)
+def rand_like_wrapper(x, *, generator=None, **kwargs)
     # rand_like(tensor) → uniform [0, 1) same shape/dtype/device.
-def randn_like_wrapper(x, **kwargs)
+def randn_like_wrapper(x, *, generator=None, **kwargs)
     # randn_like(tensor) → standard normal N(0,1) same shape/dtype/device.
-def uniform_wrapper(x, low: float=0.0, high: float=1.0, **kwargs)
+def uniform_wrapper(x, low: float=0.0, high: float=1.0, *, generator=None)
     # uniform_(tensor, low, high) → fill with uniform [low, high).
-def multinomial_wrapper(x, num_samples: int, replacement: bool=False, **kwargs)
+def multinomial_wrapper(x, num_samples: int, replacement: bool=False, *, generator=None)
     # multinomial(probs, num_samples) → sampled indices.
 ```
 

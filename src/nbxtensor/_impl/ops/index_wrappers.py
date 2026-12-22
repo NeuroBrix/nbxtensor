@@ -114,7 +114,6 @@ from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool2d import max_pool2d_forward_kernel
 from nbxtensor._impl.ops.max_pool3d import max_pool3d_forward_kernel
-from nbxtensor._impl.ops.cross_entropy import cross_entropy_loss_forward_kernel
 from nbxtensor._impl.ops.exp2 import exp2_forward_kernel
 from nbxtensor._impl.ops.tan import tan_forward_kernel
 from nbxtensor._impl.ops.celu import celu_forward_kernel
@@ -204,12 +203,30 @@ from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import reduction_wrappers as _red
+from nbxtensor._impl.ops import wrappers as _core
 import logging
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _log = logging.getLogger(__name__)
 
 
-def where_wrapper(cond, x, y) :
+def _beside(number, tensor):
+    """`number` as a one-entry tensor beside `tensor`, and `tensor`, both in the dtype aten gives the pair."""
+    if isinstance(number, float) and not tensor.is_floating_point():
+        tensor = tensor.to(DType.float32)
+    return _nt.empty((1,) * max(tensor.ndim, 1), dtype=tensor.nbx_dtype, device=tensor.device).fill_(number), tensor
+
+
+def where_wrapper(cond, x=None, y=None) :
+    """aten::where: x's entries where `cond` holds, else y's. One of the two may be a number: it takes the other's dtype
+    (float32 for a fraction beside integers). The one-argument form (the indices where `cond` holds) is refused."""
+    if x is None or y is None:
+        _core.refuse_argument("where", "self", x, "the one-argument form is nonzero(as_tuple=True), which it does not compute")
+    if not isinstance(x, Tensor) and not isinstance(y, Tensor):
+        _core.refuse_argument("where", "self", x, "one of its two values must be a tensor")
+    if not isinstance(x, Tensor):
+        x, y = _beside(x, y)
+    elif not isinstance(y, Tensor):
+        y, x = _beside(y, x)
     # Broadcast all three to same shape
     if cond.shape != x.shape or x.shape != y.shape:
         out_shape = broadcast_shapes(cond.shape, x.shape, y.shape)
@@ -482,8 +499,11 @@ def masked_scatter_wrapper(x, mask, source) :
 # ---------------------------------------------------------------------------
 
 def scatter_wrapper(input, dim: int, index,
-                    src) :
-    """Scatter: out[outer][index_val][inner] = src[outer][dim][inner] (supports tensor or scalar src)."""
+                    src, *, reduce=None) :
+    """Scatter: out[outer][index_val][inner] = src[outer][dim][inner] (supports tensor or scalar src). `reduce` ("add",
+    "multiply") is refused by name: `scatter_add` and `scatter_reduce` are the operations that accumulate."""
+    if reduce is not None:
+        _core.refuse_argument("scatter", "reduce", reduce, "it writes; scatter_add and scatter_reduce accumulate")
     input = input.contiguous()
     if not isinstance(src, Tensor):
         import nbxtensor as _nbx_top
