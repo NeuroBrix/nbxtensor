@@ -524,7 +524,7 @@ def provider(tuner, key, buffers, meta=None) -> Optional[List[bytes]]:
 
 
 #: Oracle CPU wall time by key text, for the sweep's time budget. In-process,
-#: like `_SCREEN_CACHE`: the budget protects a sweep that runs in this very
+#: like the keys a tuner has screened: the budget protects a sweep that runs in this very
 #: process, so persisting these would only let a stale machine state speak.
 _ORACLE_MS: dict = {}
 

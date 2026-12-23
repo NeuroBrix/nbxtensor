@@ -46,6 +46,8 @@ from nbxtensor._impl.ops.rsqrt import rsqrt_forward_kernel
 from nbxtensor._impl.ops.sqrt import sqrt_forward_kernel
 from nbxtensor._impl.ops.abs import abs_forward_kernel
 from nbxtensor._impl.ops.log import log_forward_kernel
+from nbxtensor._impl.ops.log10 import log10_forward_kernel
+from nbxtensor._impl.ops.log2 import log2_forward_kernel
 from nbxtensor._impl.ops.reciprocal import reciprocal_forward_kernel
 from nbxtensor._impl.ops.pow import pow_forward_kernel
 from nbxtensor._impl.ops.clamp import clamp_forward_kernel
@@ -500,6 +502,14 @@ def log_wrapper(x) :
     set_device(x)
     log_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
     return output
+
+
+def log2_wrapper(x) :
+    return _flat_unary(_promote_int_unary(x), log2_forward_kernel)
+
+
+def log10_wrapper(x) :
+    return _flat_unary(_promote_int_unary(x), log10_forward_kernel)
 
 
 def reciprocal(x) :

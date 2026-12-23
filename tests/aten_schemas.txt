@@ -182,6 +182,8 @@ linspace.Scalar_Tensor: start end steps | dtype layout device pin_memory
 linspace.Tensor_Scalar: start end steps | dtype layout device pin_memory
 linspace.Tensor_Tensor: start end steps | dtype layout device pin_memory
 log: self
+log10: self
+log2: self
 log_sigmoid: self
 log_softmax.int: self dim dtype
 logical_and: self other
