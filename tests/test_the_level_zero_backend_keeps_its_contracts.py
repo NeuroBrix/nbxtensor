@@ -235,6 +235,22 @@ def test_two_timing_events_measure_the_device_timestamps(ze):
     assert abs(out.value - 2.5) < 1e-6                                # 2.5 M cycles at 1 GHz
 
 
+def test_a_held_stream_waits_for_the_host_and_its_event_outlives_the_list(ze):
+    lib, rt = ze
+    lib.zeEventPoolCreate = lambda ctx, d, n, devs, out_: (setattr(_obj(out_), "value", lib._h()), 0)[1]
+    lib.zeEventCreate = lambda pool, d, out_: (setattr(_obj(out_), "value", lib._h()), 0)[1]
+    lib.zeCommandListAppendWaitOnEvents = lambda lst, n, evs: (lib.calls.append(("wait on", _obj(evs).value)), 0)[1]
+    lib.zeEventHostSignal = lambda e: (lib.calls.append(("signal", e.value)), 0)[1]
+    lib.zeEventDestroy = lambda e: (lib.calls.append(("destroy", e.value)), 0)[1]
+    lib.zeEventPoolDestroy = lambda pool: 0
+    held, again = ctypes.c_void_p(), ctypes.c_void_p()
+    said = lambda: [c for c in lib.calls if c[0] in ("wait on", "signal", "destroy")]
+    assert rt.stream_hold(ctypes.byref(held), 0) == 0 and said() == [("wait on", held.value)]
+    assert rt.stream_release(held) == 0 and said()[1:] == [("signal", held.value)]      # the list may not have passed it yet
+    assert rt.stream_hold(ctypes.byref(again), 0) == 0 and rt.stream_release(again) == 0
+    assert said()[2:] == [("wait on", again.value), ("destroy", held.value), ("signal", again.value)]
+
+
 @pytest.fixture
 def drv(ze):
     from nbxtensor.backend.level_zero_driver import LevelZeroDriver

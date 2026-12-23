@@ -127,11 +127,16 @@ def _declared_dispatch_fact(key: str) -> int:
     return int(value)
 
 
+#: MTLCommandBufferStatusCompleted; the one above it is an error, which ended the buffer too
+_MTL_COMMAND_BUFFER_COMPLETED = 4
+
+
 def _wait_until_completed(command_buffer) -> None:
     """The one wait of the host on a command buffer: a stream held for a timed interval is let go first, or the wait would
     be for the hold itself (`stream_hold.host_waits`)."""
     from nbxtensor.backend import stream_hold
-    stream_hold.host_waits()
+    if command_buffer.status() < _MTL_COMMAND_BUFFER_COMPLETED:
+        stream_hold.host_waits()
     command_buffer.waitUntilCompleted()
 
 
@@ -1169,7 +1174,7 @@ class MetalRuntime:
         queue = self._resolve_queue(_as_int(stream))
         if queue is None:
             return _ERR_UNKNOWN_POINTER
-        self.close_stream(_as_int(stream))
+        self.flush(_as_int(stream))                     # nothing before the hold is left for a commit inside it to wait for
         rc = self._event_create(out_handle, timing=False)
         if rc != _OK:                                   # pragma: no cover
             return rc
@@ -1185,9 +1190,9 @@ class MetalRuntime:
         return _OK
 
     def stream_release(self, handle) -> int:
-        """Let the stream a handle of `stream_hold` holds go on."""
-        with self._lock:
-            event = self._events.get(_as_int(handle))
+        """Let the stream a handle of `stream_hold` holds go on. The event is signalled without the lock: a thread that
+        waits for a buffer behind this very hold keeps it (`track_committed`, at the cap)."""
+        event = self._events.get(_as_int(handle))
         if event is None:
             return _ERR_UNKNOWN_POINTER
         event["shared"].setSignaledValue_(event["value"])

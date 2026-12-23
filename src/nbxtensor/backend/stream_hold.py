@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import logging
+import os
 import threading
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 
 class Hold:
@@ -44,6 +46,10 @@ class Hold:
             self._over.set()
 
 
+_log = logging.getLogger("nbxtensor")
+#: the driver's own switch that makes a launch return only when it has run: under it a held stream would never be filled
+_BLOCKING = {"cuda": "CUDA_LAUNCH_BLOCKING", "hip": "HIP_LAUNCH_BLOCKING"}
+_SAID: Set[str] = set()
 _HELD: Dict[int, Hold] = {}
 #: the holds a wait on an event keeps, open or about to: what `host_waits` opens
 _ON_EVENTS: List[Hold] = []
@@ -71,6 +77,14 @@ def held(stream: int, bound: Optional[float]):
     from nbxtensor.backend import runtime as _rt
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     hold = Hold(bound)
+    switch = _BLOCKING.get(_rt.gpu_backend())
+    if switch and os.environ.get(switch) == "1":
+        if switch not in _SAID:
+            _SAID.add(switch)
+            _log.warning("%s", f"[TIMED_WITH_THE_HOST] {switch}=1: every launch waits for the device, so no stream can be held; "
+                               f"the times read hold the host's and the settings kept may not be the fastest")
+        yield hold
+        return
     if _rt.backend_table().get("stream_host_func") is not None:
         _HELD[id(hold)] = hold
         try:
