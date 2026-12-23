@@ -3800,21 +3800,21 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     # the device's caches flushed before every timed call, as upstream does, with the device's one scratch sized
     # from its device file (`_bench_flush_scratch`); `bench_would_swap` counts the same allocation from the same size
     flush = _bench_flush_scratch()
-    t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
+    n, t_est = _launches_an_interval(fn, _probe_within_budget(fn, budget_ms))
     warm = time.perf_counter() + warmup / 1000.0          # submitting a short kernel outlasts running it: whichever is over first
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()
         if time.perf_counter() > warm:
             break
     times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.fill_device_bytes(flush.data_ptr(), 0, flush._nbytes),
-                                          rep, t_est, size_repetitions_by), dtype=np.float64)
+                                          rep, n, t_est, size_repetitions_by), dtype=np.float64)
     if quantiles is not None:
         return [float(q) for q in np.quantile(times, quantiles)]
     return float(getattr(np, return_mode)(times)) if return_mode in ("mean", "min", "max", "median") else float(times.mean())
 
 
 def _probe_within_budget(fn, budget_ms):
-    """ONE probing launch (ms) before the four that finish the estimate: five blind ones cost >12 min on a 2.5-min bf16
+    """ONE probing launch (ms) before those that size an interval: five blind ones cost >12 min on a 2.5-min bf16
     candidate. The budget is the sweep wrapper's, PUBLISHED (Triton's `_bench` chain is not ours to re-sign)."""
     from nbxtensor.ops import autotune_refusals as refusals
     with contextlib.suppress(Exception):
@@ -3827,21 +3827,34 @@ def _probe_within_budget(fn, budget_ms):
     return t_probe
 
 
-#: what one timed interval lasts at least: an event resolves about 0.5 us (CUDA's documentation), 0.05 % of it
-_TIMED_MS = 1.0
-#: the most launches one interval holds: they wait in the device's queue until all are submitted, and a queue is finite
-_TIMED_LAUNCHES = 256
-#: how a time is taken, as a certificate states it. The caches are emptied before an interval, not before each launch of it:
-#: a short kernel is timed as a run meets it, on operands the kernel before it has just written or that it read a step ago
-TIMER = "device time, stream held while submitted; 1 ms or more of launches an interval, caches emptied before the first"
+def timer() -> str:
+    """How a time is taken, as a certificate states it. The caches are emptied before an interval, not before each launch
+    of it: a short kernel is timed as a run meets it, on operands the kernel before it has just written or that it read a
+    step ago."""
+    from nbxtensor.backend import completion_bound as _completion
+    ms, most = _completion.timed_interval()
+    return (f"device time, stream held while submitted; {ms:g} ms or more of launches an interval ({most} at most), "
+            f"caches emptied before the first")
 
 
-def _timed_repetitions(fn, clear, rep, t_est, by):
-    """The times (ms) of one launch, each read over an interval of at least `_TIMED_MS` behind one flush. by="repetition":
+def _launches_an_interval(fn, one: float):
+    """(launches one timed interval holds, the ms of one of them): as many as fill the device file's
+    `autotune.timed_interval`. Counted on the device: `one`, a launch timed alone, carries what an interval costs at its
+    ends, so a kernel of a few us read alone would give an interval many times too short."""
+    from nbxtensor.backend import completion_bound as _completion
+    ms, most = _completion.timed_interval()
+    n = 1
+    while n * one < 0.9 * ms and n < most:
+        n = min(most, max(2 * n, math.ceil(ms / max(one, 1e-6))))
+        one = _time_ms(fn, n)
+    return n, one
+
+
+def _timed_repetitions(fn, clear, rep, n, t_est, by):
+    """The times (ms) of one launch, each read over an interval of `n` launches behind one flush. by="repetition":
     as many as `rep` ms of whole repetitions hold, the flush included (by the kernel alone, 10 000 x 256 MB clears: trial M
     of 0.6.13 > 10 min); by="kernel": as many as `rep` ms of the kernel hold, certification's count."""
     import time
-    n = max(1, min(_TIMED_LAUNCHES, math.ceil(_TIMED_MS / max(t_est, 1e-6))))
     began = time.perf_counter()
     clear()
     times = [_time_ms(fn, n)]

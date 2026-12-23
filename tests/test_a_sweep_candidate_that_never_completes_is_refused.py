@@ -112,6 +112,8 @@ def test_every_device_file_states_its_completion_bound():
     assert files
     missing = [f.name for f in files if "completion_bound_s" not in (yaml.safe_load(f.read_text()).get("autotune") or {})]
     assert not missing, f"no autotune.completion_bound_s in {missing}"
+    lengths = {f.name: (yaml.safe_load(f.read_text())["autotune"].get("timed_interval") or {}) for f in files}
+    assert not [n for n, v in lengths.items() if not (v.get("ms", 0) > 0 and v.get("launches", 0) >= 1)]
 
 
 

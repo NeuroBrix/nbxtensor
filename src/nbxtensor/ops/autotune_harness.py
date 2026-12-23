@@ -1393,15 +1393,16 @@ def unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]:
 
 
 def timer() -> str:
-    """How `time_launch` and `witness_ms` take a time (`launcher.TIMER`), for the certificate to state."""
+    """How `time_launch` and `witness_ms` take a time (`launcher.timer`), for the certificate to state."""
     from nbxtensor.backend import launcher as L
-    return L.TIMER
+    return L.timer()
 
 
 def time_launch(fn, warmup: int, rep: int) -> float:
-    """`fn` timed by the sweep's timer (`launcher.do_bench`, warm-up and repetitions in milliseconds)."""
+    """`fn` timed by the sweep's timer (`launcher.do_bench`, warm-up and repetitions in milliseconds): the median of its
+    intervals, as a run's first tuning ranks, so that one interval something else disturbed does not move it."""
     from nbxtensor.backend import launcher as L
-    return float(L.do_bench(fn, warmup=warmup, rep=rep, size_repetitions_by="kernel"))
+    return float(L.do_bench(fn, warmup=warmup, rep=rep, size_repetitions_by="kernel", return_mode="median"))
 
 
 def witness_ms(M: int, N: int, K: int, dtype: str, warmup: int, rep: int) -> float:
@@ -1415,7 +1416,8 @@ def witness_ms(M: int, N: int, K: int, dtype: str, warmup: int, rep: int) -> flo
     rng = np.random.default_rng(0)
     a = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((M, K)) * 0.1).astype(npd)))
     b = Tensor.from_numpy(np.ascontiguousarray((rng.standard_normal((K, N)) * 0.1).astype(npd)))
-    return float(L.do_bench(lambda: LW.mm(a, b), warmup=warmup, rep=rep, size_repetitions_by="kernel"))
+    return float(L.do_bench(lambda: LW.mm(a, b), warmup=warmup, rep=rep, size_repetitions_by="kernel",
+                               return_mode="median"))
 
 
 def candidate_configs(tuner, kwargs) -> list:

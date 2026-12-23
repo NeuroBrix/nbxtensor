@@ -67,6 +67,8 @@ def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
     from nbxtensor.backend import device_facts
     monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
+    from nbxtensor.backend import completion_bound as CB
+    monkeypatch.setattr(CB, "timed_interval", lambda: (1.0, 256))
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9, size_repetitions_by="kernel")
     assert timed[-len(clears):] == [2] * 100, "100 ms of a 0.5 ms kernel: 200 launches, two in each 1 ms interval"
     src = inspect.getsource(H)

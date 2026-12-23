@@ -35,10 +35,24 @@ def test_the_host_function_waits_for_the_hold_it_is_given():
 
 @pytest.mark.parametrize("ms, launches", [(0.0077, 130), (0.4, 3), (1.0, 1), (30.0, 1), (0.0001, 256)])
 def test_an_interval_lasts_a_millisecond_or_holds_what_a_queue_can(monkeypatch, ms, launches):
+    from nbxtensor.backend import completion_bound as CB
+    monkeypatch.setattr(CB, "timed_interval", lambda: (1.0, 256))
+    monkeypatch.setattr(L, "_time_ms", lambda fn, n: ms)
+    n, one = L._launches_an_interval(lambda: None, ms)
+    assert (n, one) == (launches, ms)
     asked = []
     monkeypatch.setattr(L, "_time_ms", lambda fn, n: (asked.append(n), ms)[1])
-    L._timed_repetitions(lambda: None, lambda: None, 5, ms, "kernel")
+    L._timed_repetitions(lambda: None, lambda: None, 5, n, one, "kernel")
     assert set(asked) == {launches}
+
+
+def test_what_an_interval_costs_at_its_ends_does_not_shorten_it(monkeypatch):
+    """A 4 us kernel behind 0.13 ms of ends reads 0.134 ms alone: counted from that, a 10 ms interval lasted 0.4 ms."""
+    from nbxtensor.backend import completion_bound as CB
+    monkeypatch.setattr(CB, "timed_interval", lambda: (10.0, 4096))
+    monkeypatch.setattr(L, "_time_ms", lambda fn, n: 0.13 / n + 0.004)
+    n, one = L._launches_an_interval(lambda: None, L._time_ms(None, 1))
+    assert n * one >= 9.0 and abs(one / 0.004 - 1) < 0.02
 
 
 @pytest.fixture

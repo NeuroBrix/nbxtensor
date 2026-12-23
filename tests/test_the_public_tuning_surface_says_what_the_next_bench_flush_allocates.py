@@ -33,6 +33,7 @@ def bench(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: device["index"]))
     monkeypatch.setattr(T, "empty", lambda shape, *a, **k: _Scratch(shape[0] * 4))
     monkeypatch.setattr(completion_bound, "bound_s", lambda: None)
+    monkeypatch.setattr(completion_bound, "timed_interval", lambda: (1.0, 256))
     monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None, raising=False)
 
     def llc(nbytes):
