@@ -126,13 +126,13 @@ def test_the_certified_gemm_keys_of_the_devices_that_have_no_tf32_do_not_move(mo
     tf32 = bool((profile.get("fp32_dot") or {}).get("tf32_default", False))
     assert tf32 is (rel in ("nvidia/ampere.yml", "amd/cdna3.yml"))
     for a_dt, b_dt in _PAIRS:
-        (_, mm), = LK.mm_launches(64, 256, 128, a_dt, b_dt, native, force_accum)
-        (_, am), = LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, native, force_accum)
+        (_, mm), = LK.mm_launches(48, 256, 128, a_dt, b_dt, native, force_accum)       # below the V100's unit
+        (_, am), = LK.addmm_launches(48, 256, 128, a_dt, b_dt, a_dt, native, force_accum)
         (_, bm), = LK.bmm_launches(3, 256, 128, a_dt, b_dt, native, force_accum)
         a, b, pa, pb = LK.mm_dtypes(a_dt, b_dt, native, force_accum)
-        mm_out = LK.matmul_out_dtype(a, 64, pa, native, force_accum, False)
+        mm_out = LK.matmul_out_dtype(a, 48, pa, native, force_accum, False)
         a2, b2, bias, pa2, pb2, _ = LK.addmm_dtypes(a_dt, b_dt, a_dt, native, force_accum)
-        am_out = LK.matmul_out_dtype(a2, 64, pa2, native, force_accum, False)
+        am_out = LK.matmul_out_dtype(a2, 48, pa2, native, force_accum, False)
         bm_out = LK.bmm_out(3, a_dt, b_dt, native, force_accum, False)
         for key, out in ((mm, mm_out), (am, am_out), (bm, bm_out)):
             old = (not native) and out == F32

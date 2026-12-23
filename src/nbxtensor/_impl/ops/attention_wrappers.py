@@ -233,7 +233,7 @@ def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool):
     of this key (chantier 1), the key the derived census forms (`launch_keys.softmax_launches`)."""
     softmax_forward_looped_kernel[(batch_dim,)](
         x_2d, output_2d,
-        feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        feat_dim, _lk.bucket_of(_lk.SOFTMAX_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
         output_2d.stride(0), output_2d.stride(1),
         log=log,
@@ -274,7 +274,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
         grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
         softmax_forward_kernel.run(
             x_2d, output_2d,
-            batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+            batch_dim, feat_dim, _lk.bucket_of(_lk.SOFTMAX_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
             x_2d.stride(0), x_2d.stride(1),
             output_2d.stride(0), output_2d.stride(1),
             grid=grid,
@@ -314,7 +314,7 @@ def log_softmax(x, dim: int = -1, half_to_float: bool = False) :
         grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
         softmax_forward_kernel[grid](
             x_2d, output_2d,
-            batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+            batch_dim, feat_dim, _lk.bucket_of(_lk.SOFTMAX_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
             x_2d.stride(0), x_2d.stride(1),
             output_2d.stride(0), output_2d.stride(1),
             log=True,
@@ -869,7 +869,7 @@ def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_sca
     paged_decode_attn_split_kernel[(bhq, split, rows) if rows > 1 else (bhq, split)](
         q2, k_pool, v_pool, block_table, seq_lens,
         opart, mpart, lpart,
-        batch, page_tokens, split, eff_scale, nheads,
+        batch, page_tokens, _lk.bucket_of(_lk.SPLITS, split), eff_scale, nheads,
         q2.stride(0),
         k_pool.stride(0), k_pool.stride(1), k_pool.stride(2),
         v_pool.stride(0), v_pool.stride(1), v_pool.stride(2),

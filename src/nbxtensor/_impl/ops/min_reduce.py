@@ -15,6 +15,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import highest
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ def min_kernel_mid(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     inp_ptrs = inp + offset
     mask = offset < M
-    inp_val = tl.load(inp_ptrs, mask=mask, other=float('inf'))
+    inp_val = tl.load(inp_ptrs, mask=mask, other=highest(inp.dtype.element_ty))
     min_val = tl.min(inp_val)
     mid_ptr = mid + pid
     tl.store(mid_ptr, min_val)
@@ -47,7 +48,7 @@ def min_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     offset = tl.arange(0, BLOCK_MID)
     mid_ptrs = mid + offset
     mask = offset < mid_size
-    mid_val = tl.load(mid_ptrs, mask=mask, other=float('inf'))
+    mid_val = tl.load(mid_ptrs, mask=mask, other=highest(mid.dtype.element_ty))
     min_val = tl.min(mid_val)
     tl.store(out, min_val)
 
@@ -78,14 +79,14 @@ def min_kernel(
 
     dtype = inp.type.element_ty
     acc_type = tl.float32 if dtype is tl.bfloat16 else dtype
-    min_values = tl.full([BLOCK_M], dtype=acc_type, value=float('inf'))
+    min_values = tl.full([BLOCK_M], dtype=acc_type, value=highest(acc_type))
     argmin_values = tl.full([BLOCK_M], dtype=tl.int64, value=0)
     for start_n in range(0, N, BLOCK_N):
         n_offset = start_n + tl.arange(0, BLOCK_N)
         offset = m_offset[:, None] * N + n_offset[None, :]
         mask = (m_offset[:, None] < M) & (n_offset[None, :] < N)
         inp_ptrs = inp + offset
-        inp_vals = tl.load(inp_ptrs, mask=mask, other=float('inf'))
+        inp_vals = tl.load(inp_ptrs, mask=mask, other=highest(dtype))
         local_min, local_argmin = tl.min(inp_vals, 1, return_indices=True)
         update = local_min < min_values
         min_values = tl.where(update, local_min, min_values)

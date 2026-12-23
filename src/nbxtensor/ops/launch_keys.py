@@ -17,7 +17,8 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import bucket_of
+from nbxtensor.ops.autotune_bucket import (GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS,
+                                           bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -28,7 +29,7 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
            "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
            "declared_decode_rows", "matmul_out_dtype", "ieee_dot", "fp32_dot_takes_tf32", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
-           "matrix_unit_operands", "empty_product", "matrix_unit_takes", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
+           "matrix_unit_operands", "empty_product", "matrix_unit_takes", "matrix_unit_rules", "key_has_a_choice", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
            "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
            "matmul_launches", "lstm_launches", "gated_delta_rule_launches", "gated_delta_rule_chunked_launches",
@@ -276,8 +277,34 @@ def gemv_takes(a: DType, b: DType, M: int) -> bool:
 def matrix_unit_takes(a: DType, b: DType, M: int) -> bool:
     """The profile's matrix unit can run this GEMM (`matrix_unit_operands`). A batched product on it has NO autotune
     key (`bmm_launches`, `baddbmm_launches` return []); `mm` and `addmm` keep their FMA key, whose certificate names
-    the unit's tile (the unit itself is the rule's, never the faster of two routes)."""
+    the unit's tile (the unit itself is the rule's, never the faster of two routes), unless the unit has only one
+    (`matrix_unit_rules`)."""
     return matrix_unit_operands(a, b, M) is not None
+
+
+def matrix_unit_rules(a: DType, b: DType, M: int) -> bool:
+    """The matrix unit takes this GEMM and the profile declares ONE tile for how it carries the operands: nothing is
+    left for a certificate to choose, so the launch forms no key (`mm_launches`, `addmm_launches`), as a batched one
+    never does. On Volta every product of 64 rows or more with an fp32 or bf16 operand: its key measured the FMA kernel,
+    which never runs there (512 of the 781 matmul and addmm keys of six containers, 2026-12-23)."""
+    from nbxtensor._impl.ops.matrix_units import matrix_unit
+    reps = matrix_unit_operands(a, b, M)
+    if reps is None:
+        return False
+    mu = matrix_unit()
+    return len((mu["fp32_split"] if "split" in reps else mu)["mm"]) == 1
+
+
+def key_has_a_choice(kernel: str, key: tuple) -> bool:
+    """False for a `matmul` / `matmul.addmm` key on the bound profile whose launch leaves a certificate nothing to choose
+    (`matrix_unit_rules`): no launch forms it, a certifier given an older list drops it, and a stored proof of it is
+    read by nothing. True for every other key: the pruned candidates of every other autotuned kernel are at least two
+    (counted over the 61 788 stored keys of a V100 and of an M4 Pro, 2026-12-23)."""
+    if kernel not in (MATMUL, ADDMM):
+        return True
+    spelled = {key_dtype_name(d): d for d in _WIDEST_FIRST}
+    named = [spelled.get(x) for x in key if isinstance(x, str)][:2]
+    return len(named) < 2 or None in named or not matrix_unit_rules(*named, int(key[0]))
 
 
 def gemm_row_representative(m_bucket: int, a: DType, b: DType, unit_keyed: bool = False) -> Optional[int]:
@@ -290,7 +317,7 @@ def gemm_row_representative(m_bucket: int, a: DType, b: DType, unit_keyed: bool 
     Mac, 2026-10-20). `unit_keyed`: a GEMM whose key the unit's route keeps (mm, addmm: `mm_launches`) - every row
     count of the bucket forms it. None: no row count forms the key."""
     m = int(m_bucket)
-    while m >= 1 and bucket_of("M", m) == m_bucket:
+    while m >= 1 and bucket_of(GEMM_ROWS, m) == m_bucket:
         if unit_keyed or not matrix_unit_takes(a, b, m):
             return m
         m -= 1
@@ -334,7 +361,8 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
 def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`mm` (and `mm_epilogue`): `gemv_takes` rows run as GEMVs on the operands as `mm_dtypes` casts them (the weight
-    transposed to [N, K], each activation row the vector; the rows kernel takes the tile of the GEMV's key) - one key; otherwise one key, matrix unit or not - row bands
+    transposed to [N, K], each activation row the vector; the rows kernel takes the tile of the GEMV's key) - one key; none where the matrix unit
+    takes it at its only tile (`matrix_unit_rules`); otherwise one key, matrix unit or not - row bands
     above 2^31 output elements keep the whole shape's M bucket."""
     if empty_product(M, N):
         return []
@@ -343,24 +371,29 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
         return mv_launches(N, K, b, a, native_bf16, force_accum, contract_half)
     # where the matrix unit can take it too, the key is the FMA launch's: the rule gives the GEMM to the unit
     # (`linalg_wrappers._gemm_route`), and the key's certificate names only which of the unit's tiles
+    if matrix_unit_rules(a, b, M):
+        return []
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
-    return [(MATMUL, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out)))]
+    return [(MATMUL, (bucket_of(GEMM_ROWS, M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out)))]
 
 
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
                    native_bf16: bool, force_accum: bool = False, contract_half: bool = False, bias_row: bool = True) -> List[Launch]:
     """`addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first): M <= 4 runs
-    per-row addmv; otherwise one key, where a [N] / [1, N] bias (`bias_row`) lets the unit take it, the unit runs it by rule."""
+    per-row addmv; otherwise one key, where a [N] / [1, N] bias (`bias_row`) lets the unit take it, the unit runs it by rule
+    (and at its only tile, no key: `matrix_unit_rules`)."""
     if empty_product(M, N):
         return []
     a, b, bias, promote_a, promote_b, _ = addmm_dtypes(a, b, bias, native_bf16, force_accum)
     if M <= 4:
         # one addmv per row on the operands as cast, the weight transposed to [N, K], the bias its row or the shared one
         return addmv_launches(N, K, b, a, bias, native_bf16, force_accum, contract_half)
+    if bias_row and matrix_unit_rules(a, b, M):
+        return []
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
-    return [(ADDMM, (bucket_of("M", M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(bias), key_dtype_name(out)))]
+    return [(ADDMM, (bucket_of(GEMM_ROWS, M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(bias), key_dtype_name(out)))]
 
 
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
@@ -375,7 +408,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     out = bmm_out(M, a, b, native_bf16, force_accum, contract_half)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
     ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
-    return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
+    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of("N", N), bucket_of("K", K),
                        ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 
 
@@ -387,7 +420,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
         return []
     if matrix_unit_takes(a, b, M):
         return []
-    return [(BADDBMM, (bucket_of("M", M), bucket_of("N", N), bucket_of("K", K),
+    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of("N", N), bucket_of("K", K),
                        True, False, True, key_dtype_name(a), key_dtype_name(b), key_dtype_name(a), key_dtype_name(bias)))]
 
 
@@ -409,7 +442,7 @@ def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = F
 
 def row_breakpoints(lo: int, hi: int) -> List[int]:
     """The row counts M in (lo, hi] at which a GEMM's launch CLASS changes on the bound profile: the GEMV bound
-    (M <= 4, and up to `gemv_rows_max()` where the unit does not take it, launch no autotuned kernel of their own), the M bucket (`bucket_of("M", M)`: exact below the matrix unit's smallest
+    (M <= 4, and up to `gemv_rows_max()` where the unit does not take it, launch no autotuned kernel of their own), the rows' buckets (the `M` ladder's and the matrix products' `GEMM_ROWS` one: exact below the matrix unit's smallest
     tile, bucketed above), and the matrix unit's take-over for the native and the split operand representations
     (no key from there on). A census that walks a token axis (a prompt's length) derives at every breakpoint and
     bisects between two: the key set at M is a step function of M only between breakpoints - below and above the
@@ -420,7 +453,7 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
         return []
     half, single = DType.float16, DType.float32
     def klass(m: int):
-        return (m <= 4, m <= gemv_rows_max(), bucket_of("M", m), matrix_unit_takes(half, half, m), matrix_unit_takes(single, half, m))
+        return (m <= 4, m <= gemv_rows_max(), bucket_of("M", m), bucket_of(GEMM_ROWS, m), matrix_unit_takes(half, half, m), matrix_unit_takes(single, half, m))
     out: List[int] = []
     prev = klass(max(lo, 1))
     for m in range(max(lo, 1) + 1, hi + 1):
@@ -1097,19 +1130,19 @@ def softmax_feat_bucket(feat: int) -> int:
 
 def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType) -> List[Launch]:
     """`softmax` / `log_softmax` over a row of `feat` (rows = every other element): the single-program kernel's key -
-    the rows' bucket (`bucket_of("M")`), the padded row length (`softmax_feat_bucket`), the log flag, the input's and the output's dtype;
+    the rows' bucket (`bucket_of(SOFTMAX_ROWS)`), the padded row length (`softmax_feat_bucket`), the log flag, the input's and the output's dtype;
     a row longer than the single program holds (`SOFTMAX_FUSED_MAX_FEAT`) the looped kernel's, keyed alike (workstream
     1: rows per program and warps certified per key; chantier 1: the looped kernel's tile and warps)."""
     if rows < 1:
         return []
     kernel = SOFTMAX_LOOPED if feat > SOFTMAX_FUSED_MAX_FEAT else SOFTMAX
-    return [(kernel, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(log), key_dtype_name(x), key_dtype_name(out)))]
+    return [(kernel, (bucket_of(SOFTMAX_ROWS, rows), softmax_feat_bucket(feat), bool(log), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, x: DType,
                         w: Optional[DType], b: Optional[DType], out: DType) -> List[Launch]:
     """`wrappers.native_layer_norm` over rows of `feat` (the normalized extent; every other element a row): the key -
-    the rows' bucket (`bucket_of("M")`), the padded row (`softmax_feat_bucket`: the program holds the next power of
+    the rows' bucket (`bucket_of(LAYER_NORM_ROWS)`), the padded row (`softmax_feat_bucket`: the program holds the next power of
     two, one certified entry per padding), the weight and bias flags (a bias without a weight is not applied, as the
     wrapper reads it), the statistics always saved - then the dtype tags of its tensor arguments in order: input,
     weight (the input standing in when there is none), bias (likewise), mean and inverse deviation (fp32), output."""
@@ -1118,7 +1151,7 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
     bias = bool(has_bias and has_weight)
     wt = w if has_weight else x
     bt = b if bias else x
-    return [(LAYER_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,
+    return [(LAYER_NORM, (bucket_of(LAYER_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,
                           key_dtype_name(x), key_dtype_name(wt), key_dtype_name(bt), key_dtype_name(F32), key_dtype_name(F32), key_dtype_name(out)))]
 
 
@@ -1130,7 +1163,7 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
     if rows < 1 or feat < 1:
         return []
     from nbxtensor.tensor import _saturating_cast
-    return [(RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
+    return [(RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),
                         bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(out)))]
 
 
@@ -1143,7 +1176,7 @@ def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType,
     if rows < 1 or feat < 1:
         return []
     from nbxtensor.tensor import _saturating_cast
-    return [(RESIDUAL_RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
+    return [(RESIDUAL_RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),
                                  bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(residual),
                                  key_dtype_name(w if has_weight else x), key_dtype_name(out),
                                  key_dtype_name(residual)))]
@@ -1183,12 +1216,13 @@ def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool,
 def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launch]:
     """`wrappers.mean_wrapper` / `sum_wrapper` / `amax_wrapper` over rows of `feat` (the reduced elements: one dim, a
     list flattened by `_reduce_over_dims`, or all of them; every other element a row): the key - the rows' bucket
-    (`bucket_of("M")`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
-    cast) and the output's: fp32 for mean and sum (cast after), the input's for amax."""
+    (`bucket_of(REDUCE_ROWS)`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
+    cast) and the output's: fp32 for mean and sum (cast after; int64 for a sum of whole numbers), the input's for amax."""
     if rows < 1 or feat < 1:
         return []
-    out = x if kind == "amax" else F32
-    return [(ROW_REDUCE[kind], (bucket_of("M", rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
+    whole = kind == "sum" and x not in (DType.float16, DType.bfloat16, DType.float32, DType.float64)
+    out = x if kind == "amax" else DType.int64 if whole else F32
+    return [(ROW_REDUCE[kind], (bucket_of(REDUCE_ROWS, rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter: int, w: DType) -> List[Launch]:
@@ -1275,14 +1309,14 @@ def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: 
 def paged_decode_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, kv: DType,
                           page_tokens: int) -> List[Launch]:
     """`attention_wrappers.paged_decode_attention`'s split launch (a decode step through the paged KV cache, the Triton
-    engine's every cached decode): keyed by the splits the longest sequence makes (`paged_decode_splits`, the replayed
-    decode's bucket too), the page, the head dims and the GQA group;
+    engine's every cached decode): keyed by the class (`bucket_of(SPLITS)`) of the splits the longest sequence
+    makes (`paged_decode_splits`, the replayed decode's bucket), the page, the head dims and the GQA group;
     Q as it arrives (rounded to the cache's dtype on load), the pools in the cache's, the tables int32, the partials
     fp32; then the shared reduce over those splits, written in the cache's dtype (the cache's decode rounds Q to it,
     `kv_cache.intercept`)."""
     f32, i32, c = key_dtype_name(F32), key_dtype_name(DType.int32), key_dtype_name(kv)
     from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
-    return [(PAGED_DECODE, (paged_decode_splits(Tk), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
+    return [(PAGED_DECODE, (bucket_of(SPLITS, paged_decode_splits(Tk)), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
                             key_dtype_name(q), c, c, i32, i32, f32, f32, f32)),
             decode_reduce_launch(paged_decode_splits(Tk), Dv, kv)]
 

@@ -40,8 +40,10 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 
 
+from nbxtensor._impl.ops.ew_synthetic import _INT_TYPES
 from nbxtensor._impl.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import accumulator_dtype
 
 
 #: the outer extent of a synthetic launch of `index_add_gather_kernel` (not an argument of the kernel: the grid's)
@@ -71,6 +73,8 @@ def _index_add_recipe(S):
             "x": S.buf("x", outer * rows * inner), "out": S.buf("out", outer * rows * inner),
             "index": S.index("index", dim, rows),
             "src": S.buf("src", (outer - 1) * so + (dim - 1) * sd + (inner - 1) * si + 1)}
+    if str(S.spec["alpha"][0]) in _INT_TYPES:           # over whole numbers `alpha` is one: a factor, never a size
+        args["alpha"] = S.int("alpha", 3)
     return args, (per_tile(inner, times=outer * rows),)
 
 
@@ -94,7 +98,7 @@ def index_add_gather_kernel(
 
     out[o, d, i] = x[o, d, i]
                  + alpha * sum_{j : index[j] == d} src[o, j, i]
-    with the sum taken in ascending-j order as a sequential fp32 fold
+    with the sum taken in ascending-j order as a sequential fold, fp32 (int64 over whole numbers, fp64 over fp64)
     (bit-exact vs torch deterministic index_add_).
     """
     n_inner_tiles = (inner_size + INNER_BLOCK - 1) // INNER_BLOCK
@@ -108,7 +112,7 @@ def index_add_gather_kernel(
     inner_mask = inner < inner_size
 
     out_base = o * (inp_shape_dim * inner_size) + d * inner_size + inner
-    base = tl.load(x + out_base, mask=inner_mask, other=0.0).to(tl.float32)
+    base = tl.load(x + out_base, mask=inner_mask, other=0.0).to(accumulator_dtype(x.dtype.element_ty))
 
     # aten's contract 0 <= index < inp_shape_dim: a source row whose destination lies outside was DROPPED (no
     # program owns it). It is refused by name through the fault word, armed on every backend: ONE program (the first
@@ -129,7 +133,7 @@ def index_add_gather_kernel(
     # fold) and adds it to `self` ONCE at the end - NOT folding into
     # self. Verified by discriminating probe (base=1, src=[1e8,-1e8]:
     # torch -> 1.0 == base + Σ, not 0.0 == fold-into-base).
-    seg = tl.zeros([INNER_BLOCK], dtype=tl.float32)
+    seg = tl.zeros([INNER_BLOCK], dtype=accumulator_dtype(x.dtype.element_ty))
     src_o = o * src_stride_outer + inner * src_stride_inner
     # Scan source positions in ascending j (deterministic order).
     # Scalar loop on purpose: a vectorised tree reduce would round
@@ -138,8 +142,8 @@ def index_add_gather_kernel(
         dest = tl.load(index + j).to(tl.int64)
         if dest == d:
             sv = tl.load(src + src_o + j * src_stride_dim,
-                         mask=inner_mask, other=0.0).to(tl.float32)
-            seg += (alpha * sv).to(tl.float32)
+                         mask=inner_mask, other=0.0).to(accumulator_dtype(src.dtype.element_ty))
+            seg += (alpha * sv).to(accumulator_dtype(x.dtype.element_ty))
             # NOTE alpha != 1: a residual 1-ULP fp32 gap vs torch
             # remains (Triton codegen of the scaled term - bitcast /
             # fma / reassoc barriers were tried, all no-effect). It is

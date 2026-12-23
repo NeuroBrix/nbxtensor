@@ -14,12 +14,17 @@ from nbxtensor.memory.kv_host_pages import HostPages, _page_bytes
 from nbxtensor.memory.paged_kv import PagedKVCache
 
 
-def test_max_reduce_uses_integer_min_bounds():
-    for fn in (max_reduce.max_kernel, max_reduce.max_kernel_mid, max_reduce.max_kernel_result):
-        src = inspect.getsource(fn.fn)
-        assert "is_int" in src or "is_floating" in src or "1 << 63" in src, (
-            f"{fn.__name__} must use integer min bounds for non-floating dtypes"
-        )
+def test_an_extreme_starts_from_the_bound_of_its_dtype():
+    import triton.language as tl
+    from nbxtensor._impl.ops import min_reduce
+    from nbxtensor._impl.ops._common import highest, lowest
+    bounds = [(tl.int64, -(1 << 63), (1 << 63) - 1), (tl.int32, -(1 << 31), (1 << 31) - 1), (tl.int8, -128, 127),
+              (tl.uint8, 0, 255), (tl.int1, 0, 1), (tl.float32, float("-inf"), float("inf")), (tl.bfloat16, float("-inf"), float("inf"))]
+    for dtype, low, high in bounds:
+        assert (lowest(dtype), highest(dtype)) == (low, high) or [getattr(v, "value", v) for v in (lowest(dtype), highest(dtype))] == [low, high]
+    for module, names, bound in ((max_reduce, ("max_kernel", "max_kernel_mid", "max_kernel_result"), "lowest("), (min_reduce, ("min_kernel",), "highest(")):
+        for name in names:
+            assert bound in inspect.getsource(getattr(module, name).fn), f"{name} starts from another value than its dtype's bound"
 
 
 def test_scatter_wrapper_materializes_scalar_src():

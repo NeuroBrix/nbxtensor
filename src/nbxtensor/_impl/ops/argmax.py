@@ -13,6 +13,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import lowest
 
 
 @kernel_identity("argmax.pass1")
@@ -28,7 +29,7 @@ def argmax_kernel_1(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     inp_ptrs = inp + offset
     mask = offset < M
-    inp_val = tl.load(inp_ptrs, mask=mask, other=float('-inf'))
+    inp_val = tl.load(inp_ptrs, mask=mask, other=lowest(inp.dtype.element_ty))
     max_val, max_index = tl.max(inp_val, axis=0, return_indices=True)
     max_index = max_index + pid * BLOCK_SIZE
     mid_value_ptr = mid_value + pid
@@ -43,7 +44,7 @@ def argmax_kernel_2(mid_value, mid_index, out, mid_size, BLOCK_MID: tl.constexpr
     offset = tl.arange(0, BLOCK_MID)
     mid_ptrs = mid_value + offset
     mask = offset < mid_size
-    mid_val = tl.load(mid_ptrs, mask=mask, other=float('-inf'))
+    mid_val = tl.load(mid_ptrs, mask=mask, other=lowest(mid_value.dtype.element_ty))
     index_val = tl.argmax(mid_val, axis=0)
     mid_index_ptrs = mid_index + index_val
     out_val = tl.load(mid_index_ptrs)
@@ -63,7 +64,7 @@ def argmax_kernel_inner(
     """Argmax along the innermost (last) dimension."""
     pid_m = tl.program_id(0).to(tl.int64)
 
-    min_value = float('-inf')
+    min_value = lowest(inp.dtype.element_ty)
 
     if ONE_TILE_PER_CTA:
         n_offset = tl.arange(0, TILE_N)

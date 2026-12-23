@@ -21,16 +21,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
-
-
-@tl.constexpr
-def get_scan_accum_type(inp_dtype: tl.dtype) -> tl.dtype:
-    if inp_dtype.is_bf16() or inp_dtype.is_fp16():
-        return tl.float32
-    if inp_dtype.is_int():
-        return tl.int64
-    else:
-        return inp_dtype
+from nbxtensor._impl.ops._common import accumulator_dtype
 
 
 # --- 1D scan-then-fan kernels ---
@@ -199,7 +190,7 @@ def reduce_then_scan_block_sum_kernel_row(
     block_offset = (pid_n * (tiles_per_cta * TILE_SIZE)).to(tl.int32)   # loop bounds are 32-bit counts: the Metal lowering refuses a 64-bit scf.for bound (addressing stays 64-bit through the program ids)
     block_end = min(block_offset + tiles_per_cta * TILE_SIZE, N).to(tl.int32)
 
-    acc_dtype: tl.constexpr = get_scan_accum_type(in_ptr.type.element_ty)
+    acc_dtype: tl.constexpr = accumulator_dtype(in_ptr.type.element_ty)
     acc = tl.zeros((TILE_SIZE,), dtype=acc_dtype)
     for start in range(block_offset, block_end, TILE_SIZE):
         offsets = start + tl.arange(0, TILE_SIZE)
@@ -218,7 +209,7 @@ def reduce_then_scan_root_scan_kernel_row(in_ptr, out_ptr, N, TILE_SIZE: tl.cons
     pid = tl.program_id(0).to(tl.int64)
     offsets = tl.arange(0, TILE_SIZE)
     mask = offsets < N
-    acc_dtype: tl.constexpr = get_scan_accum_type(in_ptr.type.element_ty)
+    acc_dtype: tl.constexpr = accumulator_dtype(in_ptr.type.element_ty)
     x = tl.load(in_ptr + pid * N + offsets, mask=mask, other=0).to(acc_dtype)
     out = tl.cumsum(x, 0)
     tl.store(out_ptr + pid * N + offsets, out, mask=mask)
@@ -240,7 +231,7 @@ def reduce_then_scan_block_scan_kernel_row(
     pid_n = tl.program_id(1).to(tl.int64)
     block_offset = (pid_n * (tiles_per_cta * TILE_SIZE)).to(tl.int32)   # loop bounds are 32-bit counts: the Metal lowering refuses a 64-bit scf.for bound (addressing stays 64-bit through the program ids)
     block_end = min(block_offset + tiles_per_cta * TILE_SIZE, N).to(tl.int32)
-    acc_dtype: tl.constexpr = get_scan_accum_type(in_ptr.type.element_ty)
+    acc_dtype: tl.constexpr = accumulator_dtype(in_ptr.type.element_ty)
 
     prefix = tl.load(
         previous_sum_ptr + pid_m * num_tiles_n + pid_n - 1, mask=pid_n > 0, other=0

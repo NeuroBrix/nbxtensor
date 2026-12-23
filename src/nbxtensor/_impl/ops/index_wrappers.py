@@ -254,7 +254,7 @@ def masked_fill(x, mask, value: float) :
     output = _nt.empty_like(x)
     set_device(x)
     masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
-    x, mask, output, x.numel(), float(value),
+    x, mask, output, x.numel(), _core._number(x, value),
     **_ew_meta(x.numel()))
     return output
 
@@ -277,13 +277,11 @@ def embedding(weight, indices, padding_idx=-1, scale_grad_by_freq=False, sparse=
     """aten::embedding: output[i] = weight[indices[i]]. `padding_idx`, `scale_grad_by_freq` and `sparse` shape a
     gradient, never the rows read.
 
-    Indices must be integer. Diffusion timestep embeddings sometimes arrive
-    as fp32 (timestep is a scalar float in the scheduler); cast to int64 so
-    the Triton kernel's pointer arithmetic (`weight_ptr += row_idx * N`)
-    sees an integer operand.
+    Indices reach the kernel in int64, whatever they arrive in: a diffusion
+    timestep arrives as fp32, and `weight_ptr + row_idx * N` in a narrower
+    integer would wrap on a large table.
     """
-    if indices.dtype not in (DType.int64, DType.int32, DType.int16,
-                             DType.int8, DType.uint8, DType.bool_):
+    if indices._dtype != DType.int64:
         indices = indices.to(DType.int64)
     indices = indices.contiguous()
     weight = weight.contiguous()
@@ -377,7 +375,7 @@ def index_select_wrapper(x, dim: int, index) :
     # element as whatever the allocation held (pool gate 2026-09-02).
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
     if _sentinel:
-        out.fill_(float("nan") if x.dtype in (DType.float16, DType.float32, DType.bfloat16) else -7777)
+        out.fill_(float("nan") if x.is_floating_point() else -7777)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
     BLOCK_N = min(64, triton.next_power_of_2(index_len))
@@ -447,16 +445,13 @@ def masked_scatter_wrapper(x, mask, source) :
     cumsum of the flat mask minus one; False lanes gather a clamped
     dummy and are discarded by the final `where`.
 
-        idx      = cumsum(mask.float32) - 1      (exclusive True count)
-        gathered = source_flat[clamp(idx, 0, n_src-1).int64]
+        idx      = cumsum(mask) - 1              (exclusive True count, int64)
+        gathered = source_flat[clamp(idx, 0, n_src-1)]
         out      = where(mask, gathered, x)
 
-    The count arithmetic runs in float32 (the well-trodden elementwise
-    path) - exact for counts < 2^24, guarded below; a dedicated scan
-    kernel is the extension past that ceiling (and the optimisation path
-    if this op ever lands on a hot loop beyond the twice-per-forward
-    splice - the flat single-row cumsum walks its partial-sum chain
-    host-side, numel/4096 launches).
+    The flat single-row cumsum walks its partial-sum chain host-side,
+    numel/4096 launches: a dedicated scan kernel is the optimisation path
+    if this op ever lands on a hot loop.
 
     First consumer: the MiniCPM-o llm.model graph (in-graph bool-mask
     modality splice - expanded [B, S, H] mask, flattened [n, H] source).
@@ -477,19 +472,12 @@ def masked_scatter_wrapper(x, mask, source) :
         # the splice flows feed a 1-row stub instead, so an empty source
         # here means an all-False mask - the input passes through.
         return x_flat.reshape(*x.shape)
-    if n >= (1 << 24):
-        raise RuntimeError(
-            "ZERO FALLBACK: masked_scatter float32 count path is exact "
-            f"only below 2^24 elements (got {n}); a dedicated int scan "
-            "kernel is the extension for larger splices.")
     mask_flat = mask.contiguous().reshape(n)
     src_flat = source.contiguous().reshape(n_src)
     if src_flat.dtype != x_flat.dtype:
         src_flat = src_flat.to(x_flat.dtype)
-    idx = _red.cumsum_wrapper(mask_flat, dim=0, dtype=DType.float32)
-    idx = _ew.sub(idx, 1.0)
-    idx = _ew.clamp(idx, min_val=0.0, max_val=float(n_src - 1))
-    gathered = gather_wrapper(src_flat, 0, idx.to(DType.int64))
+    idx = _ew.clamp(_ew.sub(_red.cumsum_wrapper(mask_flat, dim=0), 1), min_val=0, max_val=n_src - 1)
+    gathered = gather_wrapper(src_flat, 0, idx)
     out = where_wrapper(mask_flat, gathered, x_flat)
     return out.reshape(*x.shape)
 
@@ -582,7 +570,12 @@ def scatter_add_wrapper(input, dim: int, index,
 
 def index_add_wrapper(x, dim: int, index,
                       source, alpha: float = 1.0) :
-    """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]."""
+    """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]. Whole numbers are summed as whole numbers, so
+    they take a whole `alpha`, as `aten::index_add`."""
+    if not x.is_floating_point():
+        if alpha != int(alpha):
+            raise TypeError(f"index_add: alpha {alpha} is not a whole number and the tensor holds {x.nbx_dtype}")
+        alpha = int(alpha)
     x = x.contiguous()
     source = source.contiguous()
     index = index.contiguous()
@@ -808,8 +801,7 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             return x.clone()
         out_flat = index_put_wrapper(x_flat, [rows], values, accumulate)
         return out_flat.reshape(list(x.shape))
-    if idx.dtype in (DType.float16, DType.bfloat16,
-                     DType.float32, DType.float64):
+    if idx.is_floating_point():
         raise NotImplementedError(
             f"aten::index_put index tensor must be integer, got "
             f"{idx.dtype} - follow-up P-INDEX-PUT-ADVANCED-GENERAL.")

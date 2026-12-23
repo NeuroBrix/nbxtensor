@@ -212,6 +212,42 @@ autotune:
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
       - {up_to: null, per_octave: 4}
+    # gemm_rows - the rows of a matrix product alone (matmul, addmm, batched GEMM). Its tops are tops of `default`: a proof
+    # made there serves. Measured on this chip 2026-12-23, bf16, the stream held so that only the kernel is timed, every
+    # candidate timed four times at each length, two rounds choosing by their median and the two others judging. At
+    # N x K = 512 x 3 584, 1 024 x 3 072 and 3 584 x 3 584, 188 lengths from 80 to 32 768 rows: a quarter of an octave loses
+    # 1.9, 2.3 and 2.0 % in the mean and 6.8 % at worst, where a setting chosen at its own length loses 1.1, 1.5 and 2.4 %
+    # and 10.4 % (what one measurement differs from the next by). Half an octave loses 16 % at 416 and 224 rows, an octave
+    # 32 % at 96. One to four rows stay exact; from 5 to 64, steps of 8 (three shapes, timed the same day with the host's
+    # time inside: 0.3 % in the mean).
+    gemm_rows:
+      - {up_to: 4, step: 1}
+      - {up_to: 64, step: 8}
+      - {up_to: null, per_octave: 4}
+    # The rows of the norms, the softmax and the row reductions: half an octave. Same rounds and timer, 16 lengths from 36 to
+    # 32 768 rows each. Loss in the mean, class an octave / half / a setting chosen at its own length: LayerNorm (rows of
+    # 1 024) 5.9 / 5.0 / 2.5 %; RMS norm (512) 13 / 3.9 / 12 %; softmax (128) 13 / 8.0 / 9.5 %; sum (8) 7.2 / 7.5 / 7.3 %. Below
+    # 512 rows these kernels last 2 to 5 us and one measurement differs from the next by up to 26 %; from 2 304 rows, half an
+    # octave loses 4.0 % at worst and an octave up to 44 %. Every top is a top of `default`. The group norm, a prefill's
+    # queries and the MoE pairs were not measured and keep `default`.
+    layer_norm_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 2}
+    rms_norm_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 2}
+    softmax_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 2}
+    reduce_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 2}
+    # splits - the splits a paged decode cuts its longest sequence into (one per 256 positions, 64 at most): exact to 16, then
+    # an eighth of an octave, the V100's ladder. Same rounds, 18 counts (head 128, 3 query heads a key head): half an octave
+    # loses 28 % at 17 and 20 splits; a quarter lost nothing at the two counts it could be judged on, too few to widen it.
+    splits:
+      - {up_to: 8, step: 1}
+      - {up_to: null, per_octave: 8}
     # The width of a ONE-ROW convolution (a 1-D convolution over a sequence: a vocoder's
     # samples, a mel spectrogram's frames) is the request's length, unbounded by any
     # resolution - chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the

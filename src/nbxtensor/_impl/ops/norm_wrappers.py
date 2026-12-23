@@ -238,7 +238,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     layer_norm_forward_kernel[grid](
         x_2d, weight if has_weight else x_2d, bias if has_bias else x_2d,
         mean, inv_std, output_2d,
-        batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        batch_dim, feat_dim, _lk.bucket_of(_lk.LAYER_NORM_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
         output_2d.stride(0), output_2d.stride(1),
         eps,
@@ -329,7 +329,7 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     rms_norm_forward_kernel[grid](
         x_2d, weight if has_weight else x_2d,
         output_2d,
-        batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        batch_dim, feat_dim, _lk.bucket_of(_lk.RMS_NORM_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
         output_2d.stride(0), output_2d.stride(1),
         eps,

@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["NO_DEFAULT", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_tops"]
+__all__ = ["NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,21 @@ _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 #: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference Apple Silicon host's census, 2026-10-24 12:26) -
 #: five days of certification for one launch tile. A profile without its own ladder for one of these is refused.
 NO_DEFAULT = frozenset({"elements"})
+
+#: The rows of one kernel family, each a dimension of its own: the profile's ladder of this name, where one was measured,
+#: else its `M` ladder, else its `default`. How far one setting serves differs from a family to the next (on Volta a
+#: LayerNorm keeps its setting over half an octave, a matrix product over an eighth), so a step measured on one says
+#: nothing about another. `M` classes the rows no family names: the group norm, a prefill's queries, the MoE pairs.
+GEMM_ROWS = "gemm_rows"                  # a matrix product: matmul, addmm, the batched GEMM
+SOFTMAX_ROWS = "softmax_rows"            # softmax and log_softmax, fused or looped
+LAYER_NORM_ROWS = "layer_norm_rows"
+RMS_NORM_ROWS = "rms_norm_rows"          # the RMS norm, alone or with its residual sum
+REDUCE_ROWS = "reduce_rows"              # sum, mean and amax over a row
+_ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDUCE_ROWS})
+
+#: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
+#: count). The profile's ladder of this name, else its `default`.
+SPLITS = "splits"
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -147,7 +162,7 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -162,6 +177,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
+    if rows is None and dim in _ROWS and isinstance(spec, dict):
+        rows = spec.get("M")
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
             f"ZERO FALLBACK: the bound hardware profile {(profile or {}).get('architecture') or '<unnamed>'!r} declares "
@@ -208,6 +225,13 @@ def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) ->
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The bucket a dimension's value falls in, on that dimension's ladder (the profile's, else the active one)."""
     return bucket(value, ladder_for(dim, profile))
+
+
+def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int:
+    """The last length keyed as `length` is on EVERY ladder a sequence length meets: the lowest of the tops it has there.
+    A census walking a decode takes its next step one past it, and meets every class of every ladder."""
+    tops = [bucket_of(dim, length, profile) for dim in ("M", "N", "K", *sorted(_ROWS))]
+    return max(int(length), min(tops))
 
 
 def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]] = None) -> Iterator[int]:

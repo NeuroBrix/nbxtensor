@@ -7,8 +7,8 @@ device whose kernels hold no float64 it is also the only place such a table is e
     t = host_ops.evaluate("aten::arange", (0, 28, 1), {"dtype": "float64"})
     t = host_ops.evaluate("aten::div", (t, 28.0))
 
-A number beside an array takes the array's dtype, as ATen's scalars do, and so does an array of no dimension beside one
-that has some, of the same kind; two arrays take the wider of the two. An
+Operands of several dtypes meet at ATen's common one (`_result_dtype`): an integer beside a float takes the float, two
+floats the wider, and an array of no dimension, or a number, widens one that has some only from a higher kind. An
 operation the table does not hold is refused by name (`supports` asks first), never sent elsewhere.
 """
 from __future__ import annotations
@@ -64,21 +64,42 @@ def _cast(x, dtype=None, **_placement):
     return x if dtype is None else np.asarray(x).astype(_np_dtype(dtype))
 
 
-def _paired(a, b):
-    """The two operands at ATen's common dtype: numpy's, but for an array of no dimension, which never widens one that
-    has some within a kind (fp32[4] / fp64[] is fp32)."""
-    if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and a.dtype != b.dtype and (a.ndim == 0) != (b.ndim == 0):
-        wide, point = (a, b) if b.ndim == 0 else (b, a)
-        if "biufc".index(point.dtype.kind) <= "biufc".index(wide.dtype.kind) and point.dtype.kind != "b":
-            point = point.astype(wide.dtype)
-            return (wide, point) if b.ndim == 0 else (point, wide)
-    return a, b
+def _wider(a: Optional[np.dtype], b: Optional[np.dtype]) -> Optional[np.dtype]:
+    """ATen's `promote_types`: numpy's, but an integer beside a float takes the float as it is (int64 with fp16 is fp16)."""
+    if a is None or b is None:
+        return a if b is None else b
+    if (a.kind in "fc") != (b.kind in "fc"):
+        return a if a.kind in "fc" else b
+    return np.promote_types(a, b)
+
+
+def _result_dtype(*operands) -> np.dtype:
+    """ATen's `result_type`: arrays with dimensions decide; an array of none, then a number, widens them only from a
+    higher kind (boolean, integer, floating), a number being an int64 or the default float."""
+    ranks: list = [None, None, None]                      # with dimensions, without, numbers
+    for v in operands:
+        rank = (0 if v.ndim else 1) if isinstance(v, (np.ndarray, np.generic)) else 2
+        own = v.dtype if rank < 2 else np.dtype(bool if isinstance(v, bool) else "int64" if isinstance(v, int)
+                                                else "complex64" if isinstance(v, complex) else "float32")
+        ranks[rank] = _wider(ranks[rank], own)
+    kind = lambda t: "biufc".index(t.kind) if t.kind in "bfc" else 1
+    decided = None
+    for lower in ranks:
+        if decided is None or (lower is not None and kind(lower) > kind(decided)):
+            decided = _wider(decided, lower)
+    return decided
+
+
+def _paired(*operands) -> list:
+    """The operands as arrays of their common dtype (`_result_dtype`)."""
+    to = _result_dtype(*operands)
+    return [np.asarray(v).astype(to, copy=False) for v in operands]
 
 
 def _scaled(fn: Callable) -> Callable:
     def op(a, b, alpha=1):
         a, b = _paired(a, b)
-        return fn(a, b if alpha == 1 else b * alpha)
+        return fn(a, b if alpha == 1 else np.multiply(b, np.asarray(alpha, b.dtype)))
     return op
 
 
@@ -133,14 +154,14 @@ _TABLE: Dict[str, Callable] = {
     "arange": _arange, "ones": _ones,
     "ones_like": lambda x, dtype=None, **_: np.ones(x.shape, _np_dtype(dtype) if dtype is not None else x.dtype),
     "sum": _sum, "cumsum": _cumsum, "convolution": _convolution,
-    "add": _scaled(np.add), "sub": _scaled(np.subtract), "rsub": lambda a, b, alpha=1: b - a * alpha,
+    "add": _scaled(np.add), "sub": _scaled(np.subtract), "rsub": lambda a, b, alpha=1: _scaled(np.subtract)(b, a, alpha),
     "mul": lambda a, b: np.multiply(*_paired(a, b)), "neg": np.negative,
     "div": _binary("div", np.divide), "pow": _binary("pow", np.power),
     "reciprocal": _unary("reciprocal", lambda x: 1 / x),
     "exp": _unary("exp", np.exp), "log": _unary("log", np.log), "sqrt": _unary("sqrt", np.sqrt),
     "sin": _unary("sin", np.sin), "cos": _unary("cos", np.cos),
-    "cat": lambda xs, dim=0: np.concatenate(list(xs), axis=dim),
-    "stack": lambda xs, dim=0: np.stack(list(xs), axis=dim),
+    "cat": lambda xs, dim=0: np.concatenate(_paired(*xs), axis=dim),
+    "stack": lambda xs, dim=0: np.stack(_paired(*xs), axis=dim),
     "slice": _slice, "select": lambda x, dim, index: np.take(x, index, axis=dim),
     "unsqueeze": lambda x, dim: np.expand_dims(x, dim if dim >= 0 else dim + x.ndim + 1),
     "squeeze": lambda x, dim=None: np.squeeze(x) if dim is None else (np.squeeze(x, dim) if x.shape[dim] == 1 else x),

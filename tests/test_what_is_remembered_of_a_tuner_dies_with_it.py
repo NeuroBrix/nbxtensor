@@ -154,7 +154,7 @@ def test_two_kernels_of_one_shape_do_not_share_a_route(monkeypatch):
     unit = {**tile, "split_a": False, "split_b": False}
     asked = []
     monkeypatch.setattr(LW, "_GEMM_ROUTE_CACHE", {})
-    monkeypatch.setattr(LW, "_matrix_unit", lambda: {"mm": [tile]})
+    monkeypatch.setattr(LW, "_matrix_unit", lambda: {"mm": [tile, {**tile, "block_m": 128}]})
     monkeypatch.setattr(C, "certifying", lambda: False)
     monkeypatch.setattr(C, "ruled_unit_tile", lambda tuner, *a: asked.append(tuner.fn.__kernel_name__) or dict(tile))
     operands = (SimpleNamespace(nbx_dtype="fp16"),) * 2

@@ -48,4 +48,4 @@ def le_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x.to(float_dtype(x.dtype)) <= scalar).to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, ((x if x.dtype.is_int() else x.to(float_dtype(x.dtype))) <= scalar).to(tl.int1), mask=mask)

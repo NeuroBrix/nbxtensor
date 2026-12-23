@@ -27,7 +27,8 @@ def test_gemm_route_addmm_and_matmul_never_retain_tensors_and_hit_cache(monkeypa
     monkeypatch.setattr(
         LW,
         "_matrix_unit",
-        lambda: {"mm": [{"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]},
+        lambda: {"mm": [{"block_m": 128, "block_n": 64, "block_k": 32, "warps_m": 4, "warps_n": 1, "group_m": 8},
+                     {"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]},
     )
 
     unit_tile = {
@@ -147,7 +148,8 @@ def test_gemm_route_distinguishes_bias_dtype_and_promote_bias(monkeypatch):
     monkeypatch.setattr(
         LW,
         "_matrix_unit",
-        lambda: {"mm": [{"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]},
+        lambda: {"mm": [{"block_m": 128, "block_n": 64, "block_k": 32, "warps_m": 4, "warps_n": 1, "group_m": 8},
+                     {"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]},
     )
 
     unit_tile = {

@@ -15,6 +15,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import lowest
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ def max_kernel_mid(
     inp_ptrs = inp + offset
     mask = offset < M
     dtype = inp.type.element_ty
-    neg_inf = -(1 << 63) if dtype is tl.int64 else (-(1 << 31) if dtype is tl.int32 else (-(1 << 15) if dtype is tl.int16 else (-128 if dtype is tl.int8 else (0 if dtype is tl.uint8 else (0 if dtype is tl.int1 else float('-inf'))))))
+    neg_inf = lowest(dtype)
     inp_val = tl.load(inp_ptrs, mask=mask, other=neg_inf)
     max_val = tl.max(inp_val)
     mid_ptr = mid + pid
@@ -50,7 +51,7 @@ def max_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr):
     mid_ptrs = mid + offset
     mask = offset < mid_size
     dtype = mid.type.element_ty
-    neg_inf = -(1 << 63) if dtype is tl.int64 else (-(1 << 31) if dtype is tl.int32 else (-(1 << 15) if dtype is tl.int16 else (-128 if dtype is tl.int8 else (0 if dtype is tl.uint8 else (0 if dtype is tl.int1 else float('-inf'))))))
+    neg_inf = lowest(dtype)
     mid_val = tl.load(mid_ptrs, mask=mask, other=neg_inf)
     max_val = tl.max(mid_val)
     tl.store(out, max_val)
@@ -82,7 +83,7 @@ def max_kernel(
 
     dtype = inp.type.element_ty
     acc_type = tl.float32 if dtype is tl.bfloat16 else dtype
-    neg_inf = -(1 << 63) if acc_type is tl.int64 else (-(1 << 31) if acc_type is tl.int32 else (-(1 << 15) if acc_type is tl.int16 else (-128 if acc_type is tl.int8 else (0 if acc_type is tl.uint8 else (0 if acc_type is tl.int1 else float('-inf'))))))
+    neg_inf = lowest(acc_type)
     result_value = tl.full([BLOCK_M], value=neg_inf, dtype=acc_type)
     result_index = tl.zeros([BLOCK_M], dtype=tl.int64)
     for i in range(0, N, BLOCK_N):

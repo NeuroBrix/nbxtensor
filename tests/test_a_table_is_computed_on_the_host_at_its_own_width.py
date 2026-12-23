@@ -86,3 +86,33 @@ def test_what_it_does_not_compute_is_refused_by_name():
         E("aten::matmul", (np.eye(2), np.eye(2)))
     with pytest.raises(TypeError, match="int64"):
         E("aten::div", (np.arange(3), 2))
+
+
+@pytest.mark.parametrize("left, right, common", [
+    ("float16[4]", "int64[4]", "float16"), ("int32[2,4]", "float32[4]", "float32"), ("float32[4]", "float64[4]", "float64"),
+    ("float32[4]", "float64[]", "float32"), ("int64[4]", "float16[]", "float16"), ("int32[4]", "int64[]", "int32"),
+    ("bool[4]", "int64[]", "int64"), ("int64[4]", 2.5, "float32"), ("bool[4]", 2, "int64"), ("float16[4]", 2.5, "float16"),
+    ("bool[]", 2.5, "float32")])
+def test_operands_of_several_dtypes_meet_at_atens_common_one(left, right, common):
+    """`c10::result_type`: a number is an int64 or the default float, and only a higher kind widens what has dimensions."""
+    def made(v):
+        if not isinstance(v, str):
+            return v
+        dtype, shape = v[:-1].split("[")
+        return np.ones([int(n) for n in shape.split(",") if n], dtype)
+    a, b = made(left), made(right)
+    for op in ("aten::add", "aten::mul"):
+        assert E(op, (a, b)).dtype == E(op, (b, a)).dtype == common, op
+    if common != "bool":
+        assert E("aten::rsub", (a, b)).dtype == common
+    if isinstance(b, np.ndarray) and a.shape == b.shape:
+        assert E("aten::cat", ([a, b], 0)).dtype == E("aten::stack", ([a, b], 0)).dtype == common
+
+
+def test_a_range_of_floats_is_computed_in_fp64_and_booleans_are_counted():
+    """0, 0.1, .. at fp32 is each term rounded once; stepped in fp32 the last ones are a bit away."""
+    want = np.array([i * 0.1 for i in range(1000)], np.float32)
+    assert np.array_equal(E("aten::arange", (0.0, 100.0, 0.1), {"dtype": "float32"}), want)
+    assert not np.array_equal(np.arange(1000, dtype=np.float32) * np.float32(0.1), want)
+    total = E("aten::sum", (np.ones((3, 5), bool), [1]))
+    assert total.dtype == np.int64 and total.tolist() == [5, 5, 5]

@@ -13,6 +13,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import highest
 
 
 @kernel_identity("argmin.pass1")
@@ -29,7 +30,7 @@ def argmin_kernel_1(
     inp_ptrs = inp + offset
     mask = offset < M
 
-    inp_val = tl.load(inp_ptrs, mask=mask, other=float('inf'))
+    inp_val = tl.load(inp_ptrs, mask=mask, other=highest(inp.dtype.element_ty))
     min_val, min_index = tl.min(inp_val, axis=0, return_indices=True)
     min_index = min_index + pid * BLOCK_SIZE
     mid_value_ptr = mid_value + pid
@@ -50,7 +51,7 @@ def argmin_kernel_2(
     offset = tl.arange(0, BLOCK_MID)
     mid_ptrs = mid_value + offset
     mask = offset < mid_size
-    mid_val = tl.load(mid_ptrs, mask=mask, other=float('inf'))
+    mid_val = tl.load(mid_ptrs, mask=mask, other=highest(mid_value.dtype.element_ty))
     index_val = tl.argmin(mid_val, axis=0)
     mid_index_ptrs = mid_index + index_val
     out_val = tl.load(mid_index_ptrs)
@@ -79,7 +80,7 @@ def argmin_kernel(
 
     dtype = inp.type.element_ty
     acc_type = tl.float32 if dtype is tl.bfloat16 else dtype
-    max_value = float('inf')
+    max_value = highest(inp.dtype.element_ty)
     min_values = tl.full([BLOCK_M], dtype=acc_type, value=max_value)
     argmin_values = tl.full([BLOCK_M], dtype=tl.int64, value=0)
     for start_n in range(0, N, BLOCK_N):
