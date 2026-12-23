@@ -70,6 +70,7 @@ def test_a_long_clip_holds_its_output_and_a_few_chunks_where_the_whole_path_hold
 
 
 def test_the_keys_of_a_chunked_conv3d_are_those_of_its_chunks(monkeypatch):
+    monkeypatch.setattr(LK, "matrix_unit_conv_operands", lambda *a: None)      # a card's matrix unit reads no key: name all
     F32 = nbxtensor.DType.float32
     x, w, pad = (2, 8, 7, 16, 16), (8, 8, 3, 3, 3), (1, 1, 1)
     frame = 2 * 8 * 16 * 16 * 4                                      # both samples' output of one frame
@@ -110,6 +111,8 @@ def _gpu() -> bool:
 def test_the_allocator_s_peak_is_the_declared_one_and_the_result_is_the_whole_path_s(monkeypatch, dtype, stride, padding,
                                                                                       groups, bias):
     _chunks_of(monkeypatch, 24 << 20)
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled_init", True)     # every block asked of the driver and given back to it:
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled", False)         # what is live is then what the peak counts
     rng = np.random.default_rng(5)
     host = {"x": rng.standard_normal((1, 32, 17, 128, 128)), "w": rng.standard_normal((64, 32 // groups, 3, 3, 3)) / 30,
             "b": rng.standard_normal(64)}
@@ -129,6 +132,7 @@ def test_the_allocator_s_peak_is_the_declared_one_and_the_result_is_the_whole_pa
     print(f"{dtype} {stride} {padding} {groups} {bias}: peak {peak} declared {declared.peak_bytes}, gap to the whole path {gap}")
     assert abs(declared.peak_bytes - peak) <= max(1 << 20, declared.peak_bytes // 50)      # the allocator's rounding
     assert gap == 0.0
+    monkeypatch.setattr(LK, "matrix_unit_conv_operands", lambda *a: None)      # a card's matrix unit reads no key: name all
     width = nbxtensor.DType[dtype]
     derived = LK.conv_launches(x.shape, w.shape, stride, padding, 1, False, groups, width, width, width, 1 << 30, chunked=True)
     assert {k[1][0] for k in derived} == set(folds)                 # the batch every key names is one the run folded
