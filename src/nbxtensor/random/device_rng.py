@@ -66,6 +66,12 @@ def manual_seed(seed: int, device: Any = None) -> None:
         _PENDING_SEEDS[key] = s
 
 
+def drop_device_states() -> None:
+    """Drop every device's state: the runtime that allocated them is being dropped
+    (`metal_device.reset_runtime_for_tests`). The next draw starts from a new state, on a seed of its own."""
+    _DEVICE_STATES.clear()
+
+
 def is_rng_graph_capturable() -> bool:
     """Return True when device RNG draws use the persistent device state without host run-stream or pin overrides."""
     from nbxtensor.random import rng_pin, rng_stream

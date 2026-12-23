@@ -1490,6 +1490,8 @@ def reset_runtime_for_tests() -> None:
     #     first asserting launch after the reset. The pipelines themselves
     #     stay - they are built on the system's one `MTLDevice`, the very
     #     object the next runtime is handed (checked 2026-11-24).
+    #   * `device_rng._DEVICE_STATES` holds each device's random state: the
+    #     same refusal at the first unseeded draw after the reset.
     from nbxtensor import tensor as nbx_tensor
     import nbxtensor.memory.allocator as _nbx_allocator
     import nbxtensor.backend.runtime as _nbx_runtime
@@ -1502,6 +1504,8 @@ def reset_runtime_for_tests() -> None:
     _nbx_faults.drop_device_fault_buffers()
     from nbxtensor.backend import metal_dispatch as _nbx_dispatch
     _nbx_dispatch.drop_assert_blocks()
+    from nbxtensor.random import device_rng as _nbx_rng
+    _nbx_rng.drop_device_states()
 
     # Everything issued so far belongs to the runtime about to be dropped.
     # The flush above released what was parked; a tensor still ALIVE right

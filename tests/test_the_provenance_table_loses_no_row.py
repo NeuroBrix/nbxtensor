@@ -67,3 +67,14 @@ def test_the_evidence_already_written_stays_without_a_match_file(audit):
     path.write_text(path.read_text().replace(row, said))
     audit.main()
     assert said in _rows(path)
+
+
+def test_a_file_whose_class_moved_does_not_keep_the_evidence_of_its_former_class(audit):
+    path = audit.ROOT / audit.TABLE
+    row = next(r for r in _rows(path) if f"`{KERNEL}`" in r)
+    file, upstream, licence, cls, _ = row.strip("| ").split(" | ", 4)
+    assert cls != "A"
+    path.write_text(path.read_text().replace(row, f"| {file} | {upstream} | {licence} | A | compared by hand |"))
+    audit.main()
+    now = next(r for r in _rows(path) if f"`{KERNEL}`" in r)
+    assert f" | {cls} | " in now and "compared by hand" not in now
