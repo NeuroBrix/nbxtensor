@@ -11,6 +11,7 @@ log2, rsqrt, sin, sqrt, sqrt_rn, umulhi), so the function is built here.
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
@@ -64,17 +65,20 @@ def atan2_kernel(y_ptr, x_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     pid = tl.program_id(0).to(tl.int64)
     offs = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offs < n_elements
-    y = tl.load(y_ptr + offs, mask=mask).to(tl.float32)
-    x = tl.load(x_ptr + offs, mask=mask).to(tl.float32)
+    if y_ptr.dtype.element_ty == tl.float64:
+        out = libdevice.atan2(tl.load(y_ptr + offs, mask=mask), tl.load(x_ptr + offs, mask=mask))
+    else:
+        y = tl.load(y_ptr + offs, mask=mask).to(tl.float32)
+        x = tl.load(x_ptr + offs, mask=mask).to(tl.float32)
 
-    # Quadrant reconstruction, matching numpy/libm atan2:
-    #   x > 0            atan(y/x)
-    #   x < 0, y >= 0    atan(y/x) + pi
-    #   x < 0, y <  0    atan(y/x) - pi
-    #   x = 0, y > 0     +pi/2        x = 0, y < 0   -pi/2      x = y = 0   0
-    safe_x = tl.where(x == 0, 1.0, x)
-    base = _atan(y / safe_x)
-    shifted = base + tl.where(y >= 0, _PI, -_PI)
-    on_axis = tl.where(y > 0, _PI_2, tl.where(y < 0, -_PI_2, 0.0))
-    out = tl.where(x > 0, base, tl.where(x < 0, shifted, on_axis))
+        # Quadrant reconstruction, matching numpy/libm atan2:
+        #   x > 0            atan(y/x)
+        #   x < 0, y >= 0    atan(y/x) + pi
+        #   x < 0, y <  0    atan(y/x) - pi
+        #   x = 0, y > 0     +pi/2        x = 0, y < 0   -pi/2      x = y = 0   0
+        safe_x = tl.where(x == 0, 1.0, x)
+        base = _atan(y / safe_x)
+        shifted = base + tl.where(y >= 0, _PI, -_PI)
+        on_axis = tl.where(y > 0, _PI_2, tl.where(y < 0, -_PI_2, 0.0))
+        out = tl.where(x > 0, base, tl.where(x < 0, shifted, on_axis))
     tl.store(out_ptr + offs, out, mask=mask)

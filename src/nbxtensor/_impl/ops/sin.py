@@ -6,6 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @tile_independent
@@ -21,4 +22,4 @@ def sin_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, tl.sin(x.to(tl.float32)), mask=mask)
+    tl.store(output_ptr + offset, tl.sin(x.to(float_dtype(x.dtype))), mask=mask)

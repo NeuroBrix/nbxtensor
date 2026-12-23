@@ -6,6 +6,7 @@
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
@@ -24,6 +25,9 @@ def tan_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    x_fp32 = x.to(tl.float32)
-    out = tl.sin(x_fp32) / tl.cos(x_fp32)
+    if x.dtype == tl.float64:
+        out = libdevice.tan(x)
+    else:
+        x_fp32 = x.to(tl.float32)
+        out = tl.sin(x_fp32) / tl.cos(x_fp32)
     tl.store(output_ptr + offset, out, mask=mask)

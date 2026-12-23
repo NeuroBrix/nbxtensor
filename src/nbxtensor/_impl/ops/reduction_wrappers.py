@@ -331,7 +331,7 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
+    output = _nt.empty(batch_dim, dtype=_accumulator(x), device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -399,7 +399,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
+    output = _nt.empty(batch_dim, dtype=_accumulator(x), device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -587,7 +587,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
         row_in = x_2d[row]
         row_out = output_2d[row]
         part_num = triton.cdiv(scan_size, BLOCK_SIZE)
-        partial_sum = _nt.empty(part_num, dtype=DType.float32, device=x.device)
+        partial_sum = _nt.empty(part_num, dtype=_scan_accumulator(x), device=x.device)
 
         set_device(row_in)
         scan_part_sum_kernel[(part_num,)](
@@ -740,6 +740,17 @@ def _spread_over(dim, correction):
     return dim, 1 if correction is None else correction
 
 
+def _accumulator(x):
+    """The dtype a reduction of `x` accumulates in: float64 for a float64 `x`, float32 for every other."""
+    return DType.float64 if x._dtype == DType.float64 else DType.float32
+
+
+def _scan_accumulator(x):
+    """The dtype a scan of `x` carries its partial sums in: whole numbers stay whole (a float32 sum of integers is
+    wrong past 2^24), a float64 `x` stays float64, every other float is summed in float32."""
+    return _accumulator(x) if x.is_floating_point() else DType.int64
+
+
 def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Standard deviation. Global (map-reduce), single-dim, or multi-dim (the
     reduced dims are flattened to one axis so the correction divides by the
@@ -751,6 +762,8 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         return _reduce_over_dims(std_wrapper, x, dim, keepdim, correction=correction)
     if dim is None and keepdim:
         return std_wrapper(x, None, correction).view([1] * x.ndim)
+    if dim is None and x._dtype == DType.float64:      # the mean first, then the squared distances to it: E[x^2] - mean^2 cancels
+        return std_wrapper(x.view(-1), 0, correction)
     if dim is None:
         N = x.numel()
         BLOCK_N = min(triton.next_power_of_2(math.ceil(math.sqrt(N))), 4096)
@@ -774,7 +787,7 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(M, N)
-        out_flat = _nt.empty(M, dtype=DType.float32, device=x.device)
+        out_flat = _nt.empty(M, dtype=_accumulator(x), device=x.device)
         grid, _bm, _bn = _ew._reduction_tile(M)
         set_device(x_2d)
         std_dim_kernel[grid](

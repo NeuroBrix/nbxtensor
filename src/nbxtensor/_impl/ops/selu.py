@@ -3,6 +3,7 @@
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @kernel_identity("selu.forward")
@@ -20,6 +21,12 @@ def selu_forward_kernel(
     alpha = 1.6732632423543772848170429916717
 
     x = tl.load(input_ptr + offset, mask=mask)
-    x_fp32 = x.to(tl.float32)
-    out = scale * (tl.maximum(0, x_fp32) + tl.minimum(0, alpha * (tl.exp(x_fp32) - 1.0)))
-    tl.store(output_ptr + offset, out, mask=mask)
+    if x.dtype == tl.float64:
+        scale64: tl.constexpr = 1.0507009873554804934193349852946
+        alpha64: tl.constexpr = 1.6732632423543772848170429916717
+        out = scale64 * tl.where(x > 0, x, alpha64 * libdevice.expm1(x))
+        tl.store(output_ptr + offset, out, mask=mask)
+    else:
+        x_fp32 = x.to(tl.float32)
+        out = scale * (tl.maximum(0, x_fp32) + tl.minimum(0, alpha * (tl.exp(x_fp32) - 1.0)))
+        tl.store(output_ptr + offset, out, mask=mask)

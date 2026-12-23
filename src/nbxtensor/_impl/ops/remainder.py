@@ -15,6 +15,7 @@ cleanly); x/y promotes to float so `floor` is well-defined for int inputs too.
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
@@ -36,7 +37,11 @@ def remainder_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    result = x - tl.math.floor((x / y).to(tl.float32)).to(x.dtype) * y
+    if x.dtype == tl.float64:
+        rest = libdevice.fmod(x, y)      # exact, with the sign of x
+        result = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
+    else:
+        result = x - tl.math.floor((x / y).to(tl.float32)).to(x.dtype) * y
     tl.store(output_ptr + offset, result, mask=mask)
 
 @synthetic(flat("n_elements"))
@@ -54,5 +59,9 @@ def remainder_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    result = x - tl.math.floor((x / divisor).to(tl.float32)).to(x.dtype) * divisor
+    if x.dtype == tl.float64:
+        rest = libdevice.fmod(x, tl.zeros_like(x) + divisor)      # exact, with the sign of x
+        result = tl.where((rest != 0) & ((rest < 0) != (divisor < 0)), rest + divisor, rest)
+    else:
+        result = x - tl.math.floor((x / divisor).to(tl.float32)).to(x.dtype) * divisor
     tl.store(output_ptr + offset, result, mask=mask)

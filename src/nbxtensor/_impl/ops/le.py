@@ -14,6 +14,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @tile_independent
@@ -30,7 +31,7 @@ def le_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x.to(tl.float32) <= y.to(tl.float32)).to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, (x.to(float_dtype(x.dtype)) <= y.to(float_dtype(y.dtype))).to(tl.int1), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
@@ -47,4 +48,4 @@ def le_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x.to(tl.float32) <= scalar).to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, (x.to(float_dtype(x.dtype)) <= scalar).to(tl.int1), mask=mask)

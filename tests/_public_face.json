@@ -64,6 +64,7 @@
   "ge",
   "gt",
   "histc",
+  "host_ops",
   "imag",
   "index_add",
   "index_select",
@@ -509,5 +510,10 @@
  ],
  "nbxtensor.vision": [
   "resize_bicubic"
+ ],
+ "nbxtensor.host_ops": [
+  "evaluate",
+  "operations",
+  "supports"
  ]
 }
