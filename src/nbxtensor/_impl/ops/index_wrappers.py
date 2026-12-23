@@ -582,7 +582,12 @@ def scatter_add_wrapper(input, dim: int, index,
 
 def index_add_wrapper(x, dim: int, index,
                       source, alpha: float = 1.0) :
-    """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]."""
+    """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]. Whole numbers are summed as whole numbers, so
+    they take a whole `alpha`, as `aten::index_add`."""
+    if not x.is_floating_point():
+        if alpha != int(alpha):
+            raise TypeError(f"index_add: alpha {alpha} is not a whole number and the tensor holds {x.nbx_dtype}")
+        alpha = int(alpha)
     x = x.contiguous()
     source = source.contiguous()
     index = index.contiguous()

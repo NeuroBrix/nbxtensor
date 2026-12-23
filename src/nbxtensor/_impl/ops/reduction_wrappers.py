@@ -357,11 +357,11 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
     """Sum reduction.
 
     Output dtype follows PyTorch ``torch.sum`` promotion: floating inputs keep
-    their dtype; bool/integer inputs promote to int64. Casting the (fp32-
-    accumulated) result back to a narrow input dtype silently overflows - e.g.
+    their dtype; bool/integer inputs promote to int64. Casting the
+    result back to a narrow input dtype silently overflows - e.g.
     summing a bool mask of 354 True elements and casting to uint8 wraps to
-    354 % 256 = 98 (the chatterbox s3gen mel-length mask bug). Accumulation
-    stays fp32 either way (exact for counts well under the 2^24 mantissa).
+    354 % 256 = 98 (the chatterbox s3gen mel-length mask bug). They accumulate
+    in int64 too: a float32 sum of whole numbers is wrong past 2^24.
 
     A multi-dim reduction (``dim`` a list with >1 entry, e.g. the Wan RoPE
     grid-size sum over [0,1,2,4]) is reduced atomically via _reduce_over_dims;
@@ -399,7 +399,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=_accumulator(x), device=x.device)
+    output = _nt.empty(batch_dim, dtype=_sum_accumulator(x), device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -587,7 +587,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
         row_in = x_2d[row]
         row_out = output_2d[row]
         part_num = triton.cdiv(scan_size, BLOCK_SIZE)
-        partial_sum = _nt.empty(part_num, dtype=_scan_accumulator(x), device=x.device)
+        partial_sum = _nt.empty(part_num, dtype=_sum_accumulator(x), device=x.device)
 
         set_device(row_in)
         scan_part_sum_kernel[(part_num,)](
@@ -745,8 +745,8 @@ def _accumulator(x):
     return DType.float64 if x._dtype == DType.float64 else DType.float32
 
 
-def _scan_accumulator(x):
-    """The dtype a scan of `x` carries its partial sums in: whole numbers stay whole (a float32 sum of integers is
+def _sum_accumulator(x):
+    """The dtype a sum or a scan of `x` carries its partial sums in: whole numbers stay whole (a float32 sum of integers is
     wrong past 2^24), a float64 `x` stays float64, every other float is summed in float32."""
     return _accumulator(x) if x.is_floating_point() else DType.int64
 

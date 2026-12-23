@@ -28,7 +28,7 @@ REFUSES = frozenset("""
     gated_delta_rule_chunked.ieee gated_delta_rule_chunked.output gated_delta_rule_chunked.prepare
     gated_delta_rule_chunked.state gemv_rows gemv_vec gemv_vec.row_term glu.geglu glu.swiglu grid_sampler.cc1
     grid_sampler.cc2 grid_sampler.rank2 group_norm_tiled.apply group_norm_tiled.stats groupnorm.forward histc
-    index_add.gather layernorm.forward lstm.cell_step matmul matmul.addmm matmul_m8n8k4 matmul_m8n8k4.bcast_cols
+    layernorm.forward lstm.cell_step matmul matmul.addmm matmul_m8n8k4 matmul_m8n8k4.bcast_cols
     matmul_m8n8k4.bcast_rows matmul_m8n8k4.hi_lo matmul_m8n8k4.pow2 matmul_m8n8k4.sigmoid
     matmul_m8n8k4.split_exponent matmul_m8n8k4.stage_split matmul_m8n8k4.tanh mma_m8n8k4.acc_rows_cols
     mma_m8n8k4.bcast_rows mma_m8n8k4.k4 mma_m8n8k4.row_layout_rows mma_m8n8k4.row_max mma_m8n8k4.row_sum
@@ -39,8 +39,7 @@ REFUSES = frozenset("""
     paged_kv_quant.append paged_kv_quant.append_fp8 paged_kv_quant.append_int8 paged_kv_quant.append_step
     paged_kv_quant.append_step_fp8 paged_kv_quant.append_step_int8 paged_kv_quant.e4m3_decode
     paged_kv_quant.e4m3_encode paged_kv_quant.gather paged_kv_quant.gather_fp8 paged_kv_quant.gather_int8
-    paged_kv_quant.split paged_kv_quant.split_fp8 paged_kv_quant.split_int8 paged_kv_quant.store_row_fp8 prod
-    prod.mid prod.result rand rand.advance_rng_state rand.randn rand.randn_state rand.state rmsnorm.forward
+    paged_kv_quant.split paged_kv_quant.split_fp8 paged_kv_quant.split_int8 paged_kv_quant.store_row_fp8 rand rand.advance_rng_state rand.randn rand.randn_state rand.state rmsnorm.forward
     rmsnorm.residual_fused scaled_softmax softmax.forward softmax.forward_looped std.map std.reduce
     topk.get_finfo_val topk.stage1 topk.stage2 unfold.backward_1d upsample_bilinear2d upsample_nearest2d
     upsample_nearest3d var.pass1 var.pass2 var.welford vector_norm.l0_norm vector_norm.l1_norm
