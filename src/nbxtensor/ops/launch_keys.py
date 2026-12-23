@@ -17,7 +17,8 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import GEMM_ROWS, bucket_of
+from nbxtensor.ops.autotune_bucket import (GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS,
+                                           bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -1129,19 +1130,19 @@ def softmax_feat_bucket(feat: int) -> int:
 
 def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType) -> List[Launch]:
     """`softmax` / `log_softmax` over a row of `feat` (rows = every other element): the single-program kernel's key -
-    the rows' bucket (`bucket_of("M")`), the padded row length (`softmax_feat_bucket`), the log flag, the input's and the output's dtype;
+    the rows' bucket (`bucket_of(SOFTMAX_ROWS)`), the padded row length (`softmax_feat_bucket`), the log flag, the input's and the output's dtype;
     a row longer than the single program holds (`SOFTMAX_FUSED_MAX_FEAT`) the looped kernel's, keyed alike (workstream
     1: rows per program and warps certified per key; chantier 1: the looped kernel's tile and warps)."""
     if rows < 1:
         return []
     kernel = SOFTMAX_LOOPED if feat > SOFTMAX_FUSED_MAX_FEAT else SOFTMAX
-    return [(kernel, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(log), key_dtype_name(x), key_dtype_name(out)))]
+    return [(kernel, (bucket_of(SOFTMAX_ROWS, rows), softmax_feat_bucket(feat), bool(log), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, x: DType,
                         w: Optional[DType], b: Optional[DType], out: DType) -> List[Launch]:
     """`wrappers.native_layer_norm` over rows of `feat` (the normalized extent; every other element a row): the key -
-    the rows' bucket (`bucket_of("M")`), the padded row (`softmax_feat_bucket`: the program holds the next power of
+    the rows' bucket (`bucket_of(LAYER_NORM_ROWS)`), the padded row (`softmax_feat_bucket`: the program holds the next power of
     two, one certified entry per padding), the weight and bias flags (a bias without a weight is not applied, as the
     wrapper reads it), the statistics always saved - then the dtype tags of its tensor arguments in order: input,
     weight (the input standing in when there is none), bias (likewise), mean and inverse deviation (fp32), output."""
@@ -1150,7 +1151,7 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
     bias = bool(has_bias and has_weight)
     wt = w if has_weight else x
     bt = b if bias else x
-    return [(LAYER_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,
+    return [(LAYER_NORM, (bucket_of(LAYER_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,
                           key_dtype_name(x), key_dtype_name(wt), key_dtype_name(bt), key_dtype_name(F32), key_dtype_name(F32), key_dtype_name(out)))]
 
 
@@ -1162,7 +1163,7 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
     if rows < 1 or feat < 1:
         return []
     from nbxtensor.tensor import _saturating_cast
-    return [(RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
+    return [(RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),
                         bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(out)))]
 
 
@@ -1175,7 +1176,7 @@ def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType,
     if rows < 1 or feat < 1:
         return []
     from nbxtensor.tensor import _saturating_cast
-    return [(RESIDUAL_RMS_NORM, (bucket_of("M", rows), softmax_feat_bucket(feat), bool(has_weight),
+    return [(RESIDUAL_RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),
                                  bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(residual),
                                  key_dtype_name(w if has_weight else x), key_dtype_name(out),
                                  key_dtype_name(residual)))]
@@ -1215,13 +1216,13 @@ def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool,
 def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launch]:
     """`wrappers.mean_wrapper` / `sum_wrapper` / `amax_wrapper` over rows of `feat` (the reduced elements: one dim, a
     list flattened by `_reduce_over_dims`, or all of them; every other element a row): the key - the rows' bucket
-    (`bucket_of("M")`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
+    (`bucket_of(REDUCE_ROWS)`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
     cast) and the output's: fp32 for mean and sum (cast after; int64 for a sum of whole numbers), the input's for amax."""
     if rows < 1 or feat < 1:
         return []
     whole = kind == "sum" and x not in (DType.float16, DType.bfloat16, DType.float32, DType.float64)
     out = x if kind == "amax" else DType.int64 if whole else F32
-    return [(ROW_REDUCE[kind], (bucket_of("M", rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
+    return [(ROW_REDUCE[kind], (bucket_of(REDUCE_ROWS, rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
 
 
 def fused_moe_launches(tokens: int, top_k: int, experts: int, hidden: int, inter: int, w: DType) -> List[Launch]:
@@ -1308,14 +1309,14 @@ def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: 
 def paged_decode_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, kv: DType,
                           page_tokens: int) -> List[Launch]:
     """`attention_wrappers.paged_decode_attention`'s split launch (a decode step through the paged KV cache, the Triton
-    engine's every cached decode): keyed by the splits the longest sequence makes (`paged_decode_splits`, the replayed
-    decode's bucket too), the page, the head dims and the GQA group;
+    engine's every cached decode): keyed by the class (`bucket_of(SPLITS)`) of the splits the longest sequence
+    makes (`paged_decode_splits`, the replayed decode's bucket), the page, the head dims and the GQA group;
     Q as it arrives (rounded to the cache's dtype on load), the pools in the cache's, the tables int32, the partials
     fp32; then the shared reduce over those splits, written in the cache's dtype (the cache's decode rounds Q to it,
     `kv_cache.intercept`)."""
     f32, i32, c = key_dtype_name(F32), key_dtype_name(DType.int32), key_dtype_name(kv)
     from nbxtensor._impl.ops.paged_decode_attn import paged_decode_splits
-    return [(PAGED_DECODE, (paged_decode_splits(Tk), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
+    return [(PAGED_DECODE, (bucket_of(SPLITS, paged_decode_splits(Tk)), int(page_tokens), int(D), int(Dv), int(H) // max(1, int(Hk)),
                             key_dtype_name(q), c, c, i32, i32, f32, f32, f32)),
             decode_reduce_launch(paged_decode_splits(Tk), Dv, kv)]
 

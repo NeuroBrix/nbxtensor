@@ -19,6 +19,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import lowest
 
 
 @kernel_identity("cummax.combine")
@@ -56,7 +57,7 @@ def scan_part_max_kernel(
     mask = offset < n_elements
 
     # Load input, use -inf for masked positions
-    inp_vals = tl.load(inp + offset, mask=mask, other=float('-inf'))
+    inp_vals = tl.load(inp + offset, mask=mask, other=lowest(inp.dtype.element_ty))
     inp_vals = inp_vals.to(tl.float32)
     indices = offset
 

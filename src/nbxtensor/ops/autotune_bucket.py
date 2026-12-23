@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["NO_DEFAULT", "GEMM_ROWS", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_tops"]
+__all__ = ["NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops"]
 
 
 @dataclass(frozen=True)
@@ -62,11 +62,20 @@ _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 #: five days of certification for one launch tile. A profile without its own ladder for one of these is refused.
 NO_DEFAULT = frozenset({"elements"})
 
-#: The row count of a matrix product (matmul, addmm, the batched GEMM): the profile's ladder of this name, where one was
-#: measured, else its `M` ladder, else its `default`. It has a name of its own because the `M` ladder also classes the
-#: rows of the norms, the softmax, the row reductions and the attention: a coarser step measured on matrix products says
-#: nothing about those.
-GEMM_ROWS = "gemm_rows"
+#: The rows of one kernel family, each a dimension of its own: the profile's ladder of this name, where one was measured,
+#: else its `M` ladder, else its `default`. How far one setting serves differs from a family to the next (on Volta a
+#: LayerNorm keeps its setting over half an octave, a matrix product over an eighth), so a step measured on one says
+#: nothing about another. `M` classes the rows no family names: the group norm, a prefill's queries, the MoE pairs.
+GEMM_ROWS = "gemm_rows"                  # a matrix product: matmul, addmm, the batched GEMM
+SOFTMAX_ROWS = "softmax_rows"            # softmax and log_softmax, fused or looped
+LAYER_NORM_ROWS = "layer_norm_rows"
+RMS_NORM_ROWS = "rms_norm_rows"          # the RMS norm, alone or with its residual sum
+REDUCE_ROWS = "reduce_rows"              # sum, mean and amax over a row
+_ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDUCE_ROWS})
+
+#: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
+#: count). The profile's ladder of this name, else its `default`.
+SPLITS = "splits"
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -153,7 +162,7 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -168,7 +177,7 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
-    if rows is None and dim == GEMM_ROWS and isinstance(spec, dict):
+    if rows is None and dim in _ROWS and isinstance(spec, dict):
         rows = spec.get("M")
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
@@ -216,6 +225,13 @@ def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) ->
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The bucket a dimension's value falls in, on that dimension's ladder (the profile's, else the active one)."""
     return bucket(value, ladder_for(dim, profile))
+
+
+def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int:
+    """The last length keyed as `length` is on EVERY ladder a sequence length meets: the lowest of the tops it has there.
+    A census walking a decode takes its next step one past it, and meets every class of every ladder."""
+    tops = [bucket_of(dim, length, profile) for dim in ("M", "N", "K", *sorted(_ROWS))]
+    return max(int(length), min(tops))
 
 
 def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]] = None) -> Iterator[int]:

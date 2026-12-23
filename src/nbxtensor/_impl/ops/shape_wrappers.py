@@ -253,7 +253,7 @@ def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
         ALIGN=1 if align_corners else 0,
         BLOCK_C=BLOCK_C,
     )
-    return out32.to(inp.dtype) if inp.dtype != DType.float32 else out32
+    return out32.to(inp._dtype) if inp._dtype != DType.float32 else out32
 
 
 def copy_to(x, dtype: object) :
@@ -813,7 +813,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
             output.stride(-3) if ndim >= 3 else 0,
             output.stride(-2), output.stride(-1),
             pad_before[-1], pad_before[-2],
-            float(value),
+            _core._number(x, value),
             **_ew_meta(total), WIDE=_wide,
         )
     elif pad_len == 2:
@@ -826,7 +826,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
             x, output, total,
             in_size, out_size, batch_size,
             pad_before[-1],
-            float(value),
+            _core._number(x, value),
             **_ew_meta(total), WIDE=_wide,
         )
     else:
@@ -841,7 +841,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
         constant_pad_nd_kernel[_ew._1d_grid(total)](
             x, output, total,
             *dims_in, *dims_out, *strides, *before,
-            float(value),
+            _core._number(x, value),
             **_ew_meta(total), WIDE=_wide,
         )
 

@@ -40,6 +40,9 @@ def remainder_forward_kernel(
     if x.dtype == tl.float64:
         rest = libdevice.fmod(x, y)      # exact, with the sign of x
         result = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
+    elif x.dtype.is_int():
+        rest = x % y                   # C's, with the sign of x: the quotient in fp32 is wrong past 2^24
+        result = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
     else:
         result = x - tl.math.floor((x / y).to(tl.float32)).to(x.dtype) * y
     tl.store(output_ptr + offset, result, mask=mask)
@@ -61,6 +64,9 @@ def remainder_scalar_kernel(
     x = tl.load(x_ptr + offset, mask=mask)
     if x.dtype == tl.float64:
         rest = libdevice.fmod(x, tl.zeros_like(x) + divisor)      # exact, with the sign of x
+        result = tl.where((rest != 0) & ((rest < 0) != (divisor < 0)), rest + divisor, rest)
+    elif x.dtype.is_int():
+        rest = (x if x.dtype.is_int_signed() else x.to(tl.int64)) % divisor                   # C's, with the sign of x: the quotient in fp32 is wrong past 2^24
         result = tl.where((rest != 0) & ((rest < 0) != (divisor < 0)), rest + divisor, rest)
     else:
         result = x - tl.math.floor((x / divisor).to(tl.float32)).to(x.dtype) * divisor

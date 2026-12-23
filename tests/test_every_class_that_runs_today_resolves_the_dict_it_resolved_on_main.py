@@ -117,10 +117,11 @@ _OPEN_ROW_PER_OCTAVE = {"up_to": None, "per_octave": 4}
 
 
 #: Named, justified difference since main 6fe1f56c (card 3849, 2026-12-23): Volta's and the M4 Pro's device files state
-#: `autotune.buckets.gemm_rows`, the measured ladder of a matrix product's rows, which keyed on `M` or `default` before.
-#: Popped from now's side for these capabilities; that every class top of it was one before is held by
+#: the measured ladders of a kernel family's rows and of a decode's splits, which keyed on `M` or `default` before.
+#: Popped from now's side for these capabilities; that every class top of them was one before is held by
 #: `test_a_matrix_product_classes_its_rows_on_its_own_ladder`; nothing else may move.
-_ADDED_GEMM_ROWS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
+_ADDED_ROW_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
+_ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits")
 
 
 def _open_rows_per_octave(profile):
@@ -164,8 +165,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     if capability in _ADDED_GEMV_ROWS_CAPABILITIES:
         assert _pop(profile, ("gemv_rows", "max_rows")) == 5, capability
         assert profile.pop("gemv_rows") == {}, capability
-    if capability in _ADDED_GEMM_ROWS_CAPABILITIES:
-        assert _pop(profile, ("autotune", "buckets", "gemm_rows")), capability
+    if capability in _ADDED_ROW_LADDERS_CAPABILITIES:
+        for dim in _ROW_LADDERS:
+            assert _pop(profile, ("autotune", "buckets", dim)), (capability, dim)
     main = then["profile"]
     if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
         main = copy.deepcopy(main)

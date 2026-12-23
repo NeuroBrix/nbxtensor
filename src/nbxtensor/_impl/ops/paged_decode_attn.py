@@ -44,8 +44,8 @@ PAGED_DECODE_MAX_ROWS = 8
 
 
 def paged_decode_splits(longest: int) -> int:
-    """The splits one decode launch makes for its longest sequence - the read's grid, the autotune key's length class
-    (what a split's work depends on) and the replayed decode's bucket (`PagedKVCache.replay_key`): one rule, so
+    """The splits one decode launch makes for its longest sequence - the read's grid, what the autotune key's length
+    is a class of (`autotune_bucket.SPLITS`) and the replayed decode's bucket (`PagedKVCache.replay_key`): one rule, so
     a replayed step never meets a launch the certificate keys differently. Keyed on the length's own bucket instead,
     which moves at every token below 64, a replay recorded at one step was verified against another step's
     configuration, and the bytes differed: TinyLlama's decode stopped replaying (25 -> 135 ms a token, 2026-11-04)."""
@@ -109,7 +109,7 @@ def paged_decode_attn_split_kernel(
     lpart_ptr,       # [B*H_q, SPLIT] fp32 sum-of-exp per split
     n_seqs,          # B: the split's length is read from the device's lengths, never passed (see below)
     page_tokens,     # positions per page, a multiple of BLOCK_N
-    SPLITS,          # the grid's splits (`paged_decode_splits`): the autotune key's length class (unused in the body)
+    SPLITS,          # the class of the grid's splits (`bucket_of(SPLITS)`): the autotune key's length (unused in the body)
     sm_scale,
     H_Q,
     stride_qh,

@@ -5240,12 +5240,16 @@ def register_kernel_module_prefix(prefix: str) -> None
 ```python
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
-    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batch", "height", "width"), else exact
-    # "gemm_rows" (GEMM_ROWS): the rows of a matrix product alone; a profile without it answers by its "M" ladder, then "default"
+    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact
+    # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
+    # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
+    # answers by its "M" ladder, then "default". SPLITS "splits": a paged decode's splits, else "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the class `value` falls in on `dim`'s ladder (bucket(value, ladder_for(dim, profile)))
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the fewest `dim` that form the class whose top is `top`: bucket_of's inverse floor
+def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int
+    # the last length keyed as `length` is on every ladder a sequence length meets: a census's walk steps one past it
 ```
 
 ### `nbxtensor.ops.certified_index`: a certified file's compiled index, per memory class

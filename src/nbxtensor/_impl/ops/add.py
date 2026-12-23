@@ -78,6 +78,8 @@ def add_scalar_dev_kernel(
     mask = offset < n_elements
     if x_ptr.dtype.element_ty == tl.float64:
         s = tl.load(s_ptr).to(tl.float64) * alpha
+    elif x_ptr.dtype.element_ty.is_int():
+        s = tl.load(s_ptr).to(tl.int64) * alpha
     else:
         s = (tl.load(s_ptr).to(tl.float64) * alpha).to(tl.float32)
     x = tl.load(x_ptr + offset, mask=mask)

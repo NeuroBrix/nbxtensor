@@ -540,6 +540,8 @@ def pow_wrapper(x, exponent) :
         # general exp/log route. Measured 2026-09-20 on CUDA: x**2 by exp/log is
         # up to 15 ulps from the fp64 oracle, by multiplication within 1.
         _e = float(exponent)
+        if _core._is_whole(x) and _e >= 0 and _e == int(_e):
+            return _whole_power(x, int(_e))
         # In fp64 the multiplications stop where ATen's do (1, 2, 3, -1, -2): past them the device library's `pow`
         # is the more exact.
         _whole = _e == int(_e) if math.isfinite(_e) else False
@@ -569,6 +571,20 @@ def pow_wrapper(x, exponent) :
     return float(x) ** float(exponent)
 
 
+def _whole_power(x, exponent: int):
+    """Whole numbers to a whole power, by squarings and products of whole numbers (exact, wrapping as the dtype does)."""
+    if exponent == 0:
+        return _nt.ones_like(x)
+    out, square = None, x
+    while True:
+        if exponent & 1:
+            out = square if out is None else mul(out, square)
+        exponent >>= 1
+        if not exponent:
+            return out.clone() if out is x else out
+        square = mul(square, square)
+
+
 def clamp(x, min_val=None, max_val=None) :
     # aten::clamp.Tensor: a min/max BOUND may itself be a Tensor (e.g. Flex
     # DiT). The fused scalar kernel can't take a tensor bound, so route tensor
@@ -578,15 +594,15 @@ def clamp(x, min_val=None, max_val=None) :
         out = x
         if min_val is not None:
             out = (maximum_wrapper(out, min_val) if isinstance(min_val, Tensor)
-                   else clamp(out, min_val=float(min_val), max_val=None))
+                   else clamp(out, min_val=min_val, max_val=None))
         if max_val is not None:
             out = (minimum_wrapper(out, max_val) if isinstance(max_val, Tensor)
-                   else clamp(out, min_val=None, max_val=float(max_val)))
+                   else clamp(out, min_val=None, max_val=max_val))
         return out
     x = x.contiguous()
     output = _nt.empty_like(x)
-    _min = float(min_val) if min_val is not None else 0.0
-    _max = float(max_val) if max_val is not None else 0.0
+    _min = _core._number(x, min_val if min_val is not None else 0)
+    _max = _core._number(x, max_val if max_val is not None else 0)
     set_device(x)
     clamp_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), _min, _max,
@@ -604,6 +620,8 @@ def erf(x) :
 
 
 def floor_wrapper(x):
+    if _core._is_whole(x):
+        return x.clone()
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
@@ -612,6 +630,8 @@ def floor_wrapper(x):
 
 
 def ceil_wrapper(x):
+    if _core._is_whole(x):
+        return x.clone()
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
@@ -663,6 +683,8 @@ def round_wrapper(x, *, decimals: int = 0):
     """aten::round, half to even. `decimals` other than 0 is refused by name."""
     if decimals:
         _core.refuse_argument("round", "decimals", decimals, "the kernel rounds to whole numbers only")
+    if _core._is_whole(x):
+        return x.clone()
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
@@ -671,6 +693,8 @@ def round_wrapper(x, *, decimals: int = 0):
 
 
 def trunc_wrapper(x):
+    if _core._is_whole(x):
+        return x.clone()
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
@@ -743,30 +767,30 @@ def add(a, b, alpha: float = 1.0) :
         output = _nt.empty_like(a)
         set_device(a)
         add_bias_broadcast_kernel[_1d_grid(n)](
-            a, b, output, n, feat_dim, alpha,
+            a, b, output, n, feat_dim, _core._factor(a, alpha),
             **_ew_meta(n))
         return output
 
     sc = _core._prepare_scalar_strided(a, b)
     if sc is not None:
         x, scalar, output, n, shp, x_st, ndim = sc
-        add_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, float(scalar) * alpha, shp, x_st,
+        add_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._number(x, scalar) * _core._factor(x, alpha), shp, x_st,
                                                   **_ew_meta(n), NDIM=ndim)
         return output
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
-        add_strided_nd_kernel[_1d_grid(n)](a, b, output, n, alpha, shp, a_st, b_st,
+        add_strided_nd_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), shp, a_st, b_st,
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
     if scalar == "dev":
-        add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, float(alpha), **_ew_meta(n))
+        add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, _core._number(a, alpha), **_ew_meta(n))
     elif scalar:
-        add_scalar_kernel[_1d_grid(n)](a, output, n, float(b) * alpha, **_ew_meta(n))
+        add_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b) * _core._factor(a, alpha), **_ew_meta(n))
     else:
-        add_forward_kernel[_1d_grid(n)](a, b, output, n, alpha, **_ew_meta(n))
+        add_forward_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), **_ew_meta(n))
     return output
 
 
@@ -827,7 +851,7 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     n = target.numel()
     set_device(target)
     add_forward_kernel[_1d_grid(n)](
-        target, other, target, n, alpha,
+        target, other, target, n, _core._factor(target, alpha),
         **_ew_meta(n))
     return target
 
@@ -890,7 +914,7 @@ def mul(a, b) :
     sc = _core._prepare_scalar_strided(a, b)
     if sc is not None:
         x, scalar, output, n, shp, x_st, ndim = sc
-        mul_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, float(scalar), shp, x_st,
+        mul_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._number(x, scalar), shp, x_st,
                                                   **_ew_meta(n), NDIM=ndim)
         return output
     strided = _core._prepare_binary_strided(a, b)
@@ -905,7 +929,7 @@ def mul(a, b) :
         mul_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
         # Contract: tensor is always `a`, scalar is always `b`
-        mul_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        mul_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         mul_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -951,17 +975,17 @@ def sub(a, b, alpha: float = 1.0) :
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
-        sub_strided_nd_kernel[_1d_grid(n)](a, b, output, n, alpha, shp, a_st, b_st,
+        sub_strided_nd_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), shp, a_st, b_st,
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":
-        add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, -float(alpha), **_ew_meta(n))
+        add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, -_core._number(a, alpha), **_ew_meta(n))
     elif scalar:
-        add_scalar_kernel[_1d_grid(n)](a, output, n, -float(b) * alpha, **_ew_meta(n))
+        add_scalar_kernel[_1d_grid(n)](a, output, n, -_core._number(a, b) * _core._factor(a, alpha), **_ew_meta(n))
     else:
-        sub_forward_kernel[_1d_grid(n)](a, b, output, n, alpha, **_ew_meta(n))
+        sub_forward_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), **_ew_meta(n))
     return output
 
 
@@ -973,7 +997,7 @@ def rsub(a, b, alpha=1) :
         return sub(b, a)
     a, _, _, n, dev_ctx, _ = _core._prepare_binary(a.to(_core._result_dtype(a, b)), a)  # just prepare a
     output = _nt.empty_like(a)
-    rsub_forward_kernel[_1d_grid(n)](a, output, n, float(_core._to_scalar(b)), **_ew_meta(n))
+    rsub_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, _core._to_scalar(b)), **_ew_meta(n))
     return output
 
 
@@ -983,7 +1007,7 @@ def maximum_wrapper(a, b) :
         b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
     if scalar:
         # scalar maximum: clamp_min
-        clamp_min_forward_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        clamp_min_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         maximum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -997,7 +1021,7 @@ def minimum_wrapper(a, b) :
         minimum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     else:
         # scalar minimum: clamp(max=b)
-        clamp_forward_kernel[_1d_grid(n)](a, output, n, 0.0, float(b), has_min=False, has_max=True, **_ew_meta(n))
+        clamp_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, 0), _core._number(a, b), has_min=False, has_max=True, **_ew_meta(n))
     return output
 
 
@@ -1010,7 +1034,7 @@ def gt(a, b) :
         return lt(b, a)   # a Python scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        gt_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         gt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1021,7 +1045,7 @@ def ge(a, b) :
         return le(b, a)   # a Python scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        ge_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         ge_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1032,7 +1056,7 @@ def lt(a, b) :
         return gt(b, a)   # a Python scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        lt_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         lt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1041,7 +1065,7 @@ def lt(a, b) :
 def eq(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        eq_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        eq_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         eq_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1050,7 +1074,7 @@ def eq(a, b) :
 def ne(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        ne_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        ne_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         ne_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1353,7 +1377,7 @@ def le(a, b) :
         return ge(b, a)   # a Python scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        le_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        le_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         le_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1376,7 +1400,7 @@ def remainder_wrapper(a, b) :
     if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
         b, scalar = _core._to_scalar(b), True
     if scalar:
-        remainder_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        remainder_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
     else:
         remainder_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1443,6 +1467,8 @@ def nan_to_num_wrapper(x, nan: float = 0.0,
                        neginf: float = -3.4028235e+38, inplace: bool = False) :
     """`inplace`: write over a contiguous `x` (an element-wise map: each element read once, then written) - the math
     attention's probabilities, whose copy was one more [B*H, Tq, Tk] buffer at its peak."""
+    if not x.is_floating_point():
+        return x if inplace else x.clone()          # a whole number is never nan nor infinite
     x = x.contiguous()
     output = x if inplace else _nt.empty_like(x)
     set_device(x)
@@ -1457,7 +1483,7 @@ def threshold_wrapper(x, threshold: float, value: float) :
     output = _nt.empty_like(x)
     set_device(x)
     threshold_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), threshold, value,
+        x, output, x.numel(), _core._number(x, threshold), _core._number(x, value),
         **_ew_meta(x.numel()))
     return output
 
@@ -1489,7 +1515,7 @@ def addcmul_wrapper(input, tensor1,
     output = _nt.empty_like(input)
     set_device(input)
     addcmul_forward_kernel[_1d_grid(input.numel())](
-        input, tensor1, tensor2, output, input.numel(), value,
+        input, tensor1, tensor2, output, input.numel(), _core._factor(input, value),
         **_ew_meta(input.numel()))
     return output
 
@@ -1803,7 +1829,7 @@ def sort_wrapper(x, dim: int = -1,
     for b in range(m):
         for p in range(n_passes):
             row = global_hist[b, p]
-            cs = _red.cumsum_wrapper(row, dim=0)
+            cs = _red.cumsum_wrapper(row, dim=0, dtype=DType.int32)          # the count of one row's elements
             hist_cumsum[b, p] = cs - row
     ex_cumsum = hist_cumsum.to(DType.int32)
 
@@ -1934,7 +1960,7 @@ def clamp_min_wrapper(x, min_val) :
     x = x.contiguous()
     output = _nt.empty_like(x)
     set_device(x)
-    clamp_min_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), float(min_val), **_ew_meta(x.numel()))
+    clamp_min_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), _core._number(x, min_val), **_ew_meta(x.numel()))
     return output
 
 
@@ -1955,6 +1981,11 @@ def topk_wrapper(x, k: int, dim: int = -1,
     if dim < 0:
         dim = dim + x.ndim
     assert dim == x.ndim - 1, "topk currently supports last dim only"
+
+    if _core._is_whole(x):
+        # whole numbers go through the radix sort, which orders them by their bits: the kernels below compare in fp32
+        values, indices = sort_wrapper(x, dim, descending=largest)
+        return values.narrow(dim, 0, k).contiguous(), indices.narrow(dim, 0, k).contiguous()
 
     # The kernels read the input in its own dtype (`_get_finfo_val` has the fp16, bf16 and fp32 limits) and compare
     # in float32: a float32 input is never narrowed (rounded through float16 it lost its values, past 65504 became
@@ -2049,13 +2080,14 @@ def trace_wrapper(x) :
     """Sum of diagonal elements."""
     assert x.ndim >= 2
     n = min(x.shape[-2], x.shape[-1])
-    out = _nt.empty(1, dtype=DType.float32, device=x.device)
+    carried = _core._sum_accumulator(x)
+    out = _nt.empty(1, dtype=carried, device=x.device)
     set_device(x.contiguous())
     trace_kernel[(1,)](
         x.contiguous(), out, n,
         x.stride(-2), x.stride(-1),
         BLOCK_SIZE=triton.next_power_of_2(n))
-    return out.squeeze().to(x.dtype)
+    return out.squeeze().to(x.dtype if x.is_floating_point() else carried)
 
 
 def _select_draw_device(device) -> None:

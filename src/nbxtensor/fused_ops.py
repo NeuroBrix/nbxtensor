@@ -82,7 +82,7 @@ def fused_residual_rms_norm(
         res_out_2d,
         batch_dim,
         feat_dim,
-        _lk.bucket_of("M", batch_dim),
+        _lk.bucket_of(_lk.RMS_NORM_ROWS, batch_dim),
         _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0),
         x_2d.stride(1),

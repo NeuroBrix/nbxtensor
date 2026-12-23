@@ -23,7 +23,7 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name, storage_dtype
+from nbxtensor.dtype.itemsize import canonical_name, kind, storage_dtype
 from nbxtensor.dtype.promotion import binary_result, float_math_input, scalar_result, zero_dim_result
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
@@ -419,6 +419,39 @@ def _is_scalar(x):
     if hasattr(x, 'ndim') and x.ndim == 0:
         return True
     return False
+
+
+def _accumulator(x):
+    """The dtype a reduction of `x` accumulates in: float64 for a float64 `x`, float32 for every other."""
+    return DType.float64 if x._dtype == DType.float64 else DType.float32
+
+
+def _sum_accumulator(x):
+    """The dtype a sum or a scan of `x` carries its partial sums in: whole numbers stay whole (a float32 sum of integers is
+    wrong past 2^24), a float64 `x` stays float64, every other float is summed in float32."""
+    return _accumulator(x) if x.is_floating_point() else DType.int64
+
+
+def _is_whole(t) -> bool:
+    """Whether `t` holds whole numbers (int or uint; a bool is neither)."""
+    return kind(canonical_name(t._dtype)) in ("int", "uint")
+
+
+def _is_whole_or_bool(t) -> bool:
+    return _is_whole(t) or t._dtype == DType.bool_
+
+
+def _number(t, v):
+    """The number `v` as a kernel over `t`'s elements takes it: whole beside whole numbers (as fp32 it was wrong past
+    2^24), a float otherwise."""
+    if _is_whole(t) and v == v and abs(v) != float("inf") and v == int(v):
+        return int(v)
+    return float(v)
+
+
+def _factor(t, alpha):
+    """The factor `alpha` of an `alpha * tensor`: whole beside whole numbers, as it was given beside floats."""
+    return _number(t, alpha) if _is_whole(t) else alpha
 
 
 def _ensure_cuda(t):

@@ -28,6 +28,24 @@ def accumulator_dtype(dtype: tl.dtype) -> tl.dtype:
     return tl.float64 if dtype == tl.float64 else tl.float32
 
 
+@tl.constexpr
+def lowest(dtype: tl.dtype):
+    """The value no element of `dtype` is under: what a maximum starts from (-inf names no whole number)."""
+    if not dtype.is_int():
+        return float('-inf')
+    bits = dtype.primitive_bitwidth
+    return 0 if bits == 1 or dtype.is_int_unsigned() else -(1 << (bits - 1))
+
+
+@tl.constexpr
+def highest(dtype: tl.dtype):
+    """The value no element of `dtype` is over: what a minimum starts from."""
+    if not dtype.is_int():
+        return float('inf')
+    bits = dtype.primitive_bitwidth
+    return (1 << bits) - 1 if bits == 1 or dtype.is_int_unsigned() else (1 << (bits - 1)) - 1
+
+
 @kernel_identity("common.sigmoid")
 @triton.jit
 def sigmoid(x):

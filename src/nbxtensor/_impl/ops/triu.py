@@ -35,8 +35,8 @@ def triu_kernel(
         n_mask = cols < N
         mask = m_mask & n_mask
 
-        x = tl.load(X + cols, mask, other=0.0)
-        y = tl.where(row + diagonal <= cols, x, 0.0)
+        x = tl.load(X + cols, mask, other=0)
+        y = tl.where(row + diagonal <= cols, x, 0)
         tl.store(Y + cols, y, mask=mask)
 
 
@@ -62,8 +62,8 @@ def triu_batch_kernel(
     cols = mn_id * MN_BLOCK_SIZE + tl.arange(0, MN_BLOCK_SIZE)[None, :]
     mn_mask = cols < MN
     mask = batch_mask & mn_mask
-    x = tl.load(X + cols, mask, other=0.0)
+    x = tl.load(X + cols, mask, other=0)
     m = cols // N
     n = cols % N
-    y = tl.where(m + diagonal <= n, x, 0.0)
+    y = tl.where(m + diagonal <= n, x, 0)
     tl.store(Y + cols, y, mask=mask)

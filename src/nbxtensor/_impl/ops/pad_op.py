@@ -15,7 +15,7 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
-from nbxtensor._impl.ops.ew_synthetic import reach  # noqa: E402  helpers of the synthetic recipes
+from nbxtensor._impl.ops.ew_synthetic import _INT_TYPES, reach  # noqa: E402  helpers of the synthetic recipes
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
@@ -46,6 +46,13 @@ def _cover(S, dims, n):
         dims[i][1] = S.int(name, max(dims[i][1], -(-n // rest)))
         break
     return dims
+
+
+def _with_value(S, args):
+    """`args` with the pad's value where it is whole (a pad of whole numbers): a number, never a size."""
+    if str(S.spec["pad_value"][0]) in _INT_TYPES:
+        args["pad_value"] = S.int("pad_value", 3)
+    return args
 
 
 def _pad_nd_dims(S):
@@ -117,7 +124,7 @@ def _pad_2d_recipe(S):
     live = (ih >= 0) & (ih < in_h) & (iw >= 0) & (iw < in_w) & (nc < planes)
     ext = reach((nc * in_h * in_w + ih * in_w + iw)[live])
     args.update(x_ptr=S.buf("x_ptr", ext), output_ptr=S.buf("output_ptr", n))
-    return args, None
+    return _with_value(S, args), None
 
 
 _pad_2d_recipe.count = "total"
@@ -182,8 +189,8 @@ def _pad_1d_recipe(S):
     b, i = off // out_size, off % out_size - pad_left
     live = (i >= 0) & (i < in_size) & (b < batch)
     ext = reach((b * in_size + i)[live])
-    return ({"total": n, "in_size": in_size, "out_size": out_size, "batch_size": batch, "pad_left": pad_left,
-             "x_ptr": S.buf("x_ptr", ext), "output_ptr": S.buf("output_ptr", n)}, None)
+    return _with_value(S, {"total": n, "in_size": in_size, "out_size": out_size, "batch_size": batch, "pad_left": pad_left,
+                           "x_ptr": S.buf("x_ptr", ext), "output_ptr": S.buf("output_ptr", n)}), None
 
 
 _pad_1d_recipe.count = "total"
@@ -237,7 +244,7 @@ def _pad_nd_recipe(S):
         live &= (i[k] >= 0) & (i[k] < ins[k])
     ext = reach((sum(i[k] * xs[k] for k in range(5)))[live])
     args.update(x_ptr=S.buf("x_ptr", ext), output_ptr=S.buf("output_ptr", S.n))
-    return args, None
+    return _with_value(S, args), None
 
 
 _pad_nd_recipe.count = "total"

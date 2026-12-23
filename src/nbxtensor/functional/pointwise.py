@@ -367,8 +367,11 @@ def clip(input, min=None, max=None, *, out=None):
 
 def nan_to_num(input, nan=0.0, posinf=None, neginf=None, *, out=None):
     """NaN replaced by `nan`, +inf by `posinf` and -inf by `neginf`; a bound left None is the largest (or lowest)
-    finite value of the input's dtype, as torch's (op `nan_to_num`)."""
+    finite value of the input's dtype, as torch's; whole numbers, which hold neither, come back unchanged
+    (op `nan_to_num`)."""
     _refuse("nan_to_num", out=out)
+    if not input.is_floating_point():
+        return input.clone()
     if posinf is None or neginf is None:
         from nbxtensor.dtype.itemsize import finfo
         info = finfo(input.nbx_dtype)

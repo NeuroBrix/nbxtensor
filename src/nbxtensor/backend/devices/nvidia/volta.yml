@@ -199,17 +199,40 @@ autotune:
     # gemm_rows - the rows of a matrix product alone (matmul, addmm, batched GEMM); `M` above also classes norms, softmax
     # and row reductions, which these measurements say nothing about. Its tops are tops of `M`: a proof made there serves.
     # From 64 rows a product runs on the matrix unit, and what a class decides is which of its two tiles runs (rows of 64
-    # or of 128): the better one changes with the remainder of the rows by 128. Measured on V100-SXM2 2026-12-23, fp16,
-    # both tiles timed twice at 108 and 124 row counts, one pass choosing and the other judging, at N x K = 3 584 x 3 584
-    # and 512 x 3 584: an eighth of an octave to 8 192 rows and a quarter above lose -0.05 % in the mean, 0.0 % at the
-    # 95th percentile, 15.9 % at worst on a launch of 0.6 ms (one tile timed twice: 24 and 27 % at the 95th percentile).
-    # The 5 866 stored proofs that timed both tiles say 0.7 % in the mean and 4.1 % at the 95th percentile.
-    # A quarter from 1 024 rows loses 15 % at the 95th percentile of the narrower product, half an octave 18 %.
+    # or of 128). Measured on V100-SXM2 2026-12-23, fp16, the stream held so that only the kernel is timed (one tile timed
+    # twice differs by 0.1 %), both tiles at every top of `M`, one round choosing and the other judging: 124 row counts at
+    # N x K = 512 x 3 584, 108 at 3 584 x 3 584, 92 at 18 944 x 3 584. An eighth of an octave to 8 192 rows and a quarter
+    # above lose 0.2, 0.0 and 0.0 % in the mean and more than 3 % at one length, 5 760 rows of the narrowest product (18.7 %),
+    # which no container forms. A quarter from 1 024 rows loses 14 % at the 95th percentile of that product, half an octave
+    # 19 %.
     gemm_rows:
       - {up_to: 64, step: 8}
       - {up_to: 256, step: 16}
       - {up_to: 8192, per_octave: 8}
       - {up_to: null, per_octave: 4}
+    # The rows of the norms, the softmax and the row reductions, each kernel its own class width: the widest whose worst loss
+    # stays under 3 %. Same timer, card and two rounds as above, 15 row counts from 36 to 32 768 each (one setting timed twice:
+    # 0.1 to 0.2 % in the median, 1.0 % at most). Worst loss, class an octave / half / quarter: LayerNorm (rows of 1 024) 5.6 /
+    # 0.0 / 0.0 %; RMS norm (128) 5.5 / 2.1 / 0.7 % (the quarter: the half is within a point of the bound on fifteen lengths);
+    # softmax (64) 13.2 / 7.9 / 2.8 %; sum (8) 9.6 / 4.3 / 2.1 %. Every top is a top of `M`. The group norm, a prefill's queries and the MoE pairs were not measured and keep `M`.
+    layer_norm_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 2}
+    rms_norm_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 4}
+    softmax_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 4}
+    reduce_rows:
+      - {up_to: 32, step: 8}
+      - {up_to: null, per_octave: 4}
+    # splits - the splits a paged decode cuts its longest sequence into (one per 256 positions, 64 at most): an eighth of an
+    # octave, exact to 16. Same timer, 72 keys (head 128, 4 to 16 query heads a key head): 1.1 % at worst, 0.1 % in the
+    # mean; a quarter loses 22 %, an octave 42 %.
+    splits:
+      - {up_to: 8, step: 1}
+      - {up_to: null, per_octave: 8}
     # elements - an element-wise launch's element count (`kernels/ops/elementwise_launch.py`): FOUR classes. Measured
     # 2026-10-23 on V100-SXM2 (benchmark records, 8 operations x fp32/fp16 x
     # 15 tiles x warps): at or under 65 536 elements the launch dominates (13 us whatever the tile); at 1 M the

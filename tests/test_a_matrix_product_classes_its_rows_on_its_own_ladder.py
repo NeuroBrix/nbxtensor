@@ -63,6 +63,44 @@ def test_the_launch_and_the_drawn_row_count_meet_in_one_class(name):
                     assert LK.mm_launches(drawn, 3072, 1024, half, half, False) == formed
 
 
+VOLTA_ROWS = {B.LAYER_NORM_ROWS: 26, B.RMS_NORM_ROWS: 48, B.SOFTMAX_ROWS: 48, B.REDUCE_ROWS: 48}
+
+
+@pytest.mark.parametrize("dim, classes", VOLTA_ROWS.items())
+def test_the_rows_of_a_norm_a_softmax_and_a_reduction_have_tops_of_the_m_ladder(dim, classes):
+    p = _profile("nvidia/volta")
+    tops = _tops(dim, p, 65536)
+    assert set(_tops(dim, p)) <= set(_tops("M", p)) and len(tops) == classes
+
+
+def test_the_splits_of_a_decode_are_exact_to_sixteen_then_an_eighth_of_an_octave():
+    p = _profile("nvidia/volta")
+    assert _tops(B.SPLITS, p, 64) == [*range(1, 17), *range(18, 33, 2), *range(36, 65, 4)]
+
+
+def test_each_row_kernel_is_keyed_on_the_ladder_of_its_name():
+    """33 rows: 40 on `M`, 48 at half an octave; 33 splits: 36 - and the group norm stays on `M`."""
+    f, w = DType.float32, DType.float32
+    with tuning.bind_hardware_file(DEVICES / "nvidia/volta.yml"):
+        assert LK.layer_norm_launches(33, 64, True, True, f, w, w, f)[0][1][0] == 48
+        assert LK.rms_norm_launches(70, 64, True, f, w, f)[0][1][0] == 80
+        assert LK.softmax_launches(1100, 64, False, f, f)[0][1][0] == 1280
+        assert LK.row_reduce_launches("sum", 1100, 64, f)[0][1][0] == 1280
+        assert LK.group_norm_launches(35, 32, 64, 32, True, True, f, w, w)[0][1][0] == B.bucket_of("M", 1120) == 1152
+        assert LK.paged_decode_launches(8, 2, 33 * 256, 64, 64, f, DType.float16, 64)[0][1][0] == 36
+        assert LK.paged_decode_launches(8, 2, 33 * 256, 64, 64, f, DType.float16, 64)[1][1][0] == 33
+
+
+def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
+    p = _profile("nvidia/volta")
+    dims = ("M", "N", "K", B.GEMM_ROWS, *VOLTA_ROWS)
+    met, n, steps = set(), 1, 0
+    while n <= 9000:
+        met |= {(d, B.bucket_of(d, n, p)) for d in dims}
+        n, steps = B.class_end(n, p) + 1, steps + 1
+    assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(1, 9001)} <= met and steps < 200
+
+
 def test_no_other_kernel_reads_the_products_ladder():
     p = _profile("apple/apple_m4_pro")
     assert B.bucket_of("M", 3000, p) == 3072 and B.bucket_of(B.GEMM_ROWS, 3000, p) == 4096

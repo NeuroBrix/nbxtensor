@@ -331,14 +331,14 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=_accumulator(x), device=x.device)
+    output = _nt.empty(batch_dim, dtype=_core._accumulator(x), device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
     set_device(x_2d)
     mean_forward_kernel[grid](
         x_2d, output,
-        batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        batch_dim, feat_dim, _lk.bucket_of(_lk.REDUCE_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
     )
 
@@ -399,14 +399,14 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=_sum_accumulator(x), device=x.device)
+    output = _nt.empty(batch_dim, dtype=_core._sum_accumulator(x), device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
     set_device(x_2d)
     sum_forward_kernel[grid](
         x_2d, output,
-        batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        batch_dim, feat_dim, _lk.bucket_of(_lk.REDUCE_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
     )
 
@@ -446,7 +446,7 @@ def amax_wrapper(x, dim=None, keepdim=False) :
     set_device(x_2d)
     amax_forward_kernel[grid](
         x_2d, output,
-        batch_dim, feat_dim, _lk.bucket_of("M", batch_dim), _lk.softmax_feat_bucket(feat_dim),
+        batch_dim, feat_dim, _lk.bucket_of(_lk.REDUCE_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
     )
 
@@ -483,9 +483,9 @@ def argmax_wrapper(x, dim=None, keepdim=False) :
         dim = dim % x.ndim
         N = x.shape[dim]
         M = x.numel() // N
-        x = x.contiguous()
         shape_list = list(x.shape)
         shape_list[dim] = 1
+        x = x.movedim(dim, -1).contiguous()          # the kernel reads the reduced axis last
         out_index = _nt.empty(shape_list, dtype=DType.int64, device=x.device)
         if not keepdim:
             out_index = out_index.squeeze(dim)
@@ -556,7 +556,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
     `dtype` mirrors aten::cumsum's dtype kwarg (vendor cu_seqlens passes
     int32): per ATen semantics the INPUT is cast to `dtype` BEFORE
     accumulation. Accepted as string or DType; unknown strings raise
-    (ZERO FALLBACK)."""
+    (ZERO FALLBACK). Without it, whole numbers and booleans give int64, as torch's."""
     _out_dtype = dtype
     if isinstance(_out_dtype, str):
         _name = _out_dtype.replace("torch.", "")
@@ -565,6 +565,8 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
             raise RuntimeError(
                 f"ZERO FALLBACK: cumsum dtype '{dtype}' is not a known "
                 f"DType.")
+    if _out_dtype is None and _core._is_whole_or_bool(x):
+        _out_dtype = DType.int64
     if _out_dtype is not None and x.dtype != _out_dtype:
         x = x.to(_out_dtype)
     dim = dim % x.ndim
@@ -587,7 +589,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
         row_in = x_2d[row]
         row_out = output_2d[row]
         part_num = triton.cdiv(scan_size, BLOCK_SIZE)
-        partial_sum = _nt.empty(part_num, dtype=_sum_accumulator(x), device=x.device)
+        partial_sum = _nt.empty(part_num, dtype=_core._sum_accumulator(x), device=x.device)
 
         set_device(row_in)
         scan_part_sum_kernel[(part_num,)](
@@ -612,6 +614,8 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
 
 def all_wrapper(x, dim=None, keepdim=False) :
     """Test if all elements are non-zero. Two-pass global reduction."""
+    if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
+        return all_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
     import math
     x = x.contiguous()
     if dim is None:
@@ -648,6 +652,8 @@ def all_wrapper(x, dim=None, keepdim=False) :
 
 def any_wrapper(x, dim=None, keepdim=False) :
     """Test if any element is non-zero. Two-pass global reduction."""
+    if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
+        return any_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
     import math
     x = x.contiguous()
     if dim is None:
@@ -740,17 +746,6 @@ def _spread_over(dim, correction):
     return dim, 1 if correction is None else correction
 
 
-def _accumulator(x):
-    """The dtype a reduction of `x` accumulates in: float64 for a float64 `x`, float32 for every other."""
-    return DType.float64 if x._dtype == DType.float64 else DType.float32
-
-
-def _sum_accumulator(x):
-    """The dtype a sum or a scan of `x` carries its partial sums in: whole numbers stay whole (a float32 sum of integers is
-    wrong past 2^24), a float64 `x` stays float64, every other float is summed in float32."""
-    return _accumulator(x) if x.is_floating_point() else DType.int64
-
-
 def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Standard deviation. Global (map-reduce), single-dim, or multi-dim (the
     reduced dims are flattened to one axis so the correction divides by the
@@ -787,7 +782,7 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(M, N)
-        out_flat = _nt.empty(M, dtype=_accumulator(x), device=x.device)
+        out_flat = _nt.empty(M, dtype=_core._accumulator(x), device=x.device)
         grid, _bm, _bn = _ew._reduction_tile(M)
         set_device(x_2d)
         std_dim_kernel[grid](

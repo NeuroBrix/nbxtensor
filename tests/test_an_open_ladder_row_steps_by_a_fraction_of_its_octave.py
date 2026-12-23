@@ -78,7 +78,7 @@ def test_a_row_that_cannot_be_cut_in_whole_octave_steps_is_refused_by_name(rows,
         B.parse_ladder(rows)
 
 
-def test_every_shipped_profile_parses_and_its_open_rows_are_quarter_octaves():
+def test_every_shipped_profile_parses_and_its_open_rows_step_by_a_fraction_of_an_octave():
     from pathlib import Path
 
     import yaml
@@ -91,6 +91,6 @@ def test_every_shipped_profile_parses_and_its_open_rows_are_quarter_octaves():
                 continue
             lad = B.parse_ladder(rows)
             if lad and lad[-1][0] is None:
-                assert isinstance(lad[-1][1], B.PerOctave) and lad[-1][1].n == 4, (path.name, dim, lad[-1])
+                assert isinstance(lad[-1][1], B.PerOctave) and lad[-1][1].n in (1, 2, 4, 8), (path.name, dim, lad[-1])
                 seen += 1
     assert seen >= 90, seen
