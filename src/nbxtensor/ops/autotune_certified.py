@@ -35,7 +35,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 import logging
 from nbxtensor.errors import UnreadableKey, KeyNotCertified
 
-__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "restamp", "enabled", "active_profile", "directory", "file_for",
+__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "document_text", "write_document", "restamp", "enabled", "active_profile", "directory", "file_for",
            "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
            "parse_key", "describe_key", "proof_memory_gb", "refused_path", "read_refused", "size_refused",
            "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",
@@ -118,6 +118,31 @@ def format_for(entries: Dict[str, Dict]) -> str:
     return FORMAT
 
 
+def document_text(doc: Dict[str, Any]) -> str:
+    """The text of a certified table: one line for each key of its `entries`, one for each other member, so a change
+    of a key is a change of one line."""
+    def line(value: Any) -> str:
+        return json.dumps(value, separators=(",", ":"), default=str)
+
+    def member(name: str, value: Any) -> str:
+        if name != "entries" or not value:
+            return f" {json.dumps(name)}: {line(value)}"
+        return ' "entries": {\n' + ",\n".join(f"  {json.dumps(key)}: {line(entry)}" for key, entry in value.items()) + "\n }"
+    return "{\n" + ",\n".join(member(name, value) for name, value in doc.items()) + "\n}\n"
+
+
+def write_document(path: Path, doc: Dict[str, Any]) -> None:
+    """The one writer of a certified table: `document_text` written beside `path` and renamed over it, so a write cut
+    short leaves the table as it was."""
+    path = Path(path)
+    beside = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        beside.write_text(document_text(doc), encoding="utf-8", newline="\n")
+        os.replace(beside, path)
+    finally:
+        beside.unlink(missing_ok=True)
+
+
 def restamp(path: Path) -> Optional[str]:
     """Repair a file's format claim to what its entries satisfy, entries
     untouched. Returns the new format when it changed, None otherwise."""
@@ -126,9 +151,7 @@ def restamp(path: Path) -> Optional[str]:
     if doc.get("format") == want:
         return None
     doc["format"] = want
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-    os.replace(tmp, path)
+    write_document(path, doc)
     return want
 
 
