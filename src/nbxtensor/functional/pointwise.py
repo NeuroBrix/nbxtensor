@@ -9,8 +9,8 @@ from nbxtensor.functional._door import _op, _refuse
 __all__ = ["abs", "add", "addcdiv", "addcmul", "angle", "bitwise_and", "bitwise_left_shift", "bitwise_not",
            "bitwise_or", "bitwise_right_shift", "bucketize", "ceil", "clamp", "clip", "complex", "cos", "div", "eq",
            "erf", "exp", "exp2", "fill_where", "floor", "floor_divide", "ge", "gt", "imag", "isfinite", "isin", "isinf",
-           "isnan", "le", "lerp", "log", "logical_and", "logical_not", "logical_or", "logical_xor", "lt", "maximum",
-           "minimum", "mul", "nan_to_num", "ne", "neg", "pow", "real", "reciprocal", "remainder", "round", "rsqrt",
+           "isnan", "le", "lerp", "log", "log10", "log2", "logical_and", "logical_not", "logical_or", "logical_xor", "lt",
+           "maximum", "minimum", "mul", "nan_to_num", "ne", "neg", "pow", "real", "reciprocal", "remainder", "round", "rsqrt",
            "sigmoid", "sin", "sqrt", "sub", "sub_from", "tan", "tanh", "trunc", "view_as_complex", "view_as_real"]
 
 
@@ -94,6 +94,18 @@ def log(input, *, out=None):
     """The natural logarithm, element-wise (op `log`)."""
     _refuse("log", out=out)
     return _op("log")(input)
+
+
+def log10(input, *, out=None):
+    """The base-10 logarithm, element-wise (op `log10`)."""
+    _refuse("log10", out=out)
+    return _op("log10")(input)
+
+
+def log2(input, *, out=None):
+    """The base-2 logarithm, element-wise (op `log2`)."""
+    _refuse("log2", out=out)
+    return _op("log2")(input)
 
 
 def logical_not(input, *, out=None):

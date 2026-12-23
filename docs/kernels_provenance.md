@@ -112,8 +112,10 @@ Counts: A=8 B=77 C=0 UNSURE=16; 1 file waits on card 569. No file is class C: no
 ## Files that mention an upstream name and are not kernels (no header to set)
 
 - `CHANGELOG.md`
+- `README.md`
 - `THIRD_PARTY_NOTICES.md`
 - `docs/API.md`
+- `docs/history/ENGINE_SLIM.md`
 - `src/nbxtensor/backend/devices/amd/cdna.yml`
 - `src/nbxtensor/backend/devices/amd/cdna2.yml`
 - `src/nbxtensor/backend/devices/amd/cdna3.yml`

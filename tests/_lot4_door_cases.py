@@ -26,6 +26,8 @@ CASES = [
     ("isinf", "M.isinf(M.div(a, b))", {"a": ("f32", (12,)), "b": ("i64", (12,), 0, 2)}),
     ("isnan", "M.isnan(M.sqrt(a))", {"a": ("f32", (12,))}),
     ("log", "M.log(a)", {"a": ("pos", (4, 4))}),
+    ("log10", "M.log10(a)", {"a": ("pos", (4, 4))}),
+    ("log2", "M.log2(a)", {"a": ("pos", (4, 4))}),
     ("logical_not", "M.logical_not(a)", {"a": ("i64", (10,), -1, 2)}),
     ("neg", "M.neg(a)", {"a": ("f32", (4, 4))}),
     ("reciprocal", "M.reciprocal(a)", {"a": ("pos", (4, 4))}),

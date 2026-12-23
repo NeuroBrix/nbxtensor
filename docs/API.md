@@ -107,6 +107,10 @@ def lerp(input, end, weight, *, out=None)
     # input + weight * (end - input) (op `lerp`).
 def log(input, *, out=None)
     # The natural logarithm, element-wise (op `log`).
+def log10(input, *, out=None)
+    # The base-10 logarithm, element-wise (op `log10`).
+def log2(input, *, out=None)
+    # The base-2 logarithm, element-wise (op `log2`).
 def logical_and(input, other, *, out=None)
     # Both entries non-zero (op `logical_and`).
 def logical_not(input, *, out=None)
@@ -1275,7 +1279,7 @@ floor, floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather,
 group_norm, group_norm_apply, group_norm_statistics, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
 index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf, isnan, istft,
 item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace, log,
-log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt, masked_fill,
+log10, log2, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt, masked_fill,
 masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d, max_pool3d_with_indices, maximum, mean,
 min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul, multinomial, mv, nan_to_num, narrow, native_batch_norm,
 native_dropout, native_group_norm, native_layer_norm, ne, neg, new_empty, new_ones, new_zeros, nll_loss, norm, normal,
@@ -2151,6 +2155,8 @@ def rsqrt(x)
 def sqrt_wrapper(x)
 def abs_wrapper(x)
 def log_wrapper(x)
+def log2_wrapper(x)
+def log10_wrapper(x)
 def reciprocal(x)
 def pow_wrapper(x, exponent)
 def clamp(x, min_val=None, max_val=None)
@@ -3436,6 +3442,18 @@ def linspace_kernel(out_ptr, out_stride0, start, mid, end, step_size, steps, BLO
 
 ```python
 def log_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
+```
+
+`nbxtensor.ops.log10`
+
+```python
+def log10_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
+```
+
+`nbxtensor.ops.log2`
+
+```python
+def log2_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
 ```
 
 `nbxtensor.ops.log_sigmoid`

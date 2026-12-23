@@ -788,6 +788,8 @@ def _build_op_map() -> Dict[str, Callable]:
         "sqrt": _nbx_elementwise_wrappers.sqrt_wrapper,
         "abs": _nbx_elementwise_wrappers.abs_wrapper,
         "log": _nbx_elementwise_wrappers.log_wrapper,
+        "log2": _nbx_elementwise_wrappers.log2_wrapper,
+        "log10": _nbx_elementwise_wrappers.log10_wrapper,
         "reciprocal": _nbx_elementwise_wrappers.reciprocal,
         "pow": _nbx_elementwise_wrappers.pow_wrapper,
         "clamp": _nbx_elementwise_wrappers.clamp,
