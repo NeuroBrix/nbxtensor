@@ -47,6 +47,38 @@ def test_the_layout_operations():
     assert E("aten::add.Tensor", (x, x), {"alpha": 2})[1, 1] == 15
 
 
+def test_an_array_of_no_dimension_never_widens_one_that_has_some():
+    x, point = np.arange(4, dtype=np.float32), np.array(3.0)
+    for op in ("add", "sub", "mul", "div", "pow"):
+        assert E(op, (x, point)).dtype == np.float32 and E(op, (point, x)).dtype == np.float32, op
+    assert E("div", (x.astype(np.float64), np.array(3, np.float32))).dtype == np.float64
+    assert E("mul", (np.arange(3), np.array(0.5, np.float32))).dtype.kind == "f"
+
+
+@pytest.mark.parametrize("extent,patch", [(18, 2), (22, 2), (128, 1), (9, 2)])
+def test_a_graph_that_counts_its_own_rows_is_followed(extent, patch):
+    """A grid counted as a graph counts it: ones of the input's length, a convolution of ones at the patch's step."""
+    rows = E("aten::ones_like", (np.empty(extent, np.float32),), {"dtype": "float32"})
+    grid = E("aten::convolution", (rows[None, None], E("aten::ones", ([1, 1, patch],), {"dtype": "float32"}), None, [patch], [0], [1],
+                                   False, [0], 1))
+    assert grid.shape == (1, 1, extent // patch) and (grid == patch).all()
+    count = E("aten::sum", (E("aten::ones_like", (grid[0, 0],)),), {"dtype": None})
+    place = E("aten::sub", (E("aten::cumsum", (np.ones(extent // patch, np.float32), 0), {"dtype": None}), 1.0, 1))
+    assert float(count) == extent // patch and count.dtype == np.float32
+    assert place.tolist() == list(range(extent // patch)) and place.dtype == np.float32
+
+
+def test_the_convolution_is_torchs():
+    torch = pytest.importorskip("torch")
+    rng = np.random.default_rng(3)
+    x, w, b = rng.standard_normal((2, 3, 9, 11)), rng.standard_normal((4, 3, 2, 3)), rng.standard_normal(4)
+    for stride, pad, dil in (([1, 1], [0, 0], [1, 1]), ([2, 3], [1, 2], [2, 1])):
+        want = torch.nn.functional.conv2d(*(torch.from_numpy(v) for v in (x, w, b)), stride=stride, padding=pad, dilation=dil)
+        assert np.allclose(E("aten::convolution", (x, w, b, stride, pad, dil, False, [0, 0], 1)), want.numpy(), rtol=1e-12)
+    with pytest.raises(NotImplementedError, match="transposed"):
+        E("aten::convolution", (x, w, None, [1, 1], [0, 0], [1, 1], True, [0, 0], 1))
+
+
 def test_what_it_does_not_compute_is_refused_by_name():
     assert not host_ops.supports("aten::matmul") and host_ops.supports("aten::sin")
     assert {"arange", "sin", "cat"} <= host_ops.operations()
