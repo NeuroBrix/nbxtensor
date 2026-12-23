@@ -1224,11 +1224,12 @@ def row_reduce_launches(kind: str, rows: int, feat: int, x: DType) -> List[Launc
     """`wrappers.mean_wrapper` / `sum_wrapper` / `amax_wrapper` over rows of `feat` (the reduced elements: one dim, a
     list flattened by `_reduce_over_dims`, or all of them; every other element a row): the key - the rows' bucket
     (`bucket_of(REDUCE_ROWS)`), the padded row (`softmax_feat_bucket`) - then the input's dtype tag (after the `dtype` keyword's
-    cast) and the output's: fp32 for mean and sum (cast after; int64 for a sum of whole numbers), the input's for amax."""
+    cast) and the output's: the accumulator for mean and sum (fp64 for fp64, int64 for a sum of whole numbers, else fp32,
+    cast after), the input's for amax."""
     if rows < 1 or feat < 1:
         return []
     whole = kind == "sum" and x not in (DType.float16, DType.bfloat16, DType.float32, DType.float64)
-    out = x if kind == "amax" else DType.int64 if whole else F32
+    out = x if kind == "amax" or x == DType.float64 else DType.int64 if whole else F32
     return [(ROW_REDUCE[kind], (bucket_of(REDUCE_ROWS, rows), softmax_feat_bucket(feat), key_dtype_name(x), key_dtype_name(out)))]
 
 
