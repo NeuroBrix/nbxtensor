@@ -32,11 +32,17 @@ _STORAGES = {"FloatStorage": "float32", "DoubleStorage": "float64", "HalfStorage
              "ComplexDoubleStorage": "complex128"}
 #: the types PyTorch has no storage class for, which a tensor names itself
 _TYPES = ("uint16", "uint32", "uint64")
-#: the most bytes written out for a tensor that repeats what its storage holds once (`tensor.expand`): a few bytes may say
-#: a terabyte, and no other tensor is longer than its storage
+_KNOWN_TYPES = frozenset((*_STORAGES.values(), *_TYPES))
+#: what a file's tensors may take past its own size when they repeat what it holds once (`tensor.expand`, several views of
+#: one storage): a few bytes may say a terabyte
 _REPEATED = 1 << 30
 #: what the stream of the older form begins with, and the version it then states
 _OLDER, _OLDER_VERSION = 0x1950a86a20f9469cfc6c, 1001
+
+
+class _Kind(NamedTuple):
+    """A class of storages, by the type of its elements."""
+    dtype: Optional[str]
 
 
 class _Storage(NamedTuple):
@@ -64,7 +70,7 @@ class _Name(NamedTuple):
 
 def _tensor(storage, offset, shape, strides, _grad=False, _hooks=None, marks=None, dtype=None) -> _Tensor:
     dtype = storage.dtype if dtype is None else dtype
-    if dtype is None or not all(type(axes) is tuple and all(type(n) is int and n >= 0 for n in axes)
+    if type(dtype) is not str or dtype not in _KNOWN_TYPES or not all(type(axes) is tuple and all(type(n) is int and n >= 0 for n in axes)
                                 for axes in ((offset,), shape, strides)) or len(shape) != len(strides):
         raise ValueError("it describes a tensor by something else than its type, offset, shape and steps")
     if marks:
@@ -84,8 +90,8 @@ _CALLED: Dict[_Name, Callable[..., Any]] = {
     _Name("torch._utils", "_rebuild_parameter"): lambda data, _grad, _hooks: data,
     _Name("collections", "OrderedDict"): lambda: {}}
 #: and what each of the others stands for
-_NAMED: Dict[_Name, Any] = {**{_Name("torch", name): (dtype,) for name, dtype in _STORAGES.items()},
-                            _Name("torch.storage", "UntypedStorage"): (None,),
+_NAMED: Dict[_Name, Any] = {**{_Name("torch", name): _Kind(dtype) for name, dtype in _STORAGES.items()},
+                            _Name("torch.storage", "UntypedStorage"): _Kind(None),
                             **{_Name("torch", name): name for name in _TYPES}}
 
 
@@ -100,10 +106,10 @@ def _named(module: Any, name: Any) -> Any:
 
 def _storage(said: Any) -> _Storage:
     kind, dtype, key, _place, elements, *view = said
-    if kind != "storage" or type(dtype) is not tuple or type(key) is not str or type(elements) is not int or any(
+    if kind != "storage" or type(dtype) is not _Kind or type(key) is not str or type(elements) is not int or any(
             v is not None for v in view):
         raise ValueError("it holds something else than a tensor's storage beside its description")
-    return _Storage(dtype[0], key, elements)
+    return _Storage(dtype.dtype, key, elements)
 
 
 def _set_items(held: Any, said: List[Any]) -> None:
@@ -179,8 +185,9 @@ _CONSTANTS: Dict[str, Callable[[], Any]] = {"NONE": lambda: None, "NEWTRUE": lam
 _TUPLES = {"TUPLE1": 1, "TUPLE2": 2, "TUPLE3": 3}
 
 
-def _elements_of(t: _Tensor, raw: memoryview) -> StoredConstant:
-    """The tensor's own elements, row-major, out of the bytes of a storage it may share or read by steps."""
+def _elements_of(t: _Tensor, raw: memoryview, room: int) -> StoredConstant:
+    """The tensor's own elements, row-major, out of the bytes of a storage it may share or read by steps, `room` bytes at
+    most where they are not already in that order there."""
     width, count = _isz.itemsize(t.dtype), math.prod(t.shape)
     held = len(raw) // width
     if len(raw) != t.storage.elements * t.storage.width:
@@ -188,12 +195,13 @@ def _elements_of(t: _Tensor, raw: memoryview) -> StoredConstant:
     if not count:
         return StoredConstant(memoryview(b""), t.dtype, t.shape)
     steps = [0 if d == 1 else s for d, s in zip(t.shape, t.strides)]                    # an axis of one is never stepped
-    if (count > held and count * width > _REPEATED) or t.offset + sum((d - 1) * s for d, s in zip(t.shape, steps)) >= held:
+    if t.offset + sum((d - 1) * s for d, s in zip(t.shape, steps)) >= held:
         raise ValueError(f"it describes a tensor {list(t.shape)} by steps {list(t.strides)} from {t.offset} in a storage "
-                         f"of {held} {t.dtype}" + (f": past {_REPEATED} bytes, one that repeats its elements is saved by "
-                                                   f"`tensor.clone()`" if 0 in t.strides else ""))
+                         f"of {held} {t.dtype}")
     if steps == [0 if d == 1 else math.prod(t.shape[i + 1:]) for i, d in enumerate(t.shape)]:
         return StoredConstant(raw[t.offset * width:(t.offset + count) * width], t.dtype, t.shape)
+    if count * width > room:
+        raise ValueError(f"its tensors repeat what it holds past {_REPEATED} bytes more than its size: save `tensor.clone()`")
     elements = np.frombuffer(raw, dtype=np.dtype(f"V{width}"), count=held)[t.offset:]
     view = np.lib.stride_tricks.as_strided(elements, t.shape, [s * width for s in steps], writeable=False)
     return StoredConstant(memoryview(view.tobytes()), t.dtype, t.shape)
@@ -249,20 +257,23 @@ def read_pickled_tensors(path) -> Dict[str, StoredConstant]:
     tensors by their names, one tensor alone under the name "". A file of another form, one that names anything but a
     tensor, whose description does not fit its bytes, that negates its elements rather than hold them, or written
     on a machine of the other byte order, is refused by name; nothing it says is ever run."""
+    room = Path(path).stat().st_size + _REPEATED
     try:
         if not zipfile.is_zipfile(path):
-            return _read(*_streamed(io.BytesIO(Path(path).read_bytes())))
+            return _read(*_streamed(io.BytesIO(Path(path).read_bytes())), room)
         with zipfile.ZipFile(path) as archive:
-            return _read(*_archived(archive))
+            return _read(*_archived(archive), room)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError, EOFError, zipfile.BadZipFile) as said:
         raise ValueError(f"read_pickled_tensors: {path} is not a file of tensors this reader opens: {said}") from None
 
 
-def _read(found: Any, stored: Callable[[_Storage], bytes]) -> Dict[str, StoredConstant]:
+def _read(found: Any, stored: Callable[[_Storage], bytes], room: int) -> Dict[str, StoredConstant]:
     raw: Dict[str, memoryview] = {}
     out = {}
     for name, t in _tensors(found).items():
         if t.storage.key not in raw:
             raw[t.storage.key] = memoryview(stored(t.storage))
-        out[name] = _elements_of(t, raw[t.storage.key])
+        out[name] = _elements_of(t, raw[t.storage.key], room)
+        if out[name].raw.obj is not raw[t.storage.key].obj:
+            room -= len(out[name].raw)
     return out

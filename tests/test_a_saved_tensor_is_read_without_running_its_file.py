@@ -107,7 +107,7 @@ def test_a_file_that_asks_for_anything_else_is_refused_and_nothing_is_run(tmp_pa
     (_tensor((2, 3), (3, 1), offset=-1), {"0": SIX.tobytes()}, "a tensor"),
     (_tensor((2, 3), (-3, 1), offset=3), {"0": SIX.tobytes()}, "a tensor"),
     (_tensor((2,), (3, 1)), {"0": SIX.tobytes()}, "a tensor"),
-    (_tensor((1 << 40,), (0,)), {"0": SIX.tobytes()}, "a tensor"),                    # six numbers said to be a terabyte
+    (_tensor((1 << 40,), (0,)), {"0": SIX.tobytes()}, r"tensor\.clone"),                    # six numbers said to be a terabyte
     (_tensor(elements=7), {"0": SIX.tobytes()}, "24 bytes for a storage of 7 float32"),
     (_tensor(elements=6.0), {"0": SIX.tobytes()}, "a tensor's storage"),
     (_tensor(kind="module"), {"0": SIX.tobytes()}, "a tensor's storage"),
@@ -154,6 +154,37 @@ def test_a_few_bytes_never_ask_for_more_memory_than_the_file(tmp_path):
     tracemalloc.stop()
 
 
+def test_what_a_file_repeats_is_counted_for_the_whole_file(tmp_path, monkeypatch):
+    from nbxtensor.io import pickled
+    raw = {"0": SIX.tobytes()}
+    turned = _file(tmp_path / "x.pt", {str(i): _tensor((3, 2), (1, 3)) for i in range(50)}, raw)     # 24 bytes each
+    monkeypatch.setattr(pickled, "_REPEATED", 50 * 24 - turned.stat().st_size)
+    assert len(read_pickled_tensors(turned)) == 50
+    monkeypatch.setattr(pickled, "_REPEATED", 50 * 24 - turned.stat().st_size - 1)
+    with pytest.raises(ValueError, match=r"tensor\.clone\(\)"):
+        read_pickled_tensors(turned)
+    whole = _file(tmp_path / "w.pt", {**{str(i): _tensor() for i in range(200)}, "turned": _tensor((3, 2), (1, 3))}, raw)
+    monkeypatch.setattr(pickled, "_REPEATED", 24 - whole.stat().st_size)          # those the storage holds in order take nothing
+    assert len(read_pickled_tensors(whole)) == 201
+
+
+def test_a_type_is_one_of_the_table_before_anything_reads_it(tmp_path):
+    """A value kept inside itself thirty-six times over takes minutes to walk; a storage of bytes says no type."""
+    twice = b"\x80\x02}q\x65)" + b"".join(b"q" + bytes([i]) + b"h" + bytes([i]) + b"\x86" for i in range(36)) + b"q\x64"
+    storage = b"(X\x07\x00\x00\x00storagectorch\nByteStorage\nX\x01\x00\x00\x000X\x03\x00\x00\x00cpuK\x18tQ"
+    kind = b"(X\x07\x00\x00\x00storageh\x64X\x01\x00\x00\x000X\x03\x00\x00\x00cpuK\x18tQ"
+    for said in (b"ctorch._utils\n_rebuild_tensor_v3\n(" + storage + b"K\x00K\x01\x85K\x01\x85\x89Nh\x64tR.",
+                 b"ctorch._utils\n_rebuild_tensor_v2\n(" + storage + b"K\x00K\x01\x85K\x01\x85\x89Nh\x64tR.",
+                 b"ctorch._utils\n_rebuild_tensor_v2\n(" + storage + b"K\x00h\x64h\x64\x89NtR.",
+                 b"ctorch._utils\n_rebuild_tensor_v2\n(" + kind + b"K\x00K\x01\x85K\x01\x85\x89NtR.", b"}h\x64Ns."):
+        with pytest.raises(ValueError, match="not a file of tensors"):
+            read_pickled_tensors(_described(tmp_path / "h.pt", twice + said))
+    bare = _Kept("storage", _Class("torch.storage", "UntypedStorage"), "0", "cpu", 24)
+    said = _Named("torch._utils", "_rebuild_tensor_v2", bare, 0, (24,), (1,), False, None)
+    with pytest.raises(ValueError, match="something else than its type"):
+        read_pickled_tensors(_file(tmp_path / "u.pt", said, {"0": SIX.tobytes()}))
+
+
 def test_an_axis_of_one_has_no_step_and_an_empty_tensor_no_bytes(tmp_path):
     raw = {"0": SIX.tobytes()}
     one = read_pickled_tensors(_file(tmp_path / "a.pt", _tensor((1, 6), (1 << 62, 1)), raw))[""]
@@ -164,7 +195,7 @@ def test_an_axis_of_one_has_no_step_and_an_empty_tensor_no_bytes(tmp_path):
 
 def test_elements_that_are_not_held_as_they_read_are_refused_with_the_remedy(tmp_path):
     raw = {"0": SIX.tobytes()}
-    for said, why in ((_tensor(((1 << 28) + 1, 1), (0, 1)), r"tensor\.clone\(\)"),
+    for said, why in ((_tensor((1 << 29, 1), (0, 1)), r"tensor\.clone\(\)"),
                       (_tensor((6,), (1,), 0, 6, "FloatStorage", "0", "storage", {"neg": True}), "neg view.*resolve_neg"),
                       (_tensor(view=(("0", 0, 3),)), "a tensor's storage")):
         with pytest.raises(ValueError, match=why):
