@@ -7,7 +7,7 @@ from nbxtensor._impl.ops import softmax as S
 
 def test_a_short_row_is_keyed_by_its_rows_bucket_padded_length_log_and_dtypes():
     (kern, key), = LK.softmax_launches(30720, 1500, False, "fp32", "fp32")
-    assert kern == LK.SOFTMAX and key == (LK.bucket_of("M", 30720), 2048, False, "fp32", "fp32")
+    assert kern == LK.SOFTMAX and key == (LK.bucket_of(LK.SOFTMAX_ROWS, 30720), 2048, False, "fp32", "fp32")
 
 
 def test_every_length_that_pads_to_one_tile_shares_its_key():
