@@ -1040,15 +1040,15 @@ def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: i
 def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool, groups: int,
                   x: DType, w: DType, compute: Optional[DType], band_bytes: int,
                   depthwise_enabled: bool = True, native_bf16: Optional[bool] = None, contract_half: bool = False,
-                  output_padding=0, graph: Optional[DType] = None) -> List[Launch]:
+                  output_padding=0, graph: Optional[DType] = None, chunked: bool = False) -> List[Launch]:
     """`conv2d_wrapper` by the weight's rank, at the store the caller decided (`graph`, `contract_half`:
     `conv_out_dtype`; False, the default, the conservative store): a transposed convolution with `groups == 1` derives
     `mm_launches` of its GEMM, an intermediate no graph op names and so always at the conservative store (grouped forms
     no autotuned key); a
     3-D weight is conv1d as conv2d at H = 1; a 5-D weight is conv3d as kt conv2d launches over
-    [B*T_out, Cin, H, W] (identical keys). REPRODUCED as the census forms it: the chunked conv3d
-    variant is gated by the driver's free bytes, which a census answers -1 - a live run can chunk
-    and form keys this derivation does not (named)."""
+    [B*T_out, Cin, H, W] (identical keys). `chunked`: the caller runs this conv3d in chunks of output
+    frames (`conv3d_chunked_wrapper`, the plan's decision), every sample's frames of a chunk stacked: one
+    set of keys per distinct chunk length (`tiling_sizes.conv3d_chunk_lengths`)."""
     def _n(v, n):
         v = list(v) if isinstance(v, (list, tuple)) else [v]
         return v + [v[-1]] * (n - len(v)) if len(v) < n else v[:n]
@@ -1085,9 +1085,16 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
         # [T_out, Cin, H, W] (`wrappers.conv3d_wrapper`, the taps-in-place path) - the key's batch is T_out; other
         # strides: the frames of every sample stacked, [B*T_out, Cin, H, W]. Keyed B*T_out for both, a guidance-batch
         # conv3d (SANA-Video's patch embed, B=2) formed a key the census never derived (W1+Apple gate, 2026-10-22).
-        return conv2d_launches(T_out if st == 1 else B * T_out, Cin, H, W, Cout, kh, kw, sh, sw, ph, pw, dh, dw,
-                               groups, x, w, compute, band_bytes, depthwise_enabled, graph=graph,
-                               contract_half=contract_half)
+        batches = [T_out if st == 1 else B * T_out]
+        if chunked:
+            from nbxtensor.dtype.nbx_dtype import dtype_size
+            _need, frame = _ts.conv3d_need(x_shape, w_shape, (st, sh, sw), (pt, ph, pw), (dt, dh, dw), dtype_size(x),
+                                           dtype_size(conv_out_dtype(x, compute, graph, contract_half)))
+            batches = [B * n for n in _ts.conv3d_chunk_lengths(T_out, frame)]
+        return list(dict.fromkeys(
+            launch for batch in batches
+            for launch in conv2d_launches(batch, Cin, H, W, Cout, kh, kw, sh, sw, ph, pw, dh, dw, groups, x, w, compute,
+                                          band_bytes, depthwise_enabled, graph=graph, contract_half=contract_half)))
     N, C, H, W = x_shape
     Co, Cg, kh, kw = w_shape
     sh, sw = _n(stride, 2)

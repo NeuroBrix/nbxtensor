@@ -1787,3 +1787,77 @@ def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     st.buffers[out][4] = True                   # the result
     st.buffers[out][3] = None
     return st.done(flops)                       # every other local dies at the return
+
+
+def conv3d_chunked_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None,
+                        contract_half: bool = False):
+    """`conv3d_chunked_wrapper` on an input `x` [B, Cin, T, H, W] and a weight `w` [Cout, Cin_g, kt, kh, kw]: the
+    temporal pad (a padded copy) and every tap's 2-D weight slice, alive to the return; then per chunk of output
+    frames (`tiling_sizes.chunk_frames`), for each tap the frames it reads folded (a copy, dropped once its conv2d has
+    returned), the conv2d's own cost and the running sum (a new buffer per later tap), the bias added (a new buffer),
+    the chunk permuted back (a copy) and written into the output, which is allocated beside the first chunk's result.
+    Every whole chunk after the first holds the same buffers, so the first, the second and the last are priced. The
+    arguments are `conv3d_cost`'s."""
+    from nbxtensor._impl.ops import _cost as C
+    from nbxtensor.ops import tiling_sizes as _tsz
+    from nbxtensor.shape import is_contiguous
+
+    def _triple(v):
+        return (v[0], v[1], v[2]) if isinstance(v, (list, tuple)) else (v, v, v)
+    st_, sh, sw = _triple(stride)
+    pt, ph, pw = _triple(padding)
+    dt, dh, dw = _triple(dilation)
+    B, Cin, T, H, W = (int(d) for d in x.shape)
+    Cout, Cin_g, kt, kh, kw = (int(d) for d in w.shape)
+    out_dt = out_dtype or _conv_out_dtype(DType[x.dtype], contract_half).name
+    out_size = dtype_size(DType[out_dt])
+    _need, frame = _tsz.conv3d_need(x.shape, w.shape, (st_, sh, sw), (pt, ph, pw), (dt, dh, dw),
+                                    dtype_size(DType[x.dtype]), out_size)
+    st = C._Steps()
+    if pt > 0:
+        x = C.Spec.contiguous((B, Cin, T + 2 * pt, H, W), x.dtype)
+        st.alloc("temporal pad", x.nbytes)
+    T_out = (x.shape[2] - dt * (kt - 1) - 1) // st_ + 1
+    Ho, Wo = _lk.conv_out_hw(H, W, kh, kw, sh, sw, ph, pw, dh, dw)
+    w2 = C.Spec.contiguous((Cout, Cin_g, kh, kw), w.dtype)
+    if kt > 1:                                  # one tap: the whole weight, read where it lies
+        st.alloc("tap weight slices", kt * w2.nbytes)
+    tc = _tsz.chunk_frames(frame)
+    starts = list(range(0, T_out, tc))
+    gathered = indices = None                   # a stride's locals: the last tap's frames live until the next gather
+    for n, t0 in enumerate(starts):
+        if n > 1 and n != len(starts) - 1:
+            continue
+        frames = min(tc, T_out - t0)
+        fold = C.Spec.contiguous((B * frames, Cin, H, W), x.dtype)
+        chunk_bytes = B * frames * Cout * Ho * Wo * out_size
+        total = None
+        for kti in range(kt):
+            strides = x.strides
+            if st_ != 1:
+                old, indices = indices, st.alloc("frame indices", frames * 8)
+                st.free(old)
+                old, gathered = gathered, st.alloc("tap frames gathered", fold.nbytes)
+                st.free(old)
+                strides = C.Spec.contiguous((B, Cin, frames, H, W), x.dtype).strides
+            seen = (strides[0], strides[2], strides[1], strides[3], strides[4])
+            x2 = None if is_contiguous((B, frames, Cin, H, W), seen) else st.alloc("chunk frames folded", fold.nbytes)
+            y2, = st.nest(conv2d_cost(fold, w2, (sh, sw), (ph, pw), (dh, dw), groups, False, out_dt, False, False,
+                                      unit), f"chunk {n} tap {kti} conv2d")
+            st.free(x2)
+            if total is None:
+                total = y2
+            else:
+                old, total = total, st.alloc("chunk running sum", chunk_bytes)
+                st.free(old)
+                st.free(y2)
+        if bias:
+            old, total = total, st.alloc("chunk with the bias", chunk_bytes)
+            st.free(old)
+        if frames > 1 and Cout > 1:      # else the permuted chunk already lies row-major
+            old, total = total, st.alloc("chunk permuted back", chunk_bytes)
+            st.free(old)
+        if n == 0:
+            st.alloc("output", B * Cout * T_out * Ho * Wo * out_size, returned=True)
+        st.free(total)
+    return st.done(2 * B * Cout * T_out * Ho * Wo * kt * kh * kw * Cin_g)

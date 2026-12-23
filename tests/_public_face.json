@@ -481,6 +481,7 @@
   "certifying",
   "chunked_math_attention_cost",
   "configs_for",
+  "conv3d_chunked_cost",
   "conv3d_cost",
   "declare_proof_cards",
   "export_ew_proofs",

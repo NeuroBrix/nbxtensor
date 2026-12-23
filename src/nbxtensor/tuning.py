@@ -31,6 +31,7 @@ __all__ = [
     "certifying",
     "chunked_math_attention_cost",
     "configs_for",
+    "conv3d_chunked_cost",
     "conv3d_cost",
     "declare_proof_cards",
     "export_ew_proofs",
@@ -126,6 +127,36 @@ def conv3d_cost(
     """Estimate workspace and output cost for a 3D convolution (`contract_half`: the store width the caller passes the
     convolution, False the conservative one; read when `out_dtype` is None)."""
     from nbxtensor._impl.ops.conv_wrappers import conv3d_cost as _cost
+    return _cost(
+        x,
+        w,
+        stride=stride,
+        padding=padding,
+        dilation=dilation,
+        groups=groups,
+        bias=bias,
+        out_dtype=out_dtype,
+        unit=unit,
+        contract_half=contract_half,
+    )
+
+
+def conv3d_chunked_cost(
+    x,
+    w,
+    stride=1,
+    padding=0,
+    dilation=1,
+    groups: int = 1,
+    bias: bool = False,
+    out_dtype=None,
+    unit=None,
+    contract_half: bool = False,
+):
+    """Estimate workspace and output cost for a 3D convolution run in chunks of output frames
+    (`nbxtensor.nn.functional.conv3d_chunked`; `contract_half`: the store width the caller passes the
+    convolution, False the conservative one; read when `out_dtype` is None)."""
+    from nbxtensor._impl.ops.conv_wrappers import conv3d_chunked_cost as _cost
     return _cost(
         x,
         w,

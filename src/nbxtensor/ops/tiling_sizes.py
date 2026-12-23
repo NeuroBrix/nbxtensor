@@ -23,11 +23,11 @@ What it owns:
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence, Tuple
+from typing import Any, List, Sequence, Tuple
 
 __all__ = ["PAGED_DECODE_TILE_CANDIDATES", "conv3d_chunk_bytes", "conv2d_band_bytes", "conv3d_need",
-           "conv3d_one_shot_peak", "residual_chain_bands", "chunk_frames", "conv2d_band_rows", "tiled_conv2d_bands",
-           "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
+           "conv3d_one_shot_peak", "residual_chain_bands", "chunk_frames", "conv3d_chunk_lengths",
+           "conv2d_band_rows", "tiled_conv2d_bands", "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
            "sdpa_device_scores_budget", "sdpa_math_scores_budget", "op_budget_fraction", "op_budget_bytes",
            "conv_band_factor", "upsample_overflows", "rms_norm_overflows", "rms_norm_band_factor",
            "residual_chain_band_factor", "residual_chain_min_base_bytes_fp32", "spatial_halo", "spatial_overlap",
@@ -152,6 +152,13 @@ def residual_chain_bands(H: int, tile_factor: int, halo: int):
 def chunk_frames(frame_bytes: int) -> int:
     """Output frames per chunk: each chunk's folded transient under `conv3d_chunk_bytes()`."""
     return max(1, int(conv3d_chunk_bytes() // max(1, frame_bytes)))
+
+
+def conv3d_chunk_lengths(frames: int, frame_bytes: int) -> List[int]:
+    """The distinct lengths, in output frames, of the chunks a chunked conv3d of `frames` output frames runs: the whole
+    chunk (`chunk_frames`), then the shorter last one when the frames do not divide."""
+    whole = min(chunk_frames(frame_bytes), int(frames))
+    return [whole] + ([frames % whole] if frames % whole else [])
 
 
 # --- conv2d: the band cut -------------------------------------------------------------------------

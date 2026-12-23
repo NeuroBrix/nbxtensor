@@ -22,6 +22,7 @@ def test_tuning_cost_models_and_oracles_delegate():
     assert callable(tuning.math_attention_cost)
     assert callable(tuning.chunked_math_attention_cost)
     assert callable(tuning.conv3d_cost)
+    assert callable(tuning.conv3d_chunked_cost)
     fp64 = tuning.oracles()
     assert hasattr(fp64, "matmul_oracle")
     assert callable(tuning.certifying)
