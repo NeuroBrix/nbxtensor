@@ -6,10 +6,10 @@ not know which counts too little. The two functions say it from the layouts alon
 `tests/test_an_operation_says_which_operands_it_copies.py` holds them to what the allocator hands out."""
 from __future__ import annotations
 
-from typing import FrozenSet, Optional, Sequence, Tuple
+from typing import Any, FrozenSet, Optional, Sequence, Tuple
 
 from nbxtensor._impl.ops.operand import Spec
-from nbxtensor.shape import is_contiguous, is_one_run
+from nbxtensor.shape import broadcast_strides, is_contiguous, is_one_run, numel
 
 __all__ = ["ONE_OPERAND", "copied_operands", "result_strides"]
 
@@ -33,11 +33,18 @@ _ALONG_AXES = frozenset({"softmax", "sum", "mean", "amax", "argmax", "argmin", "
                          "linalg_vector_norm"})
 #: read at any strides between two tensors; beside a number, the tensor is brought to one run
 _BY_STRIDES_IN_PAIRS = frozenset({"sub", "div"})
-_PRODUCTS = frozenset({"mm", "addmm", "linear"})
+#: a matmul by a matrix is one of them (`linalg_wrappers.matmul_wrapper`); by a batch of matrices it is a `bmm`
+_PRODUCTS = frozenset({"mm", "addmm", "linear", "matmul"})
 #: the operands before the mask, which is read block by block
 _ATTENTIONS = frozenset({"scaled_dot_product_attention", "_scaled_dot_product_efficient_attention",
                          "_scaled_dot_product_flash_attention", "_scaled_dot_product_attention_math",
                          "_scaled_dot_product_cudnn_attention"})
+
+
+#: the views that keep the strides of what they show
+_SAME_STRIDES = frozenset({"split", "split_with_sizes", "chunk", "narrow", "alias", "detach"})
+_VIEWS = _SAME_STRIDES | {"t", "transpose", "permute", "slice", "select", "unbind", "expand", "broadcast_to",
+                          "as_strided", "squeeze", "unsqueeze"}
 
 
 def _bare(op: str) -> str:
@@ -46,15 +53,20 @@ def _bare(op: str) -> str:
 
 def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: bool = False,
                     over: Optional[Sequence[int]] = None) -> Tuple[int, ...]:
-    """The positions of the `operands` that `op` (an ATen name) copies to one row-major run before it reads them. An
+    """The positions of the `operands` that `op` (an ATen name) copies to one row-major run before it reads them, each as
+    many times as it is copied. An
     operand that already lies so is not named, but for the one of a function that runs along axes (`over`: a softmax's, a
-    sum's, a norm's; None: all of them) other than its last; an operation this table does not know copies each of the
-    others. `transposed`: a convolution's own argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
+    sum's, a norm's; None: all of them) other than its last, and the matrix a few rows are multiplied by; an operation
+    this table does not know copies each of the others. `transposed`: a convolution's own argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
     from nbxtensor._impl.ops.conv_wrappers import _reads_strided
     name = _bare(op)
+    if name in _VIEWS:
+        return ()
     if name in _ALONG_AXES:
         return () if _axes_lie_last(operands[0], over) else (0,)
     apart = [i for i, x in enumerate(operands) if x is not None and not is_contiguous(x.shape, x.strides)]
+    if name in _PRODUCTS and len(operands[_right(name)].shape) == 2:
+        return (*(i for i in apart if i != _right(name)), *([_right(name)] * _copies_of_the_right_operand(name, operands)))
     if not apart or name in _READ_NOTHING:
         return ()
     if name in ONE_OPERAND:
@@ -65,9 +77,6 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
         return tuple(apart) if beside_a_number else ()
     if name in _ATTENTIONS:
         return tuple(i for i in apart if i < 3)
-    if name in _PRODUCTS:
-        right = 2 if name == "addmm" else 1
-        return tuple(i for i in apart if i != right or _product_copies_its_right_operand(name, operands))
     if name in ("convolution", "conv1d", "conv2d", "conv3d") and not transposed:
         shape, strides = tuple(operands[0].shape), tuple(operands[0].strides)
         if len(shape) == 5:
@@ -85,26 +94,55 @@ def _axes_lie_last(x: Spec, over: Optional[Sequence[int]]) -> bool:
     return is_contiguous([x.shape[d] for d in order], [x.strides[d] for d in order])
 
 
-def _product_copies_its_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> bool:
-    """`linalg_wrappers.mm`: the right operand is walked by its strides, but for a broadcast one, and for the product of
-    a few rows (`launch_keys.gemv_takes`), which reads it along the axis it sums. A linear's weight is written turned."""
-    right = operands[2 if name == "addmm" else 1]
-    rows = operands[1 if name == "addmm" else 0].shape
-    summed = -1 if name == "linear" else 0
-    few = len(rows) < 2 or max(1, _count(rows[:-1])) <= 4
-    return any(int(s) == 0 for s in right.strides) or (few and int(right.strides[summed]) != 1)
+def _right(name: str) -> int:
+    return 2 if name == "addmm" else 1
 
 
-def _count(shape: Sequence[int]) -> int:
-    n = 1
-    for d in shape:
-        n *= int(d)
-    return n
+def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> int:
+    """How many times a product by a matrix copies it. `linalg_wrappers.mm` and `addmm` walk it by its strides, but for a
+    broadcast one, and for the product of a few rows, whose rows are GEMVs: they read it along the axis they sum, and copy
+    it when that axis is not walked one by one, row-major or not. How many rows is `launch_keys.gemv_takes`' for an `mm`, 4
+    for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, a copy for each. A linear's weight is turned
+    first."""
+    from nbxtensor.dtype.nbx_dtype import DType
+    from nbxtensor.ops import launch_keys
+    left, right = operands[_right(name) - 1], operands[_right(name)]
+    if name == "linear":
+        right = Spec(tuple(right.shape[::-1]), tuple(right.strides[::-1]), right.dtype)
+    if name != "addmm" and launch_keys.matmul_route(len(left.shape), 2) == "batched":
+        batch = numel(left.shape[:-2])
+        return batch if batch > 1 else int(not is_contiguous(right.shape, right.strides))
+    rows = numel(left.shape[:-1])
+    if rows <= 4 if name == "addmm" else launch_keys.gemv_takes(DType[left.dtype], DType[right.dtype], rows):
+        return int(right.strides[0] != 1)
+    return int(any(int(s) == 0 for s in right.strides))
 
 
-def result_strides(op: str, x: Spec) -> Optional[Tuple[int, ...]]:
-    """The strides of the result of `op` on its first operand `x` when they are the operand's own, None when the result
-    lies row-major: an element-wise function of one operand keeps the order `x` fills its run in."""
-    if _bare(op) in ONE_OPERAND and not is_contiguous(x.shape, x.strides) and is_one_run(x.shape, x.strides):
-        return tuple(x.strides)
-    return None
+def result_strides(op: str, x: Spec, shape: Optional[Sequence[int]] = None, **asked: Any) -> Optional[Tuple[int, ...]]:
+    """The strides of the result of `op` on its first operand `x` when they follow the operand's own, None when the result
+    lies row-major. An element-wise function of one operand keeps the order `x` fills its run in. A view moves the strides
+    of what it shows: `shape` is its result's, `asked` what ATen's schema names (`dim0`, `dim1`, `dims`, `dim`, `step`,
+    `stride`); one that `Tensor.view` cannot make in place is a row-major copy (`copied_operands`)."""
+    name, strides, rank = _bare(op), [int(s) for s in x.strides], len(x.shape)
+    if name in ONE_OPERAND:
+        return tuple(strides) if not is_contiguous(x.shape, strides) and is_one_run(x.shape, strides) else None
+    if name not in _VIEWS:
+        return None
+    if name in ("t", "transpose"):
+        a, b = (0, 1) if name == "t" else (int(asked["dim0"]) % rank, int(asked["dim1"]) % rank)
+        if rank > 1:
+            strides[a], strides[b] = strides[b], strides[a]
+    elif name == "permute":
+        strides = [strides[int(d) % rank] for d in asked["dims"]]
+    elif name == "slice":
+        strides[int(asked["dim"]) % rank] *= int(asked["step"])
+    elif name in ("select", "unbind"):
+        del strides[int(asked["dim"]) % rank]
+    elif name in ("expand", "broadcast_to"):
+        strides = list(broadcast_strides(x.shape, strides, shape)[1])
+    elif name == "as_strided":
+        strides = [int(s) for s in asked["stride"]]
+    elif name in ("squeeze", "unsqueeze"):                      # an axis of one element is never walked: any stride
+        walked = iter([s for n, s in zip(x.shape, strides) if n != 1])
+        strides = [1 if n == 1 else next(walked) for n in shape]
+    return tuple(strides)

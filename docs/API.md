@@ -1139,8 +1139,9 @@ def conv3d_chunked_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=Fa
 def copied_operands(op, operands, transposed=False, over=None) -> "Tuple[int, ...]"
     # The positions of the operands (`OperandSpec`s) an ATen op copies to one row-major run before it reads them:
     # copied_operands("aten::softmax", [OperandSpec((4, 8), (1, 4), "float16")], over=[-1])  ->  (0,)
-def result_strides(op, x) -> "Optional[Tuple[int, ...]]"
-    # The strides of the op's result when they are its operand's own (an element-wise function of a permuted operand).
+def result_strides(op, x, shape=None, **asked) -> "Optional[Tuple[int, ...]]"
+    # The strides of the op's result when they follow its operand's own (an element-wise function of a permuted operand, a view):
+    # result_strides("aten::transpose", OperandSpec((4, 8), (8, 1), "float16"), (8, 4), dim0=0, dim1=1)  ->  (1, 8)
 def registered_kernels() -> "List[str]"
     # Return sorted names of all autotuned kernels loaded in the process.
 def configs_for(kernel_name: str) -> "List[Dict[str, Any]]"
