@@ -3,6 +3,7 @@ _fft_c2r: self dim normalization last_dim_size
 _fft_r2c: self dim normalization onesided
 _local_scalar_dense: self
 _log_softmax: self dim half_to_float
+_prelu_kernel: self weight
 _safe_softmax: self dim dtype
 _scaled_dot_product_cudnn_attention: query key value attn_bias compute_log_sumexp dropout_p is_causal return_debug_mask | scale
 _scaled_dot_product_efficient_attention: query key value attn_bias compute_log_sumexp dropout_p is_causal | scale
@@ -255,6 +256,7 @@ pixel_unshuffle: self downscale_factor
 pow.Scalar: self exponent
 pow.Tensor_Scalar: self exponent
 pow.Tensor_Tensor: self exponent
+prelu: self weight
 prod: self | dtype
 prod.dim_int: self dim keepdim | dtype
 rand: size | dtype layout device pin_memory

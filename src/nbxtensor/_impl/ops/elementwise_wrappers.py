@@ -35,6 +35,7 @@ from nbxtensor._impl.ops.lstm import lstm_cell_step_kernel
 from nbxtensor._impl.ops.hardsigmoid import hardsigmoid_forward_kernel
 from nbxtensor._impl.ops.hardswish import hardswish_forward_kernel
 from nbxtensor._impl.ops.leaky_relu import leaky_relu_forward_kernel
+from nbxtensor._impl.ops.prelu import prelu_forward_kernel
 from nbxtensor._impl.ops.elu import elu_forward_kernel
 from nbxtensor._impl.ops.mish import mish_forward_kernel
 from nbxtensor._impl.ops.selu import selu_forward_kernel
@@ -377,6 +378,39 @@ def leaky_relu(x, negative_slope: float = 0.01, out=None) :
     set_device(x)
     leaky_relu_forward_kernel[_1d_grid(x.numel())](
         x, output, x.numel(), negative_slope,
+        **_ew_meta(x.numel()))
+    return output
+
+
+def prelu_wrapper(x, weight) :
+    """aten::prelu: x where positive, weight * x elsewhere; `weight` holds one slope, or one for each channel (axis 1)."""
+    channels = x.shape[1] if x.dim() > 1 else 1
+    if weight.dim() > 1 or weight.numel() not in (1, channels):
+        raise ValueError(f"ZERO FALLBACK: aten::prelu's weight is {list(weight.shape)}; it holds one slope, or one for each "
+                         f"of the {channels} channels of an input {list(x.shape)}")
+    return prelu_kernel_wrapper(x, weight.reshape([1, -1] + [1] * (x.dim() - 2)) if x.dim() > 1 else weight)
+
+
+def prelu_kernel_wrapper(x, weight) :
+    """aten::_prelu_kernel: x where positive, weight * x elsewhere, `weight` spread over x. Its slopes are read where they
+    lie when they follow neighbouring axes (one a channel: a run of `inner` elements shares one), spread first otherwise."""
+    if weight._dtype != x._dtype:
+        raise ValueError(f"ZERO FALLBACK: aten::prelu reads an input and slopes of one type; they are {x.nbx_dtype} and "
+                         f"{weight.nbx_dtype}")
+    shape = list(x.shape)
+    slopes = [1] * (len(shape) - weight.dim()) + list(weight.shape)
+    held = [axis for axis, extent in enumerate(slopes) if extent != 1]
+    inner = x.numel()
+    if held:
+        first, last = held[0], held[-1]
+        if slopes[first:last + 1] != shape[first:last + 1]:
+            weight, last = weight.expand(shape), len(shape) - 1
+        inner = math.prod(shape[last + 1:])
+    x, weight = x.contiguous(), weight.contiguous()
+    output = _nt.empty_like(x)
+    set_device(x)
+    prelu_forward_kernel[_1d_grid(x.numel())](
+        x, weight, output, x.numel(), weight.numel(), inner,
         **_ew_meta(x.numel()))
     return output
 
