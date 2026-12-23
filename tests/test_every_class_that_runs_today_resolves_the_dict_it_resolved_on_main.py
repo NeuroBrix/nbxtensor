@@ -88,6 +88,11 @@ _REMOVED_UNREAD_BLOCK_SIZES = ("bmm", "conv2d", "default", "reduction")
 #: move.
 _ADDED_COMPLETION_BOUND = (("autotune", "completion_bound_s"), 60)
 
+#: Named, justified difference since main 9d778e2ffeef (2026-12-23): every device file states `autotune.timed_interval`,
+#: what one timed interval of a sweep candidate lasts at least and the most launches it holds (`launcher.do_bench`), with
+#: its source. It is popped from now's side for every capability; nothing else may move.
+_ADDED_TIMED_INTERVAL = ("autotune", "timed_interval")
+
 #: Named, justified difference since main 65b0ed47295b: every device file states `memory.last_level_cache_bytes`, the
 #: last cache before memory, with its source; an autotune sweep sizes its one cache-flush scratch from it
 #: (`launcher.bench_flush_bytes`) where it took 256 MiB per call. It is popped from now's side for every capability and
@@ -150,6 +155,7 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     profile = copy.deepcopy(now["profile"])
     path, bound = _ADDED_COMPLETION_BOUND
     assert _pop(profile, path) == bound, (capability, path)
+    assert set(_pop(profile, _ADDED_TIMED_INTERVAL)) == {"ms", "launches"}, capability
     cache = _pop(profile, _ADDED_LAST_LEVEL_CACHE)
     assert isinstance(cache, int) and cache > 0, (capability, cache)
     if profile.get("memory") == {} and "memory" not in then["profile"]:

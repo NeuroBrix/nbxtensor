@@ -103,6 +103,8 @@ _GPU_BACKENDS = {
         # the SAME device (see DeviceAllocator.event_elapsed_ms).
         "event_sync": "cudaEventSynchronize",
         "event_elapsed": "cudaEventElapsedTime",
+        # a host function run in the stream: what holds it while a time is taken (`backend.stream_hold`)
+        "stream_host_func": "cudaLaunchHostFunc",
         # Peer access. Without it a cross-device D2D copy is STAGED THROUGH
         # HOST MEMORY by the driver - it never touches NVLink. Enabling it
         # is per ORDERED pair and per process.
@@ -154,6 +156,7 @@ _GPU_BACKENDS = {
         "memcpy_async": "hipMemcpyAsync",
         "event_sync": "hipEventSynchronize",
         "event_elapsed": "hipEventElapsedTime",
+        "stream_host_func": "hipLaunchHostFunc",
         # ROCm exposes peer access under the same semantics; xGMI plays the
         # role NVLink plays here.
         "device_can_access_peer": "hipDeviceCanAccessPeer",

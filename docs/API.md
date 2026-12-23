@@ -4414,6 +4414,7 @@ def launch_and_measure(tuner, args, kwargs, cfg, out, oracle) -> (ret, deviation
 def unit_runs(tuner, args, kwargs) -> [(tile, run)]          # the matrix unit's candidates (GEMM and fused MoE)
 def fused_moe_unit_runs(tuner, args, kwargs) -> [(tile, run)]
 def time_launch(fn, warmup, rep) -> float    # launcher.do_bench
+def timer() -> str                           # how a time is taken (launcher.timer), for the certificate to state
 def witness_ms(M, N, K, dtype, warmup, rep) -> float   # a fixed matmul, fixed inputs, the sweep's timer
 def candidate_configs(tuner, kwargs) -> list # the autotuner's candidates after Triton's own pruning
 def stored_config(d)                         # a recorded configuration back as a Triton config
@@ -5171,9 +5172,13 @@ def set_launch_recorder(fn) -> None
     # record every launch issued: fn(prepared, grid, params), the launch as the DRIVER takes it
 def max_shared_memory_per_block() -> Optional[int]   # the executing device's shared-memory ceiling per block, or None
 def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode='mean', budget_ms=None, **_)
-    # triton.testing.do_bench's contract (milliseconds; quantiles or a mean/min/max), with the L2 flush
+    # triton.testing.do_bench's contract (milliseconds; quantiles or a mean/min/max), with the L2 flush. One stopwatch for
+    # the first launch, the certification and the measuring tools: the stream is held until the start event, the launches
+    # and the end event are submitted (`DeviceAllocator.hold_stream(stream, bound)`), so the host's submission is not in the
+    # time; an interval lasts what the device file states (`autotune.timed_interval`) and the caches are emptied before the first only
 def bench_would_swap(total_bytes: int)   # (True, available_mb) when timing candidates would measure the swap
 class CandidateOverTimeBudget(Exception)   # one autotune candidate exceeded the sweep's measured time budget
+# backend.completion_bound.CandidateWaitedForTheDevice: a candidate that waits for the device while it is submitted; refused
 def autotune_shape_key(tuner, kwargs)    # the key Triton's Autotuner stores this call's choice under
 # the correctness screen: every candidate configuration checked against an oracle before it may be seated
 def set_screen_oracle(provider) -> None  # install (or clear, with None) the screen's oracle provider

@@ -47,6 +47,7 @@ def bench(monkeypatch):
     monkeypatch.setattr(T, "empty", empty)
     from nbxtensor.backend import completion_bound, device_facts
     monkeypatch.setattr(completion_bound, "bound_s", lambda: None)            # the first launch waited in place
+    monkeypatch.setattr(completion_bound, "timed_interval", lambda: (1.0, 256))
     monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None, raising=False)
     return allocated
 

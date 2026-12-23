@@ -342,9 +342,8 @@ def exclude_slow_candidates(bench, say=None, candidate: str = "a candidate"):
         except CB.CandidateDidNotComplete as exc:
             CB.drain(exc, candidate)
             (say or (lambda l: _log.warning("%s", l)))(
-                f"[AUTOTUNE_DID_NOT_COMPLETE] {candidate}: its first launch did not complete within "
-                f"{exc.bound_s:g} s (the device file's autotune.completion_bound_s); excluded from the sweep, "
-                f"which continues")
+                f"[AUTOTUNE_DID_NOT_COMPLETE] {candidate}: {str(exc).partition(': ')[2] or exc}; excluded from the "
+                f"sweep, which continues")
             return list(_INF)
         except CandidateOverTimeBudget as exc:
             _say(f"[AUTOTUNE_SLOW] a candidate took {exc.took_ms:.1f} ms for "
