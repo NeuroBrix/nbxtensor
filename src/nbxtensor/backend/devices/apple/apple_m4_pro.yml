@@ -208,6 +208,21 @@ autotune:
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
       - {up_to: null, per_octave: 4}
+    # gemm_rows - the rows of a matrix product alone (matmul, addmm, batched GEMM). Its tops are tops of `default`: a proof
+    # made there serves. Measured on this chip 2026-12-23, bf16, every candidate timed twice at each length, one pass
+    # choosing and the other judging. From 256 to 65 536 rows, four matmul shapes (N x K = 1 024 x 3 072, 3 584 x 3 584,
+    # 512 x 3 584, 3 072 x 8 192, 344 lengths): one class an octave loses +0.03, +0.04, +0.63 and +0.47 % in the mean,
+    # eight classes an octave +0.41, +0.06, -0.28 and +0.29 %; the 95th percentile is 7 to 8 % at both, and one
+    # configuration timed twice differs by 8 to 11 %. The batched product (N x K = 64 x 1, under 1 ms) says the same.
+    # From 5 to 256 rows (N x K = 1 024 x 3 072, 3 584 x 3 584, 8 192 x 3 072, 72 lengths each): steps of 8, then of 32,
+    # lose +0.3 % in the mean and 5 % at the 95th percentile, steps of 2 lose +0.9 and 8 %, an octave there 11 %. One to
+    # four rows stay exact, and past what was measured the quarter octave of `default` stands.
+    gemm_rows:
+      - {up_to: 4, step: 1}
+      - {up_to: 64, step: 8}
+      - {up_to: 256, step: 32}
+      - {up_to: 65536, per_octave: 1}
+      - {up_to: null, per_octave: 4}
     # The width of a ONE-ROW convolution (a 1-D convolution over a sequence: a vocoder's
     # samples, a mel spectrogram's frames) is the request's length, unbounded by any
     # resolution - chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the

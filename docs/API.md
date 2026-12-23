@@ -2507,6 +2507,10 @@ def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict]=None)
     # (rep_a, rep_b)
 def matrix_unit_takes(a: DType, b: DType, M: int)
     # The profile's matrix unit runs this GEMM (`matrix_unit_operands`).
+def matrix_unit_rules(a: DType, b: DType, M: int)
+    # The matrix unit takes this GEMM at the only tile the profile declares: the launch forms no autotune key
+def key_has_a_choice(kernel: str, key: tuple)
+    # False for a key whose launch leaves a certificate nothing to choose (`matrix_unit_rules`)
 def gemm_row_representative(m_bucket: int, a: DType, b: DType)
     # The largest row count M whose GEMM launch forms the autotune key of M bucket `m_bucket`
 def matrix_unit_conv_operands(x: DType, w: DType, M: int, N: int, kh: int, kw: int, unit: Optional[dict]=None)
@@ -5210,7 +5214,8 @@ def register_kernel_module_prefix(prefix: str) -> None
 ```python
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
-    # the profile's ladder for `dim` ("M", "N", "batch", "height", "width"), else exact
+    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batch", "height", "width"), else exact
+    # "gemm_rows" (GEMM_ROWS): the rows of a matrix product alone; a profile without it answers by its "M" ladder, then "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the class `value` falls in on `dim`'s ladder (bucket(value, ladder_for(dim, profile)))
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int

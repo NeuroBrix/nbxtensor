@@ -4,7 +4,7 @@ from __future__ import annotations
 import nbxtensor.tensor as _nt
 import os
 import triton
-from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
+from nbxtensor.ops.autotune_bucket import GEMM_ROWS, bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
@@ -469,7 +469,8 @@ def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype,
     `NBX_AUTOTUNE_CERTIFIED=off`, a confirmation run, an autotune sweep of the FMA kernel change nothing here). The
     certificate picks only among the unit's own tiles (`autotune_certified.ruled_unit_tile`), and an entry that names
     the FMA kernel is refused by name. A census shadow and the certifier's sweep take the FMA kernel (its key is
-    recorded, its configurations measured, the unit's tiles beside them); their output is not an answer."""
+    recorded, its configurations measured, the unit's tiles beside them); their output is not an answer. Where the
+    profile declares one tile, no certificate is read and no shadow records a key (`launch_keys.matrix_unit_rules`)."""
     if unit_tile is None:
         return None
     global _CERT_MOD, _LAUNCH_OBSERVER_FN
@@ -478,9 +479,13 @@ def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype,
         from nbxtensor.ops.launch_observer import launch_observer
         _CERT_MOD = _cert
         _LAUNCH_OBSERVER_FN = launch_observer
-    if _LAUNCH_OBSERVER_FN().active() or _CERT_MOD.certifying():
+    if _CERT_MOD.certifying():
         return None
     split_a, split_b = unit_tile["split_a"], unit_tile["split_b"]
+    mu = _matrix_unit()
+    rows = (mu["fp32_split"] if split_a or split_b else mu)["mm"]
+    if len(rows) > 1 and _LAUNCH_OBSERVER_FN().active():
+        return None
     # WHY explicit (m, n, k, c_dtype, bias_dtype) instead of positional args[3..5]:
     # addmm_kernel passes its newly allocated output Tensor `c_b` at args[3]; keying on
     # args[3] retained every addmm output in _GEMM_ROUTE_CACHE forever (~960 MB/step on
@@ -497,11 +502,8 @@ def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype,
     cached = _GEMM_ROUTE_CACHE.get(route_key)
     if cached is not None:
         return cached
-    mu = _matrix_unit()
-    split = split_a or split_b
-    rows = (mu["fp32_split"] if split else mu)["mm"]
     rule_tile = {f: int(unit_tile[f]) for f in _CERT_MOD._UNIT_TILE_FIELDS}
-    tile = _CERT_MOD.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows)
+    tile = _CERT_MOD.ruled_unit_tile(tuner, args, kwargs, rule_tile, rows) if len(rows) > 1 else rule_tile
     res = {**tile, "split_a": split_a, "split_b": split_b}
     _GEMM_ROUTE_CACHE[route_key] = res
     return res
@@ -745,7 +747,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
         bands = [(r, min(r + per, M)) for r in range(0, M, per)]
-    m_bucket = _bucket_of("M", M)
+    m_bucket = _bucket_of(GEMM_ROWS, M)
     _mu_tile = _gemm_unit_tile(a, b, M, N)
     for r0, r1 in bands:
         rows = r1 - r0
@@ -874,7 +876,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
         _core._autotune_headroom_guard(baddbmm_kernel[grid])(
             a_z, b_z, c_z, c_z,
             1.0, 0.0,
-            M, N, K, _bucket_of("M", M), _bucket_of("N", N), _bucket_of("K", K),
+            M, N, K, _bucket_of(GEMM_ROWS, M), _bucket_of("N", N), _bucket_of("K", K),
             a.stride(0), a.stride(1), a.stride(2),
             b.stride(0), b.stride(1), b.stride(2),
             c.stride(0), c.stride(1), c.stride(2),
@@ -1054,7 +1056,7 @@ def addmm(bias, a, b, out_dtype=None, *,
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
         bands = [(r, min(r + per, M)) for r in range(0, M, per)]
-    m_bucket = _bucket_of("M", M)
+    m_bucket = _bucket_of(GEMM_ROWS, M)
     _mu_tile = _gemm_unit_tile(a, b, M, N) if bias.ndim == 1 or (bias.ndim == 2 and bias.shape[0] == 1) else None
     for r0, r1 in bands:
         rows = r1 - r0
@@ -1331,7 +1333,7 @@ def baddbmm_wrapper(
         _core._autotune_headroom_guard(baddbmm_kernel[grid])(
             b1_z, b2_z, out_z, bias_z,
             alpha, beta,
-            M, N, K, _bucket_of("M", M), _bucket_of("N", N), _bucket_of("K", K),
+            M, N, K, _bucket_of(GEMM_ROWS, M), _bucket_of("N", N), _bucket_of("K", K),
             batch1.stride(0), batch1.stride(1), batch1.stride(2),
             batch2.stride(0), batch2.stride(1), batch2.stride(2),
             output.stride(0), output.stride(1), output.stride(2),

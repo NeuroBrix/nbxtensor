@@ -240,6 +240,9 @@ _MAY_OMIT.update({
         "optional by contract (nbxtensor ops/autotune_bucket.ladder_for): absent, M keys on the file's own `default` "
         "dimension ladder, and a file without one is refused by name; a dedicated M ladder is adopted on measurement "
         "(/bucket-loss) only",
+    "autotune.buckets.gemm_rows":
+        "the rows of a matrix product alone, the same contract: absent, a product keys on the file's `M` ladder, then on "
+        "its `default`; the ladder is declared where the loss of its classes was measured (volta, apple_m4_pro)",
     "sdpa_thresholds":
         "absent BY DESIGN where the flash attention is measured correct at every head dim (flash.any_head_dim_correct, "
         "Apple): a head dim routes like a power of two on the device's scores budget, no threshold table "

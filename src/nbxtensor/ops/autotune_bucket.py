@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["NO_DEFAULT", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_tops"]
+__all__ = ["NO_DEFAULT", "GEMM_ROWS", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_tops"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,12 @@ _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 #: answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference Apple Silicon host's census, 2026-10-24 12:26) -
 #: five days of certification for one launch tile. A profile without its own ladder for one of these is refused.
 NO_DEFAULT = frozenset({"elements"})
+
+#: The row count of a matrix product (matmul, addmm, the batched GEMM): the profile's ladder of this name, where one was
+#: measured, else its `M` ladder, else its `default`. It has a name of its own because the `M` ladder also classes the
+#: rows of the norms, the softmax, the row reductions and the attention: a coarser step measured on matrix products says
+#: nothing about those.
+GEMM_ROWS = "gemm_rows"
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -147,7 +153,7 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batch", "height", "width"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -162,6 +168,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
+    if rows is None and dim == GEMM_ROWS and isinstance(spec, dict):
+        rows = spec.get("M")
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
             f"ZERO FALLBACK: the bound hardware profile {(profile or {}).get('architecture') or '<unnamed>'!r} declares "

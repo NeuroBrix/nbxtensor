@@ -196,6 +196,20 @@ autotune:
       - {up_to: 1048576, step: 131072}
       - {up_to: 2097152, step: 262144}
       - {up_to: null, per_octave: 4}
+    # gemm_rows - the rows of a matrix product alone (matmul, addmm, batched GEMM); `M` above also classes norms, softmax
+    # and row reductions, which these measurements say nothing about. Its tops are tops of `M`: a proof made there serves.
+    # From 64 rows a product runs on the matrix unit, and what a class decides is which of its two tiles runs (rows of 64
+    # or of 128): the better one changes with the remainder of the rows by 128. Measured on V100-SXM2 2026-12-23, fp16,
+    # both tiles timed twice at 108 and 124 row counts, one pass choosing and the other judging, at N x K = 3 584 x 3 584
+    # and 512 x 3 584: an eighth of an octave to 8 192 rows and a quarter above lose -0.05 % in the mean, 0.0 % at the
+    # 95th percentile, 15.9 % at worst on a launch of 0.6 ms (one tile timed twice: 24 and 27 % at the 95th percentile).
+    # The 5 866 stored proofs that timed both tiles say 0.7 % in the mean and 4.1 % at the 95th percentile.
+    # A quarter from 1 024 rows loses 15 % at the 95th percentile of the narrower product, half an octave 18 %.
+    gemm_rows:
+      - {up_to: 64, step: 8}
+      - {up_to: 256, step: 16}
+      - {up_to: 8192, per_octave: 8}
+      - {up_to: null, per_octave: 4}
     # elements - an element-wise launch's element count (`kernels/ops/elementwise_launch.py`): FOUR classes. Measured
     # 2026-10-23 on V100-SXM2 (benchmark records, 8 operations x fp32/fp16 x
     # 15 tiles x warps): at or under 65 536 elements the launch dominates (13 us whatever the tile); at 1 M the
