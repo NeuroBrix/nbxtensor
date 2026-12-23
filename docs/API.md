@@ -5004,6 +5004,32 @@ float32 picture is computed in fp32 either way, neither clamped nor rounded. The
 which of the two the model's own preparation calls. At an output width of one pixel, torchvision's own answer can leave
 the definition; this function keeps to it.
 
+### 8.3 `nbxtensor.host_ops`: a table computed on the host
+
+What a graph computes from its shapes alone (a position table: a range, its powers, their sines) needs no device, and on
+a device whose kernels hold no float64 the host is where it is exact. ATen's operations, on numpy arrays:
+
+```python
+nbxtensor.host_ops.evaluate(op, args=(), kwargs=None)   # one operation, by its ATen name with or without `aten::`
+nbxtensor.host_ops.supports(op) -> bool
+nbxtensor.host_ops.operations() -> frozenset            # the names it computes
+
+t = nbxtensor.host_ops.evaluate("aten::arange", (0, 56, 2), {"dtype": "float64"})
+t = nbxtensor.host_ops.evaluate("aten::div", (t, 56))
+```
+
+A number beside an array takes the array's dtype, and so does an array of no dimension beside one that has some; two
+arrays take the wider of the two. An operation outside the table,
+or floating arithmetic asked of whole numbers, is refused by name.
+
+### 8.4 float64 on a device
+
+On a card whose kernels hold float64 (NVIDIA, AMD), an element-wise operation, a range, a fill, a sum, a mean, a standard
+deviation or a running sum over float64 elements is computed in float64, the numbers given beside them included, and
+`complex128` follows as pairs. The other kernels (matrix products, attention, norms, convolutions, quantised formats)
+compute in fp32: launched over float64 elements they raise `Fp64Refused` and name the kernel, where they stored an fp32
+result as float64.
+
 ## 9. What v1 does not keep (rule 11), from today's code
 
 | today | where | v1 |

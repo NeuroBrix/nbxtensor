@@ -13,6 +13,12 @@ import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@tl.constexpr
+def float_dtype(dtype: tl.dtype) -> tl.dtype:
+    """The dtype an element-wise kernel computes in over elements of `dtype`: fp64 as asked, fp32 for every other."""
+    return tl.float64 if dtype == tl.float64 else tl.float32
+
+
 @kernel_identity("common.sigmoid")
 @triton.jit
 def sigmoid(x):

@@ -47,6 +47,7 @@ import struct
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import logging
 from nbxtensor import errors as _errors
+from nbxtensor._impl.fp64 import refuse_narrowing as _refuse_narrowing
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
@@ -1169,7 +1170,8 @@ def specialize_arg(arg, specialize: bool = True, align: bool = True):
     """(type, attr) of one runtime argument, exactly as Triton's binder:
     a pointer is `*<dtype>` with 'D' when 16-byte aligned; an int is i32 /
     i64 / u64 by range, 'D' when divisible by 16, the constant 1 when
-    specialised (an integer that declares itself 64-bit, `nbx_int64`, is i64 at any value); a float is fp32; a
+    specialised (an integer that declares itself 64-bit, `nbx_int64`, is i64 at any value); a float is fp32 (fp64
+    in a launch over fp64 elements, `nbx_binder`); a
     bool is u1; None is a constexpr. The attr
     is None when the parameter is not specialised at all."""
     if arg is None:
@@ -1290,6 +1292,12 @@ def nbx_binder(kernel, args, kwargs):
                 spec.append((ann, None))
             continue
         spec.append(specialize_arg(value, specialize_p, align_p))
+    if any(entry[0] == "*fp64" for entry in spec):
+        _refuse_narrowing(kernel)
+        # A kernel over fp64 elements takes its numbers in fp64: a Python float is one, and handed as fp32 it was
+        # rounded before the first operation (10000 ** (i / 56) of a rotary table).
+        spec = [("fp64", None) if entry == ("fp32", None) and not ptable[i][6] else entry
+                for i, entry in enumerate(spec)]
     return bound, spec, options
 
 

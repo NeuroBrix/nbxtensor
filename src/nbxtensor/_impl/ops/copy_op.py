@@ -14,6 +14,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @tile_independent
@@ -42,7 +43,7 @@ def copy_kernel(
 
     data = tl.load(src_ptr + offset, mask=mask)
     if SATURATE_F16:
-        f = data.to(tl.float32)
+        f = data.to(float_dtype(data.dtype))
         is_finite = (f == f) & (f != float("inf")) & (f != float("-inf"))
         clamped = tl.minimum(tl.maximum(f, -65504.0), 65504.0)
         data = tl.where(is_finite, clamped, f)

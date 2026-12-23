@@ -21,14 +21,15 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @kernel_identity("rope.chain")
 @triton.jit
 def _chain(x, other, cf, sf, dt: tl.constexpr, sign: tl.constexpr):
     """round(round(x * cos) + round(sign * other * sin)) in `dt`: the traced chain's mul, mul, add."""
-    p1 = (x.to(tl.float32) * cf).to(dt).to(tl.float32)
-    p2 = ((other.to(tl.float32) * sign) * sf).to(dt).to(tl.float32)
+    p1 = (x.to(float_dtype(x.dtype)) * cf).to(dt).to(float_dtype(dt))
+    p2 = ((other.to(float_dtype(other.dtype)) * sign) * sf).to(dt).to(float_dtype(dt))
     return (p1 + p2).to(dt)
 
 
@@ -146,8 +147,8 @@ def rope_forward_kernel(
         # chain rounds twice. Before, the plain expression differed from the chain by one ulp (bf16) and its
         # contraction (fp32), and granite's fresh and cached prefills parted (Mac, 23/11).
         dt = q_ptr.dtype.element_ty
-        cf = cos_row.to(tl.float32)
-        sf = sin_row.to(tl.float32)
+        cf = cos_row.to(float_dtype(cos_row.dtype))
+        sf = sin_row.to(float_dtype(sin_row.dtype))
         new_q_1 = _chain(q_tile_1, q_tile_2, cf, sf, dt, -1.0)
         new_q_2 = _chain(q_tile_2, q_tile_1, cf, sf, dt, 1.0)
         new_k_1 = _chain(k_tile_1, k_tile_2, cf, sf, dt, -1.0)

@@ -584,15 +584,16 @@ def _create_arange(start_or_end, end=None, step=1, *, dtype=None,
         start = start_or_end
     # torch's dtype, decided on the bounds as given (after the float conversion below every bound is a float)
     whole = all(isinstance(v, int) and not isinstance(v, bool) for v in (start, end, step))
-    start = float(start)
-    end = float(end)
-    step = float(step)
     if step == 0:
         raise ValueError("step must be non-zero")
-    size = max(0, math.ceil((end - start) / step))
+    from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
     if dtype is None:
-        from nbxtensor.dtype.nbx_dtype import DType
         dtype = DType.int64 if whole else DType.float32
+    if whole and parse_dtype(dtype) in (DType.int32, DType.int64):
+        size = max(0, -((start - end) // step))       # whole bounds reach the kernel whole: float32 holds none past 2 ** 24
+    else:
+        start, end, step = float(start), float(end), float(step)
+        size = max(0, math.ceil((end - start) / step))
     out = _nt.empty((size,), dtype=dtype, device=device or _gpu_backend())
     if size > 0:
         BLOCK_SIZE = 128

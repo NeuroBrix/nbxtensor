@@ -50,5 +50,6 @@ def test_a_pinned_host_buffer_is_released_only_after_the_queue_retired(monkeypat
     y = E.add(x, x)                                                 # work committed or encoded, not waited for
     assert rt.has_pending_gpu_writes(), "the probe kernel retired before the release: nothing was in flight"
     A.free_host_pinned(ptr)
-    assert seen == [False], "a pinned host buffer was released while the queue still held work"
+    # the drain also lets go of the device buffers earlier work left waiting: each release counts, however many
+    assert seen and not any(seen), f"a pinned host buffer was released while the queue still held work: {seen}"
     assert np.all(y.numpy() == 2.0)

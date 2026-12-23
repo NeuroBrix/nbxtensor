@@ -89,6 +89,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `pixel_shuffle_kernel` | C_out, H, OH, OW, W, n_elements, stride_in_n, stride_out_n | r, stride_in_c, stride_in_h, stride_out_c, stride_out_h | - |
 | `pixel_unshuffle_kernel` | C, C_out, H, IH, IW, W, n_elements, stride_in_n, stride_out_n | r, stride_in_c, stride_in_h, stride_out_c, stride_out_h | - |
 | `pow_forward_kernel` | exponent, n_elements | - | - |
+| `pow_scalar_base_kernel` | base, n_elements | - | - |
 | `rand_kernel`, `randn_kernel` | n_elements, seed | - | - |
 | `remainder_scalar_kernel` | divisor, n_elements | - | - |
 | `replication_pad_nd_kernel` | out0, out1, out2, out3, out4, total, xs0 | xs3, xs4 | in0-in4, pb0-pb4, xs1, xs2 |

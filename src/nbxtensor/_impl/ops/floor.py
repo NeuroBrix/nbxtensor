@@ -7,6 +7,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @kernel_identity("floor.round_half_even")
@@ -20,10 +21,12 @@ def _round_half_even(x):
     fails to lower on every other backend ("PassManager::run failed" on
     triton-ext, measured 2026-09-17).
     """
-    r = tl.floor(x + 0.5)
-    tie = (r - x) == 0.5
+    # From the floor and the exact remainder, never from `floor(x + 0.5)`: that sum is itself rounded, and an odd
+    # whole number past 2^23 (2^52 in fp64) came back as its even neighbour (8388609 gave 8388610).
+    r = tl.floor(x)
+    d = x - r
     odd = (r - tl.floor(r * 0.5) * 2.0) != 0.0
-    out = tl.where(tie & odd, r - 1.0, r)
+    out = tl.where((d > 0.5) | ((d == 0.5) & odd), r + 1.0, r)
     # A zero result keeps the SIGN of its input: round(-0.5) is -0.0, and so are
     # round(-0.3) and round(-0.0). `floor(x + 0.5)` cannot produce -0.0 at all -
     # it maps every x in (-0.5, 0] to +0.0 - so the sign is restored here. The
@@ -40,11 +43,17 @@ def _round_half_even(x):
     # compiles floating arithmetic with no-signed-zeros permitted, so a -0.0
     # constant selected into a zero is a value the compiler may write as +0.0.
     # The sign bit copied as a bit is not arithmetic and is never folded.
-    xb = x.to(tl.int32, bitcast=True)
-    sign_bits = (xb >> 31) << 31                      # 0x80000000 when x is negative, else 0
-    ob = out.to(tl.int32, bitcast=True)
-    ob = tl.where(out == 0.0, ob | sign_bits, ob)
-    return ob.to(tl.float32, bitcast=True)
+    if x.dtype == tl.float64:
+        xb = x.to(tl.int64, bitcast=True)
+        ob = out.to(tl.int64, bitcast=True)
+        res = tl.where(out == 0.0, ob | ((xb >> 63) << 63), ob).to(tl.float64, bitcast=True)
+    else:
+        xb = x.to(tl.int32, bitcast=True)
+        sign_bits = (xb >> 31) << 31                      # 0x80000000 when x is negative, else 0
+        ob = out.to(tl.int32, bitcast=True)
+        ob = tl.where(out == 0.0, ob | sign_bits, ob)
+        res = ob.to(tl.float32, bitcast=True)
+    return res
 
 
 # Triton's floor / ceil / trunc take fp32 or fp64 only ("Expected dtype
@@ -60,7 +69,7 @@ def floor_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.const
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offset < n_elements
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, tl.math.floor(x.to(tl.float32)).to(x.dtype), mask=mask)
+    tl.store(output_ptr + offset, tl.math.floor(x.to(float_dtype(x.dtype))).to(x.dtype), mask=mask)
 
 
 @tile_independent
@@ -71,7 +80,7 @@ def ceil_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.conste
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offset < n_elements
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, tl.math.ceil(x.to(tl.float32)).to(x.dtype), mask=mask)
+    tl.store(output_ptr + offset, tl.math.ceil(x.to(float_dtype(x.dtype))).to(x.dtype), mask=mask)
 
 
 @tile_independent
@@ -87,7 +96,7 @@ def round_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.const
     # "PassManager::run failed" on triton-ext. A half input is rounded in fp32
     # (exact) and stored back in its dtype (Kokoro --triton, 2026-09-05).
     tl.store(output_ptr + offset,
-             _round_half_even(x.to(tl.float32)).to(x.dtype), mask=mask)
+             _round_half_even(x.to(float_dtype(x.dtype))).to(x.dtype), mask=mask)
 
 
 @tile_independent
@@ -100,5 +109,5 @@ def trunc_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.const
     x = tl.load(input_ptr + offset, mask=mask)
     # No trunc in Triton's math: toward zero = floor of the positives, ceil of
     # the negatives (a kernel that could never compile before the bank reached it).
-    x32 = x.to(tl.float32)
-    tl.store(output_ptr + offset, tl.where(x32 >= 0, tl.math.floor(x32), tl.math.ceil(x32)).to(x.dtype), mask=mask)
+    xf = x.to(float_dtype(x.dtype))
+    tl.store(output_ptr + offset, tl.where(xf >= 0, tl.math.floor(xf), tl.math.ceil(xf)).to(x.dtype), mask=mask)

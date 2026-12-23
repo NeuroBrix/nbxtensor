@@ -6,6 +6,7 @@
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @kernel_identity("log_sigmoid.forward")
@@ -20,10 +21,14 @@ def log_sigmoid_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    x_fp32 = x.to(tl.float32)
-    out = tl.where(
-        x_fp32 >= 0,
-        -tl.log(1.0 + tl.exp(-x_fp32)),
-        x_fp32 - tl.log(1.0 + tl.exp(x_fp32)),
-    )
-    tl.store(output_ptr + offset, out, mask=mask)
+    if x.dtype == tl.float64:
+        out = tl.where(x < 0, x, 0.0) - libdevice.log1p(tl.exp(-tl.abs(x)))
+        tl.store(output_ptr + offset, out, mask=mask)
+    else:
+        x_fp32 = x.to(tl.float32)
+        out = tl.where(
+            x_fp32 >= 0,
+            -tl.log(1.0 + tl.exp(-x_fp32)),
+            x_fp32 - tl.log(1.0 + tl.exp(x_fp32)),
+        )
+        tl.store(output_ptr + offset, out, mask=mask)
