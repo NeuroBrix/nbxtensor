@@ -1131,6 +1131,8 @@ def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False,
     # Estimate memory and compute cost for row-chunked math attention.
 def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)
     # Estimate workspace and output cost for a 3D convolution.
+def conv3d_chunked_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)
+    # Estimate workspace and output cost for a 3D convolution run in chunks of output frames.
 def registered_kernels() -> "List[str]"
     # Return sorted names of all autotuned kernels loaded in the process.
 def configs_for(kernel_name: str) -> "List[Dict[str, Any]]"
@@ -1993,6 +1995,8 @@ def residual_chain_bands(H: int, tile_factor: int, halo: int)
     # The bands a band-streamed residual chain runs over its spatial axis
 def chunk_frames(frame_bytes: int)
     # Output frames per chunk
+def conv3d_chunk_lengths(frames: int, frame_bytes: int)
+    # The distinct lengths, in output frames, of the chunks a chunked conv3d runs
 def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int, band_bytes: int)
     # (output rows of one band, bytes of one output row) of conv2d band streaming
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int)
@@ -2614,7 +2618,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     # `conv2d_wrapper` on a 4-D weight
 def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: int, kw: int, sh: int, sw: int, ph: int, pw: int, dh: int, dw: int, groups: int, x: DType, w: DType, compute: Optional[DType], band_bytes: int, tile_factor: int)
     # The launches of an op-level tiled conv
-def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool, groups: int, x: DType, w: DType, compute: Optional[DType], band_bytes: int, depthwise_enabled: bool=True)
+def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool, groups: int, x: DType, w: DType, compute: Optional[DType], band_bytes: int, depthwise_enabled: bool=True, chunked: bool=False)
     # `conv2d_wrapper` by the weight's rank
 def causal_conv1d_launches(x_shape, w_shape, x: DType, w: DType, compute: Optional[DType], band_bytes: int, depthwise_enabled: bool=True)
     # `causal_conv1d_wrapper`: the state joined (no key), then one depthwise conv1d over [B, C, K-1+L]
