@@ -1351,6 +1351,7 @@ def empty(*size, dtype=None, device=None) -> Tensor       # op `empty`: values a
 def full(size, fill_value, dtype=None, device=None) -> Tensor   # op `full`; dtype of the value as torch's
 def arange(start, end=None, step=1, dtype=None, device=None) -> Tensor   # op `arange` (int64 for int bounds)
 def cat(tensors, dim=0) -> Tensor                         # op `cat`
+    # every size but `dim`'s is the same, or the join is refused; a tensor of shape (0,) adds nothing
 def stack(tensors, dim=0) -> Tensor                       # op `stack`
 def where(condition, input, other) -> Tensor              # op `where`, broadcast
 def topk(input, k, dim=-1, largest=True, sorted=True) -> (Tensor, Tensor)   # op `topk`: (values, indices)

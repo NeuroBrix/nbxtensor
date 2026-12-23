@@ -27,7 +27,7 @@ import struct
 import sys
 import threading
 from enum import IntEnum
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from nbxtensor.shape import (
     MAX_NDIM,
@@ -2143,11 +2143,44 @@ def ones_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
                           _like_device(other, device))
 
 
+def _joined(tensors: Sequence['Tensor'], dim: int) -> Tuple[int, Tuple[int, ...], DType]:
+    """(the axis, the shape, the dtype) of `tensors` joined along `dim`, refused when they do not fit: every size but the
+    axis's is the same. A tensor of shape (0,) joins anything and adds nothing, its dtype included. Tensors of different
+    kinds (bool, whole, floating, complex) meet in the higher one; of one kind, in the first's own dtype."""
+    from nbxtensor.dtype.itemsize import canonical_name, kind
+    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    from nbxtensor.dtype.promotion import binary_result
+    shapes = [tuple(t._shape) for t in tensors]
+    if not shapes:
+        raise ValueError("cat: no tensor is given to join")
+    if () in shapes:
+        raise ValueError(f"cat: a tensor of no dimension (number {shapes.index(())}) has no axis to join along")
+    first = next((i for i, shape in enumerate(shapes) if shape != (0,)), None)
+    if first is None:
+        return 0, (0,), tensors[0]._dtype
+    whole = list(shapes[first])
+    if not -len(whole) <= dim < len(whole):
+        raise IndexError(f"cat: dim {dim} of a tensor of {len(whole)} dimensions")
+    axis = dim % len(whole)
+    for i, shape in enumerate(shapes):
+        if i == first or shape == (0,):
+            continue
+        if len(shape) != len(whole) or any(a != b for d, (a, b) in enumerate(zip(shape, shapes[first])) if d != axis):
+            raise ValueError(f"cat along dim {axis}: tensor {i} of shape {list(shape)} does not fit tensor {first} of shape "
+                             f"{list(shapes[first])}; every other size must be the same")
+        whole[axis] += shape[axis]
+    names = [canonical_name(t._dtype) for t, shape in zip(tensors, shapes) if shape != (0,)]
+    if len({kind(name) for name in names}) == 1:
+        return axis, tuple(whole), tensors[first]._dtype
+    return axis, tuple(whole), parse_dtype(functools.reduce(binary_result, names))
+
+
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
-    # Filter out 0-dim scalars and empty tensors (Gemma2 attention pattern)
-    valid = [t for t in tensors if t.ndim > 0 and t._numel > 0]
+    dim, joined_shape, target_dtype = _joined(tensors, dim)
+    valid = [t for t in tensors if t._numel > 0]
     if not valid:
-        return tensors[0] if tensors else empty((0,), DType.float32, None)
+        return empty(joined_shape, target_dtype, tensors[0]._device)
+    valid = [t.to(target_dtype) if t._dtype != target_dtype else t for t in valid]
     if len(valid) == 1:
         return valid[0]
     tensors = valid
@@ -2159,20 +2192,14 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # the real view: cat on the same element dim with the [.,2] pair axis
     # appended (untouched), then reinterpret as complex.
     if valid[0].is_complex():
-        ndc = valid[0].ndim
-        dd = dim % ndc
         real_parts = [t.view_as_real() for t in valid]
-        return cat(real_parts, dd).view_as_complex()
-    dim = dim % tensors[0].ndim
+        return cat(real_parts, dim).view_as_complex()
     # Contiguous-guard (manifesto pattern): the cat copy kernels
     # flat-index their sources; a strided view (e.g. the MLA rope
     # de-interleave slices x[..., 0::2]) fed directly reads wrong
     # addresses - layout-dependent illegal access at runtime.
     # Contiguous inputs short-circuit at zero cost.
     tensors = [t.contiguous() for t in tensors]
-    # Align dtypes - cat_copy_kernel requires all inputs same type
-    target_dtype = tensors[0]._dtype
-    tensors = [t.to(target_dtype) if t._dtype != target_dtype else t for t in tensors]
     # Align devices - all tensors must be on same GPU
     target_dev = tensors[0]._device_idx
     aligned = []
@@ -2185,11 +2212,10 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
         else:
             aligned.append(t)
     tensors = aligned
-    out_shape = list(tensors[0]._shape)
-    out_shape[dim] = sum(t._shape[dim] for t in tensors)
+    out_shape = joined_shape
     # Allocate on same device as first input tensor
     DeviceAllocator.set_device(tensors[0]._device_idx)
-    out = empty(tuple(out_shape), target_dtype, tensors[0]._device)
+    out = empty(out_shape, target_dtype, tensors[0]._device)
 
     if dim == 0 and _rt.gpu_backend() == "metal":
         from nbxtensor.backend.metal_device import runtime as _metal_rt
