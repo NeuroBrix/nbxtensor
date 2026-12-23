@@ -63,6 +63,50 @@ def test_an_activation_of_a_permuted_input_keeps_its_layout_and_copies_nothing(c
     np.testing.assert_allclose(out.contiguous().numpy(), ref, rtol=1e-5, atol=1e-6)
 
 
+#: every other element-wise function of one operand, with what it is asked beside it
+ALONE = {"gelu": {}, "gelu tanh": {"approximate": "tanh"}, "leaky_relu": {"negative_slope": 0.2}, "elu": {"alpha": 0.7}, "exp": {},
+         "rsqrt": {}, "sqrt_wrapper": {}, "abs_wrapper": {}, "log_wrapper": {}, "reciprocal": {}, "erf": {}, "floor_wrapper": {},
+         "ceil_wrapper": {}, "round_wrapper": {}, "trunc_wrapper": {}, "softplus_wrapper": {"beta": 2.0}, "exp2_wrapper": {},
+         "tan_wrapper": {}, "celu_wrapper": {"alpha": 0.7}, "threshold_wrapper": {"threshold": 0.1, "value": -3.0},
+         "clamp": {"min_val": -0.5, "max_val": 0.25}, "clamp low": {"min_val": -0.5}, "clamp_min_wrapper": {"min_val": 0.1}}
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+@pytest.mark.parametrize("case", ALONE)
+def test_a_function_of_one_operand_gives_the_bytes_of_its_dense_copy_and_makes_none(counted_allocations, case, dtype):
+    """A permuted operand and its contiguous copy: the same launch (kernel, count, compile-time words), the same bytes."""
+    from nbxtensor._impl.ops import elementwise_wrappers as E
+    function, asked = getattr(E, case.split()[0]), ALONE[case]
+    host = np.random.default_rng(3).standard_normal((3, 17, 5, 31)).astype(dtype)
+    host.flat[:6] = [np.nan, np.inf, -np.inf, 0.0, -0.0, 1.0]
+    x = Tensor.from_numpy(host).to_device(0).permute(0, 2, 3, 1)
+    dense = x.contiguous()
+    ref = function(dense, **asked)
+    function(x, **asked)                                            # a process's first launch allocates once beside
+    sizes = counted_allocations()
+    out = function(x, **asked)
+    assert len(sizes) == 1, f"allocations beside the result: {sizes}"
+    assert tuple(out.stride()) == tuple(x.stride()) and out.nbx_dtype == ref.nbx_dtype
+    assert out.contiguous().numpy().tobytes() == ref.numpy().tobytes()
+
+
+@pytest.mark.parametrize("case", ["gelu", "gelu tanh", "exp", "clamp"])
+def test_a_permuted_operand_launches_what_its_dense_copy_launches(monkeypatch, case):
+    """The kernel, its grid, its count, its constants and its compile-time words: no key is new."""
+    from nbxtensor._impl.ops import elementwise_wrappers as E
+    launches = []
+
+    class Kernel:
+        def __getitem__(self, grid):
+            return lambda x, out, n, *constants, **words: launches.append((grid(words), n, constants, words))
+    x = Tensor.from_numpy(np.ones((3, 17, 5, 31), np.float16)).to_device(0).permute(0, 2, 3, 1)
+    dense = x.contiguous()
+    monkeypatch.setattr(E, f"{case.split()[0]}_forward_kernel", Kernel())
+    for operand in (x, dense):
+        getattr(E, case.split()[0])(operand, **ALONE[case])
+    assert launches[0] == launches[1]
+
+
 def test_a_conv3d_adds_each_tap_into_its_sum(counted_allocations):
     """`_conv3d_via_conv2d` adds each later tap INTO the sum: `out + tap` held the old sum, the tap and the new one.
     Counted are the wrapper's own allocations, native fast paths stepped aside."""

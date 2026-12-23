@@ -11,7 +11,7 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
+from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
@@ -271,35 +271,28 @@ def _reduction_tile(M):
 # ===========================================================================
 
 def _dense_span(x):
-    """`x` as the flat run of memory its elements fill when it is DENSE in some order of its dims (a permute of a
-    contiguous tensor: its strides, sorted, are the contiguous strides of its shape so permuted), else None."""
-    shape, stride = tuple(x.shape), tuple(x.stride())
-    expect = 1
-    for i in sorted((i for i in range(len(shape)) if shape[i] != 1), key=lambda i: stride[i]):
-        if stride[i] != expect:
-            return None
-        expect *= shape[i]
-    return x.as_strided((x.numel(),), (1,))
+    """`x` as the flat run of memory its elements fill in some order of its axes (`shape.is_one_run`), else None."""
+    return x.as_strided((x.numel(),), (1,)) if is_one_run(x.shape, x.stride()) else None
 
 
-def _flat_unary(x, kernel, out=None):
+def _flat_unary(x, kernel, out=None, *constants, **static):
     """An element-wise kernel over `x`'s elements, its output laid out as `x` is. A dense input in another order of
     its dims (a permute's output) is read where it lies and the result takes its strides, as ATen's element-wise ops
     keep a dense layout; a contiguous copy of it first cost one input-sized buffer the graph never priced
     (mochi-1-preview's VAE: a 3 GB silu input, 2026-10-28). `out` (a caller that proved the input dies here) keeps the
-    contiguous path."""
+    contiguous path. `constants` and `static`: what the kernel reads after the count, and its own compile-time words."""
     if out is None and not x.is_contiguous():
         span = _dense_span(x)
         if span is not None:
             n = span.numel()
             res = _nt.empty_like(span)
             set_device(span)
-            kernel[_1d_grid(n)](span, res, n, **_ew_meta(n))
+            kernel[_1d_grid(n)](span, res, n, *constants, **static, **_ew_meta(n))
             return res.as_strided(tuple(x.shape), tuple(x.stride()))
     x = x.contiguous()
     output = out if out is not None else _nt.empty_like(x)
     set_device(x)
-    kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
+    kernel[_1d_grid(x.numel())](x, output, x.numel(), *constants, **static, **_ew_meta(x.numel()))
     return output
 
 
@@ -326,7 +319,6 @@ def silu(x, out=None) :
 
 
 def gelu(x, approximate: str = 'none', out=None) :
-    x = x.contiguous()
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -334,12 +326,7 @@ def gelu(x, approximate: str = 'none', out=None) :
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else _nt.empty_like(x)
-    set_device(x)
-    gelu_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), approximate=(approximate == 'tanh'),
-        **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, gelu_forward_kernel, out, approximate=(approximate == 'tanh'))
 
 
 def sigmoid_wrapper(x) :
@@ -366,7 +353,6 @@ def hardswish(x, out=None) :
 
 
 def leaky_relu(x, negative_slope: float = 0.01, out=None) :
-    x = x.contiguous()
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -374,12 +360,7 @@ def leaky_relu(x, negative_slope: float = 0.01, out=None) :
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else _nt.empty_like(x)
-    set_device(x)
-    leaky_relu_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), negative_slope,
-        **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, leaky_relu_forward_kernel, out, negative_slope)
 
 
 def prelu_wrapper(x, weight) :
@@ -421,7 +402,6 @@ def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out
     for name, given in (("scale", scale), ("input_scale", input_scale)):
         if given != 1:
             raise ValueError(f"ZERO FALLBACK: aten::elu's {name} is {given!r}; its kernel computes it at 1 only")
-    x = x.contiguous()
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -429,10 +409,7 @@ def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out
     # cross-lane read -- so one pointer passed twice is correct by
     # construction, not by luck. The liveness proof is the caller's:
     # see `OpLevelTilingEngine._detect_inplace_unary_candidates`.
-    output = out if out is not None else _nt.empty_like(x)
-    set_device(x)
-    elu_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), alpha, **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, elu_forward_kernel, out, alpha)
 
 
 def mish(x, out=None) :
@@ -465,11 +442,7 @@ def exp(x) :
         b = x.imag.contiguous()
         ea = exp(a)
         return complex_wrapper(mul(ea, cos(b)), mul(ea, sin(b)))
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    exp_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), exp_forward_kernel)
 
 
 def sin(x) :
@@ -496,19 +469,11 @@ def _promote_int_unary(x):
 
 
 def rsqrt(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    rsqrt_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), rsqrt_forward_kernel)
 
 
 def sqrt_wrapper(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    sqrt_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), sqrt_forward_kernel)
 
 
 def abs_wrapper(x) :
@@ -523,19 +488,11 @@ def abs_wrapper(x) :
         re = x.real
         im = x.imag
         return sqrt_wrapper(add(mul(re, re), mul(im, im)))
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    abs_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, abs_forward_kernel)
 
 
 def log_wrapper(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    log_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), log_forward_kernel)
 
 
 def log2_wrapper(x) :
@@ -547,11 +504,7 @@ def log10_wrapper(x) :
 
 
 def reciprocal(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    reciprocal_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), reciprocal_forward_kernel)
 
 
 def pow_wrapper(x, exponent) :
@@ -633,44 +586,24 @@ def clamp(x, min_val=None, max_val=None) :
             out = (minimum_wrapper(out, max_val) if isinstance(max_val, Tensor)
                    else clamp(out, min_val=None, max_val=max_val))
         return out
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    _min = _core._number(x, min_val if min_val is not None else 0)
-    _max = _core._number(x, max_val if max_val is not None else 0)
-    set_device(x)
-    clamp_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), _min, _max,
-        has_min=(min_val is not None), has_max=(max_val is not None),
-        **_ew_meta(x.numel()))
-    return output
+    low, high = (_core._number(x, bound if bound is not None else 0) for bound in (min_val, max_val))
+    return _flat_unary(x, clamp_forward_kernel, None, low, high, has_min=(min_val is not None), has_max=(max_val is not None))
 
 
 def erf(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    erf_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), erf_forward_kernel)
 
 
 def floor_wrapper(x):
     if _core._is_whole(x):
         return x.clone()
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    floor_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, floor_forward_kernel)
 
 
 def ceil_wrapper(x):
     if _core._is_whole(x):
         return x.clone()
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    ceil_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, ceil_forward_kernel)
 
 
 def floor_divide_wrapper(a, b):
@@ -719,21 +652,13 @@ def round_wrapper(x, *, decimals: int = 0):
         _core.refuse_argument("round", "decimals", decimals, "the kernel rounds to whole numbers only")
     if _core._is_whole(x):
         return x.clone()
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    round_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, round_forward_kernel)
 
 
 def trunc_wrapper(x):
     if _core._is_whole(x):
         return x.clone()
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    trunc_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, trunc_forward_kernel)
 
 
 # ===========================================================================
@@ -1418,13 +1343,7 @@ def le(a, b) :
 
 
 def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    softplus_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), beta, threshold,
-        **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, softplus_forward_kernel, None, beta, threshold)
 
 
 def remainder_wrapper(a, b) :
@@ -1445,27 +1364,15 @@ def remainder_wrapper(a, b) :
 # ===========================================================================
 
 def exp2_wrapper(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    exp2_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), exp2_forward_kernel)
 
 
 def tan_wrapper(x) :
-    x = _promote_int_unary(x).contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    tan_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(_promote_int_unary(x), tan_forward_kernel)
 
 
 def celu_wrapper(x, alpha: float = 1.0) :
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    celu_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), alpha, **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, celu_forward_kernel, None, alpha)
 
 
 def log_sigmoid_wrapper(x) :
@@ -1513,13 +1420,7 @@ def nan_to_num_wrapper(x, nan: float = 0.0,
 
 
 def threshold_wrapper(x, threshold: float, value: float) :
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    threshold_forward_kernel[_1d_grid(x.numel())](
-        x, output, x.numel(), _core._number(x, threshold), _core._number(x, value),
-        **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, threshold_forward_kernel, None, _core._number(x, threshold), _core._number(x, value))
 
 
 # ===========================================================================
@@ -1598,11 +1499,7 @@ def bitwise_not_wrapper(x) :
     # with -1e4 -> uniform softmax -> dead self-attention -> garbage transcription.
     if getattr(x, "nbx_dtype", None) == DType.bool_:
         return logical_not_wrapper(x)
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    bitwise_not_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, bitwise_not_forward_kernel)
 
 
 # ---------------------------------------------------------------------------
@@ -1991,11 +1888,7 @@ def clamp_min_wrapper(x, min_val) :
     """Clamp minimum: out = max(x, min_val)."""
     if isinstance(min_val, Tensor):
         return maximum_wrapper(x, min_val)
-    x = x.contiguous()
-    output = _nt.empty_like(x)
-    set_device(x)
-    clamp_min_forward_kernel[_1d_grid(x.numel())](x, output, x.numel(), _core._number(x, min_val), **_ew_meta(x.numel()))
-    return output
+    return _flat_unary(x, clamp_min_forward_kernel, None, _core._number(x, min_val))
 
 
 # Bounds for the two-stage top-k, measured on sm_70. See the comment at

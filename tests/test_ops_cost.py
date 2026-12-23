@@ -23,8 +23,9 @@ def test_a_contiguous_unary_allocates_its_output_only():
 
 
 def test_a_strided_unary_pays_its_contiguous_copy_until_it_returns():
-    x = Spec((8, 4), (1, 8), "float32")                      # a transposed view
-    c = elementwise_unary(x)
+    c = elementwise_unary(Spec((8, 4), (1, 8), "float32"))    # a transposed view fills one run: read where it lies
+    assert [b.name for b in c.buffers] == ["output"]
+    c = elementwise_unary(Spec((8, 4), (8, 1), "float32"))    # a cut across the rows does not
     assert [b.name for b in c.buffers] == ["contiguous input", "output"]
     assert c.peak_bytes == 2 * 32 * 4                         # both live at the return
 

@@ -1,0 +1,153 @@
+"""`nbxtensor.tuning.copied_operands` and `result_strides`: what an operation copies of an operand that does not lie in one
+run, as a planner reads it, held to the bytes the allocator hands out.
+
+What this test would do if the code were wrong: an operation that copies an operand it is said to read where it lies takes
+more memory than the declaration (red); one that reads it in place and is declared to copy takes less (red); a result laid
+as its operand and said row-major has other strides (red)."""
+import numpy as np
+import pytest
+
+from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.shape import contiguous_strides, is_one_run
+from nbxtensor.tensor import Tensor
+from nbxtensor.tuning import OperandSpec, copied_operands, result_strides
+
+
+def _has_gpu() -> bool:
+    try:
+        DeviceAllocator.set_device(0)
+        return True
+    except Exception:
+        return False
+
+
+def _on(shape):
+    return Tensor.from_numpy(np.ones(shape, np.float16)).to_device(0)
+
+
+def _laid(shape, how):
+    """A view of `shape` that does not lie row-major: its last two axes turned, or cut across the rows, or stretched."""
+    if how == "turned":
+        return _on((*shape[:-2], shape[-1], shape[-2])).transpose(-2, -1)
+    if how == "cut":
+        return _on((*shape[:-1], 2 * shape[-1])).narrow(-1, 0, shape[-1])
+    if how == "planes":                                          # the axes before the last one turned
+        return _on((shape[0], shape[2], shape[1], shape[3])).transpose(1, 2)
+    return _on((*shape[:-2], 1, shape[-1])).expand(*shape)
+
+
+def _specs(operands):
+    return [None if x is None else OperandSpec(tuple(x.shape), tuple(x.stride()), x.nbx_dtype.name) for x in operands]
+
+
+def _bytes(spec):
+    return int(np.prod(spec.shape)) * 2
+
+
+M = (40, 48)                                                      # a matrix, a batch of them, an image
+B, I, H = (3, 40, 48), (2, 8, 24, 32), (2, 4, 40, 16)
+#: op: (the shapes of its tensors, the position laid otherwise, what follows them)
+CASES = {
+    **{f"aten::{op}": ([B], 0, rest) for op, rest in {
+        "gelu": (), "silu": (), "relu": (), "neg": (), "exp": (), "sigmoid": (), "tanh": (), "abs": (), "sqrt": (), "rsqrt": (),
+        "sin": (), "cos": (), "clamp": (-0.5, 0.5), "softplus": (1.0, 20.0), "reciprocal": (), "leaky_relu": (0.1,), "elu": (),
+        "reflection_pad1d": ([1, 1],), "replication_pad1d": ([1, 1],), "zeros_like": (), "ones_like": (), "fill": (1.0,), "clone": (), "add": (2.0,), "mul": (2.0,), "sub": (2.0,),
+        "div": (2.0,), "pow": (3.0,), "constant_pad_nd": ([1, 1], 0.0)}.items()},
+    **{f"aten::{op}, along {axes}": ([I if rest is None else B], 0, (*first, axes, *(rest or ())))
+       for op, first, along, rest in [("softmax", (), (-1, 0, 1), ()), ("cumsum", (), (-1, 1), ()), ("argmax", (), (-1, 1), ()),
+                                      ("sum", (), ([-1], [1], [0, 2], [1, 2]), ()), ("mean", (), ([-1], [1], [0, 1]), ()),
+                                      ("sum", (), ([2, 3], [1, 2]), None), ("mean", (), ([2, 3], [1]), None),
+                                      ("amax", (), ([-1], [1]), ()), ("var", (), ([-1], [1]), ()), ("std", (), ([-1], [1]), ()),
+                                      ("prod", (), (-1, 1), ()), ("any", (), (-1, 1), ()), ("all", (), (-1, 1), ()),
+                                      ("linalg_vector_norm", (2.0,), ([-1], [1]), ()), ("linalg_vector_norm", (2.0,), ([1],), None)]
+       for axes in along},
+    "aten::replication_pad3d": ([(1, 2, 3, 20, 32)], 0, ([1, 1, 1, 1, 1, 1],)),
+    "aten::replication_pad2d": ([I], 0, ([1, 1, 1, 1],)), "aten::reflection_pad2d": ([I], 0, ([1, 1, 1, 1],)),
+    "aten::copy, its source": ([B, B], 1, ()), "aten::repeat": ([B], 0, ([2, 1, 1],)),
+    "aten::add, a pair": ([B, B], 1, ()), "aten::mul, a pair": ([B, B], 0, ()), "aten::sub, a pair": ([B, B], 0, ()),
+    "aten::div, a pair": ([B, B], 1, ()),
+    "aten::mm": ([M, (48, 24)], 0, ()), "aten::mm, the right one": ([(24, 40), M], 1, ()),
+    "aten::mm, few rows": ([(2, 40), M], 1, ()), "aten::bmm": ([B, (3, 48, 24)], 0, ()),
+    "aten::bmm, the right one": ([(3, 24, 40), B], 1, ()), "aten::linear": ([(24, 48), M], 1, ()),
+    "aten::addmm": ([(48,), (24, 40), M], 2, ()),
+    "aten::convolution": ([I, (8, 8, 3, 3)], 0, (None, [1, 1], [1, 1], [1, 1], False, [0, 0], 1)),
+    "aten::convolution, its weight": ([I, (8, 8, 24, 32)], 1, (None, [1, 1], [12, 16], [1, 1], False, [0, 0], 1)),
+    "aten::convolution, one axis": ([B, (8, 40, 3)], 0, (None, [1], [1], [1], False, [0], 1)),
+    "aten::upsample_nearest2d": ([I], 0, ([48, 64], None, None)),
+    "aten::_upsample_nearest_exact2d": ([I], 0, ([48, 64], None, None)),
+    **{f"aten::scaled_dot_product_attention, {name}": ([H, H, H], i, ()) for i, name in enumerate("qkv")},
+}
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+@pytest.mark.parametrize("how", ["turned", "cut", "planes", "stretched"])
+@pytest.mark.parametrize("case", CASES)
+def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, case, how):
+    from nbxtensor._impl.ops.dispatch import dispatch
+    shapes, at, rest = CASES[case]
+    if how == "planes" and len(shapes[at]) != 4:
+        pytest.skip("three axes or fewer")
+    op = case.split(",")[0]
+    operands = [_on(s) for s in shapes]
+    dense = list(operands)
+    if case == "aten::mm, few rows":                               # it sums along the rows' axis: read in place when turned
+        dense[at] = _laid(shapes[at], "turned")
+    operands[at] = _laid(shapes[at], how)
+
+    def taken(tensors):
+        for _ in range(2):                                         # a process's first launch allocates once beside
+            sizes = counted_allocations()
+            out = dispatch(op)(*tensors, *rest)
+        return sum(n for n in sizes if n >= 256), out               # the axes' own small buffers are none of a plan's
+
+    along = case.split("along ")[1:]
+    axes = [int(d) for d in along[0].strip("[]").split(",")] if along else None
+    declared, plain_too = (copied_operands(op, _specs(tensors), over=axes) for tensors in (operands, dense))
+    assert set(declared) <= {at} and (along or plain_too == () or "few rows" in case)
+    (laid, out), (plain, _) = taken(operands), taken(dense)
+    said = [sum(_bytes(_specs(tensors)[i]) for i in named) for tensors, named in ((operands, declared), (dense, plain_too))]
+    assert abs((laid - plain) - (said[0] - said[1])) < 256, (declared, plain_too, laid, plain)
+    if at == 0 and not along:
+        first = _specs(operands)[0]
+        said = result_strides(op, first) or contiguous_strides(tuple(out.shape))
+        assert tuple(out.stride()) == tuple(said) or tuple(out.shape) != first.shape
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+@pytest.mark.parametrize("name", ["std", "var", "prod", "any", "all"])
+@pytest.mark.parametrize("axis", [0, 1, 2, -1])
+def test_a_reduction_turns_its_operand_once_and_gives_the_dense_one_s_numbers(name, axis):
+    from nbxtensor._impl.ops.dispatch import dispatch
+    host = np.random.default_rng(5).uniform(0.9, 1.1, (4, 5, 6)).astype(np.float32)
+    host[1, 2] = 0
+    host[:, 3] = 0
+    turned, dense = Tensor.from_numpy(host).to_device(0).permute(2, 0, 1), Tensor.from_numpy(host.transpose(2, 0, 1).copy()).to_device(0)
+    a, b = (dispatch(f"aten::{name}")(x, axis).numpy() for x in (turned, dense))
+    assert a.tobytes() == b.tobytes()
+    if name in ("any", "all"):
+        assert np.array_equal(a, getattr(np, name)(host.transpose(2, 0, 1) != 0, axis=axis))
+
+
+def _spec(shape, strides):
+    return OperandSpec(shape, strides, "float16")
+
+
+def test_an_operand_in_one_run_is_never_named_and_an_unknown_operation_copies():
+    dense, turned = _spec((4, 8), (8, 1)), _spec((4, 8), (1, 4))
+    assert copied_operands("aten::softmax", [dense, None]) == ()
+    assert copied_operands("custom::made_up", [turned, None, dense, turned]) == (0, 3)
+    assert copied_operands("aten::add", [turned, _spec((), ())]) == (0,)            # beside a number held on the card
+    assert result_strides("aten::gelu", turned) == (1, 4) and result_strides("aten::gelu", dense) is None
+    assert result_strides("aten::add", turned) is None and result_strides("aten::gelu", _spec((4, 8), (16, 1))) is None
+
+
+def test_a_transposed_convolution_copies_the_input_a_convolution_walks():
+    image, weight = _spec((2, 8, 24, 32), (6144, 32, 256, 1)), _spec((8, 8, 3, 3), (72, 9, 3, 1))
+    assert copied_operands("aten::convolution", [image, weight]) == ()
+    assert copied_operands("aten::convolution", [image, weight], transposed=True) == (0,)
+
+
+@pytest.mark.parametrize("shape, strides, one", [((2, 3, 4), (12, 4, 1), True), ((4, 2, 3), (1, 12, 4), True),
+                                                 ((2, 3), (4, 1), False), ((2, 3), (0, 1), False), ((1, 3), (99, 1), True)])
+def test_a_run_in_another_order_of_its_axes_is_one_run(shape, strides, one):
+    assert is_one_run(shape, strides) is one
