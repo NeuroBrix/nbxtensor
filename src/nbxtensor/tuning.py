@@ -59,11 +59,12 @@ __all__ = [
 ]
 
 
-def copied_operands(op: str, operands, transposed: bool = False) -> Tuple[int, ...]:
+def copied_operands(op: str, operands, transposed: bool = False, over=None) -> Tuple[int, ...]:
     """The positions of the `operands` (`OperandSpec`s, None where absent) that `op` copies to one row-major run before it
-    reads them: a copy as large as the operand, alive until the operation returns."""
+    reads them: a copy as large as the operand, alive until the operation returns. `over`: the axes a softmax, a reduction
+    or a norm runs along (None: all); `transposed`: a convolution's own argument."""
     from nbxtensor._impl.ops.operand_layout import copied_operands as _copied
-    return _copied(op, operands, transposed)
+    return _copied(op, operands, transposed, over)
 
 
 def result_strides(op: str, x) -> Optional[Tuple[int, ...]]:

@@ -1136,9 +1136,9 @@ def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     # Estimate workspace and output cost for a 3D convolution.
 def conv3d_chunked_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)
     # Estimate workspace and output cost for a 3D convolution run in chunks of output frames.
-def copied_operands(op, operands, transposed=False) -> "Tuple[int, ...]"
+def copied_operands(op, operands, transposed=False, over=None) -> "Tuple[int, ...]"
     # The positions of the operands (`OperandSpec`s) an ATen op copies to one row-major run before it reads them:
-    # copied_operands("aten::softmax", [OperandSpec((4, 8), (1, 4), "float16")])  ->  (0,)
+    # copied_operands("aten::softmax", [OperandSpec((4, 8), (1, 4), "float16")], over=[-1])  ->  (0,)
 def result_strides(op, x) -> "Optional[Tuple[int, ...]]"
     # The strides of the op's result when they are its operand's own (an element-wise function of a permuted operand).
 def registered_kernels() -> "List[str]"

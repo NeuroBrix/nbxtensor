@@ -617,8 +617,8 @@ def all_wrapper(x, dim=None, keepdim=False) :
     if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
         return all_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
     import math
-    x = x.contiguous()
     if dim is None:
+        x = x.contiguous()
         M = x.numel()
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
@@ -655,8 +655,8 @@ def any_wrapper(x, dim=None, keepdim=False) :
     if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
         return any_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
     import math
-    x = x.contiguous()
     if dim is None:
+        x = x.contiguous()
         M = x.numel()
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
@@ -699,8 +699,9 @@ def prod_wrapper(x, dim=None, keepdim=False, dtype=None) :
     dtype = _core._reduction_dtype("prod", dtype)
     if dtype is None and not x.is_floating_point():
         dtype = DType.int64
-    x = (x if dtype is None or x.nbx_dtype == dtype else x.to(dtype)).contiguous()
+    x = x if dtype is None or x.nbx_dtype == dtype else x.to(dtype)
     if dim is None:
+        x = x.contiguous()
         M = x.numel()
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
@@ -751,8 +752,9 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     reduced dims are flattened to one axis so the correction divides by the
     total reduced count - matching torch.std over a list of dims)."""
     import math
-    x = x.contiguous()
     dim, correction = _spread_over(dim, correction)
+    if dim is None:
+        x = x.contiguous()
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(std_wrapper, x, dim, keepdim, correction=correction)
     if dim is None and keepdim:
@@ -804,8 +806,9 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Variance. Global (Welford), single-dim, or multi-dim (reduced dims
     flattened to one axis → correction over the total reduced count)."""
     import math
-    x = x.contiguous()
     dim, correction = _spread_over(dim, correction)
+    if dim is None:
+        x = x.contiguous()
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(var_wrapper, x, dim, keepdim, correction=correction)
     if dim is None and keepdim:

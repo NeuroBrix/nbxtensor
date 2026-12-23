@@ -21,8 +21,16 @@ ONE_OPERAND: FrozenSet[str] = frozenset({
     "round", "rsqrt", "selu", "sigmoid", "silu", "sin", "softplus", "sqrt", "tan", "tanh", "threshold", "trunc",
 })
 #: read at any strides, the result row-major: a cast, and what makes the row-major tensor itself (its result, no copy beside)
-_BY_STRIDES = frozenset({"to", "_to_copy", "clone", "contiguous", "reshape", "add", "mul",
-                         "upsample_nearest2d", "_upsample_nearest_exact2d"})
+_BY_STRIDES = frozenset({"to", "_to_copy", "clone", "contiguous", "reshape", "add", "mul", "copy",
+                         "upsample_nearest2d", "_upsample_nearest_exact2d", "replication_pad1d", "replication_pad2d",
+                         "replication_pad3d"})
+#: they read the operand's shape, never its elements
+_READ_NOTHING = frozenset({"fill", "zeros_like", "ones_like", "empty_like", "full_like", "rand_like", "randn_like", "new_zeros",
+                           "new_ones", "new_full", "new_empty"})
+#: the kernels walk the axes they run over last: the operand is turned that way first, and copied unless it then lies
+#: row-major. A row-major operand run over another axis is copied, and one turned so already is not.
+_ALONG_AXES = frozenset({"softmax", "sum", "mean", "amax", "argmax", "argmin", "all", "any", "prod", "std", "var", "cumsum",
+                         "linalg_vector_norm"})
 #: read at any strides between two tensors; beside a number, the tensor is brought to one run
 _BY_STRIDES_IN_PAIRS = frozenset({"sub", "div"})
 _PRODUCTS = frozenset({"mm", "addmm", "linear"})
@@ -36,14 +44,18 @@ def _bare(op: str) -> str:
     return op.split("::")[-1].split(".")[0]
 
 
-def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: bool = False) -> Tuple[int, ...]:
+def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: bool = False,
+                    over: Optional[Sequence[int]] = None) -> Tuple[int, ...]:
     """The positions of the `operands` that `op` (an ATen name) copies to one row-major run before it reads them. An
-    operand that already lies so is never named, nor one that is None; an operation this table does not know copies
-    each of them. `transposed`: a convolution's own argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
+    operand that already lies so is not named, but for the one of a function that runs along axes (`over`: a softmax's, a
+    sum's, a norm's; None: all of them) other than its last; an operation this table does not know copies each of the
+    others. `transposed`: a convolution's own argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
     from nbxtensor._impl.ops.conv_wrappers import _reads_strided
     name = _bare(op)
+    if name in _ALONG_AXES:
+        return () if _axes_lie_last(operands[0], over) else (0,)
     apart = [i for i, x in enumerate(operands) if x is not None and not is_contiguous(x.shape, x.strides)]
-    if not apart:
+    if not apart or name in _READ_NOTHING:
         return ()
     if name in ONE_OPERAND:
         return tuple(i for i in apart if not is_one_run(operands[i].shape, operands[i].strides))
@@ -64,6 +76,13 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
             shape, strides = (*shape[:2], 1, shape[2]), (*strides[:2], 0, strides[2])
         return tuple(i for i in apart if i or not _reads_strided(shape, strides))
     return tuple(apart)
+
+
+def _axes_lie_last(x: Spec, over: Optional[Sequence[int]]) -> bool:
+    """Whether `x` lies row-major once the axes `over` are moved last, in their order."""
+    last = [int(d) % len(x.shape) for d in over or ()] if x.shape else []
+    order = [d for d in range(len(x.shape)) if d not in last] + last
+    return is_contiguous([x.shape[d] for d in order], [x.strides[d] for d in order])
 
 
 def _product_copies_its_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> bool:
