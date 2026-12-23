@@ -207,7 +207,8 @@ def arange(start, end=None, step=1, dtype=None, device=None):
 
 
 def cat(tensors: Sequence, dim: int = 0):
-    """The tensors joined along their existing dimension `dim` (op `cat`)."""
+    """The tensors joined along their existing dimension `dim`, every other size the same or the join is refused; a tensor
+    of shape (0,) adds nothing, and tensors of different kinds meet in the higher one (op `cat`)."""
     if not _FAST_INIT:
         _init_fast()
     ts = tensors if type(tensors) is list else list(tensors)

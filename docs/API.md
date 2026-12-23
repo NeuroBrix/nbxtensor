@@ -1353,6 +1353,7 @@ def empty(*size, dtype=None, device=None) -> Tensor       # op `empty`: values a
 def full(size, fill_value, dtype=None, device=None) -> Tensor   # op `full`; dtype of the value as torch's
 def arange(start, end=None, step=1, dtype=None, device=None) -> Tensor   # op `arange` (int64 for int bounds)
 def cat(tensors, dim=0) -> Tensor                         # op `cat`
+    # every size but `dim`'s is the same, or the join is refused; a tensor of shape (0,) adds nothing
 def stack(tensors, dim=0) -> Tensor                       # op `stack`
 def where(condition, input, other) -> Tensor              # op `where`, broadcast
 def topk(input, k, dim=-1, largest=True, sorted=True) -> (Tensor, Tensor)   # op `topk`: (values, indices)
@@ -1715,7 +1716,7 @@ def restore_scattered(k_pools, v_pools, host, host_pages, pages, fence=None, own
 
 ```python
 class PagedKVCache
-    # per-layer page pools on each layer's card, the block table, append/decode through it, truncate, gather_pages; on_reallocate(uid, generation)
+    # per-layer page pools on each layer's card, the block table, append/decode through it, truncate, gather_pages, gather_card_pages (the card's part of a sequence spilled to the host); on_reallocate(uid, generation)
     # decode and decode_rows take window=None: the row at position p reads the keys p - window < k <= p, spilled ones included
     # the host tier's protocol: tier_layout, tier_length, tier_offload, tier_restore, tier_resume
     # the mid-decode spill: card_pages (pages per sequence on the card, 0 unbounded) and host_spill (a HostSpill): past

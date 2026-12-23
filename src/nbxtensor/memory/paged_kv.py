@@ -497,12 +497,13 @@ class PagedKVCache:
         granted (a prefill reserved them)."""
         if self.spilled:
             raise RuntimeError(f"ZERO FALLBACK: gathering layer {layer_idx}'s pages of a sequence whose first "
-                               f"{self.spilled} positions spilled to the host (chunk_attention reads both parts)")
-        return self._gather(layer_idx, which, positions, heads, dtype)
+                               f"{self.spilled} positions spilled to the host (gather_card_pages reads the card's part, "
+                               f"host_spill.blocks the other)")
+        return self.gather_card_pages(layer_idx, which, positions, heads, dtype)
 
-    def _gather(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
-        """The card's first `positions` positions of layer `layer_idx` as whole pages (after a spill: the card's own,
-        counted from the spill point)."""
+    def gather_card_pages(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
+        """`gather_pages` of the part of the sequence the card holds: its first `positions` positions counted from
+        `spilled`, the first of the sequence's that did not go to the host (`host_spill.blocks` reads those before it)."""
         from nbxtensor._impl.ops import attention_wrappers as _aw
         if positions > len(self.tables[0].pages) * self.page_tokens:
             raise RuntimeError(f"ZERO FALLBACK: gathering {positions} positions of layer {layer_idx}; the sequence "
@@ -924,8 +925,8 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
     dev = int(q._device_idx)
     card_start = int(start) - cache.spilled
     keys = -(-(card_start + rows) // cache.page_tokens) * cache.page_tokens
-    kg = cache._gather(layer_idx, "k", keys, heads, q._dtype)
-    vg = cache._gather(layer_idx, "v", keys, heads, q._dtype)
+    kg = cache.gather_card_pages(layer_idx, "k", keys, heads, q._dtype)
+    vg = cache.gather_card_pages(layer_idx, "v", keys, heads, q._dtype)
     # the card's keys start at position cache.spilled: the window reads distances, the spans move with them
     mask = chunk_mask(int(dev), card_start, rows, keys, memo, window,
                       tuple((lo - cache.spilled, hi - cache.spilled) for lo, hi in spans))
