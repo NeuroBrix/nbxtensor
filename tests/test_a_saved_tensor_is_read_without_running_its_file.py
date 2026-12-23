@@ -45,9 +45,10 @@ class _Writer(pickle._Pickler):
             super().save(value, save_persistent_id)
 
 
-def _tensor(shape=(2, 3), strides=(3, 1), offset=0, elements=6, storage="FloatStorage", key="0", kind="storage"):
-    return _Named("torch._utils", "_rebuild_tensor_v2", _Kept(kind, _Class("torch", storage), key, "cpu", elements), offset,
-                  shape, strides, False, _Named("collections", "OrderedDict"))
+def _tensor(shape=(2, 3), strides=(3, 1), offset=0, elements=6, storage="FloatStorage", key="0", kind="storage", *more,
+            view=()):
+    return _Named("torch._utils", "_rebuild_tensor_v2", _Kept(kind, _Class("torch", storage), key, "cpu", elements, *view), offset,
+                  shape, strides, False, _Named("collections", "OrderedDict"), *more)
 
 
 def _file(path, said, storages, order=b"little", compress=zipfile.ZIP_STORED, name="archive/data.pkl"):
@@ -107,8 +108,9 @@ def test_a_file_that_asks_for_anything_else_is_refused_and_nothing_is_run(tmp_pa
     (_tensor((2, 3), (-3, 1), offset=3), {"0": SIX.tobytes()}, "a tensor"),
     (_tensor((2,), (3, 1)), {"0": SIX.tobytes()}, "a tensor"),
     (_tensor((1 << 40,), (0,)), {"0": SIX.tobytes()}, "a tensor"),                    # six numbers said to be a terabyte
-    (_tensor(elements=7), {"0": SIX.tobytes()}, "a tensor"),
-    (_tensor(kind="module"), {"0": SIX.tobytes()}, "'module'"),
+    (_tensor(elements=7), {"0": SIX.tobytes()}, "24 bytes for a storage of 7 float32"),
+    (_tensor(elements=6.0), {"0": SIX.tobytes()}, "a tensor's storage"),
+    (_tensor(kind="module"), {"0": SIX.tobytes()}, "a tensor's storage"),
     (_tensor(storage="OtherStorage"), {"0": SIX.tobytes()}, r"torch\.OtherStorage"),
     (_tensor(), {}, "data/0"), ([1, 2], {}, "something else"), ({3: _tensor()}, {"0": SIX.tobytes()}, "something else")])
 def test_a_description_that_does_not_fit_is_refused(tmp_path, said, storages, why):
@@ -116,10 +118,82 @@ def test_a_description_that_does_not_fit_is_refused(tmp_path, said, storages, wh
         read_pickled_tensors(_file(tmp_path / "x.pt", said, storages))
 
 
+def _described(path, description, raw=SIX.tobytes(), beside=()):
+    with zipfile.ZipFile(path, "w") as z:
+        for name in ("archive/data.pkl", *beside):
+            z.writestr(name, description)
+        z.writestr("archive/data/0", raw)
+    return path
+
+
+REBUILD = b"\x80\x02ctorch._utils\n_rebuild_tensor_v2\n"
+
+
+@pytest.mark.parametrize("description, why", [
+    (REBUILD + b"(N}X\x0c\x00\x00\x00__defaults__(K\x01K\x02tstb.", "changes what is no dictionary"),
+    (b"(X\x04\x00\x00\x00trueios\nsystem\n.", "holds a INST"), (b"\x80\x02\x82\x01.", "holds a EXT1"),
+    (b"\x80\x04\x8c\x08builtins\x8c\x04eval\x93\x8c\x031+1\x85R.", r"names builtins\.eval"),
+    (b"\x80\x04\x8c\x02os\x8c\x12_rebuild_tensor_v2\x93.", r"names os\._rebuild_tensor_v2"),
+    (b"\x80\x04N)\x93.", "by something else than its name"), (b"\x80\x02X\x01\x00\x00\x00a)R.", "calls what is no function"),
+    (b"\x80\x02}))s.", "something else"), (REBUILD, "STOP"), (b"\x80\x02h\x07.", "7"), (b"\x80\x02t.", "empty")])
+def test_an_instruction_no_tensor_needs_is_refused(tmp_path, description, why):
+    with pytest.raises(ValueError, match=f"not a file of tensors.*{why}"):
+        read_pickled_tensors(_described(tmp_path / "h.pt", description))
+
+
+def test_a_few_bytes_never_ask_for_more_memory_than_the_file(tmp_path):
+    """The place of a kept value is a number the file gives: Python's own reader makes a table as long as it says. A value
+    kept twice inside itself thirty times over is never written out either."""
+    import tracemalloc
+    twice = b"\x80\x02)" + b"".join(b"q" + bytes([i]) + b"h" + bytes([i]) + b"\x86" for i in range(40))
+    tracemalloc.start()
+    for description in (b"\x80\x02Nr\xff\xff\xff\x7f.", twice + b".", twice + b"N\x93.", twice + b"R.", twice + b"Q."):
+        with pytest.raises(ValueError, match="not a file of tensors"):
+            read_pickled_tensors(_described(tmp_path / "h.pt", description))
+    assert tracemalloc.get_traced_memory()[1] < 1 << 22
+    tracemalloc.stop()
+
+
+def test_an_axis_of_one_has_no_step_and_an_empty_tensor_no_bytes(tmp_path):
+    raw = {"0": SIX.tobytes()}
+    one = read_pickled_tensors(_file(tmp_path / "a.pt", _tensor((1, 6), (1 << 62, 1)), raw))[""]
+    assert np.array_equal(_array(one), SIX.reshape(1, 6))
+    none = read_pickled_tensors(_file(tmp_path / "b.pt", _tensor((0, 1 << 62), (1, 1)), raw))[""]
+    assert (len(none.raw), none.shape) == (0, (0, 1 << 62))
+
+
+def test_elements_that_are_not_held_as_they_read_are_refused_with_the_remedy(tmp_path):
+    raw = {"0": SIX.tobytes()}
+    for said, why in ((_tensor(((1 << 28) + 1, 1), (0, 1)), r"tensor\.clone\(\)"),
+                      (_tensor((6,), (1,), 0, 6, "FloatStorage", "0", "storage", {"neg": True}), "neg view.*resolve_neg"),
+                      (_tensor(view=(("0", 0, 3),)), "a tensor's storage")):
+        with pytest.raises(ValueError, match=why):
+            read_pickled_tensors(_file(tmp_path / "x.pt", said, raw))
+
+
+def test_repeated_elements_are_written_out(tmp_path):
+    read = read_pickled_tensors(_file(tmp_path / "x.pt", _tensor((3, 2, 2), (0, 2, 1), offset=1), {"0": SIX.tobytes()}))[""]
+    assert np.array_equal(_array(read), np.broadcast_to(SIX[1:5].reshape(2, 2), (3, 2, 2)))
+
+
+def test_every_type_a_storage_is_named_by(tmp_path):
+    for storage, dtype, width in (
+            ("FloatStorage", "float32", 4), ("DoubleStorage", "float64", 8), ("HalfStorage", "float16", 2),
+            ("BFloat16Storage", "bfloat16", 2), ("LongStorage", "int64", 8), ("IntStorage", "int32", 4),
+            ("ShortStorage", "int16", 2), ("CharStorage", "int8", 1), ("ByteStorage", "uint8", 1), ("BoolStorage", "bool", 1),
+            ("ComplexFloatStorage", "complex64", 8), ("ComplexDoubleStorage", "complex128", 16)):
+        raw = bytes(range(2 * width))
+        read = read_pickled_tensors(_file(tmp_path / "s.pt", _tensor((2,), (1,), 0, 2, storage), {"0": raw}))[""]
+        assert (bytes(read.raw), read.dtype) == (raw, dtype)
+    old = _Named("torch._utils", "_rebuild_tensor", *_tensor().args[:4])
+    assert np.array_equal(_array(read_pickled_tensors(_file(tmp_path / "o.pt", old, {"0": SIX.tobytes()}))[""]), SIX.reshape(2, 3))
+
+
 def test_a_file_of_another_form_is_refused(tmp_path):
     raw = {"0": SIX.tobytes()}
     (tmp_path / "text.pt").write_bytes(b"not an archive")
-    for path, why in ((tmp_path / "text.pt", "zip"), (_file(tmp_path / "o.pt", _tensor(), raw, order=b"big"), "byte order"),
+    for path, why in ((tmp_path / "text.pt", "neither the zip archive nor the stream"),
+                      (_described(tmp_path / "two.pt", b"\x80\x02N.", beside=("other/data.pkl",)), "2 data.pkl"), (_file(tmp_path / "o.pt", _tensor(), raw, order=b"big"), "byte order"),
                       (_file(tmp_path / "c.pt", _tensor(), raw, compress=zipfile.ZIP_DEFLATED), "compressed"),
                       (_file(tmp_path / "n.pt", _tensor(), raw, name="data.pkl"), "no data.pkl")):
         with pytest.raises(ValueError, match=why):
@@ -143,3 +217,45 @@ def test_torch_s_own_files_read_as_torch_reads_them(tmp_path):
         assert bytes(read[name].raw) == raw.numpy().tobytes(), name
     assert np.array_equal(_array(read_pickled_tensors(tmp_path / "one.pt")[""]), voice.numpy())
     assert list(read_pickled_tensors(tmp_path / "state.pt")) == ["weight", "bias"]
+
+
+def _older(path, machine={"little_endian": True}, version=1001, keys=("0",), count=6, magic=0x1950a86a20f9469cfc6c):
+    with open(path, "wb") as f:
+        for said in (magic, version, machine, _tensor(view=(None,)), list(keys)):
+            _Writer(f, 2).dump(said)
+        f.write(count.to_bytes(8, "little") + SIX.tobytes())
+    return path
+
+
+def test_the_older_stream_is_read_and_refused_by_the_same_rules(tmp_path):
+    assert np.array_equal(_array(read_pickled_tensors(_older(tmp_path / "a.pt"))[""]), SIX.reshape(2, 3))
+    for said, why in (({"machine": {"little_endian": False}}, "other byte order"), ({"version": 1000}, "another version"),
+                      ({"keys": ("1",)}, "no tensor names"), ({"count": 5}, "20 bytes"), ({"count": 1 << 63}, "not a file of tensors"), ({"count": 1 << 60}, ""),
+                      ({"keys": ()}, "'0'"), ({"magic": 7}, "neither"), ({"keys": (3,)}, "something else than its storages")):
+        path = _older(tmp_path / "x.pt", **said)
+        if said == {"count": 1 << 60}:                      # the file ends where it ends, whatever it says it holds
+            assert len(read_pickled_tensors(path)[""].raw) == 24
+            continue
+        with pytest.raises(ValueError, match=why):
+            read_pickled_tensors(path)
+
+
+def test_torch_s_other_forms_read_as_torch_reads_them(tmp_path):
+    torch = pytest.importorskip("torch")
+    x = torch.arange(24, dtype=torch.float32).reshape(6, 4)
+    kept = {"x": x, "steps": x[::2, 1:3], "u16": torch.tensor([1, 65535], dtype=torch.uint16),
+            "u64": torch.tensor([[1, 2 ** 63 + 1]], dtype=torch.uint64), "c": torch.complex(x, -x), "same": torch.arange(3.0)[None].expand(4, 3)}
+    forms = [{"pickle_protocol": n} for n in (2, 3, 4, 5)] + [{"_use_new_zipfile_serialization": False}]
+    for form in forms:
+        torch.save(kept, tmp_path / "k.pt", **form)
+        read = read_pickled_tensors(tmp_path / "k.pt")
+        for name, want in kept.items():
+            assert (read[name].shape, "torch." + read[name].dtype) == (tuple(want.shape), str(want.dtype)), (form, name)
+            assert bytes(read[name].raw) == want.contiguous().view(torch.uint8).numpy().tobytes(), (form, name)
+    layers = torch.nn.Sequential(torch.nn.Linear(3, 2), torch.nn.BatchNorm1d(2)).state_dict()
+    torch.save(layers, tmp_path / "l.pt")
+    assert list(read_pickled_tensors(tmp_path / "l.pt")) == list(layers)
+    for view in (torch.ones(3)._neg_view(), torch.complex(x, x).conj()):
+        torch.save(view, tmp_path / "v.pt")
+        with pytest.raises(ValueError, match="view: save"):
+            read_pickled_tensors(tmp_path / "v.pt")
