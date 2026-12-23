@@ -21,4 +21,9 @@ def rsqrt_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, tl.rsqrt(x.to(tl.float32)), mask=mask)
+    # In fp64 the division is written: Triton lowers `tl.rsqrt` of a double to NVIDIA's bare `rsqrt.approx.f64`,
+    # an estimate nothing refines.
+    if x.dtype == tl.float64:
+        tl.store(output_ptr + offset, 1.0 / tl.sqrt(x), mask=mask)
+    else:
+        tl.store(output_ptr + offset, tl.rsqrt(x.to(tl.float32)), mask=mask)

@@ -10,6 +10,7 @@ For large beta*x, returns x directly (numerical stability).
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
@@ -33,8 +34,13 @@ def softplus_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    x_fp = x.to(tl.float32)
-    z = x_fp * beta
-    soft_z = tl.where(z > threshold, z, tl.log(1.0 + tl.exp(z)))
-    result = soft_z / beta
-    tl.store(output_ptr + offset, result, mask=mask)
+    if x.dtype == tl.float64:
+        z = x * beta
+        out = tl.where(z > threshold, x, libdevice.log1p(tl.exp(z)) / beta)
+        tl.store(output_ptr + offset, out, mask=mask)
+    else:
+        x_fp = x.to(tl.float32)
+        z = x_fp * beta
+        soft_z = tl.where(z > threshold, z, tl.log(1.0 + tl.exp(z)))
+        result = soft_z / beta
+        tl.store(output_ptr + offset, result, mask=mask)
