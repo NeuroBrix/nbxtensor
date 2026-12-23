@@ -21,7 +21,7 @@ from typing import Optional, Sequence, Tuple
 
 from nbxtensor.dtype.itemsize import itemsize
 from nbxtensor._impl.ops.operand import Spec           # the operand every declaration here reads (public: nbxtensor._impl.ops.operand)
-from nbxtensor.shape import is_contiguous, numel
+from nbxtensor.shape import is_contiguous, is_one_run, numel
 
 __all__ = ["Buffer", "Cost", "elementwise_unary", "elementwise_binary", "softmax", "rms_norm",
            "native_layer_norm", "reduction", "gated_delta_rule", "gated_delta_rule_chunked"]
@@ -111,10 +111,12 @@ def _contiguous_copy(st: _Steps, x: Spec, name: str) -> Optional[int]:
 
 
 def elementwise_unary(x: Spec, out_dtype: Optional[str] = None, flops_per_element: int = 1) -> Cost:
-    """A unary element-wise op (`wrappers._prepare_unary`: `x.contiguous()`, then `empty_like` the output; `out_dtype`
-    when the op writes another dtype, e.g. a comparison's bool)."""
+    """A unary element-wise op (`elementwise_wrappers._flat_unary`: the output beside an operand read where it lies when
+    it fills one run, `shape.is_one_run`, beside a contiguous copy of it otherwise). `out_dtype` when the op writes
+    another dtype, e.g. a comparison's bool: its kernels read a contiguous operand."""
     st = _Steps()
-    _contiguous_copy(st, x, "contiguous input")
+    if (out_dtype or x.dtype) != x.dtype or not is_one_run(x.shape, x.strides):
+        _contiguous_copy(st, x, "contiguous input")
     out = Spec.contiguous(x.shape, out_dtype or x.dtype)
     st.alloc("output", out.nbytes, returned=True)
     st.moved += x.nbytes + out.nbytes

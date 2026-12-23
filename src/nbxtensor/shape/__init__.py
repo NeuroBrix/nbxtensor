@@ -13,7 +13,7 @@ from typing import Optional, Sequence, Tuple
 
 from nbxtensor.errors import ShapeRefused
 
-__all__ = ["numel", "contiguous_strides", "is_contiguous", "view_strides", "broadcast_shapes",
+__all__ = ["numel", "contiguous_strides", "is_contiguous", "is_one_run", "view_strides", "broadcast_shapes",
            "broadcast_strides", "view_shape", "slice_bounds", "max_linear_offset", "MAX_NDIM"]
 
 # PyTorch's bound on the rank an op iterates (aten/src/ATen/TensorIterator.h, `MAX_DIMS == 25`); a kernel launch
@@ -50,6 +50,17 @@ def is_contiguous(shape: Sequence[int], strides: Sequence[int]) -> bool:
             return True
         if extent == 1:
             continue
+        if stride != expected:
+            return False
+        expected *= extent
+    return True
+
+
+def is_one_run(shape: Sequence[int], strides: Sequence[int]) -> bool:
+    """Whether the elements fill one run of memory in SOME order of the axes: a permute of a contiguous tensor does, a
+    cut across its rows or a stretched axis does not."""
+    expected = 1
+    for stride, extent in sorted((stride, extent) for extent, stride in zip(shape, strides) if extent != 1):
         if stride != expected:
             return False
         expected *= extent

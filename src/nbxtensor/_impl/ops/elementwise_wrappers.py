@@ -11,7 +11,7 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
+from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
@@ -271,15 +271,8 @@ def _reduction_tile(M):
 # ===========================================================================
 
 def _dense_span(x):
-    """`x` as the flat run of memory its elements fill when it is DENSE in some order of its dims (a permute of a
-    contiguous tensor: its strides, sorted, are the contiguous strides of its shape so permuted), else None."""
-    shape, stride = tuple(x.shape), tuple(x.stride())
-    expect = 1
-    for i in sorted((i for i in range(len(shape)) if shape[i] != 1), key=lambda i: stride[i]):
-        if stride[i] != expect:
-            return None
-        expect *= shape[i]
-    return x.as_strided((x.numel(),), (1,))
+    """`x` as the flat run of memory its elements fill in some order of its axes (`shape.is_one_run`), else None."""
+    return x.as_strided((x.numel(),), (1,)) if is_one_run(x.shape, x.stride()) else None
 
 
 def _flat_unary(x, kernel, out=None, *constants, **static):

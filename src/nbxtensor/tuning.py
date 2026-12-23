@@ -33,6 +33,7 @@ __all__ = [
     "configs_for",
     "conv3d_chunked_cost",
     "conv3d_cost",
+    "copied_operands",
     "declare_proof_cards",
     "export_ew_proofs",
     "hardware_file",
@@ -48,6 +49,7 @@ __all__ = [
     "read_seconds",
     "registered_kernels",
     "reset_run_caches",
+    "result_strides",
     "resolve_op",
     "sdpa_math_budget",
     "sdpa_route",
@@ -55,6 +57,20 @@ __all__ = [
     "tiling_sizes",
     "unit_flash_takes",
 ]
+
+
+def copied_operands(op: str, operands, transposed: bool = False) -> Tuple[int, ...]:
+    """The positions of the `operands` (`OperandSpec`s, None where absent) that `op` copies to one row-major run before it
+    reads them: a copy as large as the operand, alive until the operation returns."""
+    from nbxtensor._impl.ops.operand_layout import copied_operands as _copied
+    return _copied(op, operands, transposed)
+
+
+def result_strides(op: str, x) -> Optional[Tuple[int, ...]]:
+    """The strides of the result of `op` when they are those of its operand `x` (an `OperandSpec`), None when it lies
+    row-major."""
+    from nbxtensor._impl.ops.operand_layout import result_strides as _strides
+    return _strides(op, x)
 
 
 def math_attention_cost(
