@@ -3,6 +3,7 @@
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
+from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
@@ -25,14 +26,22 @@ def gelu_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    x_fp32 = x.to(tl.float32)
-
-    if approximate:
-        # Tanh approximation: 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
-        cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
+    if x.dtype == tl.float64:
+        if approximate:
+            cdf = 0.5 * (1.0 + libdevice.tanh(0.7978845608028654 * x * (1.0 + 0.044715 * x * x)))
+        else:
+            cdf = 0.5 * libdevice.erfc(-0.7071067811865476 * x)
+        out = cdf * x
+        tl.store(output_ptr + offset, out, mask=mask)
     else:
-        # Exact GELU: x * 0.5 * (1 + erf(x / sqrt(2)))
-        cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
+        x_fp32 = x.to(tl.float32)
 
-    out = cdf * x_fp32
-    tl.store(output_ptr + offset, out, mask=mask)
+        if approximate:
+            # Tanh approximation: 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+            cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
+        else:
+            # Exact GELU: x * 0.5 * (1 + erf(x / sqrt(2)))
+            cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
+
+        out = cdf * x_fp32
+        tl.store(output_ptr + offset, out, mask=mask)

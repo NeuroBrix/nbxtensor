@@ -6,6 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @tile_independent
@@ -21,5 +22,5 @@ def erf_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    x_fp32 = x.to(tl.float32)
-    tl.store(output_ptr + offset, tl.math.erf(x_fp32), mask=mask)
+    xf = x.to(float_dtype(x.dtype))
+    tl.store(output_ptr + offset, tl.math.erf(xf), mask=mask)

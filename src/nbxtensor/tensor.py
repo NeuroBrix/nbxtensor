@@ -1835,6 +1835,10 @@ class Tensor(_TensorBase):
                 f"(2026-09-28: 1 139 of 143 360 bits right on the Sana 4K positional embedding). "
                 f"Place the array at a dtype this backend has; a float64 formula result is cast "
                 f"on the host first.")
+        if self.is_complex():
+            # a complex element is a pair of floats: the pair is cast, the kernel never sees a complex pointer
+            part = DType.float64 if target == DType.complex128 else DType.float32
+            return self.view_as_real().to(part).view_as_complex()
         # Cast via Triton copy kernel (tl.store auto-converts dtype).
         # Downcasts from wider floats to float16 use the PROTECTED
         # conversion (clamp finite values to ±65504) - the triton mirror
@@ -1843,7 +1847,7 @@ class Tensor(_TensorBase):
         _sat = _saturating_cast(self._dtype, target)
         new = empty(self._shape, target, self.device)
         n = self._numel
-        if n > 0 and not self.is_contiguous() and not self.is_complex():
+        if n > 0 and not self.is_contiguous():
             # a strided source is read in place and cast on the store -
             # one launch instead of a contiguous copy and a cast of it
             _copy_nd(self, new)

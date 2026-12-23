@@ -49,7 +49,7 @@ from nbxtensor._impl.ops.log import log_forward_kernel
 from nbxtensor._impl.ops.log10 import log10_forward_kernel
 from nbxtensor._impl.ops.log2 import log2_forward_kernel
 from nbxtensor._impl.ops.reciprocal import reciprocal_forward_kernel
-from nbxtensor._impl.ops.pow import pow_forward_kernel
+from nbxtensor._impl.ops.pow import pow_elements_kernel, pow_forward_kernel, pow_scalar_base_kernel
 from nbxtensor._impl.ops.clamp import clamp_forward_kernel
 from nbxtensor._impl.ops.erf import erf_forward_kernel
 from nbxtensor._impl.ops.copy import copy_forward_kernel
@@ -540,15 +540,30 @@ def pow_wrapper(x, exponent) :
         # general exp/log route. Measured 2026-09-20 on CUDA: x**2 by exp/log is
         # up to 15 ulps from the fp64 oracle, by multiplication within 1.
         _e = float(exponent)
-        _int_exp = int(_e) if (_e == int(_e) and 1 <= abs(_e) <= 8) else 0
+        # In fp64 the multiplications stop where ATen's do (1, 2, 3, -1, -2): past them the device library's `pow`
+        # is the more exact.
+        _whole = _e == int(_e) if math.isfinite(_e) else False
+        _exact = _e in (1, 2, 3, -1, -2) if x._dtype == DType.float64 else (_whole and 1 <= abs(_e) <= 8)
+        _int_exp = int(_e) if _exact else 0
         pow_forward_kernel[_1d_grid(x.numel())](
             x, output, x.numel(), _e,
             **_ew_meta(x.numel()), INT_EXP=_int_exp)
         return output
     if (not x_is_t) and e_is_t:
+        dtype = _core._result_dtype(x, exponent)
+        if dtype == DType.float64:
+            y = exponent.to(dtype).contiguous()
+            output = _nt.empty_like(y)
+            set_device(y)
+            pow_scalar_base_kernel[_1d_grid(y.numel())](y, output, y.numel(), float(x), **_ew_meta(y.numel()))
+            return output
         # scalar ** tensor = exp(exponent · ln(scalar))
         return exp(mul(exponent, math.log(float(x))))
     if x_is_t and e_is_t:
+        if _core._result_dtype(x, exponent) == DType.float64:
+            x, y, output, n, _ctx, _sc = _core._prepare_binary(*(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
+            pow_elements_kernel[_1d_grid(n)](x, y, output, n, **_ew_meta(n))
+            return output
         # tensor ** tensor = exp(exponent · ln(base))
         return exp(mul(exponent, log_wrapper(x)))
     return float(x) ** float(exponent)
@@ -2217,11 +2232,11 @@ def angle_wrapper(x) :
     x = _core._ensure_cuda(x)
 
     if x.is_complex():
-        # Complex: atan2(imag, real) element-wise (libdevice, fp32).
+        # Complex: atan2(imag, real) element-wise, in the parts' own width.
         from nbxtensor._impl.ops.atan2 import atan2_kernel
         real = x.real.contiguous()
         imag = x.imag.contiguous()
-        out = _nt.empty(tuple(real.shape), dtype=DType.float32,
+        out = _nt.empty(tuple(real.shape), dtype=real._dtype,
                               device=real.device)
         set_device(real)
         n = real.numel()
@@ -2250,17 +2265,15 @@ def _next_power_of_2(n: int) -> int:
 # ===========================================================================
 
 def complex_wrapper(real, imag) :
-    """complex(real, imag) → complex64 tensor (interleaved [real, imag] pairs).
+    """complex(real, imag) → complex64 tensor (interleaved [real, imag] pairs); complex128 when a part is float64.
 
     Builds the NBX complex64 representation: stack real/imag on a new last dim
     → [..,N,2] → reinterpret as complex64 [..,N] (Tensor.view_as_complex).
     R33-pure (cat + view; no torch)."""
     real = _core._ensure_cuda(real)
     imag = _core._ensure_cuda(imag)
-    if real.nbx_dtype != DType.float32:
-        real = real.to(DType.float32)
-    if imag.nbx_dtype != DType.float32:
-        imag = imag.to(DType.float32)
+    part = DType.float64 if DType.float64 in (real.nbx_dtype, imag.nbx_dtype) else DType.float32
+    real, imag = real.to(part), imag.to(part)
     stacked = _nt.cat([real.unsqueeze(-1), imag.unsqueeze(-1)], dim=-1).contiguous()
     return stacked.view_as_complex()
 

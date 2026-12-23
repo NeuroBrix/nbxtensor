@@ -51,6 +51,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  (ops/ew_synthetic.py: the recipe of the tile proof)
 from nbxtensor._impl.ops.ew_synthetic import strided_nd  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @kernel_identity("nbxtensor.strided_copy.transpose_2d")
@@ -259,7 +260,7 @@ def strided_copy_nd_kernel(
 
     vals = tl.load(src_ptr + src_offsets, mask=mask)
     if SATURATE_F16:
-        f = vals.to(tl.float32)
+        f = vals.to(float_dtype(vals.dtype))
         is_finite = (f == f) & (f != float("inf")) & (f != float("-inf"))
         clamped = tl.minimum(tl.maximum(f, -65504.0), 65504.0)
         vals = tl.where(is_finite, clamped, f)

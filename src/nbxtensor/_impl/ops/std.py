@@ -11,6 +11,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +87,8 @@ def std_dim_kernel(
     row_mask = row_offsets < M
 
     # Pass 1: compute mean
-    mean_acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+    acc: tl.constexpr = tl.float64 if X.dtype.element_ty == tl.float64 else tl.float32
+    mean_acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=acc)
     x_row_ptrs = X + row_offsets[:, None] * stride_x_row
 
     for off in range(0, N, BLOCK_N):
@@ -95,19 +97,19 @@ def std_dim_kernel(
         x_ptrs = x_row_ptrs + col_offsets[None, :] * stride_x_col
         final_mask = row_mask[:, None] & col_mask[None, :]
         x = tl.load(x_ptrs, mask=final_mask, other=0.0)
-        mean_acc += x.to(tl.float32)
+        mean_acc += x.to(float_dtype(x.dtype))
 
     mean = tl.sum(mean_acc, axis=1) / N
 
     # Pass 2: compute variance
-    var_acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+    var_acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=acc)
     for off in range(0, N, BLOCK_N):
         col_offsets = off + tl.arange(0, BLOCK_N)
         col_mask = col_offsets < N
         x_ptrs = x_row_ptrs + col_offsets[None, :] * stride_x_col
         final_mask = row_mask[:, None] & col_mask[None, :]
         x = tl.load(x_ptrs, mask=final_mask, other=0.0)
-        diff = x.to(tl.float32) - mean[:, None]
+        diff = x.to(float_dtype(x.dtype)) - mean[:, None]
         var_acc += tl.where(final_mask, diff * diff, 0.0)
 
     var = tl.sum(var_acc, axis=1)

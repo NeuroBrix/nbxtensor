@@ -14,7 +14,7 @@ import triton.language as tl
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 
-from ._common import sigmoid
+from nbxtensor._impl.ops._common import float_dtype, sigmoid
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @tile_independent
@@ -38,16 +38,16 @@ def glu_forward_kernel(
     x1 = tl.load(input1_ptr + offset, mask=mask)
     x2 = tl.load(input2_ptr + offset, mask=mask)
 
-    x2_fp32 = x2.to(tl.float32)
+    x2f = x2.to(float_dtype(x2.dtype))
     if act_func == 'sigmoid':
-        gate = sigmoid(x2_fp32)
+        gate = sigmoid(x2f)
     elif act_func == 'silu':
-        gate = x2_fp32 * sigmoid(x2_fp32)
+        gate = x2f * sigmoid(x2f)
     elif act_func == 'gelu':
-        gate = 0.5 * x2_fp32 * (1.0 + tl.math.erf(0.707106781 * x2_fp32))
+        gate = 0.5 * x2f * (1.0 + tl.math.erf(0.7071067811865476 * x2f))
     elif act_func == 'relu':
-        gate = tl.maximum(0, x2_fp32)
+        gate = tl.maximum(0, x2f)
     else:
-        gate = sigmoid(x2_fp32)
+        gate = sigmoid(x2f)
 
     tl.store(output_ptr + offset, x1 * gate, mask=mask)
