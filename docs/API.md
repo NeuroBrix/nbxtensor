@@ -1066,8 +1066,8 @@ def read_stored_constants(path, keys: "Optional[Iterable[str]]" = None) -> "Dict
     # {key: StoredConstant} for `keys` of the safetensors file at `path` (all when None), read in ONE positioned
     # read of the range that covers them; a missing key, an unknown dtype code or a short file is refused by name.
 def read_pickled_tensors(path) -> "Dict[str, StoredConstant]"
-    # {name: StoredConstant} of a file `torch.save` wrote, one tensor alone under the name "": a file that names
-    # anything but a tensor is refused by that name, and nothing it says is ever run.
+    # {name: StoredConstant} of a file `torch.save` wrote, in its archive or its older stream, one tensor alone under
+    # the name "": a file that names anything but a tensor is refused by that name, and nothing it says is ever run.
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
 def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
