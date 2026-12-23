@@ -45,6 +45,23 @@ def test_the_one_launch_takes_the_kernel_the_rule_gives_at_its_own_alignment(mon
                         else [("unit", ("x", "p", "o", "s", *aligned(64), 1, 2, 3, 4, 5, tile), flags)])
 
 
+@pytest.mark.parametrize("name", ["gate", "up", "down"])
+def test_each_pass_is_launched_at_the_sizes_of_its_own_experts(monkeypatch, name):
+    """An expert's weight is [N, K]: the gate's and the up's [inter, hidden], the down's [hidden, inter]. The two sizes
+    pick the certified tile, so a pass launched at another's runs, and runs a tile nobody proved for it."""
+    seen = []
+    monkeypatch.setattr(moe_wrappers, "launch_fused_moe", lambda *a, **k: seen.append((a, k)))
+    call = moe_fused._Call(TOP_K, E, None, None, None, "")
+    call.n_gate, call.K = F, H
+    fields = {f"{p}_{f}": {0: f"{p} {f}"} for p in ("gate", "up", "down") for f in ("ptrs", "stride_bk", "stride_bn")}
+    tables = type("Tables", (), {**fields, "quantized": False})()
+    moe_fused._projection(call, tables, 0, name, "x", "out", "scores", "aligned_at")
+    down = name == "down"
+    assert seen == [(("x", f"{name} ptrs", "out", "scores", "aligned_at", *((H, F) if down else (F, H)),
+                      f"{name} stride_bk", f"{name} stride_bn", TOP_K),
+                     dict(mul_routed_weight=down, topk_divide=not down))]
+
+
 def test_no_module_launches_a_grouped_gemm_past_the_rule():
     import ast
     from pathlib import Path

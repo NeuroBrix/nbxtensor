@@ -4983,7 +4983,8 @@ computed, because torchvision's two functions differ by a level here and there. 
 `torchvision.transforms.v2.functional.resize` on the host: whole numbers, rounded to 8 bits after each axis, the same
 bytes on every processor. `True` is `torchvision.transforms.functional.resize`: fp32, clamped to 0..255, rounded once. A
 float32 picture is computed in fp32 either way, neither clamped nor rounded. There is no default: the caller states
-which of the two the model's own preparation calls.
+which of the two the model's own preparation calls. At an output width of one pixel, torchvision's own answer can leave
+the definition; this function keeps to it.
 
 ## 9. What v1 does not keep (rule 11), from today's code
 

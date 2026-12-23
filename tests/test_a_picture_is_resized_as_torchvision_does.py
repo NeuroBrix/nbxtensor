@@ -80,6 +80,33 @@ def test_an_fp32_line_is_its_definition_along_either_axis(source, target):
     np.testing.assert_allclose(vision.resize_bicubic(line.T, target, 1, in_float32=True)[:, 0], want, atol=2e-3)
 
 
+def _by_fp32_steps(line, target):
+    """The same line in fp32 throughout, each sum taken tap after tap from the left, as torchvision writes it."""
+    f = np.float32
+    scale, a = f(len(line)) / f(target), f(-0.5)
+    stretch = max(scale, f(1))
+    out = np.zeros(target, f)
+    for i in range(target):
+        centre = (f(i) + f(0.5)) * scale
+        first = max(int(centre - f(2) * stretch + f(0.5)), 0)
+        weights, total = [], f(0)
+        for j in range(first, min(int(centre + f(2) * stretch + f(0.5)), len(line))):
+            x = abs((f(j) - centre + f(0.5)) * (f(1) / stretch))
+            near, far = ((a + f(2)) * x - (a + f(3))) * x * x + f(1), (((x - f(5)) * x + f(8)) * x - f(4)) * a
+            weights.append(near if x < 1 else far if x < 2 else f(0))
+            total += weights[-1]
+        for j, weight in enumerate(weights):
+            out[i] += line[first + j] * (weight / total)
+    return out
+
+
+@pytest.mark.parametrize("source,target", [(300, 41), (97, 40), (40, 13)])
+def test_an_fp32_line_is_summed_in_order_to_its_last_digit(source, target):
+    line = _picture(1, source, 1)[0].astype(np.float32)
+    got = vision.resize_bicubic(line, 1, target, in_float32=True)[0]
+    np.testing.assert_array_equal(got, _by_fp32_steps(line[0], target))
+
+
 def test_an_fp32_picture_keeps_what_leaves_0_to_255_and_an_8_bit_one_is_clamped():
     edge = np.repeat(np.array([[0, 0, 0, 255, 255, 255]], np.uint8), 6, axis=0)
     real = vision.resize_bicubic(edge.astype(np.float32), 9, 9, in_float32=True)

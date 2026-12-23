@@ -99,9 +99,8 @@ _SWEEP_NOTICE = (
 
 def _seed(tuned) -> None:
     """Lazily seed the machine's stored settings into `tuned` on its first launch, the certified directory first."""
-    if getattr(tuned, "_nbx_seeded", False):   # fast-path avoids per-call imports; seed_late also gates by _SEEDED_TUNERS
+    if getattr(tuned, "_nbx_seeded", False):   # set by `seed_late` and `seed`; read here first to spare the imports
         return
-    tuned._nbx_seeded = True
     from nbxtensor.ops import autotune_cache as _atc
     from nbxtensor.ops import autotune_certified as _cert_mode
     try:

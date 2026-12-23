@@ -40,7 +40,7 @@ def test_gemm_route_addmm_and_matmul_never_retain_tensors_and_hit_cache(monkeypa
     bias = _DummyTensor(DType.float32)
 
     # Simulate addmm_kernel arg layout where args[3] is output tensor c_b.
-    addmm_tuner = SimpleNamespace(__name__="addmm")
+    addmm_tuner = SimpleNamespace(__kernel_name__="addmm")
     c1 = _DummyTensor(DType.float32)
     c1_ref = weakref.ref(c1)
     args1 = (a, b, bias, c1, 2040, 2240, 2240, 2040, 2240, 1, 1, 2240, 2240, 1, 1.0, 1.0)
@@ -60,7 +60,7 @@ def test_gemm_route_addmm_and_matmul_never_retain_tensors_and_hit_cache(monkeypa
     assert len(calls) == 1
 
     # Verify matmul_kernel layout also caches and retains no tensors in keys.
-    mm_tuner = SimpleNamespace(__name__="matmul")
+    mm_tuner = SimpleNamespace(__kernel_name__="matmul")
     c3 = _DummyTensor(DType.float32)
     c3_ref = weakref.ref(c3)
     mm_args = (a, b, c3, 2040, 2240, 2240, 2040, 2240, 1, 1, 2240, 2240, 1)
@@ -155,7 +155,7 @@ def test_gemm_route_distinguishes_bias_dtype_and_promote_bias(monkeypatch):
         "warps_m": 2, "warps_n": 2, "group_m": 8,
         "split_a": False, "split_b": False,
     }
-    tuner = SimpleNamespace(__name__="addmm")
+    tuner = SimpleNamespace(__kernel_name__="addmm")
     a = _DummyTensor(DType.float16)
     b = _DummyTensor(DType.float16)
     c = _DummyTensor(DType.float32)

@@ -83,7 +83,7 @@ def screen(monkeypatch):
     monkeypatch.setattr(L, "_snapshot", lambda b: [state["out"]])
     monkeypatch.setattr(L, "_restore", lambda b, shot: state.update(out=shot[0]))
     monkeypatch.setattr(L, "_record_screen_exclusions", lambda dropped: None)
-    monkeypatch.setattr(L, "_SCREEN_CACHE", {})
+    L.clear_screened()
     import nbxtensor._impl.ops._configs as C
     monkeypatch.setattr(C, "active_vendor_profile",
                         lambda: _PROFILE)
@@ -153,7 +153,7 @@ def test_a_provider_that_raises_falls_back_loudly(screen, library_log, monkeypat
         monkeypatch.setattr(L, "_writable_buffers", lambda v: [(0, len(RIGHT), "float32")])
         monkeypatch.setattr(L, "_snapshot", lambda b: [RIGHT])
         monkeypatch.setattr(L, "_restore", lambda b, s: None)
-        monkeypatch.setattr(L, "_SCREEN_CACHE", {})
+        L.clear_screened()
         import nbxtensor._impl.ops._configs as C
         monkeypatch.setattr(C, "active_vendor_profile",
                             lambda: _PROFILE)

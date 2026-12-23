@@ -34,8 +34,9 @@ def matrix_unit(vendor_profile: Optional[dict] = None) -> dict:
     layout = (profile.get("conv") or {}).get("weight_layout")
     if vendor_profile is None:
         global _CACHED_KEY, _CACHED_MU
-        ckey = (id(mu_raw), len(mu_raw) if isinstance(mu_raw, dict) else 0, smem, layout)
-        if ckey == _CACHED_KEY and _CACHED_MU is not None:
+        ckey = (mu_raw, len(mu_raw) if isinstance(mu_raw, dict) else 0, smem, layout)     # the object, kept: its id
+        # would be handed on once a bound profile is dropped, and another profile's unit answered for this one
+        if _CACHED_KEY is not None and ckey[0] is _CACHED_KEY[0] and ckey[1:] == _CACHED_KEY[1:]:
             return dict(_CACHED_MU)
     mu = dict(mu_raw or {})
     if not mu:

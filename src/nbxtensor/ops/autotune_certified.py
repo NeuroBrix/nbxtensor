@@ -949,7 +949,6 @@ def _merge_into_class(head: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, A
 _UNIT_TILE_FIELDS = ("block_m", "block_n", "block_k", "warps_m", "warps_n", "group_m")
 
 _CERTIFYING = [False]
-_UNIT_QUALS: Dict[int, Optional[str]] = {}
 
 
 def certifying(on: Optional[bool] = None) -> bool:
@@ -966,9 +965,7 @@ def unit_choice(tuner, args, kwargs) -> Optional[Tuple[str, Optional[Dict[str, i
     door forms (`autotune_cache.key_of`), and at its computed twin as the door does. A reading, never a decision: which
     unit a launch runs is the RULE's (`ruled_unit_tile`), and a certificate that names the other one is refused there."""
     from nbxtensor.ops import autotune_cache as _atc
-    qual = _UNIT_QUALS.get(id(tuner))
-    if qual is None:
-        qual = _UNIT_QUALS[id(tuner)] = _atc.qual_of(tuner)     # once per kernel: a GEMM asks at every launch
+    qual = _atc.qual_of(tuner)
     if qual is None:
         return None
     key = _atc.key_of(tuner, args, kwargs)
@@ -1019,7 +1016,7 @@ def ruled_unit_tile(tuner, args, kwargs, rule_tile: Dict[str, int], rows: List[D
     if kind == "unit" and tuple(tile[f] for f in _UNIT_TILE_FIELDS) in declared:
         return dict(tile)
     from nbxtensor.ops import autotune_cache as _atc
-    qual, key = _UNIT_QUALS.get(id(tuner)) or _atc.qual_of(tuner) or getattr(tuner, "__name__", "?"), _atc.key_of(tuner, args, kwargs)
+    qual, key = _atc.qual_of(tuner), _atc.key_of(tuner, args, kwargs)
     if (qual, key) not in _REFUSED_UNIT_ENTRIES:
         why = ("names the FMA kernel (no matrix-unit tile)" if kind == "fma"
                else f"names a matrix-unit tile the profile does not declare ({tile})")

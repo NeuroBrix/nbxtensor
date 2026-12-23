@@ -338,17 +338,25 @@ def screen_exclusions() -> Dict[str, Dict]:
 #: choice made without measurement must never be recorded as if measured:
 #: persisted, it would outlive the pressure that forced it and keep deciding
 #: on machines and days it knows nothing about.
-_UNMEASURED: set = set()
-
-
+#: Kept on the tuner itself (`_nbx_unmeasured`), like everything this module remembers of ONE tuner: a table keyed by
+#: `id(tuner)` outlives it, and the next tuner built at the freed address inherits what was said of the dead one.
 def mark_unmeasured(at, key) -> None:
     """Mark a key of this autotuner as served without a measurement."""
-    _UNMEASURED.add((id(at), tuple(key) if isinstance(key, (list, tuple)) else key))
+    _kept_on(at, "_nbx_unmeasured", set).add(tuple(key) if isinstance(key, (list, tuple)) else key)
+
+
+def _kept_on(at, name: str, make):
+    """The record `name` the tuner `at` carries, made by `make()` the first time: it dies with the tuner."""
+    held = getattr(at, name, None)
+    if held is None:
+        held = make()
+        setattr(at, name, held)
+    return held
 
 
 def is_unmeasured(at, key) -> bool:
     """Whether a key of this autotuner was served without a measurement."""
-    return (id(at), tuple(key) if isinstance(key, (list, tuple)) else key) in _UNMEASURED
+    return (tuple(key) if isinstance(key, (list, tuple)) else key) in getattr(at, "_nbx_unmeasured", ())
 
 
 def capture() -> int:
@@ -381,8 +389,9 @@ def capture() -> int:
                 skipped_unmeasured += 1
                 continue
             rec = config_to_dict(cfg)
-            if (id(at), key) in _TIMINGS:
-                rec["timing"] = _TIMINGS[(id(at), key)]
+            timing = getattr(at, "_nbx_bench_margins", {}).get(key)
+            if timing is not None:
+                rec["timing"] = timing
             adjudicator = verified.get((qual, repr(key)))
             if adjudicator is not None:
                 rec["screened"] = True
@@ -457,7 +466,6 @@ def forget(qual: str, key: tuple) -> bool:
 _STORED: List[Optional[Dict[str, Dict]]] = [None]     # the artifact, read once per process (`_stored`)
 _STORED_BY_QUAL: List[Optional[Dict[str, List[Tuple[str, Dict]]]]] = [None]
 _STORED_BY_QUAL_SRC: List[Optional[Dict[str, Dict]]] = [None]
-_SEEDED_TUNERS: set = set()                           # id() of every tuner the artifact was offered to
 
 
 _RETIRED_NAMED: set = set()     # replay artifacts of another bits epoch already named in this process
@@ -519,9 +527,9 @@ def seed_late(at) -> int:
     `_stored_by_qual()` index. Without it every new process measured late-imported kernels again although the
     artifact held their settings (2026-11-12: 357 stored entries of ten kernels never seeded; every daemon said
     it was measuring). Returns the number seeded."""
-    if id(at) in _SEEDED_TUNERS:
+    if getattr(at, "_nbx_seeded", False):
         return 0
-    _SEEDED_TUNERS.add(id(at))
+    at._nbx_seeded = True
     qual = qual_of(at)
     if qual is None:
         return 0
@@ -556,7 +564,7 @@ def _seed_entries(stored: Dict[str, Dict]) -> int:
     membership gate documented on `seed()`. Returns the number seeded."""
     seeded = 0
     for qual, at in _autotuners():
-        _SEEDED_TUNERS.add(id(at))
+        at._nbx_seeded = True
         seeded += _seed_tuner(qual, at, stored)
     return seeded
 
@@ -606,16 +614,13 @@ def qual_of(at) -> str:
     return _name_of(at)
 
 
-_TIMINGS: Dict[Tuple[int, tuple], Dict] = {}     # (id(tuner), key) -> best/second/margin of a bench this process ran
-
-
 def note_timings(at, key: tuple, timings) -> None:
     """Keep the bench of a key this process just measured: the best time, the
     second-best, and the MARGIN between them. A cache that records only the
     winner cannot say whether the winner was clear or a near-tie the timer
     could flip on the next run - a gate comparing two sweeps needs exactly
-    that to tell a change of choice from noise. Written beside the config by
-    `capture()`."""
+    that to tell a change of choice from noise. Kept on the tuner, written
+    beside the config by `capture()`."""
     if not timings:
         return
     try:
@@ -626,7 +631,7 @@ def note_timings(at, key: tuple, timings) -> None:
         return
     best = times[0]
     second = times[1] if len(times) > 1 else None
-    _TIMINGS[(id(at), key)] = {
+    _kept_on(at, "_nbx_bench_margins", dict)[key] = {
         "best_ms": best, "second_ms": second, "candidates": len(times),
         "margin": (second / best - 1.0) if (second is not None and best > 0) else None}
 

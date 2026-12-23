@@ -163,7 +163,6 @@ def test_another_failure_of_a_kept_setting_throws_nothing_away(tuner, monkeypatc
 
 def test_a_twin_tuner_imported_later_is_not_handed_the_refused_setting(tuner, monkeypatch):
     """The copy of the replay file read in memory, and its index by kernel, forget it with the file."""
-    monkeypatch.setattr(AC, "_SEEDED_TUNERS", set())
     _keep(tuner)
     assert AC._stored_by_qual()[QUAL]                                  # the file is read, its index built
     assert AC.forget(QUAL, (WIDE,)) is True

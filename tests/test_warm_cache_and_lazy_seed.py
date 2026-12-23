@@ -186,7 +186,6 @@ def test_lazy_seed_does_not_call_eager_seed(monkeypatch):
     from nbxtensor.ops import autotune_certified as Cert
 
     monkeypatch.setattr(A, "seed", lambda: (_ for _ in ()).throw(AssertionError("eager seed() must not be called")))
-    monkeypatch.setattr(A, "_SEEDED_TUNERS", set())
 
     cfg = SimpleNamespace(kwargs={"BLOCK": 64}, num_warps=4, num_stages=2)
     stored = {

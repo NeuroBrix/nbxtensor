@@ -137,7 +137,7 @@ def test_gemm_route_caches_identical_keys(monkeypatch):
     monkeypatch.setattr(LW, "_LAUNCH_OBSERVER_FN", lambda: SimpleNamespace(active=lambda: False))
     monkeypatch.setattr(LW, "_matrix_unit", lambda: {"mm": [{"block_m": 64, "block_n": 64, "block_k": 32, "warps_m": 2, "warps_n": 2, "group_m": 8}]})
 
-    tuner = SimpleNamespace(__name__="matmul")
+    tuner = SimpleNamespace(__kernel_name__="matmul")
     a = SimpleNamespace(nbx_dtype=DType.float16)
     b = SimpleNamespace(nbx_dtype=DType.float16)
     args = (a, b, None, 1024, 1024, 2048, 1024)
