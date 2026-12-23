@@ -1392,6 +1392,12 @@ def unit_runs(tuner, args, kwargs) -> List[Tuple[Dict[str, Any], Any]]:
     return matrix_unit_runs(tuner, args, kwargs) + fused_moe_unit_runs(tuner, args, kwargs)
 
 
+def timer() -> str:
+    """How `time_launch` and `witness_ms` take a time (`launcher.TIMER`), for the certificate to state."""
+    from nbxtensor.backend import launcher as L
+    return L.TIMER
+
+
 def time_launch(fn, warmup: int, rep: int) -> float:
     """`fn` timed by the sweep's timer (`launcher.do_bench`, warm-up and repetitions in milliseconds)."""
     from nbxtensor.backend import launcher as L

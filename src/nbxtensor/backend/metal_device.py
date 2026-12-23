@@ -1156,6 +1156,35 @@ class MetalRuntime:
         self._note_signal(queue, command_buffer)
         return _OK
 
+    def stream_hold(self, out_handle, stream) -> int:
+        """Make `stream` wait for `stream_release` of the handle: a buffer waiting on an event the host signals."""
+        queue = self._resolve_queue(_as_int(stream))
+        if queue is None:
+            return _ERR_UNKNOWN_POINTER
+        self.close_stream(_as_int(stream))
+        rc = self._event_create(out_handle, timing=False)
+        if rc != _OK:                                   # pragma: no cover
+            return rc
+        with self._lock:
+            event = self._events[_as_int(_deref(out_handle))]
+        command_buffer = queue.commandBuffer()
+        if command_buffer is None:                      # pragma: no cover
+            return _ERR_ALLOC
+        event["value"] += 1
+        command_buffer.encodeWaitForEvent_value_(event["shared"], event["value"])
+        command_buffer.commit()
+        self._note_signal(queue, command_buffer)
+        return _OK
+
+    def stream_release(self, handle) -> int:
+        """Let the stream a handle of `stream_hold` holds go on."""
+        with self._lock:
+            event = self._events.get(_as_int(handle))
+        if event is None:
+            return _ERR_UNKNOWN_POINTER
+        event["shared"].setSignaledValue_(event["value"])
+        return self.event_destroy(handle)
+
     def _note_signal(self, queue, command_buffer) -> None:
         """Keep `command_buffer` as the allocator queue's last untracked commit (`sync` waits on it)."""
         if queue is self._queue:
@@ -1296,6 +1325,7 @@ METAL_BACKEND = {
     "event_record": "event_record",
     "event_sync": "event_sync",
     "event_elapsed": "event_elapsed",
+    "stream_hold": "stream_hold", "stream_release": "stream_release",
     "stream_wait_event": "stream_wait_event",
     # No asynchronous copy to make: a host copy is a memmove over memory both processors already share and a device
     # copy a blit ordered on the allocator's queue (`memcpy`), so `DeviceAllocator.memcpy_async` IS `memcpy` here.

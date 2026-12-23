@@ -42,6 +42,15 @@ class CandidateDidNotComplete(RuntimeError):
         self.what, self.bound_s = what, bound
 
 
+class CandidateWaitedForTheDevice(CandidateDidNotComplete):
+    """A candidate that waits for the device while it is launched: its time cannot be told from the host's."""
+
+    def __init__(self, what: str, bound: float):
+        RuntimeError.__init__(self, f"{what}: it waited for the device while it was submitted, {bound:g} s (the device "
+                                    f"file's autotune.completion_bound_s); its time cannot be told from the host's")
+        self.what, self.bound_s = what, bound
+
+
 class DeviceDidNotDrain(RuntimeError):
     """The work a refused candidate left on the device did not end within the bound either: the device is held, the
     run ends with this name instead of waiting for ever."""

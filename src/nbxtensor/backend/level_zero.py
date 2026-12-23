@@ -24,7 +24,7 @@ from __future__ import annotations
 import ctypes
 import functools
 import threading
-from typing import Dict, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 #: the Level Zero loader (`libze1` on Ubuntu), tried in order
 from nbxtensor.backend.libnames import LEVEL_ZERO as LIBS   # noqa: E402
@@ -282,6 +282,7 @@ XPU_BACKEND = {
     "stream_create": "stream_create", "stream_destroy": "stream_destroy", "stream_sync": "stream_sync",
     "event_create": "event_create", "event_create_flags": "event_create_flags", "event_destroy": "event_destroy",
     "event_record": "event_record", "event_sync": "event_sync", "event_elapsed": "event_elapsed",
+    "stream_hold": "stream_hold", "stream_release": "stream_release",
     "stream_wait_event": "stream_wait_event", "memcpy_async": "memcpy_async",
     # no "host_register": the Level Zero specification has no call that page-locks host memory the process already
     # holds (zeMemAllocHost allocates new page-locked memory); `memory.host_pin` answers with this sentence
@@ -334,6 +335,7 @@ class LevelZeroRuntime:
         self._lists: Dict[int, int] = {}                # every list this runtime made -> its device index
         self._sizes: Dict[int, int] = {}                # live allocation -> bytes
         self._events: Dict[int, dict] = {}              # event handle -> its pool and timestamp slot
+        self._released: List[int] = []                  # events of ended holds, destroyed once their list has passed them
         self._timer_hz: Dict[int, Tuple[int, int]] = {}
 
     @property
@@ -705,6 +707,19 @@ class LevelZeroRuntime:
         ev = ctypes.c_void_p(_as_int(handle))
         return self.lib.zeCommandListAppendWaitOnEvents(self.command_list(stream), ctypes.c_uint32(1),
                                                         ctypes.byref(ev))
+
+    def stream_hold(self, out_handle, stream) -> int:
+        """Make `stream` wait for `stream_release` of the handle: a wait on an event the host signals."""
+        rc = self._event_create(out_handle, timing=False)
+        return rc or self.stream_wait_event(stream, _deref(out_handle, ctypes.c_void_p).value)
+
+    def stream_release(self, handle) -> int:
+        """Let the stream a handle of `stream_hold` holds go on. The event is destroyed once the list has passed it."""
+        self._released = [h for h in self._released if self.lib.zeCommandListHostSynchronize(
+            self.command_list(0), ctypes.c_uint64(0)) != 0 or self.event_destroy(h) != 0]
+        rc = self.lib.zeEventHostSignal(ctypes.c_void_p(_as_int(handle)))
+        self._released.append(_as_int(handle))
+        return rc
 
     def event_elapsed(self, out_ms, start, end) -> int:
         """Milliseconds between two recorded timing events: the device's global timestamps, in its timer's cycles
