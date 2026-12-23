@@ -109,6 +109,12 @@ def test_operands_of_several_dtypes_meet_at_atens_common_one(left, right, common
         assert E("aten::cat", ([a, b], 0)).dtype == E("aten::stack", ([a, b], 0)).dtype == common
 
 
+def test_alpha_scales_what_is_subtracted():
+    """`aten::rsub(self, other, alpha)` is other - alpha * self, `aten::sub` self - alpha * other."""
+    x, y = np.array([1.0, 2.0]), np.array([10.0, 20.0])
+    assert E("aten::rsub", (x, y, 3)).tolist() == [7.0, 14.0] and E("aten::sub", (x, y, 3)).tolist() == [-29.0, -58.0]
+
+
 def test_a_range_of_floats_is_computed_in_fp64_and_booleans_are_counted():
     """0, 0.1, .. at fp32 is each term rounded once; stepped in fp32 the last ones are a bit away."""
     want = np.array([i * 0.1 for i in range(1000)], np.float32)

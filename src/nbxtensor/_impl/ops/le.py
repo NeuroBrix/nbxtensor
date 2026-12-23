@@ -31,7 +31,7 @@ def le_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x.to(float_dtype(x.dtype)) <= y.to(float_dtype(y.dtype))).to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, (x <= y).to(tl.int1), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
