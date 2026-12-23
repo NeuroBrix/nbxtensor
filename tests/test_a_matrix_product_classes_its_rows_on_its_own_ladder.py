@@ -18,7 +18,7 @@ from nbxtensor.ops import autotune_bucket as B, launch_keys as LK
 from nbxtensor.dtype.nbx_dtype import DType
 
 DEVICES = Path(nbxtensor.__file__).parent / "backend" / "devices"
-MEASURED = {"nvidia/volta": (148, 72), "apple/apple_m4_pro": (204, 26)}
+MEASURED = {"nvidia/volta": (148, 72), "apple/apple_m4_pro": (204, 52)}
 FAR = 1 << 22
 
 
@@ -64,17 +64,19 @@ def test_the_launch_and_the_drawn_row_count_meet_in_one_class(name):
 
 
 VOLTA_ROWS = {B.LAYER_NORM_ROWS: 26, B.RMS_NORM_ROWS: 48, B.SOFTMAX_ROWS: 48, B.REDUCE_ROWS: 48}
+ROWS = [("nvidia/volta", d, n) for d, n in VOLTA_ROWS.items()] + [("apple/apple_m4_pro", d, 26) for d in VOLTA_ROWS]
 
 
-@pytest.mark.parametrize("dim, classes", VOLTA_ROWS.items())
-def test_the_rows_of_a_norm_a_softmax_and_a_reduction_have_tops_of_the_m_ladder(dim, classes):
-    p = _profile("nvidia/volta")
+@pytest.mark.parametrize("name, dim, classes", ROWS)
+def test_the_rows_of_a_norm_a_softmax_and_a_reduction_have_tops_of_the_m_ladder(name, dim, classes):
+    p = _profile(name)
     tops = _tops(dim, p, 65536)
     assert set(_tops(dim, p)) <= set(_tops("M", p)) and len(tops) == classes
 
 
-def test_the_splits_of_a_decode_are_exact_to_sixteen_then_an_eighth_of_an_octave():
-    p = _profile("nvidia/volta")
+@pytest.mark.parametrize("name", MEASURED)
+def test_the_splits_of_a_decode_are_exact_to_sixteen_then_an_eighth_of_an_octave(name):
+    p = _profile(name)
     assert _tops(B.SPLITS, p, 64) == [*range(1, 17), *range(18, 33, 2), *range(36, 65, 4)]
 
 
@@ -103,6 +105,6 @@ def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
 
 def test_no_other_kernel_reads_the_products_ladder():
     p = _profile("apple/apple_m4_pro")
-    assert B.bucket_of("M", 3000, p) == 3072 and B.bucket_of(B.GEMM_ROWS, 3000, p) == 4096
+    assert B.bucket_of("M", 2100, p) == 2176 and B.bucket_of(B.GEMM_ROWS, 2100, p) == 2560
     sources = [f for f in Path(nbxtensor.__file__).parent.rglob("*.py") if "GEMM_ROWS" in f.read_text(encoding="utf-8")]
     assert {f.name for f in sources} == {"autotune_bucket.py", "launch_keys.py", "linalg_wrappers.py"}
