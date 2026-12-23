@@ -112,6 +112,30 @@ def test_a_prompt_past_the_card_prefills_chunk_by_chunk_as_the_card_that_holds_i
         assert np.allclose(g, w, rtol=0, atol=3e-3), np.abs(g - w).max()
 
 
+@pytest.mark.parametrize("which", ["k", "v"])
+def test_the_two_parts_of_a_spilled_sequence_are_read_apart_and_are_the_whole(which):
+    """The host's blocks then the card's pages, in the order of the positions; the gather of the whole refuses by name."""
+    rng = np.random.default_rng(9)
+    sent = rng.standard_normal((LAYERS, 2, 1, HK, 4 * PT, D)).astype(np.float16)
+    cache, whole = _cache(2), _cache(0)
+    for one in (cache, whole):
+        for a in range(0, 4 * PT, PT):
+            for i in range(LAYERS):
+                one.prefill(i, *(_dev(x[:, :, a:a + PT]) for x in sent[i]))
+    gone, held = cache.spilled, 4 * PT - cache.spilled
+    assert gone >= 2 * PT and held > 0
+    for i in range(LAYERS):
+        card = cache.gather_card_pages(i, which, held, HK, DType.float16).numpy()
+        host = np.concatenate([(k if which == "k" else v) for k, v in cache.host_spill.blocks(i, PT)], axis=-2)
+        expected = sent[i][0 if which == "k" else 1]
+        assert (card == expected[:, :, gone:]).all() and (host.reshape(1, HK, gone, D) == expected[:, :, :gone]).all()
+        assert (whole.gather_card_pages(i, which, 4 * PT, HK, DType.float16).numpy() == expected).all()
+        with pytest.raises(RuntimeError, match="gather_card_pages reads the card's part"):
+            cache.gather_pages(i, which, held, HK, DType.float16)
+        with pytest.raises(RuntimeError, match="the sequence holds"):
+            cache.gather_card_pages(i, which, 3 * PT, HK, DType.float16)
+
+
 def _run_decode(cache, seed, steps):
     rng = np.random.default_rng(seed)
     outs = []

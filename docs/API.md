@@ -1713,7 +1713,7 @@ def restore_scattered(k_pools, v_pools, host, host_pages, pages, fence=None, own
 
 ```python
 class PagedKVCache
-    # per-layer page pools on each layer's card, the block table, append/decode through it, truncate, gather_pages; on_reallocate(uid, generation)
+    # per-layer page pools on each layer's card, the block table, append/decode through it, truncate, gather_pages, gather_card_pages (the card's part of a sequence spilled to the host); on_reallocate(uid, generation)
     # decode and decode_rows take window=None: the row at position p reads the keys p - window < k <= p, spilled ones included
     # the host tier's protocol: tier_layout, tier_length, tier_offload, tier_restore, tier_resume
     # the mid-decode spill: card_pages (pages per sequence on the card, 0 unbounded) and host_spill (a HostSpill): past
