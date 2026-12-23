@@ -5018,7 +5018,8 @@ t = nbxtensor.host_ops.evaluate("aten::arange", (0, 56, 2), {"dtype": "float64"}
 t = nbxtensor.host_ops.evaluate("aten::div", (t, 56))
 ```
 
-A number beside an array takes the array's dtype; two arrays take the wider of the two. An operation outside the table,
+A number beside an array takes the array's dtype, and so does an array of no dimension beside one that has some; two
+arrays take the wider of the two. An operation outside the table,
 or floating arithmetic asked of whole numbers, is refused by name.
 
 ### 8.4 float64 on a device
