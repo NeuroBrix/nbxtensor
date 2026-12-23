@@ -188,6 +188,7 @@ CASES = [
     ("F.conv_transpose1d", "F.conv_transpose1d(a, w, None, 2)", {"a": ("f32", (1, 3, 5)), "w": ("f32", (3, 2, 4))}),
     ("F.pixel_unshuffle", "F.pixel_unshuffle(a, 2)", {"a": ("f32", (1, 1, 4, 4))}),
     ("F.leaky_relu", "F.leaky_relu(a, 0.2)", {"a": ("f32", (4, 4))}),
+    ("F.prelu", "F.prelu(a, w)", {"a": ("f32", (2, 3, 4, 5)), "w": ("f32", (3,))}),
     ("F.elu", "F.elu(a, 0.7)", {"a": ("f32", (4, 4))}),
     ("F.celu", "F.celu(a, 1.5)", {"a": ("f32", (4, 4))}),
     ("F.selu", "F.selu(a)", {"a": ("f32", (4, 4))}),
