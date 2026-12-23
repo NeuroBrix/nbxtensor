@@ -25,7 +25,7 @@ No device is imported here: `sync` is the caller's.
 from __future__ import annotations
 
 import threading
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 
 class CompletionBoundUndeclared(RuntimeError):
@@ -39,6 +39,15 @@ class CandidateDidNotComplete(RuntimeError):
     def __init__(self, what: str, bound: float):
         super().__init__(f"{what}: its first launch did not complete within {bound:g} s (the device file's "
                          f"autotune.completion_bound_s)")
+        self.what, self.bound_s = what, bound
+
+
+class CandidateWaitedForTheDevice(CandidateDidNotComplete):
+    """A candidate that waits for the device while it is launched: its time cannot be told from the host's."""
+
+    def __init__(self, what: str, bound: float):
+        RuntimeError.__init__(self, f"{what}: it waited for the device while it was submitted, {bound:g} s (the device "
+                                    f"file's autotune.completion_bound_s); its time cannot be told from the host's")
         self.what, self.bound_s = what, bound
 
 
@@ -87,34 +96,44 @@ def _family_profiles(profile: dict) -> List[dict]:
     return [cand for _n, _name, cand in sorted(found, key=lambda t: (t[0], t[1]), reverse=True)]
 
 
-def _stated(profile: dict):
+def _stated(profile: dict, name: str):
     autotune = profile.get("autotune")
-    return (True, autotune["completion_bound_s"]) if isinstance(autotune, dict) and "completion_bound_s" in autotune \
-        else (False, None)
+    return (True, autotune[name]) if isinstance(autotune, dict) and name in autotune else (False, None)
 
 
-def bound_s() -> Optional[float]:
-    """The completion bound in seconds of the device file in force, else of its family profile; `None` when the
-    profile states `null`. With NO device file in force (a library user timing a kernel before binding a profile, a
-    unit test) the bound is the library's generic entry (`device_files.unbound`, sourced and uncertified): never a
-    refusal, never a value in code."""
+def _fact(name: str, use: str):
+    """`autotune.<name>` of the device file in force, else of its family profile. With NO device file in force (a library
+    user timing a kernel before binding a profile, a unit test) it is the library's generic entry's
+    (`device_files.unbound`, sourced and uncertified): never a refusal, never a value in code."""
     from nbxtensor._impl.ops._configs import active_vendor_profile
     from nbxtensor.backend import device_files
     profile = active_vendor_profile()
     if not profile:
-        stated, value = _stated(device_files.unbound())
+        stated, value = _stated(device_files.unbound(), name)
         if not stated:
             raise CompletionBoundUndeclared(f"ZERO FALLBACK: the library's generic device entry "
-                                            f"{device_files.UNBOUND} states no autotune.completion_bound_s")
-        return float(value) if value is not None else None
-    for source in [profile] + (_family_profiles(profile) if profile else []):
-        stated, value = _stated(source)
+                                            f"{device_files.UNBOUND} states no autotune.{name}")
+        return value
+    for source in [profile] + _family_profiles(profile):
+        stated, value = _stated(source, name)
         if stated:
-            return float(value) if value is not None else None
+            return value
     raise CompletionBoundUndeclared(
         f"ZERO FALLBACK: neither the device file in force ({profile.get('_vendor')}/{profile.get('_profile')}) nor its "
-        f"family profile states autotune.completion_bound_s (backend/devices/<vendor>/<class>.yml): a sweep "
-        f"candidate's completion bound is a value of the device file, added at its source")
+        f"family profile states autotune.{name} (backend/devices/<vendor>/<class>.yml): {use} is a value of the device "
+        f"file, added at its source")
+
+
+def bound_s() -> Optional[float]:
+    """The completion bound in seconds of the device in force; `None` when its file states `null`."""
+    value = _fact("completion_bound_s", "a sweep candidate's completion bound")
+    return float(value) if value is not None else None
+
+
+def timed_interval() -> Tuple[float, int]:
+    """(what one timed interval lasts at least, in ms; the most launches it holds) on the device in force."""
+    value = _fact("timed_interval", "the length of a timed interval")
+    return float(value["ms"]), int(value["launches"])
 
 
 def wait(sync: Callable[[], None], bound: Optional[float], what: str) -> None:

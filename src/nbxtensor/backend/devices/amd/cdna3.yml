@@ -148,6 +148,10 @@ autotune:
   # source: no measurement on this class yet; the value is the Apple M4 Pro measurement 2026-12-05 (record
   # nbx-atelier/campagnes/2026-12-05_alias_gate/hang1748/attempts.log (a1_cp314, a2_cp315 out.log): slowest completing launch 4.45 s), to be replaced by this class's own
   completion_bound_s: 60
+  # what one timed interval of a candidate lasts at least and the most launches it holds (launcher.do_bench);
+  # source: the reference V100 2026-12-23, 21 keys timed twice: at 1 ms the setting chosen is within 0.2 % of the best.
+  # The launches wait in the device's queue until all are submitted: a queue is finite
+  timed_interval: {ms: 1, launches: 256}
   buckets:
     # elements - an element-wise launch's element count (`kernels/ops/elementwise_launch.py`), NEVER the `default`
     # dimension ladder (`autotune_bucket.ladder_for` refuses it). NOT measured on this architecture (no such device on

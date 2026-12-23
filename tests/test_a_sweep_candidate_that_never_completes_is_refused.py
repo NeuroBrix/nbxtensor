@@ -56,8 +56,8 @@ def test_the_sweep_refuses_that_candidate_by_name_and_continues():
     def bench_for(name):
         def bench():
             if name == "B":
-                threading.Timer(0.15, released.set).start()     # after the bound, within the drain
-                CB.wait(_late(released), 0.1, name)
+                threading.Timer(0.6, released.set).start()      # after the bound, within the drain, 0.4 s to spare
+                CB.wait(_late(released), 0.5, name)
             measured.append(name)
             return [1.0, 1.0, 1.0]
         return bench
@@ -65,7 +65,7 @@ def test_the_sweep_refuses_that_candidate_by_name_and_continues():
     assert out[0] == [1.0] * 3 and out[2] == [1.0] * 3
     assert out[1] == [float("inf")] * 3
     assert measured == ["A", "C"]
-    assert len(said) == 1 and "[AUTOTUNE_DID_NOT_COMPLETE]" in said[0] and "kernel B" in said[0] and "0.1 s" in said[0]
+    assert len(said) == 1 and "[AUTOTUNE_DID_NOT_COMPLETE]" in said[0] and "kernel B" in said[0] and "0.5 s" in said[0]
 
 
 def test_a_device_that_never_drains_is_a_named_error_not_a_hang():
@@ -112,6 +112,8 @@ def test_every_device_file_states_its_completion_bound():
     assert files
     missing = [f.name for f in files if "completion_bound_s" not in (yaml.safe_load(f.read_text()).get("autotune") or {})]
     assert not missing, f"no autotune.completion_bound_s in {missing}"
+    lengths = {f.name: (yaml.safe_load(f.read_text())["autotune"].get("timed_interval") or {}) for f in files}
+    assert not [n for n, v in lengths.items() if not (v.get("ms", 0) > 0 and v.get("launches", 0) >= 1)]
 
 
 

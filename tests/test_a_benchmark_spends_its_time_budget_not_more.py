@@ -57,7 +57,8 @@ def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
         def data_ptr(self):
             return 0
     clears = []
-    monkeypatch.setattr(L, "_time_ms", lambda fn, n: 0.5)                      # a 0.5 ms kernel
+    timed = []
+    monkeypatch.setattr(L, "_time_ms", lambda fn, n: (timed.append(n), 0.5)[1])      # a 0.5 ms kernel
     monkeypatch.setattr(DeviceAllocator, "stream_synchronize", staticmethod(lambda *a: None))
     monkeypatch.setattr(DeviceAllocator, "fill_device_bytes", staticmethod(lambda *a: (clears.append(1), time.sleep(0.002))))
     import nbxtensor.tensor as T
@@ -66,7 +67,9 @@ def test_a_certification_keeps_the_count_it_has_always_used(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))      # no device asked
     from nbxtensor.backend import device_facts
     monkeypatch.setattr(device_facts, "driver_cache_bytes", lambda index: None)     # no driver asked
+    from nbxtensor.backend import completion_bound as CB
+    monkeypatch.setattr(CB, "timed_interval", lambda: (1.0, 256))
     L.do_bench(lambda: None, warmup=1, rep=100, budget_ms=1e9, size_repetitions_by="kernel")
-    assert len(clears) == 200                                                   # rep / kernel time: 100 / 0.5
+    assert timed[-len(clears):] == [2] * 100, "100 ms of a 0.5 ms kernel: 200 launches, two in each 1 ms interval"
     src = inspect.getsource(H)
     assert src.count('size_repetitions_by="kernel"') == src.count("L.do_bench("), "a certification timer lost its count"

@@ -196,6 +196,10 @@ autotune:
   # of a runtime sweep, MoE align stage 3 at n = 229 376, took 0.29-4.45 s per launch (24 candidates,
   # 208-250 s for the stage); 60 s is above every completing launch measured, with margin
   completion_bound_s: 60
+  # what one timed interval of a candidate lasts at least and the most launches it holds (launcher.do_bench);
+  # source: the reference M4 Pro 2026-12-23, five short kernels: an interval carries about 0.13 ms at its ends and the
+  # clock settles after some 10 ms; at 1 ms the same kernel reads 5 to 15 % apart, from 10 ms on about 1 %
+  timed_interval: {ms: 10, launches: 4096}
   buckets:
     # elements - an element-wise launch's element count (`kernels/ops/elementwise_launch.py`), NEVER the `default`
     # dimension ladder (`autotune_bucket.ladder_for` refuses it). NOT measured on this architecture (no such device on

@@ -10,6 +10,9 @@ autotune:
   # completing launches of a runtime sweep, MoE align stage 3 at n = 229 376, took 0.29-4.45 s each; 60 s is above
   # every completing launch measured, with margin. Uncertified for any other device.
   completion_bound_s: 60
+  # what one timed interval of a candidate lasts at least and the most launches it holds (launcher.do_bench); source: the
+  # longer of the two measured 2026-12-23 (10 ms, the M4 Pro) and the smaller queue (256 launches, the V100).
+  timed_interval: {ms: 10, launches: 256}
 memory:
   # the last cache in front of device memory, in bytes, read when no device file is in force: the bench flush is
   # a multiple of it (launcher.bench_flush_bytes); source: upstream Triton flushes 256 MiB on any card

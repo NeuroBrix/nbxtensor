@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import bisect
 import itertools
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -231,6 +231,7 @@ def _shadow_allocator(
             return _handles[0]
         for name in ("create_stream", "create_event"):
             _set_if_has(name, staticmethod(_handle))
+        _set_if_has("hold_stream", staticmethod(lambda *a, **k: nullcontext(SimpleNamespace(expired=False))))
         for name, value in (("clear_last_error", 0), ("event_elapsed_ms", 0.0),
                             ("can_access_peer", False), ("ensure_peer_access", False),
                             ("enable_peer_access", False), ("most_free_device", 0),

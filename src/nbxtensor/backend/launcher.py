@@ -26,6 +26,7 @@ import contextlib
 import ctypes
 import hashlib
 import json
+import math
 import os
 import sys
 import threading
@@ -3788,6 +3789,7 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     `size_repetitions_by`: "repetition" (a run's first tuning) or "kernel" (certification's count, kept comparable)."""
     if size_repetitions_by not in ("repetition", "kernel"):
         raise ValueError(f"size_repetitions_by={size_repetitions_by!r}: 'repetition' or 'kernel'")
+    import time
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend import completion_bound as _completion
     fn()
@@ -3798,18 +3800,21 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     # the device's caches flushed before every timed call, as upstream does, with the device's one scratch sized
     # from its device file (`_bench_flush_scratch`); `bench_would_swap` counts the same allocation from the same size
     flush = _bench_flush_scratch()
-    t_est = (_probe_within_budget(fn, budget_ms) + 4.0 * _time_ms(fn, 4)) / 5.0
+    n, t_est = _launches_an_interval(fn, _probe_within_budget(fn, budget_ms))
+    warm = time.perf_counter() + warmup / 1000.0          # submitting a short kernel outlasts running it: whichever is over first
     for _i in range(max(1, int(warmup / max(t_est, 1e-3)))):
         fn()
+        if time.perf_counter() > warm:
+            break
     times = np.asarray(_timed_repetitions(fn, lambda: DeviceAllocator.fill_device_bytes(flush.data_ptr(), 0, flush._nbytes),
-                                          rep, t_est, size_repetitions_by), dtype=np.float64)
+                                          rep, n, t_est, size_repetitions_by), dtype=np.float64)
     if quantiles is not None:
         return [float(q) for q in np.quantile(times, quantiles)]
     return float(getattr(np, return_mode)(times)) if return_mode in ("mean", "min", "max", "median") else float(times.mean())
 
 
 def _probe_within_budget(fn, budget_ms):
-    """ONE probing launch (ms) before the four that finish the estimate: five blind ones cost >12 min on a 2.5-min bf16
+    """ONE probing launch (ms) before those that size an interval: five blind ones cost >12 min on a 2.5-min bf16
     candidate. The budget is the sweep wrapper's, PUBLISHED (Triton's `_bench` chain is not ours to re-sign)."""
     from nbxtensor.ops import autotune_refusals as refusals
     with contextlib.suppress(Exception):
@@ -3822,17 +3827,41 @@ def _probe_within_budget(fn, budget_ms):
     return t_probe
 
 
-def _timed_repetitions(fn, clear, rep, t_est, by):
-    """The timed repetitions behind the flush: by="repetition" sized from one whole repetition (`rep` a time budget; by
-    the kernel alone, 10 000 x 256 MB clears: trial M of 0.6.13 > 10 min), by="kernel" certification's count."""
+def timer() -> str:
+    """How a time is taken, as a certificate states it. The caches are emptied before an interval, not before each launch
+    of it: a short kernel is timed as a run meets it, on operands the kernel before it has just written or that it read a
+    step ago."""
+    from nbxtensor.backend import completion_bound as _completion
+    ms, most = _completion.timed_interval()
+    return (f"device time, stream held while submitted; {ms:g} ms or more of launches an interval ({most} at most), "
+            f"caches emptied before the first")
+
+
+def _launches_an_interval(fn, one: float):
+    """(launches one timed interval holds, the ms of one of them): as many as fill the device file's
+    `autotune.timed_interval`. Counted on the device: `one`, a launch timed alone, carries what an interval costs at its
+    ends, so a kernel of a few us read alone would give an interval many times too short."""
+    from nbxtensor.backend import completion_bound as _completion
+    ms, most = _completion.timed_interval()
+    n = 1
+    while n * one < 0.9 * ms and n < most:
+        n = min(most, max(2 * n, math.ceil(ms / max(one, 1e-6))))
+        one = _time_ms(fn, n)
+    return n, one
+
+
+def _timed_repetitions(fn, clear, rep, n, t_est, by):
+    """The times (ms) of one launch, each read over an interval of `n` launches behind one flush. by="repetition":
+    as many as `rep` ms of whole repetitions hold, the flush included (by the kernel alone, 10 000 x 256 MB clears: trial M
+    of 0.6.13 > 10 min); by="kernel": as many as `rep` ms of the kernel hold, certification's count."""
     import time
     began = time.perf_counter()
     clear()
-    times = [_time_ms(fn, 1)]
+    times = [_time_ms(fn, n)]
     per = 1000.0 * (time.perf_counter() - began) if by == "repetition" else 0.0
-    for _i in range(max(1, int(rep / max(per, t_est, 1e-3))) - 1):
+    for _i in range(max(1, int(rep / max(per, n * t_est, 1e-3))) - 1):
         clear()
-        times.append(_time_ms(fn, 1))
+        times.append(_time_ms(fn, n))
     return times
 
 
@@ -3852,17 +3881,24 @@ class CandidateOverTimeBudget(Exception):
 
 
 def _time_ms(fn, n: int) -> float:
-    """Wall time of n calls on the device, by CUDA events on the legacy stream."""
+    """The device's time (ms) for one of `n` calls submitted together: the stream is held until the last is submitted
+    (`backend.stream_hold`), so the interval between the two events holds none of the host's time."""
+    from nbxtensor.backend import completion_bound as _completion
     from nbxtensor.memory.allocator import DeviceAllocator
+    bound = _completion.bound_s()
     start = DeviceAllocator.create_event(timing=True); end = DeviceAllocator.create_event(timing=True)
-    DeviceAllocator.record_event(start, 0)
-    for _i in range(n):
-        fn()
-    DeviceAllocator.record_event(end, 0)
-    DeviceAllocator.event_synchronize(end)
-    ms = DeviceAllocator.event_elapsed_ms(start, end)
-    DeviceAllocator.destroy_event(start); DeviceAllocator.destroy_event(end)
-    return ms / n
+    try:
+        with DeviceAllocator.hold_stream(0, bound) as hold:
+            DeviceAllocator.record_event(start, 0)
+            for _i in range(n):
+                fn()
+            DeviceAllocator.record_event(end, 0)
+        DeviceAllocator.event_synchronize(end)
+        if hold.expired:
+            raise _completion.CandidateWaitedForTheDevice(getattr(fn, "__qualname__", "a sweep candidate"), bound)
+        return DeviceAllocator.event_elapsed_ms(start, end) / n
+    finally:
+        DeviceAllocator.destroy_event(start); DeviceAllocator.destroy_event(end)
 
 
 # ---------------------------------------------------------------------------

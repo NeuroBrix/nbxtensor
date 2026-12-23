@@ -1981,6 +1981,13 @@ class DeviceAllocator:
             mark[0].end(mark, _profile.COPY_ROWS[kind])
 
     @staticmethod
+    def hold_stream(stream: int = 0, bound: Optional[float] = None):
+        """A context: what is submitted to `stream` inside it starts when it ends, or after `bound` seconds
+        (`backend.stream_hold`). Two events recorded inside time the device's work alone."""
+        from nbxtensor.backend.stream_hold import held
+        return held(stream, bound)
+
+    @staticmethod
     def event_synchronize(event: int):
         """Block the host until `event` has been reached."""
         DeviceAllocator._open_event("event_synchronize", event)

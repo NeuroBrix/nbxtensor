@@ -127,6 +127,19 @@ def _declared_dispatch_fact(key: str) -> int:
     return int(value)
 
 
+#: MTLCommandBufferStatusCompleted; the one above it is an error, which ended the buffer too
+_MTL_COMMAND_BUFFER_COMPLETED = 4
+
+
+def _wait_until_completed(command_buffer) -> None:
+    """The one wait of the host on a command buffer: a stream held for a timed interval is let go first, or the wait would
+    be for the hold itself (`stream_hold.host_waits`)."""
+    from nbxtensor.backend import stream_hold
+    if command_buffer.status() < _MTL_COMMAND_BUFFER_COMPLETED:
+        stream_hold.host_waits()
+    command_buffer.waitUntilCompleted()
+
+
 def _as_int(value) -> int:
     """A Python int from a ctypes scalar or a plain int."""
     return int(getattr(value, "value", value) or 0)
@@ -692,7 +705,7 @@ class MetalRuntime:
 
     def _await(self, command_buffer) -> None:
         """Wait for a committed command buffer; raise its error by name; keep what shader validation reported on it."""
-        command_buffer.waitUntilCompleted()
+        _wait_until_completed(command_buffer)
         if self._validating:
             logs = command_buffer.logs()
             if logs is not None:
@@ -989,7 +1002,7 @@ class MetalRuntime:
             command_buffer, self._last_signal = self._last_signal, None
         if command_buffer is None:
             return _OK
-        command_buffer.waitUntilCompleted()
+        _wait_until_completed(command_buffer)
         return _OK if command_buffer.error() is None else _ERR_ALLOC
 
     def stream_create(self, out_handle) -> int:
@@ -1030,7 +1043,7 @@ class MetalRuntime:
         if command_buffer is None:                      # pragma: no cover
             return _ERR_ALLOC
         command_buffer.commit()
-        command_buffer.waitUntilCompleted()
+        _wait_until_completed(command_buffer)
         return _OK if command_buffer.error() is None else _ERR_ALLOC
 
     # -- events -------------------------------------------------------------
@@ -1134,7 +1147,7 @@ class MetalRuntime:
         if command_buffer is None:
             # Never recorded: nothing to wait for, exactly as on CUDA.
             return _OK
-        command_buffer.waitUntilCompleted()
+        _wait_until_completed(command_buffer)
         return _OK if command_buffer.error() is None else _ERR_ALLOC
 
     def stream_wait_event(self, stream, handle, flags=None) -> int:
@@ -1155,6 +1168,35 @@ class MetalRuntime:
         command_buffer.commit()
         self._note_signal(queue, command_buffer)
         return _OK
+
+    def stream_hold(self, out_handle, stream) -> int:
+        """Make `stream` wait for `stream_release` of the handle: a buffer waiting on an event the host signals."""
+        queue = self._resolve_queue(_as_int(stream))
+        if queue is None:
+            return _ERR_UNKNOWN_POINTER
+        self.flush(_as_int(stream))                     # nothing before the hold is left for a commit inside it to wait for
+        rc = self._event_create(out_handle, timing=False)
+        if rc != _OK:                                   # pragma: no cover
+            return rc
+        with self._lock:
+            event = self._events[_as_int(_deref(out_handle))]
+        command_buffer = queue.commandBuffer()
+        if command_buffer is None:                      # pragma: no cover
+            return _ERR_ALLOC
+        event["value"] += 1
+        command_buffer.encodeWaitForEvent_value_(event["shared"], event["value"])
+        command_buffer.commit()
+        self._note_signal(queue, command_buffer)
+        return _OK
+
+    def stream_release(self, handle) -> int:
+        """Let the stream a handle of `stream_hold` holds go on. The event is signalled without the lock: a thread that
+        waits for a buffer behind this very hold keeps it (`track_committed`, at the cap)."""
+        event = self._events.get(_as_int(handle))
+        if event is None:
+            return _ERR_UNKNOWN_POINTER
+        event["shared"].setSignaledValue_(event["value"])
+        return self.event_destroy(handle)
 
     def _note_signal(self, queue, command_buffer) -> None:
         """Keep `command_buffer` as the allocator queue's last untracked commit (`sync` waits on it)."""
@@ -1177,8 +1219,8 @@ class MetalRuntime:
         if buf_a is None or buf_b is None:
             return _ERR_BAD_ARGUMENT
         # GPUEndTime is only defined once the buffer has retired.
-        buf_a.waitUntilCompleted()
-        buf_b.waitUntilCompleted()
+        _wait_until_completed(buf_a)
+        _wait_until_completed(buf_b)
         delta = (float(buf_b.GPUEndTime()) - float(buf_a.GPUEndTime())) * 1000.0
         _deref(out_ms).value = max(0.0, delta)
         return _OK
@@ -1296,6 +1338,7 @@ METAL_BACKEND = {
     "event_record": "event_record",
     "event_sync": "event_sync",
     "event_elapsed": "event_elapsed",
+    "stream_hold": "stream_hold", "stream_release": "stream_release",
     "stream_wait_event": "stream_wait_event",
     # No asynchronous copy to make: a host copy is a memmove over memory both processors already share and a device
     # copy a blit ordered on the allocator's queue (`memcpy`), so `DeviceAllocator.memcpy_async` IS `memcpy` here.
