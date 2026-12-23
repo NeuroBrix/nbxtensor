@@ -639,6 +639,8 @@ def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
     # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
 def leaky_relu(input, negative_slope=0.01, inplace=False)
     # input where positive, negative_slope * input elsewhere (op `leaky_relu`).
+def prelu(input, weight)
+    # input where positive, weight * input elsewhere, `weight` one slope or one for each channel (op `prelu`).
 def linear(input, weight, bias=None)
     # input @ weight.T + bias (op `linear`).
 def log_softmax(input, dim=None, _stacklevel=3, dtype=None)
@@ -704,6 +706,7 @@ F.conv3d(a, w, b, 1, 1)
 F.conv_transpose1d(a, w, None, 2)
 F.pixel_unshuffle(a, 2)
 F.leaky_relu(a, 0.2)
+F.prelu(a, w)
 F.elu(a, 0.7)
 F.celu(a, 1.5)
 F.selu(a)
@@ -1290,7 +1293,7 @@ masked_scatter, matmul, max, max_pool2d, max_pool2d_with_indices, max_pool3d, ma
 min, minimum, mish, mm, mm_epilogue, movedim, mse_loss, mul, multinomial, mv, nan_to_num, narrow, native_batch_norm,
 native_dropout, native_group_norm, native_layer_norm, ne, neg, new_empty, new_ones, new_zeros, nll_loss, norm, normal,
 normalize, numel, ones, ones_like, outside_nucleus, pad, penalize_repeats, permute, pixel_shuffle, pixel_unshuffle,
-pool_hidden, pow, prod, rand, rand_like, randn, randn_like, real, reciprocal, reflection_pad1d, reflection_pad2d,
+pool_hidden, pow, prelu, prod, rand, rand_like, randn, randn_like, real, reciprocal, reflection_pad1d, reflection_pad2d,
 reflection_pad3d, relu, remainder, repeat, repeat_interleave, replication_pad1d, replication_pad2d, replication_pad3d,
 reshape, reshape_as, rms_norm, roll, rope_fused, round, rsqrt, rsub, scalar_tensor, scaled_dot_product_attention,
 scatter, scatter_add, scatter_reduce, select, select_scatter, selu, sigmoid, silu, sin, size, slice, slice_scatter,
@@ -2152,6 +2155,8 @@ def tanh_wrapper(x)
 def hardsigmoid(x)
 def hardswish(x, out=None)
 def leaky_relu(x, negative_slope: float=0.01, out=None)
+def prelu_wrapper(x, weight)
+def prelu_kernel_wrapper(x, weight)
 def elu(x, alpha: float=1.0, out=None)
 def mish(x, out=None)
 def selu_wrapper(x)
@@ -3891,6 +3896,13 @@ def pixel_unshuffle_kernel(input_ptr, output_ptr, n_elements, C, IH, IW, r, C_ou
 def pow_forward_kernel(input_ptr, output_ptr, n_elements, exponent, BLOCK_SIZE: tl.constexpr, INT_EXP: tl.constexpr=0)
 ```
 
+`nbxtensor.ops.prelu`
+
+```python
+def prelu_forward_kernel(input_ptr, slope_ptr, output_ptr, n_elements, channels, inner, BLOCK_SIZE: tl.constexpr)
+    # out[i] = x[i] where positive, slope[(i // inner) % channels] * x[i] elsewhere.
+```
+
 `nbxtensor.ops.prod`
 
 ```python
@@ -5352,6 +5364,8 @@ def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Opti
 def validate(doc: Any, path: Path, tuner=None) -> List[str]   # every reason a file cannot be trusted; empty if it re-reads
 def format_for(entries: Dict[str, Dict]) -> str
     # the format a file may claim: /2 only when EVERY certification in it carries `built`, /1 otherwise
+def document_text(doc: Dict[str, Any]) -> str          # a certified table's text: one line for each key
+def write_document(path: Path, doc: Dict[str, Any]) -> None   # the one writer of a certified table, whole or not at all
 def restamp(path: Path) -> Optional[str]       # repair a file's format claim to what its entries satisfy
 def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dict[str, Any]) -> None
     # place a fresh certification in a file's entries by the memory class its proof names, then by its generator:

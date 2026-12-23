@@ -37,7 +37,7 @@ __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "ba
            "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
-           "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "relu",
+           "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "prelu", "relu",
            "resolve_chain_weights", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu",
            "softmax", "softplus", "tanh", "threshold", "tile_window", "tiled_conv2d", "tiled_upsample_conv2d",
            "unfold"]
@@ -64,6 +64,11 @@ def leaky_relu(input, negative_slope=0.01, inplace=False):
     """input where positive, negative_slope * input elsewhere (op `leaky_relu`)."""
     _refuse("nn.functional.leaky_relu", inplace=inplace)
     return _op("leaky_relu")(input, negative_slope)
+
+
+def prelu(input, weight):
+    """input where positive, weight * input elsewhere, `weight` one slope or one for each channel (op `prelu`)."""
+    return _op("prelu")(input, weight)
 
 
 def elu(input, alpha=1.0, inplace=False):

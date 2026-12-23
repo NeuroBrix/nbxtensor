@@ -775,6 +775,8 @@ def _build_op_map() -> Dict[str, Callable]:
         "hardsigmoid": _nbx_elementwise_wrappers.hardsigmoid,
         "hardswish": _nbx_elementwise_wrappers.hardswish,
         "leaky_relu": _nbx_elementwise_wrappers.leaky_relu,
+        "prelu": _nbx_elementwise_wrappers.prelu_wrapper,
+        "_prelu_kernel": _nbx_elementwise_wrappers.prelu_kernel_wrapper,  # what a graph names: the slopes already spread
         "elu": _nbx_elementwise_wrappers.elu,
         "mish": _nbx_elementwise_wrappers.mish,
         "selu": _nbx_elementwise_wrappers.selu_wrapper,
