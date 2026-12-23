@@ -55,19 +55,32 @@ def test_a_stack_of_two_shapes_is_refused():
         nt.stack([_t(3), _t(4)], 0)
 
 
-@pytest.mark.parametrize("maker, code", [("nvidia", 0), ("amd", 1), ("intel", 2), ("apple", -1), ("processor", -1)])
-@pytest.mark.parametrize("shapes, dim", [(((1, 3, 8), (2, 1, 8)), 1), (((2, 3), (2, 4)), 0), (((2, 3), (2, 3), (2, 3, 1)), 0)])
-def test_the_short_path_of_every_maker_leaves_the_refusal_to_the_rule(monkeypatch, maker, code, shapes, dim):
-    """The native copies answer nothing for shapes that do not fit, before a stream or an encoder is touched."""
+@pytest.fixture(params=[("nvidia", 0), ("amd", 1), ("intel", 2), ("apple", -1), ("processor", -1)], ids=lambda p: p[0])
+def maker(request, monkeypatch):
+    """`nt.cat` as it goes on this maker's device, its launcher and its encoder replaced: a native copy that answered
+    would be sent to no driver."""
+    name, code = request.param
     creation._init_fast()
-    for name, value in (("_IS_METAL_CAT", maker == "apple"), ("_CAT_BACKEND_CODE", code),
-                        ("_CAT_METAL_RT", SimpleNamespace(fast_encoder_ptr=lambda kind: 1)),
-                        ("_launcher", SimpleNamespace(_BUILD=None, _RECORDER=None, _stream=lambda: 0, _ze_cmd_list=lambda stream: 0,
-                                                      _fast_op_stream=lambda: (0, None), record_op_plan=lambda *a: a[-1]()))):
-        monkeypatch.setattr(creation, name, value)
+    for attribute, value in (("_IS_METAL_CAT", name == "apple"), ("_CAT_BACKEND_CODE", code),
+                             ("_CAT_METAL_RT", SimpleNamespace(fast_encoder_ptr=lambda kind: 1)),
+                             ("_launcher", SimpleNamespace(_BUILD=None, _RECORDER=None, _stream=lambda: 0, _ze_cmd_list=lambda stream: 0,
+                                                           _fast_op_stream=lambda: (0, None), record_op_plan=lambda *a: a[-1]()))):
+        monkeypatch.setattr(creation, attribute, value)
+
+
+@pytest.mark.parametrize("shapes, dim", [(((1, 3, 8), (2, 1, 8)), 1), (((2, 3), (2, 4)), 0), (((2, 3), (2, 3), (2, 3, 1)), 0)])
+def test_the_short_path_of_every_maker_leaves_the_refusal_to_the_rule(maker, shapes, dim):
     for join in (nt.cat, nt.concat):
         with pytest.raises(ValueError, match="does not fit"):
             join([_t(*shape) for shape in shapes], dim)
+
+
+@pytest.mark.parametrize("dim", [0, 1])
+def test_the_short_path_of_every_maker_leaves_two_kinds_to_the_rule(maker, monkeypatch, dim):
+    ruled = lambda name: lambda tensors, dim: name
+    monkeypatch.setattr(creation, "_op", ruled)
+    monkeypatch.setattr(creation, "_ORIG_OP", ruled)
+    assert nt.cat([_t(2, 3, dtype=DType.int64), _t(2, 3)], dim) == "cat"
 
 
 @pytest.mark.parametrize("shapes, dim, shape", [
