@@ -9,6 +9,10 @@ Contract.
   * `held(stream, bound)`: a context. What is submitted to `stream` inside it starts only when the context ends.
   * The hold opens by itself after `bound` seconds and says so (`Hold.expired`): work that waits for the device while it is
     submitted would otherwise wait for ever. A time taken under an expired hold holds the host's time: refused by the caller.
+    Where the wait is the library's own (Metal), it says so before it waits (`host_waits`) and the hold opens at once: Apple's
+    driver ends a buffer kept waiting for some seconds with an error, and ignores the process's work from then on.
+  * On Metal what is submitted under a hold is one command buffer: a queue holds a finite number of committed ones, and the
+    next waits for the oldest, which waits for the hold.
 How each device holds, read from its backend table:
   * `stream_host_func` (CUDA, HIP: `LaunchHostFunc`): a host function in the stream, waiting for the end of the context;
   * `stream_hold` / `stream_release` (Metal, Level Zero): a wait on an event that the host itself signals.
@@ -18,7 +22,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import threading
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 
 class Hold:
@@ -34,8 +38,21 @@ class Hold:
     def end(self) -> None:
         self._over.set()
 
+    def open_early(self) -> None:
+        if not self._over.is_set():
+            self.expired = True
+            self._over.set()
+
 
 _HELD: Dict[int, Hold] = {}
+#: the holds a wait on an event keeps, open or about to: what `host_waits` opens
+_ON_EVENTS: List[Hold] = []
+
+
+def host_waits() -> None:
+    """The host is about to wait for the device: every hold still closed opens, and says it did not last."""
+    for hold in list(_ON_EVENTS):
+        hold.open_early()
 
 
 def _wait_in_stream(key) -> None:
@@ -74,8 +91,11 @@ def held(stream: int, bound: Optional[float]):
         DA._rt_call("hold_stream", "stream_release", handle)
     guard = threading.Thread(target=_release, daemon=True, name="stream hold")
     guard.start()
+    _ON_EVENTS.append(hold)
     try:
-        yield hold
+        with getattr(_rt.gpu_runtime(), "batch", contextlib.nullcontext)(stream):
+            yield hold
     finally:
         hold.end()
         guard.join()
+        _ON_EVENTS.remove(hold)

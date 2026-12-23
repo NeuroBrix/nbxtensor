@@ -10,6 +10,7 @@ import pytest
 
 from nbxtensor.backend import completion_bound as CB
 from nbxtensor.backend import launcher as L
+from nbxtensor.backend import runtime as RT
 from nbxtensor.backend import stream_hold as SH
 
 card = pytest.mark.usefixtures("needs_device")
@@ -87,3 +88,22 @@ def test_a_candidate_that_waits_for_the_device_is_refused_by_its_name(short_laun
     with pytest.raises(CB.CandidateWaitedForTheDevice, match="waits.*waited for the device while it was submitted"):
         L._time_ms(waits, 1)
     assert L._time_ms(short_launch, 4) >= 0          # the stream goes on
+
+
+def test_a_hold_carries_more_launches_than_a_queue_holds_buffers(short_launch):
+    """Metal, 2026-12-23: 16 dispatches a buffer, 32 buffers in flight; the 513th launch waited for the first, which waited
+    for the hold, until the driver ended it with an error and ignored the process's work from then on."""
+    n = 256 if RT.gpu_backend() != "metal" else 2000
+    assert L._time_ms(short_launch, n) > 0
+    assert L._time_ms(short_launch, 4) > 0          # the device still takes work
+
+
+def test_a_wait_of_the_host_opens_the_hold_at_once(short_launch):
+    from nbxtensor.memory.allocator import DeviceAllocator
+    if RT.gpu_backend() != "metal":
+        pytest.skip("CUDA and HIP wait inside the driver: the bound opens the hold")
+    began = time.perf_counter()
+    with DeviceAllocator.hold_stream(0, 60.0) as hold:
+        short_launch()
+        DeviceAllocator.stream_synchronize(0)
+    assert hold.expired and time.perf_counter() - began < 5
