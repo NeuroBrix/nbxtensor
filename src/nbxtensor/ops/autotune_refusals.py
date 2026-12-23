@@ -37,6 +37,7 @@ from __future__ import annotations
 from typing import Callable, Dict, Iterable, List
 import logging
 import sys
+import weakref
 
 __all__ = ["reset_announcements", "exclude_refused_configs", "all_refused", "begin_sweep",
            "note_sweep_swap_baseline", "sweep_grew_the_swap", "mark_sweep_unmeasured", "current_budget_ms",
@@ -210,7 +211,7 @@ _BUDGET_RATIOS = {"first_vs_oracle_cpu": None, "later_vs_best": None}
 #: are serialised in-process, so "most recent" IS this sweep's key. That
 #: serialisation is an assumption this module states rather than hides; a
 #: parallel sweep would need the key joined explicitly.
-_SWEEP: dict = {"best_ms": None, "budget_ms": None, "token": None}
+_SWEEP: dict = {"best_ms": None, "budget_ms": None, "tuner": None, "token": None}
 
 
 def _key_for_cache(at, args, kwargs):
@@ -447,12 +448,13 @@ def install() -> bool:
         try:
             from nbxtensor.ops import autotune_cache as _atc
             self.nargs = dict(zip(self.arg_names, args))
-            _token = (id(self), str(_atc.key_of(self, args, kwargs)))
+            _token = str(_atc.key_of(self, args, kwargs))
         except Exception:                              # noqa: BLE001
-            _token = (id(self), None)
-        if _SWEEP.get("token") != _token:
+            _token = None
+        _last = _SWEEP["tuner"]                        # weak: an id would be handed on to the next tuner built
+        if _last is None or _last() is not self or _SWEEP["token"] != _token:
             begin_sweep()
-            _SWEEP["token"] = _token
+            _SWEEP["tuner"], _SWEEP["token"] = weakref.ref(self), _token
             note_sweep_swap_baseline()
         _out = exclude_slow_candidates(exclude_refused_configs(
             lambda: _bounded_bench(original, self, args, config, kwargs)),

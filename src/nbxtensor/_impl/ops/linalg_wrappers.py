@@ -486,7 +486,7 @@ def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype,
     # args[3] retained every addmm output in _GEMM_ROUTE_CACHE forever (~960 MB/step on
     # Sana_1600M) and missed the cache on every call.
     route_key = (
-        id(tuner),
+        _name_of(tuner),            # what the certificate is filed under; an `id` would be handed on by a freed tuner
         args[0].nbx_dtype, args[1].nbx_dtype, c_dtype, bias_dtype,
         int(m), int(n), int(k),
         kwargs.get("IEEE_PRECISION"), kwargs.get("PROMOTE_B"),

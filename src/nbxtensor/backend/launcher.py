@@ -2423,7 +2423,7 @@ class Unscreened(NamedTuple):
 
 _SCREENED: List[ScreenedOut] = []
 _UNSCREENED: List[Unscreened] = []
-_SCREEN_CACHE: Dict[int, set] = {}      # id(tuner) -> keys already screened
+_SCREEN_ROUND: List[object] = [object()]     # a tuner's `_nbx_screened_keys` count for this round (`clear_screened`)
 
 
 def screened_out() -> List[ScreenedOut]:
@@ -2456,7 +2456,16 @@ def unscreened() -> List[Unscreened]:
 def clear_screened() -> None:
     _SCREENED.clear()
     _UNSCREENED.clear()
-    _SCREEN_CACHE.clear()
+    _SCREEN_ROUND[0] = object()
+
+
+def _screened_keys(tuner) -> set:
+    """The keys of `tuner` screened since the last `clear_screened()`. Kept on the tuner, so they die with it: keyed
+    by `id(tuner)`, a tuner built at a freed one's address took its keys for screened and skipped the screen."""
+    held = getattr(tuner, "_nbx_screened_keys", None)
+    if held is None or held[0] is not _SCREEN_ROUND[0]:
+        held = tuner._nbx_screened_keys = (_SCREEN_ROUND[0], set())
+    return held[1]
 
 
 def _no_oracle_reason(oracle) -> str:
@@ -3324,7 +3333,7 @@ def _screen_configs(tuner, configs, key, meta=None, record_key=None):
     # conv shapes share one constexpr tuple, and keyed by it the screen ran
     # on the first and silently skipped the other nine (2026-09-13, live).
     _rk = record_key if record_key is not None else key
-    seen = _SCREEN_CACHE.setdefault(id(tuner), set())
+    seen = _screened_keys(tuner)
     if _rk in seen:
         return configs
     seen.add(_rk)
