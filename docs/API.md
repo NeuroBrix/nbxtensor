@@ -1065,6 +1065,9 @@ class StoredConstant(raw: "memoryview", dtype: "str", shape: "Tuple[int, ...]")
 def read_stored_constants(path, keys: "Optional[Iterable[str]]" = None) -> "Dict[str, StoredConstant]"
     # {key: StoredConstant} for `keys` of the safetensors file at `path` (all when None), read in ONE positioned
     # read of the range that covers them; a missing key, an unknown dtype code or a short file is refused by name.
+def read_pickled_tensors(path) -> "Dict[str, StoredConstant]"
+    # {name: StoredConstant} of a file `torch.save` wrote, one tensor alone under the name "": a file that names
+    # anything but a tensor is refused by that name, and nothing it says is ever run.
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
 def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
@@ -1082,6 +1085,7 @@ array, dt = io.constant_array(raw_bytes, "bfloat16", (4, 4), "float32", stores_f
 blob = io.archived_storage(open("constant.pt", "rb").read())
 stored = io.read_stored_constants("components/text_encoder/constants.safetensors")   # one read, every constant
 c = stored["c_rotary"]; array, dt = io.constant_array(c.raw, c.dtype, c.shape, "float16", stores_fp64=False)
+voice = io.read_pickled_tensors("voice.pt")[""]                                       # a torch.save file, never run
 ```
 
 #### `nbxtensor.quant`
@@ -4700,6 +4704,9 @@ def constant_array(raw: bytes, stored: str, shape, compute: str, stores_fp64: bo
 def read_stored_constants(path, keys=None) -> dict[str, StoredConstant]
     # the constants a container keeps in one safetensors file, read in ONE positioned read of the range covering
     # `keys` (all when None): each its raw bytes (a view into that one buffer), stored dtype and shape
+def read_pickled_tensors(path) -> dict[str, StoredConstant]          # nbxtensor.io.pickled
+    # the tensors of a file `torch.save` wrote, by their names ("" for one alone), its description read by a reader that
+    # knows a tensor, a parameter, a dictionary and the storage types and refuses every other name; nothing is run
 ```
 
 `io = (workers, executor)` is the application's pool (DESIGN rule 14: its size is the profile's).

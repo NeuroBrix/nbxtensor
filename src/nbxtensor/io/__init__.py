@@ -1,12 +1,14 @@
 """Reading tensors from their files: the weight reader (`Reader`, its width grown by its own measure, `Growth`), the
 direct reader of safetensors files (`read_safetensors`: positioned reads, never a mapping, through a page-locked
 staging ring to a card), a stored constant's bytes as a host array (`constant_array`, `archived_storage`,
-`read_stored_constants`). Resolved at first use: importing opens no runtime."""
+`read_stored_constants`), the tensors of a `torch.save` file read without running it
+(`read_pickled_tensors`). Resolved at first use: importing opens no runtime."""
 from nbxtensor._lazy import attach
 
 _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "constant_array": "nbxtensor.io.constants", "archived_storage": "nbxtensor.io.constants",
           "read_stored_constants": "nbxtensor.io.constants", "StoredConstant": "nbxtensor.io.constants",
+          "read_pickled_tensors": "nbxtensor.io.pickled",
           "read_seconds": "nbxtensor.io.read_rate", "cold_read_gbps": "nbxtensor.io.read_rate",
           "evict": "nbxtensor.io.read_rate",
           "ShardMaps": "nbxtensor.io.mapped_shards", "advise_no_cache": "nbxtensor.io.mapped_shards",
