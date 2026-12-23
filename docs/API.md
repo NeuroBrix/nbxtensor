@@ -5360,6 +5360,8 @@ def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Opti
 def validate(doc: Any, path: Path, tuner=None) -> List[str]   # every reason a file cannot be trusted; empty if it re-reads
 def format_for(entries: Dict[str, Dict]) -> str
     # the format a file may claim: /2 only when EVERY certification in it carries `built`, /1 otherwise
+def document_text(doc: Dict[str, Any]) -> str          # a certified table's text: one line for each key
+def write_document(path: Path, doc: Dict[str, Any]) -> None   # the one writer of a certified table, whole or not at all
 def restamp(path: Path) -> Optional[str]       # repair a file's format claim to what its entries satisfy
 def file_certification(entries: Dict[str, Dict[str, Any]], ktext: str, cert: Dict[str, Any]) -> None
     # place a fresh certification in a file's entries by the memory class its proof names, then by its generator:
