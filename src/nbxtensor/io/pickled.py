@@ -77,8 +77,6 @@ def _bytes_of(t: _Tensor, archive: zipfile.ZipFile, folder: str) -> StoredConsta
             or (count and last >= t.storage.elements)):
         raise ValueError(f"it describes a tensor {list(t.shape)} by steps {list(t.strides)} from {t.offset} in a storage "
                          f"of {t.storage.elements} {t.storage.dtype} that takes {len(raw)} bytes")
-    if not count:
-        return StoredConstant(memoryview(b""), t.storage.dtype, t.shape)
     elements = np.frombuffer(raw, dtype=np.dtype(f"V{width}"), offset=t.offset * width)
     view = np.lib.stride_tricks.as_strided(elements, t.shape, [s * width for s in t.strides], writeable=False)
     return StoredConstant(memoryview(view.tobytes()), t.storage.dtype, t.shape)
