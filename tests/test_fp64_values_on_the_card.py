@@ -1,9 +1,9 @@
 """The values of the element-wise operations over float64, on a card whose kernels hold it, against a reference
 computed in higher precision (mpmath, 60 digits: numpy's own float64 functions carry an error of their own).
 
-The bound of each operation is in units in the last place of float64: 1 for the operations IEEE rounds correctly, the
-figure NVIDIA publishes for a function of its device library, and for a formula of several such steps the bound its
-steps add up to. The largest error met is printed (`-s`)."""
+The bound of a function is in units in the last place of float64, counted from the correctly rounded value, as the figure
+NVIDIA publishes for its device library is; for a formula of several such steps, the bound its steps add up to. Arithmetic
+is held to the exact value: half a unit. The largest error met is printed (`-s`)."""
 import math
 
 import numpy as np
@@ -42,15 +42,15 @@ def _t(a):
     return nt.Tensor.from_numpy(np.asarray(a))
 
 
-def _ulps(got, exact):
-    """The largest distance from `got` to the exact values, in units in the last place of each exact value."""
+def _ulps(got, exact, rounded=False):
+    """The largest distance from `got` to the exact values, or to these correctly rounded, in units in the last place."""
     worst = 0.0
     for g, e in zip(np.asarray(got).reshape(-1).tolist(), exact):
         f = float(e)
         if math.isnan(f) or math.isinf(f) or f == 0.0:
             assert (math.isnan(f) and math.isnan(g)) or g == f, (g, f)
             continue
-        worst = max(worst, float(abs(M.mpf(g) - e) / M.mpf(math.ulp(f))))
+        worst = max(worst, float(abs(M.mpf(g) - (M.mpf(f) if rounded else e)) / M.mpf(math.ulp(f))))
     return worst
 
 
@@ -69,7 +69,8 @@ UNARY = [
     ("log10", ew.log10_wrapper, lambda x: M.log10(x), POSITIVE, 1), ("tanh", ew.tanh_wrapper, M.tanh, WIDE, 1), ("erf", ew.erf, M.erf, WIDE, 2),
     ("sigmoid", ew.sigmoid_wrapper, sig, WIDE, 4), ("silu", ew.silu, lambda x: x * sig(x), WIDE, 5),
     ("elu", ew.elu, lambda x: x if x > 0 else M.expm1(x), WIDE, 2),
-    ("softplus", ew.softplus_wrapper, lambda x: M.log1p(M.exp(x)), WIDE, 4),
+    # torch's own definition: the input itself past its threshold of 20
+    ("softplus", ew.softplus_wrapper, lambda x: x if x > 20 else M.log1p(M.exp(x)), WIDE, 4),
     ("log_sigmoid", ew.log_sigmoid_wrapper, lambda x: -M.log1p(M.exp(-x)), WIDE, 4),
     ("mish", ew.mish, lambda x: x * M.tanh(M.log1p(M.exp(x))), WIDE, 6),
 ]
@@ -79,7 +80,7 @@ UNARY = [
 def test_a_function_of_fp64_elements_is_the_fp64_one(name, op, exact, points, bound):
     out = op(_t(points))
     assert out.numpy().dtype == np.float64
-    err = _ulps(out.numpy(), [exact(M.mpf(float(v))) for v in points])
+    err = _ulps(out.numpy(), [exact(M.mpf(float(v))) for v in points], rounded=True)
     print(f"[fp64] {name}: {err:.3f} ulp (bound {bound})")
     assert err <= bound
 
@@ -146,7 +147,9 @@ def test_rounding_keeps_a_whole_number_whole():
 
 
 def test_ranges_sums_and_scans():
-    assert np.array_equal(nt.arange(0.1, 700.0, 0.1, dtype="float64").numpy(), 0.1 + np.arange(6999) * 0.1)
+    # start + i * step, in one rounding where the card fuses the two operations and in two where it does not
+    steps = nt.arange(0.1, 700.0, 0.1, dtype="float64").numpy()
+    assert steps.shape == (6999,) and _ulps(steps, [M.mpf(0.1) + i * M.mpf(0.1) for i in range(6999)]) <= 1
     x = _rng.normal(size=(7, 5000))
     assert np.allclose(red.sum_wrapper(_t(x), 1).numpy(), [math.fsum(r) for r in x], rtol=1e-13, atol=1e-13)
     assert np.allclose(red.cumsum_wrapper(_t(x), 1).numpy(), np.cumsum(x, 1), rtol=1e-12, atol=1e-12)
