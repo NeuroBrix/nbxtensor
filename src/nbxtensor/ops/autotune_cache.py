@@ -389,7 +389,7 @@ def capture() -> int:
                 skipped_unmeasured += 1
                 continue
             rec = config_to_dict(cfg)
-            timing = getattr(at, "_nbx_timings", {}).get(key)
+            timing = getattr(at, "_nbx_bench_margins", {}).get(key)
             if timing is not None:
                 rec["timing"] = timing
             adjudicator = verified.get((qual, repr(key)))
@@ -631,7 +631,7 @@ def note_timings(at, key: tuple, timings) -> None:
         return
     best = times[0]
     second = times[1] if len(times) > 1 else None
-    _kept_on(at, "_nbx_timings", dict)[key] = {
+    _kept_on(at, "_nbx_bench_margins", dict)[key] = {
         "best_ms": best, "second_ms": second, "candidates": len(times),
         "margin": (second / best - 1.0) if (second is not None and best > 0) else None}
 
