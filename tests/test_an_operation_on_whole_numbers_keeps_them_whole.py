@@ -66,6 +66,16 @@ def test_whole_numbers_stay_whole(name, dtype):
 
 
 @card
+@pytest.mark.parametrize("dtype", ["int64", "int32"])
+@pytest.mark.parametrize("name, theirs", [("eq", np.equal), ("ne", np.not_equal), ("gt", np.greater), ("ge", np.greater_equal),
+                                          ("lt", np.less), ("le", np.less_equal)])
+def test_two_tensors_of_whole_numbers_are_compared_whole(name, theirs, dtype):
+    x = _numbers(dtype)
+    y = x + np.random.default_rng(1).integers(-1, 2, x.shape).astype(dtype)
+    assert np.array_equal(getattr(nt, name)(nt.tensor(x), nt.tensor(y)).numpy(), theirs(x, y))
+
+
+@card
 @pytest.mark.parametrize("name", ["add", "sub", "mul", "remainder"])
 def test_a_whole_number_held_by_the_device_stays_whole(name):
     x, s = _numbers("int64") % 2 ** 30, np.array(S)
