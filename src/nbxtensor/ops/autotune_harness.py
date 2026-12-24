@@ -190,17 +190,19 @@ class Room:
         if asked > self.usable:
             raise KeyTooLargeForClass(asked, self.card, what, usable=self.usable)
 
-    def row_shape(self, rows: int, feat: int, in_dt: str, out_dt: str, what: str) -> Tuple[int, int]:
+    def row_shape(self, rows: int, feat: int, in_dt: str, out_dt: str, what: str,
+                  reduced: bool = False) -> Tuple[int, int]:
         """The (rows, row length) a padded-row key is drawn at: the class's top where in and out fit, else its shortest
-        row (`shortest_row`); no length of the class fitting is refused."""
+        row (`shortest_row`); no length of the class fitting is refused. A `reduced` row's output is one value."""
         if self.card is None:
             return rows, feat
-        per = _isz.itemsize(_isz.from_autotune_key(in_dt)) + _isz.itemsize(_isz.from_autotune_key(out_dt))
-        if rows * feat * per <= self.usable:
+        x, y = (_isz.itemsize(_isz.from_autotune_key(dt)) for dt in (in_dt, out_dt))
+        asked = lambda length: rows * (length * x + (1 if reduced else length) * y)  # noqa: E731
+        if asked(feat) <= self.usable:
             return rows, feat
         shortest = shortest_row(feat)
-        if shortest is None or rows * shortest * per > self.usable:
-            raise KeyTooLargeForClass(rows * feat * per, self.card, what)
+        if shortest is None or asked(shortest) > self.usable:
+            raise KeyTooLargeForClass(asked(feat), self.card, what)
         return rows, int(shortest)
 
     def ew_count(self, top: int, dt: str, what: str) -> int:
@@ -476,7 +478,7 @@ def _flash(k):
 def _row_reduce(k):
     from nbxtensor._impl.ops import reduction_wrappers as RW
     x_dt = k.d(0, "fp32")
-    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, k.out_dt, k.short, reduced=True)
     k.room.refuse([((rows, feat), x_dt), ((rows,), k.out_dt)], k.short)
     x = k.arr((rows, feat), x_dt)
     red = k.short.split(".", 1)[0]

@@ -35,6 +35,36 @@ def test_a_padded_row_key_is_drawn_at_its_shortest_row_where_its_top_does_not_fi
     assert H.Room().row_shape(1 << 30, 1024, "fp32", "fp32", "softmax") == (1 << 30, 1024)   # unbounded
 
 
+def test_a_reduced_row_is_priced_with_one_output_value_a_row():
+    """8 rows of the class 2**30 in fp32: 32 GiB at the top, 16 GiB + 32 bytes at the shortest row, 32 bytes out."""
+    room = H.Room(card=32 << 30)
+    assert room.row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", reduced=True) == (8, (1 << 29) + 1)
+    assert room.row_shape(8, 1 << 29, "fp32", "fp32", "amax.forward", reduced=True) == (8, 1 << 29)      # its top fits
+    with pytest.raises(_errors.KeyTooLargeForClass) as err:
+        H.Room(card=16 << 30).row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", reduced=True)
+    assert err.value.asked == 8 * ((1 << 30) + 1) * 4
+    with pytest.raises(_errors.KeyTooLargeForClass):
+        room.row_shape(8, 1 << 30, "fp32", "fp32", "softmax.forward")                    # a whole row out: 32 GiB + 64
+
+
+def test_the_row_reductions_are_drawn_in_the_room_of_a_reduced_row(monkeypatch):
+    seen = {}
+
+    class _Stop(Exception):
+        pass
+
+    def row_shape(self, rows, feat, in_dt, out_dt, what, reduced=False):
+        seen.update(what=what, reduced=reduced)
+        raise _Stop
+
+    monkeypatch.setattr(H.Room, "row_shape", row_shape)
+    k = type("K", (), {"key": (8, 1024), "short": "amax.forward", "out_dt": "fp32", "room": H.Room(card=1 << 30),
+                       "d": lambda self, i, default=None: "fp32"})()
+    with pytest.raises(_Stop):
+        H._row_reduce(k)
+    assert seen == {"what": "amax.forward", "reduced": True}
+
+
 def _volta_profile(monkeypatch):
     """Binds the Volta device file as the profile in force: the elements ladder is a row of that file, so the test
     names it instead of reading whichever card the host has. Returns the file's `autotune.buckets.elements` rows."""
