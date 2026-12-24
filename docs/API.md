@@ -782,10 +782,17 @@ def pin_host_tensors(table, skip=()) -> int
     # pinned twin (`host_tensors.pin_host_tensors`).
 def join_weights(held: dict, loaded: dict) -> dict
     # `loaded` with its arenas joined to `held`'s, to update `held` with (`memory_pool.join_weights`).
-def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None)
-    # `weights[param]` made the tensor `source_weights[source_key]`: an alias, no copy, the source's arenas kept
-    # alive while it is loaded, re-bound by table and key across the tables' `release_weights` and
-    # `join_weights`; a missing key, a shape or a dtype that differs refused by name (`tied.bind_tied`).
+def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None) -> Tensor
+    # `weights[param]` made the tensor `source_weights[source_key]` (another table's, or this table's own): an alias,
+    # no copy, no allocation. A missing key, a source that is not a Tensor, a shape or a dtype that differs from the
+    # entry at `param` (or from `shape` / `dtype` when given), a source that owns no memory and lies in no arena of
+    # its table: refused by name, `nbxtensor.errors.TiedWeightsRefused` (`tied.bind_tied`). One record per table in
+    # its "_arenas" (it moves with "_arenas" when the dict is rebuilt; no loaded dict is held). Lifetime: a loaded
+    # alias keeps the source's arenas (the blocks holding its address) alive, so releasing the source releases its
+    # name, not its memory, and the arenas go with the last alias; a released consumer keeps nothing; a source
+    # reloaded through `join_weights` is what the consumer's reload aliases, a source reloaded as a new dict is
+    # re-bound by the next `bind_tied`; a consumer reloaded before its source waits (`tied_params` names it) and is
+    # refused by name only when its source can never come back (its table dropped without a release).
 def tied_params(weights: dict) -> frozenset
     # The entries of a table that are another table's tensor, aliased now or due at the next bind or reload: the
     # ones a loader need not read (`tied.tied_params`).
@@ -818,9 +825,9 @@ def device_free_bytes(device_idx=None) -> int
     # refusal raises `DeviceQueryFailed`.
 def device_total_bytes(device_idx=None) -> int
     # The device's total memory on `device_idx` (None: the current device); a refusal raises `DeviceQueryFailed`.
-def free_memory_mb(index: int)
+def free_memory_mb(index: int) -> float
     # The driver's free memory on device `index`, in MB; a refusal raises `DeviceQueryFailed`.
-def driver_bytes_peak()
+def driver_bytes_peak() -> Optional[int]
     # The most one device held at once since the process started (live driver bytes, the pool's cache included);
     # None where the backend keeps no such count.
 def host_pinned_allocated() -> int
@@ -829,12 +836,12 @@ def release_host_pinned() -> int
     # Release all cached unused pinned host buffers back to the backend; returns bytes freed.
 def host_pinned_pool_stats() -> dict
     # Counters and byte totals of the default `HostPinnedPool`.
-def host_pinned_pool()
+def host_pinned_pool() -> HostPinnedPool
     # Return the process-wide default `HostPinnedPool`.
 def release_cached(device=None) -> int
-    # Every block the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given back
-    # to the driver; the bytes freed (0 with the pool off).
-    # given back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.release_cached`).
+    # Every block the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given
+    # back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.release_cached`). A "cpu" `Device`
+    # is refused (`DeviceNotNamed`) naming `release_host_pinned`.
 class AllocatorStats(device: Optional[int], live: int, peak: int, pool_cached: int, host_pinned: int,
         host_pinned_peak: int)
     # One reading of the allocator's counters, plain ints (`memory.stats`): the `device` read (None: every
@@ -850,41 +857,36 @@ def return_to_driver(dev: int) -> None
     # and the pool's free blocks).
 def open_window(device_idx: int) -> int
     # Start watching what this process holds from the driver on `device_idx`; a token for `close_window`.
-def window_start(token: int)
+def window_start(token: int) -> Optional[int]
     # What this process held from the driver when the window `token` opened; None for a token never opened.
-def close_window(device_idx: int, token: int)
+def close_window(device_idx: int, token: int) -> Optional[int]
     # The most this process held from the driver on `device_idx` since `open_window` gave `token`, the window
     # closed; None for a token not open there.
 def register_idle_reclaimer(reclaim) -> None
     # `reclaim(dev) -> bytes` called when a malloc on `dev` is refused after the pool's flush, to release memory
     # the application holds idle; registered once.
-def weight_arenas()
+def weight_arenas() -> WeightArenas
     # A weight set's memory, to count, allocate and pin (`memory_pool.WeightArenas`).
-class HostPinnedPool(*, alloc_fn: "Optional[Callable[[int], int]]" = None, free_fn: "Optional[Callable[[int],
-        None]]" = None, max_pool_bytes: "Optional[int]" = None, min_bucket_bytes: "int" = 4096) -> "None"
-    # Thread-safe bucketed cache for page-locked host memory allocations.
-class Event(*, enable_timing: "bool" = False, handle: "Optional[int]" = None, _ops: "Any" = None) -> "None"
-    # Generic GPU ordering/timing event (equivalent to ``torch.cuda.Event``).
-class Stream(device_idx: "Optional[int]" = None, *, handle: "Optional[int]" = None, _ops: "Any" = None) -> "None"
-    # Generic GPU execution/copy stream (equivalent to ``torch.cuda.Stream``).
-def copy_async(src, dst, *, stream: "Optional[Union[Stream, int]]" = None, non_blocking: "bool" = True, _ops: "Any"
-        = None)
-    # Copy raw bytes between two ``Tensor`` instances (H2D, D2H, D2D, or H2H).
+class HostPinnedPool(*, alloc_fn=None, free_fn=None, max_pool_bytes=None, min_bucket_bytes=4096)
+    # Thread-safe bucketed cache for page-locked host memory allocations: `alloc_fn(nbytes) -> address` and
+    # `free_fn(address)` stand in for the backend's own.
 class PeakSampler(read: "Callable[[], int]", period_s: "float", cache_read: "Optional[Callable[[], int]]" = None)
     # The largest of a device-bytes reading between `start()` and `stop()`, sampled every `period_s` on a thread.
 class SlotStore(size: int, num_weights: int = 0, num_inputs: int = 0)
     # O(1) tensor storage via integer-indexed list.
-def slot_store(size: int, num_weights: int = 0, num_inputs: int = 0) -> Arena
+def slot_store(size: int, num_weights: int = 0, num_inputs: int = 0) -> SlotStore
     # A store of `size` slots laid out [weights | inputs | intermediates].
-def end_store_request(store: Arena) -> None
+def end_store_request(store: SlotStore) -> None
     # A request ended: its inputs and intermediates dropped, the weights kept for the next one.
-def release_store(store: Arena) -> None
+def release_store(store: SlotStore) -> None
     # An unload: every device holding one of the store's tensors synchronised (a kernel still queued may read
     # them), then every slot dropped, the weights included.
-def store_held_bytes(store: Arena, device_idx: int) -> tuple
+def store_held_bytes(store: SlotStore, device_idx: int) -> tuple
     # (weights, the rest): the bytes the store holds on `device_idx`, each allocation counted once.
-def store_contents(store: Arena, large: int) -> dict
-    # What the store holds, by region, and its intermediates of at least `large` bytes (`Arena.census`).
+def store_contents(store: SlotStore, large: int) -> dict
+    # What the store holds, by region, and its intermediates of at least `large` bytes (`SlotStore.census`).
+class StackedSlabPromotion(fetch, device_idx: int)
+    # Promotes a host expert slab to the device once per slab.
 ```
 
 ```python
@@ -925,8 +927,11 @@ memory.end_store_request(store); memory.release_store(store)   # SlotStore is it
 #### `nbxtensor.dtype`
 
 ```python
-class DType(*values)
-    # Enum where members are also (and must be) ints
+class DType(IntEnum)
+    # The dtypes the library computes in; the values are frozen, a new member is appended, never renumbered.
+    float16 = 0; bfloat16 = 1; float32 = 2; float64 = 3
+    int8 = 4; int16 = 5; int32 = 6; int64 = 7; uint8 = 8; bool_ = 9
+    complex64 = 10; complex128 = 11
 def parse_dtype(d) -> "DType"
     # Parse dtype from string or DType.
 def dtype_size(dtype: "DType") -> "int"
@@ -965,9 +970,8 @@ def float_math_input(dtype: "str") -> "str"
     # The dtype a floating-math op reads an input of `dtype` at: float32 for an integer or bool input, the
     # input's own dtype otherwise.
 class Policy(param: "str" = "float32", compute: "str" = "float32", output: "str" = "float32", float32_ops_half_io:
-        "bool" = False, classes: "Tuple[Tuple[str, FrozenSet[str]], ...]" = <factory>)
-    # Policy(param: 'str' = 'float32', compute: 'str' = 'float32', output: 'str' = 'float32',
-    # float32_ops_half_io: 'bool' = False, classes: 'Tuple[Tuple[str, FrozenSet[str]], ...]' = <factory>)
+        "bool" = False, classes: "Tuple[Tuple[str, FrozenSet[str]], ...]" = ...)
+    # The dtypes a run computes at and the op classes it reads them by (its fields and methods: `nbxtensor.dtype.policy`).
 def get_policy(spec: "str", classes: "Optional[Mapping[str, Sequence[str]]]" = None) -> "Policy"
     # A policy from jmp's spelling: `"params=float32,compute=float16,output=float32"` (also `p=`, `c=`, `o=`,
     # and `"float16"` alone for all three); `classes` replaces the shipped op classes.
@@ -1015,7 +1019,13 @@ dtype.set_compute(dtype="bfloat16"); dtype.compute().dtype; dtype.has_native_bf1
 
 ```python
 class Generator(seed: "int") -> "None"
-    # A seeded MT19937 stream (`algorithm`), its draws in call order.
+    # One seeded host generator, the stream of torch's CPU Generator (MT19937, `algorithm`): the same seed, the same
+    # draws in call order on every backend; NumPy arrays on the host.
+    .initial_seed -> int   .algorithm = "mt19937"
+    def normal(self, shape, dtype="float32") -> np.ndarray   # torch's `randn`
+    def uniform(self, shape) -> np.ndarray                   # float32 in [0, 1), torch's `rand`
+    def integers(self, low, high, shape) -> np.ndarray       # int64 in [low, high), torch's `randint`; a range of
+        # 2^32 or more refused
 def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndarray
     # A fresh MT19937 generator seeded with `seed`, its first `prod(shape)` standard normals reshaped.
 def set_run_seed(seed)
@@ -1112,7 +1122,9 @@ STORAGE_LEAVES: tuple
 
 ```python
 def from_dlpack(obj: "Any", device: "Optional[Any]" = None)
-    # A Tensor of the elements `obj` exports through DLPack (`obj.__dlpack__()`).
+    # A Tensor of the elements `obj` exports through DLPack (`obj.__dlpack__()`): host memory copied in the order it
+    # shows (strides, bfloat16), this backend's own device memory wrapped in place, another vendor's device memory
+    # refused by name.
 def copy_to_address(tensor, address: int) -> None
     # The tensor's values, in C order, copied into device memory at `address`, a buffer another library
     # allocated on the same heap and device with room for them (a strided view is made contiguous first).
@@ -1215,7 +1227,7 @@ def host_values(tensor, *args, **kwargs)       # Read a tensor's values onto the
 
 ```python
 # nbxtensor.tuning
-def unit_flash_takes(q_dtype, k_dtype, head_dim: int, unit=None) -> "bool"
+def unit_flash_takes(*args, **kwargs) -> "bool"   # head_dim, q_dtype, k_dtype, v_dtype, unit=None
 def sdpa_route(*args, **kwargs)
 def seed_autotune() -> "int"
 def capture_autotune() -> "int"
@@ -1303,7 +1315,7 @@ kernel_names, shape, device
 
 ```python
 class OutOfDeviceMemory(RuntimeError)       # Device allocator could not honor a request after drain and retry.
-class DeviceQueryFailed(RuntimeError)       # A device query the runtime refused.
+class DeviceQueryFailed(RuntimeError)       # A device question the runtime refused: the call, the device, its code.
 class DeviceUnreadable(DeviceQueryFailed)   # Driver memory read returned 0/0 (no context), never an OOM.
 class BackendUnavailable(RuntimeError)      # Requested backend or its bindings are not usable on this host.
 class TiedWeightsRefused(ValueError)        # A tied-weight binding or restore cannot be made.
@@ -1314,7 +1326,7 @@ class NoGpuRuntime(RuntimeError)            # No GPU runtime library loads and n
 class ShardsRefused(ValueError)             # A shard declaration the library refuses to build.
 class UnusableDistribution(ValueError)      # Logits cannot be sampled (NaN, +inf, or all -inf).
 class KeyTooLargeForClass(RuntimeError)     # Key operands and output exceed the certified capacity class.
-class UnreadableKey(ValueError)             # A certificate key could not be parsed.
+class UnreadableKey(RuntimeError)           # A certificate key could not be parsed.
 class KeyNotCertified(RuntimeError)         # No certified entry serves this key.
 class TileUnproven(RuntimeError)            # Candidate tile failed numerical or runtime verification.
 class NotSynthesisable(RuntimeError)        # Kernel inputs cannot be synthesized for screening.
@@ -1450,14 +1462,7 @@ The dense entries of `config/dtypes.yml` move into the library as its data file.
 `triton/itemsize.py` and the `_DTYPE_SIZES` dict in kernels/nbx_tensor.py:192, become one module.
 Both engine branches read this module; the engine keeps no reader of its own (its PyTorch-branch mirror left 2026-10-29).
 
-```python
-class DType(IntEnum):        # values frozen; new members are appended, never renumbered
-    float16 = 0; bfloat16 = 1; float32 = 2; float64 = 3
-    int8 = 4; int16 = 5; int32 = 6; int64 = 7; uint8 = 8; bool_ = 9
-    complex64 = 10; complex128 = 11
-    # appended in M2 from the table: uint16 = 12, uint32 = 13, uint64 = 14,
-    # float8_e4m3fn = 15, float8_e5m2 = 16
-```
+`DType` is an entry of `nbxtensor.dtype` above, its values frozen.
 
 Its functions are the entries of `nbxtensor.dtype` above (`parse_dtype`, `canonical_name`, `kind`, `finfo`,
 `known_dtypes`) and of `nbxtensor.dtype.itemsize` below (`itemsize`, `from_safetensors`, `storage_dtype`,
@@ -1510,65 +1515,8 @@ def amp_fp32_output_dtype(compute_dtype, graph_dtype, safe, narrowed, built: Opt
 
 ### `nbxtensor.memory`: the names left: allocator, arenas, pools, transfers, layouts, OOM advice
 
-The application's door (`nbxtensor.memory` itself), each name answered by the module holding the mechanism:
-
-```python
-def set_limit(nbytes, device=None) -> None
-def release_weights(weights: dict) -> bool                     # memory_pool.release_weights
-def join_weights(held: dict, loaded: dict) -> dict             # memory_pool.join_weights (a table's ties restored)
-def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, *, shape=None, dtype=None) -> Tensor
-    # tied.bind_tied: weights[param] made the tensor source_weights[source_key] (another table's, or this table's own):
-    # an alias, no copy, no allocation; a missing key, a source that is not a Tensor, or a shape / dtype differing
-    # from the entry at `param` (or from `shape` / `dtype` when given) refused by name: TiedWeightsRefused. One record
-    # per table in its "_arenas" (it moves with "_arenas" when the dict is rebuilt; no loaded dict is held). Lifetime:
-    # a LOADED alias keeps the source's arenas (the blocks holding its address) alive, so releasing the source
-    # releases its name, not its memory, and the arenas go with the last alias; a released consumer keeps nothing;
-    # a source reloaded through join_weights(table, loaded) is what the consumer's reload aliases, a source reloaded
-    # as a new dict is re-bound by the next bind_tied; a consumer reloaded before its source waits (tied_params names
-    # it) and is refused by name only when its source can never come back (its table dropped without a release);
-    # a source that owns no memory and lies in no arena of its table is refused by name (nothing could keep it).
-def tied_params(weights: dict) -> frozenset                    # the tied entries (a loader need not read them)
-def weight_bytes(*tables) -> int                               # the tables' bytes, each allocation once: a tie 0
-    # while its source is loaded, the arenas its alias keeps counted once (capacity) after the source's release
-# a tie refused by name: `nbxtensor.errors.TiedWeightsRefused` (ValueError)
-def pool_enabled() -> bool                                      # pool.parks_freed_blocks
-def pool_parked_cap_bytes(vendor, architecture, total_bytes) -> int   # pool.parked_cap_bytes
-def pool_fit_slack(vendor, architecture) -> float              # pool.fit_slack
-# the allocator's figures and the pool's controls, same arguments as `DeviceAllocator`'s (2026-11-13):
-def bytes_in_use(device_idx=None) -> int                   # live bytes handed out (None: every device)
-def pool_cached_bytes(device_idx=None) -> int                  # bytes parked in the pool's free blocks
-def pool_stats() -> dict                                       # a copy of the pool's counters (hits, miss, flushes, evictions)
-def blocks_in_use(device_idx=None) -> dict                     # {address: bytes} of the blocks tensors hold
-def device_free_bytes(device_idx=None) -> int                  # the driver's free bytes (None: current device)
-def device_total_bytes(device_idx=None) -> int                 # the device's total memory (refused: DeviceQueryFailed)
-def free_memory_mb(index: int) -> float                        # the driver's free memory in MB (refused: DeviceQueryFailed)
-def bytes_peak(device_idx=None) -> int               # highest live bytes on a device since its last reset (None: summed)
-def reset_bytes_peak(device_idx=None) -> None                  # restart that peak from the live bytes (None: every device)
-def driver_bytes_peak() -> Optional[int]                       # the most one device held at once since the start
-def host_pinned_allocated() -> int                             # live pinned host bytes
-def release_cached(device=None) -> int                        # the pool's parked blocks given back, on one device (a
-    # Device or an ordinal) or every device (None); the bytes freed, 0 with the pool off; a "cpu" Device refused
-    # (DeviceNotNamed) naming release_host_pinned
-def stats(device=None) -> AllocatorStats                       # the counters above for one device in one record
-@dataclass(frozen=True)
-class AllocatorStats:   # device: Optional[int]; live; peak (since reset_bytes_peak); pool_cached (in live);
-    # host_pinned; host_pinned_peak: plain ints, the numbers bytes_in_use, bytes_peak,
-    # pool_cached_bytes, host_pinned_allocated and the allocator's pinned peak give one by one
-def return_to_driver(dev: int) -> None                         # a card's cached free memory back to the driver
-def open_window(device_idx: int) -> int                        # start watching what the process holds; a token
-def window_start(token: int) -> Optional[int]                  # what was held when the window opened
-def close_window(device_idx: int, token: int) -> Optional[int] # the most held since it opened; the window closed
-def register_idle_reclaimer(reclaim) -> None                   # `reclaim(dev) -> bytes` when a malloc is refused
-def weight_arenas() -> WeightArenas                            # a weight set's memory to count, allocate and pin
-# a compiled sequence's slot memory and its lifecycle (`memory.slot_stores`, 2026-11-13):
-SlotStore                                                      # the slot store ([weights | inputs | intermediates])
-def slot_store(size, num_weights=0, num_inputs=0) -> SlotStore # the store a sequence takes at compile
-def end_store_request(store) -> None                           # a request ended: inputs and intermediates dropped
-def release_store(store) -> None                               # an unload: devices synchronised, then every slot dropped
-def store_held_bytes(store, device_idx) -> tuple               # (weights, the rest) bytes it holds on a device
-def store_contents(store, large: int) -> dict                  # what it holds by region, its large intermediates
-class StackedSlabPromotion(fetch, device_idx: int)             # promote a host expert slab to device once per slab
-```
+The application's door, `nbxtensor.memory` itself, is written with the front door above: each name there is answered by
+the module holding the mechanism. The modules follow.
 
 ### `nbxtensor.memory.streams`: device streams and events, and an ordered copy (re-exported by `nbxtensor.memory`)
 
@@ -1577,21 +1525,21 @@ class Stream(device_idx: Optional[int] = None, *, handle: Optional[int] = None)
     # an execution or copy stream of a device (None: the current one), or a stream the caller already holds (`handle`)
     .handle -> int   .device_idx -> Optional[int]
     def synchronize(self) -> None                  # the host waits until the stream's work is done
-    def record_event(self, event=None) -> Event # `event` (or a new ordering event) recorded on this stream
-    def wait_event(self, event) -> None            # this stream waits for `event`; the host does not
-    def wait_stream(self, other: Stream) -> None   # this stream's later work after `other`'s present work
+    def mark(self, event=None) -> Event             # `event` (or a new ordering event) recorded on this stream
+    def after(self, event_or_stream) -> None       # this stream's later work after an event, or after another
+        # stream's present work; the host does not wait
     def close(self) -> None                        # the handle destroyed when owned (idempotent)
 class Event(*, enable_timing: bool = False, handle: Optional[int] = None)
     # an ordering (or timing) event on a device
     .handle -> int   .enable_timing -> bool
-    def record(self, stream=None) -> None          # recorded on `stream` (an Stream or a handle; None: stream 0)
+    def record(self, stream=None) -> None          # recorded on `stream` (a Stream or a handle; None: stream 0)
     def synchronize(self) -> None                  # the host waits until the event completed
-    def elapsed_time(self, end_event: Event) -> float   # milliseconds from this event to `end_event` (timing events)
+    def ms_since(self, start_event: Event) -> float   # milliseconds from `start_event` to this event (timing events)
     def close(self) -> None                        # the handle destroyed when owned (idempotent)
 def copy_async(src, dst, *, stream=None, non_blocking=True) -> Tensor
     # the raw bytes of one Tensor into another of the same byte size (host to device, device to host, device to
     # device, host to host); `dst` must span one dense window (else ValueError), a strided `src` is made contiguous
-    # first; queued on `stream` (an Stream or a handle) when non_blocking or a stream is given, else a synchronous
+    # first; queued on `stream` (a Stream or a handle) when non_blocking or a stream is given, else a synchronous
     # copy; returns `dst`
 ```
 
@@ -2526,7 +2474,7 @@ def conv_windows(n, oh, ow, ci_g, co, kh, kw) -> Optional[List[(batch, r0, r1, c
 def gemv_rows(n, k) -> int                   # the matrix rows the GEMV reference widens at once
 class Exact(ref)                             # an integer reference met exactly (deviation 0 or inf)
 class WindowedOracle(blocks, oh, ow, n)      # a convolution's windows: .slices(out), .device_slices(t), .describe
-class RowWindowedOracle(blocks, m)           # row windows of [..., M, N]: .slices(out), .device_slices(t), .describe
+class RowWindowedOracle(blocks, m, row_axis=-2)   # row windows of [..., M, N]: .slices(out), .device_slices(t), .describe
 class HostWindows(x, wins)                   # only the rows of a host draw a row-windowed reference reads
 def oracle_rows(x)                           # x itself when read whole, else HostWindows of its windows
 def conv_out_hw(h, wd, kh, kw, stride, padding, dilation) -> (oh, ow)
@@ -2552,7 +2500,7 @@ def oracle_deviation(out, oracle) -> float   # max |out - ref| / max |ref|; inf 
 def sum_in_fp32(a, b) -> np.ndarray
     # `a + b` as a fused residual kernel forms it: each operand widened to float32 (exact for fp16, bf16 and fp32),
     # the sum rounded to float32 once, the result returned in float64
-class Bracketed(np.ndarray)
+class Bracketed(centre, lo, hi)
     # A reference row block (its values: the float64 reference) that also carries the band `[lo, hi]` an output may
     # sit in where the reference is a step function of a value the kernel computes in float32: a narrow-dtype rounding
 def delta_rule_prepare_oracle(k, v, g, beta, *, qk_l2norm: bool, eps: float, chunk: int)
@@ -2592,7 +2540,7 @@ memory budget and the files.
 CONTRACT_HALF_FAMILIES: frozenset   # the families whose keys store the half width their caller passes
 NP_DTYPES: Dict[str, np.dtype]               # the array a key's dtype is drawn into (bf16 as uint16 bits)
 INTEGRAL: Set[str]                           # the dtypes drawn as zeros and ones (a mask, an index)
-class Synth(np.ndarray)                      # an operand tagged with its dtype name (`key_dtype`)
+class Synth(arr, key_dtype)                  # an array (numpy's) tagged with its dtype name (`key_dtype`)
 class ArgSpec(shape, dtype_name)             # an operand known by shape and dtype only
 def draw(rng, shape, dtype_name, scale=0.1) -> Synth   # at the kernel's width through a 1 MB chunk; unknown dtype refused
 def spec(rng, shape, dtype_name, scale=0.1) -> ArgSpec
@@ -2659,20 +2607,6 @@ class LauncherDriver(Protocol)
 def verify_driver_contract(driver, jit_fn, signature, constexprs, make_buffer, read_buffer, free_buffer, grid, args_builder, expected)
     # Exercise a driver against the contract.
 SCALAR_DTYPES: tuple   # Scalar kinds a launcher may be asked to pack
-```
-
-### `nbxtensor.interop`: another library's array taken in through DLPack (never torch)
-
-`nbxtensor.interop`
-
-```python
-def from_dlpack(obj, device=None) -> Tensor
-    # The elements `obj` exports through DLPack: host memory copied in the order it shows (strides, bfloat16), this
-    # backend's own device memory wrapped in place, another vendor's device memory refused by name.
-def copy_to_address(tensor, address: int) -> None
-    # The values, in C order, copied into a buffer another library owns on the same device heap (`interop.handoff`).
-def host_bytes(tensor) -> bytearray
-    # The values, in C order, as host bytes for another library to type itself (`interop.handoff`).
 ```
 
 ### `nbxtensor.backend.metal_dispatch`: Triton's compiled Metal kernels, run on nbxtensor's own stream
@@ -3082,8 +3016,6 @@ def mem_info(index: Optional[int] = None) -> Tuple[int, int]   # (free, total) b
 def most_free() -> int                   # the device with the most free memory; the current device restored
 def release_device_context(index: int) -> ContextRelease   # everything the process holds on a device given back (memory.device_context): "released" | "nothing_held" | "refused", never raised
 def target_name() -> str                 # what the process compiles for, `<backend>-<arch>` (cuda-70); a driver's refusal raised
-# nbxtensor.errors
-class DeviceQueryFailed(RuntimeError)     # a device question the runtime refused: the call, the device, its code
 # nbxtensor.backend.runtime
 NoGpuRuntime                             # no GPU runtime on this host: the one refusal meaning no device
 # nbxtensor.device
@@ -3192,16 +3124,8 @@ The compute dtype and the hardware profile of a run are the application's decisi
 
 ## 8. `nbxtensor.random`
 
-```python
-class Generator(seed: int)        # nbxtensor/random/generator.py: one seeded host generator, torch's CPU Generator's
-    # stream (MT19937, `algorithm`): the same seed, the same draws on every backend; NumPy arrays on the host, placed by
-    # the caller (`nbxtensor.tensor`)
-    .initial_seed -> int   .algorithm = "mt19937"
-    def normal(self, shape) -> np.ndarray                 # float32, torch's `randn`
-    def uniform(self, shape) -> np.ndarray                # float32 in [0, 1), torch's `rand`
-    def integers(self, low, high, shape) -> np.ndarray    # int64 in [low, high), torch's `randint`; a range of 2^32 or
-        # more refused
-```
+`Generator` is an entry of `nbxtensor.random` above: one seeded host generator, its arrays placed by the caller
+(`nbxtensor.tensor`).
 
 The run-scoped stream (`rng_stream`, `rng_pin`) stays for the graphs' seeded draws; an application that holds its
 own draws holds a `Generator`.
@@ -3859,7 +3783,7 @@ def capable() -> bool   # The backend offers stream capture (the driver's cuGrap
 
 ```python
 def device_label(tensor) -> str   # How a tensor's placement should READ in a message, e.g. "metal:0".
-def device_memory()   # The memory primitives of the backend in force (`memory.device_memory.DeviceMemory`): the account
+def device_memory()   # The memory primitives of the backend in force (`memory.device_memory.DeviceMemory`)
 def invalidate_current_device_cache() -> None   # Drop the ensure_launch_device fast-path cache (this thread).
 ```
 
@@ -4165,7 +4089,6 @@ def gpu_backend() -> str          # "cuda", "hip", "xpu" or "metal": the vendor 
 def gpu_runtime()                 # that backend's runtime: Metal's runtime object, or the vendor library through its C ABI
 def backend_table() -> dict       # the backend's entry-point name table (CUDA and HIP share one C ABI; Metal has its own)
 def set_device(t) -> None    # bind the driver's current device to the tensor's before a launch
-def device_memory()               # the memory primitives of the backend in force (memory.device_memory.DeviceMemory)
 ```
 
 ### `nbxtensor.backend.backend_constants`: the backend table
@@ -4581,7 +4504,7 @@ def set_tiling(table: Optional[Dict[str, Any]]) -> None
     # library's own
 ```
 
-### `nbxtensor.tensor`: the constructors and joins behind `nbxtensor`'s own
+### `nbxtensor.tensor`: the constructors and joins behind the library's own
 
 ```python
 def empty(shape, dtype=None, device=None) -> 'Tensor'

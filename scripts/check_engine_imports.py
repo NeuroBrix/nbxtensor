@@ -3,19 +3,31 @@
 A use is a name imported (`from nbxtensor.a import x`), a name read, written or patched on an imported module
 (`nbxtensor.a.x`, `nt.x`, `setattr(nt, "x", ...)`, and the same through a name assigned from a module: `m = nt.a`,
 `m = nt.a if c else nt.b`, `for m in (nt.a, nt.b)`, `self.m = nt.a`), every name of `from nbxtensor.a import *`, or a
-path in a string, whole or in pieces (`"nbxtensor.a.x"`, `"nbxtensor.a" + ".x"`), which must lead to something.
+path in a string, whole or in pieces (`"nbxtensor.a.x"`, `"nbxtensor.a" + ".x"`, `p += ".x"` after `p = "nbxtensor.a"`,
+`import_module(".x", "nbxtensor.a")`), which must lead to something.
 Its door is the module's `__all__`, or a public submodule's own name. A part that starts with one underscore
 (`nbxtensor._impl`, `launcher._x`) is the library's inside, refused wherever it is written. That every name of an
 `__all__` is documented is the library's own test (`tests/test_every_exported_name_is_documented.py`).
 
-A name or a path only a run can tell (`getattr(nt, name)`, `f"nbxtensor.{name}"`) is refused as `unresolved`.
-Not followed, so not refused either: a module handed to a function or returned by one, put in a container and read back
-later, or read from another object than `self` or `cls` (another file's name included), and a module
-imported by a path that a variable holds: the path's own string is still checked where it is written."""
+A name or a path only a run can tell (`getattr(nt, name)`, `f"nbxtensor.{name}"`, `"nbxtensor.{0!s}".format(name)`,
+`"nbxtensor.a%d" % n`) is refused as `unresolved`. A string that ends as a file name does
+(`f"nbxtensor.{name}.log"`) and names nothing private is a file's, unless `import_module` or `resolve_name` takes it.
+
+Not followed, so not refused either:
+- a module handed to a function or returned by one, `__import__` included, or put in a container and read back later;
+- a module read from another object than `self` or `cls`, another file's name included; `self.m` when only a class of
+  another file, or a class that inherits from this one, sets it;
+- a module imported by a path a variable holds: the path is still checked where its strings are written;
+- a relative path whose package is not written as a string (`import_module("._impl", nt.__name__)`);
+- `p += ".x"` when the string `p` holds is not told by the statements before it: `p` comes from another scope, or was
+  last set inside a branch, a loop, a `with` or a `try` that has ended;
+- a path whose first piece is not `nbxtensor` itself (`"{}._impl".format("nbxtensor")`), or that another sign than a dot
+  cuts (`"nbxtensor.a:x"`)."""
 from __future__ import annotations
 
 import ast
 import importlib
+import importlib.util
 import inspect
 import json
 import re
@@ -30,6 +42,11 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _LITERALS = (ast.Tuple, ast.List, ast.Set)
 _SELF = ("self", "cls")
+_BY_PATH = {"import_module", "resolve_name"}                                    # f("nbxtensor.a"), f(".a", "nbxtensor")
+_FILES = {"bin", "csv", "gz", "html", "json", "jsonl", "lock", "log", "md", "npy", "npz", "out", "pid", "png", "py",
+          "so", "tar", "tmp", "toml", "tsv", "txt", "whl", "yaml", "yml", "zip", "zst"}         # how a file name ends
+# In a template, a piece `%` or `format` fills: `%s`, `%(name)03d`, `{}`, `{0!s}`, `{name:>{width}}`.
+_FILLED = re.compile(r"%(?:\(\w*\))?[-#0 +]*[\d*]*(?:\.[\d*]+)?[a-zA-Z]|\{(?:[^{}]|\{[^{}]*\})*\}")
 _HOLE = "\0"                                                       # in a string, a piece the source does not give
 
 
@@ -62,6 +79,7 @@ class _File:
     def __init__(self, rel: str, found: Dict[str, list]):
         self.rel, self.found, self.checked = rel, found, 0
         self.attributes: Names = {}                                             # `self.x = <module>`, as met
+        self.classes: Dict[str, Names] = {}                                     # by class, the `self.x` it hands down
 
     def _wrong(self, kind: str, line: int, *what: str) -> None:
         self.found[kind].append((self.rel, line, *what))
@@ -135,11 +153,20 @@ class _File:
                 self._chain(n, seen, read)
             elif isinstance(n, ast.Call):
                 self._named_by_string(n, seen)
+                self._imported_by_path(n, read)
             if id(n) not in read:
                 self._string(n, read)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._added_to(node.body, {})
         inside = [n for n in body if isinstance(n, (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef))]
         if isinstance(node, ast.ClassDef):
-            seen = {**outer, **self._held_by_self(inside, outer, bound)}
+            handed: Names = {}
+            for base in node.bases:
+                for name, modules in self.classes.get(_name(base), {}).items():
+                    handed[name] = _union(handed.get(name, ()), modules)
+            handed.update(self._held_by_self(inside, {**outer, **handed}, bound))
+            self.classes[node.name] = handed
+            seen = {**outer, **handed}
         for n in inside:
             self.scope(n, seen)
 
@@ -222,9 +249,9 @@ class _File:
             return _union(*(self._modules(value, seen) for value in node.values)), names
         if isinstance(node, ast.NamedExpr):
             return self._modules(node.value, seen), names
-        if isinstance(node, ast.Call) and _called(node) == "import_module" and node.args:
-            path = _written(node.args[0])                                   # the string itself is filed by `_string`
-            module = _import(path) if path and _in_library(path) and _HOLE not in path else None
+        if isinstance(node, ast.Call):
+            path = _taken_path(node)                                        # filed by `_imported_by_path`
+            module = _import(path) if _in_library(path) and _HOLE not in path else None
             return ((_Module(path, module),) if module else ()), names
         return seen.get(_name(node), ()), names
 
@@ -248,16 +275,53 @@ class _File:
         text = _written(node)
         if text is None:
             return
-        path = re.sub(r"%[sr]|\{\w*\}", _HOLE, text)
-        ours = re.fullmatch(rf"nbxtensor[.\w{_HOLE}]*", path) is not None
+        path = _FILLED.sub(_HOLE, text)
+        ours = _may_be_ours(path)
         for piece in _pieces(node):
             if ours or isinstance(node, ast.JoinedStr) or not isinstance(piece, ast.Constant):
                 read.add(id(piece))
-        if ours and _HOLE in path:
+        if ours and not _file_name(path):
+            self._written_path(node.lineno, path)
+
+    def _written_path(self, line: int, path: str) -> None:
+        """Check a path of the library a string gives, `_HOLE` for what only a run can tell."""
+        if _HOLE in path:
             self.checked += 1
-            self._wrong("unresolved", node.lineno, path.replace(_HOLE, "{}"), "")
+            self._wrong("unresolved", line, path.replace(_HOLE, "{}"), "")
         elif _library_path(path):
-            self.text(node.lineno, path)
+            self.text(line, path)
+
+    def _imported_by_path(self, node: ast.Call, read) -> None:
+        """Check the path `import_module` and `resolve_name` take, a relative one from its package."""
+        path = _taken_path(node)
+        if _may_be_ours(path):
+            read.update(id(n) for n in ast.walk(_argument(node, 0, "name")))
+            self._written_path(node.lineno, path)
+
+    def _added_to(self, statements: List[ast.stmt], strings: Dict[str, str]) -> None:
+        """Check the paths `p += ".x"` makes of the string `p` holds there (`strings`, by name), statement by statement:
+        a block inside starts from what is held before it, and what it sets is not told after it."""
+        for n in statements:
+            if isinstance(n, (*_FUNCTIONS, ast.ClassDef)):
+                strings.pop(n.name, None)
+                continue
+            added = isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and strings.get(_name(n.target))
+            for block in [getattr(n, name, []) for name in ("body", "orelse", "finalbody")] + [
+                    part.body for part in (*getattr(n, "handlers", ()), *getattr(n, "cases", ()))]:
+                self._added_to(block, dict(strings))
+            for stored in ast.walk(n):
+                if isinstance(getattr(stored, "ctx", None), (ast.Store, ast.Del)):
+                    strings.pop(_name(stored), None)
+            if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                text = _written(n.value) if n.value else None
+                strings.update({_name(target): text for target in targets if text is not None and _name(target)})
+            elif added:
+                text = added + (_written(n.value) or _HOLE)
+                strings[_name(n.target)] = text
+                path = _FILLED.sub(_HOLE, text)
+                if _may_be_ours(path) and not _file_name(path):
+                    self._written_path(n.lineno, path)
 
     def _named_by_string(self, node: ast.Call, seen) -> None:
         """Check `setattr(module, "name", ...)` and its like, `monkeypatch.setattr` and `patch.object` included."""
@@ -278,6 +342,31 @@ class _File:
 def _called(node: ast.Call) -> str:
     """The last name of what a call calls: `import_module` of `importlib.import_module(...)`."""
     return getattr(node.func, "attr", getattr(node.func, "id", ""))
+
+
+def _argument(node: ast.Call, at: int, name: str) -> Optional[ast.AST]:
+    """The argument of a call given `at` a position or by `name`."""
+    named = {k.arg: k.value for k in node.keywords}
+    return node.args[at] if len(node.args) > at else named.get(name)
+
+
+def _taken_path(node: ast.Call) -> str:
+    """The module path `import_module` or `resolve_name` takes, a relative one joined to its package, `_HOLE` for what
+    only a run can tell; empty for another call and for a path nothing written says to be the library's."""
+    if _called(node) not in _BY_PATH:
+        return ""
+    name, package = (_written(_argument(node, at, by)) for at, by in enumerate(("name", "package")))
+    if name is not None and not name.startswith("."):
+        return _FILLED.sub(_HOLE, name)
+    if package is None or _argument(node, 0, "name") is None:
+        return ""
+    path = f"{package}{name or _HOLE}"
+    if name is not None:
+        try:
+            path = importlib.util.resolve_name(name, package)
+        except ImportError:                                                 # above the package: no such module
+            pass
+    return _FILLED.sub(_HOLE, path)
 
 
 def _union(*held: Tuple[_Module, ...]) -> Tuple[_Module, ...]:
@@ -326,6 +415,23 @@ def _written(node: ast.AST) -> Optional[str]:
 def _in_library(path: str) -> bool:
     """Whether a module path is the library's."""
     return path == "nbxtensor" or path.startswith("nbxtensor.")
+
+
+def _may_be_ours(path: str) -> bool:
+    """Whether a string, `_HOLE` for each piece only a run can tell, may be a path of the library."""
+    return re.fullmatch(rf"nbxtensor(?:[.{_HOLE}][.\w{_HOLE}]*)?", path) is not None
+
+
+def _file_name(path: str) -> bool:
+    """Whether a string names a file rather than a use of the library: a file's ending, nothing private."""
+    parts = path.split(".")
+    return parts[-1] in _FILES and not any(map(_private, parts)) and (_HOLE in path or not _leads(path))
+
+
+def _leads(path: str) -> bool:
+    """Whether a dotted path leads to a module or to a name of one."""
+    holder, _, name = path.rpartition(".")
+    return _import(path) is not None or hasattr(_import(holder), name)
 
 
 def _library_path(text: str) -> bool:

@@ -85,6 +85,29 @@ for each in (nt.memory, kv):
     each.__all__
 "nbxtensor.memory" + ".stats", f"nbxtensor.{'memory'}.stats", ".".join(("nbxtensor", "memory", "stats"))
 f"nbxtensor {nt.__version__}", "nbxtensor: " + WHERE, f"see nbxtensor.{WHERE} for more", ".".join(WHERE)
+f"nbxtensor.{WHERE}.log", "nbxtensor_vs_torch.{}.tsv".format(WHERE), "nbxtensor.%s.json" % WHERE, "nbxtensor.lock"
+importlib.import_module(".stats", "another.memory"), importlib.import_module("._impl", __package__)
+importlib.import_module(".paged_kv", package="nbxtensor.memory").PagedKVCache
+
+class Child(Holder):
+    def third(self):
+        return self.kv.PagedKVCache
+
+class Replaced(Holder):
+    kv = 1
+    def third(self):
+        return self.kv._anything
+
+def added(path):
+    path += "._impl"
+    here = "nbxtensor.memory"
+    here += ".stats"
+    there = "another"
+    there += "._impl"
+    here = there
+    here += "._impl"
+    log = "nbxtensor"
+    log += ".log"
 """
 
 
@@ -155,6 +178,32 @@ def test_uses_of_public_doors_pass(tmp_path):
     ("import nbxtensor as nt\nclass A:\n    x = nt.host_ops\n    def f(self):\n        return self.x._view",
      ("private", "nbxtensor.host_ops", "_view")),
     ("import nbxtensor as nt\ndef f(self):\n    self.x = nt.host_ops\n    return self.x._view",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module('._impl', 'nbxtensor')", ("private", "nbxtensor._impl", "_impl")),
+    ("importlib.import_module(name='._impl.ops', package='nbxtensor')", ("private", "nbxtensor._impl.ops", "_impl")),
+    ("importlib.import_module('.._impl', 'nbxtensor.memory')", ("private", "nbxtensor._impl", "_impl")),
+    ("importlib.util.resolve_name('._impl', 'nbxtensor')", ("private", "nbxtensor._impl", "_impl")),
+    ("importlib.import_module('.host_ops', 'nbxtensor')._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module('.no_such_module', 'nbxtensor')", ("missing_attr", "nbxtensor", "no_such_module")),
+    ("importlib.import_module('.' + name, 'nbxtensor')", ("unresolved", "nbxtensor.{}", "")),
+    ("importlib.import_module(name, 'nbxtensor')", ("unresolved", "nbxtensor{}", "")),
+    ("importlib.import_module(f'nbxtensor.{name}.log')", ("unresolved", "nbxtensor.{}.log", "")),
+    ("'nbxtensor.{0!s}'.format(name)", ("unresolved", "nbxtensor.{}", "")),
+    ("'nbxtensor.{name:>{width}}'.format(name=1, width=2)", ("unresolved", "nbxtensor.{}", "")),
+    ("'nbxtensor.{a.b[0]}'.format(a=name)", ("unresolved", "nbxtensor.{}", "")),
+    ("'nbxtensor.a%d' % n", ("unresolved", "nbxtensor.a{}", "")),
+    ("'nbxtensor.a%03d.b' % n", ("unresolved", "nbxtensor.a{}.b", "")),
+    ("'nbxtensor.%(name)s' % names", ("unresolved", "nbxtensor.{}", "")),
+    ("f'nbxtensor._impl.{name}.log'", ("unresolved", "nbxtensor._impl.{}.log", "")),
+    ("p = 'nbxtensor'\np += '._impl'", ("private", "nbxtensor._impl", "_impl")),
+    ("p: str = 'nbxtensor'\np += '._impl'\np += '.ops'",
+     {("private", "nbxtensor._impl", "_impl"), ("private", "nbxtensor._impl.ops", "_impl")}),
+    ("def f():\n    p = 'nbxtensor.'\n    p += name", ("unresolved", "nbxtensor.{}", "")),
+    ("p = 'nbxtensor'\nif c:\n    p += '._impl'", ("private", "nbxtensor._impl", "_impl")),
+    ("p = 'nbxtensor'\ntry:\n    pass\nexcept E:\n    p += '._impl'", ("private", "nbxtensor._impl", "_impl")),
+    ("class A:\n    p = 'nbxtensor'\n    p += '._impl'", ("private", "nbxtensor._impl", "_impl")),
+    ("import nbxtensor as nt\nclass A:\n    def __init__(self):\n        self.m = nt.host_ops\n"
+     "class B(A):\n    pass\nclass C(B):\n    def f(self):\n        return self.m._view",
      ("private", "nbxtensor.host_ops", "_view")),
 ])
 def test_a_use_past_a_public_door_is_refused(tmp_path, source, wrong):
