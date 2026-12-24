@@ -278,7 +278,7 @@ class DeviceAllocator:
     # parked in the free-list per device (+ peak), hit/miss counters,
     # and the smallest-fit SLACK (allocated − requested) - the pool's
     # own contribution to the driver-level watermark.
-    # (`_POOL.cached`, `_POOL.cached_peak`, `_POOL.stats`)
+    # (`_POOL.parked`, `_POOL.parked_peak`, `_POOL.stats`)
     # Parked-bytes cap per device (bytes; 0 = unbounded), resolved once per
     # device from the arch yml `memory.alloc_pool_parked_cap_fraction` ×
     # the device's total memory (ONE cudaMemGetInfo at the first free on
@@ -491,11 +491,12 @@ class DeviceAllocator:
         smallest-fit over-allocation (allocated − requested) summed over
         every fit hit, and its maximum for one hit."""
         st = DeviceAllocator._POOL.stats
-        devs = sorted(set(DeviceAllocator._cuda_peak_bytes) | set(DeviceAllocator._POOL.cached_peak))
+        devs = sorted(set(DeviceAllocator._cuda_peak_bytes) | set(DeviceAllocator._POOL.cached_peak)
+                      | set(DeviceAllocator._POOL.devices()))
         for d in devs:
             _log.debug(f"[NBX_ALLOC_STATS] cuda:{d} peak_driver={DeviceAllocator._cuda_peak_bytes.get(d, 0) / 2**20:.0f}MB "
-                       f"pool_peak={DeviceAllocator._POOL.cached_peak.get(d, 0) / 2**20:.0f}MB "
-                       f"pool_now={DeviceAllocator._POOL.cached.get(d, 0) / 2**20:.0f}MB")
+                       f"pool_peak={DeviceAllocator._POOL.parked_peak(d) / 2**20:.0f}MB "
+                       f"pool_now={DeviceAllocator._POOL.parked(d) / 2**20:.0f}MB")
         _log.debug(f"[NBX_ALLOC_STATS] pool={'on' if DeviceAllocator._pool_enabled else 'off'} "
                    f"hits exact={st['exact']} fit={st['fit']} miss={st['miss']} "
                    f"slack_total={st['slack_total'] / 2**20:.0f}MB slack_max={st['slack_max'] / 2**20:.0f}MB "
@@ -1500,7 +1501,7 @@ class DeviceAllocator:
             return cls._POOL.mapped_cached_bytes(int(device_idx))
         return sum(
             cls._POOL.mapped_cached_bytes(d)
-            for d in (set(cls._POOL.cached) | set(cls._POOL.ranges))
+            for d in (set(cls._POOL.cached) | set(cls._POOL.devices()))
         )
 
     @classmethod
@@ -1518,12 +1519,20 @@ class DeviceAllocator:
 
     @classmethod
     def blocks_in_use(cls, device_idx: Optional[int] = None) -> Dict[int, int]:
-        """{address: bytes} of every block a tensor holds on `device_idx` (None: every device); the pool's free
-        blocks are not in it."""
+        """{address: bytes} of every block a tensor holds on `device_idx` (None: every device), whichever path
+        served it; the pool's free blocks are not in it."""
         parked = {p for per in cls._POOL.free.values() for ptrs in per.values() for p in ptrs}
         where = cls._cuda_ptr_device
-        return {p: n for p, n in cls._cuda_ptr_size.items()
+        held = {p: n for p, n in cls._cuda_ptr_size.items()
                 if p not in parked and (device_idx is None or where.get(p) == device_idx)}
+        held.update(cls._POOL.native_blocks(device_idx))
+        return held
+
+    @classmethod
+    def block_bytes(cls, ptr: int) -> Optional[int]:
+        """The bytes of the block that starts at `ptr`, whichever path served it; None when none is recorded there."""
+        size = cls._cuda_ptr_size.get(ptr)
+        return size if size is not None else cls._POOL.native_block_bytes(ptr)
 
     @staticmethod
     def bytes_peak(device_idx: Optional[int] = None) -> int:

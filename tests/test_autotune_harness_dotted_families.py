@@ -71,6 +71,40 @@ def test_row_reduce_dotted_names_dispatch_and_oracle(qual):
     oracle()
 
 
+class _Uploaded(Exception):
+    """Carries the host array a synthesized run was about to upload."""
+
+
+@pytest.mark.parametrize("room,drawn", [
+    (64 * (512 * 2 + 4), (64, 512)),            # the class's top fits to the byte
+    (64 * (512 * 2 + 4) - 1, (64, 257)),        # one byte less: its shortest row
+    (64 * (257 * 2 + 4), (64, 257)),            # which fits to the byte
+    (64 * (257 * 2 + 4) - 1, (49, 257)),        # one byte less: at the fewest rows of their class
+    (49 * (257 * 2 + 4), (49, 257)),            # which fits to the byte
+    (49 * (257 * 2 + 4) - 1, None),             # one byte less: refused
+])
+@pytest.mark.parametrize("qual", ["mean.forward", "sum.forward", "amax.forward"])
+def test_a_row_reduce_that_widens_is_drawn_at_the_bytes_of_its_two_dtypes(qual, room, drawn, monkeypatch):
+    """fp16 rows, one fp32 value a row: the room is counted with the operand's two bytes an element and the output's
+    four a row, and the operand is drawn in the key's own dtype."""
+    def upload(x, *a, **kw):
+        raise _Uploaded(x)
+
+    monkeypatch.setattr(H, "upload", upload)
+    draw = lambda: H.synthesize(qual, _DUMMY_TUNER, (64, 512, "fp16", "fp32"), np.random.default_rng(3),  # noqa: E731
+                                room=H.Room(1 << 30, room), out_dt="fp32")
+    if drawn is None:
+        with pytest.raises(H.KeyTooLargeForClass):
+            draw()
+        return
+    run, oracle, _out = draw()
+    with pytest.raises(_Uploaded) as seen:
+        run()
+    x = seen.value.args[0]
+    assert (x.shape, x.dtype) == (drawn, np.dtype(np.float16))
+    assert np.asarray(oracle()).size == drawn[0]
+
+
 @pytest.mark.parametrize(
     "qual,expected_out",
     [

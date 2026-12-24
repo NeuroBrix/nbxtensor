@@ -400,7 +400,7 @@ def _recorded(addr: int):
     from nbxtensor._impl.shadow import shadow_range
     if shadow_range(addr) is not None:
         return None
-    size = DeviceAllocator._cuda_ptr_size.get(addr)
+    size = DeviceAllocator.block_bytes(addr)
     if size is not None:
         return addr, size
     hit = DeviceAllocator.containing(addr)

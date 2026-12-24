@@ -116,6 +116,7 @@ def test_a_product_by_one_matrix_lays_it_once(name, counted_allocations):
     """The uploads of the arrays are counted with the product's own allocations: each is taken off the list."""
     run, want = PRODUCTS[name]
     x, w = _numbers(B, M, K), _numbers(K, N)
+    run(x, w)                       # a key met for the first time may be swept, on operands of the sweep's own
     sizes = counted_allocations()
     got = run(x, w)
     made = _buffers(sizes)
@@ -146,6 +147,7 @@ def test_the_price_of_a_product_is_what_it_allocates(lies, side, walked, dtype, 
     a, b = _numbers(B, M, K, dtype=dtype), _numbers(B, K, N, dtype=np.float32)
     ta = lay(a[:1]).expand(B, M, K) if side == "a" else lay(a)
     tb = lay(b[:1]).expand(B, K, N) if side == "b" else lay(b)
+    W.bmm(ta, tb, allow_strided_b=walked)       # the key's first launch may sweep it
     sizes = counted_allocations()
     W.bmm(ta, tb, allow_strided_b=walked)
     cost = W.bmm_cost(_spec(ta), _spec(tb), allow_strided_b=walked)

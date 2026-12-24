@@ -3214,8 +3214,8 @@ def bench_would_swap(total_bytes: int):
         try:
             from nbxtensor.memory.allocator import DeviceAllocator as _DA
             _live = _DA.bytes_in_use() / 1e6
-            _cached = sum(_DA._POOL.cached.values()) / 1e6
-            _n = len(_DA._cuda_ptr_size)
+            _cached = _DA.pool_cached_bytes() / 1e6
+            _n = len(_DA.blocks_in_use())
             _acct = (f" | allocator: live {_live:.0f} MB, pooled {_cached:.0f} MB, "
                      f"{_n} live pointers")
         except Exception as _e:

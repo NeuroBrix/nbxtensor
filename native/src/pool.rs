@@ -14,6 +14,10 @@ pub struct PoolState {
     by_addr: BTreeMap<u64, u64>,
     segments: Vec<(u64, u64)>,
     pub free_bytes: u64,
+    /// The most free bytes a block's return ever left here (a segment's first arrival is served from at once).
+    peak_free: u64,
+    /// The blocks in use, address to bytes, whichever path took them: the count the allocator's figures are read from.
+    served: HashMap<u64, u64>,
     /// The device context or runtime that issued these addresses is gone: nothing is given back to this pool again.
     retired: bool,
 }
@@ -31,6 +35,8 @@ impl PoolState {
             by_addr: BTreeMap::new(),
             segments: Vec::new(),
             free_bytes: 0,
+            peak_free: 0,
+            served: HashMap::new(),
             retired: false,
         }
     }
@@ -79,6 +85,7 @@ impl PoolState {
             self.insert_block(ptr + size, rem);
         }
         self.free_bytes -= size;
+        self.served.insert(ptr, size);
         Some(ptr)
     }
 
@@ -115,7 +122,7 @@ impl PoolState {
                 ));
             }
         }
-        let orig_size = size;
+        let (orig_ptr, orig_size) = (ptr, size);
 
         if let Some((&prev_ptr, &prev_size)) = self.by_addr.range(..ptr).next_back() {
             if prev_ptr + prev_size == ptr && self.same_segment(prev_ptr, ptr + size) {
@@ -134,6 +141,9 @@ impl PoolState {
 
         self.insert_block(ptr, size);
         self.free_bytes += orig_size;
+        if self.served.remove(&orig_ptr).is_some() {
+            self.peak_free = self.peak_free.max(self.free_bytes);
+        }
         Ok(())
     }
 
@@ -297,6 +307,22 @@ impl NativeSegmentPool {
         self.state().lock().unwrap().free_bytes
     }
 
+    /// The most bytes blocks given back ever left free in the pool.
+    #[getter]
+    pub fn peak_free_bytes(&self) -> u64 {
+        self.state().lock().unwrap().peak_free
+    }
+
+    /// Every block in use, as (address, bytes): those a tensor took without a Python call included.
+    pub fn served(&self) -> Vec<(u64, u64)> {
+        self.state().lock().unwrap().served.iter().map(|(&p, &n)| (p, n)).collect()
+    }
+
+    /// The bytes of the block in use at `ptr`; none when no block in use starts there.
+    pub fn served_size(&self, ptr: u64) -> Option<u64> {
+        self.state().lock().unwrap().served.get(&ptr).copied()
+    }
+
     pub fn block_count(&self) -> usize {
         self.state().lock().unwrap().block_count()
     }
@@ -383,6 +409,31 @@ mod tests {
         // Valid release restores whole segment, then drop_segment succeeds
         pool.release_raw(0x2000, 0x400).unwrap();
         assert_eq!(pool.drop_segment(0x2000), 0x1000);
+    }
+
+    #[test]
+    fn a_served_block_is_counted_until_it_is_given_back() {
+        let mut pool = NativeSegmentPool::new_empty();
+        pool.register_segment(0x1000, 0x1000);
+        pool.release_raw(0x1000, 0x1000).unwrap();
+        assert_eq!((pool.served(), pool.peak_free_bytes()), (vec![], 0));
+
+        let a = pool.take_raw(0x400).unwrap();
+        let b = pool.take_raw(0x800).unwrap();
+        assert_eq!((pool.served_size(a), pool.served_size(b)), (Some(0x400), Some(0x800)));
+        assert_eq!(pool.served().len(), 2);
+        // A refused release leaves the block counted
+        assert!(pool.release_raw(b, 0x1000).is_err());
+        assert_eq!(pool.served_size(b), Some(0x800));
+
+        // `b` merges with its free neighbour, `a` with both: each leaves the count under its own address
+        pool.release_raw(b, 0x800).unwrap();
+        assert_eq!((pool.served(), pool.peak_free_bytes()), (vec![(a, 0x400)], 0xc00));
+        pool.release_raw(a, 0x400).unwrap();
+        assert_eq!((pool.served(), pool.peak_free_bytes()), (vec![], 0x1000));
+        pool.take_raw(0x400).unwrap();
+        pool.clear();
+        assert_eq!((pool.served(), pool.peak_free_bytes()), (vec![], 0));
     }
 
     #[test]

@@ -264,8 +264,7 @@ def _shadow_allocator(
     if cached_bytes is not None:
         if getattr(DA, "_POOL", None) is None:
             _set("_POOL", SegmentPool(on_block=DA._block_reported))
-        saved_pool_cached = DA._POOL.cached
-        DA._POOL.cached = dict(cached_bytes)
+        saved_pool_cached = DA._POOL.state_parked(cached_bytes)
     return saved, saved_rt_dm, saved_pool_cached, prev_current
 
 

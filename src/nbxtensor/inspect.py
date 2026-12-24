@@ -101,7 +101,7 @@ def allocation_bytes(obj) -> int:
     from nbxtensor.memory.allocator import DeviceAllocator as DA
 
     ptr = int(obj.data_ptr())
-    size = DA._cuda_ptr_size.get(ptr)
+    size = DA.block_bytes(ptr)
     if size is not None:
         return int(size)
     sr = shadow_range(ptr)
