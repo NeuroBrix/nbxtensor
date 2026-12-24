@@ -253,7 +253,7 @@ def _address_table(pools):
 #: The device bytes a gathered copy goes through unless its caller gives another bound: the smallest buffer measured no
 #: slower than one buffer for the whole transfer. Apple M4 Pro, 2026-12-24, 1.5 GiB of pages of 1.75 and 7 MiB parked
 #: and resumed, pageable and pinned host pages, 7 rounds, median time over that of the single buffer (45 to 48 ms): 32 MiB
-#: 1.01 to 1.09, 64 MiB 0.91 to 0.97, 128 MiB 0.87 to 0.92. Not measured on a CUDA card.
+#: 1.01 to 1.09, 64 MiB 0.91 to 0.97, 128 MiB 0.86 to 0.91. Not measured on a CUDA card.
 KV_STAGE_BYTES = 64 << 20
 
 
