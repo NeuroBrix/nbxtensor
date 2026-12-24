@@ -24,7 +24,8 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 
 
 
-@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
+@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"},
+                      scalars=("alpha",)))
 @tile_independent
 @kernel_identity("binary_strided.add_strided_nd")
 @triton.jit
@@ -93,7 +94,8 @@ def mul_strided_nd_kernel(
     tl.store(output_ptr + offsets, x * y, mask=mask)
 
 
-@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"}))
+@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr", "y_ptr": "y_stride_ptr"},
+                      scalars=("alpha",)))
 @tile_independent
 @kernel_identity("binary_strided.sub_strided_nd")
 @triton.jit
@@ -162,7 +164,8 @@ def div_strided_nd_kernel(
     tl.store(output_ptr + offsets, x / y, mask=mask)
 
 
-@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"}))
+@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"},
+                      scalars=("scalar",)))
 @tile_independent
 @kernel_identity("binary_strided.add_scalar_strided_nd")
 @triton.jit
@@ -192,7 +195,8 @@ def add_scalar_strided_nd_kernel(
     tl.store(output_ptr + offsets, x + scalar, mask=mask)
 
 
-@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"}))
+@synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"},
+                      scalars=("scalar",)))
 @tile_independent
 @kernel_identity("binary_strided.mul_scalar_strided_nd")
 @triton.jit

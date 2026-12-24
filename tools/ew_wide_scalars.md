@@ -39,7 +39,7 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 |---|---|---|---|
 | `_token_bitmask_kernel` | vocab | words | - |
 | `adaptive_avg_pool2d_kernel` | OH, OW, n_elements, stride_c, stride_n | IH, IW, stride_h, stride_w | - |
-| `add_bias_broadcast_kernel` | feat_dim, n_elements | - | - |
+| `add_bias_broadcast_kernel` | alpha, feat_dim, n_elements | - | - |
 | `add_forward_kernel` | alpha, n_elements | - | - |
 | `add_scalar_dev_kernel` | alpha, n_elements | - | - |
 | `add_scalar_kernel` | n_elements, scalar | - | - |
@@ -105,8 +105,11 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `upsample_nearest3d_kernel` | OW | C, ID, IH, IW, N, OD, OH | - |
 
 The kernels of the shape-and-stride family (`*_strided_nd_kernel`, `strided_copy*`, `strided_scatter_kernel`) and
-the one-count kernels (`abs`, `exp`, `where`, the comparisons, ...) carry their only integer, the count: their wide
-form is the ladder's 64-bit count, always reproduced. Their shapes and strides are buffers, not arguments.
+the one-count kernels (`abs`, `exp`, `where`, the comparisons, ...) carry one integer size, the count: their wide
+form is the ladder's 64-bit count, always reproduced. Their shapes and strides are buffers, not arguments. Four of
+them also carry a value scalar, whole over whole numbers and named by their recipe (`strided_nd(..., scalars=...)`):
+`alpha` of `add_strided_nd_kernel` and `sub_strided_nd_kernel`, `scalar` of `add_scalar_strided_nd_kernel` and
+`mul_scalar_strided_nd_kernel`; its wide form is reproduced too.
 
 ## Which shipped graphs reach the wide form
 
