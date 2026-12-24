@@ -86,6 +86,55 @@ def test_a_signature_that_is_not_the_code_s_is_reported(entry, differs):
     assert bool(found) == differs, found
 
 
+@pytest.mark.parametrize("entry,differs", [
+    ("def resolve(step, *, axis=0, rate=1.5, marker=...)", False),
+    ("def resolve(step, axis=0, rate=1.5, marker=...)", True),
+    ("def resolve(step, *, axis=1, rate=1.5, marker=...)", True),
+    ("def resolve(step, *, axis, rate=1.5, marker=...)", True),
+    ("def resolve(step=None, *, axis=0, rate=1.5, marker=...)", True),
+    ("def resolve(step, *, axis=0, rate=RATE, marker=...)", False),
+    ("def resolve(step, *, axis=0, rate=1.5, marker=None)", True)])
+def test_a_default_or_a_keyword_only_mark_that_is_not_the_code_s_is_reported(monkeypatch, entry, differs):
+    from nbxtensor.backend import launcher
+    space = {"RATE": 1.5, "_UNSET": object()}
+    exec("def resolve(step, *, axis=0, rate=RATE, marker=_UNSET, _inside=0): pass", space)
+    monkeypatch.setattr(launcher, "resolve", space["resolve"], raising=False)
+    found = api_audit.differing_signatures(f"### `nbxtensor.backend.launcher`\n\n```python\n{entry}\n```\n")
+    assert bool(found) == differs, found
+
+
+def test_every_address_of_the_document_leads_to_something():
+    wrong = api_audit.wrong_addresses()
+    assert not wrong, f"docs/API.md writes these, and nothing is there: {wrong}"
+
+
+def test_a_heading_put_back_under_a_module_that_does_not_exist_is_refused():
+    real, gone = "`nbxtensor.host_ops`", "nbxtensor.ops.inplace"
+    at = next(n for n, line in enumerate(API.splitlines(), 1) if line.startswith("#") and real in line)
+    text = API.splitlines()
+    text[at - 1] = text[at - 1].replace(real, f"`{gone}`")
+    assert api_audit.wrong_addresses("\n".join(text)) == [f"{at}: {gone}"]
+
+
+@pytest.mark.parametrize("line,wrong", [
+    ("supports(op)", None), ("gone(op)", "nbxtensor.host_ops.gone"),
+    ("def gone(op) -> bool", "nbxtensor.host_ops.gone"),
+    ("class gone", "nbxtensor.host_ops.gone"), ("host_ops.gone(op)", "nbxtensor.host_ops.gone"),
+    ("supports(op)   # as nbxtensor.host_ops.gone does", "nbxtensor.host_ops.gone"),
+    ('supports("nbxtensor.host_ops.gone")', None),
+    ("import nbxtensor as nt\nanswer = nt.host_ops.supports(op)", None),
+    ("import nbxtensor as nt\nanswer = nt.gone(op)", "nbxtensor.gone"),
+    ("from nbxtensor.host_ops import supports, gone", "nbxtensor.host_ops.gone")])
+def test_a_name_its_module_has_not_got_is_refused(line, wrong):
+    found = api_audit.wrong_addresses(f"### `nbxtensor.host_ops`\n\n```python\n{line}\n```\n")
+    assert [one.partition(": ")[2] for one in found] == ([wrong] if wrong else [])
+
+
+def test_a_path_of_the_prose_that_leads_nowhere_is_refused():
+    assert api_audit.wrong_addresses("See `nbxtensor.host_ops.supports` and `nbxtensor.ops.tiles`.\n") == [
+        "1: nbxtensor.ops.tiles"]
+
+
 def test_a_name_written_under_another_module_is_not_documented():
     text = "### `nbxtensor.host_ops`: a table\n\n```python\nevaluate(op)\n```\n\nIn prose, `supports` is no entry.\n"
     names = api_audit.documented(text)

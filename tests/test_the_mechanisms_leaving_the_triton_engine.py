@@ -1,10 +1,10 @@
 """The mechanisms that leave the Triton engine, as the library's own - `tile_starts`, the two
-host allocation switches, `ParkedTensor`, `unary_`, `LayerPrefetcher`, `BlockRatchet`, `load_into_arenas`.
+host allocation switches, `ParkedTensor`, `LayerPrefetcher`, `BlockRatchet`, `load_into_arenas`.
 
 Each is the library's logic moved (engine ff9adef40); campagnes/2026-12-07_sep_a/lot3/equal_to_engine.py ran every one
 beside the library function it replaces on the same inputs, 53 cases, 0 differ. These tests hold the library to the
 same answers without the library: the library's `tile_starts` answers are embedded below, the others are checked against
-what they must compute (the input's bytes back, the activation computed out of place, the stored bytes at their held
+what they must compute (the input's bytes back, the stored bytes at their held
 dtype). Seen red on main c8823e1: none of these names exists there."""
 import json
 import platform
@@ -81,32 +81,6 @@ def test_the_huge_page_switch_is_numpys_and_set_once(fresh_switches):
             host.set_huge_pages(1)
     finally:
         ma._set_madvise_hugepage(before)
-
-
-# --- the in-place activations ---------------------------------------------------------------------------------------
-def test_the_in_place_activations_are_the_seven_element_wise_ones():
-    from nbxtensor._impl.ops.inplace import INPLACE_SAFE, unary_
-    assert INPLACE_SAFE == {"leaky_relu", "relu", "silu", "gelu", "hardswish", "elu", "mish"}
-    with pytest.raises(ValueError, match="softmax"):
-        unary_("softmax", object(), min_bytes=1)
-
-
-@pytest.mark.parametrize("name", ["leaky_relu", "relu", "silu", "gelu", "hardswish", "elu", "mish"])
-@pytest.mark.parametrize("big", [True, False])
-@pytest.mark.parametrize("strided", [False, True])
-def test_unary_writes_into_its_input_only_when_big_and_contiguous(name, big, strided):
-    from nbxtensor._impl.ops import wrappers
-    from nbxtensor._impl.ops.inplace import unary_
-    rng = np.random.default_rng(20261207)
-    a = rng.uniform(-4, 4, (16, 3 * 1024 + 7)).astype(np.float32)
-    a[0, :3] = (0.0, -0.0, -3.5)
-    want = wrappers.function(name)(Tensor.from_numpy(a, device=0)).numpy()
-    x = Tensor.from_numpy(a, device=0)
-    x = x.t() if strided else x
-    y = unary_(name, x, min_bytes=1 if big else 1 << 40)
-    assert (y.data_ptr() == x.data_ptr()) is (big and not strided)
-    got = y.numpy()
-    assert (got.T if strided else got).tobytes() == want.tobytes()
 
 
 # --- ParkedTensor ---------------------------------------------------------------------------------------------------

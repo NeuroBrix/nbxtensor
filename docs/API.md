@@ -520,8 +520,6 @@ def manual_seed(seed: int, device=None) -> None
     # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool
     # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
-def device_rng_state(device=None)
-    # Return the persistent int64[2] device-resident [seed, offset] tensor for device.
 def rand(*size, dtype=None, device=None, out=None)
     # Draw uniform `[0, 1)` random values of `size` from the run stream (op `rand`).
 def randn(*size, dtype=None, device=None, out=None)
@@ -834,9 +832,8 @@ def host_pinned_pool_stats() -> dict
 def host_pinned_pool()
     # Return the process-wide default `HostPinnedPool`.
 def release_cached(device=None) -> int
-    # Every block the pool keeps parked given back to the driver; the bytes freed (0 with the pool off).
-def empty_cache(device=None) -> int
-    # The blocks the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device)
+    # Every block the pool keeps parked on `device` (a `Device` or the runtime's ordinal; None: every device) given back
+    # to the driver; the bytes freed (0 with the pool off).
     # given back to the driver; the bytes freed, 0 with the pool off (`DeviceAllocator.release_cached`).
 class AllocatorStats(device: Optional[int], live: int, peak: int, pool_cached: int, host_pinned: int,
         host_pinned_peak: int)
@@ -863,8 +860,6 @@ def register_idle_reclaimer(reclaim) -> None
     # the application holds idle; registered once.
 def weight_arenas()
     # A weight set's memory, to count, allocate and pin (`memory_pool.WeightArenas`).
-class TiedWeightsRefused
-    # A tie that cannot be made or restored; the message names the entry and why.
 class HostPinnedPool(*, alloc_fn: "Optional[Callable[[int], int]]" = None, free_fn: "Optional[Callable[[int],
         None]]" = None, max_pool_bytes: "Optional[int]" = None, min_bucket_bytes: "int" = 4096) -> "None"
     # Thread-safe bucketed cache for page-locked host memory allocations.
@@ -901,7 +896,7 @@ memory.bytes_in_use(), memory.bytes_peak(), memory.reset_bytes_peak()
 memory.pool_enabled(), memory.pool_cached_bytes(), memory.pool_stats(), memory.blocks_in_use()
 memory.device_free_bytes(), memory.device_total_bytes(), memory.free_memory_mb(0), memory.driver_bytes_peak()
 s = memory.stats()                                          # an AllocatorStats: live, peak, pool_cached, host_pinned
-memory.empty_cache(), memory.release_cached(), memory.return_to_driver(0)
+memory.release_cached(), memory.return_to_driver(0)
 token = memory.open_window(0); memory.window_start(token); top = memory.close_window(0, token)
 sampler = memory.PeakSampler(memory.bytes_in_use, period_s=0.001)
 sampler.start(); y = x * 2; peak = sampler.stop()
@@ -1070,9 +1065,11 @@ class StoredConstant(raw: "memoryview", dtype: "str", shape: "Tuple[int, ...]")
 def read_stored_constants(path, keys: "Optional[Iterable[str]]" = None) -> "Dict[str, StoredConstant]"
     # {key: StoredConstant} for `keys` of the safetensors file at `path` (all when None), read in ONE positioned
     # read of the range that covers them; a missing key, an unknown dtype code or a short file is refused by name.
+# nbxtensor.io.pickled
 def read_pickled_tensors(path) -> "Dict[str, StoredConstant]"
     # {name: StoredConstant} of a file `torch.save` wrote, in its archive or its older stream, one tensor alone under
     # the name "": a file that names anything but a tensor is refused by that name, and nothing it says is ever run.
+# nbxtensor.io (files)
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
     # Measure parallel read throughput and estimate seconds to read `nbytes`.
 def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
@@ -1178,6 +1175,10 @@ def bench_flush_to_allocate() -> "int"
 from nbxtensor import tuning
 with tuning.bind_hardware(hardware):
     kernels = tuning.registered_kernels()
+```
+
+```python
+# nbxtensor.tuning
 BroadcastClonePyroxy: type
     # what an engine's intercepted clone of a broadcast view returns: the view itself and its broadcast axes, for the
     # pixel shuffle that reads through it
@@ -1186,8 +1187,20 @@ ChainSentinel: type
     # chain's output
 FusionUpsampleProxy: type
     # what an intercepted upsample returns: its input and its scales, for the convolution that reads through it
-TileBlend: type   # the whole a set of overlapping tiles' results is crossfaded into (`nbxtensor.ops.tiles`)
-axis_slices: module   # slices of one axis read and written as views (`nbxtensor.ops.axis_slices`)
+class TileBlend(like, out_shape, weight_shape, axes)
+    # the whole a set of overlapping tiles' results is crossfaded into; `axes`: (axis, every tile's output start, a
+    # tile's length). `add(result, index)` crossfades one tile's result at its position index along each axis,
+    # `result()` is the weighted sum divided by the summed weights
+axis_slices: module   # slices of one axis read and written as views
+# nbxtensor.tuning.axis_slices
+def take_slice(x, axis: int, total: int, inner: Optional[int], start: int, length: int)
+    # rows [start, start+length) of `axis` split as the view (P, total, inner), contiguous; only the slice is copied
+def take_slice_cyclic(x, axis: int, total: int, inner: Optional[int], start: int, length: int)   # rows modulo `total`
+def put_slice(full, part, axis: int, total: int, inner: Optional[int], start: int, length: int)   # written into the whole
+def whole_shape(part_shape, axis: int, total: int, length: int)
+def own(x, dtype=None)                  # a copy the next run cannot overwrite, in `dtype` when given
+def accumulate(acc, part, dtype)        # partials summed in the accumulator dtype (acc None at the first slice)
+def store(acc, dtype)                   # the sum stored once in the output's dtype
 ```
 
 #### `nbxtensor.device` and `nbxtensor.inspect` additions
@@ -1208,9 +1221,19 @@ def seed_autotune() -> "int"
 def capture_autotune() -> "int"
 # nbxtensor.nn.functional
 def pool_hidden(hidden, mask, kind: str)
+    # [B, T, H] and its [B, T] mask -> [B, H] float32: mean over the kept positions, position 0, or each sequence's last
+    # kept position (either padding side); an unknown kind, an empty sequence or shapes that disagree refused by name
 def gated_delta_rule(*args, **kwargs)
+    # (q, k, v, g, beta, state=None, *, qk_l2norm, eps, scale, compute_dtype): the gated delta rule over q, k
+    # [B, L, Hk, dk], v [B, L, Hv, dv], g, beta [B, L, Hv] from state [B, Hv, dk, dv] float32 (None: zeros) ->
+    # (o [B, L, Hv, dv] at v's dtype, state_out float32), at any length L >= 1: the state handed back is the next call's
+    # start. Refuses by name: compute dtype not float32, g or state not float32, inputs not float16 / bfloat16 / float32,
+    # bad shapes, Hv % Hk != 0, L < 1
 def group_norm_statistics(x, num_groups: int, eps: float)
+    # (mean, rstd) [N, G] float32 of `x` [N, C, ...] over each group: the first pass of an exact tiled group norm, over
+    # the WHOLE input, without its normalised tensor
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd)
+    # the second pass: the outputs of a group norm for a slice `x`, given the whole input's statistics
 # nbxtensor.random
 SeededDrawStream, seeded_gaussian, draw_from_probabilities, draw_from_masked_logits, apply_repetition_penalty
 pinned_seed, pinned_normal
@@ -1224,7 +1247,11 @@ VALID_KV_QUANT_MODES: tuple   # what `kv_quant` may be: "none", "int8", "int4_as
 arena_layout, tensor_nbytes, keys_seq_major, one_head_per_group, held_ids, chunk_rows
 host_memory_state, oom_advice
 # nbxtensor.tuning (batch 3)
-arch_fingerprint, launch_keys, tiling_sizes, certified, matrix_unit, OperandSpec
+arch_fingerprint, launch_keys, tiling_sizes, certified, OperandSpec
+def matrix_unit(*args, **kwargs)
+    # (vendor_profile=None) -> dict: the profile's `matrix_unit` (shape, operand and accumulator dtypes, measured tiles),
+    # `{}` when it declares none; a unit, dtype or tile the library has no kernel for refused by name (ValueError).
+    # `vendor_profile`: a profile to read (a planner's, for another device); None: the profile in force
 # nbxtensor.device (batch 3)
 set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device_cache
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
@@ -1242,13 +1269,19 @@ def bind_hardware_file(file_or_dict, *, exact: bool = True)           # Context 
 def without_matrix_unit() -> "Iterator[None]"                           # Context manager temporarily suppressing the active matrix unit.
 class SdpaMathBudget(NamedTuple)                                      # Chunked math-attention budget: (scores_budget_bytes, min_chunk_rows, max_chunks).
 def sdpa_math_budget(device_idx: Optional[int] = None) -> "SdpaMathBudget"  # Return the SDPA math-attention budget for device_idx (or current device).
-def certified.entries(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner=None) -> "Optional[Dict[str, Dict]]"  # Return the certified entries dict for (vendor, profile, kernel_qual, dtype), or None when absent.
-def certified.variant_slot(memory_class: int) -> "str"                # Return the certified variant slot name for a VRAM memory class.
-def autotune_cache.artifact_path() -> "Optional[Path]"                # Return the Path of the process replay artifact, or None when unavailable.
 # nbxtensor.nn.functional (batch 4)
-TileBlend, tile_starts, tile_window, add_inplace, make_upsample_proxy_interceptor
-BroadcastClonePyroxy, FusionUpsampleProxy, pair, ChainSentinel, resolve_chain_weights
-band_streamed_chain, l2_normalize, axis_slices
+def tile_starts(extent: int, tile: int, stride: int) -> list
+    # every tile's start along one axis: 0, stride, ... while a whole tile fits, then one flush with the far edge
+def tile_window(*args, **kwargs)
+    # (x, starts, sizes): the tile at `starts` on the trailing axes, its two trailing axes edge-replicated up to `sizes`,
+    # contiguous
+def pair(value)              # (h, w) of a convolution argument given as one int or a pair
+def add_inplace(dst, src)    # `src` added into `dst`
+def l2_normalize(x)          # each row of a host array to unit L2 norm; a zero row refused by name
+def make_upsample_proxy_interceptor(*args, **kwargs)
+    # an interceptor that turns an upsample into a FusionUpsampleProxy: no compute, the upsampled tensor never allocated
+def resolve_chain_weights(*args, **kwargs)   # (chain_spec, dag, weights): the weight tensors each op of a chain needs
+def band_streamed_chain(*args, **kwargs)     # a residual chain run in bands over its spatial axis
 def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> "tuple"  # Validate and return (B, L, Hk, Hv, dk, dv) for the serial scan.
 def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype)  # Validate and return the resolved compute DType for the serial scan.
 def gated_delta_rule_scan(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)  # Run the serial gated-delta-rule scan directly and return (o, state_out).
@@ -1257,12 +1290,13 @@ install_help, cpu_backend, metal_backend, backend_floor, level_zero, device_name
 process_memory, device_measure, install_metal, runtime
 # nbxtensor.memory (batch 4)
 shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, pool_simulate
-# nbxtensor.dtype & nbxtensor (batch 4)
-constant_load_dtype, contraction_accumulator_bytes, shape
-# batch 5 (final 8 engine doors)
-cpu_blas, host_measure, frozen_plan, install_launcher, conv3d_chunked, STORAGE_LEAVES, cold_read_gbps, evict
-# top-level & memory submodules
-device, kernel_names, chunk_rule, paged_kv, policy, safetensors
+chunk_rule, paged_kv
+# nbxtensor.dtype (batch 4)
+constant_load_dtype, contraction_accumulator_bytes, policy
+# nbxtensor.io (batch 4)
+safetensors
+# nbxtensor
+kernel_names, shape, device
 ```
 
 #### `nbxtensor.errors`
@@ -1419,51 +1453,20 @@ Both engine branches read this module; the engine keeps no reader of its own (it
 ```python
 class DType(IntEnum):        # values frozen; new members are appended, never renumbered
     float16 = 0; bfloat16 = 1; float32 = 2; float64 = 3
-    int8 = 4; int16 = 5; int32 = 6; int64 = 7; uint8 = 8; bool = 9
+    int8 = 4; int16 = 5; int32 = 6; int64 = 7; uint8 = 8; bool_ = 9
     complex64 = 10; complex128 = 11
     # appended in M2 from the table: uint16 = 12, uint32 = 13, uint64 = 14,
     # float8_e4m3fn = 15, float8_e5m2 = 16
-
-def dtype(name: str) -> DType            # canonical name or a table alias ("fp16", "bf16", "int1"); else ValueError naming the table
-def name(dt: DType) -> str               # "float16" … ; `bool`, never `bool_`
-def itemsize(dt: DType) -> int           # bytes per element (triton/itemsize.py:80 itemsize)
-def is_floating(dt: DType) -> bool       # nbx_tensor.py:240 _FLOATING_DTYPES
-def is_complex(dt: DType) -> bool        # nbx_tensor.py:303
-def key_name(dt: DType) -> str           # the launch-key spelling ("fp16"); launch_keys.py:49 tag
-def from_safetensors(code: str) -> DType # itemsize.py from_safetensors
-def storage_dtype(dt: DType, stores_fp64: bool) -> DType   # itemsize.py storage_dtype (the table's without_fp64)
-def representation_bytes(enc: str, numel: int, split: bool = False) -> int  # dense, hi+lo split, packed (itemsize.py)
-def finite_max(dt: DType) -> float       # triton/dtype.py:136 _HALF_MAX, extended to every floating dtype from the table
-def saturate(value: float, dt: DType) -> float    # triton/dtype.py:139 saturate_scalar
-def promote(dts: Sequence[DType]) -> DType        # the ONE promotion rule (below)
-def accumulator(dt: DType) -> DType      # triton/dtype.py:280 contraction_accumulator_dtype
 ```
 
-**Promotion.** Today there are two rules. `TritonDtypeEngine._wrap_promote` (triton/dtype.py:1069) takes
-the widest floating input, but only when that input is wider than 2 bytes. `wrappers._promote_int_unary`
-(kernels/wrappers.py:944) turns an integer or bool input of a float-math unary into float32. The v1
-`promote(dts)` keeps both and nothing else:
+Its functions are the entries of `nbxtensor.dtype` above (`parse_dtype`, `canonical_name`, `kind`, `finfo`,
+`known_dtypes`) and of `nbxtensor.dtype.itemsize` below (`itemsize`, `from_safetensors`, `storage_dtype`,
+`representation_bytes`, `finite_max`).
 
-- floats present and the widest is wider than 2 bytes: return that widest float;
-- floats present, all 2 bytes wide: no change (the AMP policy chooses);
-- no float present and the op is float-math: float32.
+**Promotion.** The rule is `nbxtensor.dtype.promotion`'s (below). Whether an op is float-math stays policy, held by the
+engine's AMP op sets.
 
-Whether an op is float-math stays policy, held by the engine's AMP op sets. The library takes it as an
-argument: `promote(dts, float_math: bool)`.
-
-**Host conversions: `nbxtensor.dtype.convert`, one module in place of three copies.** The three copies
-today are nbx_tensor.py:245,276, kernels/autotune_certify.py:269,302 and triton/weight_loader.py:110.
-
-```python
-def f32_to_bf16_bits(a: np.ndarray, *, chunk_bytes: int) -> np.ndarray   # round to nearest, ties to even; NaN stays a quiet NaN (nbx_tensor.py:276 = autotune_certify.py:269)
-def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray                     # exact widening (autotune_certify.py:302; the void-carrier decode of nbx_tensor.py:245 becomes a view to uint16 at the call)
-def bf16_bits_to_f16(bits: np.ndarray, *, workers: int) -> np.ndarray     # weight_loader.py:110, the parallelism an argument instead of the loader's global pool
-```
-
-`chunk_bytes` is the certifier's streaming chunk, which kept the 14 GB guard from firing on CogVideoX
-(autotune_certify.py:278). `workers` is the loader's split. Both become arguments, so neither leaves a
-module-global pool behind. The device-side bf16 to fp16 kernel (weight_loader.py:456
-`_bf16_to_fp16_inplace`) becomes `astype` on a tensor viewed over the same buffer (section 4).
+**Host conversions** between bfloat16 patterns and float32 or float16 are one module, `nbxtensor.dtype.convert` (below).
 
 ### `nbxtensor.dtype.promotion`: the Array API's promotion (DESIGN rule 13)
 
@@ -1527,7 +1530,7 @@ def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, 
 def tied_params(weights: dict) -> frozenset                    # the tied entries (a loader need not read them)
 def weight_bytes(*tables) -> int                               # the tables' bytes, each allocation once: a tie 0
     # while its source is loaded, the arenas its alias keeps counted once (capacity) after the source's release
-TiedWeightsRefused                                                # a tie refused by name (ValueError)
+# a tie refused by name: `nbxtensor.errors.TiedWeightsRefused` (ValueError)
 def pool_enabled() -> bool                                      # pool.parks_freed_blocks
 def pool_parked_cap_bytes(vendor, architecture, total_bytes) -> int   # pool.parked_cap_bytes
 def pool_fit_slack(vendor, architecture) -> float              # pool.fit_slack
@@ -1543,9 +1546,9 @@ def bytes_peak(device_idx=None) -> int               # highest live bytes on a d
 def reset_bytes_peak(device_idx=None) -> None                  # restart that peak from the live bytes (None: every device)
 def driver_bytes_peak() -> Optional[int]                       # the most one device held at once since the start
 def host_pinned_allocated() -> int                             # live pinned host bytes
-def release_cached(device=None) -> int                                  # the pool's parked blocks given back; bytes freed
-def empty_cache(device=None) -> int                            # the same for one device (a Device or an ordinal; None:
-    # every device); 0 with the pool off; a "cpu" Device refused (DeviceNotNamed) naming release_host_pinned
+def release_cached(device=None) -> int                        # the pool's parked blocks given back, on one device (a
+    # Device or an ordinal) or every device (None); the bytes freed, 0 with the pool off; a "cpu" Device refused
+    # (DeviceNotNamed) naming release_host_pinned
 def stats(device=None) -> AllocatorStats                       # the counters above for one device in one record
 @dataclass(frozen=True)
 class AllocatorStats:   # device: Optional[int]; live; peak (since reset_bytes_peak); pool_cached (in live);
@@ -1676,8 +1679,6 @@ class BlockRatchet(prefetcher: LayerPrefetcher, host_blocks: Mapping[int, Mappin
 
 ```python
 class DeviceAllocator   # one device's allocator: its pool, its streams, what it holds and what it gives back
-class ExtentImpossible(RuntimeError)
-    # An op would produce a tensor with an extent that cannot exist (<= 0 where the op defines a length, or a rank the op does not produce).
 class AllocatorInterceptor
     # What stands in front of the allocator's five device operations (allocate, free, copy, set, synchronise) while installed.
 DeviceAllocator.pool_cached_bytes(device_idx=None) -> int   # bytes parked in the pool's free blocks (None: every device)
@@ -2105,7 +2106,6 @@ class StepStabilizer(state, label)
     # one per sequence on the slab interceptor `state`; tick(dev_idx) at each run's start: runs 1-2 pass through,
     # run 3 measures the bytes the step carves (banked at the next tick of any sequence), runs 4+ carve from its
     # recycled StepSlab (StepSlab.for_carved), put in force as state.stab_slab; runs, total, slab
-SAY_AT_RUN    # the run whose carve sequence is compared with the previous one, once, at debug level
 ```
 
 ### `nbxtensor.ops.tiling_sizes`: the sizes the tiled and chunked paths cut by (the tiling table in force: `ops.tiling_policy`)
@@ -2174,67 +2174,6 @@ PAGED_DECODE_TILE_CANDIDATES: tuple
     # from the largest holds a whole number of tiles of every candidate
 ```
 
-### `nbxtensor.ops.axis_slices`: one axis read and written a slice at a time (the stitch of a run in slices)
-
-```python
-def take_slice(x, axis: int, total: int, inner: int | None, start: int, length: int)
-    # rows [start, start+length) of `axis` split as the view (P, total, inner), contiguous; only the slice is copied
-def take_slice_cyclic(x, axis, total, inner, start, length)   # the same, rows taken modulo `total`
-def put_slice(full, part, axis, total, inner, start, length) -> None   # a slice's output written into the whole
-def whole_shape(part_shape, axis, total, length) -> tuple[int, ...]
-def own(x, dtype=None)                  # a copy the next run cannot overwrite, in `dtype` when given
-def accumulate(acc, part, dtype)        # partials summed in the accumulator dtype (acc None at the first slice)
-def store(acc, dtype)                   # the sum stored once in the output's dtype
-```
-
-Written over the methods a tensor shares with torch's: a Tensor, or the tensor of an engine whose library is torch.
-
-### `nbxtensor.ops.tiles`: a tensor computed tile by tile: windows read, results crossfaded
-
-```python
-def crossfade_ramp(n: int, before: int, after: int) -> np.ndarray
-    # float32 weights along one axis: 1 inside, (i + 0.5) / overlap across each overlap (two tiles sum to 1)
-def tile_starts(extent: int, tile: int, stride: int) -> List[int]
-    # every tile's start along one axis: 0, stride, ... while a whole tile fits, then one flush with the far edge
-def tile_window(x, starts, sizes)
-    # the Tensor tile at `starts` on the trailing axes, its two trailing axes edge-replicated up to `sizes`, contiguous
-class TileBlend(like, out_shape, weight_shape, axes)   # axes: (axis, every tile's output start, a tile's length)
-    add(result, index)    # one tile's result crossfaded into the whole at its position index along each axis
-    result()              # the weighted sum divided by the summed weights
-```
-
-The caller decides where the tiles sit; `TileBlend` calls only methods a tensor shares with torch's.
-
-### `nbxtensor.ops.inplace`: an element-wise activation written into the buffer it reads
-
-```python
-INPLACE_SAFE: frozenset   # leaky_relu, relu, silu, gelu, hardswish, elu, mish: matched-offset kernels
-def unary_(name: str, x, *args, min_bytes: int, **kwargs)
-    # the activation of x written INTO x when x holds >= min_bytes and is contiguous, a new tensor otherwise; a name
-    # outside INPLACE_SAFE: ValueError. Its in-place add twin: elementwise_wrappers.add_inplace_nbx
-```
-
-### `nbxtensor.ops.token_bitmask`: a token bitmask applied to a decode step's logits (constrained decoding)
-
-```python
-def apply_token_bitmask(logits, bitmask) -> None
-    # fp32 [rows, vocab] logits: every token whose bit is clear (bit v % 32 of int32 word v // 32, the layout
-    # llguidance and XGrammar fill) set to -inf in place; a mask of another shape, or allowing no token, refused by name
-def bitmask_words(vocab) -> int
-    # ceil(vocab / 32)
-def token_bitmask(allowed, vocab) -> np.ndarray
-    # the [1, ceil(vocab / 32)] int32 mask allowing exactly `allowed`
-```
-
-### `nbxtensor.ops.token_filters`: a sampler's filters on a decode step's device row
-
-```python
-def penalize_repeats(logits, seen_ids, penalty)    # every seen id's logit / penalty when > 0, x penalty otherwise;
-                                                   # in place (computed in float32), returned
-def outside_nucleus(cumulative, top_p)             # bool mask over descending probabilities' running sums: True where
-                                                   # the sum before the token exceeds top_p (the first token never)
-```
-
 ### `nbxtensor.inspection`: a tensor's values read on the host for a diagnostic
 
 ```python
@@ -2253,384 +2192,7 @@ def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
 def values_at(t, positions) -> list[float]
     # the values at row-major flat positions, each element read alone after a device synchronisation
 def label(t) -> str
-    # a tensor as a diagnostic line names it: shape, dtype, device and object id ("-" when None)
-def label(t) -> str
     # shape, dtype, device and the object's id, for a diagnostic line ("-" for None): never the tensor's address
-```
-
-### `nbxtensor.ops.fused_upsample_conv`: a convolution streamed in bands of output rows
-
-```python
-def tiled_conv2d(x, weight, bias, sh, sw, pad_h, pad_w, dh, dw, groups, tile_factor) -> Tensor
-    # conv2d computed in `tile_factor` bands of output rows, each band reading its halo rows (zero padding only at
-    # the image's edges): the bytes of one conv2d, with the peak of one band
-def tiled_upsample_conv2d(x_or_proxy, weight, bias, stride, padding, dilation, transposed, output_padding,
-                          groups, tile_factor) -> Tensor
-    # the same over a nearest upsample fused in (`FusionUpsampleProxy`): the upsampled input is never materialised
-def pair(v) -> tuple           # (h, w) of a convolution argument given as one int or a pair
-```
-
-### `nbxtensor.ops.elementwise_wrappers`: element-wise ops on Tensor (activations, unary and binary arithmetic, comparisons, bitwise and logical, interpolation)
-
-`nbxtensor.ops.elementwise_wrappers`
-
-```python
-def begin_run()
-    # A Triton sequence's run begins
-def relu(x, out=None)
-def silu(x, out=None)
-def gelu(x, approximate: str='none', out=None)
-def sigmoid_wrapper(x)
-def tanh_wrapper(x)
-def hardsigmoid(x)
-def hardswish(x, out=None)
-def leaky_relu(x, negative_slope: float=0.01, out=None)
-def prelu_wrapper(x, weight)
-def prelu_kernel_wrapper(x, weight)
-def elu(x, alpha: float=1.0, out=None)
-def mish(x, out=None)
-def selu_wrapper(x)
-def neg(x)
-def exp(x)
-def sin(x)
-def cos(x)
-def rsqrt(x)
-def sqrt_wrapper(x)
-def abs_wrapper(x)
-def log_wrapper(x)
-def log2_wrapper(x)
-def log10_wrapper(x)
-def reciprocal(x)
-def pow_wrapper(x, exponent)
-def clamp(x, min_val=None, max_val=None)
-def erf(x)
-def floor_wrapper(x)
-def ceil_wrapper(x)
-def floor_divide_wrapper(a, b)
-    # aten::floor_divide: floor(a / b), result in a's dtype.
-def round_wrapper(x, *, decimals: int=0)
-def trunc_wrapper(x)
-def add_inplace_nbx(target, other, alpha: float=1.0)
-    # In-place element-wise add
-def mul(a, b)
-def div(a, b, rounding_mode=None)
-def rsub(a, b)
-    # Reverse subtraction
-def maximum_wrapper(a, b)
-def minimum_wrapper(a, b)
-def gt(a, b)
-def ge(a, b)
-def lt(a, b)
-def eq(a, b)
-def ne(a, b)
-def isin_wrapper(elements, test_elements, *, invert: bool=False, assume_unique: bool=False)
-    # aten::isin: elementwise membership test.
-def invoke_silu_and_mul(input_tensor, M, N)
-    # Launch fused SwiGLU kernel
-def swiglu_fused_wrapper(gate, up)
-    # Fused SwiGLU with split gate/up tensors
-def rope_fused_wrapper(q_raw, k_raw, cos, sin)
-    # Fused RoPE (Liger-style rotate_half): applies to Q and K in one launch.
-def bf16_to_fp16_gpu(src: Tensor, out: 'Tensor | None'=None)
-    # bfloat16 patterns (a 2-byte integer tensor holding the raw bits) to float16 on the device
-def glu_wrapper(x, dim: int=-1, act_func: str='sigmoid')
-    # Gated Linear Unit
-def le(a, b)
-def softplus_wrapper(x, beta: float=1.0, threshold: float=20.0)
-def remainder_wrapper(a, b)
-    # Remainder (modulo)
-def exp2_wrapper(x)
-def tan_wrapper(x)
-def celu_wrapper(x, alpha: float=1.0)
-def log_sigmoid_wrapper(x)
-def isfinite_wrapper(x)
-def isinf_wrapper(x)
-def isnan_wrapper(x)
-def nan_to_num_wrapper(x, nan: float=0.0, posinf: float=3.4028235e+38, neginf: float=-3.4028235e+38, inplace: bool=False)
-    # `inplace`
-def threshold_wrapper(x, threshold: float, value: float)
-def addcdiv_wrapper(input, tensor1, tensor2, value: float=1.0)
-    # result = input + value * (tensor1 / tensor2)
-def addcmul_wrapper(input, tensor1, tensor2, value: float=1.0)
-    # result = input + value * tensor1 * tensor2
-def bitwise_and_wrapper(a, b)
-def bitwise_or_wrapper(a, b)
-def bitwise_not_wrapper(x)
-def logical_and_wrapper(a, b)
-def logical_or_wrapper(a, b)
-def logical_not_wrapper(x)
-def lerp_wrapper(input, end, weight)
-    # Linear interpolation
-def min_wrapper(x, dim=None, keepdim=False)
-    # Min reduction.
-def max_wrapper(x, dim=None, keepdim=False)
-    # Max reduction.
-def bincount_wrapper(x, weights=None, minlength: int=0)
-    # Bincount via CPU numpy (input is small 1D int tensor from MoE routing).
-def sort_wrapper(x, dim: int=-1, descending: bool=False, stable: bool=False)
-    # Sort via Triton radix sort.
-def logical_xor_wrapper(a, b)
-def bitwise_left_shift_wrapper(a, b)
-def bitwise_right_shift_wrapper(a, b)
-def addr_wrapper(input, vec1, vec2, beta: float=1.0, alpha: float=1.0)
-    # Outer product add
-def clamp_min_wrapper(x, min_val)
-    # Clamp minimum
-def topk_wrapper(x, k: int, dim: int=-1, largest: bool=True, sorted: bool=True)
-    # Top-k via 2-stage Triton pipeline.
-def trace_wrapper(x)
-    # Sum of diagonal elements.
-def bernoulli_wrapper(x, p=None, *, generator=None)
-    # bernoulli(tensor) → 0/1 values based on probabilities.
-def fold_wrapper(*args, **kwargs)
-    # fold: NOT YET IMPLEMENTED in Triton.
-def clear_bias_caches()
-    # Evict the module-global attention bias caches.
-def angle_wrapper(x)
-    # angle(complex_tensor) → atan2(imag, real).
-def complex_wrapper(real, imag)
-    # complex(real, imag) → complex64 tensor (interleaved [real, imag] pairs).
-def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1, dropout=0.0, train=False, bidirectional=False, batch_first=False)
-    # Triton-pure aten::lstm.
-```
-
-### `nbxtensor.ops.shape_wrappers`
-
-`nbxtensor.ops.shape_wrappers`
-
-```python
-def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0, padding_mode=0, align_corners=False)
-    # aten::grid_sampler_2d: pure Triton 2D grid sampler.
-def copy_to(x, dtype: object)
-def upsample_nearest1d_wrapper(x, output_size, scales=None)
-    # Upsample nearest 1D via 2D
-def upsample_nearest2d_wrapper(x, output_size, scales_h=None, scales_w=None)
-    # Upsample nearest 2D.
-def triu_wrapper(x, diagonal: int=0)
-    # Upper triangular.
-def tril_wrapper(x, diagonal: int=0)
-    # Lower triangular.
-def roll_wrapper(x, shifts, dims=None)
-    # Circular shift along given dim(s): `torch.roll` semantics.
-def flip_wrapper(x, dims)
-    # Reverse elements along the given dimension(s).
-def broadcast_tensors_wrapper(*tensors)
-    # aten::broadcast_tensors(Tensor[] tensors) -> Tensor[].
-def pixel_shuffle_wrapper(x, upscale_factor: int)
-    # Pixel shuffle
-def pixel_unshuffle_wrapper(x, downscale_factor: int)
-    # Pixel unshuffle
-def upsample_nearest3d_wrapper(x, output_size, scales_d=None, scales_h=None, scales_w=None)
-    # Upsample nearest 3D
-def repeat_interleave_self_int_wrapper(inp, repeats: int, dim: int=0, output_size: int=None)
-    # repeat_interleave with scalar repeats
-def repeat_interleave_tensor_wrapper(repeats, output_size: int=None)
-    # repeat_interleave with tensor repeats
-def repeat_interleave_self_tensor_wrapper(inp, repeats, dim: int=0, output_size: int=None)
-    # repeat_interleave with tensor repeats applied to input.
-def repeat_interleave_wrapper(*args, **kwargs)
-    # aten::repeat_interleave dispatcher: routes by args, since the bare op_type cannot distinguish the overloads
-def constant_pad_nd_wrapper(x, pad_list, value: float=0.0)
-    # constant_pad_nd via Triton kernel.
-def pad_wrapper(x, pad_list, mode: str='constant', value: float=0.0)
-    # F.pad via Triton: routes by mode + padded-dim count (len(pad_list)//2).
-def reflection_pad1d_wrapper(x, pad_list)
-    # Reflection pad 1D: `F.pad(mode='reflect')` on the last dim.
-def reflection_pad2d_wrapper(x, pad_list)
-    # Reflection pad 2D: `F.pad(mode='reflect')` semantics.
-def reflection_pad3d_wrapper(x, pad_list)
-    # Reflection pad 3D (last three dims): F.pad(mode='reflect').
-def replication_pad1d_wrapper(x, pad_list)
-    # Replication pad 1D (last dim): F.pad(mode='replicate'), one pass (`_replication_pad_last`).
-def replication_pad2d_wrapper(x, pad_list)
-    # Replication pad 2D (last two dims): F.pad(mode='replicate'), one pass (`_replication_pad_last`).
-def replication_pad3d_wrapper(x, pad_list)
-    # Replication pad 3D (last three dims): F.pad(mode='replicate'), one pass (`_replication_pad_last`).
-def interpolate_wrapper(x, size=None, scale_factor=None, mode: str='nearest', align_corners=None, **kwargs)
-    # F.interpolate via Triton upsample kernels.
-```
-
-### `nbxtensor.ops.linalg_wrappers`
-
-`nbxtensor.ops.linalg_wrappers`
-
-```python
-def mm(a, b, out_dtype=None, *, _epilogue: int=0, contract_half: bool=False)
-    # Matrix multiplication
-def bmm(a, b, out_dtype=None, *, allow_strided_b: bool=False, _epilogue: int=0, contract_half: bool=False)
-    # Batched matrix multiplication
-def matmul_wrapper(a, b)
-    # General matmul dispatcher
-def linear_wrapper(input, weight, bias=None)
-    # aten::linear: y = input @ weight.T + bias.
-def addmm(bias, a, b, out_dtype=None, *, beta: float=1.0, alpha: float=1.0, _epilogue: int=0, contract_half: bool=False)
-    # C = beta * bias + alpha * (A @ B).
-def mm_epilogue_wrapper(a, b, epilogue: str='silu', approximate: str='none')
-    # custom::mm_epilogue: aten::mm fused with a unary elementwise epilogue (fusion_vertical pass, EXACT gate).
-def addmm_epilogue_wrapper(bias, a, b, beta: float=1.0, alpha: float=1.0, epilogue: str='silu', approximate: str='none')
-    # custom::addmm_epilogue: aten::addmm fused with a unary elementwise epilogue (fusion_vertical pass, EXACT gate).
-def dot_wrapper(x, y)
-    # Dot product
-def mv_wrapper(mat, vec)
-    # Matrix-vector multiply
-def baddbmm_wrapper(input, batch1, batch2, out_dtype=None, *, beta: float=1.0, alpha: float=1.0)
-    # Batched addmm
-def addmv_wrapper(input, mat, vec, beta: float=1.0, alpha: float=1.0)
-    # Matrix-vector with bias
-def upsample_bilinear2d_wrapper(x, output_size, align_corners=False, scales_h=None, scales_w=None)
-    # Bilinear upsampling.
-def upsample_linear1d_wrapper(x, output_size, align_corners: bool=False, scales=None)
-    # upsample_linear1d via bilinear2d
-def mm_cost(a, b, epilogue: int=0, native_bf16=None, force_accum=None, contract_half=None)
-    # `mm` on `a` [M, K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order
-def matrix_unit_runs(tuner, args, kwargs)
-    # (tile, run) for each matrix-unit tile the profile declares for a matmul_kernel / addmm_kernel launch the rule
-    # gives to the unit: each run writes the launch's output on the unit, for a certifier to prove and time (the unit is
-    # the rule's, never the faster of two routes)
-def addmm_cost(bias, a, b, epilogue: int=0, native_bf16=None, force_accum=None, contract_half=None)
-    # `addmm` on `bias` ([N], [1, N] or [M, N]), `a` [..., K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order
-def bmm_cost(a, b, allow_strided_b: bool=False, native_bf16=None, force_accum=None, contract_half=None, unit=None)
-    # `bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s)
-```
-
-### `nbxtensor.ops.conv_wrappers`
-
-`nbxtensor.ops.conv_wrappers`
-
-```python
-def conv_transpose_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1, output_padding=0, groups=1)
-    # Transposed convolution: aten::convolution(transposed=True).
-def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1, transposed=False, output_padding=0, groups=1, *args, **kwargs)
-    # A 3-D convolution the caller's plan chunks (op-level tiling, `conv3d_chunks`)
-def conv2d_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1, transposed=False, output_padding=0, groups=1, out=None)
-    # Convolution forward.
-def conv1d_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1, groups=1)
-    # Conv1D via conv2d with unsqueeze.
-def causal_conv1d_wrapper(x, weight, bias=None, state=None)
-    # The causal depthwise convolution over the sequence, with its state: (y, state_out); state = the last taps-1 input columns [B, C, K-1] at x's dtype.
-def conv_transpose1d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
-    # aten::conv_transpose1d: 1D transposed convolution.
-def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1)
-    # aten::conv_transpose2d: 2D transposed convolution.
-def avg_pool1d_wrapper(x, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True)
-    # Average pooling 1D forward over [N, C, L] or [C, L] by delegating to avg_pool2d_wrapper.
-def avg_pool2d_wrapper(x, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
-    # Average pooling 2D forward.
-def max_pool2d_wrapper(x, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
-    # Max pooling 2D forward.
-def max_pool3d_with_indices_wrapper(x, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False)
-    # Max pooling 3D forward: aten::max_pool3d_with_indices.
-def max_pool3d_wrapper(x, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False)
-    # aten::max_pool3d: values-only variant.
-def adaptive_avg_pool2d_wrapper(x, output_size)
-    # Adaptive average pooling 2D.
-def conv_depthwise2d_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1)
-    # Depthwise conv2d.
-def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step)
-    # unfold_backward (overlap-add)
-def im2col_wrapper(x, kernel_size, dilation, padding, stride)
-    # aten::im2col / nn.Unfold: sliding local blocks of an NCHW tensor.
-def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
-    # aten::col2im / nn.Fold: combine sliding local blocks into a 4D (or 3D unbatched) tensor.
-def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, out_given=False, krsc=False, unit=None, depthwise_enabled=True)
-    # `conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s)
-def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None)
-    # `_conv3d_via_conv2d` on an input `x` [B, Cin, T, H, W] and a weight `w` [Cout, Cin_g, kt, kh, kw]
-```
-
-### `nbxtensor.ops.index_wrappers`
-
-`nbxtensor.ops.index_wrappers`
-
-```python
-def where_wrapper(cond, x=None, y=None)
-def masked_fill(x, mask, value: float)
-def is_nonzero_wrapper(x)
-    # aten::is_nonzero: returns the scalar truthiness of a 1-element tensor.
-def embedding(weight, indices, padding_idx=-1, **kwargs)
-    # Embedding lookup
-def index_select_wrapper(x, dim: int, index)
-    # Index select along dimension.
-def gather_wrapper(input, dim: int, index)
-    # Gather along dimension.
-def masked_scatter_wrapper(x, mask, source)
-    # aten::masked_scatter: fill mask-True elements of `x` from the flat `source` buffer in row-major order (torch semantics).
-def scatter_wrapper(input, dim: int, index, src, *, reduce=None)
-    # Scatter
-def scatter_add_wrapper(input, dim: int, index, src)
-    # Scatter add
-def index_add_wrapper(x, dim: int, index, source, alpha: float=1.0)
-    # Index add
-def nonzero_wrapper(x)
-    # aten::nonzero: int64 [count, x.ndim], the coordinates of every non-zero element, row-major.
-def nonzero_1d_wrapper(mask, expected=None)
-    # Ascending int64 indices of the True elements of a 1-D mask.
-def bucketize_wrapper(x, boundaries, out_int32: bool=False, right: bool=False)
-    # aten::bucketize.Tensor: per-element boundary index (linear scan kernel, kernels/ops/bucketize.py).
-def index_put_wrapper(x, indices, values, accumulate: bool=False)
-    # aten::index_put / index_put_: scatter-write `values` into `x`.
-```
-
-### `nbxtensor.ops.reduction_wrappers`
-
-`nbxtensor.ops.reduction_wrappers`
-
-```python
-def mean_wrapper(x, dim=None, keepdim=False, dtype=None)
-    # Mean reduction.
-def sum_wrapper(x, dim=None, keepdim=False, dtype=None)
-    # Sum reduction.
-def amax_wrapper(x, dim=None, keepdim=False)
-    # Max reduction (one dim, a 1-elem list, or an arbitrary list of dims).
-def argmax_wrapper(x, dim=None, keepdim=False)
-    # Argmax reduction.
-def argmin_wrapper(x, dim=None, keepdim=False)
-    # Argmin reduction.
-def cumsum_wrapper(x, dim: int=0, dtype=None)
-    # Cumulative sum along dimension.
-def all_wrapper(x, dim=None, keepdim=False)
-    # Test if all elements are non-zero.
-def any_wrapper(x, dim=None, keepdim=False)
-    # Test if any element is non-zero.
-def prod_wrapper(x, dim=None, keepdim=False, dtype=None)
-    # Product reduction.
-def std_wrapper(x, dim=None, correction=1, keepdim=False)
-    # Standard deviation.
-def var_wrapper(x, dim=None, correction=1, keepdim=False)
-    # Variance.
-def scatter_reduce_wrapper(input, dim: int, index, src, reduce: str, include_self: bool=True)
-    # scatter_reduce
-```
-
-### `nbxtensor.ops.norm_wrappers`
-
-`nbxtensor.ops.norm_wrappers`
-
-```python
-def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-05)
-    # LayerNorm matching ATen native_layer_norm signature.
-def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-05, cudnn_enable=True)
-    # aten::layer_norm: the high-level op returns ONLY the normalized output (native_layer_norm also returns mean/rstd).
-def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None)
-    # aten::norm(self, p, dim, keepdim): Lp norm reduction over ``dim``.
-def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-05)
-    # GroupNorm.
-def native_group_norm_wrapper(input, weight, bias, N, C, HxW, num_groups, eps)
-    # Adapter for ATen's low-level `aten::native_group_norm`.
-def batch_norm_wrapper(x, weight, bias, running_mean, running_var, training: bool=False, momentum: float=0.1, eps: float=1e-05, cudnn_enabled: bool=False)
-    # BatchNorm / InstanceNorm forward (kernel from FlagGems).
-def linalg_norm_wrapper(x, ord=None, dim=None, keepdim: bool=False, dtype=None)
-    # General norm (aten::linalg_norm): defaults ord=None/'fro' to L2 vector norm.
-def vector_norm_wrapper(x, ord: float=2.0, dim=None, keepdim=False)
-    # Vector norm: dispatches by ord to L0/L1/L2/Linf/Lp kernels.
-def weight_norm_interface_wrapper(v, g, dim: int=0)
-    # Weight normalization
-def normal_wrapper(*args, generator=None, **kwargs)
-    # normal(mean, std, size) → N(mean, std) via Triton randn + transform.
-def group_norm_statistics(x, num_groups: int, eps: float)
-    # (mean, rstd) [N, G] fp32 of `x` [N, C, ...] over each group: the first pass of an exact tiled group norm (`core/strategies/tiled_norm.py`), over the WHOLE input, without its normalised tensor.
-def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd)
-    # `aten::native_group_norm`'s three outputs for a slice `x` given the whole input's statistics: the second pass
 ```
 
 ### `nbxtensor.ops.launch_keys`
@@ -2868,149 +2430,7 @@ def elementwise_launches(n_elements: int) -> List[Launch]
     # class's top (`autotune.buckets.elements`) and its two fp32 operands
 ```
 
-### `nbxtensor.ops`: the kernel modules and the remaining wrappers (each module's public kernels, launchers and helpers)
-
-`nbxtensor.ops.abs`
-
-```python
-def abs_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.adaptive_avg_pool2d`
-
-```python
-def adaptive_avg_pool2d_kernel(input_ptr, output_ptr, n_elements, IH, IW, OH, OW, stride_n, stride_c, stride_h, stride_w, BLOCK_SIZE: tl.constexpr)
-    # Adaptive average pool 2D.
-def adaptive_avg_pool2d_tiled_kernel(input_ptr, output_ptr, N, C, IH, IW, OH, OW, BLOCK_X: tl.constexpr, BLOCK_Y: tl.constexpr)
-    # Tiled variant for spatial parallelism.
-```
-
-`nbxtensor.ops.add`
-
-```python
-def add_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, alpha, BLOCK_SIZE: tl.constexpr)
-    # out = x + alpha * y (tensor + tensor)
-def add_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-    # out = x + scalar
-def add_scalar_dev_kernel(x_ptr, s_ptr, output_ptr, n_elements, alpha, BLOCK_SIZE: tl.constexpr)
-    # out = x + (s * alpha) where s is a 0-d DEVICE tensor.
-def add_bias_broadcast_kernel(x_ptr, bias_ptr, output_ptr, n_elements, feat_dim, alpha, BLOCK_SIZE: tl.constexpr)
-    # out[i] = x[i] + alpha * bias[i % feat_dim].
-```
-
-`nbxtensor.ops.addcdiv`
-
-```python
-def addcdiv_forward_kernel(input_ptr, tensor1_ptr, tensor2_ptr, output_ptr, n_elements, value, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.addcmul`
-
-```python
-def addcmul_forward_kernel(input_ptr, tensor1_ptr, tensor2_ptr, output_ptr, n_elements, value, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.addmv_op`
-
-```python
-def addmv_kernel(A_ptr, B_ptr, inp_ptr, out_ptr, N, M, N_BUCKET, M_BUCKET, alpha, beta, stride_an, stride_am, stride_bm, stride_in, stride_outn, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Matrix-vector multiply with bias
-```
-
-`nbxtensor.ops.addr`
-
-```python
-def addr_kernel(input_ptr, vec1_ptr, vec2_ptr, output_ptr, beta, alpha, M, N, stride_input_m, stride_input_n, stride_vec1, stride_vec2, stride_output_m, stride_output_n, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Outer product add
-```
-
-`nbxtensor.ops.all_reduce`
-
-```python
-def reduce_all(a, b)
-def all_kernel_mid(inp, mid, n_elements, mid_size, BLOCK_SIZE: tl.constexpr)
-    # Pass 1
-def all_kernel_result(mid, out, MID_SIZE, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def all_kernel_dim(inp, out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Check all non-zero along compressed inner dim N.
-```
-
-`nbxtensor.ops.amax`
-
-```python
-def amax_forward_kernel(input_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Max reduction over the last dimension
-```
-
-`nbxtensor.ops.any_reduce`
-
-```python
-def reduce_any(a, b)
-def any_kernel_mid(inp, mid, n_elements, mid_size, BLOCK_SIZE: tl.constexpr)
-    # Pass 1
-def any_kernel_result(mid, out, MID_SIZE, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def any_kernel_dim(inp, out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Check any non-zero along compressed inner dim N.
-```
-
-`nbxtensor.ops.arange_op`
-
-```python
-def arange_kernel(output_ptr, start, step, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Generate sequential values
-```
-
-`nbxtensor.ops.argmax`
-
-```python
-def argmax_kernel_1(inp, mid_value, mid_index, M, BLOCK_SIZE: tl.constexpr)
-def argmax_kernel_2(mid_value, mid_index, out, mid_size, BLOCK_MID: tl.constexpr)
-def argmax_kernel_inner(inp, out_index, M, N, TILE_N: tl.constexpr, ONE_TILE_PER_CTA: tl.constexpr)
-    # Argmax along the innermost (last) dimension.
-```
-
-`nbxtensor.ops.argmin`
-
-```python
-def argmin_kernel_1(inp, mid_value, mid_index, M, BLOCK_SIZE: tl.constexpr)
-def argmin_kernel_2(mid_value, mid_index, out, mid_size, BLOCK_MID: tl.constexpr)
-def argmin_kernel(inp, out_index, M, N, K, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Argmin along an arbitrary dimension.
-```
-
-`nbxtensor.ops.atan2`
-
-```python
-def atan2_kernel(y_ptr, x_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.attention_wrappers`
-
-```python
-def paged_kv_append(new, pool, slot_mapping)
-    # Write new positions into a layer's paged pool (state engine step 2, ops/paged_decode_attn.py).
-def paged_kv_gather(pool, block_table, positions, heads, dtype)
-    # A layer's K (or V) of every sequence as whole pages, contiguous [B, heads, positions, D] (a prefill chunk over a session's cache reads its keys through it)
-def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_scale, max_seq_len, q_round=None, host_partial=None, q_scale=None, k_scale=None, window=None)
-    # Decode attention (one query position) read through the page table: the vector split-KV kernel of ops/decode_attn_vec.py on paged K / V, merged by the fixed-order `flash_decode_reduce_kernel`; host_partial (acc, m, l) of spilled positions joins as the last split. window: the row at position p reads the keys p - window < k <= p (None: every key).
-def host_decode_partial(q, k, v, n_tokens, groups, scale)   # nbxtensor.ops.host_decode_partial
-    # the split kernel's partial (unnormalised acc, max m, sum l, natural exp, float32) over host positions k / v
-    # [H_kv, positions, D] float32 for query rows q [H, D]; an empty part neutral (m -inf, l 0)
-def merge_partials(parts)   # nbxtensor.ops.host_decode_partial
-    # the reduce's fixed-order log-sum-exp combine on the host: [H, D_v]
-def decode_reduce(opart, mpart, lpart, out)
-    # The fixed-order combine of a split decode (`flash_decode_reduce_kernel`), one program per query row; its warps are the key's certified configuration
-def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half=None, unit=None)
-    # `_math_attention` on q [B, H, Tq, D], k [B, Hk, Tk, D], v [B, Hk, Tk, Dv] and an optional additive `mask` (`operand.Spec`s
-def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half=None, unit=None)
-    # `_math_attention_chunked`
-def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int
-    # the fewest heads (a power of two, batch 1) with which the wrapper's route takes the flash at these lengths
-```
-
-`nbxtensor.ops.autotune_settings`
+### `nbxtensor.ops.autotune_settings`
 
 ```python
 def miss_explainer()
@@ -3024,1021 +2444,7 @@ def set_miss_explainer(explain) -> None
     # to come from, appended to the refusal; None removes it
 ```
 
-`nbxtensor.ops.avg_pool2d`
-
-```python
-def avg_pool2d_forward_kernel(input_ptr, output_ptr, in_stride_n, in_stride_c, in_stride_h, in_stride_w, in_c, in_h, in_w, out_h, out_w, kernel_h: tl.constexpr, kernel_w: tl.constexpr, stride_h: tl.constexpr, stride_w: tl.constexpr, padding_h: tl.constexpr, padding_w: tl.constexpr, dilation_h: tl.constexpr, dilation_w: tl.constexpr, COUNT_INCLUDE_PAD: tl.constexpr, divisor_override, BLOCK_H: tl.constexpr, BLOCK_W: tl.constexpr)
-```
-
-`nbxtensor.ops.baddbmm_op`
-
-```python
-def baddbmm_kernel(A_ptr, B_ptr, out_ptr, bias_ptr, alpha, beta, M, N, K, M_BUCKET, N_BUCKET, K_BUCKET, stride_ab, stride_am, stride_ak, stride_bb, stride_bk, stride_bn, stride_ob, stride_om, stride_on, bias_batch_stride, bias_m_stride, bias_n_stride, IEEE_PRECISION: tl.constexpr=False, PROMOTE_B: tl.constexpr=False, HAS_BIAS: tl.constexpr=True, BLOCK_M: tl.constexpr=64, BLOCK_N: tl.constexpr=64, BLOCK_K: tl.constexpr=32, GROUP_M: tl.constexpr=8)
-    # out[b] = beta*bias[b] + alpha*(A[b] @ B[b]) (HAS_BIAS=True) out[b] = A[b] @ B[b] (HAS_BIAS=False)
-```
-
-`nbxtensor.ops.batch_norm`
-
-```python
-def batch_norm_forward_kernel(input_pointer, weight_pointer, bias_pointer, mean_pointer, inv_std_pointer, output_pointer, running_mean_pointer, running_var_pointer, batch_dim, spatial_dim, input_batch_stride, input_feat_stride, input_spatial_stride, output_batch_stride, output_feat_stride, output_spatial_stride, momentum, eps, is_train: tl.constexpr, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-```
-
-`nbxtensor.ops.binary_strided`
-
-```python
-def add_strided_nd_kernel(x_ptr, y_ptr, output_ptr, n_elements, alpha, shape_ptr, x_stride_ptr, y_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x + alpha * y, x and y read by their strides, out contiguous.
-def mul_strided_nd_kernel(x_ptr, y_ptr, output_ptr, n_elements, shape_ptr, x_stride_ptr, y_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x * y, x and y read by their strides, out contiguous.
-def sub_strided_nd_kernel(x_ptr, y_ptr, output_ptr, n_elements, alpha, shape_ptr, x_stride_ptr, y_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x - alpha * y, x and y read by their strides, out contiguous.
-def div_strided_nd_kernel(x_ptr, y_ptr, output_ptr, n_elements, shape_ptr, x_stride_ptr, y_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x / y, x and y read by their strides, out contiguous.
-def add_scalar_strided_nd_kernel(x_ptr, output_ptr, n_elements, scalar, shape_ptr, x_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x + scalar, x read by its strides, out contiguous (add_scalar_kernel's expression).
-def mul_scalar_strided_nd_kernel(x_ptr, output_ptr, n_elements, scalar, shape_ptr, x_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr)
-    # out = x * scalar, x read by its strides, out contiguous (mul_scalar_kernel's expression).
-```
-
-`nbxtensor.ops.bitwise_and`
-
-```python
-def bitwise_and_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.bitwise_left_shift`
-
-```python
-def bitwise_left_shift_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Bitwise left shift
-def bitwise_left_shift_scalar_kernel(x_ptr, output_ptr, n_elements, shift_amount, BLOCK_SIZE: tl.constexpr)
-    # Bitwise left shift by scalar
-```
-
-`nbxtensor.ops.bitwise_not`
-
-```python
-def bitwise_not_forward_kernel(x_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.bitwise_or`
-
-```python
-def bitwise_or_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.bitwise_right_shift`
-
-```python
-def bitwise_right_shift_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Bitwise right shift
-def bitwise_right_shift_scalar_kernel(x_ptr, output_ptr, n_elements, shift_amount, BLOCK_SIZE: tl.constexpr)
-    # Bitwise right shift by scalar
-```
-
-`nbxtensor.ops.bucketize`
-
-```python
-def bucketize_kernel(x_ptr, boundaries_ptr, out_ptr, n_elements, n_boundaries, RIGHT: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.cat_op`
-
-```python
-def cat_copy_kernel_4(out_ptr, in_ptr_a, in_ptr_b, in_ptr_c, in_ptr_d, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_in_d, dim_size_out, dim_prod_post, dim_offset_a, dim_offset_b, dim_offset_c, dim_offset_d, total_elements_a, total_elements_b, total_elements_c, total_elements_d, BLOCK_X: tl.constexpr)
-    # Copy up to 4 input tensors into their correct positions in the output.
-```
-
-`nbxtensor.ops.celu`
-
-```python
-def celu_forward_kernel(input_ptr, output_ptr, n_elements, alpha, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.clamp`
-
-```python
-def clamp_forward_kernel(input_ptr, output_ptr, n_elements, min_val, max_val, has_min: tl.constexpr, has_max: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.clamp_min`
-
-```python
-def clamp_min_forward_kernel(input_ptr, output_ptr, n_elements, min_val, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.conv2d`
-
-```python
-def conv2d_forward_kernel(input_pointer, weight_pointer, output_pointer, batch_dim, in_feat_dim, in_height, in_width, out_feat_dim, out_height, out_width, in_width_key, out_width_key, input_batch_stride, input_in_feat_stride, input_height_stride, input_width_stride, weight_out_feat_stride, weight_in_feat_stride, weight_height_stride, weight_width_stride, output_batch_stride, output_out_feat_stride, output_height_stride, output_width_stride, kernel_height: tl.constexpr, kernel_width: tl.constexpr, stride_height: tl.constexpr, stride_width: tl.constexpr, padding_height: tl.constexpr, padding_width: tl.constexpr, groups: tl.constexpr, fp16: tl.constexpr, dilation_height: tl.constexpr=1, dilation_width: tl.constexpr=1, BLOCK_SIZE_BHW: tl.constexpr=64, BLOCK_SIZE_INF: tl.constexpr=32, BLOCK_SIZE_OUTF: tl.constexpr=64, WIDE_OFFSETS: tl.constexpr=True, SPATIAL_FAST: tl.constexpr=False)
-def conv2d_bias_inplace_kernel(out_ptr, bias_ptr, n, HW, C, BLOCK: tl.constexpr)
-    # out[i] += bias[(i // HW) % C], in place, flat over a CONTIGUOUS NCHW output.
-```
-
-`nbxtensor.ops.conv2d_m8n8k4`
-
-```python
-def conv2d_m8n8k4_kernel(X, Wt, Bias, C, M, NG, K, IH, IW, OH, OW, stride_xn, stride_xc, stride_xh, stride_xw, stride_wo, stride_cn, stride_cc, stride_ch, stride_cw, CG, OG, KH: gl.constexpr, KW: gl.constexpr, SH_: gl.constexpr, SW_: gl.constexpr, PH: gl.constexpr, PW: gl.constexpr, DH: gl.constexpr, DW: gl.constexpr, HAS_BIAS: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr, BK: gl.constexpr, GROUP_M: gl.constexpr, L: gl.constexpr, LA: gl.constexpr, LB: gl.constexpr, GA: gl.constexpr, GB: gl.constexpr)
-def conv_layouts(MB: int, NB: int, WM: int, WN: int, BK: int)
-    # The GEMM's layouts (ops/matmul_m8n8k4.py, B k-contiguous) with the gathered A walked row-fastest
-```
-
-`nbxtensor.ops.conv_depthwise2d`
-
-```python
-def conv_depthwise2d_kernel(input_ptr, weight_ptr, output_ptr, N, C_in, IH, IW, C_out, KH, KW, OH, OW, stride_h, stride_w, pad_h, pad_w, dilation_h, dilation_w, ch_mult, BLOCK_X: tl.constexpr, BLOCK_Y: tl.constexpr)
-    # Depthwise conv2d kernel.
-def conv_depthwise2d_bias_kernel(input_ptr, weight_ptr, bias_ptr, output_ptr, N, C_in, IH, IW, C_out, KH, KW, OH, OW, stride_h, stride_w, pad_h, pad_w, dilation_h, dilation_w, ch_mult, BLOCK_X: tl.constexpr, BLOCK_Y: tl.constexpr)
-    # Depthwise conv2d with bias, same structure as above.
-```
-
-`nbxtensor.ops.conv_transpose2d`
-
-```python
-def conv_transpose2d_kernel(input_ptr, weight_ptr, output_ptr, N, C_in, IH, IW, C_out, KH, KW, OH, OW, stride_h, stride_w, pad_h, pad_w, dil_h, dil_w, C_in_per_g, C_out_per_g, BLOCK_SIZE: tl.constexpr)
-    # Scatter-based transposed convolution kernel (groups + dilation aware).
-def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr)
-    # The overlap-add of a 1-D transposed convolution computed as a GEMM: each output position gathers its taps.
-```
-
-`nbxtensor.ops.copy`
-
-```python
-def copy_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Copy tensor (with implicit dtype conversion via pointer types).
-```
-
-`nbxtensor.ops.copy_op`
-
-```python
-def copy_kernel(src_ptr, dst_ptr, n_elements, BLOCK_SIZE: tl.constexpr, SATURATE_F16: tl.constexpr=False)
-    # Copy src to dst.
-```
-
-`nbxtensor.ops.cos`
-
-```python
-def cos_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.count_nonzero`
-
-```python
-def count_nonzero_kernel(x_ptr, out_ptr, numel, BLOCK_SIZE: tl.constexpr)
-    # Count non-zero elements via block-local sum + atomic global add.
-def count_nonzero_dim_kernel(x_ptr, out_ptr, N, numel, BLOCK_SIZE: tl.constexpr)
-    # Count non-zero elements along a dimension (after dim_compress).
-```
-
-`nbxtensor.ops.cummax`
-
-```python
-def scan_part_max_kernel(inp, out, out_indices, partial_max, partial_max_indices, n_elements, BLOCK_SIZE: tl.constexpr, NEED_PARTIAL: tl.constexpr)
-    # Block-local cumulative maximum with optional partial output.
-def add_base_max_kernel(out, out_indices, partial_max, partial_max_indices, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fan-out phase
-```
-
-`nbxtensor.ops.cummin`
-
-```python
-def scan_part_min_kernel(inp, out, out_indices, partial_min, partial_min_indices, n_elements, BLOCK_SIZE: tl.constexpr, NEED_PARTIAL: tl.constexpr)
-    # Block-local cumulative minimum with optional partial output.
-def add_base_min_kernel(out, out_indices, partial_min, partial_min_indices, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fan-out phase
-```
-
-`nbxtensor.ops.cumsum`
-
-```python
-def get_scan_accum_type(inp_dtype: tl.dtype)
-def scan_part_sum_kernel(inp, out, partial_sum, n_elements, part_num, BLOCK_SIZE: tl.constexpr)
-def add_base_sum_kernel(out, partial_sum, n_elements, part_num, BLOCK_SIZE: tl.constexpr)
-def scan_part_sum_abc_kernel(inp, out, partial_sum, B, C, part_num, BLOCK_SIZE: tl.constexpr)
-def add_base_sum_abc_kernel(out, partial_sum, B, C, part_num, BLOCK_SIZE: tl.constexpr)
-def reduce_then_scan_block_sum_kernel_row(in_ptr, block_sum_ptr, N, tiles_per_cta, TILE_SIZE: tl.constexpr)
-    # Block sum
-def reduce_then_scan_root_scan_kernel_row(in_ptr, out_ptr, N, TILE_SIZE: tl.constexpr)
-    # Persistent scan of block sums (or small row).
-def reduce_then_scan_block_scan_kernel_row(in_ptr, previous_sum_ptr, out_ptr, N, num_tiles_n, tiles_per_cta, TILE_SIZE: tl.constexpr)
-    # Final block scan
-```
-
-`nbxtensor.ops.decode_attn_vec`
-
-```python
-def decode_vec_splits(seqlen_k: int) -> int
-    # The splits the vector decode cuts its keys into: its grid and the shared reduce's autotune key
-def decode_attn_vec_split_kernel(q_ptr, k_ptr, v_ptr, bias_ptr, opart_ptr, mpart_ptr, lpart_ptr, T_k, seg_len, T_BUCKET, sm_scale, stride_qh, stride_kh, stride_kn, stride_vh, stride_vn, stride_oh, stride_os, stride_mh, GQA_GROUPS: tl.constexpr, BLOCK_D: tl.constexpr, D: tl.constexpr, D_V: tl.constexpr, HAS_BIAS: tl.constexpr, Q_TO: tl.constexpr=None, Q_SATURATE: tl.constexpr=False, BLOCK_N: tl.constexpr=32)
-    # One query row per program and split of the keys (grid = (B*H_q, split)): the split-KV partials
-```
-
-`nbxtensor.ops.depthwise_conv2d`
-
-```python
-def depthwise_conv2d_kernel(x_ptr, w_ptr, out_ptr, N, C, H_in, W_in, H_out, W_out, W_in_key, W_out_key, x_n_stride, x_c_stride, x_h_stride, x_w_stride, w_c_stride, w_kh_stride, w_kw_stride, out_n_stride, out_c_stride, out_h_stride, out_w_stride, kh: tl.constexpr, kw: tl.constexpr, stride_h: tl.constexpr, stride_w: tl.constexpr, pad_h: tl.constexpr, pad_w: tl.constexpr, fp16: tl.constexpr, BLOCK_HW: tl.constexpr=64, BLOCK_C: tl.constexpr=32, WIDE_OFFSETS: tl.constexpr=True)
-```
-
-`nbxtensor.ops.dequant_gemv`
-
-```python
-def dequant_int4_kernel(wq_ptr, scales_ptr, mins_ptr, out_ptr, K, N, stride_wk, stride_wn, stride_sg, stride_sn, stride_ok, stride_on, BLOCK_K_C: tl.constexpr, BLOCK_N_C: tl.constexpr, GROUP_C: tl.constexpr, PACK_C: tl.constexpr)
-    # Standalone dequant
-def gemv_ref_kernel(x_ptr, w_ptr, out_ptr, K, N, stride_wk, stride_wn, BLOCK_K_C: tl.constexpr, BLOCK_N_C: tl.constexpr)
-    # Reference dense-weight GEMV
-def dequant_gemv_int4_kernel(x_ptr, wq_ptr, scales_ptr, mins_ptr, out_ptr, K, N, stride_wk, stride_wn, stride_sg, stride_sn, BLOCK_K_C: tl.constexpr, BLOCK_N_C: tl.constexpr, GROUP_C: tl.constexpr, PACK_C: tl.constexpr)
-    # Fused
-```
-
-`nbxtensor.ops.dft`
-
-```python
-def dft_rfft_matrix_kernel(cos_ptr, nsin_ptr, N_bins, N, two_pi_over_N, BLOCK_SIZE: tl.constexpr)
-    # Forward rfft basis
-def idft_c2r_matrix_kernel(cos_ptr, sin_ptr, N_bins, N, two_pi_over_N, inv_N, n_even, BLOCK_SIZE: tl.constexpr)
-    # Inverse rfft (irfft) basis, exploiting Hermitian symmetry.
-```
-
-`nbxtensor.ops.dispatch`
-
-```python
-def has_kernel(op_type: str)
-def list_kernels()
-```
-
-`nbxtensor.ops.div`
-
-```python
-def div_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # out = x / y (tensor / tensor)
-def div_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-    # out = x / scalar
-def div_scalar_dev_kernel(x_ptr, s_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # out = x / s where s is a 0-d DEVICE tensor.
-def int_div_kernel(x_ptr, y_ptr, output_ptr, n_elements, FLOOR: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # out = x // y on integers, computed in the integers
-```
-
-`nbxtensor.ops.dot_op`
-
-```python
-def dot_kernel_small(x_ptr, y_ptr, out_ptr, N, BLOCK_SIZE: tl.constexpr)
-    # Single-block dot product for small vectors (N < 4096).
-def dot_kernel_partial(x_ptr, y_ptr, mid_ptr, N, BLOCK_SIZE: tl.constexpr)
-    # Phase 1
-def dot_kernel_reduce(mid_ptr, out_ptr, M, BLOCK_MID: tl.constexpr)
-    # Phase 2
-```
-
-`nbxtensor.ops.dropout`
-
-```python
-def dropout_inference_kernel(x_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Dropout at inference = identity copy.
-```
-
-`nbxtensor.ops.dtype_convert`
-
-```python
-def bf16_to_fp16_kernel(src_ptr, dst_ptr, N, BLOCK: tl.constexpr)
-    # Convert bf16 → fp16 on GPU via fp32 intermediate.
-```
-
-`nbxtensor.ops.elementwise_launch`
-
-```python
-def ew_launch_kernel(x_ptr, y_ptr, n_elements, N_BUCKET, BLOCK_SIZE: tl.constexpr)
-    # y = x over n_elements
-def ew_meta(n_elements: int)
-    # The tile and warps of an element-wise launch of `n_elements`
-def ew_grid(n_elements: int, meta: dict)
-    # The 1-D grid of an element-wise launch at its configuration.
-```
-
-`nbxtensor.ops.elu`
-
-```python
-def elu_forward_kernel(input_ptr, output_ptr, n_elements, alpha, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.embedding_pool` - an embedding model's pooling, on the host (numpy, torch-free; both engines hand it
-the flow's hidden states as an array)
-
-```python
-POOLING_KINDS = ("mean", "cls", "last")
-def pool_hidden(hidden, mask, kind) -> np.ndarray
-    # [B, T, H] and its [B, T] mask -> [B, H] float32: mean over the kept positions, position 0, or each sequence's last
-    # kept position (either padding side); an unknown kind, an empty sequence or shapes that disagree refused by name
-def l2_normalize(x) -> np.ndarray
-    # each row to unit L2 norm; a zero row refused by name
-```
-
-`nbxtensor.ops.embedding`
-
-```python
-def embedding_kernel(output_ptr, indices_ptr, weight_ptr, V, fault_ptr, FAULT_CODE: tl.constexpr, N: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # Embedding forward
-```
-
-`nbxtensor.ops.eq`
-
-```python
-def eq_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def eq_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.erf`
-
-```python
-def erf_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.exp`
-
-```python
-def exp_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.exp2`
-
-```python
-def exp2_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.fft_op`
-
-```python
-def bit_reverse_rows_kernel(real_in, imag_in, real_out, imag_out, n, total, log2n, BLOCK_SIZE: tl.constexpr)
-    # Bit-reversal permutation of EVERY row of a [rows, n] pair in one launch
-def fft_stage_rows_kernel(real_ptr, imag_ptr, n, pairs, stage, INVERSE: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # One butterfly stage of the Cooley-Tukey FFT on EVERY row of a [rows, n] pair, in place, one butterfly pair per lane (`pairs` = rows * n // 2 lanes).
-def scale_kernel(real_ptr, imag_ptr, n_elements, scale, BLOCK_SIZE: tl.constexpr)
-    # Scale all elements by 1/N after inverse FFT.
-```
-
-`nbxtensor.ops.fill_op`
-
-```python
-def fill_kernel(output_ptr, value, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fill output with a scalar value.
-```
-
-`nbxtensor.ops.flash_attention`
-
-```python
-def flash_attention_forward_kernel(Q, K, V, Bias, Out, Lse, TMP, softmax_scale, stride_qb, stride_qh, stride_qm, stride_kb, stride_kh, stride_kn, stride_vb, stride_vh, stride_vn, stride_bb, stride_bh, stride_bm, stride_ob, stride_oh, stride_om, nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim, CACHE_KEY_SEQLEN_Q, CACHE_KEY_SEQLEN_K, BIAS_TYPE: tl.constexpr, BLOCK_HEADDIM: tl.constexpr, EVEN_M: tl.constexpr, EVEN_N: tl.constexpr, EVEN_HEADDIM: tl.constexpr, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, GQA_GROUPS: tl.constexpr, QK_CHUNK: tl.constexpr=0)
-def flash_configs()
-    # The tiles the certifier proves per key (workstream 1) where the profile declares no hand table of tiles (`launch_keys.flash_tiles_certified`)
-```
-
-`nbxtensor.ops.flash_attention_m8n8k4`
-
-```python
-def unit_flash_configs()
-    # The tiles the certifier proves per key (workstream 1)
-def flash_attention_m8n8k4_kernel(Q, K, V, Bias, Out, Lse, softmax_scale, stride_qb, stride_qh, stride_qm, stride_kb, stride_kh, stride_kn, stride_vb, stride_vh, stride_vn, stride_bb, stride_bh, stride_bm, stride_ob, stride_oh, stride_om, nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim, Q_BUCKET, K_BUCKET, MB: gl.constexpr, NS: gl.constexpr, DA: gl.constexpr, DB: gl.constexpr, GQA_GROUPS: gl.constexpr, HAS_BIAS: gl.constexpr, SPLIT: gl.constexpr, HI_EXP: gl.constexpr, LO_SHIFT: gl.constexpr, KSA: gl.constexpr, KSB: gl.constexpr)
-def p_layout(MB: int, NS: int, NBO: int, WM: int)
-    # P as [MB, 2, 8, 4, BN/4] = (mb, mi3, mi, k, j)
-def staged_shared_bytes(BM: int, BN: int, DA: int, DB: int, split: bool)
-    # The shared memory the kernel above allocates by name for one program
-def head_parts(headdim: int)
-    # The head dim as DA + DB, each a power of two >= 16 (DB may be 0)
-def flash_layouts(MB: int, NS: int, DA: int, DB: int, WM: int)
-    # Every layout the kernel takes, for MB 16-row bands over WM warps (WN = 1).
-def flash_layout(name, MB, NS, DA, DB, WM)
-    # One of the kernel's layouts (`flash_layouts`), evaluated at compile time from its constexprs.
-```
-
-`nbxtensor.ops.flash_decode`
-
-```python
-def flash_decode_reduce_kernel(opart_ptr, mpart_ptr, lpart_ptr, out_ptr, stride_oh, stride_os, stride_og, stride_mh, stride_ms, stride_outh, stride_outg, SPLIT: tl.constexpr, GROUPS: tl.constexpr, BLOCK_G: tl.constexpr, BLOCK_D: tl.constexpr, D: tl.constexpr)
-    # Combine the split partials via log-sum-exp correction.
-```
-
-`nbxtensor.ops.flip_op`
-
-```python
-def flip_1d_kernel(src_ptr, dst_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Reverse a 1D contiguous tensor
-def flip_strided_kernel(src_ptr, dst_ptr, n_elements, dim_size, stride_dim, stride_post, BLOCK_SIZE: tl.constexpr)
-    # Flip along a single dimension of an N-D contiguous tensor.
-```
-
-`nbxtensor.ops.floor`
-
-```python
-def floor_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def ceil_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def round_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def trunc_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.full_op`
-
-```python
-def full_kernel(output_ptr, fill_value, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fill output tensor with a constant scalar value.
-```
-
-`nbxtensor.ops.fused_moe`
-
-```python
-def fused_moe_kernel(a_ptr, expert_ptrs_ptr, c_ptr, topk_weights_ptr, sorted_token_ids_ptr, expert_ids_ptr, num_tokens_post_padded_ptr, N, K, EM, num_valid_tokens, NV_BUCKET, NUM_EXPERTS, stride_am, stride_ak, stride_bk, stride_bn, stride_cm, stride_cn, BLOCK_SIZE_M: tl.constexpr, MUL_ROUTED_WEIGHT: tl.constexpr, top_k: tl.constexpr, compute_type: tl.constexpr, TOPK_DIVIDE: tl.constexpr=True, BLOCK_SIZE_N: tl.constexpr=64, BLOCK_SIZE_K: tl.constexpr=32, GROUP_SIZE_M: tl.constexpr=8)
-    # Grouped GEMM with absolute expert pointer table.
-def fused_moe_wna16_kernel(a_ptr, qw_ptrs_ptr, sc_ptrs_ptr, mn_ptrs_ptr, c_ptr, topk_weights_ptr, sorted_token_ids_ptr, expert_ids_ptr, num_tokens_post_padded_ptr, N, K, EM, num_valid_tokens, stride_am, stride_ak, stride_qk, stride_qn, stride_sg, stride_sn, stride_cm, stride_cn, BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr, GROUP_SIZE_M: tl.constexpr, MUL_ROUTED_WEIGHT: tl.constexpr, top_k: tl.constexpr, compute_type: tl.constexpr, QGROUP: tl.constexpr, QPACK: tl.constexpr, TOPK_DIVIDE: tl.constexpr=True)
-    # Grouped GEMM over int4-g128-asym experts: in-register dequant.
-def fused_moe_fp32b_kernel(a_ptr, expert_ptrs_ptr, c_ptr, topk_weights_ptr, sorted_token_ids_ptr, expert_ids_ptr, num_tokens_post_padded_ptr, N, K, EM, num_valid_tokens, stride_am, stride_ak, stride_bk, stride_bn, stride_cm, stride_cn, BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr, GROUP_SIZE_M: tl.constexpr, MUL_ROUTED_WEIGHT: tl.constexpr, top_k: tl.constexpr, compute_type: tl.constexpr, TOPK_DIVIDE: tl.constexpr=True)
-    # The wna16 kernel's BYTE ORACLE
-def silu_and_mul_kernel(input_ptr, output_ptr, M, N, stride_im, stride_in, stride_om, stride_on, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Fused SwiGLU
-def silu_mul_split_kernel(gate_ptr, up_ptr, output_ptr, M, N, stride_gm, stride_gn, stride_um, stride_un, stride_om, stride_on, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Fused SwiGLU with split gate/up tensors
-```
-
-`nbxtensor.ops.fused_moe_m8n8k4`
-
-```python
-def fused_moe_m8n8k4_kernel(A, expert_ptrs, C, topk_w, sorted_ids, expert_ids, num_post_padded, N, K, EM, num_valid, stride_am, stride_ak, stride_bk, stride_bn, stride_cm, stride_cn, MUL_ROUTED_WEIGHT: gl.constexpr, TOP_K: gl.constexpr, TOPK_DIVIDE: gl.constexpr, B_K_CONTIG: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr, BK: gl.constexpr, GROUP_M: gl.constexpr, L: gl.constexpr, LA: gl.constexpr, LB: gl.constexpr, GA: gl.constexpr, GB: gl.constexpr)
-    # the fused MoE grouped GEMM on the m8n8k4 matrix unit: fused_moe_kernel's contract, fp16 experts
-```
-
-
-`nbxtensor.ops.fused_upsample_conv`
-
-```python
-class BroadcastClonePyroxy
-    # Sentinel returned by an intercepted aten.clone op whose input is a broadcast-view (stride=0 on some dim from a preceding aten.expand) and whose consumer chain is `aten.view -> aten.pixel_shuffle`.
-def make_upsample_proxy_interceptor()
-    # Return an interceptor that turns an upsample into a FusionUpsampleProxy (no compute, no allocation of the full upsampled tensor).
-```
-
-`nbxtensor.ops.gather_op`
-
-```python
-def gather_kernel(inp, index, out, N, inp_dim_stride, idx_stride_outer, idx_stride_dim, idx_stride_inner, inp_stride_outer, inp_stride_inner, out_stride_outer, out_stride_dim, out_stride_inner, outer_size, dim_size, inner_size, BLOCK_SIZE: tl.constexpr)
-    # Gather kernel: works for any tensor rank via pre-computed strides.
-```
-
-`nbxtensor.ops.gated_delta_rule`
-
-```python
-GATED_DELTA_RULE_INPUT_DTYPES = (float16, bfloat16, float32)   # the dtypes q, k, v, beta may arrive in
-GATED_DELTA_RULE_COMPUTE_DTYPES = (float32,)                   # the compute dtype this release runs in
-GATED_DELTA_RULE_MIN_LENGTH = 1                                # one token; L is symbolic above it (no token: refused by name)
-def gated_delta_rule_scan_kernel(q_ptr, k_ptr, v_ptr, g_ptr, beta_ptr, s_in_ptr, o_ptr, ...)
-    # serial scan, grid (B, Hv, cdiv(dv, BV)); a dk x BV float32 state tile stays on chip; BV and warps are certified candidates
-def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> tuple
-def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype) -> DType   # on the operands' DTypes (state None: zeros)
-def gated_delta_rule_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)
-    # The gated delta rule over q, k [B, L, Hk, dk], v [B, L, Hv, dv], g, beta [B, L, Hv] from state [B, Hv, dk, dv]
-    # float32 (None: zeros) -> (o [B, L, Hv, dv] at v's dtype, state_out float32), at any length L >= 1: the state
-    # handed back is the next call's start (a prompt in two calls, or then one token at a time, is one recurrence).
-    # Refuses by name: compute dtype not float32, g or state not float32, inputs not float16/bfloat16/float32, bad
-    # shapes, Hv % Hk != 0, L < 1. No chunk size anywhere: not an argument, not in the launch key.
-# The census beside the module (gated_delta_rule_census.json: every call of the op, by its dimensions) is read by
-# private names (_GATED_DELTA_RULE_CENSUS, _GATED_DELTA_RULE_CENSUS_FORMAT, _gated_delta_rule_census: format and cells
-# checked, a file that does not hold refused by name with RuntimeError); they are not API.
-GATED_DELTA_RULE_PATHS = ("serial", "chunked")
-    # length above one token); a file that does not hold is refused by name (RuntimeError)
-def gated_delta_rule_path(B: int, L: int, Hk: int, Hv: int, dk: int, dv: int, dtype: DType) -> str
-    # "serial" for one token; otherwise the call's cell: "chunked" when its chunked_from_length is a length <= L,
-    # "serial" when null or longer; dimensions in no cell: ValueError naming them and the measurement tool
-def gated_delta_rule_op(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)
-    # the serial scan or the chunked form, as gated_delta_rule_path answers; the same contract and state either way.
-    # Dispatch name: "gated_delta_rule".
-```
-
-`nbxtensor.ops.gated_delta_rule_chunked` (ported from flash-linear-attention, MIT; `THIRD_PARTY_NOTICES.md`)
-
-```python
-GATED_DELTA_RULE_SUB_BLOCK = 16                      # the sub-block of the fused triangular solve
-GATED_DELTA_RULE_CHUNK = 64                          # 4 sub-blocks: the tokens solved together
-def gated_delta_rule_chunk_prepare_kernel(...)       # grid (chunks, B * Hv): gc, W, U of each chunk
-def gated_delta_rule_chunk_state_kernel(...)         # grid (cdiv(dv, BV), B * Hv): the serial loop over chunks, V' and the states
-def gated_delta_rule_chunk_output_kernel(...)        # grid (cdiv(dv, BV), chunks, B * Hv): the output
-def gated_delta_rule_chunked_workspace(B: int, L: int, Hv: int, dk: int, dv: int) -> Dict[str, Tuple[int, ...]]
-    # the float32 workspace by name: w [B, L, Hv, dk], u [B, L, Hv, dv], gc [B, L, Hv], states [B, cdiv(L, 64), Hv, dk, dv]
-def gated_delta_rule_chunked_launch(q, k, v, g, beta, state, out, state_out, ws, *, qk_l2norm: bool, eps: float, scale: float) -> None
-    # the three launches over buffers already formed (the workspace by name)
-def gated_delta_rule_chunked_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)
-    # the contract of gated_delta_rule_wrapper (shapes, dtypes, refusals, the state in and out float32), chunked
-```
-
-Its cost: `nbxtensor.ops._cost.gated_delta_rule(q, k, v, g, beta, state, *, qk_l2norm, compute_dtype) -> Cost` on
-`operand.Spec`s, refused where the wrapper refuses: the output and the state out (both returned, no workspace), every
-operand read once, both outputs written once, the recurrence's flops at L tokens.
-The chunked form's: `nbxtensor.ops._cost.gated_delta_rule_chunked(q, k, v, g, beta, state, *, qk_l2norm,
-compute_dtype) -> Cost`, the same refusals: the output and the state out (returned), then the float32 workspace
-`gated_delta_rule_chunked_workspace` names; the bytes of its three launches; its products' flops per 64-token chunk.
-
-`nbxtensor.ops.ge`
-
-```python
-def ge_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def ge_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.gelu`
-
-```python
-def gelu_forward_kernel(input_ptr, output_ptr, n_elements, approximate: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # GELU forward.
-```
-
-`nbxtensor.ops.gemv_vec`
-
-```python
-def gemv_vec_kernel(A_ptr, B_ptr, C_ptr, N, K, N_BUCKET, K_BUCKET, stride_an, stride_am, stride_bm, stride_cn, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr)
-```
-
-`nbxtensor.ops.glu`
-
-```python
-def glu_forward_kernel(input1_ptr, input2_ptr, output_ptr, size, act_func: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # GLU forward
-```
-
-`nbxtensor.ops.grid_sampler`
-
-```python
-def grid_sampler_2d_kernel(inp_ptr, grid_ptr, out_ptr, C, H, W, OUT_SPATIAL, stride_in, stride_ic, stride_ih, stride_iw, stride_gn, stride_gs, stride_gc, stride_on, stride_oc, stride_os, MODE: tl.constexpr, PAD_BORDER: tl.constexpr, ALIGN: tl.constexpr, BLOCK_C: tl.constexpr)
-```
-
-`nbxtensor.ops.group_norm_tiled`
-
-```python
-def group_norm_stats_kernel(X, Mean, Rstd, group_size, C, HW, num_groups, eps, BLOCK_SIZE: tl.constexpr)
-def group_norm_apply_kernel(X, Y, W, B, Mean, Rstd, group_size, C, HW, num_groups, scale_by_weight: tl.constexpr, add_bias: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.groupnorm`
-
-```python
-def group_norm_forward_kernel(X, Y, W, B, Mean, Rstd, group_size, C, HW, num_groups, eps, PROG_BUCKET, HIDDEN_BUCKET, scale_by_weight: tl.constexpr, add_bias: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # One program handles one (batch, group) pair.
-```
-
-`nbxtensor.ops.gt`
-
-```python
-def gt_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def gt_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.hardsigmoid`
-
-```python
-def hardsigmoid_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.hardswish`
-
-```python
-def hardswish_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.im2col`
-
-```python
-def im2col_kernel(inp_ptr, out_ptr, C, IH, IW, OW, L, KH: tl.constexpr, KW: tl.constexpr, stride_h: tl.constexpr, stride_w: tl.constexpr, pad_h: tl.constexpr, pad_w: tl.constexpr, dil_h: tl.constexpr, dil_w: tl.constexpr, in_sn, in_sc, in_sh, in_sw, out_sn, out_sc, out_sl, BLOCK_L: tl.constexpr)
-```
-
-`nbxtensor.ops.index_add`
-
-```python
-def index_add_gather_kernel(x, src, index, out, dim_size, inp_shape_dim, inner_size, alpha, src_stride_outer, src_stride_dim, src_stride_inner, INNER_BLOCK: tl.constexpr)
-    # One program == one (outer, dest, inner-tile) output cell.
-```
-
-`nbxtensor.ops.index_put_op`
-
-```python
-def index_put_kernel(out_ptr, idx_ptr, val_ptr, T, N, R, fault_ptr, FAULT_CODE: tl.constexpr, VAL_SCALAR: tl.constexpr, ACCUMULATE: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-    # out[idx[off // T], off % T] {=|+=} values[off] for off < N.
-```
-
-`nbxtensor.ops.index_select`
-
-```python
-def index_select_kernel(inp, out, M, N, index, index_len, fault_ptr, FAULT_CODE: tl.constexpr, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # `debug=True` keeps the `tl.device_assert` below in the compiled kernel regardless of TRITON_DEBUG
-def index_select_mid_kernel(inp, out, outer, N, inner, index, index_len, fault_ptr, FAULT_CODE: tl.constexpr, BLOCK: tl.constexpr)
-    # Gather along a MIDDLE axis of a contiguous input read as (outer, N, inner)
-```
-
-`nbxtensor.ops.isfinite`
-
-```python
-def isfinite_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.isinf`
-
-```python
-def isinf_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.isnan`
-
-```python
-def isnan_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.layernorm`
-
-```python
-def layer_norm_forward_kernel(input_ptr, weight_ptr, bias_ptr, mean_ptr, inv_std_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, output_batch_stride, output_feat_stride, eps, scale_by_weight: tl.constexpr, add_bias: tl.constexpr, save_stats: tl.constexpr, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Layer normalization forward.
-```
-
-`nbxtensor.ops.le`
-
-```python
-def le_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def le_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.leaky_relu`
-
-```python
-def leaky_relu_forward_kernel(input_ptr, output_ptr, n_elements, negative_slope, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.lerp`
-
-```python
-def lerp_tensor_forward_kernel(input_ptr, end_ptr, weight_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Lerp with tensor weight
-def lerp_scalar_head_kernel(input_ptr, end_ptr, output_ptr, n_elements, weight, BLOCK_SIZE: tl.constexpr)
-    # Lerp with scalar weight < 0.5
-def lerp_scalar_tail_kernel(input_ptr, end_ptr, output_ptr, n_elements, weight, BLOCK_SIZE: tl.constexpr)
-    # Lerp with scalar weight >= 0.5
-```
-
-`nbxtensor.ops.linspace_op`
-
-```python
-def linspace_kernel(out_ptr, out_stride0, start, mid, end, step_size, steps, BLOCK_SIZE: tl.constexpr)
-    # Generate evenly spaced values from start to end.
-```
-
-`nbxtensor.ops.log`
-
-```python
-def log_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.log10`
-
-```python
-def log10_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.log2`
-
-```python
-def log2_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.log_sigmoid`
-
-```python
-def log_sigmoid_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.logical_and`
-
-```python
-def logical_and_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.logical_not`
-
-```python
-def logical_not_forward_kernel(x_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.logical_or`
-
-```python
-def logical_or_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.logical_xor`
-
-```python
-def logical_xor_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Logical XOR
-```
-
-`nbxtensor.ops.loss_wrappers`
-
-```python
-def mse_loss_wrapper(input, target, reduction: int=1)
-    # MSE Loss.
-def nll_loss_wrapper(input, target, weight=None, reduction: int=1, ignore_index: int=-100)
-    # NLL Loss.
-def cross_entropy_wrapper(input, target, weight=None, reduction: int=1, ignore_index: int=-100, label_smoothing: float=0.0)
-    # Cross entropy loss
-```
-
-`nbxtensor.ops.lt`
-
-```python
-def lt_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def lt_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.masked_fill`
-
-```python
-def masked_fill_forward_kernel(input_ptr, mask_ptr, output_ptr, n_elements, fill_value, BLOCK_SIZE: tl.constexpr)
-    # out = fill_value where mask is True, else input.
-```
-
-`nbxtensor.ops.matmul`
-
-```python
-def matmul_kernel(a_ptr, b_ptr, c_ptr, M, N, K, M_BUCKET, stride_am, stride_ak, stride_bk, stride_bn, stride_cm, stride_cn, IEEE_PRECISION: tl.constexpr=False, PROMOTE_B: tl.constexpr=False, PROMOTE_A: tl.constexpr=False, EPILOGUE: tl.constexpr=0, BLOCK_M: tl.constexpr=64, BLOCK_N: tl.constexpr=64, BLOCK_K: tl.constexpr=32, GROUP_M: tl.constexpr=8)
-    # C = A @ B where A is [M, K], B is [K, N], C is [M, N].
-def addmm_kernel(a_ptr, b_ptr, bias_ptr, c_ptr, M, N, K, M_BUCKET, stride_am, stride_ak, stride_bk, stride_bn, stride_cm, stride_cn, alpha, beta, IEEE_PRECISION: tl.constexpr=False, PROMOTE_B: tl.constexpr=False, PROMOTE_A: tl.constexpr=False, PROMOTE_BIAS: tl.constexpr=False, EPILOGUE: tl.constexpr=0, BLOCK_M: tl.constexpr=64, BLOCK_N: tl.constexpr=64, BLOCK_K: tl.constexpr=32, GROUP_M: tl.constexpr=8)
-    # C = beta * bias + alpha * (A @ B) where bias is [N].
-```
-
-`nbxtensor.ops.matmul_m8n8k4`
-
-```python
-def matmul_m8n8k4_kernel(A, B, Bias, C, M, N, K, stride_az, stride_am, stride_ak, stride_bz, stride_bk, stride_bn, stride_cz, stride_cm, stride_cn, stride_xz, stride_xm, stride_xn, alpha, beta, HAS_BIAS: gl.constexpr, PROMOTE_BIAS: gl.constexpr, EPILOGUE: gl.constexpr, B_K_CONTIG: gl.constexpr, SPLIT_A: gl.constexpr, SPLIT_B: gl.constexpr, HI_EXP: gl.constexpr, LO_SHIFT: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr, BK: gl.constexpr, GROUP_M: gl.constexpr, L: gl.constexpr, LA: gl.constexpr, LB: gl.constexpr, GA: gl.constexpr, GB: gl.constexpr)
-def split_exponent(m, HI_EXP: gl.constexpr)
-    # The exponent s of the power-of-two scale 2^s that brings a largest magnitude m (fp32) into [2^HI_EXP, 2^(HI_EXP+1))
-def hi_lo(x, LO_SHIFT: gl.constexpr)
-    # fp32 x (already scaled) as hi = fp16(x) and lo = fp16((x - hi) 2^LO_SHIFT)
-def mm_layouts(MB: int, NB: int, WM: int, WN: int, BK: int, b_k_contig: bool)
-    # Every layout the kernel takes for a tile of 16 MB x 16 NB x BK over WM x WN warps.
-```
-
-`nbxtensor.ops.matrix_units` - the matrix unit a device declares, checked against the kernels the library builds
-
-```python
-def matrix_unit(vendor_profile: dict | None = None) -> dict
-    # The profile's `matrix_unit` (shape, operand and accumulator dtypes, measured tiles), `{}` when it declares none;
-    # a unit, dtype or tile the library has no kernel for is refused by name (ValueError). `vendor_profile`: a profile
-    # to read (a planner's, for a device that is not this process's); the profile in force when None.
-    # The one decision point: the wrappers, the launch keys and `_configs`' tile choices read it.
-```
-
-`nbxtensor.ops.max_pool2d`
-
-```python
-def max_pool2d_forward_kernel(input_ptr, output_ptr, indices_ptr, in_stride_n, in_stride_c, in_stride_h, in_stride_w, in_c, in_h, in_w, out_h, out_w, kernel_h: tl.constexpr, kernel_w: tl.constexpr, stride_h: tl.constexpr, stride_w: tl.constexpr, padding_h: tl.constexpr, padding_w: tl.constexpr, dilation_h: tl.constexpr, dilation_w: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_W: tl.constexpr)
-```
-
-`nbxtensor.ops.max_pool3d`
-
-```python
-def max_pool3d_forward_kernel(input_ptr, output_ptr, indices_ptr, in_stride_n, in_stride_c, in_stride_t, in_stride_h, in_stride_w, in_c, in_t, in_h, in_w, out_t, out_h, out_w, kernel_t: tl.constexpr, kernel_h: tl.constexpr, kernel_w: tl.constexpr, stride_t: tl.constexpr, stride_h: tl.constexpr, stride_w: tl.constexpr, padding_t: tl.constexpr, padding_h: tl.constexpr, padding_w: tl.constexpr, dilation_t: tl.constexpr, dilation_h: tl.constexpr, dilation_w: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_W: tl.constexpr)
-```
-
-`nbxtensor.ops.max_reduce`
-
-```python
-def max_kernel_mid(inp, mid, M, BLOCK_SIZE: tl.constexpr)
-    # Pass 1
-def max_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def max_kernel(inp, out_value, out_index, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Max reduction along compressed inner dim N.
-```
-
-`nbxtensor.ops.maximum`
-
-```python
-def maximum_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.mean`
-
-```python
-def mean_forward_kernel(input_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Mean reduction over the last dimension
-```
-
-`nbxtensor.ops.min_reduce`
-
-```python
-def min_kernel_mid(inp, mid, M, BLOCK_SIZE: tl.constexpr)
-    # Pass 1
-def min_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def min_kernel(inp, out_value, out_index, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Min reduction along compressed inner dim N.
-```
-
-`nbxtensor.ops.minimum`
-
-```python
-def minimum_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.mish`
-
-```python
-def mish_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.mma_m8n8k4`
-
-```python
-def acc_layout(MB: int, NB: int, WM: int, WN: int)
-    # The [MB, 2, 8, NB, 2, 2, 4] accumulator over WM x WN warps (WM | MB, WN | NB, all powers of two).
-def frag_a_layout(MB: int, NB: int, WM: int, WN: int)
-    # One k-step of the A operand, [16 MB, 4] = (row, k), in the registers acc_layout(MB, NB, WM, WN) needs.
-def frag_b_layout(MB: int, NB: int, WM: int, WN: int)
-    # One k-step of the B operand, [16 NB, 4] = (column, k), in the registers acc_layout(MB, NB, WM, WN) needs.
-def acc_rows_cols(L: gl.constexpr, MB: gl.constexpr, NB: gl.constexpr)
-    # Row and column index of every accumulator element, broadcastable over L ([.., 1, 1, 1, 1] / [1, 1, 1, ..]).
-def row_layout_rows(L: gl.constexpr, MB: gl.constexpr)
-    # Row index [MB, 2, 8] in the layout of a row statistic of L (L with its four column dims reduced).
-def row_max(x)
-def row_sum(x)
-def bcast_rows(r, L: gl.constexpr)
-    # A [MB, 2, 8] row statistic -> broadcastable over accumulator L (any NB
-def stage_k_inner(smem, tile, R: gl.constexpr, KK: gl.constexpr)
-    # tile [R, KK] whose k runs along its columns -> smem [(KK/4) R, 4] laid out [k-step, R, 4].
-def stage_k_outer(smem, tile, KK: gl.constexpr, C: gl.constexpr)
-    # tile [KK, C] whose k runs along its rows -> smem [(KK/4) C, 4] laid out [k-step, C, 4].
-def mma_k4(sa, a_row0, sb, b_row0, acc, MB: gl.constexpr, NB: gl.constexpr, LA: gl.constexpr, LB: gl.constexpr, L: gl.constexpr)
-    # acc += A[:, 4j:4j+4] @ B[4j:4j+4, :] for the k-step whose rows start at a_row0 / b_row0 of the staged operands (16 MB rows of sa, 16 NB rows of sb).
-```
-
-`nbxtensor.ops.moe_align`
-
-```python
-def moe_align_count_kernel(topk_ids_ptr, counts_ptr, n, N_BUCKET, BE: tl.constexpr, E: tl.constexpr, CH: tl.constexpr, BT: tl.constexpr, BF: tl.constexpr)
-    # Grid over chunks
-def moe_align_scan_kernel(counts_ptr, base_ptr, offsets_ptr, padded_ptr, num_post_pad_ptr, P, N_BUCKET, BS: tl.constexpr, BE: tl.constexpr, E: tl.constexpr, BP: tl.constexpr, BF: tl.constexpr)
-    # Single program
-def moe_align_stage2_kernel(offsets_ptr, padded_ptr, sorted_ids_ptr, expert_ids_ptr, n, max_total, BS: tl.constexpr, BE: tl.constexpr, E: tl.constexpr, BLK: tl.constexpr, BF: tl.constexpr)
-    # Grid over output positions
-def moe_align_scatter_kernel(topk_ids_ptr, base_ptr, offsets_ptr, sorted_ids_ptr, n, N_BUCKET, BE: tl.constexpr, E: tl.constexpr, CH: tl.constexpr, BLKT: tl.constexpr, BN: tl.constexpr)
-    # Grid over tiles of pairs
-def launch(ids, counts, base, offsets, padded, sorted_ids, expert_ids, num_post_pad, n, max_total, BS, BE, E, nb, CH=CHUNK)
-    # The four launches of the alignment on the caller's buffers
-```
-
-`nbxtensor.ops.moe_decode_vec`
-
-```python
-def moe_gateup_vec_kernel(x_ptr, topk_ids_ptr, gate_qw_tab, gate_sc_tab, gate_mn_tab, up_qw_tab, up_sc_tab, up_mn_tab, h_ptr, K, N, stride_wk, stride_wn, stride_sg, stride_sn, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, GROUP: tl.constexpr, PACK: tl.constexpr)
-def moe_down_combine_vec_kernel(h_ptr, topk_ids_ptr, topk_w_ptr, down_qw_tab, down_sc_tab, down_mn_tab, out_ptr, Kd, N, stride_wk, stride_wn, stride_sg, stride_sn, TOP_K: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, GROUP: tl.constexpr, PACK: tl.constexpr)
-    # The combine IS the kernel
-def moe_down_split_vec_kernel(h_ptr, topk_ids_ptr, topk_w_ptr, down_qw_tab, down_sc_tab, down_mn_tab, part_ptr, Kd, N, stride_wk, stride_wn, stride_sg, stride_sn, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, GROUP: tl.constexpr, PACK: tl.constexpr)
-    # ADOPTED second pass (2026-08-25)
-def moe_part_reduce_kernel(part_ptr, out_ptr, N, TOP_K: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Fixed-order sum of the TOP_K weighted partials: deterministic (the same contract as flash_decode_reduce
-def moe_gateup_vec_half_kernel(x_ptr, topk_ids_ptr, gate_tab, up_tab, h_ptr, K, N, stride_wk, stride_wn, TOP_K, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, W_BF16: tl.constexpr)
-def moe_down_split_vec_half_kernel(h_ptr, topk_ids_ptr, topk_w_ptr, down_tab, part_ptr, Kd, N, stride_wk, stride_wn, TOP_K, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, W_BF16: tl.constexpr)
-```
-
-`nbxtensor.ops.moe_device_residency`
-
-```python
-def expert_slot_assign_kernel(ids_ptr, slot_of_ptr, owner_ptr, stamp_ptr, clock_ptr, slot_out_ptr, miss_out_ptr, layer_base, S, TOP_K: tl.constexpr, BLOCK_S: tl.constexpr)
-def expert_miss_copy_kernel(miss_ptr, slot_ptr, host_g, host_u, host_d, slot_g, slot_u, slot_d, layer_base, n_g, n_u, n_d, BLOCK: tl.constexpr, W_BF16: tl.constexpr)
-def measure_miss_copy(nbytes: int, reps: int, blocks, warps, experts: int)
-    # `expert_miss_copy_kernel` on this device, launched as the engine's expert store launches it
-```
-
-`nbxtensor.ops.moe_wrappers`
-
-```python
-def launch_fused_moe(hidden_states, expert_ptrs, output, topk_weights, aligned_at, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
-    # One grouped-GEMM pass on the kernel the rule gives it (the matrix unit at its tile, else the FMA kernel), whatever share of the layer it computes; `aligned_at(block_m)`: the share's routing aligned at that row block
-def invoke_fused_moe(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
-    # Launch fused MoE grouped GEMM kernel (absolute pointer table).
-def fused_moe_unit_tiles(hidden_states)
-    # the matrix-unit tiles a fused MoE launch on these activations can run at (fp16 only): its certification's candidates
-def fused_moe_unit_tile(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, mul_routed_weight=False, topk_divide=True)
-    # the matrix unit's tile a fused MoE launch runs at (fp16 experts on a profile that declares a unit), else None
-def invoke_fused_moe_m8n8k4(hidden_states, expert_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_bk, stride_bn, top_k, tile, mul_routed_weight=False, topk_divide=True)
-    # invoke_fused_moe on the m8n8k4 matrix unit at `tile`, the routing aligned at the tile's rows
-def invoke_fused_moe_wna16(hidden_states, qw_ptrs, sc_ptrs, mn_ptrs, output, topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded, N, K, stride_qk, stride_qn, stride_sg, stride_sn, top_k, mul_routed_weight=False, topk_divide=True)
-    # Launch the W4 fused MoE grouped GEMM (int4-g128-asym experts, in-register dequant: byte-gated vs fused_moe_fp32b_kernel).
-def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pairs=None)
-    # Sort a layer's (token, expert) pairs by expert and pad each expert's run to `block_size`, ON the device (the three `moe_align` stages): (sorted_token_ids, expert_ids, num_tokens_post_padded); `pairs` is the layer's pair count when the ids are one device's share of it (the launch key's length class)
-def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, bf16)
-    # One token through a routed layer of half-precision experts: gate/up with SwiGLU, the down partials weighted by the scores, their fixed-order sum; [1, K] -> [1, K]. `tables` carries the pointer tables and strides per device, indexed by what `flat_indices` holds (an expert's number, or its slot)
-def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, split_down)
-    # One token through a routed layer of int4-g128 experts: gate/up with SwiGLU, then the down projection: `split_down`: the expert axis on the grid and the partials' fixed-order sum, else the fused down combine; [1, K] -> [1, K]. `tables`: the quantized pointer tables per device (`q_tables`). Launch settings: the module's named constants (hand-measured 2026-08-25, not certified)
-MOE_BLOCK_M
-    # The row block the grouped kernel runs at: the block a caller aligns the routing by
-MOE_INT4_GROUP
-    # The quantization group the int4 one-token band reads (128): experts take the band only when their scales say so
-```
-
-`nbxtensor.ops.moe_fused`
-
-```python
-def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *, norm_topk_prob: bool = True, topk_indices=None, topk_weights=None, weights_per_call: bool = False, store=None, layer=None, int4_band: bool = True, split_down: bool = True, dump=None, label: str = "", log_memory: bool = False)
-    # One mixture-of-experts layer: [tokens, K] (or [B, S, K]) -> the routed SwiGLU sum, on the activations' device (current again on return). Routing: the router's scores (`gate_scores`, any softmax already run, top-k then renormalised when `norm_topk_prob`), or a blended `topk_indices` + `topk_weights` pair taken verbatim. Experts: one weight per expert and projection (dense [N, K] / [K, N], or int4-g128 `QuantizedTensor`), on devices or on the host (promoted for the call); `weights_per_call` when the caller promoted them for this call; `store` an `ExpertSlotStore` serving `layer`. Path: the one-token SIMT band (int4 when `int4_band`, its down split when `split_down`; half precision), the grouped GEMMs on one device, the store's runs of experts, or the split-layer op. Refuses by name, before any device, missing activations, half a blended routing, no routing, and a backend that cannot read through a pointer loaded from memory. `dump(label, tensor)`: called with the intermediate values (and the placement and stride lines logged under `label`); `log_memory`: the device's live bytes logged around a host promotion
-class StackedSlabPromotion(fetch, device_idx: int)
-    # A fetch wrapper for a stacked expert slab reader: a host-resident slab brought to `device_idx` once and whole; `.per_call` True once one was (the call's weights then live for it alone)
-```
-
-`nbxtensor.ops.moe_multi_device`
-
-```python
-def fused_moe_across_devices(hidden_states, flat_indices, flat_scores, tables, top_k: int, num_experts: int, n_gate: int, act_dev: int)
-    # The routed SwiGLU sum of a layer whose experts sit on several devices, [M, K] on `act_dev`: for each device of `tables.device_experts`, the pairs routed to its experts are aligned there and mapped back to their flat positions, the three grouped passes run against the device's own table, and its per-token share crosses back and is added. `tables`: the layer's `PtrTables`; `n_gate`: the experts' intermediate width; `block_m`: the alignment's block (`moe_wrappers.MOE_BLOCK_M`)
-```
-
-`nbxtensor.ops.moe_route`
-
-```python
-MOE_ROUTE_INPUT_DTYPES = (float16, bfloat16, float32)   # the dtypes hidden and router_weight may arrive in
-MOE_ROUTE_SCORE_FNS = ("sigmoid", "softmax")
-MOE_ROUTE_GROUP_SCORES = ("top2_sum", "max")
-MOE_ROUTE_MAX_EXPERTS = 256                             # one row of experts per program
-MOE_ROUTE_TOKENS = (1,)                                 # the token step; more tokens are refused by name
-def moe_route_kernel(x_ptr, w_ptr, bias_ptr, idx_ptr, wt_ptr, E, H, TOP_K, N_GROUP, TOPK_GROUP, ...)
-    # one program per token row: the fp32 router product over BLOCK_H tiles, scores, bias, groups, two selections, gather, renorm, scale in registers; BLOCK_H and warps are certified candidates
-def moe_route_shapes(hidden, router_weight, choice_bias) -> tuple   # (T, H, E)
-def moe_route_dtypes(hidden, router_weight, choice_bias) -> None
-def moe_route_attributes(E, *, score_fn, top_k, n_group, topk_group, group_score, fill, renorm_eps, scale) -> None
-def moe_route(hidden, router_weight, *, choice_bias, score_fn, top_k, n_group, topk_group, group_score, fill, renorm_eps, scale)
-    # The routing of hidden [T, H] over router_weight [E, H] (+ choice_bias [E] float32 or None) -> (indices [T, top_k]
-    # int64, weights [T, top_k] float32): s = sigmoid|softmax(fp32 product), choice c = s + bias, the topk_group best of
-    # n_group groups by top2_sum|max of c (the others at `fill`), top_k of c, weights = s at the chosen ids, then
-    # / (sum + renorm_eps) when renorm_eps is not None, then * scale. n_group 1 = the ungrouped routing. Slots largest
-    # first, the slot order not part of the contract. No attribute has a default. Refuses by name: bad shapes or dtypes,
-    # E > 256, T != 1, groups that do not cut E, topk_group or top_k out of range, fill NaN or +inf, bad renorm_eps.
-```
-
-`nbxtensor.ops.mse_loss`
-
-```python
-def mse_loss_partial_kernel(inp, target, mid, M, BLOCK_SIZE: tl.constexpr, reduction: tl.constexpr)
-    # Pass 1
-def mse_loss_reduce_kernel(mid, out, mid_size, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def mse_loss_none_kernel(inp_ptr, target_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Pointwise (no reduction)
-```
-
-`nbxtensor.ops.mul`
-
-```python
-def mul_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # out = x * y (tensor * tensor)
-def mul_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-    # out = x * scalar
-def mul_scalar_dev_kernel(x_ptr, s_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # out = x * s where s is a 0-d DEVICE tensor.
-```
-
-`nbxtensor.ops.nan_to_num`
-
-```python
-def nan_to_num_forward_kernel(input_ptr, output_ptr, n_elements, nan_val, posinf_val, neginf_val, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.ne`
-
-```python
-def ne_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def ne_scalar_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.neg`
-
-```python
-def neg_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.nllloss`
-
-```python
-def nll_loss_forward_kernel(inp_ptr, tgt_ptr, wgt_ptr, out_ptr, ignore_index, N, C, reduction: tl.constexpr, BLOCK_N: tl.constexpr)
-    # NLL Loss forward for 1D/2D input [N, C].
-def nll_loss_backward_kernel(out_grad_ptr, tgt_ptr, wgt_ptr, inp_grad_ptr, ignore_index, total_weight, N, C, reduction: tl.constexpr, BLOCK_N: tl.constexpr)
-    # NLL Loss backward for 1D/2D input [N, C].
-```
-
-`nbxtensor.ops.nonzero`
-
-```python
-def nonzero_1d_kernel(mask_ptr, out_ptr, count_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.ones_op`
-
-```python
-def ones_kernel(output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fill output with ones.
-```
-
-`nbxtensor.ops.oracles.conv2d_fp64`
+### `nbxtensor.ops.oracles.conv2d_fp64`
 
 ```python
 def conv2d_reference(x: np.ndarray, w: np.ndarray, *, stride: Sequence[int], padding: Sequence[int], dilation: Sequence[int], groups: int)
@@ -4065,498 +2471,6 @@ ORACLES: dict
     # What a provider's `ORACLES` table absorbs: kernel short name -> (reference from the live named arguments, the
     # name of its OUTPUT argument)
 ROW_ORACLES: dict   # The same kernels on FLAT OUTPUT ROWS, for the runtime screen's windows
-```
-
-`nbxtensor.ops.operand` - an operand as plain data, what a cost declaration (`ops._cost`, the wrappers' `*_cost`) reads
-
-```python
-@dataclass(frozen=True)
-class Spec(shape: tuple[int, ...], strides: tuple[int, ...], dtype: str)   # strides in elements, dtype a name
-    @staticmethod
-    def contiguous(shape, dtype: str) -> Spec      # the row-major operand
-    nbytes: int                                    # property: numel(shape) * itemsize(dtype)
-```
-
-`nbxtensor.ops.pad_op`
-
-```python
-def constant_pad_2d_kernel(x_ptr, output_ptr, total, in_h, in_w, out_h, out_w, channels_times_batch, x_stride_n, x_stride_c, x_stride_h, x_stride_w, out_stride_n, out_stride_c, out_stride_h, out_stride_w, pad_left, pad_top, pad_value, BLOCK_SIZE: tl.constexpr, WIDE: tl.constexpr=True)
-    # Constant pad for 4D tensors (N,C,H,W).
-def constant_pad_1d_kernel(x_ptr, output_ptr, total, in_size, out_size, batch_size, pad_left, pad_value, BLOCK_SIZE: tl.constexpr, WIDE: tl.constexpr=True)
-    # Constant pad for 2D/3D tensors along last dim.
-def constant_pad_nd_kernel(x_ptr, output_ptr, total, in0, in1, in2, in3, in4, out0, out1, out2, out3, out4, xs0, xs1, xs2, xs3, xs4, pb0, pb1, pb2, pb3, pb4, pad_value, BLOCK_SIZE: tl.constexpr, WIDE: tl.constexpr=True)
-    # Constant pad of up to 5 dims in ONE pass
-def replication_pad_nd_kernel(x_ptr, output_ptr, total, in0, in1, in2, in3, in4, out0, out1, out2, out3, out4, xs0, xs1, xs2, xs3, xs4, pb0, pb1, pb2, pb3, pb4, BLOCK_SIZE: tl.constexpr, WIDE: tl.constexpr=True)
-    # Replication pad of up to 5 dims in ONE pass (PyTorch `replicate`)
-```
-
-`nbxtensor.ops.paged_decode_attn`
-
-```python
-def paged_kv_append_kernel(new_ptr, pool_ptr, slot_ptr, page_tokens, stride_nt, stride_nh, stride_pp, stride_ph, stride_ps, BLOCK_D: tl.constexpr, D: tl.constexpr)
-    # One program per (new token, KV head)
-def paged_decode_splits(longest: int) -> int
-    # The splits one decode launch makes for its longest sequence: the grid, the autotune key's length class, a replayed step's bucket
-def paged_decode_attn_split_kernel(q_ptr, k_pool_ptr, v_pool_ptr, block_table_ptr, seq_lens_ptr, opart_ptr, mpart_ptr, lpart_ptr, n_seqs, page_tokens, SPLITS, sm_scale, H_Q, stride_qh, stride_kp, stride_kh, stride_ks, stride_vp, stride_vh, stride_vs, stride_bt, stride_oh, stride_os, stride_mh, GQA_GROUPS: tl.constexpr, BLOCK_D: tl.constexpr, D: tl.constexpr, D_V: tl.constexpr, SPLIT_ALIGN: tl.constexpr, Q_TO: tl.constexpr=None, Q_SATURATE: tl.constexpr=False, BLOCK_N: tl.constexpr=32)
-def paged_kv_append_step_kernel(k_new_ptr, v_new_ptr, k_pool_ptr, v_pool_ptr, block_table_ptr, lens_ptr, page_tokens, stride_kb, stride_kh, stride_vb, stride_vh, stride_kp, stride_kph, stride_ks, stride_vp, stride_vph, stride_vs, stride_bt, BLOCK_D: tl.constexpr, D_K: tl.constexpr, D_V: tl.constexpr)
-    # A decode step's append with no host input
-def paged_kv_gather_kernel(pool_ptr, table_ptr, out_ptr, page_tokens, T, groups, stride_pp, stride_ph, stride_ps, stride_tb, stride_ob, stride_oh, stride_ot, BLOCK_D: tl.constexpr, D: tl.constexpr)
-    # One program per (sequence and position, output head): the position copied from its page, KV head h // groups
-def paged_lens_advance_kernel(lens_ptr, n)
-    # lens[b] += n for every sequence
-```
-
-`nbxtensor.ops.pixel_shuffle`
-
-```python
-def pixel_shuffle_kernel(input_ptr, output_ptr, n_elements, C_out, H, W, r, OH, OW, stride_in_n, stride_in_c, stride_in_h, stride_in_w, stride_out_n, stride_out_c, stride_out_h, stride_out_w, BLOCK_SIZE: tl.constexpr)
-    # Pixel shuffle
-def pixel_shuffle_broadcast_aware_kernel(bcast_view_ptr, output_ptr, n_elements, C_out, OH, OW, r, bcast, stride_v_n, stride_v_c, stride_v_b, stride_v_h, stride_v_w, stride_out_n, stride_out_c, stride_out_h, stride_out_w, BLOCK_SIZE: tl.constexpr)
-    # Pixel shuffle that reads through an unmaterialized NBX broadcast view.
-```
-
-`nbxtensor.ops.pixel_unshuffle`
-
-```python
-def pixel_unshuffle_kernel(input_ptr, output_ptr, n_elements, C, IH, IW, r, C_out, H, W, stride_in_n, stride_in_c, stride_in_h, stride_in_w, stride_out_n, stride_out_c, stride_out_h, stride_out_w, BLOCK_SIZE: tl.constexpr)
-    # Pixel unshuffle
-```
-
-`nbxtensor.ops.pow`
-
-```python
-def pow_forward_kernel(input_ptr, output_ptr, n_elements, exponent, BLOCK_SIZE: tl.constexpr, INT_EXP: tl.constexpr=0)
-```
-
-`nbxtensor.ops.prelu`
-
-```python
-def prelu_forward_kernel(input_ptr, slope_ptr, output_ptr, n_elements, channels, inner, BLOCK_SIZE: tl.constexpr)
-    # out[i] = x[i] where positive, slope[(i // inner) % channels] * x[i] elsewhere.
-```
-
-`nbxtensor.ops.prod`
-
-```python
-def reduce_mul(a, b)
-def prod_kernel_mid(inp, mid, M, BLOCK_SIZE: tl.constexpr)
-    # Pass 1
-def prod_kernel_result(mid, out, mid_size, BLOCK_MID: tl.constexpr)
-    # Pass 2
-def prod_kernel(inp, out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Reduce product along the compressed inner dimension N.
-```
-
-`nbxtensor.ops.rand_op`
-
-```python
-def rand_kernel(output_ptr, n_elements, seed, BLOCK_SIZE: tl.constexpr)
-    # Fill output with uniform random values in [0, 1).
-def randn_kernel(output_ptr, n_elements, seed, BLOCK_SIZE: tl.constexpr)
-    # Fill output with standard normal random values N(0, 1).
-```
-
-`nbxtensor.ops.random_wrappers`
-
-```python
-def dropout_wrapper(x, p: float=0.5, train: bool=False)
-    # Dropout at inference = identity.
-def rand_wrapper(*args, generator=None, **kwargs)
-    # rand(size, ...) → uniform [0, 1) via Triton kernel.
-def randn_wrapper(*args, generator=None, **kwargs)
-    # randn(size, ...) → standard normal N(0,1) via Triton kernel.
-def rand_like_wrapper(x, *, generator=None, **kwargs)
-    # rand_like(tensor) → uniform [0, 1) same shape/dtype/device.
-def randn_like_wrapper(x, *, generator=None, **kwargs)
-    # randn_like(tensor) → standard normal N(0,1) same shape/dtype/device.
-def uniform_wrapper(x, low: float=0.0, high: float=1.0, *, generator=None)
-    # uniform_(tensor, low, high) → fill with uniform [low, high).
-def multinomial_wrapper(x, num_samples: int, replacement: bool=False, *, generator=None)
-    # multinomial(probs, num_samples) → sampled indices.
-```
-
-`nbxtensor.ops.reciprocal`
-
-```python
-def reciprocal_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.relu`
-
-```python
-def relu_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.remainder`
-
-```python
-def remainder_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-def remainder_scalar_kernel(x_ptr, output_ptr, n_elements, divisor, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.repeat_interleave`
-
-```python
-def repeat_interleave_tensor_kernel(repeats_ptr, cumsum_ptr, out_ptr, size, BLOCK_SIZE: tl.constexpr)
-    # Write source indices for tensor-based repeat_interleave.
-```
-
-`nbxtensor.ops.repeat_op`
-
-```python
-def repeat_1d_kernel(in_ptr, out_ptr, in_stride0, out_stride0, out_shape0, in_shape0, num_tasks, BLOCK_SIZE: tl.constexpr)
-    # Repeat kernel for 1D tensors.
-def repeat_2d_kernel(in_ptr, out_ptr, in_stride0, in_stride1, out_stride0, out_stride1, out_shape0, out_shape1, in_shape0, in_shape1, num_tasks, BLOCK_SIZE: tl.constexpr)
-    # Repeat kernel for 2D tensors.
-def repeat_3d_kernel(in_ptr, out_ptr, in_stride0, in_stride1, in_stride2, out_stride0, out_stride1, out_stride2, out_shape0, out_shape1, out_shape2, in_shape0, in_shape1, in_shape2, num_tasks, BLOCK_SIZE: tl.constexpr)
-    # Repeat kernel for 3D tensors.
-def repeat_4d_kernel(in_ptr, out_ptr, in_stride0, in_stride1, in_stride2, in_stride3, out_stride0, out_stride1, out_stride2, out_stride3, out_shape0, out_shape1, out_shape2, out_shape3, in_shape0, in_shape1, in_shape2, in_shape3, num_tasks, BLOCK_SIZE: tl.constexpr)
-    # Repeat kernel for 4D tensors.
-```
-
-`nbxtensor.ops.residual_chain`
-
-```python
-class ChainSentinel
-    # Zero-allocation sentinel returned by chain intermediate interceptors.
-def resolve_chain_weights(chain_spec: Dict[str, Any], dag: Dict[str, Any], weights: Dict[str, Any])
-    # Look up the weight tensors each chain op needs.
-def band_streamed_chain_nbx(t_base: 'Any', chain_weights: Dict[str, Any], tile_factor: int, halo: int)
-    # A residual chain run in bands over its spatial axis, on Tensor (torch-free).
-```
-
-`nbxtensor.ops.rmsnorm`
-
-```python
-def rms_norm_forward_kernel(input_ptr, weight_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, output_batch_stride, output_feat_stride, eps, scale_by_weight: tl.constexpr, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr, SATURATE_F16: tl.constexpr=False)
-    # RMS normalization forward.
-```
-
-`nbxtensor.ops.rope`
-
-```python
-def rope_forward_kernel(q_ptr, q_row_stride, k_ptr, k_row_stride, cos, cos_row_stride, sin, sin_row_stride, sl, bs: tl.constexpr, cos_bs: tl.constexpr, n_qh: tl.constexpr, n_kh: tl.constexpr, hd: tl.constexpr, pad_n_qh: tl.constexpr, pad_n_kh: tl.constexpr, pad_hd: tl.constexpr, BLOCK_SIZE: tl.constexpr, BACKWARD_PASS: tl.constexpr=False)
-    # Fused RoPE kernel: applies rotary embedding in-place to Q and K.
-```
-
-`nbxtensor.ops.rsqrt`
-
-```python
-def rsqrt_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.scaled_softmax`
-
-```python
-def scaled_softmax_kernel(output_ptr, input_ptr, scale_factor, query_seq_len, key_seq_len, stride_b, stride_h, stride_q, BLOCK_Q: tl.constexpr, BLOCK_K: tl.constexpr)
-    # Scaled softmax
-```
-
-`nbxtensor.ops.scatter_op`
-
-```python
-def scatter_kernel(src, index, out, N, out_dim_stride, src_stride_outer, src_stride_dim, src_stride_inner, idx_stride_outer, idx_stride_dim, idx_stride_inner, out_stride_outer, out_stride_inner, outer_size, dim_size, inner_size, BLOCK_SIZE: tl.constexpr)
-    # Scatter
-def scatter_add_kernel(src, index, out, N, out_dim_stride, src_stride_outer, src_stride_dim, src_stride_inner, idx_stride_outer, idx_stride_dim, idx_stride_inner, out_stride_outer, out_stride_inner, outer_size, dim_size, inner_size, BLOCK_SIZE: tl.constexpr)
-    # Scatter add
-def scatter_reduce_amax_kernel(src, index, out, N, out_dim_stride, src_stride_outer, src_stride_dim, src_stride_inner, idx_stride_outer, idx_stride_dim, idx_stride_inner, out_stride_outer, out_stride_inner, outer_size, dim_size, inner_size, BLOCK_SIZE: tl.constexpr)
-    # scatter_reduce with reduce='amax'
-def scatter_reduce_amin_kernel(src, index, out, N, out_dim_stride, src_stride_outer, src_stride_dim, src_stride_inner, idx_stride_outer, idx_stride_dim, idx_stride_inner, out_stride_outer, out_stride_inner, outer_size, dim_size, inner_size, BLOCK_SIZE: tl.constexpr)
-    # scatter_reduce with reduce='amin'
-```
-
-`nbxtensor.ops.screen_oracle`
-
-```python
-def oracle_row_bytes(tuner, meta)
-    # What one flat output row costs THIS kernel's float64 reference on the host, or None for a kernel the row table does not window (the default
-def fp64_footprint(buffers)
-    # The host bytes a FULL reference would hold for these device buffers
-def windowed_reference(tuner, meta, rows)
-    # The fp64 reference for flat `rows` of the output, or None if this kernel cannot be windowed.
-def provider(tuner, key, buffers, meta=None)
-    # The correct contents of every screened buffer, or None.
-def set_last_refusal(why: str)
-def last_refusal()
-def record_oracle_ms(key, ms: float)
-def oracle_ms_of(key)
-    # The oracle's measured CPU time for this key, or None if it never ran.
-def announce_no_oracle(kernel_name: str, key, why: str='no oracle is registered for this kernel')
-    # Say, once per process, that a screen ran on a consensus alone.
-```
-
-`nbxtensor.ops.selu`
-
-```python
-def selu_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.sigmoid`
-
-```python
-def sigmoid_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.silu`
-
-```python
-def silu_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.sin`
-
-```python
-def sin_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.softmax`
-
-```python
-def softmax_forward_kernel(input_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, output_batch_stride, output_feat_stride, log: tl.constexpr, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Softmax forward (or log_softmax if log=True).
-def softmax_forward_looped_kernel(input_ptr, output_ptr, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, output_batch_stride, output_feat_stride, log: tl.constexpr, TILE_FEAT: tl.constexpr)
-    # Online two-pass softmax for rows too large for one register tile.
-```
-
-`nbxtensor.ops.softplus`
-
-```python
-def softplus_forward_kernel(x_ptr, output_ptr, n_elements, beta, threshold, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.sort_op`
-
-```python
-def uint_to_uint(x, descending: tl.constexpr=False)
-    # Unsigned → unsigned
-def int_to_uint(x, descending: tl.constexpr=False)
-    # Signed int → unsigned, preserving sort order.
-def floating_to_uint(x, descending: tl.constexpr=False)
-    # Float → unsigned, preserving sort order (handles sign bit correctly).
-def convert_to_uint_preserve_order(x, descending: tl.constexpr=False)
-    # Convert any numeric type to unsigned, preserving sort order.
-def radix_sort_histogram_kernel(arr_ptr, out_ptr, num_passes, m, n, tiles_n_per_cta, TILE_N: tl.constexpr, TILE_R: tl.constexpr, num_bits_per_pass: tl.constexpr, descending: tl.constexpr)
-    # Compute per-bin histograms for radix sort.
-def radix_sort_tile_counts_kernel(arr_ptr, counts_ptr, m, N, OUT_N, TILE_N: tl.constexpr, TILE_R: tl.constexpr, k_bits: tl.constexpr, bit_offset, descending: tl.constexpr)
-    # How many elements of each bin this TILE holds.
-def radix_sort_tile_prefix_kernel(counts_ptr, prefix_ptr, num_tiles, OUT_N, TILES_POW2: tl.constexpr)
-    # Exclusive scan of the per-tile counts, along the TILE axis.
-def radix_sort_scatter_kernel(arr_ptr, associate_arr_ptr, out_ptr, associate_out_ptr, excumsum_bins_ptr, tile_prefix_ptr, n_passes, pass_id, bit_offset, m, N, OUT_N, TILE_N: tl.constexpr, TILE_R: tl.constexpr, k_bits: tl.constexpr, descending: tl.constexpr)
-    # Scatter elements to their sorted positions.
-```
-
-`nbxtensor.ops.spectral_wrappers`
-
-```python
-def fft_c2c_wrapper(x, dim: int=-1, norm: str=None, forward: bool=True)
-    # _fft_c2c
-def fft_rfft_wrapper(x, n: int=None, dim: int=-1, norm: str=None)
-    # rfft equivalent via Triton kernel.
-def fft_irfft_wrapper(x, n: int=None, dim: int=-1, norm: str=None)
-    # irfft equivalent via Triton kernel.
-```
-
-`nbxtensor.ops.sqrt`
-
-```python
-def sqrt_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.stack_op`
-
-```python
-def stack_copy_kernel(out_ptr, in_ptr_a, in_ptr_b, in_ptr_c, in_ptr_d, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_in_d, dim_size_out, dim_prod_post, dim_offset_a, dim_offset_b, dim_offset_c, dim_offset_d, total_elements_a, total_elements_b, total_elements_c, total_elements_d, BLOCK_X: tl.constexpr)
-    # Copies up to 4 tensors into stacked output at correct offsets.
-```
-
-`nbxtensor.ops.std`
-
-```python
-def std_map_kernel(X, Tmp_sum, Tmp_sum_sq, N, BLOCK_N: tl.constexpr)
-    # Pass 1
-def std_reduce_kernel(Tmp_sum, Tmp_sum_sq, Out, N, correction, BLOCK_NUM, BLOCK_SIZE: tl.constexpr)
-    # Pass 2
-def std_dim_kernel(X, Out, stride_x_row, stride_x_col, M, N, correction, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Compute std along compressed inner dim N.
-```
-
-`nbxtensor.ops.strided_copy`
-
-```python
-def strided_copy_kernel(src_ptr, dst_ptr, n_elements, shape_ptr, stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr, WIDE: tl.constexpr=True)
-    # Copy strided src → contiguous dst.
-def strided_scatter_kernel(src_ptr, dst_ptr, n_elements, shape_ptr, stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr, WIDE: tl.constexpr=True)
-    # Scatter contiguous src → strided dst.
-def strided_copy_nd_kernel(src_ptr, dst_ptr, n_elements, shape_ptr, src_stride_ptr, dst_stride_ptr, BLOCK_SIZE: tl.constexpr, NDIM: tl.constexpr, WIDE: tl.constexpr=True, SATURATE_F16: tl.constexpr=False)
-    # Copy strided src → strided dst, casting on the store.
-```
-
-`nbxtensor.ops.sub`
-
-```python
-def sub_forward_kernel(x_ptr, y_ptr, output_ptr, n_elements, alpha, BLOCK_SIZE: tl.constexpr)
-    # out = x - alpha * y
-def rsub_forward_kernel(x_ptr, output_ptr, n_elements, scalar, BLOCK_SIZE: tl.constexpr)
-    # out = scalar - x (reverse subtraction)
-```
-
-`nbxtensor.ops.sum`
-
-```python
-def sum_forward_kernel(input_ptr, output_ptr, batch_dim, feat_dim, BATCH_BUCKET, FEAT_BUCKET, input_batch_stride, input_feat_stride, BLOCK_SIZE_BATCH: tl.constexpr, BLOCK_SIZE_FEAT: tl.constexpr)
-    # Sum reduction over the last dimension
-```
-
-`nbxtensor.ops.tan`
-
-```python
-def tan_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.tanh`
-
-```python
-def tanh_forward_kernel(input_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.threshold`
-
-```python
-def threshold_forward_kernel(input_ptr, output_ptr, n_elements, threshold_val, value, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.topk`
-
-```python
-def topk_stage1_kernel(y_ptr, index_ptr, x_ptr, k, N: tl.constexpr, CHUNK_SIZE: tl.constexpr, DESCENDING: tl.constexpr)
-def argsort(x, ids, dim: tl.constexpr, descending: core.constexpr)
-def topk_stage2_kernel(y_ptr, index_ptr, chunk_x, chunk_index, sort_dim: tl.constexpr, k: tl.constexpr, N: tl.constexpr, BLOCK_SIZE: tl.constexpr, DESCENDING: tl.constexpr)
-```
-
-`nbxtensor.ops.trace_op`
-
-```python
-def trace_kernel(inp_ptr, out_ptr, num_diag, stride0, stride1, BLOCK_SIZE: tl.constexpr)
-    # Sum diagonal elements of a 2D matrix.
-```
-
-`nbxtensor.ops.tril`
-
-```python
-def tril_kernel(X, Y, M, N, diagonal, M_BLOCK_SIZE: tl.constexpr, N_BLOCK_SIZE: tl.constexpr)
-def tril_batch_kernel(X, Y, batch, MN, N, diagonal, BATCH_BLOCK_SIZE: tl.constexpr, MN_BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.triu`
-
-```python
-def triu_kernel(X, Y, M, N, diagonal, M_BLOCK_SIZE: tl.constexpr, N_BLOCK_SIZE: tl.constexpr)
-def triu_batch_kernel(X, Y, batch, MN, N, diagonal, BATCH_BLOCK_SIZE: tl.constexpr, MN_BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.unfold_op`
-
-```python
-def unfold_backward_1d_kernel(grad_ptr, out_ptr, N_frames, size, step, L, MAX_OVERLAP: tl.constexpr, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.unique_op`
-
-```python
-def simple_unique_flat_kernel(sorted_data_ptr, sorted_indices_ptr, data_out_ptr, inverse_indices_ptr, idx_ptr, unique_size_ptr, return_inverse: tl.constexpr, return_counts: tl.constexpr, num_tasks, tile_size: tl.constexpr)
-    # Single-block unique on pre-sorted data (for small inputs <= 8192).
-def output_counts_kernel(idx_ptr, origin_num_tasks, counts_ptr, num_tasks, tile_size: tl.constexpr)
-    # Compute counts from boundary indices.
-```
-
-`nbxtensor.ops.upsample_bilinear2d`
-
-```python
-def upsample_bilinear2d_kernel(input_ptr, output_ptr, N, C, IH, IW, OH, OW, scale_h, scale_w, offset, BLOCK_X: tl.constexpr, BLOCK_Y: tl.constexpr)
-    # Bilinear interpolation upsampling.
-```
-
-`nbxtensor.ops.upsample_nearest2d`
-
-```python
-def upsample_nearest2d_kernel(ptr_o, ptr_i, N, C, OH, OW, IH, IW, s_n, s_c, s_h, s_w, reciprocal_scale_h, reciprocal_scale_w, BLOCK_SIZE: tl.constexpr)
-```
-
-`nbxtensor.ops.upsample_nearest3d`
-
-```python
-def upsample_nearest3d_kernel(ptr_o, ptr_i, N, C, OD, OH, OW, ID, IH, IW, reciprocal_scale_d, reciprocal_scale_h, reciprocal_scale_w, BLOCK_SIZE: tl.constexpr)
-    # Nearest-neighbor 3D upsample.
-```
-
-`nbxtensor.ops.var`
-
-```python
-def welford_func(mean_x, count_x, M_x, mean_y, count_y, M_y)
-    # Combine two Welford partial aggregates.
-def var_kernel_1(X, Acc, Average, Count, N, BLOCK_N: tl.constexpr)
-    # Pass 1
-def var_kernel_2(Acc, Average, Count, Var, N, correction, BLOCK_NUM, BLOCK_N: tl.constexpr)
-    # Pass 2
-def var_welford_kernel(X, Var, M, N, correction, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Welford variance along compressed inner dim N.
-```
-
-`nbxtensor.ops.vector_norm`
-
-```python
-def l2_norm_kernel(X, Out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # L2 norm per row
-def l1_norm_kernel(X, Out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # L1 norm per row
-def linf_norm_kernel(X, Out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # L-infinity norm per row
-def l0_norm_kernel(X, Out, M, N, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # L0 norm per row
-def lp_norm_kernel(X, Out, M, N, ord, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # General Lp norm per row
-def l2_norm_pass1_kernel(X, Mid, M, BLOCK_SIZE: tl.constexpr)
-    # First pass of flat L2 norm
-def l2_norm_pass2_kernel(Mid, Out, MID_SIZE, BLOCK_MID: tl.constexpr)
-    # Second pass
-def linf_norm_pass1_kernel(X, Mid, M, BLOCK_SIZE: tl.constexpr)
-    # First pass of flat Linf norm
-def linf_norm_pass2_kernel(Mid, Out, MID_SIZE, BLOCK_MID: tl.constexpr)
-    # Second pass
-```
-
-`nbxtensor.ops.weight_norm`
-
-```python
-def weight_norm_kernel_first(output_ptr, norm_ptr, v_ptr, g_ptr, M, N, eps, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Weight norm forward, normalizing along dim=0 (rows).
-def weight_norm_kernel_last(output_ptr, norm_ptr, v_ptr, g_ptr, M, N, eps, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr)
-    # Weight norm forward, normalizing along last dim (columns).
-```
-
-`nbxtensor.ops.where`
-
-```python
-def where_forward_kernel(cond_ptr, x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # out = where(cond, x, y)
-```
-
-`nbxtensor.ops.wrappers`
-
-```python
-def has_native_bf16()
-    # Expose the cached hardware capability flag for non-kernel callers.
-def get_hardware_profile()
-    # The hardware profile given to set_hardware_profile, or None.
-def get_compute_dtype()
-    # Return the active per-component compute dtype, or None if not set.
-```
-
-`nbxtensor.ops.zeros_op`
-
-```python
-def zeros_kernel(output_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
-    # Fill output with zeros.
 ```
 
 ### `nbxtensor.backend.frozen_plan`: a device step recorded once, replayed as direct launches or device graphs
@@ -4999,7 +2913,7 @@ def concat_shards(sources, axis: int, out_dtype=None) -> Tensor
     # not its shape's size: ShardsRefused by name)
 def half_in_place(ptr: int, count: int, device_idx: int)
     # the loader's raw bf16 buffer at `ptr` rewritten in place as float16 by the library's one device conversion
-    # (ops.wrappers.bf16_to_fp16_gpu with `out=` the same buffer, saturating at +-65504)
+    # (in the same buffer, saturating at +-65504)
 def bf16_abs_maxima(path, header: dict, data_start: int)
     # (key, element count, largest magnitude) of every bfloat16 tensor of a safetensors file, read from its stored
     # 16-bit patterns by positioned reads a fixed step at a time, never mapped; no tensor built
@@ -5021,9 +2935,6 @@ def constant_array(raw: bytes, stored: str, shape, compute: str, stores_fp64: bo
 def read_stored_constants(path, keys=None) -> dict[str, StoredConstant]
     # the constants a container keeps in one safetensors file, read in ONE positioned read of the range covering
     # `keys` (all when None): each its raw bytes (a view into that one buffer), stored dtype and shape
-def read_pickled_tensors(path) -> dict[str, StoredConstant]          # nbxtensor.io.pickled
-    # the tensors of a file `torch.save` wrote, by their names ("" for one alone), its description read by a reader that
-    # knows a tensor, a parameter, a dictionary and the storage types and refuses every other name; nothing is run
 ```
 
 `io = (workers, executor)` is the application's pool (DESIGN rule 14: its size is the profile's).
@@ -5052,10 +2963,8 @@ class Compute:   # dtype (the component's compute dtype, None: the input's), nat
 # from its caller (False, the default: the conservative store)
 def compute() -> Compute                                    # the settings now
 def set_compute(**changes) -> Compute                       # replaced by a copy with `changes`; the record replaced
-def set_compute_dtype(dt) -> None; def get_compute_dtype()  # Compute.dtype (also `ops.wrappers`' names: the same functions)
+def set_compute_dtype(dt) -> None; def get_compute_dtype()  # Compute.dtype
 def has_native_bf16() -> bool
-# ops.wrappers.set_hardware_profile / get_hardware_profile (section 11: going back to the engine) write and read
-# Compute.hardware_profile and Compute.native_bf16
 def shipped_decode_rows_full_precision() -> int
     # The decode-row count the library ships (`policy.yml`, with the evidence that set it): a matrix product with at
     # most this many rows keeps a float32 result from half inputs, unless `set_compute(decode_rows_full_precision=N)`
@@ -5083,6 +2992,7 @@ def max_linear_offset(shape, strides) -> int              # nbx_tensor.py:2976
 Read-only metadata, all of it plain data:
 
 ```python
+# nbxtensor
 class Tensor(data_ptr: int, shape, strides, dtype: DType, device: str='cuda', offset: int=0, owns_data: bool=False,
              device_idx: int=0, base=None, pinned: bool=False)   # strides and offset in elements
 t.shape: tuple[int, ...]     t.strides: tuple[int, ...]    t.offset: int        # elements
@@ -5100,62 +3010,62 @@ t.data_ptr() -> int          t.__cuda_array_interface__    # kept (nbx_tensor.py
 t.__dlpack__(stream=None)    t.__dlpack_device__()         # new: the only exchange protocol (rule 6)
 ```
 
-`t.dtype` returns a `DType`, not a `triton.language` dtype. Today `.dtype` returns the Triton dtype
-(nbx_tensor.py:3328) because the Triton JIT reads `arg.dtype` to specialize a kernel. In v1 every kernel
-launch goes through the library's launcher, which already passes pointer integers and a signature
-(triton/launcher_contract.py). The Triton dtype is then derived there, in `_tl_dtype(DType)`. This is a
-precondition of M2; the reference GPU host owns the launcher.
+`t.dtype` returns the `triton.language` dtype, because the Triton JIT reads `arg.dtype` to specialize a kernel;
+`t.nbx_dtype` returns the library's `DType`.
 
-**Constructors** are module functions with an explicit device and dtype. There is no implicit current
-device and no float32 default.
+**Constructors.** The functions `empty`, `zeros`, `ones`, `full`, `empty_like` and `from_numpy` are entries of `nbxtensor` above: on
+the current device when none is given, float32 when no dtype is. `nbxtensor.interop.from_dlpack` takes any producer's array.
 
 ```python
-nbxtensor.empty(shape, dtype: DType, device: Device) -> Tensor
-nbxtensor.zeros(shape, dtype, device);  nbxtensor.ones(...);  nbxtensor.full(shape, value: float, dtype, device)
-nbxtensor.empty_like(t, dtype: DType | None = None, device: Device | None = None)   # None: t's own
-nbxtensor.from_numpy(a: np.ndarray, device: Device, dtype: DType | None = None)      # dtype given: a's bytes reinterpreted, sizes checked (bf16 from uint16 bits)
-Tensor.from_numpy_as(a, dtype, device=None)   # a's VALUES at `dtype`; float64 narrowed to float32 on the host unless dtype is float64 (Metal misreads float64)
-t.new_tensor(data)                                 # torch's new_tensor: data's values at t's dtype on t's card; the current device unchanged
-nbxtensor.to_numpy(t) -> np.ndarray      # bfloat16 comes back as uint16 bits; widen with convert.bf16_bits_to_f32
-nbxtensor.from_dlpack(obj) -> Tensor     # any producer; the producer's library imports itself
-nbxtensor.from_pointer(ptr: int, shape, strides, dtype, device, owner: object | None) -> Tensor   # Tensor.from_raw; `owner` keeps the memory alive
+# nbxtensor.Tensor
+def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: bool = False, device_idx: int = 0, base=None) -> Tensor
+    # a Tensor over memory that already exists; `base` keeps its owner alive
+def from_numpy_as(arr, dtype, device=None) -> Tensor
+    # `arr`'s VALUES at `dtype`; float64 narrowed to float32 on the host unless dtype is float64 (Metal misreads float64)
+def new_tensor(self, data) -> Tensor   # torch's new_tensor: data's values at this tensor's dtype on its card; the current device unchanged
+def numpy(self) -> np.ndarray
+    # the values on the host; bfloat16 comes back as uint16 bits, widened by `nbxtensor.dtype.convert.bf16_bits_to_f32`
 ```
 
 **Views.** No copy is made, and each view is a new Tensor sharing the storage. The rules they follow are
 section 3's functions.
 
 ```python
-view(t, shape)  reshape(t, shape)  permute(t, dims)  transpose(t, a, b)  expand(t, shape)
-narrow(t, dim, start, length)  select(t, dim, index)  unsqueeze(t, dim)  squeeze(t, dim | None)
-flatten(t, start, end)  unflatten(t, dim, sizes)  movedim(t, src, dst)  unfold(t, dim, size, step)
-as_strided(t, shape, strides, offset)  view_as_real(t)  view_as_complex(t)
+# nbxtensor.Tensor
+def view(self, *shape)
+def reshape(self, *shape)
+def expand(self, *shape)
+def permute(self, *dims)
+def transpose(self, dim0: int, dim1: int)
+def movedim(self, src: int, dst: int)
+def narrow(self, dim: int, start: int, length: int)
+def select(self, dim: int, index: int)
+def unsqueeze(self, dim: int)
+def squeeze(self, dim=None)
+def flatten(self, start_dim: int = 0, end_dim: int = -1)
+def unflatten(self, dim: int, sizes)
+def unfold(self, dimension: int, size: int, step: int)
+def as_strided(self, size, stride, storage_offset=None)
 ```
 
-The same operations remain methods on `Tensor`, taking exactly these arguments: `t.view(shape)` takes a
-tuple, not `*shape`. `t[...]` remains as sugar defined by `narrow` and `select` alone, with step 1 only, as
-today.
+Most of them are also functions of `nbxtensor` (`nbxtensor.reshape(input, shape)`...), with `nbxtensor.view_as_real` and
+`nbxtensor.view_as_complex`. `t[...]` remains as sugar defined by `narrow` and `select` alone, with step 1 only.
 
-**Copies, casts and transfers** are explicit verbs. The overloaded `.to(*args, **kwargs)` (nbx_tensor.py:4407)
-is replaced:
+**Copies, casts and transfers.**
 
 ```python
-contiguous(t)        clone(t)        copy_(dst, src)
-astype(t, dtype: DType) -> Tensor        # the device cast; narrowing to float16 saturates finite values (nbx_tensor.py:2821) - stated, not a flag
-to_device(t, device: Device, *, pinned: bool = False, stream: int | None = None) -> Tensor   # to_cuda / to_cuda_async / to_cpu
-pin(t) -> Tensor                         # pin_host
+# nbxtensor.Tensor
+def contiguous(self) -> Tensor
+def clone(self) -> Tensor
+def copy_(self, src, non_blocking: bool = False) -> Tensor
+def to(self, *args, **kwargs) -> Tensor   # a dtype, a device or both; narrowing to float16 saturates finite values
+def pin_host(self) -> Tensor
 ```
 
 ## 5. `nbxtensor.device` and capabilities
 
-```python
-nbxtensor.device.devices() -> list[Device]          # detection (nbx_tensor.py:2668 gpu_backend)
-nbxtensor.device.capabilities(kind: str) -> Capabilities
-@dataclass(frozen=True)
-class Capabilities:          # one record per backend, today five dicts (nbx_tensor.py:345-490)
-    traps_on_device_assert: bool; loads_pointers_from_memory: bool; memory_is_host_readable: bool
-    has_fp64: bool; fa_min_tile: int; reduce_tile_max: int; reduce_per_thread: bool; threads_per_warp: int
-nbxtensor.device.synchronize(device)    nbxtensor.device.mem_info(device) -> (free: int, total: int)
-```
+The devices are counted, selected and read through the functions below. What a backend can do is declared once per
+backend and read through `nbxtensor.backend.capabilities` (`backend_has_fp64`, `fa_min_tile`, `reduce_tile_max`...).
 
 **In the library today (`nbxtensor/device.py`, the application's door; each name answers from
 `memory.allocator.DeviceAllocator`):**
@@ -5172,8 +3082,11 @@ def mem_info(index: Optional[int] = None) -> Tuple[int, int]   # (free, total) b
 def most_free() -> int                   # the device with the most free memory; the current device restored
 def release_device_context(index: int) -> ContextRelease   # everything the process holds on a device given back (memory.device_context): "released" | "nothing_held" | "refused", never raised
 def target_name() -> str                 # what the process compiles for, `<backend>-<arch>` (cuda-70); a driver's refusal raised
+# nbxtensor.errors
 class DeviceQueryFailed(RuntimeError)     # a device question the runtime refused: the call, the device, its code
-NoGpuRuntime                             # (backend.runtime) no GPU runtime on this host: the one refusal meaning no device
+# nbxtensor.backend.runtime
+NoGpuRuntime                             # no GPU runtime on this host: the one refusal meaning no device
+# nbxtensor.device
 def declare_target(maker: str, capability: str) -> None   # the compile target bound with no driver asked
 class TargetNotDeclarable(ValueError)    # declare_target refused: a maker other than nvidia / amd, or no capability number
 @dataclass(frozen=True)
@@ -5256,38 +3169,26 @@ def blas_threads_of_this_thread() -> Optional[int]   # 1 single-threaded, a coun
 The allocator becomes one interface with one instance per device, not a class holding process-wide
 dicts (`DeviceAllocator._cuda_live_bytes`, `_cuda_peak_bytes`, `_pool_free`, nbx_tensor.py:1040-2600).
 
+The surface is the functions of `nbxtensor.memory` (its entries above): `stats`, `reset_peak`, `release_cached`,
+`set_limit`, `copy_async`. A refused allocation raises `nbxtensor.errors.OutOfDeviceMemory`.
+
 ```python
-nbxtensor.memory.allocator(device: Device) -> Allocator
-class Allocator:
-    def allocate(self, nbytes: int, *, pooled: bool = True) -> int     # alloc_device; OutOfDeviceMemory on refusal
-    def free(self, ptr: int) -> None
-    def stats(self) -> AllocatorStats    # live, peak, pool_cached, pool_peak, host_pinned, host_pinned_peak: plain ints
-    def reset_peak(self) -> None
-    def empty_pool(self) -> int          # release_cached
-    def holds(self, ptr: int) -> bool
-nbxtensor.memory.plan(buffers: Sequence[tuple[int, int, int]]) -> Plan   # (nbytes, first_use, last_use) -> offsets + peak (static planner, M3)
-nbxtensor.memory.copy(dst: int, src: int, nbytes: int, kind: str, stream: int | None)  # memcpy / memcpy_async
-class OutOfDeviceMemory(RuntimeError): requested: int; device: Device; live: int; pool_cached: int; driver_free: int | None; driver_total: int | None
+# nbxtensor.memory
 def reset_for_test() -> None
     # Reset allocator pool state between unit tests without touching private allocator attributes
 ```
 
-The replay `SlabAllocator`, the arena and the pool sit behind this interface. That is the reference GPU host's M2 work;
-this section only names the surface.
+The replay slab, the arena and the pool sit behind this interface.
 
 ## 7. `nbxtensor.ops`
 
-```python
-nbxtensor.ops.get(name: str) -> Op       # kernels/dispatch.py:1213 dispatch(op_type); unknown name: KeyError naming it
-op(*tensors, **attrs) -> Tensor | tuple[Tensor, ...]   # attrs: plain values only
-op.launch_keys(shapes, dtypes, attrs, device) -> list[tuple]   # launch_keys.py functions, pure
-op.cost(shapes, dtypes, attrs, device) -> Cost                 # M3: outputs, workspace and scratch with lifetimes, bytes moved, flops
-```
+An op is called by its public function (`nbxtensor`, `nbxtensor.nn.functional`, `nbxtensor.linalg`,
+`nbxtensor.quant`) or as a `Tensor` method; `nbxtensor.tuning.resolve_op` answers the callable a graph's op name stands
+for. `nbxtensor.ops` itself exports nothing: it holds the tuning face (`ops.autotune_certified`, `ops.autotune_settings`,
+`ops.autotune_cache`, `ops.tiling_policy`, `ops.launch_keys`, `ops.oracles`...), and the kernels stay private.
 
-Process-wide state stays out of `ops`. Today the wrappers carry a compute dtype, an fp16-safe flag and a
-hardware profile set per run (`wrappers.set_compute_dtype`, `set_hardware_profile`). A v1 op receives
-every dtype it computes in as arguments. The compute dtype is the DtypeEngine's decision, so it stays in
-the engine and is passed in.
+The compute dtype and the hardware profile of a run are the application's decision: it states them once, by
+`nbxtensor.dtype.policy.set_compute`.
 
 ## 8. `nbxtensor.random`
 
@@ -5316,6 +3217,10 @@ nbxtensor.audio.resample(waveform, source_rate, target_rate, *, lowpass_filter_w
 nbxtensor.audio.mel_spectrogram(waveform, *, sample_rate, n_fft, win_length, hop_length, n_mels, f_min, f_max)
 nbxtensor.audio.kaldi_fbank(waveform, *, sample_rate, mel_bins, frame_length_ms, frame_shift_ms, low_freq, high_freq,
                             preemphasis, window, snip_edges, remove_dc_offset)
+```
+
+```python
+import nbxtensor
 
 sound_16k = nbxtensor.audio.resample(sound, 24000, 16000, lowpass_filter_width=6, rolloff=0.99, method="sinc_interp_hann")
 power = nbxtensor.audio.mel_spectrogram(sound_16k, sample_rate=16000, n_fft=512, win_length=400, hop_length=160,
@@ -5339,6 +3244,10 @@ same numbers on every backend.
 
 ```python
 nbxtensor.vision.resize_bicubic(pixels, height, width, *, in_float32)
+```
+
+```python
+import nbxtensor
 
 small = nbxtensor.vision.resize_bicubic(picture, 448, 448, in_float32=False)   # uint8 [3, H, W] -> [3, 448, 448]
 ```
@@ -5364,6 +3273,10 @@ nbxtensor.host_ops.host_decode_partial(q, k, v, n_tokens, groups, scale, scores_
     # attention over the positions kept in host memory, float32: q [H, D], k [H / groups, cap, D],
     # v [H / groups, cap, D_v]; acc [H, D_v] = sum of exp(s - m) v, m [H] the highest score,
     # l [H] = sum of exp(s - m), to join with the device's share
+```
+
+```python
+import nbxtensor
 
 t = nbxtensor.host_ops.evaluate("aten::arange", (0, 56, 2), {"dtype": "float64"})
 t = nbxtensor.host_ops.evaluate("aten::div", (t, 56))
@@ -5383,18 +3296,21 @@ result as float64.
 
 ## 9. What v1 does not keep (rule 11), from today's code
 
+The last column is the design, not an address: `astype`, `to_device`, `to_numpy`, `Capabilities` and `Allocator` are
+names the library does not have today.
+
 | today | where | v1 |
 |---|---|---|
-| `.to(*args, **kwargs)`: a dtype, a device string or a tensor, guessed from `str()` | `nbxtensor/src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
-| `.dtype` returns a `triton.language` dtype | `nbxtensor/src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
-| `.device` returns the tensor itself | `nbxtensor/src/nbxtensor/tensor.py` `device` | `Device` |
-| `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped | `nbxtensor/src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |
-| `canonical_name` accepts a torch dtype by its `__module__` | `nbxtensor/src/nbxtensor/dtype/itemsize.py` `canonical_name` | the engine's mirror keeps it; the library takes `DType` or `str` |
-| `empty(shape, dtype=None, device='cuda')`: float32 and the current device by default | `nbxtensor/src/nbxtensor/tensor.py` `empty` | dtype and device required |
-| capability dicts mutated by `set_backend_has_fp64` / `declare_backend_capability` | `nbxtensor/src/nbxtensor/backend/capabilities.py` | frozen `Capabilities` |
-| allocator state in class-level dicts | `nbxtensor/src/nbxtensor/memory/allocator.py` `DeviceAllocator` | `Allocator` per device |
-| device fault channel in module globals (`_FAULT_MESSAGES`, `_FAULT_BUFFERS`) | `nbxtensor/src/nbxtensor/backend/faults.py` | a field of the device runtime object |
-| current device cached in `threading.local` | `nbxtensor/src/nbxtensor/backend/runtime.py` | explicit `Device` everywhere |
+| `.to(*args, **kwargs)`: a dtype, a device string or a tensor, guessed from `str()` | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
+| `.dtype` returns a `triton.language` dtype | `src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
+| `.device` returns the tensor itself | `src/nbxtensor/tensor.py` `device` | `Device` |
+| `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |
+| `canonical_name` accepts a torch dtype by its `__module__` | `src/nbxtensor/dtype/itemsize.py` `canonical_name` | the engine's mirror keeps it; the library takes `DType` or `str` |
+| `empty(shape, dtype=None, device='cuda')`: float32 and the current device by default | `src/nbxtensor/tensor.py` `empty` | dtype and device required |
+| capability dicts mutated by `set_backend_has_fp64` / `declare_backend_capability` | `src/nbxtensor/backend/capabilities.py` | frozen `Capabilities` |
+| allocator state in class-level dicts | `src/nbxtensor/memory/allocator.py` `DeviceAllocator` | `Allocator` per device |
+| device fault channel in module globals (`_FAULT_MESSAGES`, `_FAULT_BUFFERS`) | `src/nbxtensor/backend/faults.py` | a field of the device runtime object |
+| current device cached in `threading.local` | `src/nbxtensor/backend/runtime.py` | explicit `Device` everywhere |
 | `numpy_staging_dtype(dt)` falls back to float32 for any dtype it does not list | gone (it was triton/dtype.py) | done: `to_numpy` / `from_numpy` own the host mapping and refuse by name |
 | torch hand-off (`nbx_to_torch`, `nbx_dtype_to_torch`, `set_torch_device`, `torch_device_str`) | the engine: `src/neurobrix/kernels/torch_interop.py` | stays in the engine until DLPack replaces it (rule 6) |
 | torch-style conveniences (`float()`, `half()`, `long()`, `type_as`, `new_zeros`, `item`, `size()`, `dim()`) | Tensor | engine compatibility only, not exported; they disappear with their callers |
@@ -5442,8 +3358,8 @@ shrinking only.
 | `memory_state` | the host's free memory | (a) fact, measured | `nbxtensor.backend.host_memory` reads the operating system | **landed** (Mac, be3acf2b); the service goes |
 | `host_shares_memory_with_device` | unified memory | (a) fact, measured | `backend.device_facts`: Metal `hasUnifiedMemory`, CUDA `cudaDevAttrIntegrated`, Level Zero `ZE_DEVICE_PROPERTY_FLAG_INTEGRATED` | **landed** (Mac); the service goes |
 | `profile_triton_has_fp64` | the device computes float64 | (a) fact | `backend.device_facts.kernels_carry_fp64()` - the backend's answer, no profile argument | **landed** (fact: Mac; the last reader, `ops.wrappers.set_hardware_profile`: reference GPU host) - the service is gone; an application that states the capability otherwise declares it with `backend.capabilities.set_backend_has_fp64` (NeuroBrix: `triton.dtype.declare_hardware_profile`, from its vendor files) |
-| `certified_dir` | where proven kernel settings live | (a) setting, default measured | default: the user's cache (`$XDG_CACHE_HOME`/`~/.cache` `/nbxtensor/certified/`), filled by the autotune; `nbxtensor.ops.autotune.set_store(path)` for another | default **landed** (Mac); the setter replaces the service (Mac) |
-| `tiling_policy` | the split sizes the tiling rules read | (a) setting, default | the library's table (`ops/tiling.yml`); `nbxtensor.ops.set_tiling(dict)` to replace values | table **landed** (Mac); the setter replaces the service (Mac) |
+| `certified_dir` | where proven kernel settings live | (a) setting, default measured | default: the user's cache (`$XDG_CACHE_HOME`/`~/.cache` `/nbxtensor/certified/`), filled by the autotune; `nbxtensor.ops.autotune_settings.set_store(path)` for another | default **landed** (Mac); the setter replaces the service (Mac) |
+| `tiling_policy` | the split sizes the tiling rules read | (a) setting, default | the library's table (`ops/tiling.yml`); `nbxtensor.ops.tiling_policy.set_tiling(dict)` to replace values | table **landed** (Mac); the setter replaces the service (Mac) |
 | `vendor_config`, `vendor_param` | the kernel-relevant device description (tiles, shared memory, registers, warp size, matrix unit, dispatch limits, identification) | (a) fact, per device | `nbxtensor.backend.device_files`: the library's device files `backend/devices/<vendor>/<name>.yml` hold every key the census lists (`nbxtensor/docs/device_keys.txt`: static ast, string literals, a recorded run); a device is found and described with no application | **landed**: `nbxtensor.backend.device_files.describe` / `param` read the library's device files directly; `vendor_config`, `vendor_param`, and `vendors_dir` services are removed |
 | `device_arch_string` | the key a device file is found by | (a) fact | `backend.device_names.arch_string` | **landed** (Mac, M2) |
 | `imposed_rung_mb` | a memory ceiling imposed on the allocator | (a) setting, optional | `nbxtensor.memory.set_limit(bytes)` - a limit the user MAY impose (default: none, the device's own budget); the engine sets its rung through it (`core.prism.memory_budget.apply_imposed_rung`, at start when `NBX_PRISM_BUDGET_MB` is set) | **landed** (reference GPU host, 0fb617eb); the service goes, the library reads no NeuroBrix variable |
@@ -5646,18 +3562,6 @@ def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]]=None) -
 def clear_ladder_cache() -> None   # Clear the cached profile bucket ladders
 ```
 
-### `nbxtensor.ops.certified_index`: a certified file's compiled index, per memory class
-
-```python
-MAGIC: bytes                      # the index's first eight bytes
-class IndexedEntries(Mapping)     # {key text: certification} from an index: keys at open, a certification parsed when asked
-def fingerprint(source: bytes, tolerance, tuner) -> str   # what validating a file reads: its bytes, the validator, tolerance, spaces
-def directory() -> Path           # where indexes live: beside the machine's replay cache
-def path_for(source: Path, memory_gb: int, fp: str) -> Path   # the index of one file, class and fingerprint
-def write(path: Path, memory_gb: int, entries) -> None          # length-prefixed keys and JSON certifications, a SHA-256 trailer
-def read(path: Path) -> Optional[IndexedEntries]                 # None when absent; refused by name when corrupt
-```
-
 ### `nbxtensor.ops.autotune_certified`: the certified directory: serve, refuse, prove, file
 
 ```python
@@ -5727,7 +3631,6 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]
     # the name and value of the first key position that cannot be a launch, or None
 def key_repr(key: tuple) -> str                # the key as a file stores it: repr of the tuple
 def parse_key(text: str) -> Optional[tuple]    # its inverse (a literal tuple), None when the text is not one
-def kernel_short(qual: str) -> str             # a kernel's short name: the last part of its qualified name
 # the files and their proofs
 def directory() -> Path                         # the certified store directory in force (`NEUROBRIX_AUTOTUNE_CERTIFIED_DIR`, `set_store`, or cache)
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path
@@ -6124,7 +4027,7 @@ def unbound() -> Dict[str, Any]
     # force
 ```
 
-### `nbxtensor.backend.launcher.arch`
+### `nbxtensor.backend.launcher`
 
 ```python
 def arch() -> int                                     # the target's arch as an int (70 for sm_70): target().arch
@@ -6225,12 +4128,12 @@ The library installs no handler at import; its modules log on their own loggers 
 ### `nbxtensor.backend.install_help`: what to install when a GPU is present and unusable
 
 ```python
-def pci_gpus(root=...) -> list    # [(vendor, vendor id, device id)] of the NVIDIA, AMD and Intel display devices on the PCI bus
-def pci_display_devices(root=...) -> list   # [(vendor id, device id, PCI address)] of every display controller (class 0x03), any vendor
-def diagnose(root=..., visible=None) -> list    # per vendor found: what is missing (runtime library, Triton backend) and the steps
-def report(root=..., visible=None) -> str       # the diagnosis as text (python -m nbxtensor doctor prints it)
-def no_runtime_message(root=...) -> str   # the refusal when no runtime answers, with the steps for a GPU on the bus
-def hidden_gpus(root=...) -> Optional[tuple]   # (variable, value, GPUs on the bus) when the runtime's visibility variable (the backend table's visible_env) hides devices the bus holds
+def pci_gpus(root="/sys/bus/pci/devices") -> list    # [(vendor, vendor id, device id)] of the NVIDIA, AMD and Intel display devices on the PCI bus
+def pci_display_devices(root="/sys/bus/pci/devices") -> list   # [(vendor id, device id, PCI address)] of every display controller (class 0x03), any vendor
+def diagnose(root="/sys/bus/pci/devices", visible=None) -> list    # per vendor found: what is missing (runtime library, Triton backend) and the steps
+def report(root="/sys/bus/pci/devices", visible=None) -> str       # the diagnosis as text (python -m nbxtensor doctor prints it)
+def no_runtime_message(root="/sys/bus/pci/devices") -> str   # the refusal when no runtime answers, with the steps for a GPU on the bus
+def hidden_gpus(root="/sys/bus/pci/devices") -> Optional[tuple]   # (variable, value, GPUs on the bus) when the runtime's visibility variable (the backend table's visible_env) hides devices the bus holds
 def compiler_missing(exc) -> Optional[str]   # the one line for a failure whose chain passes through Triton's _find_compiler (no C/C++ compiler), else None
 def main() -> int                 # python -m nbxtensor.backend.install_help
 # diagnose/report list only the devices this process's runtime sees (by PCI bus id); the host's others are counted

@@ -1,5 +1,5 @@
 """The doors an application asks a device question through (`device.available`, `device.properties`,
-`memory.empty_cache`, `memory.stats`): each answers from the mechanism that holds the fact, unchanged (no new
+`memory.release_cached`, `memory.stats`): each answers from the mechanism that holds the fact, unchanged (no new
 behaviour: the same numbers the existing readers give). Card-free: the mechanisms are stood in for."""
 import pytest
 
