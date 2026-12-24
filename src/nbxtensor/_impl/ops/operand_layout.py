@@ -35,7 +35,8 @@ _ALONG_AXES = frozenset({"softmax", "sum", "mean", "amax", "argmax", "argmin", "
 _BY_STRIDES_IN_PAIRS = frozenset({"sub", "div"})
 #: a matmul by a matrix is one of them (`linalg_wrappers.matmul_wrapper`); by a batch of matrices it is a `bmm`
 _PRODUCTS = frozenset({"mm", "addmm", "linear", "matmul"})
-#: their last two operands are batches of matrices, one of them spread over the batch laid once (`linalg_wrappers._batch_operand`)
+#: their last two operands are batches of matrices, one of them spread over the batch laid once
+#: (`linalg_wrappers._product_operand`)
 _BATCHED_PRODUCTS = frozenset({"bmm", "baddbmm", "matmul"})
 #: the operations whose result is the copy they made of their first operand, when both are of one width
 #: (`norm_wrappers.rms_norm`; a view no strides can say): one buffer, not two
@@ -112,6 +113,12 @@ def _is_copied_to(x: Spec, shape: Optional[Sequence[int]]) -> bool:
     return not is_contiguous(x.shape, x.strides) and (shape is None or view_strides(x.shape, x.strides, shape) is None)
 
 
+def repeats_inside(shape: Sequence[int], strides: Sequence[int]) -> bool:
+    """Whether a matrix [..., rows, columns] shows one row or one column several times by a step of 0: a product kernel
+    walks it only once it is laid out."""
+    return any(int(n) > 1 and int(s) == 0 for n, s in zip(shape[-2:], strides[-2:]))
+
+
 def _is_one_dense_matrix(x: Spec) -> bool:
     """Whether `x` is one row-major matrix spread over the axes before its last two."""
     return (all(n == 1 or s == 0 for n, s in zip(x.shape[:-2], x.strides[:-2]))
@@ -131,10 +138,10 @@ def _right(name: str) -> int:
 
 def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> int:
     """How many times a product by a matrix copies it. `linalg_wrappers.mm` and `addmm` walk it by its strides, but for a
-    broadcast one, and for the product of a few rows, whose rows are GEMVs: they read it along the axis they sum, and copy
-    it when that axis is not walked one by one, row-major or not. How many rows is `launch_keys.gemv_takes`' for an `mm`, 4
-    for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid row-major once for all of them. A linear's
-    weight is turned first."""
+    repeated row or column, and for the product of a few rows, whose rows are GEMVs: they read it along the axis they
+    sum, and copy it when that axis is not walked one by one, row-major or not. How many rows is
+    `launch_keys.gemv_takes`' for an `mm`, 4 for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid
+    row-major once for all of them. A linear's weight is turned first."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops import launch_keys
     left, right = operands[_right(name) - 1], operands[_right(name)]
@@ -145,7 +152,7 @@ def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) 
     rows = numel(left.shape[:-1])
     if rows <= 4 if name == "addmm" else launch_keys.gemv_takes(DType[left.dtype], DType[right.dtype], rows):
         return int(right.strides[0] != 1)
-    return int(any(int(s) == 0 for s in right.strides))
+    return int(repeats_inside(right.shape, right.strides))
 
 
 def result_strides(op: str, x: Spec, shape: Optional[Sequence[int]] = None, **asked: Any) -> Optional[Tuple[int, ...]]:
