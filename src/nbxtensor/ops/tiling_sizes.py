@@ -27,7 +27,7 @@ from typing import Any, List, Sequence, Tuple
 
 __all__ = ["PAGED_DECODE_TILE_CANDIDATES", "conv3d_chunk_bytes", "conv2d_band_bytes", "conv3d_need",
            "conv3d_one_shot_peak", "residual_chain_bands", "chunk_frames", "conv3d_chunk_lengths",
-           "conv2d_band_rows", "tiled_conv2d_bands", "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
+           "conv2d_tiles", "tiled_conv2d_bands", "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
            "sdpa_device_scores_budget", "sdpa_math_scores_budget", "op_budget_fraction", "op_budget_bytes",
            "conv_band_factor", "upsample_overflows", "rms_norm_overflows", "rms_norm_band_factor",
            "residual_chain_band_factor", "residual_chain_min_base_bytes_fp32", "spatial_halo", "spatial_overlap",
@@ -163,16 +163,41 @@ def conv3d_chunk_lengths(frames: int, frame_bytes: int) -> List[int]:
 
 # --- conv2d: the band cut -------------------------------------------------------------------------
 
-def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int,
-                     band_bytes: int) -> Tuple[int, int]:
-    """(output rows of one band, bytes of one output row) of conv2d band streaming: bands of
-    about `band_bytes / conv2d.band_budget_divisor`, evenly cut. A band >= `out_h` means one row
-    is already over the budget - the caller refuses it."""
-    band_target = max(1, band_bytes // int(_value("conv2d", "band_budget_divisor")))
-    row_bytes = N * out_c * out_w * out_bytes
-    rows_per_band = max(1, band_target // max(1, row_bytes))
-    tile_factor = max(1, (out_h + rows_per_band - 1) // rows_per_band)
-    return (out_h + tile_factor - 1) // tile_factor, row_bytes
+def _conv_axis_tiles(in_n: int, out_n: int, k: int, s: int, p: int, d: int, tile: int) -> List[Tuple[int, ...]]:
+    """One axis of a convolution cut in tiles of `tile` outputs: per tile (o0, o1, i0, i1, skip) - the outputs it
+    gives, the inputs it reads, and the outputs its own convolution writes before `o0`. The tile runs at the
+    convolution's own padding `p`, so its zeros fall on real inputs at an inner edge: it starts `ceil(p / s)` outputs
+    early, on a whole stride, and those outputs are the ones skipped. It reads one input at least: a tile whose
+    windows lie in the padding alone still gives its zeros."""
+    lead = -(-p // s)
+    tiles = []
+    for o0 in range(0, out_n, tile):
+        o1 = min(o0 + tile, out_n)
+        first = min(max(0, o0 - lead), (in_n - 1) // s)
+        i0 = first * s
+        i1 = min(in_n, max(i0 + 1, (o1 - 1) * s + d * (k - 1) + 1 - p))
+        tiles.append((o0, o1, i0, i1, o0 - first))
+    return tiles
+
+
+def conv2d_tiles(N: int, out_c: int, in_hw: Sequence[int], out_hw: Sequence[int], kernel: Sequence[int],
+                 stride: Sequence[int], padding: Sequence[int], dilation: Sequence[int], out_bytes: int,
+                 band_bytes: int) -> Tuple[int, List[Tuple[int, ...]]]:
+    """(axis, tiles) of a convolution whose output is over `band_bytes`: the axis cut (2 the height, 3 the width) and
+    its tiles (`_conv_axis_tiles`). Tiles of about `band_bytes / conv2d.band_budget_divisor`, evenly cut, in height
+    while one output row fits the budget, in width when it does not; the other axis when the first cannot make a tile
+    smaller than the output. (0, []) when neither can: the convolution runs whole, the budget being a bound on memory
+    and not on what a kernel computes. ONE cut for the run (`conv2d_wrapper`), its keys
+    (`launch_keys.conv2d_launches`) and its price (`conv2d_cost`)."""
+    target = max(1, band_bytes // int(_value("conv2d", "band_budget_divisor")))
+    slices = [N * out_c * int(out_hw[1 - a]) * out_bytes for a in (0, 1)]      # one output row, one output column
+    for a in ((0, 1) if slices[0] <= band_bytes else (1, 0)):
+        in_n, out_n, k, s, p, d = (int(v[a]) for v in (in_hw, out_hw, kernel, stride, padding, dilation))
+        count = -(-out_n // max(1, target // max(1, slices[a])))
+        tiles = _conv_axis_tiles(in_n, out_n, k, s, p, d, -(-out_n // count))
+        if max((i1 - i0 + 2 * p - d * (k - 1) - 1) // s + 1 for _o0, _o1, i0, i1, _skip in tiles) < out_n:
+            return 2 + a, tiles
+    return 0, []
 
 
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int):

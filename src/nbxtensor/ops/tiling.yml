@@ -18,11 +18,12 @@ conv3d:
   slack_bytes: 268435456
 
 conv2d:
-  # 4 GiB. A convolution whose output exceeds it streams in bands along H; it leaves headroom for
+  # 4 GiB. A convolution whose output exceeds it runs in tiles cut in height, or in
+  # width when one output row exceeds it (`tiling_sizes.conv2d_tiles`); it leaves headroom for
   # weights, activations and arena overhead on a V100 32 GB (P-SANA-4KPX-RUNTIME Step 1). A
   # one-shot conv3d whose conv2d output exceeds it holds one band's worth more.
   band_bytes: 4294967296
-  # Bands of about half the band budget: the other half covers the transient input slice and the
+  # Tiles of about half the band budget: the other half covers the transient input slice and the
   # kernel's intermediate (P-SANA-4KPX-RUNTIME Step 1, `_conv2d_band_streamed`).
   band_budget_divisor: 2
 
