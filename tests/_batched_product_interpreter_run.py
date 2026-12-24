@@ -10,11 +10,7 @@ import json
 import os
 import types
 
-if os.environ.get("TRITON_INTERPRET") != "1":
-    raise SystemExit("_batched_product_interpreter_run.py: run me with TRITON_INTERPRET=1 (the test does)")
-
 import numpy as np
-import torch
 
 from _batched_product_cases import CASES, W, case
 from nbxtensor.tensor import Tensor
@@ -26,6 +22,7 @@ seen = []
 
 def _buffer(x):
     """The memory a host tensor shows, from its first element to its last, as a torch buffer."""
+    import torch
     n = 1 + sum((d - 1) * s for d, s in zip(x.shape, x.stride()))
     return torch.from_numpy(np.ctypeslib.as_array(ctypes.cast(x.data_ptr(), ctypes.POINTER(ctypes.c_float)), (n,)))
 
@@ -49,28 +46,36 @@ def _laid(x):
     return Tensor.from_numpy(np.ascontiguousarray(held))
 
 
-Tensor.contiguous = _laid
-W.baddbmm_kernel = Pinned()
-W.set_device = lambda *_a: None
-W._gemm_unit_tile = lambda *_a: None
-W._core = types.SimpleNamespace(**dict(vars(W._core), _ensure_cuda=lambda t: t, _autotune_headroom_guard=lambda f: f,
-                                       _compute=lambda: types.SimpleNamespace(native_bf16=True)))
-_empty = W._nt.empty
-W._nt = types.SimpleNamespace(**dict(vars(W._nt),
-                                     empty=lambda shape, device=None, dtype=None: _empty(shape, dtype, "cpu")))
+def main():
+    if os.environ.get("TRITON_INTERPRET") != "1":
+        raise SystemExit("_batched_product_interpreter_run.py: run me with TRITON_INTERPRET=1 (the test does)")
+    Tensor.contiguous = _laid
+    W.baddbmm_kernel = Pinned()
+    W.set_device = lambda *_a: None
+    W._gemm_unit_tile = lambda *_a: None
+    W._core = types.SimpleNamespace(**dict(vars(W._core), _ensure_cuda=lambda t: t,
+                                           _autotune_headroom_guard=lambda f: f,
+                                           _compute=lambda: types.SimpleNamespace(native_bf16=True)))
+    _empty = W._nt.empty
+    W._nt = types.SimpleNamespace(**dict(vars(W._nt),
+                                         empty=lambda shape, device=None, dtype=None: _empty(shape, dtype, "cpu")))
 
-for name in CASES:
-    run, a, b = case(name)
-    seen.clear()
-    row = {"name": name}
-    try:
-        got = run(Tensor.from_numpy).numpy()
-        row["steps"] = seen[0]
-        full = W.bmm(Tensor.from_numpy(a), Tensor.from_numpy(b)).numpy()
-        row["row_major_steps"] = seen[1]
-        row["same_bytes"] = got.tobytes() == full.tobytes()
-        row["off"] = float(np.abs(got - np.matmul(a, b)).max())
-    except Exception as e:
-        row["refused"] = f"{type(e).__name__}: {e}"[-300:]
-        row["steps"] = seen[0] if seen else None
-    print(json.dumps(row), flush=True)
+    for name in CASES:
+        run, a, b = case(name)
+        seen.clear()
+        row = {"name": name}
+        try:
+            got = run(Tensor.from_numpy).numpy()
+            row["steps"] = seen[0]
+            full = W.bmm(Tensor.from_numpy(a), Tensor.from_numpy(b)).numpy()
+            row["row_major_steps"] = seen[1]
+            row["same_bytes"] = got.tobytes() == full.tobytes()
+            row["off"] = float(np.abs(got - np.matmul(a, b)).max())
+        except Exception as e:
+            row["refused"] = f"{type(e).__name__}: {e}"[-300:]
+            row["steps"] = seen[0] if seen else None
+        print(json.dumps(row), flush=True)
+
+
+if __name__ == "__main__":
+    main()
