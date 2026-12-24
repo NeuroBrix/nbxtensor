@@ -44,6 +44,7 @@ __all__ = [
     "math_attention_cost",
     "matrix_unit",
     "without_matrix_unit",
+    "writes_in_its_copy",
     "measure_ms",
     "oracles",
     "read_seconds",
@@ -61,17 +62,25 @@ __all__ = [
 
 def copied_operands(op: str, operands, transposed: bool = False, over=None) -> Tuple[int, ...]:
     """The positions of the `operands` (`OperandSpec`s, None where absent) that `op` copies to one row-major run before it
-    reads them: a copy as large as the operand, alive until the operation returns. `over`: the axes a softmax, a reduction
-    or a norm runs along (None: all); `transposed`: a convolution's own argument."""
+    reads them, each as many times as it is copied: a copy as large as the operand, alive until the operation returns.
+    `over`: the axes a softmax, a reduction or a norm runs along (None: all); `transposed`: a convolution's own argument."""
     from nbxtensor._impl.ops.operand_layout import copied_operands as _copied
     return _copied(op, operands, transposed, over)
 
 
-def result_strides(op: str, x) -> Optional[Tuple[int, ...]]:
-    """The strides of the result of `op` when they are those of its operand `x` (an `OperandSpec`), None when it lies
-    row-major."""
+def writes_in_its_copy(op: str) -> bool:
+    """Whether `op` writes its result in the copy `copied_operands` names of its first operand, when both have one width: a
+    planner that counts the result counts no copy beside it (a root-mean-square norm)."""
+    from nbxtensor._impl.ops.operand_layout import writes_in_its_copy as _writes
+    return _writes(op)
+
+
+def result_strides(op: str, x, shape=None, **asked) -> Optional[Tuple[int, ...]]:
+    """The strides of the result of `op` when they follow those of its operand `x` (an `OperandSpec`), None when it lies
+    row-major. A view is told its result's `shape` and what its schema names (`dim0`, `dim1`, `dims`, `dim`, `step`,
+    `stride`)."""
     from nbxtensor._impl.ops.operand_layout import result_strides as _strides
-    return _strides(op, x)
+    return _strides(op, x, shape, **asked)
 
 
 def math_attention_cost(

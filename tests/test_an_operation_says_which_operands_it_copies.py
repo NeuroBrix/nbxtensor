@@ -10,7 +10,7 @@ import pytest
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.shape import contiguous_strides, is_one_run
 from nbxtensor.tensor import Tensor
-from nbxtensor.tuning import OperandSpec, copied_operands, result_strides
+from nbxtensor.tuning import OperandSpec, copied_operands, result_strides, writes_in_its_copy
 
 
 def _has_gpu() -> bool:
@@ -22,7 +22,8 @@ def _has_gpu() -> bool:
 
 
 def _on(shape):
-    return Tensor.from_numpy(np.ones(shape, np.float16)).to_device(0)
+    """A tensor of ones of `shape`; an array: that array."""
+    return Tensor.from_numpy(shape if isinstance(shape, np.ndarray) else np.ones(shape, np.float16)).to_device(0)
 
 
 def _laid(shape, how):
@@ -67,7 +68,10 @@ CASES = {
     "aten::add, a pair": ([B, B], 1, ()), "aten::mul, a pair": ([B, B], 0, ()), "aten::sub, a pair": ([B, B], 0, ()),
     "aten::div, a pair": ([B, B], 1, ()),
     "aten::mm": ([M, (48, 24)], 0, ()), "aten::mm, the right one": ([(24, 40), M], 1, ()),
-    "aten::mm, few rows": ([(2, 40), M], 1, ()), "aten::bmm": ([B, (3, 48, 24)], 0, ()),
+    "aten::mm, few rows": ([(2, 40), M], 1, ()), "aten::addmm, few rows": ([(48,), (1, 40), M], 2, ()),
+    "aten::linear, few rows": ([(2, 48), M], 1, ()), "aten::matmul, a matrix": ([(3, 24, 40), M], 1, ()), "aten::linear, a batch": ([(3, 24, 48), M], 1, ()),
+    "aten::matmul, a batch of one": ([(1, 24, 40), M], 1, ()), "aten::linear, a batch of one": ([(1, 24, 48), M], 1, ()),
+    "aten::matmul, few rows": ([(2, 40), M], 1, ()), "aten::matmul, a batch": ([(3, 24, 40), B], 1, ()), "aten::bmm": ([B, (3, 48, 24)], 0, ()),
     "aten::bmm, the right one": ([(3, 24, 40), B], 1, ()), "aten::linear": ([(24, 48), M], 1, ()),
     "aten::addmm": ([(48,), (24, 40), M], 2, ()),
     "aten::convolution": ([I, (8, 8, 3, 3)], 0, (None, [1, 1], [1, 1], [1, 1], False, [0, 0], 1)),
@@ -75,8 +79,26 @@ CASES = {
     "aten::convolution, one axis": ([B, (8, 40, 3)], 0, (None, [1], [1], [1], False, [0], 1)),
     "aten::upsample_nearest2d": ([I], 0, ([48, 64], None, None)),
     "aten::_upsample_nearest_exact2d": ([I], 0, ([48, 64], None, None)),
+    "custom::rms_norm": ([B, (48,)], 0, ()), "aten::native_layer_norm": ([B, (48,), (48,)], 0, None),
+    "aten::native_group_norm": ([I, (8,), (8,)], 0, None), "aten::upsample_nearest3d": ([(1, 2, 3, 20, 32)], 0, ([6, 40, 64], None, None, None)),
+    "aten::where": ([np.ones(B, bool), B, B], 1, ()), "aten::masked_fill": ([B, np.zeros(B, bool)], 0, (0.0,)),
+    "aten::gather": ([B, np.zeros(B, np.int64)], 0, None), "aten::index_select": ([B, np.arange(3)], 0, None),
+    "aten::baddbmm": ([(3, 24, 48), (3, 24, 40), B], 2, ()), "aten::baddbmm, the left one": ([(3, 40, 20), B, (3, 48, 20)], 1, ()),
+    "aten::avg_pool2d": ([I], 0, ([2, 2], [2, 2])), "aten::upsample_linear1d": ([B], 0, ([96], False, None)),
+    "aten::cat": ([B, B], 1, None), "aten::stack": ([B, B], 0, None),
+    "aten::slice_scatter": ([B, (3, 20, 48)], 0, (1, 0, 20, 1)), "aten::select_scatter": ([B, (3, 48)], 0, (1, 0)),
+    "aten::slice_scatter, what it writes": ([B, (3, 20, 48)], 1, (1, 0, 20, 1)),
     **{f"aten::scaled_dot_product_attention, {name}": ([H, H, H], i, ()) for i, name in enumerate("qkv")},
 }
+
+
+#: the ones whose tensors are not simply first
+CALLS = {"aten::native_layer_norm": lambda f, x, w, b: f(x, [48], w, b, 1e-5),
+         "aten::native_group_norm": lambda f, x, w, b: f(x, w, b, 2, 8, 768, 2, 1e-5),
+         "aten::gather": lambda f, x, i: f(x, 1, i), "aten::index_select": lambda f, x, i: f(x, 1, i),
+         "aten::cat": lambda f, x, y: f([x, y], 1), "aten::stack": lambda f, x, y: f([x, y], 0)}
+COPIES_EVEN_A_DENSE_ONE = {"aten::mm, few rows", "aten::addmm, few rows", "aten::matmul, few rows", "aten::matmul, a matrix",
+                           "aten::linear, a batch", "aten::linear, a batch of one"}
 
 
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
@@ -90,21 +112,21 @@ def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, ca
     op = case.split(",")[0]
     operands = [_on(s) for s in shapes]
     dense = list(operands)
-    if case == "aten::mm, few rows":                               # it sums along the rows' axis: read in place when turned
-        dense[at] = _laid(shapes[at], "turned")
     operands[at] = _laid(shapes[at], how)
 
     def taken(tensors):
         for _ in range(2):                                         # a process's first launch allocates once beside
             sizes = counted_allocations()
-            out = dispatch(op)(*tensors, *rest)
+            out = CALLS[op](dispatch(op), *tensors) if rest is None else dispatch(op)(*tensors, *rest)
+            out = out[0] if isinstance(out, (tuple, list)) else out
         return sum(n for n in sizes if n >= 256), out               # the axes' own small buffers are none of a plan's
 
     along = case.split("along ")[1:]
     axes = [int(d) for d in along[0].strip("[]").split(",")] if along else None
     declared, plain_too = (copied_operands(op, _specs(tensors), over=axes) for tensors in (operands, dense))
-    assert set(declared) <= {at} and (along or plain_too == () or "few rows" in case)
+    assert set(declared) <= {at} and (along or plain_too == () or case in COPIES_EVEN_A_DENSE_ONE)
     (laid, out), (plain, _) = taken(operands), taken(dense)
+    declared = () if writes_in_its_copy(op) else declared           # the copy is the result, counted already
     said = [sum(_bytes(_specs(tensors)[i]) for i in named) for tensors, named in ((operands, declared), (dense, plain_too))]
     assert abs((laid - plain) - (said[0] - said[1])) < 256, (declared, plain_too, laid, plain)
     if at == 0 and not along:
@@ -128,6 +150,30 @@ def test_a_reduction_turns_its_operand_once_and_gives_the_dense_one_s_numbers(na
         assert np.array_equal(a, getattr(np, name)(host.transpose(2, 0, 1) != 0, axis=axis))
 
 
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+def test_a_norm_whose_result_is_wider_than_its_operand_holds_the_copy_beside_it(counted_allocations):
+    from nbxtensor._impl.ops.norm_wrappers import rms_norm
+    x, weight = _laid(B, "turned"), _on((48,))
+    for dtype, held in ((None, 1), ("float32", 3)):               # the copy alone; the copy and a result twice as wide
+        for _ in range(2):
+            sizes = counted_allocations()
+            rms_norm(x, weight, out_dtype=None if dtype is None else getattr(__import__("nbxtensor").DType, dtype))
+        assert sum(n for n in sizes if n >= 256) == held * 2 * 3 * 40 * 48
+    assert copied_operands("custom::rms_norm", _specs([x, weight])) == (0,) and writes_in_its_copy("custom::rms_norm")
+    assert not writes_in_its_copy("aten::native_layer_norm")
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+def test_a_linear_over_a_batch_copies_its_weight_once_for_each_matrix(counted_allocations):
+    from nbxtensor._impl.ops.dispatch import dispatch
+    x, weight = _on((3, 24, 48)), _on((40, 48))
+    for _ in range(2):
+        sizes = counted_allocations()
+        out = dispatch("aten::linear")(x, weight)
+    declared = copied_operands("aten::linear", _specs([x, weight]))
+    assert declared == (1, 1, 1) and sum(sizes) == _bytes(_specs([out])[0]) + 3 * _bytes(_specs([weight])[0])
+
+
 def _spec(shape, strides):
     return OperandSpec(shape, strides, "float16")
 
@@ -139,6 +185,51 @@ def test_an_operand_in_one_run_is_never_named_and_an_unknown_operation_copies():
     assert copied_operands("aten::add", [turned, _spec((), ())]) == (0,)            # beside a number held on the card
     assert result_strides("aten::gelu", turned) == (1, 4) and result_strides("aten::gelu", dense) is None
     assert result_strides("aten::add", turned) is None and result_strides("aten::gelu", _spec((4, 8), (16, 1))) is None
+
+
+@pytest.mark.parametrize("most", [4, 5])
+def test_the_rows_that_are_few_are_the_product_s_own_rule(monkeypatch, most):
+    """A V100 runs five rows as GEMVs, an M4 Pro four: the statement follows `launch_keys.gemv_takes`, as the kernel does."""
+    from nbxtensor.ops import launch_keys
+    monkeypatch.setattr(launch_keys, "gemv_rows_max", lambda: most)
+    monkeypatch.setattr(launch_keys, "matrix_unit_takes", lambda *_: False)
+    row_major, turned, cut = _spec((64, 48), (48, 1)), _spec((64, 48), (1, 64)), _spec((64, 48), (96, 1))
+    for rows in (1, 4, 5, 6):
+        left = _spec((rows, 64), (64, 1))
+        few = (1,) if rows <= most else ()
+        assert [copied_operands("aten::mm", [left, right]) for right in (row_major, turned, cut)] == [few, (), few]
+        few = (2,) if rows <= 4 else ()
+        assert [copied_operands("aten::addmm", [_spec((48,), (1,)), left, right]) for right in (row_major, turned, cut)] == [few, (), few]
+
+
+#: (the view's name, what is asked of the tensor, what its schema names)
+VIEWS = [("t", lambda x: x[0, :, 0].t(), {}), ("transpose", lambda x: x.transpose(1, -1), {"dim0": 1, "dim1": -1}),
+         ("permute", lambda x: x.permute(2, 0, 3, 1), {"dims": [2, 0, -1, 1]}), ("narrow", lambda x: x.narrow(-1, 2, 3), {}),
+         ("select", lambda x: x.select(1, 0), {"dim": 1}), ("unbind", lambda x: x.unbind(-1)[1], {"dim": -1}),
+         ("expand", lambda x: x.expand(5, 2, 4, 3, 6), {}), ("unsqueeze", lambda x: x.unsqueeze(2), {}),
+         ("squeeze", lambda x: x.narrow(0, 0, 1).squeeze(0), {}), ("as_strided", lambda x: x.as_strided((4, 2), (18, 72)), {"stride": [18, 72]}),
+         ("alias", lambda x: x, {}), ("split", lambda x: x.narrow(1, 0, 1), {}), ("chunk", lambda x: x.narrow(3, 0, 3), {})]
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("name, view, asked", VIEWS, ids=[v[0] for v in VIEWS])
+def test_a_view_lies_as_the_tensor_library_lays_it(name, view, asked, turned):
+    x = Tensor.from_numpy(np.zeros((2, 4, 3, 6), np.float16))
+    if turned:
+        x = x.transpose(1, 2).transpose(1, 2) if name == "as_strided" else Tensor.from_numpy(np.zeros((2, 3, 4, 6), np.float16)).transpose(1, 2)
+    source = {"t": lambda: x[0, :, 0], "squeeze": lambda: x.narrow(0, 0, 1)}.get(name, lambda: x)()
+    out = view(x)
+    said = result_strides(f"aten::{name}", _specs([source])[0], tuple(out.shape), **asked)
+    walked = [(s, a) for n, s, a in zip(out.shape, out.stride(), said) if n != 1]
+    assert len(said) == len(out.shape) and all(s == a for s, a in walked)
+    assert copied_operands(f"aten::{name}", _specs([source])) == ()
+
+
+def test_a_slice_by_steps_and_a_reshape():
+    x = _spec((4, 8), (1, 4))
+    assert result_strides("aten::slice", x, (4, 3), dim=-1, step=3) == (1, 12)
+    assert copied_operands("aten::view", [x]) == copied_operands("aten::_unsafe_view", [x]) == (0,)
+    assert result_strides("aten::view", x, (32,)) is None
 
 
 def test_a_transposed_convolution_copies_the_input_a_convolution_walks():

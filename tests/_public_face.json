@@ -505,7 +505,8 @@
   "seed_autotune",
   "tiling_sizes",
   "unit_flash_takes",
-  "without_matrix_unit"
+  "without_matrix_unit",
+  "writes_in_its_copy"
  ],
  "nbxtensor.audio": [
   "kaldi_fbank",
