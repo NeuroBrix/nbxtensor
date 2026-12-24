@@ -37,6 +37,7 @@ from nbxtensor.shape import (
     max_linear_offset,
     slice_bounds,
     view_shape,
+    view_strides,
 )
 from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, _DTYPE_SIZES,  # noqa: F401
                                       _DTYPE_TYPESTR, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP, dtype_size, parse_dtype)
@@ -1175,21 +1176,20 @@ class Tensor(_TensorBase):
     # ========================================================================
 
     def view(self, *shape) -> 'Tensor':
-        # Match PyTorch's aten::view tolerance: if the source tensor is
-        # expanded (stride-0 broadcast) or otherwise non-contiguous, the
-        # old path silently re-strode the view as contiguous while the
-        # underlying memory still held the unmaterialized broadcast -
-        # later kernel launches walked past the end of the backing
-        # allocation and got "Pointer argument cannot be accessed from
-        # Triton" on the second batch iteration (Janus RoPE bmm). Matches
-        # reshape's fallback: contiguous() first, then re-stride.
-        if not self.is_contiguous():
-            return self.contiguous().view(*shape)
+        """The same elements in the same order under another shape, as torch's `view`: no copy whenever strides can say it
+        (`nbxtensor.shape.view_strides`), a turned, cut or stretched tensor included. Where torch refuses because none can,
+        the tensor is brought to one row-major run first. A shape of another element count is refused by name. A caller that
+        needs a row-major result asks `contiguous()` or `reshape`."""
         if len(shape) == 1 and isinstance(shape[0], (list, tuple)):
             shape = tuple(shape[0])
-        shape = view_shape(self._numel, shape)       # refuses a shape of another element count, by name
-        return Tensor(self._data_ptr, shape, contiguous_strides(shape),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+        shape = view_shape(self._numel, shape)
+        if self.is_contiguous():
+            strides = contiguous_strides(shape)
+        else:
+            strides = view_strides(self._shape, self._strides, shape)
+            if strides is None:
+                return self.contiguous().view(*shape)
+        return self.as_strided(shape, strides)
 
     def reshape(self, *shape) -> 'Tensor':
         if len(shape) == 1 and isinstance(shape[0], (list, tuple)):

@@ -20,6 +20,7 @@ import pytest
 from nbxtensor.dtype import policy as P
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.launch_keys import F16, F32
+from nbxtensor.shape import contiguous_strides
 
 B, H, HK, TQ, TK, D = 1, 2, 2, 5, 7, 16
 
@@ -106,6 +107,9 @@ def test_the_wrapper_stores_conservative_when_not_told(no_native_bf16, monkeypat
     class _Op:
         def __init__(self, shape, dt):
             self.shape, self.nbx_dtype, self.device = tuple(shape), dt, "cuda:0"
+
+        def stride(self, dim):
+            return contiguous_strides(self.shape)[dim]      # row-major: `bmm` asks whether one matrix is spread
 
         def contiguous(self):
             return self

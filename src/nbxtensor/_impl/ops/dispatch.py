@@ -17,7 +17,6 @@ from typing import Optional, Callable, Dict
 import triton
 
 from nbxtensor.backend.runtime import set_device
-from nbxtensor.shape import view_shape, view_strides
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 _OP_MAP: Optional[Dict[str, Callable]] = None
@@ -63,21 +62,14 @@ def _tensor_to_int_or_none(val):
 # ============================================================================
 
 def _meta_view(x, size):
-    """The graph's aten.view: a VIEW whenever ATen's would be one (`nbxtensor.shape.view_strides`), a strided input included - the
-    graph was built under ATen, where this op copies nothing. `Tensor.view` copies a non-contiguous input, and
-    mochi-1-preview's VAE held a 3 GB copy per permute -> view the graph never priced (8 GB rung, 2026-10-28).
+    """The graph's aten.view: `Tensor.view`, a view whenever ATen's would be one, a strided input included.
     The graph's shape is taken as it is: one of another element count is refused by name
     (`nbxtensor.shape.view_shape`), never re-guessed from the input. `aten::view.dtype` (the same bytes read as
     another dtype) is refused by name."""
     from nbxtensor.dtype.nbx_dtype import DType
     if isinstance(size, DType) or not isinstance(size, (list, tuple, Integral)):
         _refuse("view", "dtype", size, "the handler changes a shape, never how the bytes are read")
-    shape = view_shape(x.numel(), size if isinstance(size, (list, tuple)) else (size,))
-    if not x.is_contiguous():
-        strides = view_strides(tuple(x.shape), tuple(x.stride()), shape)
-        if strides is not None:
-            return x.as_strided(shape, tuple(strides))
-    return x.view(*shape)
+    return x.view(size)
 
 def _meta_reshape(x, shape):
     return x.reshape(*shape) if isinstance(shape, (list, tuple)) else x.reshape(shape)
