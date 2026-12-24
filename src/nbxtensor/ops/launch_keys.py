@@ -892,21 +892,18 @@ def conv_key_extents(kernel: str, in_h: int, in_w: int, kh: int, kw: int, sh: in
     return (top_h, top_w, *conv_out_hw(top_h, top_w, kh, kw, sh, sw, ph, pw, dh, dw))
 
 
-def conv_representative(kernel: str, key: tuple, x: DType, w: DType, out: DType, band_bytes: int,
+def conv_representative(key: tuple, x: DType, w: DType, out: DType, band_bytes: int,
                         unit: Optional[dict] = None) -> Optional[Tuple[int, int, int, int]]:
-    """(input height, input width, output height, output width) a convolution key is drawn at: the largest input of the
+    """(input height, input width, output height, output width) a `CONV2D` key is drawn at: the largest input of the
     key's class, in area, whose launch forms the key (`conv2d_launches`). The class's top is not always one. The matrix
     unit may take it (no key): the one-row bucket 65..80 keys in_w 80, M = 74 goes to the unit, while in_w 65..69
     (M 59..63 < 64) launches the FMA kernel under the SAME key, never proven there (review 1244). Or its output may pass
     `band_bytes`, and run in tiles that form other keys. `key` holds the geometry, its dtype fields are not read.
-    None: no size of the class forms the key."""
-    if kernel == DEPTHWISE:
-        c, top_h, top_w, out_h, _ow, kh, kw, sh, sw, ph, pw = (int(v) for v in key[:11])
-        n, co, dh, dw, groups, geometry = 1, c, 1, 1, c, tuple(key[:11])
-    else:
-        n, c, top_h, top_w, co, out_h, _ow, kh, kw, sh, sw, ph, pw, dh, dw, groups = (int(v) for v in key[:16])
-        geometry = tuple(key[:16])
-    h_dim, w_dim = _CONV_LADDERS[kernel]
+    None: no size of the class forms the key. A `DEPTHWISE` key is drawn at its own extents: neither route is before
+    the stencil's, and its class's top always forms it."""
+    n, c, top_h, top_w, co, out_h, _ow, kh, kw, sh, sw, ph, pw, dh, dw, groups = geometry = tuple(
+        int(v) for v in key[:16])
+    h_dim, w_dim = _CONV_LADDERS[CONV2D]
     one_row = top_h == 1 and out_h == 1
     low_h, low_w = (1, class_floor("W", top_w)) if one_row else (class_floor(h_dim, top_h), class_floor(w_dim, top_w))
     best: Optional[Tuple[int, int]] = None
@@ -916,7 +913,7 @@ def conv_representative(kernel: str, key: tuple, x: DType, w: DType, out: DType,
                 break
             formed = conv2d_launches(n, c, ih, iw, co, kh, kw, sh, sw, ph, pw, dh, dw, groups, x, w, out, band_bytes,
                                      unit=unit)
-            if [(name, k[:len(geometry)]) for name, k in formed] == [(kernel, geometry)]:
+            if [(name, k[:len(geometry)]) for name, k in formed] == [(CONV2D, geometry)]:
                 best = ih, iw
                 break
     return None if best is None else (*best, *conv_out_hw(*best, kh, kw, sh, sw, ph, pw, dh, dw))

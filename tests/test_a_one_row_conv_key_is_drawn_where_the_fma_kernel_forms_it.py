@@ -32,7 +32,7 @@ def test_a_one_row_conv_key_is_drawn_at_a_width_whose_launch_forms_it(monkeypatc
     assert LK.conv2d_launches(1, 768, 1, top, 768, 1, 7, 1, 1, 0, 0, 1, 1, 1,
                               DType.float16, DType.float16, None, 1 << 40) == []     # the unit takes the top
     name, key = _key(69)                                                                    # the FMA kernel's key
-    ih, iw, oh, ow = H.conv_extents(LK.CONV2D, key, "fp16", "fp16", "fp16")
+    ih, iw, oh, ow = H.conv_extents(key, "fp16", "fp16", "fp16")
     assert (ih, oh) == (1, 1)
     assert iw < top and int(LK.bucket_of("W", iw)) == top
     assert _key(iw) == (name, key)                                                          # drawn where it is formed

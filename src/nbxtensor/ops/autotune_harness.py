@@ -242,8 +242,8 @@ def gemm_rows(key: tuple, dts, unit_keyed: bool = False) -> int:
     return m
 
 
-def conv_extents(kernel: str, key: tuple, x_dt: str, w_dt: str, out_dt: str) -> Tuple[int, int, int, int]:
-    """The (input height, input width, output height, output width) a conv key is drawn at
+def conv_extents(key: tuple, x_dt: str, w_dt: str, out_dt: str) -> Tuple[int, int, int, int]:
+    """The (input height, input width, output height, output width) a `conv2d.forward` key is drawn at
     (`launch_keys.conv_representative`): the key holds the top of its class, where the matrix unit or the band cut may
     take the convolution; drawn there the kernel the key names never ran. A key no size forms is refused."""
     from nbxtensor.ops import launch_keys as LK
@@ -252,10 +252,10 @@ def conv_extents(kernel: str, key: tuple, x_dt: str, w_dt: str, out_dt: str) -> 
     x = _nbx(x_dt) if x_dt in _HALF else DType.float16
     w = _nbx(w_dt) if w_dt in _HALF else x
     out = _nbx(out_dt) if out_dt in _HALF else x
-    rep = LK.conv_representative(kernel, key, x, w, out, TS.conv2d_band_bytes())
+    rep = LK.conv_representative(key, x, w, out, TS.conv2d_band_bytes())
     if rep is None:
-        raise ValueError(f"no size forms the {kernel} key {key}: the matrix unit or the band cut takes every one of its "
-                         f"class - a census defect, the key should not exist")
+        raise ValueError(f"no size forms the conv key {key}: the matrix unit or the band cut takes every one of its class "
+                         f"- a census defect, the key should not exist")
     return rep
 
 
@@ -853,7 +853,7 @@ def _conv(k):
     from nbxtensor._impl.ops import conv_wrappers as CW
     (n, ci, h, w, co, oh, ow, kh, kw, sh, sw, ph, pw, dh, dw, groups) = [int(v) for v in k.key[:16]]
     x_dt, w_dt = k.d(0, "fp16"), k.d(1, "fp16")
-    h, w, oh, ow = conv_extents(k.short, k.key, x_dt, w_dt, k.out_dt)
+    h, w, oh, ow = conv_extents(k.key, x_dt, w_dt, k.out_dt)
     k.room.refuse([((n, ci, h, w), x_dt), ((co, ci // max(groups, 1), kh, kw), w_dt), ((n, co, oh, ow), k.out_dt)],
                   k.short)
     x = k.arr((n, ci, h, w), x_dt)
@@ -868,7 +868,6 @@ def _depthwise(k):
     from nbxtensor._impl.ops import conv_wrappers as CW
     (c, h, w, oh, ow, kh, kw, sh, sw, ph, pw) = [int(v) for v in k.key[:11]]
     x_dt, w_dt = k.d(0, "fp16"), k.d(1, "fp16")
-    h, w, oh, ow = conv_extents(k.short, k.key, x_dt, w_dt, k.out_dt)
     k.room.refuse([((1, c, h, w), x_dt), ((c, 1, kh, kw), w_dt), ((1, c, oh, ow), k.out_dt)], k.short)
     x = k.arr((1, c, h, w), x_dt)
     wt = k.arr((c, 1, kh, kw), w_dt)
