@@ -44,7 +44,7 @@ def test_the_tile_orientation_computes_the_definition(spatial_fast, N, C, H, Wd,
     bhw, outf, inf = 32, 32, 16
     grid = (triton.cdiv(N * OH * OW, bhw), triton.cdiv(O // groups, outf), groups)
     conv2d_forward_kernel.fn[grid](
-        xt, wt, y, N, C, H, Wd, O, OH, OW, Wd, OW, *xt.stride(), *wt.stride(), *y.stride(),
+        xt, wt, y, N, C, H, Wd, O, OH, OW, H, Wd, OH, OW, *xt.stride(), *wt.stride(), *y.stride(),
         kernel_height=k, kernel_width=k, stride_height=stride, stride_width=stride,
         padding_height=pad, padding_width=pad, groups=groups, fp16=False,
         dilation_height=dil, dilation_width=dil,

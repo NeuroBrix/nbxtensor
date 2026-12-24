@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops"]
+__all__ = ["NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS", "CONV2D_H", "CONV2D_W", "DEPTHWISE_H", "DEPTHWISE_W", "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops"]
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,14 @@ _ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDU
 #: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
 #: count). The profile's ladder of this name, else its `default`.
 SPLITS = "splits"
+
+#: The input height and width of a 2-D convolution, plain or depthwise (`launch_keys.conv_key_extents`): the profile's
+#: ladder of this name where one was measured, else the exact extent, never the `default` ladder - a tile's best shape
+#: moves with either extent, so a step holds only on the chip and the kernel it was measured on.
+CONV2D_H, CONV2D_W = "conv2d_h", "conv2d_w"
+DEPTHWISE_H, DEPTHWISE_W = "depthwise_h", "depthwise_w"
+_EXACT_UNLESS_MEASURED = frozenset({CONV2D_H, CONV2D_W, DEPTHWISE_H, DEPTHWISE_W})
+_EXACT: Ladder = [(None, 1)]
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -185,6 +193,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             f"no autotune.buckets.{dim} ladder, and {dim!r} never takes the `default` dimension ladder (an element "
             f"count's classes are its launch-overhead and bandwidth regimes, not dimension steps). Add the measured "
             f"ladder, with its source, to its vendor YAML (see nvidia/volta.yml).")
+    if rows is None and dim in _EXACT_UNLESS_MEASURED:
+        return _EXACT
     if rows is None:
         rows = spec.get("default") if isinstance(spec, dict) else None
     if rows:
@@ -204,7 +214,7 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             "its own key.\n"
             "  A step of 1 is a legitimate ladder and must be written down as one."
         )
-    return [(None, 1)]        # no target bound: the census's own door, unchanged
+    return _EXACT             # no target bound: the census's own door, unchanged
 
 
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int:

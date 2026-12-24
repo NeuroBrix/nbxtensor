@@ -2629,8 +2629,10 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
     # `_math_attention`
 def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, rows: int, force_accum: bool=False, contract_half: bool=False)
     # `_math_attention_chunked`
-def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride_w: int, pad_w: int, dil_w: int)
-    # The width a convolution's key carries
+def conv_key_extents(kernel: str, in_h: int, in_w: int, kh: int, kw: int, sh: int, sw: int, ph: int, pw: int, dh: int, dw: int)
+    # (input height, input width, output height, output width) in the key of a convolution launched by `kernel`
+def conv_representative(kernel: str, key: tuple, x: DType, w: DType, out: DType, band_bytes: int, unit: Optional[dict]=None)
+    # The largest input of the key's class whose launch forms the key, and its output
 def conv_dtypes(x: DType, w: DType)
     # A convolution's operands, narrowed to the narrowest of the pair when they differ.
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)

@@ -26,10 +26,10 @@ The kernels' signatures make this tractable: every dimension, every stride and
 every compile-time parameter is a NAMED argument, so nothing is inferred.
 
     conv2d_forward_kernel(input, weight, output, N, Cin, H, W, Cout, Hout, Wout,
-                          <12 strides>, kernel_h/w, stride_h/w, padding_h/w,
+                          <4 key extents>, <12 strides>, kernel_h/w, stride_h/w, padding_h/w,
                           groups, fp16, dilation_h/w, <3 block sizes>)
     depthwise_conv2d_kernel(x, w, out, N, C, H_in, W_in, H_out, W_out,
-                            <11 strides>, kh, kw, stride_h/w, pad_h/w, fp16,
+                            <4 key extents>, <11 strides>, kh, kw, stride_h/w, pad_h/w, fp16,
                             <2 block sizes>)
 
 Neither takes a bias, so the reference is the convolution alone.

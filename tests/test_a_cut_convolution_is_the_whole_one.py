@@ -125,12 +125,13 @@ def _launch_spy(monkeypatch):
 
     class Spy:
         def __getitem__(self, grid):
-            def launch(x, w, out, N, in_c, in_h, _iw, out_c, out_h, _ow, iw_key, ow_key, *a, **k):
-                seen.append((LK.CONV2D, (N, in_c, in_h, iw_key, out_c, out_h, ow_key, k["kernel_height"], k["kernel_width"],
+            def launch(x, w, out, N, in_c, in_h, in_w, out_c, out_h, out_w, ih_key, iw_key, oh_key, ow_key, *a, **k):
+                seen.append((LK.CONV2D, (N, in_c, ih_key, iw_key, out_c, oh_key, ow_key, k["kernel_height"], k["kernel_width"],
                                          k["stride_height"], k["stride_width"], k["padding_height"], k["padding_width"],
                                          k["dilation_height"], k["dilation_width"], k["groups"], k["fp16"],
                                          *(LK.key_dtype_name(t.nbx_dtype) for t in (x, w, out)))))
-                return kernel[grid](x, w, out, N, in_c, in_h, _iw, out_c, out_h, _ow, iw_key, ow_key, *a, **k)
+                return kernel[grid](x, w, out, N, in_c, in_h, in_w, out_c, out_h, out_w, ih_key, iw_key, oh_key, ow_key,
+                                    *a, **k)
             return launch
     monkeypatch.setattr(conv_wrappers, "conv2d_forward_kernel", Spy())
     return seen

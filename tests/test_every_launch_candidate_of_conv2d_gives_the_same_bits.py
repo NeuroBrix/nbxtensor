@@ -65,15 +65,15 @@ CONV_SHAPES = [(1, 64, 32, 32, 64, np.float16), (2, 32, 16, 16, 48, np.float16),
 @pytest.mark.parametrize("N_,C,H,W,O,dt", CONV_SHAPES, ids=[f"N{n}C{c}H{h}W{w}O{o}-{np.dtype(t).name}" for n, c, h, w, o, t in CONV_SHAPES])
 def test_conv2d_3x3(N_, C, H, W, O, dt):
     from nbxtensor._impl.ops import conv2d as CV
-    from nbxtensor._impl.ops.conv_wrappers import _conv_width_key
+    from nbxtensor.ops import launch_keys as LK
     xn, wn = _data(7, dt, N_, C, H, W), _data(8, dt, O, C, 3, 3)
     x, w = _dev(xn), _dev(wn)
     y = _empty_like_dtype((N_, O, H, W), x)
-    iwk, owk = _conv_width_key(H, H, W, W, 3, 1, 1, 1)
+    extents = LK.conv_key_extents(LK.CONV2D, H, W, 3, 3, 1, 1, 1, 1, 1, 1)
 
     def launch(kw, nw, ns):
         grid = (triton.cdiv(N_ * H * W, kw["BLOCK_SIZE_BHW"]), triton.cdiv(O, kw["BLOCK_SIZE_OUTF"]), 1)
-        CV.conv2d_forward_kernel.fn[grid](x, w, y, N_, C, H, W, O, H, W, iwk, owk, *x.stride(), *w.stride(), *y.stride(),
+        CV.conv2d_forward_kernel.fn[grid](x, w, y, N_, C, H, W, O, H, W, *extents, *x.stride(), *w.stride(), *y.stride(),
                                           kernel_height=3, kernel_width=3, stride_height=1, stride_width=1,
                                           padding_height=1, padding_width=1, dilation_height=1, dilation_width=1,
                                           groups=1, fp16=dt == np.float16, WIDE_OFFSETS=False, **kw,

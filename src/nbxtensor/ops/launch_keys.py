@@ -17,8 +17,8 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import (GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS,
-                                           bucket_of)
+from nbxtensor.ops.autotune_bucket import (CONV2D_H, CONV2D_W, DEPTHWISE_H, DEPTHWISE_W, GEMM_ROWS, LAYER_NORM_ROWS,
+                                           REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS, bucket_of, class_floor)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -38,8 +38,8 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "flash_tiles_certified", "flash_launches", "square_default_key", "sdpa_chunk_rows",
            "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
            "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
-           "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key",
-           "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
+           "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_key_extents",
+           "conv_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
            "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
            "layer_norm_launches", "rms_norm_launches", "residual_rms_norm_launches", "elementwise_launches",
@@ -873,39 +873,53 @@ def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D
 # ---------------------------------------------------------------------------------------------
 
 _NARROWEST_FIRST = (F16, BF16, F32)
+_CONV_LADDERS = {CONV2D: (CONV2D_H, CONV2D_W), DEPTHWISE: (DEPTHWISE_H, DEPTHWISE_W)}
 
 
-def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride_w: int, pad_w: int,
-                   dil_w: int) -> Tuple[int, int]:
-    """The width a convolution's key carries: a ONE-ROW convolution (a 1-D conv over a sequence)
-    keys its width on the profile's W ladder, the output width derived from the input's top by the
-    convolution's arithmetic; a 2-D convolution keeps its exact extents."""
+def conv_key_extents(kernel: str, in_h: int, in_w: int, kh: int, kw: int, sh: int, sw: int, ph: int, pw: int,
+                     dh: int, dw: int) -> Tuple[int, int, int, int]:
+    """(input height, input width, output height, output width) in the key of a convolution launched by `kernel`
+    (`CONV2D` or `DEPTHWISE`). A ONE-ROW convolution (a 1-D conv over a sequence) keys its width on the profile's `W`
+    ladder; a 2-D one keys each input extent on the kernel's own ladder of that axis, exact where the profile measured
+    none. The outputs are the convolution's arithmetic on the keyed inputs, so a launch at the key's extents forms the
+    same key. The kernel runs the true extents."""
+    out_h, _ = conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
+    h_dim, w_dim = _CONV_LADDERS[kernel]
     if int(in_h) == 1 and int(out_h) == 1:
-        top = int(bucket_of("W", int(in_w)))
-        return top, (top + 2 * int(pad_w) - int(dil_w) * (int(kw) - 1) - 1) // int(stride_w) + 1
-    return int(in_w), int(out_w)
+        top_h, top_w = 1, int(bucket_of("W", int(in_w)))
+    else:
+        top_h, top_w = int(bucket_of(h_dim, int(in_h))), int(bucket_of(w_dim, int(in_w)))
+    return (top_h, top_w, *conv_out_hw(top_h, top_w, kh, kw, sh, sw, ph, pw, dh, dw))
 
 
-def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: int, kw: int, stride_w: int,
-                              pad_w: int, dil_w: int, groups: int, x: DType, w: DType, kh: int,
-                              unit: Optional[dict] = None) -> Optional[Tuple[int, int]]:
-    """(input width, output width) a convolution key is drawn at: the largest input width whose launch forms the key -
-    the key's own width for a 2-D convolution (`conv_width_key` keeps its extents), and for a ONE-ROW convolution the
-    widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as `gemm_row_representative`
-    does for M. At the bucket's top the unit may take the conv (no key): the bucket 65..80 keys in_w 80, M = 74 goes
-    to the unit, while in_w 65..69 (M 59..63 < 64) launches the FMA kernel under the SAME key, never proven there
-    (review 1244, 8 conv certifications). None: no width of the bucket forms the key."""
-    if not (int(in_h) == 1 and int(out_h) == 1):
-        return int(in_w), conv_out_hw(1, in_w, 1, kw, 1, stride_w, 0, pad_w, 1, dil_w)[1]
-    top = int(in_w)
-    iw = top
-    while iw >= 1 and int(bucket_of("W", iw)) == top:
-        ow = conv_out_hw(1, iw, 1, kw, 1, stride_w, 0, pad_w, 1, dil_w)[1]
-        if ow >= 1 and matrix_unit_conv_operands(x, w, int(n) * ow, int(out_c) // max(1, int(groups)), kh, kw,
-                                                 unit) is None:
-            return iw, ow
-        iw -= 1
-    return None
+def conv_representative(kernel: str, key: tuple, x: DType, w: DType, out: DType, band_bytes: int,
+                        unit: Optional[dict] = None) -> Optional[Tuple[int, int, int, int]]:
+    """(input height, input width, output height, output width) a convolution key is drawn at: the largest input of the
+    key's class, in area, whose launch forms the key (`conv2d_launches`). The class's top is not always one. The matrix
+    unit may take it (no key): the one-row bucket 65..80 keys in_w 80, M = 74 goes to the unit, while in_w 65..69
+    (M 59..63 < 64) launches the FMA kernel under the SAME key, never proven there (review 1244). Or its output may pass
+    `band_bytes`, and run in tiles that form other keys. `key` holds the geometry, its dtype fields are not read.
+    None: no size of the class forms the key."""
+    if kernel == DEPTHWISE:
+        c, top_h, top_w, out_h, _ow, kh, kw, sh, sw, ph, pw = (int(v) for v in key[:11])
+        n, co, dh, dw, groups, geometry = 1, c, 1, 1, c, tuple(key[:11])
+    else:
+        n, c, top_h, top_w, co, out_h, _ow, kh, kw, sh, sw, ph, pw, dh, dw, groups = (int(v) for v in key[:16])
+        geometry = tuple(key[:16])
+    h_dim, w_dim = _CONV_LADDERS[kernel]
+    one_row = top_h == 1 and out_h == 1
+    low_h, low_w = (1, class_floor("W", top_w)) if one_row else (class_floor(h_dim, top_h), class_floor(w_dim, top_w))
+    best: Optional[Tuple[int, int]] = None
+    for ih in range(top_h, low_h - 1, -1):
+        for iw in range(top_w, low_w - 1, -1):
+            if best is not None and ih * iw <= best[0] * best[1]:
+                break
+            formed = conv2d_launches(n, c, ih, iw, co, kh, kw, sh, sw, ph, pw, dh, dw, groups, x, w, out, band_bytes,
+                                     unit=unit)
+            if [(name, k[:len(geometry)]) for name, k in formed] == [(kernel, geometry)]:
+                best = ih, iw
+                break
+    return None if best is None else (*best, *conv_out_hw(*best, kh, kw, sh, sw, ph, pw, dh, dw))
 
 
 def conv_dtypes(x: DType, w: DType) -> Tuple[DType, DType]:
@@ -967,8 +981,8 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     out = conv_out_dtype(x, compute, graph, contract_half)
     route = conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, out, band_bytes, depthwise_enabled)
     if route == "depthwise":
-        iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, 1)
-        return [(DEPTHWISE, (in_c, in_h, iw_k, out_h, ow_k, kh, kw, sh, sw, ph, pw, x == F16,
+        ih_k, iw_k, oh_k, ow_k = conv_key_extents(DEPTHWISE, in_h, in_w, kh, kw, sh, sw, ph, pw, 1, 1)
+        return [(DEPTHWISE, (in_c, ih_k, iw_k, oh_k, ow_k, kh, kw, sh, sw, ph, pw, x == F16,
                              key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
     if route == "band":
         axis, tiles = _ts.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
@@ -984,8 +998,8 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
             return launches
     if matrix_unit_conv_operands(x, w, N * out_h * out_w, out_c // max(1, groups), kh, kw, unit) is not None:  # on the matrix unit: no key
         return []
-    iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, dw)
-    return [(CONV2D, (N, in_c, in_h, iw_k, out_c, out_h, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
+    ih_k, iw_k, oh_k, ow_k = conv_key_extents(CONV2D, in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
+    return [(CONV2D, (N, in_c, ih_k, iw_k, out_c, oh_k, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
                       x == F16, key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
 
 
