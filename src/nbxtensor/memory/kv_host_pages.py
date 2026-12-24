@@ -238,23 +238,61 @@ def _address_table(pools):
     releases; elsewhere their data pointers), as an int64 table on the current device."""
     from nbxtensor.backend.runtime import gpu_backend
     from nbxtensor.tensor import Tensor
-    pin = None
-    if gpu_backend() == "metal":
-        from nbxtensor.backend.triton_ext_driver import pinned_addresses, pinned_gpu_address
-        pin = pinned_addresses(*pools)
-        pin.__enter__()
-        addrs = [pinned_gpu_address(p.data_ptr()) for p in pools]
+    if gpu_backend() != "metal":
+        return Tensor.from_numpy(np.array([p.data_ptr() for p in pools], dtype=np.int64)), None
+    from nbxtensor.backend.triton_ext_driver import pinned_addresses, pinned_gpu_address
+    pin = pinned_addresses(*pools)
+    pin.__enter__()
+    try:
+        return Tensor.from_numpy(np.array([pinned_gpu_address(p.data_ptr()) for p in pools], dtype=np.int64)), pin
+    except BaseException:                                    # no caller holds the pin yet
+        pin.__exit__(None, None, None)
+        raise
+
+
+#: The device bytes a gathered copy goes through unless its caller gives another bound. A library setting, chosen on
+#: measure, 2026-12-24: 1.5 GiB of pages of 1.75 and 7 MiB parked and resumed, 7 rounds, median time over that of one
+#: buffer for the whole transfer. V100 16 GB, pinned host pages, two series: 128 MiB 1.005 to 1.017, then 1.015 to 1.044
+#: (7.4 ms at most) with the host processor overloaded; 64 MiB 1.021 to 1.037, then 1.043 to 1.073; 256 MiB 1.000 to
+#: 1.011, then 0.998 to 1.032, for twice the memory. Apple M4 Pro: 128 MiB 0.86 to 0.91, 64 MiB 0.91 to 0.97. The loss
+#: of up to 4.4 % is accepted: a prefix resumes in a bounded buffer, not in a second copy of itself on the card.
+KV_STAGE_BYTES = 128 << 20
+
+
+def kv_stage_bytes(layers: int, k_page_bytes: int, v_page_bytes: int, pages: int, bound: Optional[int] = None) -> int:
+    """The bytes of the staging buffer one card allocates to gather or scatter `pages` pages of its `layers` layers
+    (`offload_gathered`, `restore_scattered`), nothing allocated: the whole pages that fit in `bound` (None:
+    `KV_STAGE_BYTES`), at least one page and at most `pages`. The same for any number of pages past one buffer."""
+    bound = KV_STAGE_BYTES if bound is None else int(bound)
+    if bound <= 0:
+        raise ValueError(f"kv_host_pages.kv_stage_bytes: a bound of {bound} B holds nothing")
+    if layers <= 0 or k_page_bytes <= 0 or v_page_bytes <= 0 or pages < 0:
+        raise ValueError(f"kv_host_pages.kv_stage_bytes: {pages} pages of {layers} layers x ({k_page_bytes} + "
+                         f"{v_page_bytes}) B")
+    page = int(layers) * (int(k_page_bytes) + int(v_page_bytes))
+    return min(int(pages), max(1, bound // page)) * page
+
+
+def _stage_copy(dst: int, src: int, nbytes: int, kind: int) -> None:
+    """One copy between the host and a staging buffer whose own kernels are done. Metal's `memcpy` first waits for every
+    queue, the other half's kernels included; its device bytes are host bytes, so they are moved without that wait."""
+    if _gpu_backend() == "metal":
+        ctypes.memmove(dst, src, nbytes)
     else:
-        addrs = [p.data_ptr() for p in pools]
-    return Tensor.from_numpy(np.array(addrs, dtype=np.int64)), pin
+        DeviceAllocator.memcpy(dst, src, nbytes, kind)
 
 
-def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: bool, fence=None, owner=None) -> None:
+def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: bool, fence=None, owner=None,
+              bound: Optional[int] = None) -> None:
+    """The pages copied group by group through one staging buffer per card (`kv_stage_bytes`). Past one buffer it works
+    as two halves in turn (as one when a half would not start on 16 bytes): the device gathers (or scatters) one while
+    the host copies the other, and a half is written again only once the event recorded after its kernels is reached
+    and its host copy is done."""
     if triton is None or _kv_page_rows_kernel is None:
         raise ModuleNotFoundError("No module named 'triton'", name="triton")
     from nbxtensor.backend.runtime import set_device as launch_on     # Triton's driver on the tensor's device
     from nbxtensor.dtype.nbx_dtype import DType
-    from nbxtensor.tensor import Tensor as _T
+    from nbxtensor.memory.streams import Event
     import nbxtensor.tensor as _nt
     if len(pages) != len(host_pages):
         raise ValueError(f"kv_host_pages: {len(pages)} device pages, {len(host_pages)} host pages")
@@ -267,78 +305,109 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
             if _page_bytes(pools[i]) != nb or not pools[i].is_contiguous():
                 raise ValueError(f"kv_host_pages: layer {i}'s {which} pool ({_page_bytes(pools[i])} B a page, "
                                  f"contiguous {pools[i].is_contiguous()}) is not the host page's {nb} B contiguous page")
-    n, kb, vb = len(pages), host.k_page_bytes, host.v_page_bytes
+    kb, vb = host.k_page_bytes, host.v_page_bytes
+    pages, host_pages = [int(p) for p in pages], list(host_pages)
+    card_runs = _layer_runs(k_pools)
+    sizes = {dev: kv_stage_bytes(sum(b - a for a, b in runs), kb, vb, len(pages), bound)
+             for dev, runs in card_runs.items()}
+    if not pages:
+        return
     if not to_host and fence is not None:
         fence.drain(owner)
-    for dev, runs in _layer_runs(k_pools).items():
+    for dev, runs in card_runs.items():
         DeviceAllocator.set_device(dev)
         layers = [i for a, b in runs for i in range(a, b)]
+        seg = len(layers) * (kb + vb)                        # this card's slice of one host page
+        fit = sizes[dev] // seg                              # the pages the buffer holds
+        # a pointer aligned on 16 bytes and one that is not are two compiled kernels: both halves start aligned, the
+        # pages' (else the buffer stays whole) and their indices' (a row of an even count)
+        halves = 2 if len(pages) > fit > 1 and fit // 2 * seg % 16 == 0 else 1
+        group = fit // halves
+        done = [Event() for _ in range(halves)]              # reached once the half's last kernels are
         if to_host:
             DeviceAllocator.device_synchronize(dev)          # queued kernels may still write the pages
-        stage = _nt.empty((n * len(layers) * (kb + vb) // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
+        stage = _nt.empty((sizes[dev] // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
                          device=f"{_gpu_backend()}:{dev}")
-        page_ids = _T.from_numpy(np.asarray(list(pages), dtype=np.int64))
-        tables, pins = [], []
-        try:
-            for which, pools, nb, base in (("k", k_pools, kb, 0), ("v", v_pools, vb, kb)):
-                table, pin = _address_table([pools[i] for i in layers])
-                tables.append(table)
-                pins.append(pin)
-                rows = int(np.prod(pools[layers[0]].shape[1:-1]))
-                row_len = int(pools[layers[0]].shape[-1])
-                grid = (n, len(layers), rows)
-                args = (table, page_ids, stage, nb // elem, row_len, len(layers) * (kb + vb) // elem,
-                        (kb + vb) // elem, base // elem)
-                if to_host:
-                    launch_on(stage)                         # the launch contract (backend/runtime.set_device)
-                    _kv_page_rows_kernel[grid](*args, TO_STAGE=True, ELEM=_BITS[elem],
-                                               BLOCK=triton.next_power_of_2(row_len))
-            seg = len(layers) * (kb + vb)                    # this device's slice of one host page, per run
-            if to_host:
-                DeviceAllocator.device_synchronize(dev)
-            for r0, r1, a, b, off in _copies(host_pages, runs, host.num_layers, host.contiguous):
-                # host pages r0..r1-1 are consecutive and this card holds every layer: the staging IS their host layout
+        ids = _nt.empty((halves, group + group % 2), dtype=DType.int64, device=stage.device)
+        sides, pins = [], []                                 # (address table, page bytes, base, rows, row length)
+
+        def launch(h, g):
+            """The kernels of the group from rank `g`, to or from half `h`."""
+            group_ids = np.asarray(pages[g:g + group], dtype=np.int64)
+            _stage_copy(ids[h].data_ptr(), group_ids.ctypes.data, group_ids.nbytes, _H2D)
+            for table, nb, base, rows, row_len in sides:
+                launch_on(stage)                             # the launch contract (backend/runtime.set_device)
+                _kv_page_rows_kernel[(len(group_ids), len(layers), rows)](
+                    table, ids[h], stage[h * group * seg // elem:], nb // elem, row_len, seg // elem,
+                    (kb + vb) // elem, base // elem, TO_STAGE=to_host, ELEM=_BITS[elem],
+                    BLOCK=triton.next_power_of_2(row_len))
+            done[h].record()
+
+        def host_copies(h, g):
+            """The host's side of the group from rank `g`, in half `h`, once the half's kernels are done."""
+            done[h].synchronize()
+            held = host_pages[g:g + group]
+            for r0, r1, a, b, off in _copies(held, runs, host.num_layers, host.contiguous):
+                # host pages r0..r1-1 are consecutive and this card holds every layer: the staging IS their layout
                 nbytes = (r1 - r0 - 1) * seg + (b - a) * (kb + vb)
-                h_addr = host.address(host_pages[r0], a, "k")
-                d_addr = stage.data_ptr() + r0 * seg + off * (kb + vb)
+                h_addr = host.address(held[r0], a, "k")
+                d_addr = stage.data_ptr() + (h * group + r0) * seg + off * (kb + vb)
                 if to_host:
-                    DeviceAllocator.memcpy(h_addr, d_addr, nbytes, _D2H)
+                    _stage_copy(h_addr, d_addr, nbytes, _D2H)
                 else:
-                    DeviceAllocator.memcpy(d_addr, h_addr, nbytes, _H2D)
-            if not to_host:
-                for (which, pools, nb, base), table in zip((("k", k_pools, kb, 0), ("v", v_pools, vb, kb)), tables):
-                    rows = int(np.prod(pools[layers[0]].shape[1:-1]))
-                    row_len = int(pools[layers[0]].shape[-1])
-                    launch_on(stage)
-                    _kv_page_rows_kernel[(n, len(layers), rows)](
-                        table, page_ids, stage, nb // elem, row_len, len(layers) * (kb + vb) // elem,
-                        (kb + vb) // elem, base // elem, TO_STAGE=False, ELEM=_BITS[elem],
-                        BLOCK=triton.next_power_of_2(row_len))
-                DeviceAllocator.device_synchronize(dev)
+                    _stage_copy(d_addr, h_addr, nbytes, _H2D)
+
+        try:
+            for pools, nb, base in ((k_pools, kb, 0), (v_pools, vb, kb)):
+                table, pin = _address_table([pools[i] for i in layers])
+                pins.append(pin)
+                shape = pools[layers[0]].shape
+                sides.append((table, nb, base, int(np.prod(shape[1:-1])), int(shape[-1])))
+            starts = range(0, len(pages), group)
+            if to_host:
+                for i, g in enumerate(starts):
+                    launch(i % halves, g)
+                    if i + 1 >= halves:                      # the oldest group in the buffer leaves it
+                        host_copies((i + 1) % halves, starts[i + 1 - halves])
+                if halves == 2:
+                    host_copies(i % halves, g)
+            else:
+                for i, g in enumerate(starts):
+                    host_copies(i % halves, g)
+                    launch(i % halves, g)
         finally:
-            for pin in pins:
-                if pin is not None:
-                    pin.__exit__(None, None, None)
+            try:
+                DeviceAllocator.device_synchronize(dev)      # the kernels read the buffer, the tables and the pools
+            finally:
+                for pin in pins:
+                    if pin is not None:
+                        pin.__exit__(None, None, None)
+                for event in done:
+                    event.close()
     if not to_host and fence is not None:
         fence.record()
 
 
 def offload_gathered(k_pools: Sequence, v_pools: Sequence, pages: Sequence[int], host: HostPages,
-                     host_pages: Sequence[int]) -> None:
+                     host_pages: Sequence[int], bound: Optional[int] = None) -> None:
     """`offload`, the pages gathered on the device first (one kernel per K and V) and copied to the host once per page
-    and per contiguous run of a device's layers."""
-    _gathered(k_pools, v_pools, host, pages, host_pages, to_host=True)
+    and per contiguous run of a device's layers, through a staging buffer of `kv_stage_bytes`
+    (`bound`: its largest size)."""
+    _gathered(k_pools, v_pools, host, pages, host_pages, to_host=True, bound=bound)
 
 
 def restore_scattered(k_pools: Sequence, v_pools: Sequence, host: HostPages, host_pages: Sequence[int],
-                      pages: Sequence[int], fence=None, owner=None) -> None:
+                      pages: Sequence[int], fence=None, owner=None, bound: Optional[int] = None) -> None:
     """`restore`, the host pages copied to the device once per page and per run of a device's layers, then scattered
-    into the pools in place (one kernel per K and V), inside `fence` when the cache has one."""
-    _gathered(k_pools, v_pools, host, pages, host_pages, to_host=False, fence=fence, owner=owner)
+    into the pools in place (one kernel per K and V), inside `fence` when the cache has one, through a staging buffer of
+    `kv_stage_bytes` (`bound`: its largest size)."""
+    _gathered(k_pools, v_pools, host, pages, host_pages, to_host=False, fence=fence, owner=owner, bound=bound)
 
 
 __all__ = [
     "HostPages",
+    "KV_STAGE_BYTES",
+    "kv_stage_bytes",
     "offload",
     "restore",
     "offload_gathered",
