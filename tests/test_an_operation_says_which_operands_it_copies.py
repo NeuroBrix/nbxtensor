@@ -34,6 +34,8 @@ def _laid(shape, how):
         return _on((*shape[:-1], 2 * shape[-1])).narrow(-1, 0, shape[-1])
     if how == "planes":                                          # the axes before the last one turned
         return _on((shape[0], shape[2], shape[1], shape[3])).transpose(1, 2)
+    if how == "spread":                                          # one matrix over the first axis
+        return _on((1, *shape[1:])).expand(*shape)
     return _on((*shape[:-2], 1, shape[-1])).expand(*shape)
 
 
@@ -86,6 +88,8 @@ CASES = {
     "aten::baddbmm": ([(3, 24, 48), (3, 24, 40), B], 2, ()), "aten::baddbmm, the left one": ([(3, 40, 20), B, (3, 48, 20)], 1, ()),
     "aten::avg_pool2d": ([I], 0, ([2, 2], [2, 2])), "aten::upsample_linear1d": ([B], 0, ([96], False, None)),
     "aten::cat": ([B, B], 1, None), "aten::stack": ([B, B], 0, None),
+    "aten::view, the rows folded": ([B], 0, ([3, 1920],)), "aten::view, the width split": ([B], 0, ([3, 40, 6, 8],)),
+    "aten::_unsafe_view, the batch folded": ([B], 0, ([120, 48],)), "aten::flatten": ([I], 0, (0, 1)),
     "aten::slice_scatter": ([B, (3, 20, 48)], 0, (1, 0, 20, 1)), "aten::select_scatter": ([B, (3, 48)], 0, (1, 0)),
     "aten::slice_scatter, what it writes": ([B, (3, 20, 48)], 1, (1, 0, 20, 1)),
     **{f"aten::scaled_dot_product_attention, {name}": ([H, H, H], i, ()) for i, name in enumerate("qkv")},
@@ -99,16 +103,19 @@ CALLS = {"aten::native_layer_norm": lambda f, x, w, b: f(x, [48], w, b, 1e-5),
          "aten::cat": lambda f, x, y: f([x, y], 1), "aten::stack": lambda f, x, y: f([x, y], 0)}
 COPIES_EVEN_A_DENSE_ONE = {"aten::mm, few rows", "aten::addmm, few rows", "aten::matmul, few rows", "aten::matmul, a matrix",
                            "aten::linear, a batch", "aten::linear, a batch of one"}
+RESHAPED = {"aten::view", "aten::_unsafe_view", "aten::flatten"}
 
 
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
-@pytest.mark.parametrize("how", ["turned", "cut", "planes", "stretched"])
+@pytest.mark.parametrize("how", ["turned", "cut", "planes", "stretched", "spread"])
 @pytest.mark.parametrize("case", CASES)
 def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, case, how):
     from nbxtensor._impl.ops.dispatch import dispatch
     shapes, at, rest = CASES[case]
     if how == "planes" and len(shapes[at]) != 4:
         pytest.skip("three axes or fewer")
+    if how == "spread" and len(shapes[at]) < 3:
+        pytest.skip("no axis to spread a matrix over")
     op = case.split(",")[0]
     operands = [_on(s) for s in shapes]
     dense = list(operands)
@@ -123,16 +130,17 @@ def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, ca
 
     along = case.split("along ")[1:]
     axes = [int(d) for d in along[0].strip("[]").split(",")] if along else None
-    declared, plain_too = (copied_operands(op, _specs(tensors), over=axes) for tensors in (operands, dense))
-    assert set(declared) <= {at} and (along or plain_too == () or case in COPIES_EVEN_A_DENSE_ONE)
     (laid, out), (plain, _) = taken(operands), taken(dense)
-    declared = () if writes_in_its_copy(op) else declared           # the copy is the result, counted already
+    declared, plain_too = (copied_operands(op, _specs(tensors), over=axes, shape=tuple(out.shape)) for tensors in (operands, dense))
+    assert set(declared) <= {at} and (along or plain_too == () or case in COPIES_EVEN_A_DENSE_ONE)
+    if writes_in_its_copy(op) and op not in RESHAPED:                # the copy is the result, which a dense view never takes
+        declared = ()
     said = [sum(_bytes(_specs(tensors)[i]) for i in named) for tensors, named in ((operands, declared), (dense, plain_too))]
     assert abs((laid - plain) - (said[0] - said[1])) < 256, (declared, plain_too, laid, plain)
     if at == 0 and not along:
         first = _specs(operands)[0]
-        said = result_strides(op, first) or contiguous_strides(tuple(out.shape))
-        assert tuple(out.stride()) == tuple(said) or tuple(out.shape) != first.shape
+        said = result_strides(op, first, tuple(out.shape)) or contiguous_strides(tuple(out.shape))
+        assert tuple(out.stride()) == tuple(said) or (tuple(out.shape) != first.shape and op not in RESHAPED)
 
 
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
@@ -164,14 +172,26 @@ def test_a_norm_whose_result_is_wider_than_its_operand_holds_the_copy_beside_it(
 
 
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
-def test_a_linear_over_a_batch_copies_its_weight_once_for_each_matrix(counted_allocations):
+@pytest.mark.parametrize("op, rest", [("aten::view", ([120, 48],)), ("aten::_unsafe_view", ([120, 48],)), ("aten::flatten", (0, 1))])
+def test_a_reshape_no_strides_can_say_is_its_own_copy(op, rest, counted_allocations):
+    """The operand is named as copied and the result is that copy: one buffer, not a copy and a result."""
+    from nbxtensor._impl.ops.dispatch import dispatch
+    x = _laid((3, 40, 48), "turned")                             # its first two axes do not fold
+    sizes = counted_allocations()
+    out = dispatch(op)(x, *rest)
+    assert tuple(out.shape) == (120, 48) and sum(n for n in sizes if n > 64) == _bytes(_specs([out])[0])
+    assert copied_operands(op, _specs([x]), shape=(120, 48)) == (0,) and writes_in_its_copy(op)
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+def test_a_linear_over_a_batch_copies_its_weight_once(counted_allocations):
     from nbxtensor._impl.ops.dispatch import dispatch
     x, weight = _on((3, 24, 48)), _on((40, 48))
     for _ in range(2):
         sizes = counted_allocations()
         out = dispatch("aten::linear")(x, weight)
     declared = copied_operands("aten::linear", _specs([x, weight]))
-    assert declared == (1, 1, 1) and sum(sizes) == _bytes(_specs([out])[0]) + 3 * _bytes(_specs([weight])[0])
+    assert declared == (1,) and sum(sizes) == _bytes(_specs([out])[0]) + _bytes(_specs([weight])[0])
 
 
 def _spec(shape, strides):
@@ -228,8 +248,18 @@ def test_a_view_lies_as_the_tensor_library_lays_it(name, view, asked, turned):
 def test_a_slice_by_steps_and_a_reshape():
     x = _spec((4, 8), (1, 4))
     assert result_strides("aten::slice", x, (4, 3), dim=-1, step=3) == (1, 12)
-    assert copied_operands("aten::view", [x]) == copied_operands("aten::_unsafe_view", [x]) == (0,)
-    assert result_strides("aten::view", x, (32,)) is None
+    for name in ("aten::view", "aten::_unsafe_view", "aten::flatten"):
+        assert copied_operands(name, [x]) == copied_operands(name, [x], shape=(32,)) == (0,)      # not told: the copy is counted
+        assert result_strides(name, x, (32,)) is None and result_strides(name, x) is None
+        assert copied_operands(name, [x], shape=(4, 2, 4)) == () and result_strides(name, x, (4, 2, 4)) == (1, 16, 4)
+        assert result_strides(name, _spec((4, 8), (8, 1)), (32,)) is None
+
+
+def test_one_matrix_spread_over_the_batch_is_no_copy_unless_it_lies_turned():
+    left, dense, turned = _spec((3, 24, 40), (960, 40, 1)), _spec((3, 40, 48), (0, 48, 1)), _spec((3, 40, 48), (0, 1, 40))
+    assert copied_operands("aten::bmm", [left, dense]) == copied_operands("aten::matmul", [left, dense]) == ()
+    assert copied_operands("aten::bmm", [left, turned]) == (1,)
+    assert copied_operands("aten::baddbmm", [_spec((3, 24, 48), (0, 48, 1)), left, dense]) == (0,)
 
 
 def test_a_transposed_convolution_copies_the_input_a_convolution_walks():
