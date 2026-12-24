@@ -48,6 +48,12 @@ def test_an_axis_the_profile_did_not_measure_stays_exact(monkeypatch, kernel):
     assert LK.conv_key_extents(kernel, 1, 41, 1, 3, 1, 1, 0, 1, 1, 1) == (1, 50, 1, 50)       # one row: the `W` ladder
 
 
+@pytest.mark.parametrize("kernel, top_w", [(LK.CONV2D, 50), (LK.DEPTHWISE, 42)])
+def test_one_input_row_padded_to_several_output_rows_reads_the_2_d_ladders(monkeypatch, kernel, top_w):
+    _bind(monkeypatch, **{**STEPS, B.CONV2D_H: 1, B.DEPTHWISE_H: 1})
+    assert LK.conv_key_extents(kernel, 1, 41, 1, 3, 1, 1, 1, 1, 1, 1) == (1, top_w, 3, top_w)
+
+
 @pytest.mark.parametrize("groups", [1, 8])
 @pytest.mark.parametrize("k, s, p, d", [(3, 1, 1, 1), (4, 2, 0, 1), (3, 3, 2, 1), (3, 1, 2, 2)])
 def test_every_size_of_a_class_forms_the_key_its_top_forms(monkeypatch, groups, k, s, p, d):
