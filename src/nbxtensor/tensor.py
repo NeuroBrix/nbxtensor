@@ -106,6 +106,46 @@ def _saturating_cast(src_dtype, dst_dtype) -> bool:
             and src_dtype in (DType.float32, DType.float64, DType.bfloat16))
 
 
+def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor') -> None:
+    """Copy host tensor `src` into host tensor `dst` (any strides, broadcast, or dtype cast)."""
+    if dst._numel == 0:
+        return
+    import numpy as np
+    esz = dtype_size(dst._dtype)
+    if src._dtype != dst._dtype:
+        if dst._dtype not in _DTYPE_TYPESTR:
+            raise TypeError(f"CPU copy into dtype {dst._dtype.name} from {src._dtype.name} is not supported")
+        src_arr = np.ascontiguousarray(src.numpy(), dtype=np.dtype(_DTYPE_TYPESTR[dst._dtype]))
+        src_bytes = np.broadcast_to(
+            src_arr.view(np.uint8).reshape(tuple(src_arr.shape) + (esz,)),
+            tuple(dst._shape) + (esz,),
+        )
+    else:
+        src_c = src.contiguous()
+        raw = np.ctypeslib.as_array(
+            ctypes.cast(src_c.data_ptr(), ctypes.POINTER(ctypes.c_ubyte)),
+            shape=(src_c._nbytes,),
+        ).reshape(tuple(src_c._shape) + (esz,))
+        src_bytes = np.broadcast_to(raw, tuple(dst._shape) + (esz,))
+
+    if dst.is_contiguous() and src_bytes.flags.c_contiguous:
+        ctypes.memmove(dst.data_ptr(), src_bytes.ctypes.data, dst._nbytes)
+        return
+    max_elem_offset = 1 + sum(
+        (dim - 1) * st for dim, st in zip(dst._shape, dst._strides)
+        if dim > 0)
+    dst_raw = np.ctypeslib.as_array(
+        ctypes.cast(dst.data_ptr(), ctypes.POINTER(ctypes.c_ubyte)),
+        shape=(max_elem_offset * esz,),
+    )
+    dst_view = np.lib.stride_tricks.as_strided(
+        dst_raw,
+        shape=tuple(dst._shape) + (esz,),
+        strides=tuple(s * esz for s in dst._strides) + (1,),
+    )
+    dst_view[...] = src_bytes.copy() if src.shares_storage(dst) else src_bytes
+
+
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     """Copy `src` into `dst` - any strides on either side, `src` broadcast
     to `dst`'s shape, the dtype converted on the store - in ONE launch.
@@ -1460,19 +1500,24 @@ class Tensor(_TensorBase):
         dims.insert(dst, src)
         return self.permute(*dims)
 
-    def __getitem__(self, key):
-        """Basic tensor indexing: t[0], t[:, :, 0], t[:, 2:5], etc.
+    def _same_view(self) -> 'Tensor':
+        """Return a new view over the exact same storage, shape, strides, and offset."""
+        return Tensor(
+            self._data_ptr, self._shape, self._strides,
+            self._dtype, self._device, self._offset,
+            device_idx=self._device_idx,
+            base=self._base if self._base is not None else self,
+            pinned=self._pinned,
+        )
 
-        Fancy indexing by Python list of integers (e.g.
-        t[:, [0, -3, -2, -1]]) is NOT supported. Tensor enforces
-        explicit slicing via narrow, cat, or index_select_wrapper to
-        guarantee numerical and structural parity with torch. Prior to
-        this guard, list keys were silently no-op'd, returning the
-        original tensor unchanged - a bomb that masked a real bug in
-        the Sana CHI handler (see commit log). The crash is intentional
-        and forces the explicit pattern at every call site.
+    def __getitem__(self, key):
+        """Basic tensor indexing: t[0], t[:, :, 0], t[:, 2:5], t[..., -1], etc.
+
+        Supports Python and NumPy integers, slices (step 1), and at most one
+        Ellipsis ('...'), alone or in a tuple, matching NumPy's axis mapping.
+        Fancy indexing (Python lists, NumPy arrays, Tensors), None/newaxis,
+        booleans, and any other unsupported key type are refused explicitly.
         """
-        # Reject fancy indexing by list - silently no-op'd before, now hard-fails.
         if isinstance(key, list):
             raise RuntimeError(
                 "ZERO FALLBACK: Tensor does not support fancy indexing by "
@@ -1481,46 +1526,79 @@ class Tensor(_TensorBase):
                 "See src/neurobrix/core/components/handlers/text_encoder_handler.py "
                 "for an example of the narrow + cat pattern."
             )
-        if isinstance(key, tuple):
-            for k in key:
-                if isinstance(k, list):
-                    raise RuntimeError(
-                        "ZERO FALLBACK: Tensor does not support fancy indexing "
-                        "by Python list within a tuple (e.g. tensor[:, [0, 1, 2]]). "
-                        "Use narrow + cat for static patterns or "
-                        "index_select_wrapper for dynamic indices. See "
-                        "src/neurobrix/core/components/handlers/text_encoder_handler.py "
-                        "for an example of the narrow + cat pattern."
-                    )
-        if isinstance(key, int):
-            return self.select(0, key)
-        # P-TRITON-CHAIN-CPU-POINTER C3d 2026-05-15: handle negative slice
-        # start/stop per torch / numpy contract. Previous code did
-        # `k.start or 0` which silently converted None → 0 but left
-        # negative values untouched. For `t[-N:]` (slice(-N, None)),
-        # `start` stayed at `-N` and `narrow(dim, -N, length)` computed
-        # `new_off = offset - N*stride` → data_ptr pointed BEFORE the
-        # cudaMalloc'd block → Triton's cuPointerGetAttribute rejected
-        # the pointer with "Pointer argument (at 0) cannot be accessed
-        # from Triton (cpu tensor?)". The Sana 4Kpx VAE chain wrapper's
-        # `halo_carry[:, :, -top_size:, :]` triggered this at the third
-        # iteration of the 4096² chains (chains 7-9 of run).
-        if isinstance(key, slice):
-            start, stop = slice_bounds(key.start, key.stop, self._shape[0], key.step)
-            return self.narrow(0, start, stop - start)
-        if isinstance(key, tuple):
-            result = self
-            dim_offset = 0
-            for dim, k in enumerate(key):
-                actual_dim = dim - dim_offset
-                if isinstance(k, int):
-                    result = result.select(actual_dim, k)
-                    dim_offset += 1  # select reduces ndim
-                elif isinstance(k, slice):
-                    start, stop = slice_bounds(k.start, k.stop, result._shape[actual_dim], k.step)
-                    result = result.narrow(
-                        actual_dim, start, stop - start)
-                # slice(None) = : → no-op on this dim
+        keys = key if isinstance(key, tuple) else (key,)
+
+        ellipsis_pos = -1
+        normalized = []
+        np_integer = None
+        for i, k in enumerate(keys):
+            if k is Ellipsis:
+                if ellipsis_pos != -1:
+                    raise IndexError("an index can only have a single ellipsis ('...')")
+                ellipsis_pos = i
+                normalized.append(Ellipsis)
+            elif isinstance(k, slice):
+                normalized.append(k)
+            elif type(k) is int:
+                normalized.append(k)
+            elif isinstance(k, bool):
+                raise TypeError(f"Tensor indexing does not support key of type {type(k).__name__}")
+            elif isinstance(k, int):
+                normalized.append(int(k))
+            elif isinstance(k, list):
+                raise RuntimeError(
+                    "ZERO FALLBACK: Tensor does not support fancy indexing "
+                    "by Python list within a tuple (e.g. tensor[:, [0, 1, 2]]). "
+                    "Use narrow + cat for static patterns or "
+                    "index_select_wrapper for dynamic indices. See "
+                    "src/neurobrix/core/components/handlers/text_encoder_handler.py "
+                    "for an example of the narrow + cat pattern."
+                )
+            else:
+                if np_integer is None:
+                    import numpy as np
+                    np_integer = np.integer
+                if isinstance(k, np_integer):
+                    normalized.append(int(k))
+                else:
+                    raise TypeError(f"Tensor indexing does not support key of type {type(k).__name__}")
+
+        if ellipsis_pos != -1:
+            n_other = len(normalized) - 1
+            if n_other > self.ndim:
+                raise IndexError(
+                    f"too many indices for tensor of dimension {self.ndim}: got {n_other}"
+                )
+            missing = self.ndim - n_other
+            expanded = (
+                normalized[:ellipsis_pos]
+                + [slice(None)] * missing
+                + normalized[ellipsis_pos + 1:]
+            )
+        else:
+            if len(normalized) > self.ndim:
+                raise IndexError(
+                    f"too many indices for tensor of dimension {self.ndim}: got {len(normalized)}"
+                )
+            expanded = normalized
+
+        if not expanded:
+            return self._same_view()
+
+        result = self
+        dim = 0
+        for k in expanded:
+            if type(k) is int:
+                result = result.select(dim, k)
+            else:
+                if k.start is None and k.stop is None and k.step in (None, 1):
+                    if result is self:
+                        result = self._same_view()
+                    dim += 1
+                else:
+                    start, stop = slice_bounds(k.start, k.stop, result._shape[dim], k.step)
+                    result = result.narrow(dim, start, stop - start)
+                    dim += 1
         return result
 
     def __setitem__(self, key, value):
@@ -1532,6 +1610,9 @@ class Tensor(_TensorBase):
         """
         dst = self[key]
         if isinstance(value, Tensor):
+            if dst._device == 'cpu' and value._device == 'cpu':
+                _copy_nd_cpu(value, dst)
+                return
             # Dtype guard: a complex source is cast first (the nd copy kernel
             # is real-only); a real source is converted on the copy's store.
             if value._dtype != dst._dtype and (value.is_complex() or dst.is_complex()):
