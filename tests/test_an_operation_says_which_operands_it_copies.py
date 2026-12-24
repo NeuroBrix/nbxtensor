@@ -10,7 +10,7 @@ import pytest
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.shape import contiguous_strides, is_one_run
 from nbxtensor.tensor import Tensor
-from nbxtensor.tuning import OperandSpec, copied_operands, result_strides
+from nbxtensor.tuning import OperandSpec, copied_operands, result_strides, writes_in_its_copy
 
 
 def _has_gpu() -> bool:
@@ -22,7 +22,8 @@ def _has_gpu() -> bool:
 
 
 def _on(shape):
-    return Tensor.from_numpy(np.ones(shape, np.float16)).to_device(0)
+    """A tensor of ones of `shape`; an array: that array."""
+    return Tensor.from_numpy(shape if isinstance(shape, np.ndarray) else np.ones(shape, np.float16)).to_device(0)
 
 
 def _laid(shape, how):
@@ -78,10 +79,24 @@ CASES = {
     "aten::convolution, one axis": ([B, (8, 40, 3)], 0, (None, [1], [1], [1], False, [0], 1)),
     "aten::upsample_nearest2d": ([I], 0, ([48, 64], None, None)),
     "aten::_upsample_nearest_exact2d": ([I], 0, ([48, 64], None, None)),
+    "custom::rms_norm": ([B, (48,)], 0, ()), "aten::native_layer_norm": ([B, (48,), (48,)], 0, None),
+    "aten::native_group_norm": ([I, (8,), (8,)], 0, None), "aten::upsample_nearest3d": ([(1, 2, 3, 20, 32)], 0, ([6, 40, 64], None, None, None)),
+    "aten::where": ([np.ones(B, bool), B, B], 1, ()), "aten::masked_fill": ([B, np.zeros(B, bool)], 0, (0.0,)),
+    "aten::gather": ([B, np.zeros(B, np.int64)], 0, None), "aten::index_select": ([B, np.arange(3)], 0, None),
+    "aten::baddbmm": ([(3, 24, 48), (3, 24, 40), B], 2, ()), "aten::baddbmm, the left one": ([(3, 40, 20), B, (3, 48, 20)], 1, ()),
+    "aten::avg_pool2d": ([I], 0, ([2, 2], [2, 2])), "aten::upsample_linear1d": ([B], 0, ([96], False, None)),
+    "aten::cat": ([B, B], 1, None), "aten::stack": ([B, B], 0, None),
+    "aten::slice_scatter": ([B, (3, 20, 48)], 0, (1, 0, 20, 1)), "aten::select_scatter": ([B, (3, 48)], 0, (1, 0)),
+    "aten::slice_scatter, what it writes": ([B, (3, 20, 48)], 1, (1, 0, 20, 1)),
     **{f"aten::scaled_dot_product_attention, {name}": ([H, H, H], i, ()) for i, name in enumerate("qkv")},
 }
 
 
+#: the ones whose tensors are not simply first
+CALLS = {"aten::native_layer_norm": lambda f, x, w, b: f(x, [48], w, b, 1e-5),
+         "aten::native_group_norm": lambda f, x, w, b: f(x, w, b, 2, 8, 768, 2, 1e-5),
+         "aten::gather": lambda f, x, i: f(x, 1, i), "aten::index_select": lambda f, x, i: f(x, 1, i),
+         "aten::cat": lambda f, x, y: f([x, y], 1), "aten::stack": lambda f, x, y: f([x, y], 0)}
 COPIES_EVEN_A_DENSE_ONE = {"aten::mm, few rows", "aten::addmm, few rows", "aten::matmul, few rows", "aten::matmul, a matrix",
                            "aten::linear, a batch", "aten::linear, a batch of one"}
 
@@ -102,7 +117,8 @@ def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, ca
     def taken(tensors):
         for _ in range(2):                                         # a process's first launch allocates once beside
             sizes = counted_allocations()
-            out = dispatch(op)(*tensors, *rest)
+            out = CALLS[op](dispatch(op), *tensors) if rest is None else dispatch(op)(*tensors, *rest)
+            out = out[0] if isinstance(out, (tuple, list)) else out
         return sum(n for n in sizes if n >= 256), out               # the axes' own small buffers are none of a plan's
 
     along = case.split("along ")[1:]
@@ -110,6 +126,7 @@ def test_the_declaration_is_what_the_allocator_hands_out(counted_allocations, ca
     declared, plain_too = (copied_operands(op, _specs(tensors), over=axes) for tensors in (operands, dense))
     assert set(declared) <= {at} and (along or plain_too == () or case in COPIES_EVEN_A_DENSE_ONE)
     (laid, out), (plain, _) = taken(operands), taken(dense)
+    declared = () if writes_in_its_copy(op) else declared           # the copy is the result, counted already
     said = [sum(_bytes(_specs(tensors)[i]) for i in named) for tensors, named in ((operands, declared), (dense, plain_too))]
     assert abs((laid - plain) - (said[0] - said[1])) < 256, (declared, plain_too, laid, plain)
     if at == 0 and not along:
@@ -131,6 +148,19 @@ def test_a_reduction_turns_its_operand_once_and_gives_the_dense_one_s_numbers(na
     assert a.tobytes() == b.tobytes()
     if name in ("any", "all"):
         assert np.array_equal(a, getattr(np, name)(host.transpose(2, 0, 1) != 0, axis=axis))
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+def test_a_norm_whose_result_is_wider_than_its_operand_holds_the_copy_beside_it(counted_allocations):
+    from nbxtensor._impl.ops.norm_wrappers import rms_norm
+    x, weight = _laid(B, "turned"), _on((48,))
+    for dtype, held in ((None, 1), ("float32", 3)):               # the copy alone; the copy and a result twice as wide
+        for _ in range(2):
+            sizes = counted_allocations()
+            rms_norm(x, weight, out_dtype=None if dtype is None else getattr(__import__("nbxtensor").DType, dtype))
+        assert sum(n for n in sizes if n >= 256) == held * 2 * 3 * 40 * 48
+    assert copied_operands("custom::rms_norm", _specs([x, weight])) == (0,) and writes_in_its_copy("custom::rms_norm")
+    assert not writes_in_its_copy("aten::native_layer_norm")
 
 
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")

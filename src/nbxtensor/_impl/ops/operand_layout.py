@@ -11,7 +11,7 @@ from typing import Any, FrozenSet, Optional, Sequence, Tuple
 from nbxtensor._impl.ops.operand import Spec
 from nbxtensor.shape import broadcast_strides, is_contiguous, is_one_run, numel
 
-__all__ = ["ONE_OPERAND", "copied_operands", "result_strides"]
+__all__ = ["ONE_OPERAND", "copied_operands", "result_strides", "writes_in_its_copy"]
 
 #: the element-wise functions of one operand (`elementwise_wrappers._flat_unary`): an operand that fills one run of memory
 #: in another order of its axes is read there, and the result lies as it does
@@ -22,8 +22,8 @@ ONE_OPERAND: FrozenSet[str] = frozenset({
 })
 #: read at any strides, the result row-major: a cast, and what makes the row-major tensor itself (its result, no copy beside)
 _BY_STRIDES = frozenset({"to", "_to_copy", "clone", "contiguous", "reshape", "add", "mul", "copy",
-                         "upsample_nearest2d", "_upsample_nearest_exact2d", "replication_pad1d", "replication_pad2d",
-                         "replication_pad3d"})
+                         "slice_scatter", "select_scatter", "upsample_nearest2d", "_upsample_nearest_exact2d",
+                         "replication_pad1d", "replication_pad2d", "replication_pad3d"})
 #: they read the operand's shape, never its elements
 _READ_NOTHING = frozenset({"fill", "zeros_like", "ones_like", "empty_like", "full_like", "rand_like", "randn_like", "new_zeros",
                            "new_ones", "new_full", "new_empty"})
@@ -35,6 +35,9 @@ _ALONG_AXES = frozenset({"softmax", "sum", "mean", "amax", "argmax", "argmin", "
 _BY_STRIDES_IN_PAIRS = frozenset({"sub", "div"})
 #: a matmul by a matrix is one of them (`linalg_wrappers.matmul_wrapper`); by a batch of matrices it is a `bmm`
 _PRODUCTS = frozenset({"mm", "addmm", "linear", "matmul"})
+#: the operations that write their result in the copy they made of their first operand, when both are of one width
+#: (`norm_wrappers.rms_norm`): one buffer, not two
+_IN_THE_COPY = frozenset({"rms_norm"})
 #: the operands before the mask, which is read block by block
 _ATTENTIONS = frozenset({"scaled_dot_product_attention", "_scaled_dot_product_efficient_attention",
                          "_scaled_dot_product_flash_attention", "_scaled_dot_product_attention_math",
@@ -54,10 +57,10 @@ def _bare(op: str) -> str:
 def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: bool = False,
                     over: Optional[Sequence[int]] = None) -> Tuple[int, ...]:
     """The positions of the `operands` that `op` (an ATen name) copies to one row-major run before it reads them, each as
-    many times as it is copied. An
-    operand that already lies so is not named, but for the one of a function that runs along axes (`over`: a softmax's, a
-    sum's, a norm's; None: all of them) other than its last, and the matrix a few rows are multiplied by; an operation
-    this table does not know copies each of the others. `transposed`: a convolution's own argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
+    many times as it is copied. An operand that already lies so is not named, but for the one of a function that runs along
+    axes (`over`: a softmax's, a sum's, a norm's; None: all of them) other than its last, and the matrix a few rows are
+    multiplied by; an operation this table does not know copies each of the others. `transposed`: a convolution's own
+    argument. A rank-5 convolution's workspace is `conv3d_cost`'s."""
     from nbxtensor._impl.ops.conv_wrappers import _reads_strided
     name = _bare(op)
     if name in _VIEWS:
@@ -85,6 +88,12 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
             shape, strides = (*shape[:2], 1, shape[2]), (*strides[:2], 0, strides[2])
         return tuple(i for i in apart if i or not _reads_strided(shape, strides))
     return tuple(apart)
+
+
+def writes_in_its_copy(op: str) -> bool:
+    """Whether `op` writes its result in the copy `copied_operands` names of its first operand, when both have one width:
+    nothing is held beside the result."""
+    return _bare(op) in _IN_THE_COPY
 
 
 def _axes_lie_last(x: Spec, over: Optional[Sequence[int]]) -> bool:
