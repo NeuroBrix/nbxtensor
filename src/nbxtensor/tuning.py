@@ -60,12 +60,13 @@ __all__ = [
 ]
 
 
-def copied_operands(op: str, operands, transposed: bool = False, over=None) -> Tuple[int, ...]:
+def copied_operands(op: str, operands, transposed: bool = False, over=None, shape=None) -> Tuple[int, ...]:
     """The positions of the `operands` (`OperandSpec`s, None where absent) that `op` copies to one row-major run before it
     reads them, each as many times as it is copied: a copy as large as the operand, alive until the operation returns.
-    `over`: the axes a softmax, a reduction or a norm runs along (None: all); `transposed`: a convolution's own argument."""
+    `over`: the axes a softmax, a reduction or a norm runs along (None: all); `transposed`: a convolution's own argument;
+    `shape`: the result's, which decides whether an `aten::view` is one or a copy (None: counted as a copy)."""
     from nbxtensor._impl.ops.operand_layout import copied_operands as _copied
-    return _copied(op, operands, transposed, over)
+    return _copied(op, operands, transposed, over, shape)
 
 
 def writes_in_its_copy(op: str) -> bool:

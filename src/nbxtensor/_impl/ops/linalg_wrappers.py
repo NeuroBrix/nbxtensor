@@ -765,6 +765,20 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     return c
 
 
+def _batch_operand(x, dtype=None, row_major: bool = True):
+    """`x` [B, rows, columns] as the batched kernels take it: in `dtype` (None: its own) and, unless `row_major` is
+    False, each matrix row-major. One matrix spread over the batch (its batch stride is 0) is cast and laid once and
+    spread again: the kernels step from one matrix to the next by that stride, so a copy for each would hold the same
+    numbers `B` times."""
+    spread = x.shape[0] > 1 and x.stride(0) == 0
+    one = x.narrow(0, 0, 1) if spread else x
+    if dtype is not None and one.nbx_dtype != dtype:
+        one = one.to(dtype)
+    if row_major:
+        one = one.contiguous()
+    return one.expand(*x.shape) if spread else one
+
+
 def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
@@ -819,9 +833,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
                             contract_half)
     _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
     if _mu_tile is not None:
-        a = a.contiguous()
-        if not allow_strided_b:
-            b = b.contiguous()
+        a, b = _batch_operand(a), _batch_operand(b, row_major=not allow_strided_b)
         c = _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
         _gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, _epilogue, _mu_tile)
         return c
@@ -834,18 +846,10 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     # any other mismatch widened to the widest). The wrapper only casts; the store is `out_dtype` above.
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
                                            _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
-    if a.nbx_dtype != a_to:
-        a = a.to(a_to)
-    if b.nbx_dtype != b_to:
-        b = b.to(b_to)
-
     B, M, K = a.shape
     B2, K2, N = b.shape
     assert B == B2 and K == K2, f"bmm shape mismatch: {tuple(a.shape)} @ {tuple(b.shape)}"
-
-    a = a.contiguous()
-    if not allow_strided_b:
-        b = b.contiguous()
+    a, b = _batch_operand(a, a_to), _batch_operand(b, b_to, row_major=not allow_strided_b)
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, False, promote_b, _core._compute().native_bf16)
 
@@ -911,26 +915,25 @@ def matmul_wrapper(a, b, contract_half: bool = False):
         orig_shape = a.shape
         M, K = orig_shape[-2], orig_shape[-1]
         batch = a.numel() // (M * K)
-        a_3d = a.contiguous().view(batch, M, K)
+        a_3d = a.view(batch, M, K)
         result = bmm(a_3d, b.unsqueeze(0).expand(batch, K, b.shape[1]), contract_half=contract_half)
         return result.view(*orig_shape[:-1], b.shape[1])
     if route == "general":
         # General batched matmul. bmm is strictly 3D, so collapse the leading
         # batch dims into one, bmm, then restore the batch shape. Passing raw 4-D
         # tensors straight to bmm unpacked a 3-tuple → "too many values".
-        a_c = a.contiguous(); b_c = b.contiguous()
-        M, K = a_c.shape[-2], a_c.shape[-1]
-        Kb, N = b_c.shape[-2], b_c.shape[-1]
-        batch_a = a_c.numel() // (M * K)
-        batch_b = b_c.numel() // (Kb * N)
-        a_3d = a_c.view(batch_a, M, K)
-        b_3d = b_c.view(batch_b, Kb, N)
-        lead = list(a_c.shape[:-2])
+        M, K = a.shape[-2], a.shape[-1]
+        Kb, N = b.shape[-2], b.shape[-1]
+        batch_a = a.numel() // (M * K)
+        batch_b = b.numel() // (Kb * N)
+        a_3d = a.view(batch_a, M, K)
+        b_3d = b.view(batch_b, Kb, N)
+        lead = list(a.shape[:-2])
         if batch_b == 1 and batch_a != 1:
             b_3d = b_3d.expand(batch_a, Kb, N)
         elif batch_a == 1 and batch_b != 1:
             a_3d = a_3d.expand(batch_b, M, K)
-            lead = list(b_c.shape[:-2])
+            lead = list(b.shape[:-2])
         result = bmm(a_3d, b_3d, contract_half=contract_half)
         return result.view(*lead, M, N)
     raise RuntimeError(f"matmul: unsupported shapes {a.shape} × {b.shape}")
@@ -1280,7 +1283,7 @@ def baddbmm_wrapper(
 ) :
     """Batched addmm: out = beta * input + alpha * (batch1 @ batch2). `out_dtype`: see `_in_out_dtype`."""
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
-    batch1, batch2 = batch1.contiguous(), batch2.contiguous()
+    batch1, batch2 = _batch_operand(batch1), _batch_operand(batch2)
     input = input.contiguous()
     B, M, K = batch1.shape
     _, K2, N = batch2.shape
@@ -1572,7 +1575,8 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
              unit=None):
     """`bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s): on the matrix unit (`launch_keys.matrix_unit_operands`)
     `a` made contiguous and `b` unless the caller lets it be walked by its strides, then the output; otherwise the
-    operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, then the output at
+    operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, one matrix spread over the batch
+    counted once (`_batch_operand`), then the output at
     `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the caller passes
     `contract_half=True`, as to the wrapper; False, the default, prices the conservative store). The facts the wrapper
     reads from the run (`native_bf16`, `force_accum`) are the run's in force when None; `unit` the profile's matrix unit when None. A local rebound frees its old buffer after
@@ -1589,8 +1593,22 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     ad, bd = DType[a.dtype], DType[b.dtype]
     held = {}
 
+    def spread(x):
+        return Bz > 1 and int(x.strides[0]) == 0
+
+    def one_matrix(x):
+        return C.Spec(x.shape[1:], x.strides[1:], x.dtype)
+
+    def copied(x):
+        x = one_matrix(x) if spread(x) else x
+        return not is_contiguous(x.shape, x.strides)
+
+    def laid(x, dtype):
+        dense = C.Spec.contiguous(x.shape, dtype)
+        return C.Spec(x.shape, (0, *dense.strides[1:]), dtype) if spread(x) else dense
+
     def rebind(name, spec, label):
-        i = st.alloc(label, spec.nbytes)
+        i = st.alloc(label, one_matrix(spec).nbytes if spread(spec) else spec.nbytes)
         old = held.get(name)
         held[name] = i
         if old is not None:
@@ -1598,22 +1616,22 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
         return spec
 
     if _lk.matrix_unit_operands(ad, bd, M, unit) is not None:
-        if not is_contiguous(a.shape, a.strides):
-            a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
-        if not allow_strided_b and not is_contiguous(b.shape, b.strides):
-            b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b made contiguous")
+        if copied(a):
+            a = rebind("a", laid(a, a.dtype), "a made contiguous")
+        if not allow_strided_b and copied(b):
+            b = rebind("b", laid(b, b.dtype), "b made contiguous")
         out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
         st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
         return st.done(flops)
     a_to, b_to, _promote = _lk.bmm_dtypes(ad, bd, native_bf16, force_accum)
     if ad != a_to:
-        a = rebind("a", C.Spec.contiguous(a.shape, a_to.name), "a cast")
+        a = rebind("a", laid(a, a_to.name), "a cast")
     if bd != b_to:
-        b = rebind("b", C.Spec.contiguous(b.shape, b_to.name), "b cast")
-    if not is_contiguous(a.shape, a.strides):
-        a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
-    if not allow_strided_b and not is_contiguous(b.shape, b.strides):
-        b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b made contiguous")
+        b = rebind("b", laid(b, b_to.name), "b cast")
+    if copied(a):
+        a = rebind("a", laid(a, a.dtype), "a made contiguous")
+    if not allow_strided_b and copied(b):
+        b = rebind("b", laid(b, b.dtype), "b made contiguous")
     # the store is the caller's product (`bmm_out`, as the wrapper), never decided from the copies widened above
     out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
     st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
