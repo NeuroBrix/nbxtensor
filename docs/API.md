@@ -1205,6 +1205,7 @@ itemsize
 # nbxtensor.memory
 release_flow_memory, break_aliases, parse_device_idx, parse_device_idxs, needs_move, transfer_tensor
 StepStabilizer, ExpertSlotStore, HeldExperts, HostSpill, HostPages, DeferredFrees
+KV_STAGE_BYTES, kv_stage_bytes
 arena_layout, tensor_nbytes, keys_seq_major, one_head_per_group, held_ids, chunk_rows
 host_memory_state, oom_advice
 # nbxtensor.tuning (batch 3)
@@ -1714,11 +1715,18 @@ def offload(k_pools, v_pools, pages, host, host_pages) -> None
     # each device page (every layer's K and V, `pool[page]`) copied to its host page, after the device's queued work
 def restore(k_pools, v_pools, host, host_pages, pages, fence=None, owner=None) -> None
     # each host page copied back into a device page in place (the pools never move), inside the cache's fence
-def offload_gathered(k_pools, v_pools, pages, host, host_pages) -> None
+KV_STAGE_BYTES: int
+    # the device bytes a gathered copy goes through unless its caller gives `bound`; a setting of the library, measured
+def kv_stage_bytes(layers, k_page_bytes, v_page_bytes, pages, bound=None) -> int
+    # the bytes of the staging buffer one card allocates for `pages` pages of its `layers` layers, nothing allocated: the
+    # whole pages that fit in `bound`, at least one (a page larger than the bound goes alone), at most `pages`
+def offload_gathered(k_pools, v_pools, pages, host, host_pages, bound=None) -> None
     # `offload` for a discrete card: every layer's page gathered on the device (one kernel per K and V, bits unchanged),
-    # then one copy per page and per run of a device's layers (consecutive host pages: one copy); the same host layout
-def restore_scattered(k_pools, v_pools, host, host_pages, pages, fence=None, owner=None) -> None
+    # then one copy per page and per run of a device's layers (consecutive host pages: one copy); the same host layout.
+    # Past one staging buffer the pages go group by group: one half gathered while the other is copied
+def restore_scattered(k_pools, v_pools, host, host_pages, pages, fence=None, owner=None, bound=None) -> None
     # `restore` the same way back: copied to the device, scattered into the pools in place, inside the cache's fence
+    # (drained once before the first write, recorded once after the last)
 ```
 
 `nbxtensor.memory.paged_kv`
@@ -1727,7 +1735,8 @@ def restore_scattered(k_pools, v_pools, host, host_pages, pages, fence=None, own
 class PagedKVCache
     # per-layer page pools on each layer's card, the block table, append/decode through it, truncate, gather_pages, gather_card_pages (the card's part of a sequence spilled to the host); on_reallocate(uid, generation)
     # decode and decode_rows take window=None: the row at position p reads the keys p - window < k <= p, spilled ones included
-    # the host tier's protocol: tier_layout, tier_length, tier_offload, tier_restore, tier_resume
+    # the host tier's protocol: tier_layout, tier_length, tier_offload, tier_restore, tier_resume;
+    # tier_offload and tier_restore take `bound`, the staging bytes of a gathered copy on one card (`kv_stage_bytes`)
     # the mid-decode spill: card_pages (pages per sequence on the card, 0 unbounded) and host_spill (a HostSpill): past
     # card_pages the oldest written pages move to the host, `spilled` positions held there, the decode adds their partial;
     # one sequence; a prompt past the card's pages, a gather or a tier park of a spilled sequence refused by name

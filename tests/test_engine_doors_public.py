@@ -59,6 +59,8 @@ def test_engine_needed_public_doors_present_and_documented():
         "HeldExperts",
         "HostSpill",
         "HostPages",
+        "KV_STAGE_BYTES",
+        "kv_stage_bytes",
         "DeferredFrees",
         "arena_layout",
         "tensor_nbytes",

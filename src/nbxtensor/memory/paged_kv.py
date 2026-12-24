@@ -636,14 +636,15 @@ class PagedKVCache:
         if any(d is None or kp is None for d, kp in zip(self.layer_device, self.k_pools)):
             raise RuntimeError("ZERO FALLBACK: the KV host tier accessed a page before every layer prefilled")
 
-    def tier_offload(self, pages, host, host_pages) -> None:
-        """Copy device KV pages (and quantization metadata) to host tier pages."""
+    def tier_offload(self, pages, host, host_pages, bound: Optional[int] = None) -> None:
+        """Copy device KV pages (and quantization metadata) to host tier pages; `bound`: the largest staging buffer of
+        layers of one size (`kv_host_pages.kv_stage_bytes`; the other copies take none)."""
         if self.kv_quant == "none":
             uniform = (len({self._page_bytes(p) for p in self.k_pools}) == 1
                        and len({self._page_bytes(p) for p in self.v_pools}) == 1)
             from nbxtensor.memory.kv_host_pages import offload, offload_gathered
             if uniform:
-                offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages)
+                offload_gathered(self.k_pools, self.v_pools, pages, host, host_pages, bound)
             else:
                 offload(self.k_pools, self.v_pools, pages, host, host_pages)
             return
@@ -667,14 +668,14 @@ class PagedKVCache:
                         DeviceAllocator.memcpy(addr, ten.data_ptr() + int(dev_p) * nb, nb, 2)
                         addr += nb
 
-    def tier_restore(self, host, host_pages, pages) -> None:
-        """Restore host tier pages (and quantization metadata) back onto device KV pools."""
+    def tier_restore(self, host, host_pages, pages, bound: Optional[int] = None) -> None:
+        """Restore host tier pages (and quantization metadata) back onto device KV pools; `bound` as `tier_offload`'s."""
         if self.kv_quant == "none":
             uniform = (len({self._page_bytes(p) for p in self.k_pools}) == 1
                        and len({self._page_bytes(p) for p in self.v_pools}) == 1)
             from nbxtensor.memory.kv_host_pages import restore, restore_scattered
             if uniform:
-                restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
+                restore_scattered(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self, bound)
             else:
                 restore(self.k_pools, self.v_pools, host, host_pages, pages, self.fence, self)
             return
