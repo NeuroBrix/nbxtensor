@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import inspect
 
+import numpy as np
+import pytest
+
 import nbxtensor
-from nbxtensor import device as D, dtype as DT, inspect as I, io as IO, memory as M, nn, random as R, tuning as T
+from nbxtensor import device as D, dtype as DT, host_ops, inspect as I, io as IO, memory as M, nn, random as R
+from nbxtensor import tuning as T
 
 
 def test_engine_needed_public_doors_present_and_documented():
@@ -188,3 +192,27 @@ def test_module_getter_doors_actually_resolve():
     ):
         mod = getattr(D, getter_name)()
         assert mod is not None, f"device.{getter_name}() returned None"
+
+
+def test_the_paged_cache_modes_are_the_ones_the_cache_takes():
+    from nbxtensor._impl.ops.paged_kv_quant import validate_kv_quant_mode
+    assert M.VALID_KV_QUANT_MODES == ("none", "int8", "int4_asymmetric", "fp8")
+    for mode in M.VALID_KV_QUANT_MODES:
+        assert validate_kv_quant_mode(mode, 64, 64) == mode
+    with pytest.raises(ValueError):
+        validate_kv_quant_mode("int2", 64, 64)
+
+
+def test_the_host_share_of_an_attention_is_the_softmax_it_stands_for():
+    rng = np.random.default_rng(3)
+    q = rng.standard_normal((4, 8), np.float32)
+    k, v = rng.standard_normal((2, 6, 8), np.float32), rng.standard_normal((2, 6, 5), np.float32)
+    acc, top, total = host_ops.host_decode_partial(q, k, v, 5, 2, 0.5)
+    for head in range(4):
+        scores = 0.5 * k[head // 2, :5] @ q[head]
+        weights = np.exp(scores - scores.max())
+        np.testing.assert_allclose(top[head], scores.max(), rtol=1e-5)
+        np.testing.assert_allclose(total[head], weights.sum(), rtol=1e-5)
+        np.testing.assert_allclose(acc[head], weights @ v[head // 2, :5], rtol=1e-4, atol=1e-5)
+    with pytest.raises(RuntimeError, match="host budget"):
+        host_ops.host_decode_partial(q, k, v, 5, 2, 0.5, scores_bytes=1)

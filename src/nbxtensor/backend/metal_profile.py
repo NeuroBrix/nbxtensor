@@ -22,6 +22,10 @@ from typing import Dict, List, Optional, Tuple
 
 from nbxtensor.profile import KernelTimes
 
+__all__ = [
+    "SESSION", "POOL_ASK", "Session", "open_session", "close_session",
+]
+
 #: the open session, or None: the one flag the stream reads (`metal_device.encoder_for`, `_await`)
 SESSION: Optional["Session"] = None
 
@@ -33,6 +37,8 @@ _ERROR_VALUE = 0xFFFFFFFFFFFFFFFF
 
 
 class Session:
+    """One profile of a Metal device: a timestamp taken at each encoder's two ends, read back as GPU time per kernel."""
+
     def __init__(self, device, per_buffer: int) -> None:
         import Metal
         if not device.supportsCounterSampling_(Metal.MTLCounterSamplingPointAtStageBoundary):

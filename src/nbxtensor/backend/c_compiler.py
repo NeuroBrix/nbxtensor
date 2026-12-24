@@ -32,6 +32,10 @@ import shutil
 import sys
 from typing import Optional, Tuple
 
+__all__ = [
+    "TRITON_NAMES", "NoCCompiler", "resolve", "builds_with_a_c_compiler", "ensure", "reset",
+]
+
 _OK = [False]
 
 #: the names Triton tries on PATH when CC is not set, in its order of preference (`_find_compiler`: gcc, else clang)

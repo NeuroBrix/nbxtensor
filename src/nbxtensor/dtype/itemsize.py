@@ -21,7 +21,8 @@ from pathlib import Path
 from enum import Enum
 from typing import Any, Dict, Tuple
 
-__all__ = ["dtype_table", "canonical_name", "known_dtypes", "itemsize", "kind", "finite_max", "FInfo", "finfo",
+__all__ = ["FloatLimits", "dtype_table", "canonical_name", "known_dtypes", "itemsize", "kind", "finite_max", "FInfo",
+           "finfo",
            "FP16_MAX", "itemsize_table", "from_safetensors", "from_autotune_key", "storage_dtype",
            "representation_bytes"]
 

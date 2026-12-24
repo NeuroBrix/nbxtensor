@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import sys
 
+__all__ = [
+    "WINDOWS", "CUDA_RUNTIME", "CUDA_RUNTIME_IN_WHEEL", "CUDA_DRIVER", "NVML", "HIP_RUNTIME", "LEVEL_ZERO",
+    "OPENCL",
+]
+
 WINDOWS = sys.platform == "win32"
 
 #: the CUDA runtime, after the one the environment's wheel carries (`runtime._environment_runtime_libs`)

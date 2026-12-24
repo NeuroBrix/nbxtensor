@@ -53,4 +53,4 @@ def provided() -> Dict[str, Callable]:
     return dict(_PROVIDED)
 
 
-__all__ = ["need", "provide", "provided"]
+__all__ = ["SERVICES", "need", "provide", "provided"]

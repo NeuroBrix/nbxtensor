@@ -177,7 +177,7 @@ class _Hsa:
         self.hsa, self.init_rc, self.calls = hsa, init_rc, []
         self.agents = {1: (0, None, None)}                                     # handle -> (device type, bdf, line)
         for handle, ((domain, bus, dev), line) in enumerate(gpus.items(), start=2):
-            self.agents[handle] = (hsa.DEVICE_TYPE_GPU, (domain, (bus << 8) | (dev << 3)), line)
+            self.agents[handle] = (hsa._DEVICE_TYPE_GPU, (domain, (bus << 8) | (dev << 3)), line)
 
     def hsa_init(self):
         self.calls.append("init")
@@ -196,10 +196,10 @@ class _Hsa:
 
     def hsa_agent_get_info(self, agent, attribute, out):
         kind, where, line = self.agents[agent.handle]
-        value = {self.hsa.AGENT_INFO_DEVICE: kind,
-                 self.hsa.AMD_AGENT_INFO_DOMAIN: where and where[0],
-                 self.hsa.AMD_AGENT_INFO_BDFID: where and where[1],
-                 self.hsa.AMD_AGENT_INFO_CACHELINE_SIZE: line}[attribute.value]
+        value = {self.hsa._AGENT_INFO_DEVICE: kind,
+                 self.hsa._AMD_AGENT_INFO_DOMAIN: where and where[0],
+                 self.hsa._AMD_AGENT_INFO_BDFID: where and where[1],
+                 self.hsa._AMD_AGENT_INFO_CACHELINE_SIZE: line}[attribute.value]
         ctypes.cast(out, ctypes.POINTER(ctypes.c_uint32)).contents.value = value
         return 0
 
@@ -218,7 +218,7 @@ def test_hsa_answers_the_cache_line_of_the_agent_at_the_hip_device_s_pci_locatio
 
 def test_a_host_without_the_hsa_library_is_refused_by_name(monkeypatch):
     from nbxtensor.backend import hsa
-    monkeypatch.setattr(hsa, "LIBRARIES", ("libhsa-runtime64-not-here.so",))
+    monkeypatch.setattr(hsa, "_LIBRARIES", ("libhsa-runtime64-not-here.so",))
     with pytest.raises(hsa.HsaUnavailable, match="no HSA runtime library"):
         hsa.HsaAgents()
 

@@ -36,6 +36,13 @@ import sys
 import tempfile
 from typing import Any, Dict, Optional, Tuple
 
+__all__ = [
+    "CompileUnbounded", "CompileRefused", "CompileTargetUnknown", "CompileWorkerDied", "IN_WORKER",
+    "CompileBoundUndeclared", "peak_rss_bytes", "bound_s", "jit_of_or_none", "candidate_text",
+    "through_heuristics", "precompile", "spec_of", "settled", "ask_and_settle", "compile_worker", "jit_of", "PEAK",
+    "COMPILE_CHILD", "CompileChildOpenedADevice", "compile_in_worker",
+]
+
 _log = logging.getLogger(__name__)
 
 

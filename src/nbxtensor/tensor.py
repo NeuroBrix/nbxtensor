@@ -47,7 +47,9 @@ from nbxtensor.memory import allocator as _alloc
 from nbxtensor.backend import launcher as _launcher, runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging
 
-__all__ = ["Tensor"]
+__all__ = [
+    "Tensor", "empty", "zeros", "ones", "empty_like", "zeros_like", "ones_like", "cat", "stack",
+]
 
 _FROM_NUMPY_NP = None
 _IS_CPU_DEVICE_FN = None
@@ -2071,6 +2073,7 @@ class Tensor(_TensorBase):
 
 
 def empty(shape, dtype=None, device=None) -> 'Tensor':
+    """A tensor of `shape` on a device, its values not written (float32 and the current device by default)."""
     if type(shape) is not tuple:
         if isinstance(shape, int):
             shape = (shape,)
@@ -2163,6 +2166,7 @@ def _make_contig_tensor(ptr: int, shape: tuple, strides: tuple, dtype: DType,
 
 
 def zeros(shape, dtype=None, device=None) -> 'Tensor':
+    """A tensor of `shape` filled with 0."""
     t = empty(shape, dtype, device)
     if t._nbytes > 0:
         DeviceAllocator.fill_device_bytes(t._data_ptr, 0, t._nbytes)
@@ -2170,6 +2174,7 @@ def zeros(shape, dtype=None, device=None) -> 'Tensor':
 
 
 def ones(shape, dtype=None, device=None) -> 'Tensor':
+    """A tensor of `shape` filled with 1."""
     return _fill_constant(empty(shape, dtype, device), 1.0)
 
 
@@ -2186,6 +2191,7 @@ def _like_device(other, device):
 
 
 def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    """`empty` with the shape, dtype and device of `other`, each replaced when given."""
     if (
         dtype is None
         and device is None
@@ -2206,12 +2212,14 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
 
 
 def zeros_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    """`zeros` with the shape, dtype and device of `other`, each replaced when given."""
     return zeros(other._shape,
                            dtype if dtype is not None else other._dtype,
                            _like_device(other, device))
 
 
 def ones_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
+    """`ones` with the shape, dtype and device of `other`, each replaced when given."""
     return ones(other._shape,
                           dtype if dtype is not None else other._dtype,
                           _like_device(other, device))
@@ -2250,6 +2258,7 @@ def _joined(tensors: Sequence['Tensor'], dim: int) -> Tuple[int, Tuple[int, ...]
 
 
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
+    """The tensors joined along `dim`; dtypes of two kinds meet in the higher one, of one kind in the first's."""
     dim, joined_shape, target_dtype = _joined(tensors, dim)
     valid = [t for t in tensors if t._numel > 0]
     if not valid:
@@ -2388,6 +2397,7 @@ class _HostView:
 
 
 def stack(tensors: list, dim: int = 0) -> 'Tensor':
+    """The tensors, all of one shape, joined along a new axis `dim`."""
     return cat([t.unsqueeze(dim) for t in tensors], dim=dim)
 
 

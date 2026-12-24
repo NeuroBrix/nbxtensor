@@ -16,6 +16,11 @@ import glob
 import os
 from typing import Dict, List, Tuple
 
+__all__ = [
+    "pci_gpus", "pci_display_devices", "diagnose", "report", "no_runtime_message", "hidden_gpus",
+    "compiler_missing", "main", "visible_env_read", "one_device_env",
+]
+
 #: PCI vendor ids (pci-ids.ucw.cz) of the GPUs this library has a backend for
 _PCI_VENDORS = {0x10DE: "nvidia", 0x1002: "amd", 0x8086: "intel"}
 
@@ -226,6 +231,7 @@ def compiler_missing(exc: BaseException):
 
 
 def main() -> int:
+    """Print `report()`; the exit code of the command, always 0."""
     print(report())
     return 0
 

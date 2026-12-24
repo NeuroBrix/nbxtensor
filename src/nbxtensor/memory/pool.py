@@ -686,6 +686,8 @@ def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, ali
     return Simulation(peak, peak_live, parked, refusals, maps, unmaps)
 
 __all__ = [
+    "LARGE",
+    "SMALL",
     "POOL_ALIGN",
     "POOL_SPLIT_MIN",
     "POOL_SMALL_BYTES",

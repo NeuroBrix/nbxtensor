@@ -35,6 +35,11 @@ from typing import Any, List, NamedTuple, Optional, Sequence, Tuple
 
 from nbxtensor.backend.launcher import Driver
 import logging
+
+__all__ = [
+    "kernel_name", "TritonExtDriver", "pinned_addresses", "pinned_gpu_address", "driver",
+]
+
 _log = logging.getLogger(__name__)
 
 
@@ -427,4 +432,5 @@ def pinned_gpu_address(addr: int) -> int:
 
 
 def driver() -> TritonExtDriver:
+    """The process's one `TritonExtDriver`, made at the first call."""
     return TritonExtDriver.instance()

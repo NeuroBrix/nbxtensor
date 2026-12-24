@@ -10,6 +10,8 @@ device whose kernels hold no float64 it is also the only place such a table is e
 Operands of several dtypes meet at ATen's common one (`_result_dtype`): an integer beside a float takes the float, two
 floats the wider, and an array of no dimension, or a number, widens one that has some only from a higher kind. An
 operation the table does not hold is refused by name (`supports` asks first), never sent elsewhere.
+
+`host_decode_partial` is the attention's own host kernel: the share of the positions a sequence keeps in host memory.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
 import numpy as np
 
-__all__ = ["evaluate", "supports", "operations"]
+__all__ = ["evaluate", "supports", "operations", "host_decode_partial"]
 
 
 def _np_dtype(dtype: Any) -> np.dtype:
@@ -194,3 +196,13 @@ def evaluate(op: str, args: Sequence[Any] = (), kwargs: Optional[Mapping[str, An
     if fn is None:
         raise NotImplementedError(f"host_ops: {op} is not computed on the host (known: {', '.join(sorted(_TABLE))})")
     return np.asarray(fn(*args, **dict(kwargs or {})))
+
+
+def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: int, groups: int, scale: float,
+                        scores_bytes: Optional[int] = None):
+    """The attention of query rows `q` [H, D] over the `n_tokens` first positions of `k` [H / groups, cap, D] and `v`
+    [H / groups, cap, D_v], float32 host arrays: (acc [H, D_v], m [H], l [H]), the unnormalised sum of exp(s - m) v, the
+    highest score and the sum of exp(s - m), to join with the device's share. `scores_bytes`: the host memory the
+    scores may take at once (None: unbounded)."""
+    from nbxtensor._impl.ops.host_decode_partial import host_decode_partial as _fn
+    return _fn(q, k, v, n_tokens, groups, scale, scores_bytes)

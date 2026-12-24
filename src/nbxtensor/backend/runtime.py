@@ -15,7 +15,10 @@ from typing import Optional
 # module level, not in device_memory(): it runs on the finalizer path, where an import at shutdown raises
 from nbxtensor.memory.device_memory import AbiMemory as _AbiMemory
 
-
+__all__ = [
+    "invalidate_current_device_cache", "set_device", "gpu_backend", "device_label", "backend_table", "gpu_runtime",
+    "device_memory",
+]
 
 # ============================================================================
 # GPU RUNTIME - hardware-agnostic via ctypes (CUDA/ROCm)

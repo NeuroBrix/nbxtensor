@@ -44,6 +44,17 @@ import platform
 import shutil
 import subprocess
 import logging
+
+__all__ = [
+    "TRITON_METAL_BATCHED_MATMUL_BLOCKED", "TRITON_METAL_BF16_ATTENTION_BLOCKED", "TRITON_METAL_FP64_UNAVAILABLE",
+    "TRITON_METAL_NEEDS_OFFLINE_SHADER_COMPILER", "TritonMetalNotInstalledError",
+    "TritonMetalShaderCompilerMissingError", "TritonMetalBindingMissingError", "metal_binding_available",
+    "is_apple_silicon", "BackendSelectionRefused", "triton_metal_available", "backend_refusal_types",
+    "is_backend_refusal", "metal_target", "METAL_BACKENDS", "backend_fallback_markers", "backend_module",
+    "selected_metal_backend", "backend_target_name", "backend_compiler_class", "metal_shader_compiler_available",
+    "ensure_metal_toolchain_selected", "ensure_triton_metal_or_raise", "nbx_driver_module",
+]
+
 _log = logging.getLogger(__name__)
 
 

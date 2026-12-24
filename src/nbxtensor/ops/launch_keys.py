@@ -23,7 +23,8 @@ from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
 
-__all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFTMAX_LOOPED", "ELEMENTWISE",
+__all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX",
+           "SOFTMAX_LOOPED", "ELEMENTWISE",
            "GROUP_NORM", "ROW_REDUCE", "UNIT_FLASH", "FLASH", "LAYER_NORM", "RMS_NORM", "RESIDUAL_RMS_NORM",
             "GEMV_VEC", "ADDMV",
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",

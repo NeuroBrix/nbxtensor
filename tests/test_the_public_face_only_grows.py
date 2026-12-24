@@ -1,8 +1,8 @@
 """The public face is what API.md documents (DESIGN rule 10): the names at the top level and in each namespace's
 `__all__`. The face only grows: a name recorded in `_public_face.json` never leaves it (a removal is a version's
 decision, made by editing that file in the same change). Every face name carries a docstring, is written in a fenced
-code block of docs/API.md (a signature or an example), and is named by a test. A name only reachable by its module
-path is machinery, and none of this binds it."""
+code block of docs/API.md (a signature or an example), and is named by a test. That a name
+exported by any other public module is documented is `test_every_exported_name_is_documented.py`."""
 import importlib
 import inspect
 import json

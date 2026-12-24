@@ -11,6 +11,7 @@ __all__ = [
     "fused_residual_rms_norm",
     "fused_swiglu",
     "fused_geglu",
+    "fused_adaln_modulate",
 ]
 
 

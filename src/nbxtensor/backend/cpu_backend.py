@@ -34,6 +34,10 @@ from __future__ import annotations
 
 import os
 
+__all__ = [
+    "TRITON_CPU_FP16_UPSTREAM_BLOCKED", "TRITON_CPU_MASKED_BLOCKPTR_GEMM_BLOCKED", "TritonCPUNotInstalledError",
+    "triton_cpu_installed", "ensure_triton_cpu_or_raise", "is_cpu_triton_active", "get_install_instructions",
+]
 
 # Marker constants - read by the triton-CPU dispatcher path to gate
 # launches that are known to fail or drift on the current upstream.

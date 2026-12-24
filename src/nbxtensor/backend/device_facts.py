@@ -45,7 +45,8 @@ from pathlib import Path
 
 __all__ = ["read", "facts_from", "launch_facts", "driver_cache_bytes", "DeviceFactUnreadable",
            "host_shares_memory_with_device", "kernels_carry_fp64", "certified_dir", "memory_gb",
-           "declare_device_memory", "device_memory_gb"]
+           "declare_device_memory", "device_memory_gb",
+           "declared_device_memory"]
 
 _FP64 = {"cuda": True, "hip": True, "metal": False}
 _DECLARED_MEMORY: dict = {}          # device index -> bytes an application declared

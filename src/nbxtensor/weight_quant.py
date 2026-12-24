@@ -19,6 +19,7 @@ from nbxtensor.tensor import Tensor
 _LOG = logging.getLogger(__name__)
 
 __all__ = [
+    "VALID_WEIGHT_QUANT_MODES",
     "QuantizedWeight",
     "dequantize_weight_2d",
     "load_quantized_weight",

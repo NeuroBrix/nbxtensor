@@ -7,8 +7,11 @@ from typing import Dict, Optional
 
 from nbxtensor.backend import runtime as _rt
 
-
-
+__all__ = [
+    "set_backend_has_fp64", "backend_has_fp64", "fa_min_tile", "reduce_tile_max", "reduced_extent_max",
+    "declare_backend_capability", "backend_loads_pointers_from_memory", "backend_traps_on_device_assert",
+    "backend_kernels_read_data_ptr",
+]
 
 # Whether the backend HONOURS a device-side assert the author explicitly kept
 # with `@triton.jit(debug=True)`. This is not a question about debug builds:

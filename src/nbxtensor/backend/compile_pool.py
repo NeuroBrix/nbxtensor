@@ -25,6 +25,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from nbxtensor.backend import compile_bound as CB
 
+__all__ = [
+    "CompilePoolUndeclared", "COMPILE_IDLE_SECONDS", "cores", "free_host_bytes", "width", "compile_target",
+    "child", "settle",
+]
+
 
 class CompilePoolUndeclared(RuntimeError):
     """A host fact the pool's width needs (free host memory) could not be read: refused by name, never guessed."""

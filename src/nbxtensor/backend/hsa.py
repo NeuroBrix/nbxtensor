@@ -10,7 +10,7 @@ runtime itself unpacks it (github.com/ROCm/clr, rocclr/device/rocm/rocdevice.cpp
 
 Values as hsa.h and hsa_ext_amd.h state them (the copies Triton ships in backends/amd/include/hsa, checked 2026-12-06
 against github.com/ROCm/ROCR-Runtime, runtime/hsa-runtime/inc/hsa_ext_amd.h): HSA_AGENT_INFO_DEVICE 17,
-HSA_DEVICE_TYPE_GPU 1, HSA_STATUS_INFO_BREAK 1, HSA_AMD_AGENT_INFO_CACHELINE_SIZE 0xA001, HSA_AMD_AGENT_INFO_BDFID
+HSA_DEVICE_TYPE_GPU 1, HSA_AMD_AGENT_INFO_CACHELINE_SIZE 0xA001, HSA_AMD_AGENT_INFO_BDFID
 0xA006, HSA_AMD_AGENT_INFO_DOMAIN 0xA00F (each uint32_t).
 
 Every failure is `HsaUnavailable` with its reason (no library on this host - Windows HIP has none -, a call that
@@ -23,9 +23,9 @@ from typing import List, Tuple
 
 __all__ = ["HsaAgents", "HsaUnavailable"]
 
-LIBRARIES = ("libhsa-runtime64.so.1", "libhsa-runtime64.so")
-AGENT_INFO_DEVICE, DEVICE_TYPE_GPU, STATUS_INFO_BREAK = 17, 1, 1
-AMD_AGENT_INFO_CACHELINE_SIZE, AMD_AGENT_INFO_BDFID, AMD_AGENT_INFO_DOMAIN = 0xA001, 0xA006, 0xA00F
+_LIBRARIES = ("libhsa-runtime64.so.1", "libhsa-runtime64.so")
+_AGENT_INFO_DEVICE, _DEVICE_TYPE_GPU = 17, 1
+_AMD_AGENT_INFO_CACHELINE_SIZE, _AMD_AGENT_INFO_BDFID, _AMD_AGENT_INFO_DOMAIN = 0xA001, 0xA006, 0xA00F
 
 
 class HsaUnavailable(RuntimeError):
@@ -40,12 +40,12 @@ _CALLBACK = ctypes.CFUNCTYPE(ctypes.c_int, _Agent, ctypes.c_void_p)
 
 
 def _load():
-    for name in LIBRARIES:
+    for name in _LIBRARIES:
         try:
             return ctypes.CDLL(name)
         except OSError:
             continue
-    raise HsaUnavailable(f"no HSA runtime library on this host ({', '.join(LIBRARIES)})")
+    raise HsaUnavailable(f"no HSA runtime library on this host ({', '.join(_LIBRARIES)})")
 
 
 class HsaAgents:
@@ -69,10 +69,10 @@ class HsaAgents:
 
         def visit(agent, _data):
             kind = ctypes.c_uint32(0)
-            rc = self.lib.hsa_agent_get_info(agent, ctypes.c_int(AGENT_INFO_DEVICE), ctypes.byref(kind))
+            rc = self.lib.hsa_agent_get_info(agent, ctypes.c_int(_AGENT_INFO_DEVICE), ctypes.byref(kind))
             if rc != 0:
                 return rc
-            if kind.value == DEVICE_TYPE_GPU:
+            if kind.value == _DEVICE_TYPE_GPU:
                 found.append(_Agent(agent.handle))
             return 0
         callback = _CALLBACK(visit)
@@ -87,14 +87,14 @@ class HsaAgents:
         self._check(self.lib.hsa_init(), "hsa_init")
         try:
             agent = self._at(domain, bus, device)
-            return self._info(agent, AMD_AGENT_INFO_CACHELINE_SIZE)
+            return self._info(agent, _AMD_AGENT_INFO_CACHELINE_SIZE)
         finally:
             self.lib.hsa_shut_down()
 
     def _at(self, domain: int, bus: int, device: int) -> _Agent:
         seen = []
         for agent in self._gpus():
-            bdf, dom = self._info(agent, AMD_AGENT_INFO_BDFID), self._info(agent, AMD_AGENT_INFO_DOMAIN)
+            bdf, dom = self._info(agent, _AMD_AGENT_INFO_BDFID), self._info(agent, _AMD_AGENT_INFO_DOMAIN)
             where = (dom, (bdf >> 8) & 0xFF, (bdf >> 3) & 0x1F)
             if where == (domain, bus, device):
                 return agent

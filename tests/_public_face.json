@@ -351,7 +351,8 @@
   "softplus",
   "tanh",
   "threshold",
-  "unfold"
+  "unfold",
+  "tile_starts"
  ],
  "nbxtensor.linalg": [
   "vector_norm"
@@ -404,6 +405,7 @@
   "store_contents",
   "store_held_bytes",
   "StackedSlabPromotion",
+  "VALID_KV_QUANT_MODES",
   "tied_params",
   "unpin_host_buffer",
   "weight_arenas",
@@ -518,6 +520,7 @@
  ],
  "nbxtensor.host_ops": [
   "evaluate",
+  "host_decode_partial",
   "operations",
   "supports"
  ]

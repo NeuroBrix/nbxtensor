@@ -1,17 +1,12 @@
-"""Ratcheted CI gate: public modules declare __all__, and public symbols carry docstrings."""
+"""Every public module declares `__all__`, and every public function and class it defines carries a docstring. No
+package is left out: a module whose path has a part starting with an underscore is the library's inside, the rest is
+public."""
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "nbxtensor"
-
-# Explicit exclusions (Mac-owned packages/files, legacy/pending packages, and memory/ which uses the ratchet below).
-_EXCLUDED_PREFIXES = ("memory/", "ops/", "dtype/", "backend/", "functional/", "nn/", "quant/")
-_EXCLUDED_FILES = {"tensor.py"}
-
-# Ratchet: remaining memory/ modules that do not yet declare __all__ (reached 0).
-_MEMORY_MISSING_ALL_CAP = 0
 
 
 def _has_all(tree: ast.Module) -> bool:
@@ -22,41 +17,22 @@ def _has_all(tree: ast.Module) -> bool:
     )
 
 
-def _public_modules_by_glob() -> list[tuple[str, Path]]:
-    out = []
-    for path in sorted(ROOT.rglob("*.py")):
-        rel = path.relative_to(ROOT).as_posix()
-        if any(part.startswith("_") and part != "__init__.py" for part in Path(rel).parts):
-            continue
-        if rel in _EXCLUDED_FILES or rel.startswith(_EXCLUDED_PREFIXES):
-            continue
-        out.append((rel, path))
-    return out
+def _public_modules() -> list[tuple[str, Path]]:
+    found = ((path.relative_to(ROOT), path) for path in sorted(ROOT.rglob("*.py")))
+    return [(rel.as_posix(), path) for rel, path in found
+            if not any(part.startswith("_") and part != "__init__.py" for part in rel.parts)]
 
 
 def test_public_modules_declare_all_and_docstrings():
-    modules = _public_modules_by_glob()
-    assert len(modules) >= 19
+    modules = _public_modules()
+    assert {"tensor.py", "memory/__init__.py", "ops/tiling_sizes.py", "backend/launcher.py"} <= {m for m, _ in modules}
+    without_all, without_doc = [], []
     for rel, path in modules:
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        assert _has_all(tree), f"{rel} must declare __all__"
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_"):
-                assert ast.get_docstring(node), f"{rel}:{node.name} is missing a docstring"
-
-
-def test_memory_modules_have_docstrings_and_all_ratchet():
-    missing_all = []
-    missing_doc = []
-    for path in sorted((ROOT / "memory").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
         if not _has_all(tree):
-            missing_all.append(str(path.relative_to(ROOT)))
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_"):
-                if not ast.get_docstring(node):
-                    missing_doc.append(f"{path.relative_to(ROOT)}:{node.name}")
-    assert not missing_doc, f"memory/ public symbols missing docstrings: {missing_doc}"
-    assert len(missing_all) <= _MEMORY_MISSING_ALL_CAP, (
-        f"memory/ modules missing __all__ grew above ratchet ({len(missing_all)} > {_MEMORY_MISSING_ALL_CAP}): {missing_all}"
-    )
+            without_all.append(rel)
+        without_doc += [f"{rel}:{n.name}" for n in tree.body
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                        and not n.name.startswith("_") and not ast.get_docstring(n)]
+    assert not without_all, f"public modules without `__all__`: {without_all}"
+    assert not without_doc, f"public names without a docstring: {without_doc}"

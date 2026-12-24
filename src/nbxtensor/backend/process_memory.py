@@ -26,6 +26,10 @@ import subprocess
 import sys
 from typing import Optional, Tuple
 
+__all__ = [
+    "driver_release", "device_memory_info", "process_device_bytes", "measure_runtime_context",
+]
+
 _NVML = None
 
 _WDDM_CHILD_PROBE = (

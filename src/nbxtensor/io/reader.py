@@ -29,8 +29,8 @@ from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence,
 __all__ = ["Growth", "Reader"]
 
 _END = object()
-T = TypeVar("T")
-R = TypeVar("R")
+_T = TypeVar("_T")
+_R = TypeVar("_R")
 
 
 class Growth:
@@ -145,7 +145,7 @@ class Reader:
         with self._lock:
             self._growth.note(width, nbytes, seconds)
 
-    def map(self, fn: Callable[[T], R], items: Iterable[T], nbytes: Callable[[T], int]) -> Iterator[R]:
+    def map(self, fn: Callable[[_T], _R], items: Iterable[_T], nbytes: Callable[[_T], int]) -> Iterator[_R]:
         """`fn(item)` for every item, `width` of them in flight, the results as they complete. A round is as many
         completions as the width it started at; its rate (the bytes `nbytes` gives the items completed in it, over its
         seconds) judges that width, and the next round runs at the width the rule gives. A width is judged on a WINDOW: it

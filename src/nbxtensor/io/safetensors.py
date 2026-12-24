@@ -664,6 +664,7 @@ def _place_whole(ld, keys, arenas, devices, default_device, krsc, keep, out) -> 
 
 
 __all__ = [
+    "PAGE",
     "Fp16RangeScan",
     "SF_DTYPE_INFO",
     "ShardConcat",
