@@ -24,6 +24,7 @@ def test_engine_imports_are_public_and_documented():
     assert not res["missing_attr"], f"Broken imports: {res['missing_attr']}"
     assert not res["missing_doc"], f"Undocumented imports: {res['missing_doc']}"
     assert not res["private"], f"Uses of the library's inside: {res['private']}"
+    assert not res["unresolved"], f"Uses only a run can tell: {res['unresolved']}"
 
 
 def _report(tmp_path, source):
@@ -32,7 +33,7 @@ def _report(tmp_path, source):
 
 
 def _wrong(report):
-    return {(kind, *entry[2:4]) for kind in ("missing_all", "missing_attr", "missing_doc", "private")
+    return {(kind, *entry[2:4]) for kind in ("missing_all", "missing_attr", "missing_doc", "private", "unresolved")
             for entry in report[kind]}
 
 
@@ -67,6 +68,23 @@ def shadowed(nt):
 class Holder:
     def __init__(self):
         self.nt = 1
+        self.kv = kv
+        self.kv.PagedKVCache
+
+    def other(self):
+        return self.nt._anything, self.kv.PagedKVCache
+
+class Another:
+    def other(self):
+        return self.kv._anything
+
+from nbxtensor.host_ops import *
+supports
+one = nt.memory if WHERE else nt.nn
+for each in (nt.memory, kv):
+    each.__all__
+"nbxtensor.memory" + ".stats", f"nbxtensor.{'memory'}.stats", ".".join(("nbxtensor", "memory", "stats"))
+f"nbxtensor {nt.__version__}", "nbxtensor: " + WHERE, f"see nbxtensor.{WHERE} for more", ".".join(WHERE)
 """
 
 
@@ -106,10 +124,49 @@ def test_uses_of_public_doors_pass(tmp_path):
     ("importlib.import_module('nbxtensor.no_such_module')", ("missing_attr", "nbxtensor", "no_such_module")),
     ("WHERE = 'nbxtensor.host_ops.no_such_name'", ("missing_attr", "nbxtensor.host_ops", "no_such_name")),
     ("importlib.import_module('nbxtensor._impl.ops.tiles')", ("private", "nbxtensor._impl.ops.tiles", "_impl")),
+    ("from nbxtensor._impl.ops.tiles import *", ("private", "nbxtensor._impl.ops.tiles", "_impl")),
+    ("from nbxtensor import *\nhost_ops._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module('nbxtensor._impl' + '.ops')", ("private", "nbxtensor._impl.ops", "_impl")),
+    ("importlib.import_module('nbxtensor.' + 'host_ops')._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module(f'nbxtensor.{\"_impl\"}.ops')", ("private", "nbxtensor._impl.ops", "_impl")),
+    ("'.'.join(['nbxtensor', '_impl', 'ops'])", ("private", "nbxtensor._impl.ops", "_impl")),
+    ("importlib.import_module('nbxtensor.' + name)", ("unresolved", "nbxtensor.{}", "")),
+    ("importlib.import_module(f'nbxtensor.{name}.ops')", ("unresolved", "nbxtensor.{}.ops", "")),
+    ("importlib.import_module('.'.join(('nbxtensor', name)))", ("unresolved", "nbxtensor.{}", "")),
+    ("importlib.import_module('nbxtensor.%s' % name)", ("unresolved", "nbxtensor.{}", "")),
+    ("importlib.import_module('nbxtensor.{}'.format(name))", ("unresolved", "nbxtensor.{}", "")),
+    ("('nbxtensor._impl' + '.ops').strip()", ("private", "nbxtensor._impl.ops", "_impl")),
+    ("import nbxtensor as nt\ngetattr(nt.host_ops, name)", ("unresolved", "nbxtensor.host_ops", "name")),
+    ("import nbxtensor as nt\ngetattr(nt.host_ops, '_' + 'view')", ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nm = nt.memory if c else nt.host_ops\nm._view",
+     {("private", "nbxtensor.memory", "_view"), ("private", "nbxtensor.host_ops", "_view")}),
+    ("import nbxtensor as nt\n(None if c else nt.host_ops)._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nm = c or nt.host_ops\nm._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nif c:\n    m = nt.host_ops\nelse:\n    m = None\nm._view",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nfor m in (nt.memory, nt.host_ops):\n    m._view",
+     {("private", "nbxtensor.memory", "_view"), ("private", "nbxtensor.host_ops", "_view")}),
+    ("import nbxtensor as nt\nfor k, m in [(1, nt.host_ops)]:\n    m._view",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\n[m._view for m in (nt.host_ops,)]", ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nclass A:\n    def g(self):\n        return self.y._view\n"
+     "    def f(self):\n        self.y = self.x\n    def __init__(self):\n        self.x = nt.host_ops",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nclass A:\n    x = nt.host_ops\n    def f(self):\n        return self.x._view",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\ndef f(self):\n    self.x = nt.host_ops\n    return self.x._view",
+     ("private", "nbxtensor.host_ops", "_view")),
 ])
 def test_a_use_past_a_public_door_is_refused(tmp_path, source, wrong):
     report = _report(tmp_path, source)
-    assert _wrong(report) == {wrong} and not report["ok"]
+    assert _wrong(report) == (wrong if isinstance(wrong, set) else {wrong}) and not report["ok"]
+
+
+def test_a_star_import_of_a_module_without_all_is_refused(tmp_path, monkeypatch):
+    import nbxtensor.host_ops as host_ops
+    monkeypatch.delattr(host_ops, "__all__")
+    assert _wrong(_report(tmp_path, "from nbxtensor.host_ops import *")) == {
+        ("missing_all", "nbxtensor.host_ops", "*")}
 
 
 def test_an_exported_name_without_a_docstring_is_reported(tmp_path, monkeypatch):

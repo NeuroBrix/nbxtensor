@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
+import functools
 import importlib
 import inspect
+import keyword
 import pathlib
 import re
 import sys
@@ -102,22 +105,47 @@ def _faces(packages: List[str]) -> Dict[Tuple[str, str], str]:
     return faces
 
 
-def _modules_named(line: str, modules: Set[str]) -> Set[str]:
-    """The library modules a line of API.md names, by dotted path (`nbxtensor.memory.pool`) or by file path; a path
-    whose last parts are no module (`nbxtensor.memory.stats`) names the module that holds them."""
+@functools.lru_cache(maxsize=None)
+def _at(path: str):
+    """What the dotted `path` leads to exactly as written: the longest part of it that imports, then its attributes.
+    None when nothing is there."""
+    parts = path.split(".")
+    for cut in range(len(parts), 0, -1):
+        try:
+            found = importlib.import_module(".".join(parts[:cut]))
+        except ModuleNotFoundError:
+            continue
+        for name in parts[cut:]:
+            found = getattr(found, name, None)
+        return found
+    return None
+
+
+def _holders_named(line: str) -> Set[str]:
+    """The modules and classes of the library a line of API.md names, by dotted path (`nbxtensor.memory.pool`,
+    `nbxtensor.Tensor`) or by file path; the path of anything else (`nbxtensor.memory.stats`) names what holds it. A
+    path that leads nowhere names nothing: `wrong_addresses` reports it."""
     out = set()
     for path in re.findall(r"nbxtensor(?:[./]\w+)*", line):
         path = path.replace("/", ".").removesuffix(".py").removesuffix(".__init__")
-        while path and path not in modules:
-            path = path.rpartition(".")[0]
-        if path:
-            out.add(path)
+        found = _at(path)
+        if found is not None:
+            out.add(path if isinstance(found, (types.ModuleType, type)) else path.rpartition(".")[0])
     return out
 
 
-def _code(line: str) -> str:
-    """A line of a code block without its comment, its strings emptied."""
-    return re.sub(r"\"[^\"]*\"|'[^']*'", '""', line).partition("#")[0].rstrip()
+def _code(line: str, strings: bool = False) -> str:
+    """A line of a code block without its comment, its strings emptied unless `strings`."""
+    code = re.match(r"""(?:"[^"]*"|'[^']*'|[^#])*""", line)[0].rstrip()
+    return code if strings else re.sub(r""""[^"]*"|'[^']*'""", '""', code)
+
+
+def _reached(code: str, modules: Set[str]) -> Set[Tuple[str, str]]:
+    """The `(module, name)` a line of code reaches through `nt`, `F` or one of `modules`, by its path or last part."""
+    owners = {"nt": "nbxtensor", "F": "nbxtensor.nn.functional"}
+    owners.update({short: m for m in modules for short in (m, m.rpartition(".")[2])})
+    return {(owners[owner], name) for owner, name in re.findall(r"(?<![\w.])([A-Za-z_][\w.]*)\.(\w+)", code)
+            if owner in owners}
 
 
 def _declared(code: str, modules: Set[str]) -> Set[str]:
@@ -127,10 +155,9 @@ def _declared(code: str, modules: Set[str]) -> Set[str]:
     header = re.match(r"(async def|def|class)\s+(\w+)", code)
     if header:
         return {header[2]}
-    if re.match(r"\s+(def|class|async def|@)|(from|import)\s", code):
+    if re.match(r"\s+(def|class|async def)\b|\s*@|(from|import)\s", code):
         return set()
-    aliases = {"nt", "F", *modules, *(m.rpartition(".")[2] for m in modules)}
-    out = {name for owner, name in re.findall(r"(?<![\w.])([A-Za-z_][\w.]*)\.(\w+)", code) if owner in aliases}
+    out = {name for _, name in _reached(code, modules)}
     if code[:1].isspace():
         return out
     outside, depth = "", 0
@@ -142,12 +169,12 @@ def _declared(code: str, modules: Set[str]) -> Set[str]:
     return out | set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)(?![\w.])", left))
 
 
-def _api_lines(text: Optional[str]) -> Iterator[Tuple[int, Set[str], Optional[str], int]]:
+def _api_lines(text: Optional[str], strings: bool = False) -> Iterator[Tuple[int, Set[str], Optional[str], int]]:
     """docs/API.md (or `text`) line by line: `(line number, the modules whose part it stands in, its code, the brackets
     open before it)`; the code is None on the line that opens a part. A part opens at a heading, at a line starting with
-    a module's path between backquotes, or at a `# nbxtensor.<module>` comment inside a block; the prose is skipped."""
+    a module's path between backquotes, or at a `# nbxtensor.<module>` comment inside a block; the prose is skipped.
+    The strings of the code are emptied unless `strings`."""
     text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
-    modules = {dotted for dotted, _ in _public_modules()}
     current: Set[str] = set()
     fenced, depth = False, 0
     for number, line in enumerate(text.splitlines(), 1):
@@ -155,14 +182,14 @@ def _api_lines(text: Optional[str]) -> Iterator[Tuple[int, Set[str], Optional[st
             fenced, depth = not fenced, 0
         elif not fenced:
             if re.match(r"#+ |`nbxtensor[\w.]*`", line):
-                current = _modules_named(line, modules)
+                current = _holders_named(line)
                 yield number, current, None, 0
         else:
             if line.startswith("# nbxtensor"):
-                current = _modules_named(line, modules)
+                current = _holders_named(line)
                 yield number, current, None, 0
             code = _code(line)
-            yield number, current, code, depth
+            yield number, current, _code(line, True) if strings else code, depth
             depth = max(0, depth + sum(c in "([{" for c in code) - sum(c in ")]}" for c in code))
 
 
@@ -180,24 +207,112 @@ def documented(text: Optional[str] = None) -> Dict[str, Set[str]]:
     return names
 
 
-def _parameters(entry: str) -> Optional[List[str]]:
-    """The parameters of a `def` entry, stars kept, the private ones (`_name`) left out: those only the tests pass. None
-    when the entry writes `...` for a part of them; an entry Python cannot read raises SyntaxError."""
+def _has(holder: str, name: str) -> bool:
+    """`name` is reached through the module or class at `holder`; a field a class only annotates counts."""
+    found = _at(holder)
+    return hasattr(found, name) or isinstance(found, type) and any(
+        name in getattr(c, "__annotations__", ()) for c in found.__mro__)
+
+
+def wrong_addresses(text: Optional[str] = None) -> List[str]:
+    """The addresses docs/API.md writes that lead nowhere (`<line>: <address>`): a dotted path, in the prose as in the
+    code, that does not import as written; an entry none of the modules its part names holds; a name an example
+    imports or reaches through a module that has not got it. A block that imports the library is an example: the names
+    it assigns are its own, its `def` and `class` lines are entries still. What stands between double quotes is a
+    value."""
+    text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
+    out: List[str] = []
+    examples: Set[int] = set()
+    block: List[int] = []
+    fenced = example = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("```"):
+            examples.update(block if example else ())
+            fenced, example, block = not fenced, False, []
+        block.append(number)
+        example = example or fenced and re.match(r"\s*(from|import) nbxtensor\b", line) is not None
+        written = re.sub(r'"[^"]*"', '""', line)
+        paths = re.findall(r"(?<![\w/.-])nbxtensor(?:\.\w+)+", written)
+        for module, names in re.findall(r"from (nbxtensor[\w.]*) import ([\w, ]+)", written):
+            paths += [f"{module}.{name.split()[0]}" for name in names.split(",") if name.strip()]
+        out += [f"{number}: {path}" for path in dict.fromkeys(paths) if not _resolves(path)]
+    for number, current, code, depth in _api_lines(text):
+        if not code or not current:
+            continue
+        reached = _reached(code, current)
+        out += [f"{number}: {holder}.{name}" for holder, name in sorted(reached) if not _has(holder, name)]
+        if depth or number in examples and not re.match(r"(async def|def|class)\s", code):
+            continue
+        for name in sorted(_declared(code, current) - {name for _, name in reached}):
+            if not (hasattr(builtins, name) or keyword.iskeyword(name) or any(_has(h, name) for h in current)):
+                out.append(f"{number}: {' or '.join(sorted(current))}.{name}")
+    return out
+
+
+def _resolves(path: str) -> bool:
+    """The dotted `path` leads to something as written, an attribute whose value is None included."""
+    holder, _, name = path.rpartition(".")
+    return _at(path) is not None or _at(holder) is not None and _has(holder, name)
+
+
+#: A parameter as `differing_signatures` compares it: its name, stars kept, and its default as Python writes it.
+Parameter = Tuple[str, Optional[str]]
+
+
+def _taken(function) -> List[Parameter]:
+    """The public parameters `function` takes; a bare `*` stands before the first keyword-only one,
+    and `...` for a default that is a marker (an `object()`), which nothing can write."""
+    out: List[Parameter] = []
+    starred = False
+    for p in inspect.signature(function).parameters.values():
+        if p.name.startswith("_"):
+            continue
+        if p.kind is p.KEYWORD_ONLY and not starred:
+            out.append(("*", None))
+        starred = starred or p.kind in (p.KEYWORD_ONLY, p.VAR_POSITIONAL)
+        stars = {p.VAR_POSITIONAL: "*", p.VAR_KEYWORD: "**"}.get(p.kind, "")
+        out.append((stars + p.name, None if p.default is p.empty else
+                    "Ellipsis" if type(p.default) is object else repr(p.default)))
+    return out
+
+
+def _parameters(entry: str, function) -> Optional[List[Parameter]]:
+    """The parameters of a `def` entry as `_taken` gives them, a default read in the namespace of `function`'s module.
+    None when the entry writes `...` for a part of them; an entry Python cannot read raises SyntaxError."""
     if re.search(r"[(,]\s*\.\.\.\s*\)", entry):
         return None
     a = ast.parse(re.sub(r"->.*", "", entry).rstrip(": ") + ": pass").body[0].args
-    names = ([("", x.arg) for x in a.posonlyargs + a.args] + ([("*", a.vararg.arg)] if a.vararg else [])
-             + [("", x.arg) for x in a.kwonlyargs] + ([("**", a.kwarg.arg)] if a.kwarg else []))
-    return [stars + name for stars, name in names if not name.startswith("_")]
+
+    def default(node) -> Optional[str]:
+        if node is None:
+            return None
+        written = ast.unparse(node)
+        try:
+            return repr(eval(written, dict(getattr(inspect.unwrap(function), "__globals__", {}))))
+        except Exception:                                   # a word that is no value of the code differs from every one
+            return written
+
+    plain = a.posonlyargs + a.args
+    said = [(x.arg, default(d)) for x, d in zip(plain, [None] * (len(plain) - len(a.defaults)) + a.defaults)]
+    keywords = [(x.arg, default(d)) for x, d in zip(a.kwonlyargs, a.kw_defaults)
+                if not x.arg.startswith("_")]
+    said += [("*" + a.vararg.arg, None)] if a.vararg else [("*", None)] if keywords else []
+    said += keywords + ([("**" + a.kwarg.arg, None)] if a.kwarg else [])
+    return [(name, value) for name, value in said if not name.lstrip("*").startswith("_")]
+
+
+def _shown(parameters: List[Parameter]) -> str:
+    """Parameters as a signature writes them."""
+    return ", ".join(name if value is None else f"{name}={value}" for name, value in parameters)
 
 
 def differing_signatures(text: Optional[str] = None) -> List[str]:
-    """The functions whose entry in docs/API.md does not list the parameters the code takes, in the code's order
-    (`<line>: <module>.<name>: documented (...), the code takes (...)`). A function that only forwards what it is given
-    is documented by the parameters of the one it calls."""
+    """The functions whose entry in docs/API.md does not list the parameters the code takes, in the code's order,
+    with their defaults and what is taken by keyword only (`<line>: <module>.<name>: documented (...), the code takes
+    (...)`). A function that only forwards what it is given is documented by the parameters of the one it calls."""
     out: List[str] = []
     entry, start = "", 0
-    for number, current, code, depth in _api_lines(text):
+    for number, current, code, depth in _api_lines(text, strings=True):
         if code is None:
             continue
         if depth:
@@ -209,22 +324,19 @@ def differing_signatures(text: Optional[str] = None) -> List[str]:
             continue
         differs = None
         for module in sorted(current):
-            function = getattr(importlib.import_module(module), name[1], None)
+            function = getattr(_at(module), name[1], None)
             if not callable(function):
                 continue
             try:
-                said = _parameters(entry)
+                said = _parameters(entry, function)
             except SyntaxError:
                 differs = f"{start}: {module}.{name[1]}: its entry is not a signature Python reads"
                 break
-            stars = {inspect.Parameter.VAR_POSITIONAL: "*", inspect.Parameter.VAR_KEYWORD: "**"}
-            takes = [stars.get(p.kind, "") + p.name for p in inspect.signature(function).parameters.values()
-                     if not p.name.startswith("_")]
-            if said is None or said == takes or takes == ["*args", "**kwargs"]:
+            takes = _taken(function)
+            if said is None or said == takes or [name for name, _ in takes] == ["*args", "**kwargs"]:
                 differs = None
                 break
-            differs = (f"{start}: {module}.{name[1]}: documented ({', '.join(said)}), the code takes "
-                       f"({', '.join(takes)})")
+            differs = f"{start}: {module}.{name[1]}: documented ({_shown(said)}), the code takes ({_shown(takes)})"
         out += [differs] if differs else []
         entry = ""
     return out
