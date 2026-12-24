@@ -96,6 +96,66 @@ def test_a_speech_at_its_longest_is_derived_and_priced(monkeypatch):
         assert out < cost.peak_bytes < out + budget
 
 
+class _Host:
+    """A numpy array under the two calls the tile loop makes of a tensor, `narrow` (a view) and `copy_`."""
+
+    def __init__(self, a):
+        self.a = a
+
+    def narrow(self, axis, start, length):
+        assert 0 <= start and length > 0 and start + length <= self.a.shape[axis]
+        return _Host(self.a[(slice(None),) * axis + (slice(start, start + length),)])
+
+    def copy_(self, other):
+        assert self.a.shape == other.a.shape
+        self.a[...] = other.a
+
+
+def _host_conv(x, w, bias=None, stride=(1, 1), padding=(0, 0), dilation=(1, 1), groups=1, contract_half=False):
+    """The convolution by its definition, in numpy: for each weight tap, the padded input read at that tap."""
+    x, w = x.a, w.a
+    kh, kw = w.shape[2:]
+    oh, ow = (_out(x.shape[2 + a], w.shape[2 + a], stride[a], padding[a], dilation[a]) for a in (0, 1))
+    padded = np.pad(x, ((0, 0), (0, 0), (padding[0],) * 2, (padding[1],) * 2))
+    ins, outs, parts = w.shape[1], w.shape[0] // groups, []
+    for g in range(groups):
+        part = np.zeros((x.shape[0], outs, oh, ow), x.dtype)
+        for i, j in itertools.product(range(kh), range(kw)):
+            read = padded[:, g * ins:(g + 1) * ins, i * dilation[0]:, j * dilation[1]:]
+            read = read[:, :, ::stride[0], ::stride[1]][:, :, :oh, :ow]
+            part += np.einsum("nihw,oi->nohw", read, w[g * outs:(g + 1) * outs, :, i, j])
+        parts.append(part)
+    whole = np.concatenate(parts, 1)
+    return _Host(whole if bias is None else whole + bias.a[None, :, None, None])
+
+
+@pytest.mark.parametrize("bias", [False, True])
+@pytest.mark.parametrize("stride", [1, 2])
+@pytest.mark.parametrize("axis", [2, 3])
+def test_the_tile_loop_assembles_the_values_of_the_whole_convolution(monkeypatch, axis, stride, bias):
+    """Without a card: the loop a cut convolution runs, each tile computed in numpy. It is red when a tile reads other
+    inputs than its own, keeps the outputs its padding spoiled, or is written elsewhere than at its place."""
+    monkeypatch.setattr(conv_wrappers, "conv2d_wrapper", _host_conv)
+    monkeypatch.setattr(conv_wrappers, "_conv_bias_inplace", lambda out, b: _Host(out.a + b.a[None, :, None, None]))
+    monkeypatch.setattr(tiling_sizes, "_value", lambda *path: {("conv2d", "band_budget_divisor"): 2}[path])
+    rng = np.random.default_rng(11)
+    x = _Host(rng.integers(-9, 10, (2, 4, 61, 9) if axis == 2 else (2, 4, 9, 61)))
+    b = _Host(rng.integers(1, 9, 6)) if bias else None
+    for kernel, pad, dilation, groups in itertools.product((3, 5), (1, 2), (1, 2), (1, 2)):
+        w = _Host(rng.integers(-9, 10, (6, 4 // groups, kernel, kernel)))
+        asked = (stride,) * 2, (pad,) * 2, (dilation,) * 2, groups
+        whole = _host_conv(x, w, b, *asked).a
+        # tiles of two slices of 8-byte outputs, under a budget of four: a row fits it when the image is tall, and is
+        # over it when the image is wide
+        budget = 4 * 8 * 2 * 6 * whole.shape[5 - axis]
+        cut, tiles = tiling_sizes.conv2d_tiles(2, 6, x.a.shape[2:], whole.shape[2:], (kernel,) * 2, *asked[:3],
+                                               8, budget)
+        assert cut == axis and len(tiles) > 10 and all(skip > 0 for *_, skip in tiles[1:])
+        out = _Host(np.full(whole.shape, 10 ** 6))
+        got = conv_wrappers._conv2d_band_streamed(x, w, b, out, cut, tiles, *asked).a
+        assert np.array_equal(got, whole), (kernel, pad, dilation, groups)
+
+
 def _gpu() -> bool:
     try:
         DeviceAllocator.set_device(0)

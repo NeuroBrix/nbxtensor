@@ -304,8 +304,10 @@ def test_every_class_tiled_kernel_reproduces_every_width_of_its_integers_or_is_r
 
 # --- 3. the scalars that follow the operands' type -----------------------------------------------------------------
 def _following():
-    """{kernel: (its arguments for (operand type, scalar), the scalar's name)} of the kernels launched with a scalar
-    that is whole over whole numbers (`wrappers._number`, `wrappers._factor`) and a recipe other than `flat`."""
+    """{kernel: (its arguments for (operand type, scalar), the scalar's name, the layouts it is proven in)} of the
+    kernels launched with a scalar that is whole over whole numbers (`wrappers._number`, `wrappers._factor`) and a
+    recipe other than `flat`. The layouts are written here, never read from the recipe under test: a kernel that walks
+    strides is proven over a contiguous operand and over a permuted one."""
     from nbxtensor._impl.ops import add, binary_strided as B
 
     def ptr(i, d):
@@ -329,9 +331,11 @@ def _following():
     def bias(d, s):
         """A tensor, a bias of its last extent and a factor."""
         return (ptr(0, d), ptr(1, d), ptr(2, d), 4096, 7, s), {"BLOCK_SIZE": TILE}
-    return {B.add_strided_nd_kernel: (two, "alpha"), B.sub_strided_nd_kernel: (two, "alpha"),
-            B.add_scalar_strided_nd_kernel: (one, "scalar"), B.mul_scalar_strided_nd_kernel: (one, "scalar"),
-            add.add_bias_broadcast_kernel: (bias, "alpha")}
+    both = {"contiguous", "permuted"}
+    return {B.add_strided_nd_kernel: (two, "alpha", both), B.sub_strided_nd_kernel: (two, "alpha", both),
+            B.add_scalar_strided_nd_kernel: (one, "scalar", both),
+            B.mul_scalar_strided_nd_kernel: (one, "scalar", both),
+            add.add_bias_broadcast_kernel: (bias, "alpha", {"contiguous"})}
 
 
 @pytest.mark.parametrize("dtype, value, kind", [
@@ -341,17 +345,34 @@ def test_a_scalar_that_follows_the_operands_type_is_proven_whole_and_float(dtype
     """The red (Devstral-Small-2-24B, the vision turn): "mul_scalar_strided_nd_kernel: the recipe gives no value for
     integer scalar". Each kernel, its scalar whole (small, a multiple of 16, 1, past 2^31) or float: its variant is
     synthesised at every count of the ladder in each of the recipe's layouts, and each launch is the same binary."""
-    for k, (launch, name) in _following().items():
+    for k, (launch, name, layouts) in _following().items():
         args, kw = launch(dtype, value)
         spec = _spec(k, args, kw)
         names = [p[0] for p in _param_table(k)]
         assert spec[names.index(name)][0] == kind, (k.__name__, spec)
         launches = E.synthesise(k, spec, CANDS)
-        assert {ln.layout for ln in launches} == set(getattr(E.recipe_of(k), "layouts", E.LAYOUTS[:1])), k.__name__
+        assert {ln.layout for ln in launches} == layouts, k.__name__
         assert len({ln.count for ln in launches}) == 5
         for ln in launches:
             E.check(k, spec, ln)
             assert type(ln.args[name]) is type(value), (k.__name__, ln.args[name])
+
+
+def test_a_strided_recipe_walks_a_contiguous_operand_and_a_transposed_one():
+    """The strides each layout launches, written out: row-major when contiguous, the reverse dimension order when
+    permuted. A layout that keeps its name and loses its strides is red here."""
+    for k, (launch, _name, layouts) in _following().items():
+        if "permuted" not in layouts:
+            continue
+        args, kw = launch("fp32", 0.5)
+        seen = set()
+        for ln in E.synthesise(k, _spec(k, args, kw), CANDS):
+            a, b, c = ln.args["shape_ptr"].fill[1]
+            expected = {"contiguous": (b * c, c, 1), "permuted": (1, a, a * b)}[ln.layout]
+            strides = {n: tuple(v.fill[1]) for n, v in ln.args.items() if n.endswith("stride_ptr")}
+            assert strides and set(strides.values()) == {expected}, (k.__name__, ln.layout, (a, b, c), strides)
+            seen.add((ln.layout, min(a, b, c) > 1))
+        assert {("contiguous", True), ("permuted", True)} <= seen, k.__name__
 
 
 def test_an_integer_a_strided_recipe_does_not_declare_is_still_refused_by_name(monkeypatch):
