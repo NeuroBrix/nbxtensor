@@ -21,6 +21,7 @@ from nbxtensor.tensor import _upload_int64_array as _nbx_upload_int64, _saturati
 from nbxtensor._impl.ops._configs import sdpa_block_ceiling as _sdpa_block_ceiling
 from nbxtensor._impl.ops._configs import sdpa_launch_meta as _sdpa_launch_meta
 from nbxtensor._impl.ops.matrix_units import matrix_unit as _matrix_unit
+from nbxtensor._impl.ops.operand_layout import repeats_inside as _repeats_inside
 from nbxtensor._impl.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
 from nbxtensor._impl.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
 from nbxtensor.backend import launcher as _nbx_launcher
@@ -714,15 +715,14 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
         _gemv_rows(bt, a, c, M, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
 
-    a = a.contiguous()
+    a = _product_operand(a)
     # The weight is walked by its own strides: matmul_kernel receives (stride_bk, stride_bn)
     # and loads the B tile through them, so a pre-transposed weight - the (K, N) stride view of
     # a (N, K) row-major buffer, stride_bk == 1 - is read in place. Materialising it here copied
     # the whole model once per prefill (TinyLlama: 154 weights, 2.2 GB, per request - the copy
-    # census of 2026-09-07). Only a broadcast (a zero stride) is materialised: the kernel's
-    # integer analysis assumes every stride positive.
-    if any(st == 0 for st in b.stride()):
-        b = b.contiguous()
+    # census of 2026-09-07). Only a repeated row or column (a zero stride) is materialised: the
+    # kernel's integer analysis assumes every stride positive.
+    b = _product_operand(b, row_major=False)
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
@@ -765,25 +765,22 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     return c
 
 
-def _batch_operand(x, dtype=None, row_major: bool = True):
-    """`x` [B, rows, columns] as the batched kernels take it: in `dtype` (None: its own), each matrix row-major unless
-    `row_major` is False (a row or a column repeated by a step of 0 is laid out even then), and no step of 0 inside a
-    matrix, which the kernels assume: an axis of one element, whose step is never walked, takes the row-major one. One
-    matrix spread over the batch (its batch stride is 0) is cast and laid once and spread again: the kernels step from
-    one matrix to the next by that stride, so a copy for each would hold the same numbers `B` times."""
-    spread = x.shape[0] > 1 and x.stride(0) == 0
+def _product_operand(x, dtype=None, row_major: bool = True):
+    """`x` [rows, columns] or [B, rows, columns] as the product kernels take it: in `dtype` (None: its own), each matrix
+    row-major unless `row_major` is False (a row or a column repeated by a step of 0 is laid out even then), and no
+    step of 0 inside a matrix, which the kernels assume: an axis of one element, whose step is never walked, takes the
+    row-major one. One matrix spread over the batch (its batch stride is 0) is cast and laid once and spread again:
+    the kernels step from one matrix to the next by that stride, so a copy for each would hold the same numbers `B`
+    times."""
+    spread = len(x.shape) == 3 and x.shape[0] > 1 and x.stride(0) == 0
     one = x.narrow(0, 0, 1) if spread else x
     if dtype is not None and one.nbx_dtype != dtype:
         one = one.to(dtype)
     if row_major or _repeats_inside(one.shape, one.stride()):
         one = one.contiguous()
-    steps = (0 if spread else one.stride(0), one.stride(1) or max(x.shape[2], 1), one.stride(2) or 1)
+    *batch, down, along = one.stride()
+    steps = (*((0,) if spread else batch), down or max(x.shape[-1], 1), along or 1)
     return one.as_strided(x.shape, steps) if spread or steps != tuple(one.stride()) else one
-
-
-def _repeats_inside(shape, strides) -> bool:
-    """Whether a matrix of a batch [B, rows, columns] shows one row or one column several times by a step of 0."""
-    return any(n > 1 and s == 0 for n, s in zip(shape[1:], strides[1:]))
 
 
 def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
@@ -840,7 +837,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
                             contract_half)
     _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
     if _mu_tile is not None:
-        a, b = _batch_operand(a), _batch_operand(b, row_major=not allow_strided_b)
+        a, b = _product_operand(a), _product_operand(b, row_major=not allow_strided_b)
         c = _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
         _gemm_m8n8k4(a, b, None, c, 1.0, 0.0, False, _epilogue, _mu_tile)
         return c
@@ -856,7 +853,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     B, M, K = a.shape
     B2, K2, N = b.shape
     assert B == B2 and K == K2, f"bmm shape mismatch: {tuple(a.shape)} @ {tuple(b.shape)}"
-    a, b = _batch_operand(a, a_to), _batch_operand(b, b_to, row_major=not allow_strided_b)
+    a, b = _product_operand(a, a_to), _product_operand(b, b_to, row_major=not allow_strided_b)
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, False, promote_b, _core._compute().native_bf16)
 
@@ -1051,11 +1048,10 @@ def addmm(bias, a, b, out_dtype=None, *,
         # addmm carry a bias [N], read 2026-10-29).
         raise ValueError(f"addmm: a per-row bias {tuple(bias.shape)} is served at M <= 4 only (here M = {M}); "
                          f"the kernel adds one bias row [N] to every row")
-    a = a.contiguous()
-    # A pre-transposed weight is walked by its strides (as mm); only a broadcast
-    # (stride 0) operand is materialised, the kernel's tile loads need a real address.
-    if any(st == 0 for st in b.stride()):
-        b = b.contiguous()
+    a = _product_operand(a)
+    # A pre-transposed weight is walked by its strides (as mm); only a repeated row
+    # or column (stride 0) is materialised, the kernel's tile loads need a real address.
+    b = _product_operand(b, row_major=False)
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
@@ -1290,7 +1286,7 @@ def baddbmm_wrapper(
 ) :
     """Batched addmm: out = beta * input + alpha * (batch1 @ batch2). `out_dtype`: see `_in_out_dtype`."""
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
-    batch1, batch2 = _batch_operand(batch1), _batch_operand(batch2)
+    batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
     input = input.contiguous()
     B, M, K = batch1.shape
     _, K2, N = batch2.shape
@@ -1447,11 +1443,11 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     is written in place) - and a full copy of the weight when its rows are not
     K-contiguous (`mv_wrapper`: `b.t()` must have stride 1 along K; a pre-transposed weight view has it, a row-major
     one does not) - each freed once copied into the output's row, then an epilogue (SiLU, GELU) makes its output while
-    the GEMM's is alive; above, `a` made contiguous, `b` only when broadcast (a zero stride), the output at
-    `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the kernel allocating nothing more (row bands
-    are views, the epilogue runs in the kernel). A local rebound frees its old buffer after the new one exists; the
-    rest die at the return. `contract_half`: the store width the caller passes `mm` (False, the default:
-    conservative)."""
+    the GEMM's is alive; above, `a` made contiguous, `b` only when it repeats a row or a column
+    (a zero stride), the output at `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the
+    kernel allocating nothing more (row bands are views, the epilogue runs in the kernel). A local rebound frees its
+    old buffer after the new one exists; the rest die at the return. `contract_half`: the store width the caller passes
+    `mm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
@@ -1491,7 +1487,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
             st.free(copy)
         st.free(r)
     else:
-        if any(int(x) == 0 for x in b.strides):
+        if _repeats_inside(b.shape, b.strides):
             b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
         out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
         st.alloc("output", M * N * dtype_size(out), returned=True)
@@ -1509,10 +1505,10 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     bias made contiguous, the output [M, N] at `matmul_out_dtype` and per row the GEMV's own output (N for one row) -
     and the whole weight copied when `b.t()` is not contiguous (`addmv_wrapper` makes its matrix contiguous: a row-major
     weight; a pre-transposed weight view is) - each freed once copied into the output's row, then an epilogue's output
-    beside the GEMM's; above, `a` and the bias made contiguous, `b` only when broadcast, the output at
-    `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused by
-    name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper). `contract_half`:
-    the store width the caller passes `addmm` (False, the default: conservative)."""
+    beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row or a column, the output
+    at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused
+    by name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper).
+    `contract_half`: the store width the caller passes `addmm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
@@ -1571,7 +1567,7 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     if len(bias.shape) == 2 and int(bias.shape[0]) != 1:
         raise ValueError(f"addmm_cost: a per-row bias {tuple(bias.shape)} is served at M <= 4 only (here M = {M}), "
                          f"as the wrapper refuses it")
-    if any(int(x) == 0 for x in b.strides):
+    if _repeats_inside(b.shape, b.strides):
         b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
     out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
     st.alloc("output", M * N * dtype_size(out), returned=True)
@@ -1584,7 +1580,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     `a` made contiguous and `b` unless the caller lets it be walked by its strides (one of its rows or columns repeated
     by a step of 0 is laid even then), then the output; otherwise the
     operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, one matrix spread over the batch
-    counted once (`_batch_operand`), then the output at
+    counted once (`_product_operand`), then the output at
     `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the caller passes
     `contract_half=True`, as to the wrapper; False, the default, prices the conservative store). The facts the wrapper
     reads from the run (`native_bf16`, `force_accum`) are the run's in force when None; `unit` the profile's matrix unit when None. A local rebound frees its old buffer after
