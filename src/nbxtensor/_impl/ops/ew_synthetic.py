@@ -370,10 +370,12 @@ def flat(count: str, **extents) -> Callable:
     return recipe
 
 
-def strided_nd(count: str, shape: str, strided: Dict[str, str], ndim: str = "NDIM") -> Callable:
+def strided_nd(count: str, shape: str, strided: Dict[str, str], ndim: str = "NDIM",
+               scalars: Tuple[str, ...] = ()) -> Callable:
     """The recipe of the shape-and-stride family: `count` elements of logical extents `shape` (an int64 array of
     `ndim` entries); each operand named in `strided` ({pointer: its stride array}) is read or written through its
-    strides in the launch's layout; every other pointer is contiguous over the count."""
+    strides in the launch's layout; every other pointer is contiguous over the count. `scalars` names the
+    parameters that follow the operands' type (a factor, an addend): whole beside whole numbers, and never a size."""
     def recipe(S: Synth):
         """A shape-and-stride launch at the ladder's count, in the Synth's layout."""
         rank = int(S.attr(ndim)[1])
@@ -383,10 +385,11 @@ def strided_nd(count: str, shape: str, strided: Dict[str, str], ndim: str = "NDI
             strides, extent = S.strided(dims)
             args[st] = S.values(st, strides)
             args[ptr] = S.buf(ptr, extent)
+        args.update((name, S.scalar(name)) for name in scalars)
         return args, None
     recipe.count = count
     recipe.layouts = LAYOUTS
-    recipe.description = f"strided_nd({count}, {shape}, {strided})"
+    recipe.description = f"strided_nd({count}, {shape}, {strided}{f', scalars={scalars}' if scalars else ''})"
     return recipe
 
 
