@@ -4427,8 +4427,10 @@ def draw(rng, shape, dtype_name, scale=0.1) -> Synth   # at the kernel's width t
 def spec(rng, shape, dtype_name, scale=0.1) -> ArgSpec
 def upload(a) -> Tensor                   # the tensor the kernel receives, at the dtype the key names
 class KeyTooLargeForClass(asked, card, what, usable=None)   # refused before any draw
-class Room(card=None, usable=None)           # .refuse(specs, what), .row_shape(rows, feat, in_dt, out_dt, what),
-                                             # .ew_count(top, dt, what); Room() unbounded
+class Room(card=None, usable=None)           # .refuse(specs, what), .row_shape(rows, feat, in_dt, out_dt, what,
+                                             # reduced=False, ladder=None), .ew_count(top, dt, what); Room() unbounded.
+                                             # row_shape: the class's top, else its shortest row, else that row at the
+                                             # fewest rows of their class on `ladder` (None: the rows are exact)
 def shortest_row(feat) -> Optional[int]      # the shortest row forming the padded-row class, or None
 def gemm_rows(key, dts, unit_keyed=False) -> int   # the row count a GEMM key is drawn at
 def key_operands(qual, tuner, key) -> Optional[dict]   # the operands synthesize draws: family, inputs, out, geometry

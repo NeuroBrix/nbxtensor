@@ -1,8 +1,8 @@
 """The certification harness (`ops.autotune_harness`) and its references (`ops.oracles.fp64`), moved from the
 engine's certifier on 2026-11-12: what each piece promises, on its own.
 
-- `Room` draws a padded-row key at the shortest row of its class where the top does not fit, an element-wise class at
-  its floor, and refuses what nothing fits, before a value is drawn.
+- `Room` draws a padded-row key at the shortest row of its class where the top does not fit, then at the fewest rows of
+  their class, an element-wise class at its floor, and refuses what nothing fits, before a value is drawn.
 - `key_operands` names exactly the operands `synthesize` builds: the price a caller reads cannot drift from the draw.
 - `LaunchUnderTest.sweep` poisons the output before every candidate: a configuration that writes nothing reads as NaN
   and is excluded, never credited with its predecessor's correct values; a configuration that raises is counted unrun;
@@ -12,14 +12,17 @@ engine's certifier on 2026-11-12: what each piece promises, on its own.
 Injections, each seen red then restored (2026-11-12): `Room.row_shape` returning the top unchanged; `key_operands`
 drawing a GEMM at its bucket's top instead of `gemm_rows`; `LaunchUnderTest.sweep` without its `poison()`;
 `row_windows` returning the whole product above the cap; `flash_route_heads` stepping its heads by four;
-`LaunchUnderTest.launch` without its `_prepare` (2026-11-21).
+`LaunchUnderTest.launch` without its `_prepare` (2026-11-21); the row floor, its ladder, its order (2026-12-24).
 """
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import autotune_harness as H
+from nbxtensor.ops import launch_keys as LK
+from nbxtensor.ops.autotune_bucket import REDUCE_ROWS, SOFTMAX_ROWS, class_floor
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor import errors as _errors
 
@@ -35,36 +38,6 @@ def test_a_padded_row_key_is_drawn_at_its_shortest_row_where_its_top_does_not_fi
     assert H.Room().row_shape(1 << 30, 1024, "fp32", "fp32", "softmax") == (1 << 30, 1024)   # unbounded
 
 
-def test_a_reduced_row_is_priced_with_one_output_value_a_row():
-    """8 rows of the class 2**30 in fp32: 32 GiB at the top, 16 GiB + 32 bytes at the shortest row, 32 bytes out."""
-    room = H.Room(card=32 << 30)
-    assert room.row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", reduced=True) == (8, (1 << 29) + 1)
-    assert room.row_shape(8, 1 << 29, "fp32", "fp32", "amax.forward", reduced=True) == (8, 1 << 29)      # its top fits
-    with pytest.raises(_errors.KeyTooLargeForClass) as err:
-        H.Room(card=16 << 30).row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", reduced=True)
-    assert err.value.asked == 8 * ((1 << 30) + 1) * 4
-    with pytest.raises(_errors.KeyTooLargeForClass):
-        room.row_shape(8, 1 << 30, "fp32", "fp32", "softmax.forward")                    # a whole row out: 32 GiB + 64
-
-
-def test_the_row_reductions_are_drawn_in_the_room_of_a_reduced_row(monkeypatch):
-    seen = {}
-
-    class _Stop(Exception):
-        pass
-
-    def row_shape(self, rows, feat, in_dt, out_dt, what, reduced=False):
-        seen.update(what=what, reduced=reduced)
-        raise _Stop
-
-    monkeypatch.setattr(H.Room, "row_shape", row_shape)
-    k = type("K", (), {"key": (8, 1024), "short": "amax.forward", "out_dt": "fp32", "room": H.Room(card=1 << 30),
-                       "d": lambda self, i, default=None: "fp32"})()
-    with pytest.raises(_Stop):
-        H._row_reduce(k)
-    assert seen == {"what": "amax.forward", "reduced": True}
-
-
 def _volta_profile(monkeypatch):
     """Binds the Volta device file as the profile in force: the elements ladder is a row of that file, so the test
     names it instead of reading whichever card the host has. Returns the file's `autotune.buckets.elements` rows."""
@@ -78,8 +51,110 @@ def _volta_profile(monkeypatch):
     return profile["autotune"]["buckets"]["elements"]
 
 
+def test_a_reduced_row_is_priced_with_one_output_value_a_row(monkeypatch):
+    """8 rows of the class 2**30 in fp32: 32 GiB at the top, 16 GiB + 32 bytes at the shortest row, 32 bytes out."""
+    _volta_profile(monkeypatch)
+    room, small, reduced = H.Room(card=32 << 30), H.Room(card=16 << 30), dict(reduced=True, ladder=REDUCE_ROWS)
+    assert room.row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", **reduced) == (8, (1 << 29) + 1)
+    assert room.row_shape(8, 1 << 29, "fp32", "fp32", "amax.forward", **reduced) == (8, 1 << 29)         # its top fits
+    assert small.row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", **reduced) == (1, (1 << 29) + 1)  # one row
+    with pytest.raises(_errors.KeyTooLargeForClass) as err:                              # rows in no class: exact
+        small.row_shape(8, 1 << 30, "fp32", "fp32", "amax.forward", reduced=True)
+    assert err.value.asked == 8 * ((1 << 30) + 1) * 4
+    with pytest.raises(_errors.KeyTooLargeForClass):                                     # a whole row out: 32 GiB + 64
+        room.row_shape(8, 1 << 30, "fp32", "fp32", "softmax.forward")
+    assert room.row_shape(8, 1 << 30, "fp32", "fp32", "softmax.forward", ladder=SOFTMAX_ROWS) == (1, (1 << 29) + 1)
+
+
+def test_the_rows_come_down_to_their_class_floor_only_where_the_shortest_row_does_not_fit(monkeypatch):
+    _volta_profile(monkeypatch)
+    floor, short = class_floor(SOFTMAX_ROWS, 1 << 20), 513
+    assert 1 < floor < 1 << 20
+    row_shape = lambda usable: H.Room(card=1 << 40, usable=usable).row_shape(  # noqa: E731
+        1 << 20, 1024, "fp32", "fp32", "softmax", ladder=SOFTMAX_ROWS)
+    assert row_shape((1 << 20) * 1024 * 8) == (1 << 20, 1024)
+    assert row_shape((1 << 20) * 1024 * 8 - 1) == row_shape((1 << 20) * short * 8) == (1 << 20, short)
+    assert row_shape((1 << 20) * short * 8 - 1) == row_shape(floor * short * 8) == (floor, short)
+    with pytest.raises(_errors.KeyTooLargeForClass) as err:                              # not even the floor
+        row_shape(floor * short * 8 - 1)
+    assert (err.value.asked, err.value.usable) == ((1 << 20) * 1024 * 8, floor * short * 8 - 1)
+    # a row of one element has no shorter one: its rows still come down
+    assert H.Room(card=floor * 8).row_shape(1 << 20, 1, "fp32", "fp32", "softmax", ladder=SOFTMAX_ROWS) == (floor, 1)
+
+
+def _drawn(monkeypatch, qual, key, room):
+    """The shape of the first operand `synthesize` draws for `key` in `room`, read before anything is allocated."""
+    class _Stop(Exception):
+        pass
+
+    def first(rng, shape, dt):
+        raise _Stop(tuple(int(n) for n in shape))
+
+    monkeypatch.setattr(H, "spec", first)
+    with pytest.raises(_Stop) as stop:
+        H.synthesize(qual, None, key, None, room=room, values=False, out_dt=key[-1] if "group" not in qual else "fp32")
+    return stop.value.args[0]
+
+
+F32, F64, F16 = DType.float32, DType.float64, DType.float16
+
+#: One key a family draws by rows: (kernel, the launches of (rows, row length), the rows and the length of a real
+#: launch, the card in GiB it is drawn on, the bytes an element of the drawn shape costs, operands and output).
+_BY_ROWS = [
+    ("amax.forward", lambda r, n: LK.row_reduce_launches("amax", r, n, F32), (1, 1 << 31), 16, 4),
+    ("amax.forward", lambda r, n: LK.row_reduce_launches("amax", r, n, F32), (1, 1 << 31), 32, 4),
+    ("amax.forward", lambda r, n: LK.row_reduce_launches("amax", r, n, F64), (1, 1 << 29), 16, 8),
+    ("sum.forward", lambda r, n: LK.row_reduce_launches("sum", r, n, F32), (3, 1 << 31), 16, 4),
+    ("softmax.forward_looped", lambda r, n: LK.softmax_launches(r, n, False, F32, F32), (1, 1 << 30), 16, 8),
+    ("layernorm.forward", lambda r, n: LK.layer_norm_launches(r, n, True, True, F32, F32, F32, F32),
+     (1, 1 << 30), 16, 8),
+    ("rmsnorm.forward", lambda r, n: LK.rms_norm_launches(r, n, True, F32, F32, F32), (1, 1 << 30), 16, 8),
+    ("rmsnorm.residual_fused", lambda r, n: LK.residual_rms_norm_launches(r, n, True, F16, F32, F32, F32),
+     (1, 1 << 30), 16, 14),
+    ("groupnorm.forward", lambda r, n: LK.group_norm_launches(1, r, n, r, True, True, F32, F32, F32),
+     (1, 1 << 30), 16, 8),
+]
+
+_ROW_IDS = [f"{qual}-{per}B-{gib}GiB" for qual, _, _, gib, per in _BY_ROWS]
+
+
+@pytest.mark.parametrize("qual,launches,real,gib,per", _BY_ROWS, ids=_ROW_IDS)
+def test_a_long_row_key_is_drawn_at_its_fewest_rows_and_forms_itself_again(monkeypatch, qual, launches, real, gib, per):
+    """The rows a launch puts in a class are drawn at that class's floor on the ladder the launch reads, inside the
+    card; a card that holds the class's top draws the top."""
+    _volta_profile(monkeypatch)
+    ((kernel, key),) = launches(*real)
+    assert kernel == qual and key[0] > 1
+    rows, feat = _drawn(monkeypatch, qual, key, H.Room(card=gib << 30))
+    assert (rows, feat) == (1, key[1] // 2 + 1) and rows * feat * per + 8 <= gib << 30
+    assert launches(rows, feat) == [(kernel, key)]
+    assert _drawn(monkeypatch, qual, key, H.Room(card=1 << 50)) == _drawn(monkeypatch, qual, key, H.Room()) == key[:2]
+    with pytest.raises(_errors.KeyTooLargeForClass):
+        H.synthesize(qual, None, key, None, room=H.Room(card=1 << 20), values=False,
+                     out_dt=key[-1] if "group" not in qual else "fp32")
+
+
+def test_the_long_fp64_key_keeps_its_top_on_the_card_that_holds_it(monkeypatch):
+    """Its class's top asks a little over 16 GiB at its shortest row: the 32 GiB card holds it."""
+    _volta_profile(monkeypatch)
+    ((qual, key),) = LK.row_reduce_launches("amax", 1, 1 << 29, F64)
+    rows, feat = _drawn(monkeypatch, qual, key, H.Room(card=32 << 30))
+    assert rows == key[0] == 8 and LK.row_reduce_launches("amax", rows, feat, F64) == [(qual, key)]
+
+
+@pytest.mark.parametrize("qual,launches,real,gib,per", _BY_ROWS, ids=_ROW_IDS)
+def test_a_row_class_is_lowered_on_the_ladder_its_launch_reads(monkeypatch, qual, launches, real, gib, per):
+    """Past the first rows the ladders part (Volta: 4 steps an octave for the reductions, 2 for the layer norm, the
+    `M` steps for the group norm): the floor of one is another class of the other."""
+    _volta_profile(monkeypatch)
+    ((kernel, key),) = launches(1000, 1024)
+    price = lambda r: r * (key[1] // 2 + 1) * per  # noqa: E731
+    rows, feat = _drawn(monkeypatch, kernel, key, H.Room(card=price(key[0]) - 1))
+    assert feat == 513 and rows < key[0] and launches(rows, feat) == [(kernel, key)]
+    assert launches(rows - 1, feat) != [(kernel, key)]                                   # the fewest
+
+
 def test_an_elementwise_class_is_drawn_at_its_floor_and_an_operand_set_over_the_share_is_refused(monkeypatch):
-    from nbxtensor.ops.autotune_bucket import class_floor
     rows = _volta_profile(monkeypatch)
     room = H.Room(card=1 << 30, usable=1 << 29)                       # 512 MiB: 64 Mi elements in and out
     assert room.ew_count(1 << 24, "fp32", "ew") == 1 << 24
