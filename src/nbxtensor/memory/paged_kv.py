@@ -669,7 +669,8 @@ class PagedKVCache:
                         addr += nb
 
     def tier_restore(self, host, host_pages, pages, bound: Optional[int] = None) -> None:
-        """Restore host tier pages (and quantization metadata) back onto device KV pools; `bound` as `tier_offload`'s."""
+        """Restore host tier pages (and quantization metadata) back onto device KV pools; `bound`: as
+        `tier_offload`'s."""
         if self.kv_quant == "none":
             uniform = (len({self._page_bytes(p) for p in self.k_pools}) == 1
                        and len({self._page_bytes(p) for p in self.v_pools}) == 1)

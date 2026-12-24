@@ -251,8 +251,8 @@ def _address_table(pools):
 
 
 #: The device bytes a gathered copy goes through unless its caller gives another bound: the smallest buffer measured no
-#: slower than one buffer for the whole transfer. Apple M4 Pro, 2026-12-24, 1.5 GiB of pages of 1.75 and 7 MiB parked and
-#: resumed, pageable and pinned host pages, 7 rounds, median time over that of the single buffer (45 to 48 ms): 32 MiB
+#: slower than one buffer for the whole transfer. Apple M4 Pro, 2026-12-24, 1.5 GiB of pages of 1.75 and 7 MiB parked
+#: and resumed, pageable and pinned host pages, 7 rounds, median time over that of the single buffer (45 to 48 ms): 32 MiB
 #: 1.01 to 1.09, 64 MiB 0.91 to 0.97, 128 MiB 0.87 to 0.92. Not measured on a CUDA card.
 KV_STAGE_BYTES = 64 << 20
 
@@ -334,7 +334,8 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
                 launch_on(stage)                             # the launch contract (backend/runtime.set_device)
                 _kv_page_rows_kernel[(len(group_ids), len(layers), rows)](
                     table, ids[h], stage[h * group * seg // elem:], nb // elem, row_len, seg // elem,
-                    (kb + vb) // elem, base // elem, TO_STAGE=to_host, ELEM=_BITS[elem], BLOCK=triton.next_power_of_2(row_len))
+                    (kb + vb) // elem, base // elem, TO_STAGE=to_host, ELEM=_BITS[elem],
+                    BLOCK=triton.next_power_of_2(row_len))
             done[h].record()
 
         def host_copies(h, g):
