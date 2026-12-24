@@ -107,26 +107,19 @@ def _saturating_cast(src_dtype, dst_dtype) -> bool:
 
 
 def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor') -> None:
-    """Copy host tensor `src` into host tensor `dst` (any strides, broadcast, or dtype cast)."""
+    """Copy host tensor `src` into host tensor `dst` (any strides, broadcast, or dtype cast via Tensor.to)."""
     if dst._numel == 0:
         return
     import numpy as np
-    esz = dtype_size(dst._dtype)
     if src._dtype != dst._dtype:
-        if dst._dtype not in _DTYPE_TYPESTR:
-            raise TypeError(f"CPU copy into dtype {dst._dtype.name} from {src._dtype.name} is not supported")
-        src_arr = np.ascontiguousarray(src.numpy(), dtype=np.dtype(_DTYPE_TYPESTR[dst._dtype]))
-        src_bytes = np.broadcast_to(
-            src_arr.view(np.uint8).reshape(tuple(src_arr.shape) + (esz,)),
-            tuple(dst._shape) + (esz,),
-        )
-    else:
-        src_c = src.contiguous()
-        raw = np.ctypeslib.as_array(
-            ctypes.cast(src_c.data_ptr(), ctypes.POINTER(ctypes.c_ubyte)),
-            shape=(src_c._nbytes,),
-        ).reshape(tuple(src_c._shape) + (esz,))
-        src_bytes = np.broadcast_to(raw, tuple(dst._shape) + (esz,))
+        src = src.to(dst._dtype)
+    esz = dtype_size(dst._dtype)
+    src_c = src.contiguous()
+    raw = np.ctypeslib.as_array(
+        ctypes.cast(src_c.data_ptr(), ctypes.POINTER(ctypes.c_ubyte)),
+        shape=(src_c._nbytes,),
+    ).reshape(tuple(src_c._shape) + (esz,))
+    src_bytes = np.broadcast_to(raw, tuple(dst._shape) + (esz,))
 
     if dst.is_contiguous() and src_bytes.flags.c_contiguous:
         ctypes.memmove(dst.data_ptr(), src_bytes.ctypes.data, dst._nbytes)
@@ -143,7 +136,7 @@ def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor') -> None:
         shape=tuple(dst._shape) + (esz,),
         strides=tuple(s * esz for s in dst._strides) + (1,),
     )
-    dst_view[...] = src_bytes.copy() if src.shares_storage(dst) else src_bytes
+    dst_view[...] = src_bytes.copy() if src_c.shares_storage(dst) else src_bytes
 
 
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):

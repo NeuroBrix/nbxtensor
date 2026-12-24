@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from _no_device import forbid_the_device
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
 
 
@@ -223,3 +224,60 @@ def test_tensor_and_list_keys_refused_with_type_in_message(monkeypatch):
     for key in ([0, 1], (slice(None), [0, 1]), (..., [0, 1])):
         with pytest.raises(RuntimeError, match="list"):
             _ = t[key]
+
+
+@pytest.mark.parametrize("src_dt, dst_dt", [
+    (DType.float32, DType.bfloat16),
+    (DType.float16, DType.bfloat16),
+    (DType.bfloat16, DType.float32),
+    (DType.bfloat16, DType.float16),
+    (DType.float32, DType.float16),
+    (DType.float16, DType.float32),
+    (DType.bfloat16, DType.bfloat16),
+    (DType.int32, DType.int64),
+    (DType.int64, DType.float32),
+])
+@pytest.mark.parametrize("layout", ["contiguous", "strided"])
+def test_ellipsis_write_converts_dtypes_via_library_including_bf16(monkeypatch, src_dt, dst_dt, layout):
+    forbid_the_device(monkeypatch)
+    base_vals = np.array([1.0, -2.5, 3.0, 70000.0], dtype=np.float32)
+    if src_dt in (DType.int32, DType.int64):
+        src_t = Tensor.from_numpy(np.array([1, -2, 3, 70000], dtype=np.int32 if src_dt == DType.int32 else np.int64), device="cpu")
+    else:
+        src_t = Tensor.from_numpy(base_vals.copy(), device="cpu").to(src_dt)
+
+    expected_written = src_t.to(dst_dt).to(DType.float32).numpy()
+    if dst_dt == DType.float16 and src_dt == DType.float32:
+        assert expected_written[-1] == 65504.0  # saturates, never inf
+
+    if layout == "contiguous":
+        dst_t = Tensor.from_numpy(np.zeros((2, 4), dtype=np.float32), device="cpu").to(dst_dt)
+        dst_t[1, ...] = src_t
+        got_full = dst_t.to(DType.float32).numpy()
+        assert np.array_equal(got_full[0], np.zeros(4, dtype=np.float32))
+        assert np.array_equal(got_full[1], expected_written)
+    else:
+        dst_t = Tensor.from_numpy(np.zeros((2, 6), dtype=np.float32), device="cpu").to(dst_dt)
+        dst_t[..., 1:5] = src_t
+        got_full = dst_t.to(DType.float32).numpy()
+        assert np.array_equal(got_full[:, 0], np.zeros(2, dtype=np.float32))
+        assert np.array_equal(got_full[:, 5], np.zeros(2, dtype=np.float32))
+        assert np.array_equal(got_full[0, 1:5], expected_written)
+        assert np.array_equal(got_full[1, 1:5], expected_written)
+
+
+def test_ellipsis_write_overlapping_storage_preserves_source_values(monkeypatch):
+    forbid_the_device(monkeypatch)
+    # Contiguous overlap: shift right in place
+    arr1 = np.arange(6, dtype=np.float32)
+    t1 = Tensor.from_numpy(arr1.copy(), device="cpu")
+    expected1 = arr1.copy()
+    expected1[..., 1:] = arr1[..., :-1]
+    t1[..., 1:] = t1[..., :-1]
+    assert np.array_equal(t1.numpy(), expected1)
+
+    # Strided destination overlapping contiguous source: in-place transpose via strided view
+    arr2 = np.arange(16, dtype=np.float32).reshape(4, 4)
+    t2 = Tensor.from_numpy(arr2.copy(), device="cpu")
+    t2.permute(1, 0)[...] = t2
+    assert np.array_equal(t2.numpy(), arr2.T)
