@@ -262,10 +262,19 @@ def _ops_mm(short, key, dts, out_dt, d):
             "row_windowed_launch": True}
 
 
+def _bmm_given(key: tuple, dts) -> str:
+    """The dtype the caller of a batched product without bias gives its first operand: the key's own, or the half its
+    output is stored in when the wrapper widens that operand in memory for the launch (`launch_keys.bmm_dtypes`: an fp16
+    product on hardware without native bf16 is keyed fp32 x fp16 -> fp16, which an fp32 operand never forms)."""
+    widened = tuple(dts[:3]) == ("fp32", "fp16", "fp16") and not (len(key) > 5 and key[5] is True)
+    return "fp16" if widened or not dts else dts[0]
+
+
 def _ops_bmm(short, key, dts, out_dt, d):
     M, N, K = gemm_rows(key, dts), int(key[1]), int(key[2])
     B = _BMM_BATCH
-    ins = [("a", (B, M, K), d(0)), ("b", (B, K, N), d(1))]
+    given = _bmm_given(key, dts)
+    ins = [("a", (B, M, K), d(0)), ("b", (B, K, N), d(1))] + ([("a_given", (B, M, K), given)] if given != d(0) else [])
     if len(key) > 5 and isinstance(key[5], bool) and key[5]:
         ins.append(("bias", (B, M, N), d(3, d(0))))
     return {"family": "mm", "inputs": ins, "out": ((B, M, N), out_dt), "mnk": (M, N, K), "batch": B,
@@ -433,7 +442,7 @@ def _bmm(k):
     B, bias_dt = _BMM_BATCH, k.d(3, k.d(0, "fp16"))
     k.room.refuse([((B, M, K), k.d(0, "fp16")), ((B, K, N), k.d(1, "fp16")), ((B, M, N), k.out_dt)]
                   + ([((B, M, N), bias_dt)] if has_bias else []), k.short)
-    a = k.arr((B, M, K), k.d(0, "fp16"))
+    a = k.arr((B, M, K), _bmm_given(k.key, k.dts))
     b = k.arr((B, K, N), k.d(1, "fp16"))
     if not has_bias:
         return ((lambda contract_half=False: LW.bmm(upload(a), upload(b), contract_half=contract_half)),
