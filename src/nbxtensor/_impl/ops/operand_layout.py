@@ -119,6 +119,14 @@ def repeats_inside(shape: Sequence[int], strides: Sequence[int]) -> bool:
     return any(int(n) > 1 and int(s) == 0 for n, s in zip(shape[-2:], strides[-2:]))
 
 
+def a_few_rows_copy(op: str, shape: Sequence[int], strides: Sequence[int]) -> bool:
+    """Whether the product `op` ("mm" or "addmm") of a few rows by the matrix `shape` [K, N] copies it: each row is a
+    GEMV by its transpose, read where it lies when that transpose is row-major (the step of an axis of one element does
+    not count), and by `mm` as soon as K is walked one by one (`linalg_wrappers.mv_wrapper`; `addmv_wrapper` asks for the
+    whole of it)."""
+    return not ((op != "addmm" and int(strides[0]) == 1) or is_contiguous(tuple(shape)[::-1], tuple(strides)[::-1]))
+
+
 def _is_one_dense_matrix(x: Spec) -> bool:
     """Whether `x` is one row-major matrix spread over the axes before its last two."""
     return (all(n == 1 or s == 0 for n, s in zip(x.shape[:-2], x.strides[:-2]))
@@ -138,8 +146,7 @@ def _right(name: str) -> int:
 
 def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> int:
     """How many times a product by a matrix copies it. `linalg_wrappers.mm` and `addmm` walk it by its strides, but for a
-    repeated row or column, and for the product of a few rows, whose rows are GEMVs: they read it along the axis they
-    sum, and copy it when that axis is not walked one by one, row-major or not. How many rows is
+    repeated row or column, and for the product of a few rows, whose rows are GEMVs (`a_few_rows_copy`). How many rows is
     `launch_keys.gemv_takes`' for an `mm`, 4 for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid
     row-major once for all of them. A linear's weight is turned first."""
     from nbxtensor.dtype.nbx_dtype import DType
@@ -151,7 +158,7 @@ def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) 
         return int(not is_contiguous(right.shape, right.strides))
     rows = numel(left.shape[:-1])
     if rows <= 4 if name == "addmm" else launch_keys.gemv_takes(DType[left.dtype], DType[right.dtype], rows):
-        return int(right.strides[0] != 1)
+        return int(a_few_rows_copy(name, right.shape, right.strides))
     return int(repeats_inside(right.shape, right.strides))
 
 

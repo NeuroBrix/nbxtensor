@@ -21,7 +21,7 @@ from nbxtensor.tensor import _upload_int64_array as _nbx_upload_int64, _saturati
 from nbxtensor._impl.ops._configs import sdpa_block_ceiling as _sdpa_block_ceiling
 from nbxtensor._impl.ops._configs import sdpa_launch_meta as _sdpa_launch_meta
 from nbxtensor._impl.ops.matrix_units import matrix_unit as _matrix_unit
-from nbxtensor._impl.ops.operand_layout import repeats_inside as _repeats_inside
+from nbxtensor._impl.ops.operand_layout import a_few_rows_copy as _a_few_rows_copy, repeats_inside as _repeats_inside
 from nbxtensor._impl.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
 from nbxtensor._impl.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
 from nbxtensor.backend import launcher as _nbx_launcher
@@ -1440,9 +1440,9 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     """`mm` on `a` [M, K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order: the operands cast to
     `launch_keys.mm_dtypes` (a dense copy each); then, at M <= 4, `a` made contiguous, the output [M, N] and, per row,
     the GEMV's own output (N at `matmul_out_dtype` for one row) only when that dtype is not the output's (else the row
-    is written in place) - and a full copy of the weight when its rows are not
-    K-contiguous (`mv_wrapper`: `b.t()` must have stride 1 along K; a pre-transposed weight view has it, a row-major
-    one does not) - each freed once copied into the output's row, then an epilogue (SiLU, GELU) makes its output while
+    is written in place) - and a full copy of the weight when `mv_wrapper` makes one
+    (`operand_layout.a_few_rows_copy`: a row-major weight, not a pre-transposed one nor a single row or column in one
+    run) - each freed once copied into the output's row, then an epilogue (SiLU, GELU) makes its output while
     the GEMM's is alive; above, `a` made contiguous, `b` only when it repeats a row or a column
     (a zero stride), the output at `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the
     kernel allocating nothing more (row bands are views, the epilogue runs in the kernel). A local rebound frees its
@@ -1478,8 +1478,8 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
         out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         c = st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
         row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
-        k_contiguous_rows = int(b.strides[0]) == 1          # b.t() has stride 1 along K
-        copy = None if k_contiguous_rows else st.alloc("the weight made K-contiguous (mv)", b.nbytes)
+        copied = _a_few_rows_copy("mm", b.shape, b.strides)
+        copy = st.alloc("the weight made K-contiguous (mv)", b.nbytes) if copied else None
         # the rows written in place into the output when the product's dtype is the output's (`mm`), else the
         # product of its own dtype (one row's GEMV, or the rows kernel's [M, N]) converted into it
         r = None if row_out == out else st.alloc("the GEMV rows' output", M * N * dtype_size(row_out))
@@ -1503,10 +1503,10 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     the three operands cast to `launch_keys.addmm_dtypes` (a dense copy each); an `a` of more than two dims made
     contiguous and flattened, the product computed on the flat rows (its view returned); then, at M <= 4, `a` and the
     bias made contiguous, the output [M, N] at `matmul_out_dtype` and per row the GEMV's own output (N for one row) -
-    and the whole weight copied when `b.t()` is not contiguous (`addmv_wrapper` makes its matrix contiguous: a row-major
-    weight; a pre-transposed weight view is) - each freed once copied into the output's row, then an epilogue's output
-    beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row or a column, the output
-    at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused
+    and the whole weight copied when `addmv_wrapper` copies it (`operand_layout.a_few_rows_copy`: a row-major weight,
+    not a pre-transposed one nor a single row or column in one run) - each freed once copied into the output's row,
+    then an epilogue's output beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row
+    or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused
     by name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper).
     `contract_half`: the store width the caller passes `addmm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
@@ -1553,9 +1553,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
         out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
         row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
-        bt_contiguous = tuple(int(x) for x in b.strides) == (1, K)       # b.t() is (N, K) row-major
+        copied = _a_few_rows_copy("addmm", b.shape, b.strides)
         for _ in range(M):
-            copy = None if bt_contiguous else st.alloc("the weight made contiguous (addmv)", b.nbytes)
+            copy = st.alloc("the weight made contiguous (addmv)", b.nbytes) if copied else None
             r = st.alloc("a row's GEMV output", N * dtype_size(row_out))
             if copy is not None:
                 st.free(copy)
