@@ -1,7 +1,7 @@
 """The batched kernels assume that a step inside a matrix is above 0; only the step from one matrix to the next may be 0
 (one matrix stretched over the batch). A caller who stretches an operand with `expand` hands in a step of 0 on every
-axis of one element too, and an axis of one element counts as row-major whatever its step: the library gives it the step of a
-row-major matrix before the launch, and lays out a row or a column repeated inside.
+axis of one element too, and an axis of one element counts as row-major whatever its step: the library gives it the step of
+a row-major matrix before the launch, and lays out a row or a column repeated inside.
 
 On Triton's interpreter, which evaluates each `tl.assume` (a child process, `_batched_product_interpreter_run.py`), for
 `bmm`, `baddbmm`, `matmul` and `linear`, batch 1 and 3, N = 1, K = 1, M = 1, two of them and all: the kernel refuses
