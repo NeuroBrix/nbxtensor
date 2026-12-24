@@ -4,7 +4,8 @@ and its argument types are those of a single group.
 
 What these tests do if the code is wrong: the buffer grows with the pages (the peak and the size tests), a group
 misplaced or a half written again too early (the bits), a page larger than the bound refused, the fence entered per
-group, or a failure in a later group that leaves the pools pinned (Metal)."""
+group, a failure in a later group that leaves the pools pinned (Metal), or a half whose pointers are aligned
+otherwise than a single group's (a second compiled kernel)."""
 import nbxtensor.tensor as _nt
 import numpy as np
 import pytest
@@ -30,17 +31,18 @@ def _cards(n):
         pytest.skip(f"{n} accelerator(s) needed, {have} visible")
 
 
-def _setup(pages, elem=2, devices=(0,) * LAYERS, pinned=False):
+def _setup(pages, elem=2, devices=(0,) * LAYERS, pinned=False, page=(HEADS, TOKENS, DK, DV)):
     """(K pools, V pools, host) of `pages` pages of random bits, and the bytes of one page of one layer's K and V."""
     rng = np.random.default_rng(pages)
     pools = []
-    for d in (DK, DV):
+    heads, tokens, dk, dv = page
+    for d in (dk, dv):
         for dev in devices:
             DeviceAllocator.set_device(dev)
             info = np.iinfo(BITS[elem])
-            bits = rng.integers(info.min, info.max, (pages, HEADS, TOKENS, d), dtype=BITS[elem])
+            bits = rng.integers(info.min, info.max, (pages, heads, tokens, d), dtype=BITS[elem])
             pools.append(Tensor.from_numpy(bits))
-    kb, vb = HEADS * TOKENS * DK * elem, HEADS * TOKENS * DV * elem
+    kb, vb = heads * tokens * dk * elem, heads * tokens * dv * elem
     return pools[:LAYERS], pools[LAYERS:], M.HostPages.fixed(pages, LAYERS, kb, vb, pinned=pinned)
 
 
@@ -178,6 +180,36 @@ def test_the_fence_is_entered_once_around_every_group(monkeypatch):
     assert len({s[3] for s in launches}) == 2                # K and V rows: the constants of a single group
     halves = [s[2] for s in launches[::2]]
     assert len(set(halves)) == 2 and halves[0::2] == [halves[0]] * 3 and halves[1::2] == [halves[1]] * 2
+
+
+@pytest.mark.parametrize("held", [2, 3, 4, 5, 6, 7, 10])
+@pytest.mark.parametrize("elem, page", [(2, (HEADS, TOKENS, DK, DV)), (1, (1, 3, 8, 4)), (2, (1, 1, 3, 2))])
+def test_every_launch_has_the_signature_of_a_single_group(monkeypatch, held, elem, page):
+    """A pointer aligned on 16 bytes and one that is not are two compiled kernels. Whatever the pages in a half, odd
+    counts and pages of a few bytes included, the launches have the types, alignments and constants of one group."""
+    _cards(1)
+    from nbxtensor.backend.launcher import specialize_arg
+    k, v, host = _setup(23, elem, page=page)
+    ranks, real = list(range(23)), M._kv_page_rows_kernel
+
+    class _Signed:
+        def __getitem__(self, grid):
+            def go(*args, **kw):
+                signed.add((*map(specialize_arg, args), *sorted(map(str, kw.items()))))
+                return real[grid](*args, **kw)
+            return go
+    monkeypatch.setattr(M, "_kv_page_rows_kernel", _Signed())
+    signatures = []
+    try:
+        for pages in (23, held):
+            signed = set()
+            M.offload_gathered(k, v, ranks, host, ranks, bound=pages * _page(host))
+            M.restore_scattered(k, v, host, ranks, ranks, bound=pages * _page(host))
+            signatures.append(signed)
+    finally:
+        host.close()
+    assert signatures[0] == signatures[1]
+    assert len(signatures[0]) == 4                           # K and V, both ways
 
 
 def test_pages_that_fit_go_in_one_group(monkeypatch):

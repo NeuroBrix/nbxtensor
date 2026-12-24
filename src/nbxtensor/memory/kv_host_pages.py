@@ -283,8 +283,9 @@ def _stage_copy(dst: int, src: int, nbytes: int, kind: int) -> None:
 def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: bool, fence=None, owner=None,
               bound: Optional[int] = None) -> None:
     """The pages copied group by group through one staging buffer per card (`kv_stage_bytes`). Past one buffer it works
-    as two halves in turn: the device gathers (or scatters) one while the host copies the other, and a half is written
-    again only once the event recorded after its kernels is reached and its host copy is done."""
+    as two halves in turn (as one when a half would not start on 16 bytes): the device gathers (or scatters) one while
+    the host copies the other, and a half is written again only once the event recorded after its kernels is reached
+    and its host copy is done."""
     if triton is None or _kv_page_rows_kernel is None:
         raise ModuleNotFoundError("No module named 'triton'", name="triton")
     from nbxtensor.backend.runtime import set_device as launch_on     # Triton's driver on the tensor's device
@@ -316,14 +317,16 @@ def _gathered(k_pools, v_pools, host: HostPages, pages, host_pages, to_host: boo
         layers = [i for a, b in runs for i in range(a, b)]
         seg = len(layers) * (kb + vb)                        # this card's slice of one host page
         fit = sizes[dev] // seg                              # the pages the buffer holds
-        halves = 2 if len(pages) > fit > 1 else 1
+        # a pointer aligned on 16 bytes and one that is not are two compiled kernels: both halves start aligned, the
+        # pages' (else the buffer stays whole) and their indices' (a row of an even count)
+        halves = 2 if len(pages) > fit > 1 and fit // 2 * seg % 16 == 0 else 1
         group = fit // halves
         done = [Event() for _ in range(halves)]              # reached once the half's last kernels are
         if to_host:
             DeviceAllocator.device_synchronize(dev)          # queued kernels may still write the pages
         stage = _nt.empty((sizes[dev] // elem,), dtype=getattr(DType, _NBX_BITS[elem]),
                          device=f"{_gpu_backend()}:{dev}")
-        ids = _nt.empty((halves, group), dtype=DType.int64, device=stage.device)
+        ids = _nt.empty((halves, group + group % 2), dtype=DType.int64, device=stage.device)
         sides, pins = [], []                                 # (address table, page bytes, base, rows, row length)
 
         def launch(h, g):
