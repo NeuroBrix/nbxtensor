@@ -2010,8 +2010,8 @@ def chunk_frames(frame_bytes: int)
     # Output frames per chunk
 def conv3d_chunk_lengths(frames: int, frame_bytes: int)
     # The distinct lengths, in output frames, of the chunks a chunked conv3d runs
-def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int, band_bytes: int)
-    # (output rows of one band, bytes of one output row) of conv2d band streaming
+def conv2d_tiles(N: int, out_c: int, in_hw: Sequence[int], out_hw: Sequence[int], kernel: Sequence[int], stride: Sequence[int], padding: Sequence[int], dilation: Sequence[int], out_bytes: int, band_bytes: int)
+    # (axis, tiles) of a convolution whose output is over `band_bytes`: cut in height, or in width when one output row is over it; each tile (o0, o1, i0, i1, skip). (0, []) when no cut makes a smaller tile.
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int)
     # The bands of the op-level tiled conv (real halo)
 def tiled_conv2d_band_bytes(x_shape: Sequence[int], w_shape: Sequence[int], stride, padding, dilation, tile_factor: int, in_bytes: int, out_bytes: int)
@@ -2625,10 +2625,8 @@ def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride
 def conv_dtypes(x: DType, w: DType)
     # A convolution's operands, narrowed to the narrowest of the pair when they differ.
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
-def conv2d_route(N: int, in_c: int, out_c: int, out_h: int, out_w: int, dh: int, dw: int, groups: int, x: DType, band_bytes: int, depthwise_enabled: bool=True)
-    # "depthwise" (groups == in_c == out_c at dilation 1), "band" (the output, sized at the input's dtype, over `band_bytes`) or "plain": the order the wrapper tests them in.
-class ConvRowOverBand(ValueError)
-    # A convolution whose single output row is over the band budget
+def conv2d_route(N: int, in_c: int, out_c: int, out_h: int, out_w: int, dh: int, dw: int, groups: int, out: DType, band_bytes: int, depthwise_enabled: bool=True)
+    # "depthwise" (groups == in_c == out_c at dilation 1), "band" (the output, stored at `out`, over `band_bytes`) or "plain": the order the wrapper tests them in.
 def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int, kw: int, sh: int, sw: int, ph: int, pw: int, dh: int, dw: int, groups: int, x: DType, w: DType, compute: Optional[DType], band_bytes: int, depthwise_enabled: bool=True, unit: Optional[dict]=None)
     # `conv2d_wrapper` on a 4-D weight
 def tiled_conv2d_launches(N: int, in_c: int, IH: int, IW: int, out_c: int, kh: int, kw: int, sh: int, sw: int, ph: int, pw: int, dh: int, dw: int, groups: int, x: DType, w: DType, compute: Optional[DType], band_bytes: int, tile_factor: int)

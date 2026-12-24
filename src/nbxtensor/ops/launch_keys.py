@@ -39,8 +39,8 @@ __all__ = ["MATMUL", "ADDMM", "BADDBMM", "CONV2D", "DEPTHWISE", "SOFTMAX", "SOFT
            "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
            "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
            "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key",
-           "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route", "ConvRowOverBand",
-           "conv2d_band_rows", "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
+           "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
+           "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
            "layer_norm_launches", "rms_norm_launches", "residual_rms_norm_launches", "elementwise_launches",
            "elementwise_classes", "group_norm_launches",
@@ -937,34 +937,15 @@ def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw) -> Tuple[int, int]:
 
 
 def conv2d_route(N: int, in_c: int, out_c: int, out_h: int, out_w: int, dh: int, dw: int, groups: int,
-                 x: DType, band_bytes: int, depthwise_enabled: bool = True) -> str:
-    """"depthwise" (groups == in_c == out_c at dilation 1), "band" (the output, sized at the
-    input's dtype, over `band_bytes`) or "plain" - the order the wrapper tests them in."""
+                 out: DType, band_bytes: int, depthwise_enabled: bool = True) -> str:
+    """"depthwise" (groups == in_c == out_c at dilation 1), "band" (the output, stored at `out`, over `band_bytes`)
+    or "plain" - the order the wrapper tests them in."""
     from nbxtensor.dtype.nbx_dtype import dtype_size
     if depthwise_enabled and groups == in_c and groups == out_c and dh == 1 and dw == 1:
         return "depthwise"
-    if N * out_c * out_h * out_w * dtype_size(x) > band_bytes:
+    if N * out_c * out_h * out_w * dtype_size(out) > band_bytes:
         return "band"
     return "plain"
-
-
-class ConvRowOverBand(ValueError):
-    """A convolution whose single output row is over the band budget: band streaming cannot split
-    it, and the per-band recursion would call itself on the same row without end."""
-
-
-def conv2d_band_rows(N: int, out_c: int, out_h: int, out_w: int, out_bytes: int, band_bytes: int) -> int:
-    """The output rows of one band of `conv2d_wrapper`'s band streaming (`_conv2d_band_streamed`):
-    bands of about `conv2d.band_budget_divisor` of the budget, evenly cut, sized by the
-    TilingEngine (`tiling_sizes.conv2d_band_rows`). A band that cannot be smaller than the output -
-    one row already over the budget - is refused by name: the recursion it would start calls the
-    same row forever (a 1-row codec conv, found by the derived census 2026-09-29)."""
-    band_oh, row_bytes = _ts.conv2d_band_rows(N, out_c, out_h, out_w, out_bytes, band_bytes)
-    if band_oh >= out_h:
-        raise ConvRowOverBand(
-            f"conv2d output [{N}, {out_c}, {out_h}, {out_w}]: one row is {row_bytes} bytes, over "
-            f"the band budget {band_bytes}; band streaming cannot split it")
-    return band_oh
 
 
 def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int, kw: int,
@@ -973,8 +954,8 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
                     depthwise_enabled: bool = True, unit: Optional[dict] = None, graph: Optional[DType] = None,
                     contract_half: bool = False) -> List[Launch]:
     """`conv2d_wrapper` on a 4-D weight: narrowing; the depthwise stencil when groups == in_c ==
-    out_c at dilation 1; band streaming (per-band recursion at the original padding) when the
-    output, sized at the INPUT's dtype, exceeds `band_bytes`; otherwise one `conv2d_forward_kernel`
+    out_c at dilation 1; the tiles of `tiling_sizes.conv2d_tiles` (each one this function
+    again, at the original padding) when the stored output exceeds `band_bytes`; otherwise one `conv2d_forward_kernel`
     launch. The output dtype is `conv_out_dtype` of the run's compute dtype (`compute`), the component's graph dtype
     (`graph`) and the caller's `contract_half` (False: the conservative store), as the wrapper. The `fp16` key flag names an fp16 input (fixed 2026-09-29, aaad1c48; the entries were
     re-keyed in place)."""
@@ -984,26 +965,23 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
         return []
     x, w = conv_dtypes(x, w)
     out = conv_out_dtype(x, compute, graph, contract_half)
-    route = conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, x, band_bytes, depthwise_enabled)
+    route = conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, out, band_bytes, depthwise_enabled)
     if route == "depthwise":
         iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, 1)
         return [(DEPTHWISE, (in_c, in_h, iw_k, out_h, ow_k, kh, kw, sh, sw, ph, pw, x == F16,
                              key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
-    xb = dtype_size(x)
     if route == "band":
-        band_oh = conv2d_band_rows(N, out_c, out_h, out_w, xb, band_bytes)
-        out_launches: List[Launch] = []
-        for oh0 in range(0, out_h, band_oh):
-            oh1 = min(oh0 + band_oh, out_h)
-            ih0 = max(0, oh0 * sh - ph)
-            ih1 = min(in_h, (oh1 - 1) * sh + dh * (kh - 1) + 1 - ph)
-            if ih1 <= ih0:
-                continue
-            for l in conv2d_launches(N, in_c, ih1 - ih0, in_w, out_c, kh, kw, sh, sw, ph, pw, dh, dw,
+        axis, tiles = _ts.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
+                                       dtype_size(out), band_bytes)
+        launches: List[Launch] = []
+        for ih, iw in dict.fromkeys((i1 - i0, in_w) if axis == 2 else (in_h, i1 - i0)
+                                    for _o0, _o1, i0, i1, _skip in tiles):
+            for l in conv2d_launches(N, in_c, ih, iw, out_c, kh, kw, sh, sw, ph, pw, dh, dw,
                                      groups, x, w, compute, band_bytes, depthwise_enabled, unit, graph, contract_half):
-                if l not in out_launches:
-                    out_launches.append(l)
-        return out_launches
+                if l not in launches:
+                    launches.append(l)
+        if tiles:
+            return launches
     if matrix_unit_conv_operands(x, w, N * out_h * out_w, out_c // max(1, groups), kh, kw, unit) is not None:  # on the matrix unit: no key
         return []
     iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, dw)
