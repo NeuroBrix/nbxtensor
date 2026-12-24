@@ -41,7 +41,8 @@ from nbxtensor._impl.kernel_identity import name_of as _name_of
 __all__ = ["NP_DTYPES", "INTEGRAL", "Synth", "ArgSpec", "draw", "spec", "upload", "KeyTooLargeForClass", "Room",
            "shortest_row", "gemm_rows", "key_operands", "synthesize", "launch_oracle", "LaunchUnderTest",
            "launch_and_measure", "unit_runs", "fused_moe_unit_runs", "time_launch", "witness_ms", "candidate_configs",
-           "stored_config", "config_dict"]
+           "stored_config", "config_dict",
+           "conv_widths", "gdr_drawn_at", "output_tolerance", "timer"]
 
 #: The numpy array every dtype a key carries is drawn into: bf16 as its BITS (uint16), Triton's `int1` as a boolean.
 #: Every name `autotune_certified` recognises must be drawable here, or a key carrying it is recognised and then

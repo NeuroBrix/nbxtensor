@@ -9,6 +9,11 @@ import threading
 
 from nbxtensor.backend import capabilities as _caps
 
+__all__ = [
+    "KERNEL_FAULTS", "DeviceStatusError", "register_device_fault", "device_fault_code", "device_fault_code_cached",
+    "fault_channel", "device_fault_code_cached_armed", "device_fault_buffer", "drop_device_fault_buffers",
+    "check_device_faults",
+]
 
 #: the driver statuses a KERNEL's own execution raises (CUDA's sticky launch faults: an illegal address, a hardware
 #: stack error, an illegal or misaligned instruction or address, an invalid address space or program counter, a

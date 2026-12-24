@@ -39,8 +39,8 @@ __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "ba
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
            "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "prelu", "relu",
            "resolve_chain_weights", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu",
-           "softmax", "softplus", "tanh", "threshold", "tile_window", "tiled_conv2d", "tiled_upsample_conv2d",
-           "unfold"]
+           "softmax", "softplus", "tanh", "threshold", "tile_starts", "tile_window", "tiled_conv2d",
+           "tiled_upsample_conv2d", "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
 
@@ -556,6 +556,13 @@ def pair(value):
     """Normalize a scalar or 2-tuple into a `(h, w)` pair (no op: tuple helper)."""
     from nbxtensor._impl.ops.fused_upsample_conv import pair as _fn
     return _fn(value)
+
+
+def tile_starts(extent: int, tile: int, stride: int) -> list:
+    """The start of every tile along an axis `extent` long: 0, stride, ... while a whole tile fits, then one flush with
+    the far edge unless the grid ends there (no op: tile helper)."""
+    from nbxtensor._impl.ops.tiles import tile_starts as _fn
+    return _fn(extent, tile, stride)
 
 
 def tile_window(*args, **kwargs):

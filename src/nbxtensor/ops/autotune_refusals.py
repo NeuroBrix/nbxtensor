@@ -42,7 +42,8 @@ import weakref
 __all__ = ["reset_announcements", "exclude_refused_configs", "all_refused", "begin_sweep",
            "note_sweep_swap_baseline", "sweep_grew_the_swap", "mark_sweep_unmeasured", "current_budget_ms",
            "note_candidate_time", "exclude_slow_candidates", "config_footprint_fits", "exclude_over_footprint",
-           "install"]
+           "install",
+           "upstream_prune"]
 _log = logging.getLogger(__name__)
 
 #: Reasons already announced this process, so a sweep of eighteen configs

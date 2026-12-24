@@ -81,6 +81,8 @@ def _floating(dtype: str) -> bool:
 
 @dataclasses.dataclass(frozen=True)
 class Policy:
+    """The precision of a computation, by name: the dtype the weights are read in (`param`), the one computed in
+    (`compute`), the one returned (`output`), and the operations each class of `classes` holds."""
     param: str = "float32"
     compute: str = "float32"
     output: str = "float32"

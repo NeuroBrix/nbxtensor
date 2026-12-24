@@ -51,6 +51,10 @@ from typing import List, Tuple
 
 from nbxtensor.memory.allocator import DeviceAllocator
 
+__all__ = [
+    "GraphReplayError", "capable", "CapturedPlan", "SegmentedPlan",
+]
+
 _CUDA_SUCCESS = 0
 _CU_STREAM_NON_BLOCKING = 1
 _CU_STREAM_CAPTURE_MODE_RELAXED = 2
@@ -59,7 +63,7 @@ _LEGACY_STREAM = ctypes.c_void_p(0)
 
 
 class GraphReplayError(RuntimeError):
-    pass
+    """A device step has no graph form, or the driver refused a call that builds, launches or destroys its graph."""
 
 
 def capable() -> bool:

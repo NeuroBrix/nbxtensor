@@ -26,6 +26,10 @@ import os
 import threading
 from typing import Dict, List, Optional, Set
 
+__all__ = [
+    "Hold", "host_waits", "held",
+]
+
 
 class Hold:
     """One hold of one stream: `expired` is True when the bound opened it."""

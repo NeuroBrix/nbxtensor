@@ -21,6 +21,11 @@ from __future__ import annotations
 
 from nbxtensor._native_loader import load_native
 
+__all__ = [
+    "Pipeline", "pipeline", "bind_pointer", "BUFFER_SLOTS", "check_launch", "gpu_cores", "assert_block",
+    "drop_assert_blocks", "raise_landed_asserts", "raise_failed_asserts", "dispatch", "BoundLaunch", "bind",
+]
+
 _NATIVE = load_native()
 
 from nbxtensor.backend import launcher as _launcher

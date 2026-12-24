@@ -29,6 +29,12 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 #: the Level Zero loader (`libze1` on Ubuntu), tried in order
 from nbxtensor.backend.libnames import LEVEL_ZERO as LIBS   # noqa: E402
 
+__all__ = [
+    "RESULT_NAMES", "result_name", "IntelDeviceError", "load_library", "level_zero_device_available", "gpu_facts",
+    "XPU_BACKEND", "ModuleBuilt", "KernelBuilt", "KernelFacts", "LevelZeroRuntime", "runtime", "EXTENSION_FACTS",
+    "device_extensions", "device_file_for",
+]
+
 # ZE_STRUCTURE_TYPE_* (ze.py)
 _ST_DRIVER_PROPERTIES, _ST_DEVICE_COMPUTE, _ST_QUEUE_GROUP, _ST_DEVICE_MEMORY = 0x1, 0x4, 0x6, 0x7
 _ST_CONTEXT_DESC, _ST_QUEUE_DESC, _ST_EVENT_POOL_DESC, _ST_EVENT_DESC = 0xD, 0xE, 0x10, 0x11
@@ -159,6 +165,7 @@ class _EventDesc(ctypes.Structure):
 
 
 def result_name(rc: int) -> str:
+    """The name of a `ze_result_t`, or its number in hexadecimal when Level Zero's header names none."""
     return RESULT_NAMES.get(int(rc) & 0xFFFFFFFF, f"ze_result_t {int(rc):#x}")
 
 

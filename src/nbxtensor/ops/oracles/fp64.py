@@ -30,7 +30,9 @@ __all__ = ["ORACLE_MAX_MACS", "ROW_F64_ARRAYS", "values", "f64", "row_windows", 
            "row_reduce_oracle", "groupnorm_oracle", "conv_oracle", "head_windows", "HeadWindowedOracle",
            "delta_rule_oracle", "moe_route_oracle", "host_values", "materialise", "deviation_against",
            "causal_conv1d_oracle",
-           "oracle_deviation"]
+           "oracle_deviation",
+           "sum_in_fp32", "Bracketed", "delta_rule_prepare_oracle", "delta_rule_state_oracle",
+           "delta_rule_output_oracle", "LaunchVariant", "WithOutputs"]
 
 #: The cost under which a reference is computed whole: multiply-adds for a product or a convolution, bytes of float64
 #: for a row-wise family (read at call time: a caller may lower it).
@@ -209,6 +211,7 @@ def _by_rows(rows: Callable[[int, int], np.ndarray], m: int, n: int) -> Callable
 
 
 def conv_out_hw(h, wd, kh, kw, stride, padding, dilation) -> Tuple[int, int]:
+    """The (height, width) a 2D convolution of an h x wd input by a kh x kw kernel produces."""
     sh, sw = stride
     ph, pw = padding
     dh, dw = dilation

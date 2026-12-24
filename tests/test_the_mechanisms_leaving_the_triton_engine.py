@@ -34,12 +34,12 @@ ENGINE_TILE_STARTS = [
 
 @pytest.mark.parametrize("extent,tile,stride,want", ENGINE_TILE_STARTS)
 def test_tile_starts_answers_as_the_engine_did(extent, tile, stride, want):
-    from nbxtensor._impl.ops.tiles import tile_starts
+    from nbxtensor.nn.functional import tile_starts
     assert tile_starts(extent, tile, stride) == want
 
 
 def test_every_tile_fits_and_the_last_is_flush_with_the_edge():
-    from nbxtensor._impl.ops.tiles import tile_starts
+    from nbxtensor.nn.functional import tile_starts
     for extent in range(1, 300):
         for tile, stride in ((16, 8), (64, 48), (7, 7)):
             s = tile_starts(extent, tile, stride)

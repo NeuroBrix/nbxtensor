@@ -11,6 +11,10 @@ from nbxtensor.backend.launcher import ModuleDriver, ctypes_slot
 from nbxtensor.backend.level_zero import (EXTENSION_FACTS, IntelDeviceError, LevelZeroRuntime, device_extensions,
                                           device_file_for, result_name, runtime)
 
+__all__ = [
+    "LevelZeroDriver",
+]
+
 #: Intel's own driver (driver.c, `compileLevelZeroObjects`): a module is rebuilt once with 256 registers a thread when
 #: its build fails, or when its kernel spills past this many bytes, and no register mode was chosen
 GRF_RETRY_FLAG, SPILL_RETRY_BYTES = "-cl-intel-256-GRF-per-thread", 1000

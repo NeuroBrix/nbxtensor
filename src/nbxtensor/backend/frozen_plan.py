@@ -23,6 +23,12 @@ from nbxtensor.memory.pool import LARGE
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
 from nbxtensor.tensor import Tensor
 
+__all__ = [
+    "KERNEL", "MEMCPY", "MEMSET", "SETDEV", "SYNC", "BOUND", "H2D", "STATE", "plan_of", "drop_plan",
+    "arm_launch_recorder", "install_seams", "FrozenPlan", "heap_copy", "copy_into", "measure", "room_for", "slabs",
+    "record", "retire", "head_values", "values_sha256", "carved_from",
+]
+
 _log = logging.getLogger(__name__)
 
 KERNEL = "k"     # (kernel, g0, g1, g2, stream, flat_vals)
@@ -158,6 +164,7 @@ def plan_of(state):
 
 
 def drop_plan(plans: dict, sig) -> None:
+    """Take the plan recorded under `sig` out of `plans` and give back what it holds: its slabs, its device graph."""
     plan = plan_of(plans.pop(sig, None))
     if plan is not None:
         plan.slab.retire()   # deferred: frees once carved tensors die
@@ -255,6 +262,7 @@ def _nbx_record(prep, grid, params, extents=None) -> None:
 
 
 def arm_launch_recorder(on: bool) -> None:
+    """Record every launch the launcher makes as a KERNEL action of the open recording (`on`), or stop."""
     from nbxtensor.backend import launcher as _lnch
     _lnch.set_launch_recorder(_nbx_record if on else None)
 
@@ -331,6 +339,9 @@ def install_seams() -> None:
 
 
 class FrozenPlan:
+    """One recorded device step: its launches, copies and fills in order, the memory they write and the slots its inputs
+    and outputs take, replayed as direct launches or as a device graph."""
+
     __slots__ = ("records", "slab", "arena_snapshot", "frozen_inputs",
                  "launches", "actions", "output_slots", "scan_limit",
                  "graph", "graph_disabled", "extra_scan", "other_slabs", "_crosses", "scan_slots", "advances",

@@ -35,6 +35,7 @@ __all__ = [
     "DeviceRefused",
     "NotOnThisBackend",
     "ClosedEventRefused",
+    "HostViewRefused",
 ]
 
 

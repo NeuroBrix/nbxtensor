@@ -30,6 +30,10 @@ import sys
 from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
+__all__ = [
+    "MemoryState", "memory_state",
+]
+
 _MB = 1024 * 1024
 
 

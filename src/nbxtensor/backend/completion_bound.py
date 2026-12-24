@@ -27,6 +27,11 @@ from __future__ import annotations
 import threading
 from typing import Callable, List, Optional, Tuple
 
+__all__ = [
+    "CompletionBoundUndeclared", "CandidateDidNotComplete", "CandidateWaitedForTheDevice", "DeviceDidNotDrain",
+    "bound_s", "timed_interval", "wait", "drain", "forget_pending",
+]
+
 
 class CompletionBoundUndeclared(RuntimeError):
     """The device file in force states no `autotune.completion_bound_s`: added at its source, never read as "no
@@ -162,4 +167,5 @@ def drain(refused: CandidateDidNotComplete, candidate: str) -> None:
 
 
 def forget_pending() -> None:
+    """Drop the waits kept for `drain` (tests)."""
     _PENDING.clear()

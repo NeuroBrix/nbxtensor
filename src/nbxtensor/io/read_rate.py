@@ -26,7 +26,8 @@ def _deprecated(fn):
     return warned
 
 __all__ = ["PIECE", "WITNESS_BYTES", "START_BYTES", "mount_of", "pieces", "trial", "choose", "measure", "workers_for",
-           "can_bypass_the_cache", "evict", "cold_read_gbps"]
+           "can_bypass_the_cache", "evict", "cold_read_gbps",
+           "read_seconds"]
 
 PIECE = 16 << 20                       # the loaders' read piece
 

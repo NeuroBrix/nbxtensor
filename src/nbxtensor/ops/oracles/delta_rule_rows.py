@@ -21,6 +21,10 @@ import numpy as np
 from nbxtensor.ops.oracles.fp64 import (delta_rule_output_oracle, delta_rule_prepare_oracle,
                                         delta_rule_state_oracle)
 
+__all__ = [
+    "Reader", "prepare_rows", "output_rows", "state_rows", "ROWS", "row_bytes",
+]
+
 Reader = Callable[[Any, tuple], np.ndarray]
 
 
@@ -49,6 +53,8 @@ def _token_rows(rows, B: int, L: int, Hv: int, chunk: int, stage) -> np.ndarray:
 
 
 def prepare_rows(named: Dict[str, Any], rows, read: Reader) -> np.ndarray:
+    """The float64 rows `rows` of the prepare stage's output, from the kernel's `named` arguments read through
+    `read`."""
     B, L, Hv, _dk = _shape(named["w_ptr"])
     a = _attrs(named)
 
@@ -60,6 +66,7 @@ def prepare_rows(named: Dict[str, Any], rows, read: Reader) -> np.ndarray:
 
 
 def output_rows(named: Dict[str, Any], rows, read: Reader) -> np.ndarray:
+    """The float64 rows `rows` of the output stage, from the kernel's `named` arguments read through `read`."""
     B, L, Hv, _dv = _shape(named["o_ptr"])
     a = _attrs(named)
     chunk = a["chunk"]
@@ -73,6 +80,8 @@ def output_rows(named: Dict[str, Any], rows, read: Reader) -> np.ndarray:
 
 
 def state_rows(named: Dict[str, Any], rows, read: Reader) -> np.ndarray:
+    """The float64 rows `rows` of the state stage's final state, from the kernel's `named` arguments read through
+    `read`."""
     B, Hv, dk, dv = _shape(named["s_out_ptr"])
     Hk = _shape(named["k_ptr"])[2]
     if Hk == 0 or Hv % Hk:

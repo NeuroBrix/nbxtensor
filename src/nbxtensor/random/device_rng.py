@@ -80,4 +80,6 @@ def is_rng_graph_capturable() -> bool:
     return True
 
 
-__all__ = ["device_rng_state", "is_rng_graph_capturable", "manual_seed"]
+__all__ = [
+    "device_rng_state", "is_rng_graph_capturable", "manual_seed", "drop_device_states",
+]

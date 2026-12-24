@@ -40,6 +40,18 @@ from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend import triton_floor as _triton_floor
 from nbxtensor._impl.ops.ew_tile import EwTile, stated_stages
 
+__all__ = [
+    "prewarm_compiler", "max_shared_memory_per_block", "multiprocessor_count", "bind_target", "target",
+    "arch_name", "arch", "Driver", "ModuleDriver", "CudaDriver", "HipDriver", "register_driver", "grid_refusal",
+    "refuse_a_wide_grid", "active_driver", "ctypes_slot", "specialize_arg", "nbx_binder", "option_default",
+    "drop_op_plans", "reset_caches", "compile_only", "prepare", "record_op_plan", "set_launch_recorder", "launch",
+    "ScreenedOut", "Unscreened", "screened_out", "adjudicated", "unscreened", "clear_screened", "SCREEN_WINDOWS",
+    "screen_windows_of", "configs_agreeing_with_oracle", "set_screen_oracle", "BENCH_FLUSH_CACHE_MULTIPLE",
+    "BenchFlushUndeclared", "bench_flush_bytes", "bench_flush_to_allocate", "bench_would_swap",
+    "autotune_shape_key", "screen_configs", "install", "do_bench", "timer", "CandidateOverTimeBudget",
+    "CudaCompiledKernel", "driver", "driver_identity",
+]
+
 _COMPUTE_CACHE_KEY = None
 _DEVICE_ALLOCATOR = None
 
@@ -1354,7 +1366,7 @@ def reset_caches() -> None:
     _TARGET = None
     _METAL_RT = None             # the native fast paths' runtime: its encoder is the dead runtime's, never committed
     from nbxtensor.functional import creation as _creation
-    _creation.forget_runtime()
+    _creation._forget_runtime()
     drop_op_plans()
 
 
@@ -2448,6 +2460,7 @@ _ADJUDICATED: dict = {}
 
 
 def adjudicated() -> dict:
+    """{(kernel name, key): what judged its seated configuration, "fp64 oracle"} for this process (a copy)."""
     return dict(_ADJUDICATED)
 
 
@@ -2463,6 +2476,7 @@ def unscreened() -> List[Unscreened]:
 
 
 def clear_screened() -> None:
+    """Forget what was screened: every key is judged again at its next sweep."""
     _SCREENED.clear()
     _UNSCREENED.clear()
     _SCREEN_ROUND[0] = object()

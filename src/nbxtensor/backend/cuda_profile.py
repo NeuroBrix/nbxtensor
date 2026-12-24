@@ -31,6 +31,11 @@ from typing import Dict, List, Optional
 
 from nbxtensor.profile import KernelTimes
 
+__all__ = [
+    "SESSION", "NAMES", "POOL_PAIRS", "COPY_ROWS", "SET_ROW", "NOTE", "MEASURES", "RuntimeEvents", "Session",
+    "open_session", "close_session",
+]
+
 #: the open session, or None: the one flag a launch and a copy read (`launcher.CudaDriver.launch`, the allocator's copies)
 SESSION: Optional["Session"] = None
 

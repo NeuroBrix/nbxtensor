@@ -5,6 +5,10 @@ from __future__ import annotations
 import ctypes
 from typing import Optional, Sequence, Tuple
 
+__all__ = [
+    "refuse", "dims", "cells", "BoundCudaLaunch", "prepare",
+]
+
 
 def refuse(param_counts, function, params, names, trailing) -> None:
     """`param_counts()`: the driver's declared counts, read only after the trailing refusal. The live launch's refusals, BEFORE anything reaches the device (the launcher contract's ownership rules, checked

@@ -58,6 +58,12 @@ from nbxtensor.errors import BackendUnavailable
 
 from nbxtensor._native_loader import load_native
 
+__all__ = [
+    "declare_new_family_ownership", "MetalRuntime", "METAL_BACKEND", "runtime", "host_reads",
+    "metal_device_available", "device_limits", "HEAP_ALIGN_LENGTHS", "device_answers", "device_limit",
+    "reset_runtime_for_tests",
+]
+
 _NATIVE = load_native()
 
 import bisect

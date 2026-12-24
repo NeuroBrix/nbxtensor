@@ -10,6 +10,11 @@ cache line, through HSA), and where it cannot be read an application's policy an
 """
 from __future__ import annotations
 
+__all__ = [
+    "FACT_SOURCES", "DOCUMENTED", "DESCRIPTION_KEYS", "LAUNCH_KEYS", "LAUNCH", "HOST_READS_DEVICE_ADDRESS",
+    "POLICIES",
+]
+
 #: the driver call behind each fact a backend reads, by backend (the source written beside the value)
 FACT_SOURCES = {
     "cuda": {

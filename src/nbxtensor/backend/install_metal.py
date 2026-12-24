@@ -28,6 +28,12 @@ import urllib.request
 from urllib.parse import unquote
 from typing import Dict, List, Tuple
 
+__all__ = [
+    "RELEASES", "RELEASE_READ_TIMEOUT_S", "PUBLISHED_STATUSES", "NOT_PUBLISHED_STATUS", "MACOS_SYSTEM_CA",
+    "METAL_WHEELS", "InstallMetalRefused", "MetalReleaseUnreadable", "published_tags", "wheels", "pip_command",
+    "requirements_text", "main",
+]
+
 #: the only place the wheels are fetched from: the releases of the project's fork of triton-ext
 RELEASES = "https://github.com/NeuroBrix/triton-ext/releases/download/"
 #: seconds one publication check of a wheel URL may take before it is refused by name: a network bound, not a hardware
@@ -236,10 +242,12 @@ def _installed_version(dist: str):
 
 
 def requirements_text(entries: List[Tuple[str, str]]) -> str:
+    """The (url, sha256) `entries` as a pip requirements file, one hash-pinned wheel a line."""
     return "".join(f"{url} --hash=sha256:{sha}\n" for url, sha in entries)
 
 
 def main(version: str, dry_run: bool = False) -> int:
+    """Install the Metal wheels of `version` in this interpreter (`dry_run`: say what would be); the exit code."""
     try:
         entries = wheels(version)
     except InstallMetalRefused as exc:
