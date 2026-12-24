@@ -129,6 +129,15 @@ _ADDED_ROW_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 _ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits")
 
 
+#: Named, justified difference since main d3d1daf (2026-12-24): Volta's one-row convolution widths step by a fraction of
+#: their octave (`autotune.buckets.W`), measured with no width losing more than 3 % (volta.yml). On main's side that one
+#: ladder is replaced by these rows; that each of their tops was a top before is held by
+#: `test_a_one_row_convolution_width_steps_by_a_fraction_of_its_octave_on_volta`; nothing else may move.
+_WIDTH_LADDER_CAPABILITIES = frozenset({"7.0", "7.2"})
+_WIDTH_LADDER = [{"up_to": 4, "step": 1}, {"up_to": 256, "per_octave": 4}, {"up_to": 8192, "per_octave": 8},
+                 {"up_to": None, "per_octave": 4}]
+
+
 def _open_rows_per_octave(profile):
     """`profile` with each dimension ladder's open row written as a quarter-octave (main's side of the difference)."""
     for dim, rows in ((profile.get("autotune") or {}).get("buckets") or {}).items():
@@ -186,4 +195,6 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     if main.get("block_sizes") == {}:
         del main["block_sizes"]
     _open_rows_per_octave(main)
+    if capability in _WIDTH_LADDER_CAPABILITIES:
+        main["autotune"]["buckets"]["W"] = _WIDTH_LADDER
     assert profile == main, capability
