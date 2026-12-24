@@ -17,7 +17,9 @@ What each test does if the code is wrong:
 2. some class-tiled kernel's recipe, given one of its integers i64 (with every integer at least as large in its own
    geometry, with and without its count i64), makes another binary or fails other than by the named wide refusal; or
    the list of kernels whose wide form is refused by name moved without `tools/ew_wide_scalars.md` moving with it;
-3. a class that moves off a failing tile says nothing, or says it at every launch, or does not name the tile it now
+3. a scalar that follows the operands' type (the factor of a scaled view of whole numbers) is refused by name when it
+   is whole, so no launch over whole numbers can be proven; or an integer no recipe names is drawn instead of refused;
+4. a class that moves off a failing tile says nothing, or says it at every launch, or does not name the tile it now
    runs on, the tile it left and the variant that fails it.
 Device-free.
 Run: python -m pytest tests/test_a_synthetic_launch_carries_each_integer_at_the_variants_own_width.py
@@ -190,10 +192,20 @@ def _pointers(node):
     return out - {None}
 
 
+#: the parameters a recipe may leave unnamed: their one call site gives a float quotient (2 pi / N, 1 / N)
+ALWAYS_FLOAT = {("dft_rfft_matrix_kernel", "two_pi_over_N"), ("idft_c2r_matrix_kernel", "two_pi_over_N"),
+                ("idft_c2r_matrix_kernel", "inv_N")}
+
+
+class Unnamed(AssertionError):
+    """A recipe that names neither as a size nor as a scalar a parameter that may be an integer."""
+
+
 def _base(k, seed):
     """(count name, the variant the recipe's own launch compiles, its integer values) for a seed specialization: the
-    recipe run once and its arguments bound as Triton binds them. An integer the recipe gives no value is a float
-    of the call site's, a buffer it makes a pointer, an unspecialised flag the recipe needs specialised 'D'."""
+    recipe run once and its arguments bound as Triton binds them. A parameter of `ALWAYS_FLOAT` is a float, a buffer
+    the recipe makes a pointer, an unspecialised flag the recipe needs specialised 'D'; any other integer the recipe
+    gives no value is the recipe's fault and raises (`Unnamed`)."""
     seed, names = list(seed), [p[0] for p in _param_table(k)]
     for _ in range(16):
         try:
@@ -209,6 +221,8 @@ def _base(k, seed):
                  or re.search(r"(\w+) specialised None", str(why)))
             if not m:
                 raise
+            if "no value" in str(why) and (k.__name__, m.group(1)) not in ALWAYS_FLOAT:
+                raise Unnamed(str(why)) from why
             seed[names.index(m.group(1))] = (("fp32", None) if "no value" in str(why) else ("*fp32", "D")
                                              if "buffer" in str(why) else ("i32", "D"))
     fake, at = [], 0x100000
@@ -288,7 +302,71 @@ def test_every_class_tiled_kernel_reproduces_every_width_of_its_integers_or_is_r
     assert all(f"`{n}`" in doc for n in WIDE_REFUSED)
 
 
-# --- 3. the move's line -------------------------------------------------------------------------------------------
+# --- 3. the scalars that follow the operands' type -----------------------------------------------------------------
+def _following():
+    """{kernel: (its arguments for (operand type, scalar), the scalar's name)} of the kernels launched with a scalar
+    that is whole over whole numbers (`wrappers._number`, `wrappers._factor`) and a recipe other than `flat`."""
+    from nbxtensor._impl.ops import add, binary_strided as B
+
+    def ptr(i, d):
+        """The i-th pointer of a launch, over elements of type `d` (as a specialization spells it)."""
+        dtype, size = E.dtype_of("*" + d)
+        return E._Fake((i + 1) << 20, dtype, 4, size)
+
+    def shape(i):
+        """The i-th pointer, over int64 extents or strides."""
+        return ptr(i, "i64")
+    nd = {"BLOCK_SIZE": TILE, "NDIM": 3}
+
+    def two(d, s):
+        """Two strided operands and a factor."""
+        return (ptr(0, d), ptr(1, d), ptr(2, d), 4096, s, shape(3), shape(4), shape(5)), nd
+
+    def one(d, s):
+        """One strided operand and a scalar."""
+        return (ptr(0, d), ptr(1, d), 4096, s, shape(2), shape(3)), nd
+
+    def bias(d, s):
+        """A tensor, a bias of its last extent and a factor."""
+        return (ptr(0, d), ptr(1, d), ptr(2, d), 4096, 7, s), {"BLOCK_SIZE": TILE}
+    return {B.add_strided_nd_kernel: (two, "alpha"), B.sub_strided_nd_kernel: (two, "alpha"),
+            B.add_scalar_strided_nd_kernel: (one, "scalar"), B.mul_scalar_strided_nd_kernel: (one, "scalar"),
+            add.add_bias_broadcast_kernel: (bias, "alpha")}
+
+
+@pytest.mark.parametrize("dtype, value, kind", [
+    ("i64", 3, "i32"), ("i64", 1, "constexpr"), ("i64", 1 << 40, "i64"), ("i64", -3, "i32"), ("i32", 3, "i32"),
+    ("i32", 16, "i32"), ("fp32", 0.5, "fp32"), ("fp16", 1.0, "fp32")])
+def test_a_scalar_that_follows_the_operands_type_is_proven_whole_and_float(dtype, value, kind):
+    """The red (Devstral-Small-2-24B, the vision turn): "mul_scalar_strided_nd_kernel: the recipe gives no value for
+    integer scalar". Each kernel, its scalar whole (small, a multiple of 16, 1, past 2^31) or float: its variant is
+    synthesised at every count of the ladder in each of the recipe's layouts, and each launch is the same binary."""
+    for k, (launch, name) in _following().items():
+        args, kw = launch(dtype, value)
+        spec = _spec(k, args, kw)
+        names = [p[0] for p in _param_table(k)]
+        assert spec[names.index(name)][0] == kind, (k.__name__, spec)
+        launches = E.synthesise(k, spec, CANDS)
+        assert {ln.layout for ln in launches} == set(getattr(E.recipe_of(k), "layouts", E.LAYOUTS[:1])), k.__name__
+        assert len({ln.count for ln in launches}) == 5
+        for ln in launches:
+            E.check(k, spec, ln)
+            assert type(ln.args[name]) is type(value), (k.__name__, ln.args[name])
+
+
+def test_an_integer_a_strided_recipe_does_not_declare_is_still_refused_by_name(monkeypatch):
+    """The rule that found the red does not move: without `scalars`, the whole scalar is refused, and said."""
+    from nbxtensor._impl.ops import binary_strided as B
+    k = B.mul_scalar_strided_nd_kernel
+    bare = E.strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"})
+    assert bare.description == "strided_nd(n_elements, shape_ptr, {'x_ptr': 'x_stride_ptr'})"
+    monkeypatch.setattr(E, "recipe_of", lambda _k: bare)
+    args, kw = _following()[k][0]("i64", 3)
+    with pytest.raises(_errors.NotSynthesisable, match="no value for integer scalar"):
+        E.synthesise(k, _spec(k, args, kw), CANDS)
+
+
+# --- 4. the move's line -------------------------------------------------------------------------------------------
 LADDER = [(256, 2, 3), (512, 4, 3), (1024, 4, 3), (1024, 8, 3), (2048, 8, 3)]
 CLS = 65536
 
