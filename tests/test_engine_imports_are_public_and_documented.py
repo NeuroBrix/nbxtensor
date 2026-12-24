@@ -53,6 +53,14 @@ nt.__version__
 hasattr(nt, "a_name_of_a_later_version")
 getattr(nt, "a_name_of_a_later_version", None)
 
+inside = nbxtensor.memory
+again: object = inside
+again.stats()
+WHERE = "nbxtensor.memory.stats", "nbxtensor.memory", "nbxtensor.memory.paged_kv.PagedKVCache.append"
+
+def typed(cache: kv.PagedKVCache, *rest: nt.Tensor) -> nt.Tensor:
+    return cache
+
 def shadowed(nt):
     return nt._anything, [nt.nothing for nt in ()]
 
@@ -85,6 +93,18 @@ def test_uses_of_public_doors_pass(tmp_path):
     ("import nbxtensor as nt\nnt.Tensor._data", ("private", "nbxtensor", "_data")),
     ("import nbxtensor.host_ops as h\nmonkeypatch.setattr(h, '_view', None)",
      ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\ndef f(x: nt.host_ops.Callable): pass", ("missing_all", "nbxtensor.host_ops", "Callable")),
+    ("import nbxtensor as nt\ndef f(*, x: nt.Tensor._data = None): pass", ("private", "nbxtensor", "_data")),
+    ("import nbxtensor as nt\ndef f() -> nt.no_such_name: pass", ("missing_attr", "nbxtensor", "no_such_name")),
+    ("import nbxtensor as nt\nm = nt.host_ops\nm._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\nm: object = nt.host_ops\ndef f():\n    k = m\n    return k._view",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("import nbxtensor as nt\na, m = 1, nt.host_ops\nsetattr(m, '_view', a)",
+     ("private", "nbxtensor.host_ops", "_view")),
+    ("m = importlib.import_module('nbxtensor.host_ops')\nm._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module('nbxtensor.host_ops')._view", ("private", "nbxtensor.host_ops", "_view")),
+    ("importlib.import_module('nbxtensor.no_such_module')", ("missing_attr", "nbxtensor", "no_such_module")),
+    ("WHERE = 'nbxtensor.host_ops.no_such_name'", ("missing_attr", "nbxtensor.host_ops", "no_such_name")),
     ("importlib.import_module('nbxtensor._impl.ops.tiles')", ("private", "nbxtensor._impl.ops.tiles", "_impl")),
 ])
 def test_a_use_past_a_public_door_is_refused(tmp_path, source, wrong):

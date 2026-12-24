@@ -17,7 +17,7 @@ __all__ = [
 
 #: Intel's own driver (driver.c, `compileLevelZeroObjects`): a module is rebuilt once with 256 registers a thread when
 #: its build fails, or when its kernel spills past this many bytes, and no register mode was chosen
-GRF_RETRY_FLAG, SPILL_RETRY_BYTES = "-cl-intel-256-GRF-per-thread", 1000
+_GRF_RETRY_FLAG, _SPILL_RETRY_BYTES = "-cl-intel-256-GRF-per-thread", 1000
 
 
 class LevelZeroDriver(ModuleDriver):
@@ -129,7 +129,7 @@ class LevelZeroDriver(ModuleDriver):
             built = self.rt.build_module(binary, build_flags)
             grf_chosen = "GRF" in build_flags
             if built.result != 0 and not grf_chosen:
-                built = self.rt.build_module(binary, f"{build_flags} {GRF_RETRY_FLAG}".strip())
+                built = self.rt.build_module(binary, f"{build_flags} {_GRF_RETRY_FLAG}".strip())
                 grf_chosen = True
             if built.result != 0:
                 raise IntelDeviceError(f"NeuroBrix launcher: zeModuleCreate failed ({result_name(built.result)}) for "
@@ -137,8 +137,8 @@ class LevelZeroDriver(ModuleDriver):
                                        built.log.strip(), device=self.rt.current_device)
             mod = built.module
             k, props = self._kernel(mod, name)
-            if props.spill_bytes > SPILL_RETRY_BYTES and not grf_chosen:
-                rebuilt = self.rt.build_module(binary, f"{build_flags} {GRF_RETRY_FLAG}".strip())
+            if props.spill_bytes > _SPILL_RETRY_BYTES and not grf_chosen:
+                rebuilt = self.rt.build_module(binary, f"{build_flags} {_GRF_RETRY_FLAG}".strip())
                 if rebuilt.result == 0:           # the rebuilt module replaces the spilling one, its kernel with it
                     self._check(self.rt.destroy_kernel(k), "zeKernelDestroy")
                     self._check(self.rt.destroy_module(mod), "zeModuleDestroy")

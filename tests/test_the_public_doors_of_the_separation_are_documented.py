@@ -44,7 +44,7 @@ def test_a_lot_two_name_is_in_the_api_with_its_docstring(module, name):
 LOT3 = [("nbxtensor.nn.functional", "tile_starts"), ("nbxtensor.memory.host", "set_mmap_threshold"),
         ("nbxtensor.memory.host", "set_huge_pages"), ("nbxtensor.memory.host", "HostSwitchAlreadySet"),
         ("nbxtensor.memory.parked", "ParkedTensor"), ("nbxtensor.memory.parked", "AlreadyUploaded"),
-        ("nbxtensor._impl.ops.inplace", "unary_"), ("nbxtensor.memory.prefetch", "LayerPrefetcher"),
+        ("nbxtensor.memory.prefetch", "LayerPrefetcher"),
         ("nbxtensor.memory.block_ratchet", "BlockRatchet"), ("nbxtensor.io.safetensors", "load_into_arenas")]
 
 

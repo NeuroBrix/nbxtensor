@@ -123,6 +123,7 @@ MADE_OF = ("nbxtensor.memory.guarded", "nbxtensor.backend.runtime", "nbxtensor.m
            "nbxtensor.memory.vmm", "nbxtensor.memory.metal")
 
 __all__ = [
+    "MADE_OF",
     "UNIT",
     "place",
     "guard_kind",

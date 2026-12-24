@@ -1,7 +1,8 @@
 """Contract helper: every use an application's source makes of `nbxtensor` goes through a public door.
 
 A use is a name imported (`from nbxtensor.a import x`), a name read, written or patched on an imported module
-(`nbxtensor.a.x`, `nt.x`, `setattr(nt, "x", ...)`), or a module's path in a string (`import_module("nbxtensor.a")`).
+(`nbxtensor.a.x`, `nt.x`, `setattr(nt, "x", ...)`, and the same through a name assigned from a module, `m = nt.a`), or
+a path in a string (`import_module("nbxtensor.a")`, `"nbxtensor.a.x"`), which must lead to something.
 Its door is the module's `__all__`, or a public submodule's own name. A part that starts with one underscore
 (`nbxtensor._impl`, `launcher._x`) is the library's inside, refused wherever it is written. That every name of an
 `__all__` is documented is the library's own test (`tests/test_every_exported_name_is_documented.py`)."""
@@ -87,6 +88,16 @@ class _File:
             return self._wrong("missing_attr", line, path, "", "no such module")
         return _Module(path, module)
 
+    def text(self, line: int, path: str) -> None:
+        """Check a path written in a string: a module, or a name of one and what that name holds."""
+        parts = path.split(".")
+        held = next(n for n in range(len(parts), 0, -1) if n == 1 or _import(".".join(parts[:n])))
+        owner = None if held < len(parts) and any(map(_private, parts)) else self.path(line, ".".join(parts[:held]))
+        if owner is None:
+            self.path(line, path)
+        elif held < len(parts):
+            self.member(line, owner, parts[held])
+
     def scope(self, node: ast.AST, outer: Dict[str, Optional[_Module]]) -> None:
         """Check the uses of one scope (a file, a class, a function, a comprehension), then of the scopes inside it."""
         body = list(_own_nodes(node))
@@ -101,6 +112,7 @@ class _File:
                 self._bind_import(n, bound)
             elif isinstance(n, ast.ImportFrom) and not n.level and _in_library(n.module or ""):
                 self._bind_from(n, bound)
+        self._bind_assigned(body, outer, bound)
         seen = {**outer, **bound}
         read = set()                                                          # inner links of a chain already followed
         for n in body:
@@ -109,8 +121,7 @@ class _File:
             elif isinstance(n, ast.Call):
                 self._named_by_string(n, seen)
             elif isinstance(n, ast.Constant) and isinstance(n.value, str) and _library_path(n.value):
-                if any(map(_private, n.value.split("."))):
-                    self.path(n.lineno, n.value)
+                self.text(n.lineno, n.value)
         for n in body:
             if isinstance(n, (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)):
                 self.scope(n, outer if isinstance(node, ast.ClassDef) else seen)
@@ -131,6 +142,31 @@ class _File:
             if alias.name != "*":
                 bound[alias.asname or alias.name] = self.member(node.lineno, owner, alias.name)
 
+    def _bind_assigned(self, body: List[ast.AST], outer, bound: Dict[str, Optional[_Module]]) -> None:
+        """`m = nt.a`, `m: T = nt.a`, `(m := nt.a)`, `m, n = nt.a, nt.b`: `m` is the module, and an alias of it too."""
+        pairs = []
+        for n in body:
+            targets = n.targets if isinstance(n, ast.Assign) else [getattr(n, "target", None)]
+            for target in targets if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) else ():
+                if isinstance(target, ast.Tuple) and isinstance(n.value, ast.Tuple):
+                    pairs += zip(target.elts, n.value.elts)
+                else:
+                    pairs.append((target, n.value))
+        pairs = [(target.id, value) for target, value in pairs if isinstance(target, ast.Name)]
+        for _ in pairs:                                                         # an alias of an alias, in any order
+            held = {name: module for name, value in pairs if (module := self._module(value, {**outer, **bound}))}
+            if all(bound.get(name) == module for name, module in held.items()):
+                break
+            bound.update(held)
+
+    def _module(self, node: Optional[ast.AST], seen) -> Optional[_Module]:
+        """The library module an expression `x.a.b` is, None when it is none; its uses are filed by `_chain`."""
+        at, names = self._links(node, seen)
+        for link in names:
+            value = getattr(at.module, link, None) if at else None
+            at = _Module(f"{at.path}.{link}", value) if isinstance(value, types.ModuleType) else None
+        return at
+
     def _links(self, node: ast.AST, seen, read=None) -> Tuple[Optional[_Module], List[str]]:
         """The library module a chain `x.a.b` starts from (None when `x` is none), and its attributes in order."""
         names: List[str] = []
@@ -139,6 +175,10 @@ class _File:
             node = node.value
             if read is not None:
                 read.add(id(node))
+        if isinstance(node, ast.Call) and _called(node) == "import_module" and node.args:
+            path = getattr(node.args[0], "value", None)                         # the string itself is filed by `text`
+            module = _import(path) if isinstance(path, str) and _in_library(path) else None
+            return (_Module(path, module) if module else None), names
         return (seen.get(node.id) if isinstance(node, ast.Name) else None), names
 
     def _chain(self, node: ast.Attribute, seen, read) -> None:
@@ -156,19 +196,21 @@ class _File:
 
     def _named_by_string(self, node: ast.Call, seen) -> None:
         """Check `setattr(module, "name", ...)` and its like, `monkeypatch.setattr` and `patch.object` included."""
-        called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        called = _called(node)
         if called not in _BY_STRING or len(node.args) < 2:
             return
         name = node.args[1]
         if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
             return
-        at, names = self._links(node.args[0], seen)
-        for link in names:                                                      # its own uses are filed by `_chain`
-            value = getattr(at.module, link, None) if at else None
-            at = _Module(f"{at.path}.{link}", value) if isinstance(value, types.ModuleType) else None
+        at = self._module(node.args[0], seen)
         if at is not None:
             probe = called == "hasattr" or (called == "getattr" and len(node.args) > 2)
             self.member(node.lineno, at, name.value, probe=probe)
+
+
+def _called(node: ast.Call) -> str:
+    """The last name of what a call calls: `import_module` of `importlib.import_module(...)`."""
+    return getattr(node.func, "attr", getattr(node.func, "id", ""))
 
 
 def _in_library(path: str) -> bool:
@@ -183,7 +225,7 @@ def _library_path(text: str) -> bool:
 
 def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
     """The nodes a scope evaluates itself: a scope inside it is given, not entered, but for what is evaluated outside
-    it (decorators, defaults, bases)."""
+    it (decorators, defaults, annotations, bases)."""
     inner = (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)
     if isinstance(scope, ast.Lambda):
         todo = [scope.body]
@@ -196,7 +238,10 @@ def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
         yield node
         if isinstance(node, inner):
             if isinstance(node, _FUNCTIONS):
-                todo += [d for d in (*node.args.defaults, *node.args.kw_defaults) if d]
+                a = node.args
+                taken = (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg)
+                todo += [d for d in (*a.defaults, *a.kw_defaults, getattr(node, "returns", None)) if d]
+                todo += [x.annotation for x in taken if x and x.annotation]
             if isinstance(node, ast.ClassDef):
                 todo += [*node.bases, *(k.value for k in node.keywords)]
             todo += getattr(node, "decorator_list", ())

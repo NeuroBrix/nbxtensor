@@ -90,4 +90,5 @@ def tracebacks() -> bool:
     return _TRACEBACKS[0]
 
 
-__all__ = ["LogLevelRefused", "configure", "env_level", "resolve", "set_level", "tracebacks", "verbosity"]
+__all__ = ["ENV", "LEVELS", "LogLevelRefused", "configure", "env_level", "resolve",
+           "set_level", "tracebacks", "verbosity"]

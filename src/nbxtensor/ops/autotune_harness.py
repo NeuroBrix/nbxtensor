@@ -38,7 +38,8 @@ from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.errors import KeyTooLargeForClass
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 
-__all__ = ["NP_DTYPES", "INTEGRAL", "Synth", "ArgSpec", "draw", "spec", "upload", "KeyTooLargeForClass", "Room",
+__all__ = ["CONTRACT_HALF_FAMILIES", "NP_DTYPES", "INTEGRAL", "Synth", "ArgSpec", "draw", "spec", "upload",
+           "KeyTooLargeForClass", "Room",
            "shortest_row", "gemm_rows", "key_operands", "synthesize", "launch_oracle", "LaunchUnderTest",
            "launch_and_measure", "unit_runs", "fused_moe_unit_runs", "time_launch", "witness_ms", "candidate_configs",
            "stored_config", "config_dict",

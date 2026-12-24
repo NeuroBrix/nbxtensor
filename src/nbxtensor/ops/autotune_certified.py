@@ -35,7 +35,8 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 import logging
 from nbxtensor.errors import UnreadableKey, KeyNotCertified
 
-__all__ = ["FORMAT", "BITS_EPOCH", "format_for", "document_text", "write_document", "restamp", "enabled", "active_profile", "directory", "file_for",
+__all__ = ["proof_records_clock", "FORMAT", "BITS_EPOCH", "format_for", "document_text", "write_document", "restamp",
+           "enabled", "active_profile", "directory", "file_for",
            "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
            "parse_key", "describe_key", "proof_memory_gb", "refused_path", "read_refused", "size_refused",
            "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",

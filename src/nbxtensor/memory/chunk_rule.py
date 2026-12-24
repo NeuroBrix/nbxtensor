@@ -44,7 +44,7 @@ from typing import Dict, Optional, Tuple
 import yaml
 
 _RULE_FILE = Path(__file__).with_name("chunk_rule.yml")
-MiB = 1 << 20
+_MIB = 1 << 20
 _GiB = 1 << 30
 
 
@@ -93,8 +93,8 @@ def bound_bytes(trace: str, room_bytes: int) -> int:
             blocks_at_peak = sum(1 for k, n in sizes.values() if k == "M" and n > POOL_SMALL_BYTES)
     slack = int(room_bytes) - peak
     if slack <= 0:
-        raise RoomTooSmall(f"the class's reference run {trace} peaks at {peak // MiB} MiB live, at or over the room "
-                           f"this card leaves ({int(room_bytes) // MiB} MiB)")
+        raise RoomTooSmall(f"the class's reference run {trace} peaks at {peak // _MIB} MiB live, at or over the room "
+                           f"this card leaves ({int(room_bytes) // _MIB} MiB)")
     return slack // (2 * (blocks_at_peak + 1) + 1)
 
 
@@ -118,9 +118,9 @@ def rule_chunk_bytes(card_bytes: int, granularity: int, room_bytes: int, archite
             print(f"[chunk rule] {exc}: the rule does not answer on this card as it stands; this run takes the driver "
                   f"segments, and nothing is kept", file=__import__("sys").stderr)
         return ThisRunOnly(0)
-    fit = [mb for mb, s in grid.items() if mb > 0 and s < grid[0] and (mb * MiB) % int(granularity) == 0
-           and mb * MiB <= bound]
-    return max(fit) * MiB if fit else None
+    fit = [mb for mb, s in grid.items() if mb > 0 and s < grid[0] and (mb * _MIB) % int(granularity) == 0
+           and mb * _MIB <= bound]
+    return max(fit) * _MIB if fit else None
 
 
 def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
@@ -145,8 +145,8 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]:
     others = max(0, int(total_b) - int(free_b) - DeviceAllocator._cuda_live_bytes.get(device, 0) - context)
     if others and ("others", device) not in _SAID:
         _SAID.add(("others", device))
-        print(f"[chunk rule] device {device}: another process holds about {others // MiB} MiB of this card; the room "
-              f"is the card's own (total {int(total_b) // MiB} MiB less its runtime context {context // MiB} MiB)",
+        print(f"[chunk rule] device {device}: another process holds about {others // _MIB} MiB of this card; the room "
+              f"is the card's own (total {int(total_b) // _MIB} MiB less its runtime context {context // _MIB} MiB)",
               file=__import__("sys").stderr)
     return rule_chunk_bytes(card_bytes, gran, int(total_b) - context, architecture)
 
@@ -161,7 +161,7 @@ def _context_bytes(profile: dict) -> int:
         raise RuntimeError("ZERO FALLBACK: the chunk rule answers this card's class, and its device file states no "
                            "measured memory.runtime_context_mb (" + ("null" if "runtime_context_mb" in memory else
                            "absent") + "): the figure is added at its source, measured on a card of the class")
-    return int(stated) * MiB
+    return int(stated) * _MIB
 
 __all__ = [
     "ThisRunOnly",

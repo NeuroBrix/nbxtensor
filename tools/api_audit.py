@@ -18,12 +18,13 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib
+import inspect
 import pathlib
 import re
 import sys
 import types
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "nbxtensor"
@@ -114,32 +115,119 @@ def _modules_named(line: str, modules: Set[str]) -> Set[str]:
     return out
 
 
-def documented(text: Optional[str] = None) -> Dict[str, Set[str]]:
-    """module -> the names docs/API.md documents for it: the words of the code blocks under a line that opens the
-    module's part (a heading, or a line starting with the module's path between backquotes, or a `# nbxtensor.<module>`
-    comment inside a block), and a name written with its whole path anywhere in a block."""
+def _code(line: str) -> str:
+    """A line of a code block without its comment, its strings emptied."""
+    return re.sub(r"\"[^\"]*\"|'[^']*'", '""', line).partition("#")[0].rstrip()
+
+
+def _declared(code: str, modules: Set[str]) -> Set[str]:
+    """The names one line of code, outside any bracket, is an entry of: the one a `def` or a `class` declares, the ones
+    it calls, assigns, annotates or lists at its left margin, and the ones it reaches through one of `modules` (by its
+    path, its last part, `nt` or `F`). A parameter, a default, an annotation, a value and a method are no entry."""
+    header = re.match(r"(async def|def|class)\s+(\w+)", code)
+    if header:
+        return {header[2]}
+    if re.match(r"\s+(def|class|async def|@)|(from|import)\s", code):
+        return set()
+    aliases = {"nt", "F", *modules, *(m.rpartition(".")[2] for m in modules)}
+    out = {name for owner, name in re.findall(r"(?<![\w.])([A-Za-z_][\w.]*)\.(\w+)", code) if owner in aliases}
+    if code[:1].isspace():
+        return out
+    outside, depth = "", 0
+    for c in code:
+        depth -= c in ")]}"
+        outside += c if depth <= 0 and c not in ")]}" else ""
+        depth += c in "([{"
+    left = re.split(r"->|:(?!:)|(?<![=!<>])=(?!=)", outside)[0]
+    return out | set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)(?![\w.])", left))
+
+
+def _api_lines(text: Optional[str]) -> Iterator[Tuple[int, Set[str], Optional[str], int]]:
+    """docs/API.md (or `text`) line by line: `(line number, the modules whose part it stands in, its code, the brackets
+    open before it)`; the code is None on the line that opens a part. A part opens at a heading, at a line starting with
+    a module's path between backquotes, or at a `# nbxtensor.<module>` comment inside a block; the prose is skipped."""
     text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
     modules = {dotted for dotted, _ in _public_modules()}
-    names: Dict[str, Set[str]] = {}
     current: Set[str] = set()
-    fenced = False
-    for line in text.splitlines():
+    fenced, depth = False, 0
+    for number, line in enumerate(text.splitlines(), 1):
         if line.startswith("```"):
-            fenced = not fenced
+            fenced, depth = not fenced, 0
         elif not fenced:
             if re.match(r"#+ |`nbxtensor[\w.]*`", line):
                 current = _modules_named(line, modules)
-                for module in current:
-                    names.setdefault(module, set())
+                yield number, current, None, 0
         else:
             if line.startswith("# nbxtensor"):
                 current = _modules_named(line, modules)
-            for module in current:
-                names.setdefault(module, set()).update(re.findall(r"[A-Za-z_]\w*", line))
-            for path in re.findall(r"nbxtensor(?:\.\w+)+", line):
-                module, _, name = path.rpartition(".")
-                names.setdefault(module, set()).add(name)
+                yield number, current, None, 0
+            code = _code(line)
+            yield number, current, code, depth
+            depth = max(0, depth + sum(c in "([{" for c in code) - sum(c in ")]}" for c in code))
+
+
+def documented(text: Optional[str] = None) -> Dict[str, Set[str]]:
+    """module -> the names docs/API.md documents for it: the entries (`_declared`) of the code blocks of its part, and a
+    name written with its whole path in a block's code. A word of a comment, of a string or of a signature's parameters
+    is no entry."""
+    names: Dict[str, Set[str]] = {}
+    for _, current, code, depth in _api_lines(text):
+        for module in current:
+            names.setdefault(module, set()).update(_declared(code, current) if code and depth == 0 else ())
+        for path in re.findall(r"nbxtensor(?:\.\w+)+", code or ""):
+            module, _, name = path.rpartition(".")
+            names.setdefault(module, set()).add(name)
     return names
+
+
+def _parameters(entry: str) -> Optional[List[str]]:
+    """The parameters of a `def` entry, stars kept, the private ones (`_name`) left out: those only the tests pass. None
+    when the entry writes `...` for a part of them; an entry Python cannot read raises SyntaxError."""
+    if re.search(r"[(,]\s*\.\.\.\s*\)", entry):
+        return None
+    a = ast.parse(re.sub(r"->.*", "", entry).rstrip(": ") + ": pass").body[0].args
+    names = ([("", x.arg) for x in a.posonlyargs + a.args] + ([("*", a.vararg.arg)] if a.vararg else [])
+             + [("", x.arg) for x in a.kwonlyargs] + ([("**", a.kwarg.arg)] if a.kwarg else []))
+    return [stars + name for stars, name in names if not name.startswith("_")]
+
+
+def differing_signatures(text: Optional[str] = None) -> List[str]:
+    """The functions whose entry in docs/API.md does not list the parameters the code takes, in the code's order
+    (`<line>: <module>.<name>: documented (...), the code takes (...)`). A function that only forwards what it is given
+    is documented by the parameters of the one it calls."""
+    out: List[str] = []
+    entry, start = "", 0
+    for number, current, code, depth in _api_lines(text):
+        if code is None:
+            continue
+        if depth:
+            entry += f" {code.strip()}" if entry else ""
+        else:
+            entry, start = (code, number) if code.startswith("def ") else ("", number)
+        name = re.match(r"def (\w+)\(", entry)
+        if not name or sum(c in "([{" for c in entry) > sum(c in ")]}" for c in entry):
+            continue
+        differs = None
+        for module in sorted(current):
+            function = getattr(importlib.import_module(module), name[1], None)
+            if not callable(function):
+                continue
+            try:
+                said = _parameters(entry)
+            except SyntaxError:
+                differs = f"{start}: {module}.{name[1]}: its entry is not a signature Python reads"
+                break
+            stars = {inspect.Parameter.VAR_POSITIONAL: "*", inspect.Parameter.VAR_KEYWORD: "**"}
+            takes = [stars.get(p.kind, "") + p.name for p in inspect.signature(function).parameters.values()
+                     if not p.name.startswith("_")]
+            if said is None or said == takes or takes == ["*args", "**kwargs"]:
+                differs = None
+                break
+            differs = (f"{start}: {module}.{name[1]}: documented ({', '.join(said)}), the code takes "
+                       f"({', '.join(takes)})")
+        out += [differs] if differs else []
+        entry = ""
+    return out
 
 
 def exported() -> Dict[str, List[str]]:
@@ -172,12 +260,40 @@ def undocumented(text: Optional[str] = None) -> List[str]:
     return out
 
 
+def _constants(body) -> List[str]:
+    """The public names a module's own statements assign, those under an `if`, a `try` or a `with` included."""
+    out: List[str] = []
+    for node in body:
+        targets = list(getattr(node, "targets", ())) if isinstance(node, ast.Assign) else []
+        targets += [node.target] if isinstance(node, ast.AnnAssign) else []
+        while targets:
+            target, *targets = targets
+            if isinstance(target, (ast.Tuple, ast.List)):
+                targets = [*target.elts, *targets]
+            elif isinstance(target, ast.Name) and not target.id.startswith("_"):
+                out.append(target.id)
+        if isinstance(node, (ast.If, ast.Try, ast.With)):
+            for part in ("body", "orelse", "finalbody"):
+                out += _constants(getattr(node, part, ()))
+            for handler in getattr(node, "handlers", ()):
+                out += _constants(handler.body)
+    return out
+
+
 def not_exported() -> List[str]:
-    """The public functions and classes (`<module>.<name>`) their module defines and leaves out of its `__all__`: such a
-    name is exported and documented, or written with an underscore."""
+    """The public functions, classes and constants (`<module>.<name>`) their module defines and leaves out of its
+    `__all__`: such a name is exported and documented, or written with an underscore."""
     exports = exported()
-    return [f"{dotted}.{name}" for dotted, path in _public_modules()
-            for name, _ in _defined(ast.parse(path.read_text(encoding="utf-8"))) if name not in exports[dotted]]
+    out = []
+    for dotted, path in _public_modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported = {alias.asname or alias.name
+                    for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
+                    for alias in node.names}
+        names = dict.fromkeys([name for name, _ in _defined(tree)]
+                              + [name for name in _constants(tree.body) if name not in imported])
+        out += [f"{dotted}.{name}" for name in names if name not in exports[dotted]]
+    return out
 
 
 def _api_called() -> Set[str]:

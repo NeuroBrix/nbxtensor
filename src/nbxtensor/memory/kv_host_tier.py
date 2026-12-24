@@ -224,6 +224,8 @@ class PrefixIndex:
         return c
 
 __all__ = [
+    "DEVICE",
+    "HOST",
     "HostPagePool",
     "sequence_pages",
     "host_tier_pages",
