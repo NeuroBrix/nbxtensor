@@ -1506,8 +1506,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     and the whole weight copied when `addmv_wrapper` copies it (`operand_layout.a_few_rows_copy`: a row-major weight,
     not a pre-transposed one nor a single row or column in one run) - each freed once copied into the output's row,
     then an epilogue's output beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row
-    or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of another shape is refused
-    by name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as the wrapper).
+    or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias
+    of another shape is refused by name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as
+    the wrapper).
     `contract_half`: the store width the caller passes `addmm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous

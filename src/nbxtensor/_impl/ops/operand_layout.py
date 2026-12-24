@@ -122,8 +122,8 @@ def repeats_inside(shape: Sequence[int], strides: Sequence[int]) -> bool:
 def a_few_rows_copy(op: str, shape: Sequence[int], strides: Sequence[int]) -> bool:
     """Whether the product `op` ("mm" or "addmm") of a few rows by the matrix `shape` [K, N] copies it: each row is a
     GEMV by its transpose, read where it lies when that transpose is row-major (the step of an axis of one element does
-    not count), and by `mm` as soon as K is walked one by one (`linalg_wrappers.mv_wrapper`; `addmv_wrapper` asks for the
-    whole of it)."""
+    not count), and by `mm` as soon as K is walked one by one (`linalg_wrappers.mv_wrapper`; `addmv_wrapper` asks for
+    the whole of it)."""
     return not ((op != "addmm" and int(strides[0]) == 1) or is_contiguous(tuple(shape)[::-1], tuple(strides)[::-1]))
 
 
@@ -146,9 +146,9 @@ def _right(name: str) -> int:
 
 def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) -> int:
     """How many times a product by a matrix copies it. `linalg_wrappers.mm` and `addmm` walk it by its strides, but for a
-    repeated row or column, and for the product of a few rows, whose rows are GEMVs (`a_few_rows_copy`). How many rows is
-    `launch_keys.gemv_takes`' for an `mm`, 4 for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid
-    row-major once for all of them. A linear's weight is turned first."""
+    repeated row or column, and for the product of a few rows, whose rows are GEMVs (`a_few_rows_copy`). How many rows
+    is `launch_keys.gemv_takes`' for an `mm`, 4 for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices,
+    laid row-major once for all of them. A linear's weight is turned first."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops import launch_keys
     left, right = operands[_right(name) - 1], operands[_right(name)]

@@ -1,7 +1,7 @@
-"""`mm_cost` and `addmm_cost` announce, byte for byte and in order, what `mm` and `addmm` ask the allocator for, for every
-layout of the matrix `b` [K, N]: row-major, transposed, a row or a column shown several times, cut out of a wider one, and
-K = 1, N = 1 or both (the step of an axis of one element being anything, 0 included), at one row, a few (GEMVs) and many
-(the GEMM); `copied_operands` names `b` exactly when it is copied.
+"""`mm_cost` and `addmm_cost` announce, byte for byte and in order, what `mm` and `addmm` ask the allocator for, for
+every layout of the matrix `b` [K, N]: row-major, transposed, a row or a column shown several times, cut out of a wider
+one, and K = 1, N = 1 or both (the step of an axis of one element being anything, 0 included), at one row, a few (GEMVs)
+and many (the GEMM); `copied_operands` names `b` exactly when it is copied.
 
 On the host, with no card: the operands are host tensors, the wrappers run whole, their kernels launch nothing, and each
 tensor they make is counted. On a device: the same cases against the allocator itself.
@@ -26,17 +26,20 @@ LAYOUTS = {
     "one row stretched, then transposed": ((1, 7), lambda t: t.expand(6, 7).t()),
     "rows cut": ((7, 9), lambda t: t.narrow(1, 0, 6)), "transposed rows cut": ((6, 9), lambda t: t.narrow(1, 0, 7).t()),
     "K=1": ((1, 6), lambda t: t), "K=1 transposed": ((6, 1), lambda t: t.t()),
-    "K=1 cut out of a column": ((6, 3), lambda t: t.narrow(1, 0, 1).t()), "K=1 stretched": ((1, 1), lambda t: t.expand(1, 6)),
+    "K=1 cut out of a column": ((6, 3), lambda t: t.narrow(1, 0, 1).t()),
+    "K=1 stretched": ((1, 1), lambda t: t.expand(1, 6)),
     "N=1": ((7, 1), lambda t: t), "N=1 transposed": ((1, 7), lambda t: t.t()),
     "N=1 cut out of a row": ((7, 3), lambda t: t.narrow(1, 0, 1)), "N=1 stretched": ((1, 1), lambda t: t.expand(7, 1)),
     "K=1 N=1": ((1, 1), lambda t: t),
-    "K=1 made of a vector": ((6,), lambda t: t.expand(1, 6)), "N=1 made of a vector": ((7,), lambda t: t.expand(1, 7).t()),
+    "K=1 made of a vector": ((6,), lambda t: t.expand(1, 6)),
+    "N=1 made of a vector": ((7,), lambda t: t.expand(1, 7).t()),
 }
 #: the layouts the GEMV of a few rows reads where they lie: the transpose is row-major
 READ_BY_A_FEW_ROWS = {"transposed", "K=1", "K=1 transposed", "N=1", "N=1 transposed", "K=1 N=1",
                       "K=1 made of a vector", "N=1 made of a vector"}
 #: those `mm` reads there too, as K is walked one by one, and `addmm` copies
-K_ONE_BY_ONE = {"transposed rows cut", "one column stretched", "one row stretched, then transposed", "K=1 cut out of a column"}
+K_ONE_BY_ONE = {"transposed rows cut", "one column stretched", "one row stretched, then transposed",
+                "K=1 cut out of a column"}
 #: the layouts the GEMM lays out: a row or a column shown several times
 LAID_BY_MANY_ROWS = {name for name in LAYOUTS if "stretched" in name}
 ROWS = (1, 2, 4, 33)
@@ -84,8 +87,8 @@ class _Unlaunched:
 
 @pytest.fixture
 def made_on_the_host(monkeypatch):
-    """The byte sizes of the tensors the products make, their kernels launching nothing: `Tensor.contiguous`'s copies and
-    `empty`'s results, on the host."""
+    """The byte sizes of the tensors the products make, their kernels launching nothing: `Tensor.contiguous`'s copies
+    and `empty`'s results, on the host."""
     made = []
 
     def empty(shape, device=None, dtype=None):
@@ -133,7 +136,7 @@ def test_the_announced_bytes_are_those_the_product_makes(op, M, name, made_on_th
 def test_on_a_device_the_allocator_hands_out_the_announced_bytes(op, M, name, counted_allocations):
     operands = _operands(op, M, name, lambda x: Tensor.from_numpy(x).to_device(0))
     product = getattr(W, op)
-    product(*operands)                                       # a first launch may sweep its key: its buffers are not the op's
+    product(*operands)          # a first launch may sweep its key: its buffers are not the op's
     want = _announced(op, M, name, operands)
     sizes = counted_allocations()
     product(*operands)
