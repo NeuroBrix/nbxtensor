@@ -64,11 +64,11 @@ RELEASE_CHILD = textwrap.dedent("""
     DA._pool_enabled = True
     dev = DA.get_device()
     DA.free_device(DA.alloc_device(4096))        # one segment, wholly free, parked
-    parked = DA._POOL.cached.get(dev, 0)
+    parked = DA.pool_cached_bytes(dev)
     assert parked > 0, "nothing parked: the pool did not keep the freed segment"
     freed = DA.release_cached()                  # no device named: every device the pool holds
     assert freed == parked, f"release_cached() gave back {freed} of {parked} parked bytes"
-    assert DA._POOL.cached.get(dev, 0) == 0, "a segment stayed parked after release_cached()"
+    assert DA.pool_cached_bytes(dev) == 0, "a segment stayed parked after release_cached()"
     print("child done")
 """)
 

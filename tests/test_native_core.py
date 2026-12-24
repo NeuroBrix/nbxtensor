@@ -38,8 +38,8 @@ def test_segment_pool_uses_native_when_available():
     sp.add_free_segment(79, 0x200000, 0x200000, 0x100000)
     p1 = sp.take(79, 0x100000)
     assert p1 is not None
-    added = sp.release(p1)
-    assert added == 0x100000
+    assert sp.parked(79) == 0x100000
+    assert sp.park(79, sp.release(p1)) == sp.parked(79) == 0x200000
     assert sp.free_segments(79) == [(0x200000, 0x200000)]
     assert sp.drop_segment(79, 0x200000) == 0x200000
     if native is not None:

@@ -92,13 +92,15 @@ class SegmentPool:
         self._cls_free: Dict[Tuple[int, int], Dict[int, list]] = {}   # (device, class) -> {size: [ptr, ...]}
         self._cls_sizes: Dict[Tuple[int, int], list] = {}             # (device, class) -> sorted sizes
         self.alloc_size: Dict[int, int] = {}         # ptr -> the block's size, for the caller of the last take
-        self.cached: Dict[int, int] = {}             # device -> bytes parked in free blocks
-        self.cached_peak: Dict[int, int] = {}        # device -> peak of the above
+        self.cached: Dict[int, int] = {}             # device -> bytes parked in the free blocks of `free` (`parked`)
+        self.cached_peak: Dict[int, int] = {}        # device -> peak of `parked` seen by `park` (`parked_peak`)
         self.stats: Dict[str, int] = {"exact": 0, "fit": 0, "miss": 0, "slack_total": 0, "slack_max": 0,
                                       "flushes": 0, "flushed_bytes": 0, "evictions": 0, "evicted_bytes": 0}
         #: device -> its expandable ranges (`Range`), the large class's address space where the device maps chunks
         #: (`memory.vmm`); none: the large class grows by driver segments as the small one does
         self.ranges: Dict[int, List["Range"]] = {}
+        #: device -> its native pool, which keeps its own free bytes and its blocks in use: the native module serves
+        #: from it without a call here, so a count kept on this side alone would miss those blocks
         self._native: Dict[int, Any] = {}
         self._alloc_dev: Dict[int, Tuple[int, int]] = {}
 
@@ -166,7 +168,6 @@ class SegmentPool:
                 return None
             self.alloc_size[ptr] = want
             self._alloc_dev[ptr] = (dev, want)
-            self.cached[dev] = self.cached.get(dev, 0) - want
             st["fit"] += 1
             return ptr
         cls = SMALL if nbytes <= self.small else LARGE
@@ -229,7 +230,6 @@ class SegmentPool:
             sz = int(nbytes)
             np.register_segment(ptr, sz)
             np.release(ptr, sz)
-            self.cached[dev] = self.cached.get(dev, 0) + sz
             return
         cls = self.cls(request)
         self.blocks[ptr] = [int(nbytes), None, None, True, dev, cls]
@@ -237,14 +237,14 @@ class SegmentPool:
         self.cached[dev] = self.cached.get(dev, 0) + int(nbytes)
 
     def release(self, ptr: int) -> int:
-        """`ptr`'s block is free: merged with its free neighbours and indexed; returns the bytes it adds to the pool's
-        parked total (`cached` is the caller's to update, with its peak: `park`)."""
+        """`ptr`'s block is free: merged with its free neighbours and indexed; returns the bytes the caller
+        adds to the parked total (`park`): 0 for a block of a native pool, which has counted it itself."""
         entry = self._alloc_dev.pop(ptr, None)
         if entry is not None:
             dev, sz = entry
             self._native[dev].release(ptr, sz)
             self.on_block(ptr, None, dev)        # a free block of a native pool is in no per-pointer table
-            return sz
+            return 0
         blk = self.blocks[ptr]
         dev = blk[4]
         added = blk[0]
@@ -280,11 +280,42 @@ class SegmentPool:
 
     def park(self, dev: int, added: int) -> int:
         """`added` bytes more parked on `dev`; the new parked total (its peak kept)."""
-        cached = self.cached.get(dev, 0) + added
-        self.cached[dev] = cached
+        self.cached[dev] = self.cached.get(dev, 0) + added
+        cached = self.parked(dev)
         if cached > self.cached_peak.get(dev, 0):
             self.cached_peak[dev] = cached
         return cached
+
+    # -- the figures ---------------------------------------------------------------------------------------------------
+
+    def parked(self, dev: int) -> int:
+        """Bytes parked in the free blocks of `dev`, those of its native pool included."""
+        native = self._native.get(dev)
+        return self.cached.get(dev, 0) + (native.free_bytes if native is not None else 0)
+
+    def parked_peak(self, dev: int) -> int:
+        """The most bytes ever parked on `dev`, blocks the native module gave back by itself included."""
+        native = self._native.get(dev)
+        return max(self.cached_peak.get(dev, 0), native.peak_free_bytes if native is not None else 0)
+
+    def state_parked(self, totals: Dict[int, int]) -> Dict[int, int]:
+        """Make `parked` answer `totals` (0 for a device it does not name), whatever the native pools hold; returns the
+        table to put back in `cached` afterwards. For a run that stands in for a card's state."""
+        kept, self.cached = self.cached, {}
+        self.cached = {d: totals.get(d, 0) - self.parked(d) for d in set(totals) | set(self._native)}
+        return kept
+
+    def native_blocks(self, dev: Optional[int] = None) -> Dict[int, int]:
+        """{address: bytes} of the native pools' blocks in use on `dev` (None: every device), whoever took them."""
+        return {p: n for d, np in self._native.items() if dev is None or d == dev for p, n in np.served()}
+
+    def native_block_bytes(self, ptr: int) -> Optional[int]:
+        """The bytes of the native pools' block in use at `ptr`; None when there is none."""
+        for np in self._native.values():
+            size = np.served_size(ptr)
+            if size is not None:
+                return size
+        return None
 
     # -- segments ------------------------------------------------------------------------------------------------------
 
@@ -367,7 +398,8 @@ class SegmentPool:
                 break
             freed += to_driver(dev, p)
             st["evictions"] += 1
-        self.cached[dev] = max(0, self.cached.get(dev, 0) - freed)
+        if dev not in self._native:              # a native pool has counted its segments out itself
+            self.cached[dev] = max(0, self.cached.get(dev, 0) - freed)
         st["evicted_bytes"] += freed
         return freed
 
@@ -380,7 +412,8 @@ class SegmentPool:
             got = 0
             for p, _size in self.free_segments(d):
                 got += to_driver(d, p)
-            self.cached[d] = max(0, self.cached.get(d, 0) - got)
+            if d not in self._native:
+                self.cached[d] = max(0, self.cached.get(d, 0) - got)
             freed += got
         self.stats["flushed_bytes"] += freed
         return freed
@@ -388,7 +421,7 @@ class SegmentPool:
     def mapped_cached_bytes(self, dev: int) -> int:
         """Parked bytes on `dev` currently backed by physical device memory (excludes unmapped VMM range chunks)."""
         if not self.ranges.get(dev):
-            return self.cached.get(dev, 0)
+            return self.parked(dev)
         unmapped = 0
         for sz, ptrs in self.free.get(dev, {}).items():
             for ptr in ptrs:
@@ -402,7 +435,7 @@ class SegmentPool:
                             clo = r.base + i * r.chunk
                             mapped += min(hi, clo + r.chunk) - max(lo, clo)
                     unmapped += sz - mapped
-        return max(0, self.cached.get(dev, 0) - unmapped)
+        return max(0, self.parked(dev) - unmapped)
 
 
 # -- expandable ranges (R16) --------------------------------------------------------------------------------------------
