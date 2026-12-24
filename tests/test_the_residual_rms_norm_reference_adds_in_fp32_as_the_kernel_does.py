@@ -36,7 +36,7 @@ def _reference(monkeypatch, x, r, dtype="fp32", weight=None):
     monkeypatch.setattr(FO, "fused_residual_rms_norm", lambda *a, **k: (None, None))
     arrays = iter([x, r] + ([weight] if weight is not None else []))
     k = SimpleNamespace(key=(x.shape[0], x.shape[1], weight is not None), d=lambda i, default: dtype,
-                        room=SimpleNamespace(refuse=lambda *a: None), short=False, values=True,
+                        room=H.Room(), short=False, values=True,
                         arr=lambda shape, dt: next(arrays))
     _, oracle, _ = H._residual_rms_norm(k)[0:3]
     return oracle()

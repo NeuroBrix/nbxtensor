@@ -222,6 +222,16 @@ def test_the_rows_that_are_few_are_the_product_s_own_rule(monkeypatch, most):
         assert [copied_operands("aten::addmm", [_spec((48,), (1,)), left, right]) for right in (row_major, turned, cut)] == [few, (), few]
 
 
+@pytest.mark.parametrize("name, ahead", [("aten::mm", []), ("aten::addmm", [_spec((48,), (1,))])])
+def test_a_step_of_0_over_one_element_is_no_copy_of_the_right_operand(name, ahead):
+    """An axis of one element repeats nothing whatever its step; a row or a column shown several times is laid out."""
+    at = len(ahead) + 1
+    for right, copied in ((_spec((1, 48), (0, 1)), ()), (_spec((64, 1), (1, 0)), ()),
+                          (_spec((64, 48), (0, 1)), (at,)), (_spec((64, 48), (1, 0)), (at,))):
+        left = _spec((33, right.shape[0]), (right.shape[0], 1))
+        assert copied_operands(name, [*ahead, left, right]) == copied, right
+
+
 #: (the view's name, what is asked of the tensor, what its schema names)
 VIEWS = [("t", lambda x: x[0, :, 0].t(), {}), ("transpose", lambda x: x.transpose(1, -1), {"dim0": 1, "dim1": -1}),
          ("permute", lambda x: x.permute(2, 0, 3, 1), {"dims": [2, 0, -1, 1]}), ("narrow", lambda x: x.narrow(-1, 2, 3), {}),

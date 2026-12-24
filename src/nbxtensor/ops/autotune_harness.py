@@ -6,8 +6,9 @@ A certifier asks, for one autotune key of one kernel, which configuration to ser
 - `synthesize(qual, tuner, key, rng, ...)`: (call, oracle_fn, output argument) - a callable that runs the kernel's own
   wrapper on operands of the key's shapes and dtypes (so the wrapper forms the key itself), and a LAZY callable that
   computes the reference of the same operands (`oracles.fp64`). A key is drawn at the size that forms it: a GEMM at a
-  row count whose launch forms its bucket (`gemm_rows`), a padded-row class at the shortest row of the class where the
-  caller's capacity cannot hold its top (`Room`), an element-wise class at its floor likewise.
+  row count whose launch forms its bucket (`gemm_rows`), a padded-row class at the shortest row of the class, then at
+  its fewest rows, where the caller's capacity cannot hold its top (`Room`), an element-wise class at its floor
+  likewise.
 - `key_operands(qual, tuner, key)`: the (shape, dtype) of every operand and of the output that `synthesize` draws, read
   from the same key fields, for a caller that prices a key before any draw.
 - `LaunchUnderTest`: the intercepted launch, run once per candidate - its output poisoned (0xFF: NaN in every float
@@ -32,6 +33,7 @@ import numpy as np
 from nbxtensor.dtype import itemsize as _isz
 from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.ops import autotune_certified as C
+from nbxtensor.ops.autotune_bucket import LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, class_floor
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.errors import KeyTooLargeForClass
 from nbxtensor._impl.kernel_identity import name_of as _name_of
@@ -190,25 +192,32 @@ class Room:
         if asked > self.usable:
             raise KeyTooLargeForClass(asked, self.card, what, usable=self.usable)
 
-    def row_shape(self, rows: int, feat: int, in_dt: str, out_dt: str, what: str) -> Tuple[int, int]:
-        """The (rows, row length) a padded-row key is drawn at: the class's top where in and out fit, else its shortest
-        row (`shortest_row`); no length of the class fitting is refused."""
+    def row_shape(self, rows: int, feat: int, in_dt, out_dt: str, what: str, reduced: bool = False,
+                  ladder: Optional[str] = None) -> Tuple[int, int]:
+        """The (rows, row length) a padded-row key is drawn at, the first that fits: the class's top; its shortest row
+        (`shortest_row`) at the same rows; that row at the fewest rows of their class on `ladder`, the ladder the
+        kernel's launch reads (`autotune_bucket.class_floor`; None: the rows are exact and stay). Nothing fitting is
+        refused. `in_dt`: the dtype of the operand of that shape, or a tuple of them. A `reduced` row's output is one
+        value."""
         if self.card is None:
             return rows, feat
-        per = _isz.itemsize(_isz.from_autotune_key(in_dt)) + _isz.itemsize(_isz.from_autotune_key(out_dt))
-        if rows * feat * per <= self.usable:
+        size = lambda dt: _isz.itemsize(_isz.from_autotune_key(dt))  # noqa: E731
+        x, y = sum(size(dt) for dt in ((in_dt,) if isinstance(in_dt, str) else in_dt)), size(out_dt)
+        asked = lambda count, length: count * (length * x + (1 if reduced else length) * y)  # noqa: E731
+        if asked(rows, feat) <= self.usable:
             return rows, feat
         shortest = shortest_row(feat)
-        if shortest is None or rows * shortest * per > self.usable:
-            raise KeyTooLargeForClass(rows * feat * per, self.card, what)
-        return rows, int(shortest)
+        if shortest is not None:
+            for count in (rows,) if ladder is None else (rows, class_floor(ladder, rows)):
+                if asked(count, shortest) <= self.usable:
+                    return count, shortest
+        raise KeyTooLargeForClass(asked(rows, feat), self.card, what, usable=self.usable)
 
     def ew_count(self, top: int, dt: str, what: str) -> int:
         """The elements an element-wise class is drawn at: its top where the copy's in and out fit, else its floor
         (`autotune_bucket.class_floor`, the fewest that form it); a floor that does not fit is refused."""
         if self.card is None:
             return top
-        from nbxtensor.ops.autotune_bucket import class_floor
         per = 2 * _isz.itemsize(_isz.from_autotune_key(dt))
         if top * per <= self.usable:
             return top
@@ -476,8 +485,8 @@ def _flash(k):
 def _row_reduce(k):
     from nbxtensor._impl.ops import reduction_wrappers as RW
     x_dt = k.d(0, "fp32")
-    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
-    k.room.refuse([((rows, feat), x_dt), ((rows,), k.out_dt)], k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, k.out_dt, k.short, reduced=True,
+                                  ladder=REDUCE_ROWS)
     x = k.arr((rows, feat), x_dt)
     red = k.short.split(".", 1)[0]
     fn = {"mean": RW.mean_wrapper, "sum": RW.sum_wrapper, "amax": RW.amax_wrapper}[red]
@@ -523,7 +532,6 @@ def _align(k):
     """The class's (token, expert) pairs at its floor, routed uniformly over the key's experts, through the library's
     own `moe_align_block_size` (a key that names no block at the FMA kernel's block)."""
     from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size, MOE_BLOCK_M
-    from nbxtensor.ops.autotune_bucket import class_floor
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
     from nbxtensor.memory.allocator import DeviceAllocator
@@ -777,9 +785,8 @@ def _group_norm(k):
     uploaded once and the host keeps only the rows the reference reads (`oracles.fp64.oracle_rows`)."""
     from nbxtensor._impl.ops import norm_wrappers as NW
     x_dt = k.d(0, "fp32")
-    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, x_dt, k.short, ladder="M")
     has_w, has_b = bool(k.key[2]), bool(k.key[3])
-    k.room.refuse([((rows, feat), x_dt), ((rows, feat), x_dt)], k.short)
     x = k.arr((rows, feat), x_dt)
     w = k.arr((rows,), k.dts[2]) if has_w else None
     b = k.arr((rows,), k.dts[3]) if has_b else None
@@ -793,11 +800,11 @@ def _group_norm(k):
 def _row_norm(k):
     """The row norms through their wrappers (`native_layer_norm`, `rms_norm`) at the wrappers' own epsilon."""
     from nbxtensor._impl.ops import norm_wrappers as NW
-    rows, feat, has_w = int(k.key[0]), int(k.key[1]), bool(k.key[2])
-    ln = k.short == "layernorm.forward"
+    has_w, ln = bool(k.key[2]), k.short == "layernorm.forward"
     has_b = ln and has_w and bool(k.key[3])
     x_dt = k.d(0, "fp32")
-    k.room.refuse([((rows, feat), x_dt), ((rows, feat), k.out_dt)], k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, k.out_dt, k.short,
+                                  ladder=LAYER_NORM_ROWS if ln else RMS_NORM_ROWS)
     x = k.arr((rows, feat), x_dt)
     w = k.arr((feat,), k.dts[1]) if has_w else None
     b = k.arr((feat,), k.dts[2]) if has_b else None
@@ -816,10 +823,10 @@ def _residual_rms_norm(k):
     output, which only act after the norm."""
     from nbxtensor.dtype import parse_dtype
     from nbxtensor.fused_ops import fused_residual_rms_norm
-    rows, feat, has_w = int(k.key[0]), int(k.key[1]), bool(k.key[2])
-    x_dt = k.d(0, "fp32")
+    has_w, x_dt = bool(k.key[2]), k.d(0, "fp32")
     r_dt, w_dt, o_dt = k.d(1, x_dt), k.d(2, x_dt), k.d(3, x_dt)
-    k.room.refuse([((rows, feat), x_dt), ((rows, feat), r_dt), ((rows, feat), o_dt), ((rows, feat), r_dt)], k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), (x_dt, r_dt, r_dt), o_dt, k.short,
+                                  ladder=RMS_NORM_ROWS)
     x = k.arr((rows, feat), x_dt)
     r = k.arr((rows, feat), r_dt)
     w = k.arr((feat,), w_dt) if has_w else None
@@ -835,8 +842,8 @@ def _residual_rms_norm(k):
 def _softmax(k):
     from nbxtensor._impl.ops import attention_wrappers as AW
     log = bool(k.key[2])
-    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), k.d(0, "fp32"), k.out_dt, k.short)
-    k.room.refuse([((rows, feat), k.d(0, "fp32")), ((rows, feat), k.out_dt)], k.short)
+    rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), k.d(0, "fp32"), k.out_dt, k.short,
+                                  ladder=SOFTMAX_ROWS)
     x = k.arr((rows, feat), k.d(0, "fp32"))
     fn = AW.log_softmax if log else AW.softmax
     xd, oracle = upload(x), (F.softmax_oracle(F.oracle_rows(x), log) if k.values else None)

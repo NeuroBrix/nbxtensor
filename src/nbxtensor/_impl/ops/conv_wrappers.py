@@ -742,9 +742,9 @@ def conv2d_wrapper(
 
     Spatial band-streaming (P-SANA-4KPX-RUNTIME Step 1): when the output
     tensor would exceed `tiling_sizes.conv2d_band_bytes()` (`conv2d.band_bytes`), the wrapper
-    splits along the H output dimension and streams band-by-band. Each band
-    re-enters this same wrapper with a smaller H, so the recursion bottoms
-    out automatically. The full output stays allocated for downstream
+    runs it in the tiles of `tiling_sizes.conv2d_tiles`: cut in height, or in width when one
+    output row is over the budget. Each tile re-enters this same wrapper, strictly smaller, and
+    the result is the uncut convolution's. The full output stays allocated for downstream
     consumers.
 
     `contract_half`: the store width the caller decided for this convolution (`_conv_out_dtype`, True when its dtype
@@ -855,10 +855,7 @@ def conv2d_wrapper(
 
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
-    # 4 GiB), split along H and stream band-by-band. Halo handling mirrors
-    # tiled_conv2d: each band re-enters this same wrapper with
-    # a smaller H, so the recursion bottoms out on its own. The full output
-    # remains allocated for downstream consumers in the DAG.
+    # 4 GiB), it runs tile by tile (`tiling_sizes.conv2d_tiles`).
     # x.dtype returns a triton.language dtype; use x.nbx_dtype for the
     # DType used by dtype_size().
     out_nbx_dtype = out_dtype if isinstance(out_dtype, DType) else (x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
@@ -875,8 +872,8 @@ def conv2d_wrapper(
     # ~1800x gap. Route to the dedicated stencil kernel instead.
     _route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dil_h, dil_w, groups, out_nbx_dtype,
                               _ts.conv2d_band_bytes())
-    if out is not None and _route in ("depthwise", "band"):
-        raise RuntimeError(f"conv2d out=: the {_route} route writes its own result - refused")
+    if out is not None and _route == "depthwise":
+        raise RuntimeError("conv2d out=: the depthwise route writes its own result - refused")
     if _route == "depthwise":
         if _NBX_CONV2D_TRACE:
             _log.debug(f"[CONV2D] DEPTHWISE path (g={groups})")
@@ -885,16 +882,6 @@ def conv2d_wrapper(
             N, in_c, in_h, in_w, out_h, out_w,
             kh, kw, stride_h, stride_w, pad_h, pad_w,
             out_dtype,
-        )
-
-    if _route == "band":
-        if _NBX_CONV2D_TRACE:
-            _log.debug(f"[CONV2D] BAND-STREAM triggered (out > {_ts.conv2d_band_bytes()/1024/1024/1024:.1f}GiB)")
-        return _conv2d_band_streamed(
-            x_c.contiguous(), w_c, bias,
-            N, in_c, in_h, in_w, out_c, out_h, out_w,
-            kh, kw, stride_h, stride_w, pad_h, pad_w, dil_h, dil_w,
-            groups, out_dtype, out_dtype_bytes, contract_half,
         )
 
     if out is not None:
@@ -907,6 +894,16 @@ def conv2d_wrapper(
         output = out
     else:
         output = _nt.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype)
+
+    if _route == "band":
+        _axis, _tiles = _ts.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (stride_h, stride_w),
+                                         (pad_h, pad_w), (dil_h, dil_w), out_dtype_bytes, _ts.conv2d_band_bytes())
+        if _tiles:
+            if _NBX_CONV2D_TRACE:
+                _log.debug(f"[CONV2D] {len(_tiles)} tiles along axis {_axis} "
+                           f"(out > {_ts.conv2d_band_bytes()/1024/1024/1024:.1f}GiB)")
+            return _conv2d_band_streamed(x_c.contiguous(), w_c, bias, output, _axis, _tiles, (stride_h, stride_w),
+                                         (pad_h, pad_w), (dil_h, dil_w), groups, contract_half)
 
     unit_route = _lk.matrix_unit_conv_operands(x_c.nbx_dtype, w_c.nbx_dtype, N * out_h * out_w, out_c // groups, kh, kw)
     if unit_route is not None:
@@ -1029,60 +1026,19 @@ def _depthwise_conv2d_dispatch(
     return output
 
 
-def _conv2d_band_streamed(
-    x_c, w_c, bias,
-    N, in_c, IH, IW, out_c, out_h, out_w,
-    kh, kw, stride_h, stride_w, pad_h, pad_w, dil_h, dil_w,
-    groups, out_dtype, out_dtype_bytes, contract_half=False,
-):
-    """Band-streaming inner path for conv2d_wrapper. The full output tensor
-    is allocated up front (downstream consumers expect it whole); per band
-    we slice the input H, recurse into conv2d_wrapper for the band (which
-    falls back to the single-launch path because the band's output is now
-    small), and write the band slice back into the full output.
-
-    Halo on internal frontiers: each band's input slice is extended by
-    pad_h on the read side (clamped to image edges); the recursive
-    conv2d_wrapper call uses the original padding=(pad_h, pad_w), which
-    inserts pad_h zeros on internal frontiers - same engineering trade
-    used by `tiled_conv2d` for compiled mode (faint seam at
-    band frontiers, accepted as a follow-up halo-correctness workstream).
-    """
-    # The TilingEngine sizes each band (`conv2d.band_budget_divisor` of the threshold);
-    # the headroom covers transient input slice + kernel intermediate.
-    band_oh = _lk.conv2d_band_rows(N, out_c, out_h, out_w, out_dtype_bytes, _ts.conv2d_band_bytes())
-
-    output = _nt.empty((N, out_c, out_h, out_w), device=x_c.device, dtype=out_dtype)
-
-    for oh_start in range(0, out_h, band_oh):
-        oh_end = min(oh_start + band_oh, out_h)
-        ih_start = max(0, oh_start * stride_h - pad_h)
-        ih_end = min(IH, (oh_end - 1) * stride_h + dil_h * (kh - 1) + 1 - pad_h)
-        if ih_end <= ih_start:
-            continue
-        in_band = x_c[:, :, ih_start:ih_end, :]
-        # Recurse - band's out_h is now small enough to fall through to the
-        # single-launch path. bias is applied once at the end here (not
-        # per-band) to avoid double-add when the band path returns.
-        conv_band = conv2d_wrapper(
-            in_band, w_c, None,
-            stride=(stride_h, stride_w),
-            padding=(pad_h, pad_w),
-            dilation=(dil_h, dil_w),
-            groups=groups,
-            contract_half=contract_half,
-        )
-        actual_band_h = oh_end - oh_start
-        band_first_oh = ih_start // stride_h
-        local_offset = max(0, oh_start - band_first_oh)
-        actual_band_h = min(conv_band.shape[2] - local_offset, actual_band_h)
-        if actual_band_h <= 0:
-            continue
-        output[:, :, oh_start:oh_start + actual_band_h, :] = conv_band[:, :, local_offset:local_offset + actual_band_h, :]
-
+def _conv2d_band_streamed(x_c, w_c, bias, output, axis, tiles, stride, padding, dilation, groups, contract_half=False):
+    """`conv2d_wrapper` tile by tile into `output`, the whole result: each of `tiles` (`tiling_sizes.conv2d_tiles`)
+    along `axis` runs through `conv2d_wrapper` on the inputs it reads, at the convolution's own padding, and gives its
+    outputs past the `skip` leading ones, whose windows met zeros in place of the inputs before the tile. Every output
+    kept is computed on the window the uncut convolution reads. One tile's result is held at a time."""
+    for o0, o1, i0, i1, skip in tiles:
+        # the bias is added once, to the whole output
+        part = conv2d_wrapper(x_c.narrow(axis, i0, i1 - i0), w_c, None, stride=stride, padding=padding,
+                              dilation=dilation, groups=groups, contract_half=contract_half)
+        output.narrow(axis, o0, o1 - o0).copy_(part.narrow(axis, skip, o1 - o0))
+        del part
     if bias is not None:
         output = _conv_bias_inplace(output, bias)
-
     return output
 
 
@@ -1631,7 +1587,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     """`conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s): the operands narrowed to the narrowest of the
     pair when they differ (a copy each), the input made contiguous unless the implicit GEMM reads it where it lies, a
     weight not stored KRSC made contiguous, then the route - depthwise (a contiguous input, its output), band (the whole
-    output, each band's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
+    output, one tile's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
     on the matrix unit the input made contiguous and, for a caller's view, a dense result copied into it. The bias is
     added in place. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype`
     of the input's dtype under the store width `contract_half` the caller passes the wrapper, False the conservative
@@ -1660,37 +1616,30 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
         st.alloc("weight made contiguous", w.nbytes)
     out_dt = out_dtype or _conv_out_dtype(DType[x.dtype], contract_half).name
     out_bytes = N * out_c * out_h * out_w * dtype_size(DType[out_dt])
-    route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, DType[x.dtype],
+    route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, DType[out_dt],
                              _tsz.conv2d_band_bytes(), depthwise_enabled=depthwise_enabled)
     if route == "depthwise":
         if not is_contiguous(x.shape, x.strides):
             st.alloc("input made contiguous (depthwise)", x.nbytes)
         st.alloc("output", out_bytes, returned=True)
         return st.done(2 * N * out_c * out_h * out_w * kh * kw)
-    if route == "band":
-        if not is_contiguous(x.shape, x.strides):
-            x = C.Spec.contiguous(x.shape, x.dtype)
-            st.alloc("input made contiguous (bands)", x.nbytes)
-        st.alloc("output", out_bytes, returned=True)
-        band_oh = _lk.conv2d_band_rows(N, out_c, out_h, out_w, dtype_size(DType[x.dtype]), _tsz.conv2d_band_bytes())
-        worst = None
-        for oh_start in range(0, out_h, band_oh):
-            oh_end = min(oh_start + band_oh, out_h)
-            ih_start = max(0, oh_start * sh - ph)
-            ih_end = min(in_h, (oh_end - 1) * sh + dh * (kh - 1) + 1 - ph)
-            if ih_end <= ih_start:
-                continue
-            band = C.Spec((N, in_c, ih_end - ih_start, in_w), x.strides, x.dtype)
-            c = conv2d_cost(band, w, stride, padding, dilation, groups, False, out_dt, False, True, unit,
-                            depthwise_enabled)
-            if worst is None or c.peak_bytes > worst.peak_bytes:
-                worst = c
-        if worst is not None:
-            for i in st.nest(worst, "the largest band"):
-                st.free(i)                       # each band's result copied into the output, then dropped
-        return st.done(2 * N * out_c * out_h * out_w * kh * kw * (in_c // max(1, groups)))
     if not out_given:
         st.alloc("output", out_bytes, returned=True)
+    axis, tiles = 0, []
+    if route == "band":
+        axis, tiles = _tsz.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
+                                        dtype_size(DType[out_dt]), _tsz.conv2d_band_bytes())
+    if tiles:
+        if not is_contiguous(x.shape, x.strides):
+            x = C.Spec.contiguous(x.shape, x.dtype)
+            st.alloc("input made contiguous (tiles)", x.nbytes)
+        reads = dict.fromkeys((i1 - i0, in_w) if axis == 2 else (in_h, i1 - i0) for _o0, _o1, i0, i1, _skip in tiles)
+        worst = max((conv2d_cost(C.Spec((N, in_c, *hw), x.strides, x.dtype), w, stride, padding, dilation, groups,
+                                 False, out_dt, False, True, unit, depthwise_enabled) for hw in reads),
+                    key=lambda c: c.peak_bytes)
+        for i in st.nest(worst, "the largest tile"):
+            st.free(i)                       # each tile's result copied into the output, then dropped
+        return st.done(2 * N * out_c * out_h * out_w * kh * kw * (in_c // max(1, groups)))
     if _lk.matrix_unit_conv_operands(DType[x.dtype], DType[w.dtype], N * out_h * out_w, out_c // max(1, groups),
                                      kh, kw, unit) is not None:
         if not is_contiguous(x.shape, x.strides):
