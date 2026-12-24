@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from nbxtensor.ops import autotune_bucket as AB
 from nbxtensor.ops import autotune_harness as H
 
 _DUMMY_TUNER = type("DummyTuner", (), {"arg_names": [], "fn": None})()
@@ -86,7 +87,11 @@ class _Uploaded(Exception):
 @pytest.mark.parametrize("qual", ["mean.forward", "sum.forward", "amax.forward"])
 def test_a_row_reduce_that_widens_is_drawn_at_the_bytes_of_its_two_dtypes(qual, room, drawn, monkeypatch):
     """fp16 rows, one fp32 value a row: the room is counted with the operand's two bytes an element and the output's
-    four a row, and the operand is drawn in the key's own dtype."""
+    four a row, and the operand is drawn in the key's own dtype. The ladder is the test's own, and the only one it
+    answers for: a class's fewest rows follow the profile of the machine otherwise."""
+    ladders = {AB.REDUCE_ROWS: AB.parse_ladder([{"up_to": 32, "step": 8}, {"up_to": None, "per_octave": 2}])}
+    monkeypatch.setattr(AB, "ladder_for", lambda dim, profile=None: ladders[dim])
+
     def upload(x, *a, **kw):
         raise _Uploaded(x)
 
