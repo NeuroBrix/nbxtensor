@@ -766,17 +766,24 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
 
 
 def _batch_operand(x, dtype=None, row_major: bool = True):
-    """`x` [B, rows, columns] as the batched kernels take it: in `dtype` (None: its own) and, unless `row_major` is
-    False, each matrix row-major. One matrix spread over the batch (its batch stride is 0) is cast and laid once and
-    spread again: the kernels step from one matrix to the next by that stride, so a copy for each would hold the same
-    numbers `B` times."""
+    """`x` [B, rows, columns] as the batched kernels take it: in `dtype` (None: its own), each matrix row-major unless
+    `row_major` is False (a row or a column repeated by a step of 0 is laid out even then), and no step of 0 inside a
+    matrix, which the kernels assume: an axis of one element, whose step is never walked, takes the row-major one. One
+    matrix spread over the batch (its batch stride is 0) is cast and laid once and spread again: the kernels step from
+    one matrix to the next by that stride, so a copy for each would hold the same numbers `B` times."""
     spread = x.shape[0] > 1 and x.stride(0) == 0
     one = x.narrow(0, 0, 1) if spread else x
     if dtype is not None and one.nbx_dtype != dtype:
         one = one.to(dtype)
-    if row_major:
+    if row_major or _repeats_inside(one.shape, one.stride()):
         one = one.contiguous()
-    return one.expand(*x.shape) if spread else one
+    steps = (0 if spread else one.stride(0), one.stride(1) or max(x.shape[2], 1), one.stride(2) or 1)
+    return one.as_strided(x.shape, steps) if spread or steps != tuple(one.stride()) else one
+
+
+def _repeats_inside(shape, strides) -> bool:
+    """Whether a matrix of a batch [B, rows, columns] shows one row or one column several times by a step of 0."""
+    return any(n > 1 and s == 0 for n, s in zip(shape[1:], strides[1:]))
 
 
 def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
@@ -1574,7 +1581,8 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
 def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=None, contract_half: bool = False,
              unit=None):
     """`bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s): on the matrix unit (`launch_keys.matrix_unit_operands`)
-    `a` made contiguous and `b` unless the caller lets it be walked by its strides, then the output; otherwise the
+    `a` made contiguous and `b` unless the caller lets it be walked by its strides (one of its rows or columns repeated
+    by a step of 0 is laid even then), then the output; otherwise the
     operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, one matrix spread over the batch
     counted once (`_batch_operand`), then the output at
     `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the caller passes
@@ -1618,7 +1626,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     if _lk.matrix_unit_operands(ad, bd, M, unit) is not None:
         if copied(a):
             a = rebind("a", laid(a, a.dtype), "a made contiguous")
-        if not allow_strided_b and copied(b):
+        if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
             b = rebind("b", laid(b, b.dtype), "b made contiguous")
         out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
         st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
@@ -1630,7 +1638,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
         b = rebind("b", laid(b, b_to.name), "b cast")
     if copied(a):
         a = rebind("a", laid(a, a.dtype), "a made contiguous")
-    if not allow_strided_b and copied(b):
+    if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
         b = rebind("b", laid(b, b.dtype), "b made contiguous")
     # the store is the caller's product (`bmm_out`, as the wrapper), never decided from the copies widened above
     out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
