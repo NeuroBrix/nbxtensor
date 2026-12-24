@@ -169,15 +169,49 @@ def _declared(code: str, modules: Set[str]) -> Set[str]:
     return out | set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)(?![\w.])", left))
 
 
+def _text(text: Optional[str]) -> str:
+    """`text`, or docs/API.md when it is None."""
+    return (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
+
+
+def _open_after(code: str, depth: int) -> int:
+    """The brackets open after a line of `code` that starts with `depth` of them open."""
+    return max(0, depth + sum(c in "([{" for c in code) - sum(c in ")]}" for c in code))
+
+
+def _starts_entry(code: str) -> bool:
+    """The line declares a function or a class at its left margin."""
+    return re.match(r"(async def|def|class)\s", code) is not None
+
+
+def open_brackets(text: Optional[str] = None) -> List[str]:
+    """The lines of docs/API.md an open bracket hides (`<line>: ...`): the end of a code block, and a `def` or a
+    `class` at the left margin, met before the bracket of a line above is closed. A string cut over two lines leaves
+    one open: every entry below it would be read as a parameter, and never verified."""
+    out: List[str] = []
+    fenced, depth, opened = False, 0, 0
+    for number, line in enumerate(_text(text).splitlines(), 1):
+        code = "" if line.startswith("```") else _code(line)
+        if depth and (line.startswith("```") or _starts_entry(code)):
+            out.append(f"{number}: the bracket line {opened} opens is not closed")
+            depth = 0
+        if line.startswith("```"):
+            fenced = not fenced
+        elif fenced:
+            before, depth = depth, _open_after(code, depth)
+            opened = number if depth and not before else opened
+    return out + ([f"{number}: the bracket line {opened} opens is not closed"] if depth else [])
+
+
 def _api_lines(text: Optional[str], strings: bool = False) -> Iterator[Tuple[int, Set[str], Optional[str], int]]:
     """docs/API.md (or `text`) line by line: `(line number, the modules whose part it stands in, its code, the brackets
     open before it)`; the code is None on the line that opens a part. A part opens at a heading, at a line starting with
     a module's path between backquotes, or at a `# nbxtensor.<module>` comment inside a block; the prose is skipped.
-    The strings of the code are emptied unless `strings`."""
-    text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
+    The strings of the code are emptied unless `strings`. A `def` or a `class` at the left margin is an entry whatever
+    is open above it (`open_brackets` reports the bracket)."""
     current: Set[str] = set()
     fenced, depth = False, 0
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_text(text).splitlines(), 1):
         if line.startswith("```"):
             fenced, depth = not fenced, 0
         elif not fenced:
@@ -189,8 +223,39 @@ def _api_lines(text: Optional[str], strings: bool = False) -> Iterator[Tuple[int
                 current = _holders_named(line)
                 yield number, current, None, 0
             code = _code(line)
+            depth = 0 if _starts_entry(code) else depth
             yield number, current, _code(line, True) if strings else code, depth
-            depth = max(0, depth + sum(c in "([{" for c in code) - sum(c in ")]}" for c in code))
+            depth = _open_after(code, depth)
+
+
+def _examples(text: Optional[str]) -> Set[int]:
+    """The lines of the blocks that import the library: an example, whose names and values are its own."""
+    out: Set[int] = set()
+    block: List[int] = []
+    fenced = example = False
+    for number, line in enumerate(_text(text).splitlines(), 1):
+        if line.startswith("```"):
+            out.update(block if example else ())
+            fenced, example, block = not fenced, False, []
+        block.append(number)
+        example = example or fenced and re.match(r"\s*(from|import) nbxtensor\b", line) is not None
+    return out
+
+
+def written_twice(text: Optional[str] = None) -> List[str]:
+    """The `def` and `class` entries docs/API.md writes again under a module that has one already
+    (`<line>: <module>.<name>: ...`): two texts for one name end up saying two things."""
+    first: Dict[Tuple[str, str], int] = {}
+    out: List[str] = []
+    for number, current, code, _ in _api_lines(text):
+        if not code or not _starts_entry(code):
+            continue
+        for name in sorted(_declared(code, current)):
+            again = [(module, first[module, name]) for module in sorted(current) if (module, name) in first]
+            out += [f"{number}: {module}.{name}: written line {line} already" for module, line in again[:1]]
+            for module in current:
+                first.setdefault((module, name), number)
+    return out
 
 
 def documented(text: Optional[str] = None) -> Dict[str, Set[str]]:
@@ -218,30 +283,29 @@ def wrong_addresses(text: Optional[str] = None) -> List[str]:
     """The addresses docs/API.md writes that lead nowhere (`<line>: <address>`): a dotted path, in the prose as in the
     code, that does not import as written; an entry none of the modules its part names holds; a name an example
     imports or reaches through a module that has not got it. A block that imports the library is an example: the names
-    it assigns are its own, its `def` and `class` lines are entries still. What stands between double quotes is a
-    value."""
-    text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8") if text is None else text
+    it assigns are its own, its `def` and `class` lines are entries still. A method indented under its `class` entry is
+    an address too. What stands between double quotes is a value."""
     out: List[str] = []
-    examples: Set[int] = set()
-    block: List[int] = []
-    fenced = example = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith("```"):
-            examples.update(block if example else ())
-            fenced, example, block = not fenced, False, []
-        block.append(number)
-        example = example or fenced and re.match(r"\s*(from|import) nbxtensor\b", line) is not None
+    examples = _examples(text)
+    for number, line in enumerate(_text(text).splitlines(), 1):
         written = re.sub(r'"[^"]*"', '""', line)
         paths = re.findall(r"(?<![\w/.-])nbxtensor(?:\.\w+)+", written)
         for module, names in re.findall(r"from (nbxtensor[\w.]*) import ([\w, ]+)", written):
             paths += [f"{module}.{name.split()[0]}" for name in names.split(",") if name.strip()]
         out += [f"{number}: {path}" for path in dict.fromkeys(paths) if not _resolves(path)]
+    holder = ""
     for number, current, code, depth in _api_lines(text):
         if not code or not current:
             continue
+        if not depth and code[:1].strip():
+            holder = (re.match(r"class (\w+)", code) or ["", ""])[1]
+        method = re.match(r"\s+(?:async )?def (\w+)", code)
+        classes = [f"{module}.{holder}" for module in sorted(current) if holder and _has(module, holder)]
+        if method and classes and not any(_has(path, method[1]) for path in classes):
+            out.append(f"{number}: {classes[0]}.{method[1]}")
         reached = _reached(code, current)
         out += [f"{number}: {holder}.{name}" for holder, name in sorted(reached) if not _has(holder, name)]
-        if depth or number in examples and not re.match(r"(async def|def|class)\s", code):
+        if depth or number in examples and not _starts_entry(code):
             continue
         for name in sorted(_declared(code, current) - {name for _, name in reached}):
             if not (hasattr(builtins, name) or keyword.iskeyword(name) or any(_has(h, name) for h in current)):
@@ -260,20 +324,24 @@ Parameter = Tuple[str, Optional[str]]
 
 
 def _taken(function) -> List[Parameter]:
-    """The public parameters `function` takes; a bare `*` stands before the first keyword-only one,
-    and `...` for a default that is a marker (an `object()`), which nothing can write."""
+    """The public parameters `function` takes, `self` and `cls` left out; a bare `*` stands before the first
+    keyword-only one, and `Ellipsis` for a default nothing can write (an `object()`, a dataclass field's factory)."""
     out: List[Parameter] = []
     starred = False
-    for p in inspect.signature(function).parameters.values():
+    try:
+        signature = inspect.signature(function)
+    except ValueError:                                      # a built-in exception's own parameters
+        return [("*args", None), ("**kwargs", None)]
+    for p in signature.parameters.values():
         if p.name.startswith("_"):
             continue
         if p.kind is p.KEYWORD_ONLY and not starred:
             out.append(("*", None))
         starred = starred or p.kind in (p.KEYWORD_ONLY, p.VAR_POSITIONAL)
         stars = {p.VAR_POSITIONAL: "*", p.VAR_KEYWORD: "**"}.get(p.kind, "")
-        out.append((stars + p.name, None if p.default is p.empty else
-                    "Ellipsis" if type(p.default) is object else repr(p.default)))
-    return out
+        marker = type(p.default) is object or repr(p.default) == "<factory>"
+        out.append((stars + p.name, None if p.default is p.empty else "Ellipsis" if marker else repr(p.default)))
+    return out[1:] if out[:1] in ([("self", None)], [("cls", None)]) else out
 
 
 def _parameters(entry: str, function) -> Optional[List[Parameter]]:
@@ -283,12 +351,15 @@ def _parameters(entry: str, function) -> Optional[List[Parameter]]:
         return None
     a = ast.parse(re.sub(r"->.*", "", entry).rstrip(": ") + ": pass").body[0].args
 
+    code = inspect.unwrap(function)
+    space = getattr(code, "__globals__", None) or vars(sys.modules[code.__module__])
+
     def default(node) -> Optional[str]:
         if node is None:
             return None
         written = ast.unparse(node)
         try:
-            return repr(eval(written, dict(getattr(inspect.unwrap(function), "__globals__", {}))))
+            return repr(eval(written, dict(space)))
         except Exception:                                   # a word that is no value of the code differs from every one
             return written
 
@@ -298,6 +369,7 @@ def _parameters(entry: str, function) -> Optional[List[Parameter]]:
                 if not x.arg.startswith("_")]
     said += [("*" + a.vararg.arg, None)] if a.vararg else [("*", None)] if keywords else []
     said += keywords + ([("**" + a.kwarg.arg, None)] if a.kwarg else [])
+    said = said[1:] if said[:1] in ([("self", None)], [("cls", None)]) else said
     return [(name, value) for name, value in said if not name.lstrip("*").startswith("_")]
 
 
@@ -306,39 +378,74 @@ def _shown(parameters: List[Parameter]) -> str:
     return ", ".join(name if value is None else f"{name}={value}" for name, value in parameters)
 
 
+def _signature(entry: str) -> Optional[Tuple[str, str]]:
+    """`(name, signature)` of an entry: a `def`, a `class` with parentheses, or a function written without `def`,
+    `head_values(t, nbytes=64) -> ...`, the name as the entry writes it. None for a call: one through `nt` or `F`, or
+    one that is given a value."""
+    header = re.match(r"\s*(?:async def|def|class) (\w+)(\(.*)", entry)
+    if header:
+        return header[1], f"def {header[1]}{header[2]}"
+    called = re.fullmatch(r"(?!nt\.|F\.)([A-Za-z_][\w.]*)(\(.*?\))\s*(?:->.*)?", entry)
+    if called:
+        try:
+            ast.parse(f"def _{called[2]}: pass")
+        except SyntaxError:
+            return None
+        return called[1], f"def _{called[2]}"
+    return None
+
+
+def _bases(said: List[Parameter], found) -> bool:
+    """What stands between the parentheses of a `class` entry is the classes it derives from, not its parameters."""
+    derived = {c.__name__ for c in found.__mro__[1:]} if isinstance(found, type) else set()
+    derived |= {"NamedTuple"} if hasattr(found, "_fields") else set()
+    return bool(said) and all(value is None and name in derived for name, value in said)
+
+
 def differing_signatures(text: Optional[str] = None) -> List[str]:
-    """The functions whose entry in docs/API.md does not list the parameters the code takes, in the code's order,
-    with their defaults and what is taken by keyword only (`<line>: <module>.<name>: documented (...), the code takes
-    (...)`). A function that only forwards what it is given is documented by the parameters of the one it calls."""
+    """The functions and classes whose entry in docs/API.md does not list the parameters the code takes, in the code's
+    order, with their defaults and what is taken by keyword only (`<line>: <module>.<name>: documented (...), the code
+    takes (...)`). An entry written without `def` is one too, outside the examples; a method indented under its `class`
+    entry is compared with that class's; a `class` entry may give the classes it derives from instead. An entry of an
+    instance (`t.relu_()`), whose name no module holds, is not compared."""
     out: List[str] = []
-    entry, start = "", 0
+    examples = _examples(text)
+    entry, start, holder = "", 0, ""
     for number, current, code, depth in _api_lines(text, strings=True):
         if code is None:
             continue
         if depth:
             entry += f" {code.strip()}" if entry else ""
         else:
-            entry, start = (code, number) if code.startswith("def ") else ("", number)
-        name = re.match(r"def (\w+)\(", entry)
-        if not name or sum(c in "([{" for c in entry) > sum(c in ")]}" for c in entry):
+            entry, start = ("" if number in examples and not _starts_entry(code) else code, number)
+            if code[:1].strip():
+                header = re.match(r"class (\w+)", code)
+                holder = f"{header[1]}." if header else ""
+        if _open_after(entry, 0):
             continue
+        written, method, entry = _signature(entry), entry[:1].isspace(), ""
+        if written is None or method and not holder:
+            continue
+        name, signature = (holder if method else "") + written[0], written[1]
         differs = None
         for module in sorted(current):
-            function = getattr(_at(module), name[1], None)
-            if not callable(function):
+            found = _at(name if name.startswith("nbxtensor.") else f"{module}.{name}")
+            if not callable(found):
                 continue
             try:
-                said = _parameters(entry, function)
+                said = _parameters(signature, found)
             except SyntaxError:
-                differs = f"{start}: {module}.{name[1]}: its entry is not a signature Python reads"
+                differs = f"{start}: {module}.{name}: its entry is not a signature Python reads"
                 break
-            takes = _taken(function)
-            if said is None or said == takes or [name for name, _ in takes] == ["*args", "**kwargs"]:
+            if said is None or _bases(said, found):
                 differs = None
                 break
-            differs = f"{start}: {module}.{name[1]}: documented ({_shown(said)}), the code takes ({_shown(takes)})"
+            takes = _taken(found)
+            if said == takes:
+                differs = None
+                break
+            differs = f"{start}: {module}.{name}: documented ({_shown(said)}), the code takes ({_shown(takes)})"
         out += [differs] if differs else []
-        entry = ""
     return out
 
 

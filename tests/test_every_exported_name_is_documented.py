@@ -9,6 +9,14 @@ from tools import api_audit
 API = (api_audit.ROOT / "docs" / "API.md").read_text(encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _paths_read_again():
+    """What a test puts in a module is not remembered for the next one."""
+    api_audit._at.cache_clear()
+    yield
+    api_audit._at.cache_clear()
+
+
 def test_every_exported_name_is_documented():
     missing = api_audit.undocumented()
     assert not missing, f"exported, and not in a code block of its module's part of docs/API.md: {missing}"
@@ -101,6 +109,101 @@ def test_a_default_or_a_keyword_only_mark_that_is_not_the_code_s_is_reported(mon
     monkeypatch.setattr(launcher, "resolve", space["resolve"], raising=False)
     found = api_audit.differing_signatures(f"### `nbxtensor.backend.launcher`\n\n```python\n{entry}\n```\n")
     assert bool(found) == differs, found
+
+
+def _block(code, module="nbxtensor.host_ops"):
+    return f"### `{module}`\n\n```python\n{code}\n```\n"
+
+
+def _made(monkeypatch, source):
+    """The names `source` defines, put in `nbxtensor.backend.launcher`."""
+    from nbxtensor.backend import launcher
+    space = {"__name__": launcher.__name__}
+    exec(source, space)
+    for name, value in space.items():
+        if not name.startswith("__"):
+            monkeypatch.setattr(launcher, name, value, raising=False)
+
+
+@pytest.mark.parametrize("entry,differs", [
+    ("resolve(step, size=64)", False), ("resolve(step, size=32)", True), ("resolve(step, 64)", False),
+    ("from nbxtensor.backend.launcher import resolve\nresolve(step, size=32)", False)])
+def test_a_default_of_an_entry_without_def_is_the_code_s(monkeypatch, entry, differs):
+    _made(monkeypatch, "def resolve(step, size=64): pass")
+    assert bool(api_audit.differing_signatures(_block(entry, "nbxtensor.backend.launcher"))) == differs
+
+
+@pytest.mark.parametrize("entry,differs", [
+    ("class Held(size, rate=2)", False), ("class Held(size, rate=3)", True), ("class Held(sizes)", True),
+    ("class Held(Base)", False), ("class Held(dict)", True), ("class Held:", False),
+    ("class Held:\n    def step(n, last=False)", False), ("class Held:\n    def step(n, last=True)", True)])
+def test_a_class_or_a_method_that_is_not_the_code_s_is_reported(monkeypatch, entry, differs):
+    _made(monkeypatch, "class Base: pass\nclass Held(Base):\n    def __init__(self, size, rate=2): pass\n"
+                       "    def step(self, n, last=False): pass")
+    assert bool(api_audit.differing_signatures(_block(entry, "nbxtensor.backend.launcher"))) == differs
+
+
+@pytest.mark.parametrize("entry,differs", [
+    ("class Refused(RuntimeError)", False), ("class Refused(ValueError)", True),
+    ("def passed(*args, **kwargs)", False), ("def passed(size)", True)])
+def test_a_wrong_base_of_an_exception_or_a_forwarder_s_parameters_are_reported(monkeypatch, entry, differs):
+    _made(monkeypatch, "class Refused(RuntimeError): pass\ndef passed(*args, **kwargs): pass")
+    assert bool(api_audit.differing_signatures(_block(entry, "nbxtensor.backend.launcher"))) == differs
+
+
+def test_a_method_its_class_has_not_got_is_refused(monkeypatch):
+    _made(monkeypatch, "class Held:\n    def step(self): pass")
+    text = _block("class Held:\n    def step()\n    def gone()", "nbxtensor.backend.launcher")
+    assert api_audit.wrong_addresses(text) == ["6: nbxtensor.backend.launcher.Held.gone"]
+
+
+def test_no_bracket_of_the_document_hides_an_entry():
+    assert api_audit.open_brackets() == []
+
+
+@pytest.mark.parametrize("code,at", [
+    ("evaluate(op,\n    x)\nsupports(op)", None), ('evaluate("a cut (\nstring")\nsupports(op)', 7),
+    ("evaluate(op\ndef supports(op)", 5), ("evaluate(op\nclass supports", 5), ("evaluate(op\nasync def f()", 5)])
+def test_an_open_bracket_is_refused_by_its_line(code, at):
+    assert api_audit.open_brackets(_block(code)) == (
+        [f"{at}: the bracket line 4 opens is not closed"] if at else [])
+
+
+def test_an_entry_below_an_open_bracket_is_read():
+    assert "gone" in api_audit.documented(_block("evaluate(op\ndef gone(op)"))["nbxtensor.host_ops"]
+
+
+def test_every_entry_is_written_once():
+    assert api_audit.written_twice() == []
+
+
+@pytest.mark.parametrize("code,twice", [
+    ("def supports(op)\nsupports(op)", False), ("def supports(op)\ndef supports(op)", True),
+    ("class supports\ndef supports(op)", True)])
+def test_an_entry_written_twice_is_refused(code, twice):
+    assert api_audit.written_twice(_block(code)) == (
+        ["5: nbxtensor.host_ops.supports: written line 4 already"] if twice else [])
+
+
+def test_an_entry_two_modules_share_is_written_under_one():
+    text = _block("def supports(op)") + _block("def supports(op)", "nbxtensor.memory")
+    assert api_audit.written_twice(text) == []
+    assert api_audit.written_twice(text + _block("def supports(op)")) == [
+        "14: nbxtensor.host_ops.supports: written line 4 already"]
+
+
+def test_every_entry_of_the_document_is_read():
+    """Each `def` and `class` line at the margin of a code block, renamed, is reported: none is skipped."""
+    lines, fenced, renamed = API.splitlines(), False, []
+    for at, line in enumerate(lines):
+        fenced ^= line.startswith("```")
+        header = re.match(r"((?:async )?def |class )(\w+)", line) if fenced else None
+        if header:
+            lines[at] = f"{header[1]}gone_{at + 1}{line[header.end():]}"
+            renamed.append(at + 1)
+    seen = {int(one.partition(":")[0]) for one in api_audit.wrong_addresses("\n".join(lines))
+            if ".gone_" in one}
+    assert len(renamed) > 1000 and set(renamed) == seen, sorted(set(renamed) - seen)
 
 
 def test_every_address_of_the_document_leads_to_something():
