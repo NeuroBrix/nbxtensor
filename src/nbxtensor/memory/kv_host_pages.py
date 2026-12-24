@@ -250,11 +250,13 @@ def _address_table(pools):
         raise
 
 
-#: The device bytes a gathered copy goes through unless its caller gives another bound: the smallest buffer measured no
-#: slower than one buffer for the whole transfer. Apple M4 Pro, 2026-12-24, 1.5 GiB of pages of 1.75 and 7 MiB parked
-#: and resumed, pageable and pinned host pages, 7 rounds, median time over that of the single buffer (45 to 48 ms): 32 MiB
-#: 1.01 to 1.09, 64 MiB 0.91 to 0.97, 128 MiB 0.86 to 0.91. Not measured on a CUDA card.
-KV_STAGE_BYTES = 64 << 20
+#: The device bytes a gathered copy goes through unless its caller gives another bound. A library setting, chosen on
+#: measure, 2026-12-24: 1.5 GiB of pages of 1.75 and 7 MiB parked and resumed, 7 rounds, median time over that of one
+#: buffer for the whole transfer. V100 16 GB, pinned host pages, two series: 128 MiB 1.005 to 1.017, then 1.015 to 1.044
+#: (7.4 ms at most) with the host processor overloaded; 64 MiB 1.021 to 1.037, then 1.043 to 1.073; 256 MiB 1.000 to
+#: 1.011, then 0.998 to 1.032, for twice the memory. Apple M4 Pro: 128 MiB 0.86 to 0.91, 64 MiB 0.91 to 0.97. The loss
+#: of up to 4.4 % is accepted: a prefix resumes in a bounded buffer, not in a second copy of itself on the card.
+KV_STAGE_BYTES = 128 << 20
 
 
 def kv_stage_bytes(layers: int, k_page_bytes: int, v_page_bytes: int, pages: int, bound: Optional[int] = None) -> int:
