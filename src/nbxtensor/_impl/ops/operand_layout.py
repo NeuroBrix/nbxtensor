@@ -35,9 +35,11 @@ _ALONG_AXES = frozenset({"softmax", "sum", "mean", "amax", "argmax", "argmin", "
 _BY_STRIDES_IN_PAIRS = frozenset({"sub", "div"})
 #: a matmul by a matrix is one of them (`linalg_wrappers.matmul_wrapper`); by a batch of matrices it is a `bmm`
 _PRODUCTS = frozenset({"mm", "addmm", "linear", "matmul"})
+#: their last two operands are batches of matrices, one of them spread over the batch laid once (`linalg_wrappers._batch_operand`)
+_BATCHED_PRODUCTS = frozenset({"bmm", "baddbmm", "matmul"})
 #: the operations whose result is the copy they made of their first operand, when both are of one width
 #: (`norm_wrappers.rms_norm`; a view no strides can say): one buffer, not two
-_IN_THE_COPY = frozenset({"rms_norm", "view", "_unsafe_view"})
+_IN_THE_COPY = frozenset({"rms_norm", "view", "_unsafe_view", "flatten"})
 #: the operands before the mask, which is read block by block
 _ATTENTIONS = frozenset({"scaled_dot_product_attention", "_scaled_dot_product_efficient_attention",
                          "_scaled_dot_product_flash_attention", "_scaled_dot_product_attention_math",
@@ -47,7 +49,7 @@ _ATTENTIONS = frozenset({"scaled_dot_product_attention", "_scaled_dot_product_ef
 #: the views that keep the strides of what they show
 _SAME_STRIDES = frozenset({"split", "split_with_sizes", "chunk", "narrow", "alias", "detach"})
 #: another shape over the same elements in the same order: a view when strides can say it (`Tensor.view`), else a copy
-_RESHAPED = frozenset({"view", "_unsafe_view"})
+_RESHAPED = frozenset({"view", "_unsafe_view", "flatten"})
 _VIEWS = _SAME_STRIDES | {"t", "transpose", "permute", "slice", "select", "unbind", "expand", "broadcast_to",
                           "as_strided", "squeeze", "unsqueeze"}
 
@@ -63,7 +65,8 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
     axes (`over`: a softmax's, a sum's, a norm's; None: all of them) other than its last, and the matrix a few rows are
     multiplied by; an operation this table does not know copies each of the others. `transposed`: a convolution's own
     argument. `shape`: the result's, which decides whether an `aten::view` of a strided operand is one or a copy; None
-    counts the copy. A rank-5 convolution's workspace is `conv3d_cost`'s."""
+    counts the copy. One matrix spread over a batch that does not lie row-major itself is named as the whole batch, though
+    it alone is copied: the operand is what a planner prices. A rank-5 convolution's workspace is `conv3d_cost`'s."""
     from nbxtensor._impl.ops.conv_wrappers import _reads_strided
     name = _bare(op)
     if name in _VIEWS:
@@ -75,6 +78,8 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
     apart = [i for i, x in enumerate(operands) if x is not None and not is_contiguous(x.shape, x.strides)]
     if name in _PRODUCTS and len(operands[_right(name)].shape) == 2:
         return (*(i for i in apart if i != _right(name)), *([_right(name)] * _copies_of_the_right_operand(name, operands)))
+    if name in _BATCHED_PRODUCTS:
+        apart = [i for i in apart if i < len(operands) - 2 or not _is_one_dense_matrix(operands[i])]
     if not apart or name in _READ_NOTHING:
         return ()
     if name in ONE_OPERAND:
@@ -107,6 +112,12 @@ def _is_copied_to(x: Spec, shape: Optional[Sequence[int]]) -> bool:
     return not is_contiguous(x.shape, x.strides) and (shape is None or view_strides(x.shape, x.strides, shape) is None)
 
 
+def _is_one_dense_matrix(x: Spec) -> bool:
+    """Whether `x` is one row-major matrix spread over the axes before its last two."""
+    return (all(n == 1 or s == 0 for n, s in zip(x.shape[:-2], x.strides[:-2]))
+            and is_contiguous(x.shape[-2:], x.strides[-2:]))
+
+
 def _axes_lie_last(x: Spec, over: Optional[Sequence[int]]) -> bool:
     """Whether `x` lies row-major once the axes `over` are moved last, in their order."""
     last = [int(d) % len(x.shape) for d in over or ()] if x.shape else []
@@ -122,8 +133,8 @@ def _copies_of_the_right_operand(name: str, operands: Sequence[Optional[Spec]]) 
     """How many times a product by a matrix copies it. `linalg_wrappers.mm` and `addmm` walk it by its strides, but for a
     broadcast one, and for the product of a few rows, whose rows are GEMVs: they read it along the axis they sum, and copy
     it when that axis is not walked one by one, row-major or not. How many rows is `launch_keys.gemv_takes`' for an `mm`, 4
-    for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid row-major once for all of them. A linear's weight is turned
-    first."""
+    for an `addmm`. `matmul_wrapper` spreads it over a batch of matrices, laid row-major once for all of them. A linear's
+    weight is turned first."""
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.ops import launch_keys
     left, right = operands[_right(name) - 1], operands[_right(name)]
