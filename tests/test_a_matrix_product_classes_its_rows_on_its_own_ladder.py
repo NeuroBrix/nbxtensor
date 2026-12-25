@@ -84,6 +84,30 @@ def test_a_batched_class_of_multiples_of_16_is_named_by_a_top_of_the_default(nam
     assert all((B.bucket_of(dim, n, p) % 16 == 0) == (n % 16 == 0) for n in range(17, 9001))
 
 
+BATCHED_CLASSES = {"nvidia/volta": {B.BATCHED_COLUMNS: 99, B.BATCHED_DEPTH: 99},
+                   "apple/apple_m4_pro": {B.BATCHED_COLUMNS: 151, B.BATCHED_DEPTH: 99}}
+
+
+@pytest.mark.parametrize("name, dim, classes", [(n, d, c) for n, of in BATCHED_CLASSES.items() for d, c in of.items()])
+def test_the_classes_of_a_batched_dimension_to_32_768(name, dim, classes):
+    """Sixteen exact, then each class of an octave twice (the multiples of 16, the others) wherever it holds both."""
+    p = _profile(name)
+    assert len({B.bucket_of(dim, n, p) for n in range(1, 32769)}) == classes
+
+
+@pytest.mark.parametrize("name", MEASURED)
+def test_a_batched_product_drawn_at_its_key_forms_that_key(name):
+    """The certifier draws operands of the key's own columns and depth: they must key where the launch that asked did."""
+    f = DType.float32
+    with tuning.bind_hardware_file(DEVICES / f"{name}.yml"):
+        for n, k in ((17, 23), (747, 84), (752, 80), (1791, 1), (4097, 511), (4112, 512), (24577, 1000)):
+            for launches in (lambda n, k: LK.bmm_launches(32, k, n, f, f, False),
+                             lambda n, k: LK.baddbmm_launches(32, k, n, f, f, f)):
+                (formed,) = launches(n, k)
+                top_n, top_k = formed[1][1:3]
+                assert top_n >= n and top_k >= k and launches(top_n, top_k) == [formed]
+
+
 def test_only_the_batched_products_read_the_two_ladders(monkeypatch):
     """Columns by 100 and depth by 1 000: `bmm` and `baddbmm` key on them, matmul keeps both exact."""
     own = {B.BATCHED_COLUMNS: [(None, 100)], B.BATCHED_DEPTH: [(None, 1000)]}
