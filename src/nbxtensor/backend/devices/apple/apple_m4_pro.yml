@@ -282,15 +282,17 @@ autotune:
       - {up_to: 262144, step: 32768}
       - {up_to: 524288, step: 65536}
       - {up_to: null, per_octave: 4}
-    # The OUTPUT width of a 2-D convolution of width stride 1, width dilation 1 and at most 3 columns of kernel (the others
-    # and the depthwise ones keep their exact extents, `launch_keys.conv2d_width_key`): exact to 512, then a sixteenth of an
-    # octave, the multiples of 16 classed apart. Measured on this chip 2026-12-24 and 25, fp32, 32 channels, heights 80, 40
-    # and 20, every setting at up to 113 widths of 1 to 1 000 for each of seven convolutions, two passes, the second in the
-    # reverse order, one choosing and the other judging: no width loses more than 3 % beyond what the two passes differ by,
-    # both ways; 0.83 % in the mean at worst, 8 to 20 widths of a convolution judged above 512. These rows were chosen among
-    # six on the same measurements. Below 512 every coarser ladder tried loses: a sixteenth, 9.9 and 12.5 % at 326 and 5.1
-    # and 7.1 % at 153 (kernels of 0.03 to 0.04 ms); an eighth, at three widths. The steps of `default`, not split by 16,
-    # lose at ten widths, 83 % at worst.
+    # The OUTPUT width of a 2-D convolution of width stride 1, width dilation 1 and at most 3 columns of kernel (the
+    # others and the depthwise ones keep their exact extents, `launch_keys.conv2d_width_key`): exact to 512, then a
+    # sixteenth of an octave, the multiples of 16 classed apart. Measured on this chip 2026-12-24 and 25 on seven
+    # convolutions, each at 56 or 93 widths of 65 to 992: five of 3x3 in fp32 (1 to 32 channels at a height of 80, 32
+    # to 32 at 20, 32 to 32 at 80 with a height stride of 2, 64 to 256 at 72, 180 to 64 at 264), one of 3x3 in bf16
+    # (384 to 384 at 122) and one of 1x1 in fp32 (384 to 384 at 60). Every setting ran in two passes, the second in
+    # the reverse order, one choosing and the other judging: no width loses more than 3 % beyond what the two passes
+    # differ by, both ways; 0.83 % in the mean at worst, 8 to 20 widths of a convolution judged above 512. These rows
+    # were chosen among several on the same measurements. Below 512 the coarser ladders tried lose: a sixteenth, 9.9
+    # and 12.5 % at 326 and 5.1 and 7.1 % at 153 (kernels of 0.03 to 0.04 ms); an eighth, at three widths. The steps
+    # of `default`, not split by 16, lose at ten widths, 83 % at worst. No width under 65 was timed: those are exact.
     conv_out_width:
       - {up_to: 512, step: 1}
       - {up_to: null, per_octave: 16, apart: 16}
