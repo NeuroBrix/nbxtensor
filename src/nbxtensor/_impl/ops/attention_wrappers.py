@@ -201,6 +201,7 @@ from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid 
 from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
+from nbxtensor._impl.ops import index_wrappers as _idx
 from nbxtensor._impl.ops import linalg_wrappers as _la
 from nbxtensor._impl.ops import wrappers as _core
 import logging
@@ -445,6 +446,45 @@ def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int:
     return h
 
 
+def _validate_attn_mask_dtype(dt: DType) -> None:
+    """Refuse any attention mask dtype that is neither bool nor floating-point, matching torch."""
+    if dt != DType.bool_ and dt not in (DType.float16, DType.bfloat16, DType.float32, DType.float64):
+        raise ValueError(
+            f"scaled_dot_product_attention: attn_mask must be bool or floating-point, got {dt}"
+        )
+
+
+def _prepare_attn_mask(attn_mask, bias_dtype: DType):
+    """Validate and convert an attention mask to an additive bias once, on its compact unexpanded shape.
+
+    - None -> None.
+    - Floating-point tensor -> returned unchanged (zero copy, bit-identical).
+    - Boolean tensor (True = attend, False = hide, matching torch) -> additive 0.0 / -inf bias in `bias_dtype`;
+      every stride-0 broadcast axis stays stride-0 so a video key-padding mask is never materialized full-size.
+    - Any other dtype (integers, complex) -> refused by its dtype (ValueError).
+    """
+    if attn_mask is None:
+        return None
+    if attn_mask.is_floating_point():
+        return attn_mask
+    _validate_attn_mask_dtype(attn_mask.nbx_dtype)
+    orig_shape = tuple(attn_mask.shape)
+    compact = attn_mask
+    broadcast_axes = False
+    for axis, (size, stride) in enumerate(zip(orig_shape, attn_mask.stride())):
+        if size > 1 and stride == 0:
+            compact = compact.narrow(axis, 0, 1)
+            broadcast_axes = True
+    zeros = _nt.zeros(tuple(compact.shape), dtype=bias_dtype, device=compact.device)
+    if compact.numel() == 0:
+        bias = zeros
+    else:
+        bias = _idx.masked_fill(zeros, _ew.logical_not_wrapper(compact), float("-inf"))
+    if broadcast_axes:
+        bias = bias.expand(*orig_shape)
+    return bias
+
+
 def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False, contract_half=False):
     """Math-decomposed attention - deterministic for any head_dim.
 
@@ -490,6 +530,9 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # out-of-bounds read - fail loudly instead.
     assert k.shape[3] == D, (
         f"math attention: q head_dim {D} != k head_dim {k.shape[3]}")
+
+    if attn_mask is not None:
+        attn_mask = _prepare_attn_mask(attn_mask, q.nbx_dtype)
 
     if scale is None:
         scale = 1.0 / _math.sqrt(D)
@@ -667,6 +710,8 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     out = _nt.empty((B, H, T_q, D_v), dtype=q.nbx_dtype,
                           device=f"{_gpu_backend()}:{device_idx}")
     lse = _nt.empty((B, H, T_q), dtype=DType.float32, device=f"{_gpu_backend()}:{device_idx}") if return_lse else None
+    if attn_mask is not None:
+        attn_mask = _prepare_attn_mask(attn_mask, q.nbx_dtype)
     bias_full = None
     if is_causal and attn_mask is None:
         bias_full = _ew._get_causal_bias(device_idx, T_q, T_k,
@@ -1092,6 +1137,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if hasattr(dropout_p, 'item'):
         dropout_p = float(dropout_p.item()) if hasattr(dropout_p, 'numel') and dropout_p.numel() == 1 else float(dropout_p)
 
+    # Validate attn_mask dtype before dropping it under is_causal=True (matching torch).
+    if attn_mask is not None and not attn_mask.is_floating_point():
+        _validate_attn_mask_dtype(attn_mask.nbx_dtype)
+
     # When is_causal=True with an explicit attn_mask, drop the mask -
     # the causal bias materializer below covers the causal semantics
     # uniformly through memory.
@@ -1198,6 +1247,12 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     def _q_cast(t):
         return t.to(q_round) if (q_round is not None and t._dtype != q_round) else t
 
+    # Determine the aligned operand dtypes once so a boolean mask converts once, before the first
+    # decode route, to the exact additive bias dtype the kernels expect (Q as the kernel receives it).
+    _qd, _kd, _vd, _q_round_eff = _lk.sdpa_operand_dtypes(q._dtype, k._dtype, v._dtype, q_round)
+    if attn_mask is not None:
+        attn_mask = _prepare_attn_mask(attn_mask, _q_round_eff if _q_round_eff is not None else _qd)
+
     if (seqlen_q == 1 and q._device != "cpu" and not return_lse
             and _os_fd.environ.get("NBX_DECODE_VEC", "") == "1"):
         _dv_out = _ew._try_decode_vec(q, k, v, attn_mask, softmax_scale,
@@ -1210,7 +1265,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # M<=4 decode) can leave q/k/v mixed (Sana: fp32 Q vs fp16 K; Allegro: fp32 V). If they
     # disagree, all three take the narrowest - the compiled engine's alignment (R30). For the
     # common case where all three match, this is a no-op - zero overhead.
-    _qd, _kd, _vd, q_round = _lk.sdpa_operand_dtypes(q._dtype, k._dtype, v._dtype, q_round)
+    q_round = _q_round_eff
     if _qd != q._dtype or _kd != k._dtype or _vd != v._dtype:
         q, k, v = q.to(_qd), k.to(_kd), v.to(_vd)
 
@@ -1755,6 +1810,20 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
         if old is not None and old not in held.values():
             st.free(old)
 
+    if mask is not None:
+        _validate_attn_mask_dtype(parse_dtype(mask.dtype))
+    bool_bias = None
+    if mask is not None and not is_causal and mask.dtype == "bool":
+        compact_n = 1
+        for size, stride in zip(mask.shape, mask.strides):
+            if not (int(size) > 1 and int(stride) == 0):
+                compact_n *= int(size)
+        bbytes = compact_n * dtype_size(DType[q.dtype])
+        bz = st.alloc("bool mask zeros", bbytes)
+        bi = st.alloc("bool mask inverted", compact_n)
+        bool_bias = st.alloc("bool mask as additive bias", bbytes)
+        st.free(bi)
+        st.free(bz)
     facts = dict(native_bf16=native_bf16, force_accum=force_accum, contract_half=contract_half, unit=unit)
     q3 = C.Spec((BH, M, D), contiguous_strides((BH, M, D)), q.dtype)
     ks = k.strides
@@ -1775,6 +1844,8 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
         m = st.alloc("mask made dense at the scores' dtype", sbytes)
         bind("scores", st.alloc("scores with the mask", sbytes))
         st.free(m)
+        if bool_bias is not None:
+            st.free(bool_bias)
     elif is_causal and mask is None:
         bind("scores", st.alloc("scores with the causal bias", sbytes))
     p_cost = C.softmax(C.Spec.contiguous((BH, M, Tk), sdt), -1)
@@ -1811,7 +1882,23 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
     from nbxtensor._impl.ops import _cost as C
     B, H, Tq, D = (int(d) for d in q.shape)
     Dv = int(v.shape[3])
+    if mask is not None:
+        _validate_attn_mask_dtype(parse_dtype(mask.dtype))
     st = C._Steps()
+    bool_bias = None
+    mask_chunk_dtype = None if mask is None else mask.dtype
+    if mask is not None and not is_causal and mask.dtype == "bool":
+        compact_n = 1
+        for size, stride in zip(mask.shape, mask.strides):
+            if not (int(size) > 1 and int(stride) == 0):
+                compact_n *= int(size)
+        bbytes = compact_n * dtype_size(DType[q.dtype])
+        bz = st.alloc("bool mask zeros", bbytes)
+        bi = st.alloc("bool mask inverted", compact_n)
+        bool_bias = st.alloc("bool mask as additive bias", bbytes)
+        st.free(bi)
+        st.free(bz)
+        mask_chunk_dtype = q.dtype
     st.alloc("output", B * H * Tq * Dv * dtype_size(DType[q.dtype]), returned=True)
     rows, q0 = [], 0
     while q0 < Tq:
@@ -1832,7 +1919,7 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
             m = C.Spec.contiguous((c, int(k.shape[2])), "float32")
         else:
             m = None if mask is None else C.Spec.contiguous(tuple(mask.shape[:-2]) + (c, int(mask.shape[-1])),
-                                                            mask.dtype)
+                                                            mask_chunk_dtype)
         outs = st.nest(math_attention_cost(qc, k, v, m, False, native_bf16, force_accum, contract_half, unit),
                        f"chunk {n} (rows {start}..{start + c})")
         for i in prev_o:
@@ -1842,4 +1929,6 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
         st.free(i)
     if prev_q is not None:
         st.free(prev_q)
+    if bool_bias is not None:
+        st.free(bool_bias)
     return st.done(2 * B * H * Tq * int(k.shape[2]) * (D + Dv))
