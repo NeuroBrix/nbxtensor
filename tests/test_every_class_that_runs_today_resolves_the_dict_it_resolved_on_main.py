@@ -122,17 +122,18 @@ _OPEN_ROW_PER_OCTAVE = {"up_to": None, "per_octave": 4}
 
 
 #: Named, justified difference since main 6fe1f56c (card 3849, 2026-12-23): Volta's and the M4 Pro's device files state
-#: the measured ladders of a kernel family's rows and of a decode's splits, which keyed on `M` or `default` before.
+#: the measured ladders of a kernel family's rows, of a decode's splits and (2026-12-25) of a batched product's columns
+#: and depth, which keyed on `M` or `default` before.
 #: Popped from now's side for these capabilities; that every class top of them was one before is held by
 #: `test_a_matrix_product_classes_its_rows_on_its_own_ladder`; nothing else may move.
 _ADDED_ROW_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 _ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits",
                 "batched_columns", "batched_depth")
 
-#: Named, justified difference since main 0f58a97 (2026-12-25): Volta's device file states the measured ladder of a 2-D
-#: convolution's output width, which keyed exact before. Popped from now's side for these capabilities; the keys it forms
-#: are held by `test_a_two_d_convolution_keys_its_output_width_by_class`; nothing else may move.
-_CONV_OUT_WIDTH_CAPABILITIES = frozenset({"7.0", "7.2"})
+#: Named, justified difference since main 0f58a97 (2026-12-25): Volta's and the M4 Pro's device files state the measured
+#: ladder of a 2-D convolution's output width, which keyed exact before. Popped from now's side for these capabilities;
+#: the keys it forms are held by `test_a_two_d_convolution_keys_its_output_width_by_class`; nothing else may move.
+_CONV_OUT_WIDTH_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 
 
 #: Named, justified difference since main d3d1daf (2026-12-24): Volta's one-row convolution widths step by a fraction of

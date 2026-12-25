@@ -27,6 +27,7 @@ from nbxtensor.ops import launch_keys as LK
 
 DEVICES = pathlib.Path(nbxtensor.__file__).parent / "backend" / "devices"
 VOLTA = DEVICES / "nvidia" / "volta.yml"
+APPLE = DEVICES / "apple" / "apple_m4_pro.yml"
 F32 = DType.float32
 
 
@@ -48,6 +49,15 @@ def test_the_output_width_goes_to_its_class_on_its_side_of_16(width, top):
         assert _census(width + 2, pad=(1, 0))[0] == (top + 2, top)                           # none: the input follows
         assert _census(width, k=(3, 1), pad=(1, 0))[0] == (top, top)
         assert _census(width, stride=(2, 1))[0] == (top, top)                                # a height stride is no width one
+
+
+def test_the_m4_pro_keeps_its_widths_exact_to_512_and_classes_them_as_volta_above():
+    with tuning.bind_hardware_file(APPLE):
+        assert all(_census(width)[0] == (width, width) for width in range(1, 513))
+        above = [_census(width)[0] for width in range(513, 1200)]
+        assert _census(737, stride=(1, 2))[0] == (737, 369) and _census(737, k=(3, 5), pad=(1, 2))[0] == (737, 737)
+    with tuning.bind_hardware_file(VOLTA):
+        assert above == [_census(width)[0] for width in range(513, 1200)]
 
 
 @pytest.mark.parametrize("call", [
@@ -104,7 +114,7 @@ def test_the_unit_is_asked_with_the_rows_of_the_batch_and_the_columns_of_one_gro
     assert asked == [(3 * 64 * 767, 48 // 2)]
 
 
-@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p != VOLTA), ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p not in (VOLTA, APPLE)), ids=lambda p: p.stem)
 def test_a_profile_that_states_no_ladder_keeps_every_extent(path):
     profile = yaml.safe_load(path.read_text())
     assert [B.bucket_of(B.CONV_OUT_WIDTH, w, profile) for w in (17, 513, 737, 752, 4097)] == [17, 513, 737, 752, 4097]

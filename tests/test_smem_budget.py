@@ -251,7 +251,7 @@ _MAY_OMIT.update({
     "autotune.buckets.splits": "the splits of a paged decode, the same contract: absent, they key on the file's `default`",
     "autotune.buckets.conv_out_width":
         "the output width of a 2-D convolution: absent, it keys exact (ops/autotune_bucket.CONV_OUT_WIDTH); the ladder is "
-        "declared where the loss of its classes was measured (volta)",
+        "declared where the loss of its classes was measured (volta, apple_m4_pro)",
     "sdpa_thresholds":
         "absent BY DESIGN where the flash attention is measured correct at every head dim (flash.any_head_dim_correct, "
         "Apple): a head dim routes like a power of two on the device's scores budget, no threshold table "
