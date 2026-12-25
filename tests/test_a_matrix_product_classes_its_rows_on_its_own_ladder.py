@@ -160,6 +160,14 @@ def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
         assert steps <= 64 + (stop - start) // 8 + 2
 
 
+@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS])
+def test_a_class_ends_where_any_one_ladder_ends_it(dim):
+    """One ladder by 7, the others by 1 000: a ladder `class_end` forgot would let the length run to 1 000."""
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    rows = {d: [{"up_to": None, "step": 7 if d == dim else 1000}] for d in dims}
+    assert B.class_end(8, {"architecture": "test", "autotune": {"buckets": rows}}) == 14
+
+
 def test_no_other_kernel_reads_the_products_ladder():
     p = _profile("apple/apple_m4_pro")
     assert B.bucket_of("M", 2100, p) == 2176 and B.bucket_of(B.GEMM_ROWS, 2100, p) == 2560

@@ -43,9 +43,10 @@ CASES = {
     "mm": (lambda: LW.mm(e(H, 2100, 256), e(H, 256, 128)), lambda: LK.mm_launches(2100, 256, 128, H, H, BF16)),
     "addmm": (lambda: LW.addmm(e(H, 128), e(H, 2100, 256), e(H, 256, 128)),
               lambda: LK.addmm_launches(2100, 256, 128, H, H, H, BF16)),
-    "bmm": (lambda: LW.bmm(e(H, 2, 2100, 256), e(H, 2, 256, 128)), lambda: LK.bmm_launches(2100, 256, 128, H, H, BF16)),
-    "baddbmm": (lambda: LW.baddbmm_wrapper(e(H, 2, 2100, 128), e(H, 2, 2100, 256), e(H, 2, 256, 128)),
-                lambda: LK.baddbmm_launches(2100, 256, 128, H, H, H)),
+    "bmm": (lambda: LW.bmm(e(H, 2, 2100, 1300), e(H, 2, 1300, 1100)),
+            lambda: LK.bmm_launches(2100, 1300, 1100, H, H, BF16)),
+    "baddbmm": (lambda: LW.baddbmm_wrapper(e(H, 2, 2100, 1100), e(H, 2, 2100, 1300), e(H, 2, 1300, 1100)),
+                lambda: LK.baddbmm_launches(2100, 1300, 1100, H, H, H)),
     "log softmax": (lambda: AW.log_softmax(e(F, 1100, 64), -1), lambda: LK.softmax_launches(1100, 64, True, F, F)),
     "softmax of a long row": (lambda: nt.softmax(e(F, 1100, 200000), -1),
                               lambda: LK.softmax_launches(1100, 200000, False, F, F)),
@@ -70,7 +71,9 @@ for name, (run, announce) in CASES.items():
         out[name] = [[repr(tuple(k)) for k in seen], [repr(tuple(k)) for _kernel, k in announce()]]
 print("KEYS " + json.dumps(out))
 """
-KEYS = {"mm": 2304, "addmm": 2304, "bmm": 2560, "baddbmm": 2560, "softmax": 1280, "log softmax": 1280,
+#: The rows of each key. A batched product: its rows, columns and depth, at sizes where N, K, the batched columns and the
+#: batched depth name four classes apart (1 100 columns: 1 152, 1 151 and 1 279; a depth of 1 300: 1 408, 1 407 and 1 535).
+KEYS = {"mm": 2304, "addmm": 2304, "bmm": "2560, 1151, 1535", "baddbmm": "2560, 1151, 1535", "softmax": 1280, "log softmax": 1280,
         "softmax of a long row": 1280, "rms_norm": 1280, "layer_norm": 1536, "sum": 1280,
         "sum of whole numbers": 1280, "mean": 1280, "amax": 1280, "paged decode": 36}
 
