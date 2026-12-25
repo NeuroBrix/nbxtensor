@@ -71,10 +71,11 @@ for name, (run, announce) in CASES.items():
         out[name] = [[repr(tuple(k)) for k in seen], [repr(tuple(k)) for _kernel, k in announce()]]
 print("KEYS " + json.dumps(out))
 """
-#: The rows of each key. A batched product: its rows, columns and depth, at sizes where N, K, the batched columns and the
-#: batched depth name four classes apart (1 100 columns: 1 152, 1 151 and 1 279; a depth of 1 300: 1 408, 1 407 and 1 535).
-KEYS = {"mm": 2304, "addmm": 2304, "bmm": "2560, 1151, 1535", "baddbmm": "2560, 1151, 1535", "softmax": 1280, "log softmax": 1280,
-        "softmax of a long row": 1280, "rms_norm": 1280, "layer_norm": 1536, "sum": 1280,
+#: The rows of each key. A batched product: its rows, columns and depth, at sizes where N, K, the batched columns and
+#: the batched depth name four classes apart (1 100 columns: 1 152, 1 151 and 1 279; a depth of 1 300: 1 408, 1 407
+#: and 1 535).
+KEYS = {"mm": 2304, "addmm": 2304, "bmm": "2560, 1151, 1535", "baddbmm": "2560, 1151, 1535",
+        "softmax": 1280, "log softmax": 1280, "softmax of a long row": 1280, "rms_norm": 1280, "layer_norm": 1536, "sum": 1280,
         "sum of whole numbers": 1280, "mean": 1280, "amax": 1280, "paged decode": 36}
 
 
