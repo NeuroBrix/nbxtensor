@@ -272,18 +272,6 @@ def _conv_out_dtype(fallback, contract_half: bool = False):
     return _lk.conv_out_dtype(fallback, comp.dtype, comp.graph_dtype, bool(contract_half))
 
 
-def _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w):
-    """The width a convolution's autotune key carries. A convolution whose spatial extent is
-    ONE ROW is a 1-D convolution over a sequence - a vocoder's frames, a mel spectrogram's
-    time axis - and that extent is the request's (a speech of 1 716 tokens and one of 1 856
-    gave chatterbox's vocoder two different exact keys for every layer, 2026-09-21): it keys
-    on the profile's ladder like a GEMM's M, the output width derived from the input's top by
-    the convolution's own arithmetic so a certifier synthesising at the top forms the same
-    key. A 2-D convolution keeps its exact extents (bounded by resolutions and tile edges;
-    the ladder measured 37–40 % loss where the conv optimum flips)."""
-    return _lk.conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w)
-
-
 def conv_transpose_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1, output_padding=0, groups=1, contract_half: bool = False,
@@ -938,7 +926,8 @@ def conv2d_wrapper(
         groups,
     )
     set_device(x_c)
-    _in_w_key, _out_w_key = _conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w)
+    _in_w_key, _out_w_key = _lk.conv2d_width_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, stride_w, pad_w, dil_w, groups,
+                                                 x_c.nbx_dtype, w_c.nbx_dtype)
     _core._autotune_headroom_guard(conv2d_forward_kernel[grid])(
         x_c, w_c, output,
         N, in_c, in_h, in_w,
@@ -1006,7 +995,7 @@ def _depthwise_conv2d_dispatch(
         triton.cdiv(out_w, META['TW']),
     )
     set_device(x_c)
-    _iw_key, _ow_key = _conv_width_key(IH, out_h, IW, out_w, kw, stride_w, pad_w, 1)
+    _iw_key, _ow_key = _lk.conv_width_key(IH, out_h, IW, out_w, kw, stride_w, pad_w, 1)
     _core._autotune_headroom_guard(depthwise_conv2d_kernel[grid])(
         x_c, w_c, output,
         N, C,

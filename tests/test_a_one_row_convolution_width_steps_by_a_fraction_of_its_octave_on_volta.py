@@ -40,7 +40,7 @@ def test_a_one_row_convolution_keys_its_width_at_the_top_of_its_step(width, top)
 
 
 @pytest.mark.parametrize("width", [41, 65, 449, 3585, 8193])
-def test_a_two_d_convolution_keeps_its_exact_extents(width):
+def test_a_two_d_depthwise_convolution_keeps_its_exact_extents(width):
     with tuning.bind_hardware_file(VOLTA):
         assert LK.conv_width_key(2, 2, width, width, 3, 1, 1, 1) == (width, width)
         assert LK.conv_width_key(3, 1, width, width - 2, 3, 1, 0, 1) == (width, width - 2)

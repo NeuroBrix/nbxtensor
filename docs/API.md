@@ -2253,7 +2253,11 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
 def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, rows: int, force_accum: bool=False, contract_half: bool=False)
     # `_math_attention_chunked`
 def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride_w: int, pad_w: int, dil_w: int)
-    # The width a convolution's key carries
+    # The width a depthwise or a one-row convolution's key carries
+def conv2d_width_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w: int, kh: int, kw: int, stride_w: int, pad_w: int, dil_w: int, groups: int, x: DType, w: DType, unit: Optional[dict]=None)
+    # The (input, output) widths in the key of a convolution `conv2d_forward_kernel` runs: the output width classed on the
+    # profile's `conv_out_width` ladder (exact where it states none); a width
+    # stride or dilation over 1 and a kernel over 3 columns keep their exact extents
 def conv_dtypes(x: DType, w: DType)
     # A convolution's operands, narrowed to the narrowest of the pair when they differ.
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
@@ -2353,7 +2357,7 @@ def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: i
         int, dil_w: int, groups: int, x: DType, w: DType, kh: int, unit: Optional[dict]=None) -> Optional[Tuple[int,
         int]]
     # (input width, output width) a convolution key is drawn at: the largest input width whose launch forms the key -
-    # the key's own width for a 2-D convolution (`conv_width_key` keeps its extents), and for a ONE-ROW convolution
+    # the key's own width for a 2-D convolution (`conv2d_width_key` writes a width that forms it), and for a ONE-ROW convolution
     # the widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as
     # `gemm_row_representative` does for M
 def conv_out_dtype(x: DType, compute: Optional[DType], graph: Optional[DType]=None, contract_half: bool=False) ->
@@ -3464,21 +3468,24 @@ REDUCE_ROWS: str = "reduce_rows"           # of the reductions' (sum, mean, amax
 BATCHED_COLUMNS: str = "batched_columns"   # of the batched products' columns (bmm, baddbmm)
 BATCHED_DEPTH: str = "batched_depth"       # of the batched products' depth, the extent they sum over
 SPLITS: str = "splits"                     # of the splits a paged decode reads its keys in
+CONV_OUT_WIDTH: str = "conv_out_width"     # of a 2-D convolution's output width; exact where the profile states none
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
-    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "batch", "height",
-    # "width"), else exact
+    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "batch"),
+    # else exact
     # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
     # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
     # answers by its "M" ladder, then "default". BATCHED_COLUMNS "batched_columns", BATCHED_DEPTH "batched_depth": the
     # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". SPLITS
-    # "splits": a paged decode's splits, else "default"
+    # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width": exact without its own ladder,
+    # never "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the class `value` falls in on `dim`'s ladder (bucket(value, ladder_for(dim, profile)))
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the fewest `dim` that form the class whose top is `top`: bucket_of's inverse floor
 def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int
-    # the last length keyed as `length` is on every ladder a sequence length meets: a census's walk steps one past it
+    # the last length such that every one from `length` to it is keyed alike, on every ladder a sequence length meets: a
+    # census's walk steps one past it
 NO_DEFAULT: frozenset
     # Dimensions that are NOT a tensor dimension and never take the profile's `default` ladder: an element-wise
     # launch's element count is classed by the launch-overhead and bandwidth regimes (four classes on volta and

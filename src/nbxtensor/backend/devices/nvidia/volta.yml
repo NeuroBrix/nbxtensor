@@ -315,6 +315,17 @@ autotune:
       - {up_to: 256, per_octave: 4}
       - {up_to: 8192, per_octave: 8}
       - {up_to: null, per_octave: 4}
+    # The OUTPUT width of a 2-D convolution of width stride 1, width dilation 1 and at most 3 columns of kernel (the others
+    # and the depthwise ones keep their exact extents, `launch_keys.conv2d_width_key`): exact to 16, then a sixteenth of an
+    # octave, the multiples of 16 classed apart (the kernel divides by this width, and the launcher compiles a multiple of 16
+    # to another program). Every candidate timed at the widths of 17 convolutions, V100-SXM2 2026-12-24, the stream held so
+    # that only the kernel is timed; the loss is the time, at a width, of the setting that wins at its class's key over the
+    # width's own best. Worst loss 1.5 %, but for one convolution of 5 to 7 microseconds (3.7 %, never the same width in two
+    # passes: the timer's noise). Without the split by 16 the same classes lose 85 to 108 %. A width stride of 2 loses 4.0 %
+    # at the same widths in both passes, hence exact.
+    conv_out_width:
+      - {up_to: 16, step: 1}
+      - {up_to: null, per_octave: 16, apart: 16}
 
 memory:
   # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA Tesla
