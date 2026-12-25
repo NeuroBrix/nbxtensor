@@ -74,17 +74,22 @@ def test_a_batched_dimension_without_a_ladder_keys_on_the_one_it_stands_for_then
         assert B.bucket_of(dim, 9, {"architecture": "test", "autotune": {"buckets": {**spec, **more}}}) == top
 
 
+FINER_THAN_THE_DEFAULT_ABOVE = {("nvidia/volta", B.BATCHED_COLUMNS): 1024}
+
+
 @pytest.mark.parametrize("name", MEASURED)
 @pytest.mark.parametrize("dim", BATCHED)
 def test_a_batched_class_of_multiples_of_16_is_named_by_a_top_of_the_default(name, dim):
-    """The proofs made there serve; the other sizes form a class of their own, never served by a multiple of 16."""
+    """The proofs made there serve (the V100's columns are cut finer than `default` above 1 024); the other sizes form a
+    class of their own, never served by a multiple of 16."""
     p = _profile(name)
+    shared = FINER_THAN_THE_DEFAULT_ABOVE.get((name, dim), FAR)
     tops = _tops(dim, p)
-    assert {t for t in tops if t <= 16 or t % 16 == 0} <= set(_tops("default", p))
+    assert {t for t in tops if t <= shared and (t <= 16 or t % 16 == 0)} <= set(_tops("default", p))
     assert all((B.bucket_of(dim, n, p) % 16 == 0) == (n % 16 == 0) for n in range(17, 9001))
 
 
-BATCHED_CLASSES = {"nvidia/volta": {B.BATCHED_COLUMNS: 99, B.BATCHED_DEPTH: 99},
+BATCHED_CLASSES = {"nvidia/volta": {B.BATCHED_COLUMNS: 411, B.BATCHED_DEPTH: 99},
                    "apple/apple_m4_pro": {B.BATCHED_COLUMNS: 151, B.BATCHED_DEPTH: 99}}
 
 
@@ -93,6 +98,13 @@ def test_the_classes_of_a_batched_dimension_to_32_768(name, dim, classes):
     """Sixteen exact, then each class of an octave twice (the multiples of 16, the others) wherever it holds both."""
     p = _profile(name)
     assert len({B.bucket_of(dim, n, p) for n in range(1, 32769)}) == classes
+
+
+@pytest.mark.parametrize("columns, top", [(1023, 1023), (1024, 1024), (1025, 1055), (1040, 1056),
+                                          (1793, 1823), (1921, 1951), (2049, 2175), (4097, 4223), (16385, 16639), (26879, 26879)])
+def test_the_columns_a_v100_product_lost_at_have_a_near_top(columns, top):
+    """1 921 columns served by 2 047 lose 15.6 %, 26 879 by 27 135 lose 4 %: each row's step is pinned here."""
+    assert B.bucket_of(B.BATCHED_COLUMNS, columns, _profile("nvidia/volta")) == top
 
 
 @pytest.mark.parametrize("name", MEASURED)
