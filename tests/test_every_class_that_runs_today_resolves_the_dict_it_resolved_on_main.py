@@ -128,6 +128,11 @@ _OPEN_ROW_PER_OCTAVE = {"up_to": None, "per_octave": 4}
 _ADDED_ROW_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 _ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits")
 
+#: Named, justified difference since main 0f58a97 (2026-12-25): Volta's device file states the measured ladder of a 2-D
+#: convolution's output width, which keyed exact before. Popped from now's side for these capabilities; the keys it forms
+#: are held by `test_a_two_d_convolution_keys_its_output_width_by_class`; nothing else may move.
+_CONV_OUT_WIDTH_CAPABILITIES = frozenset({"7.0", "7.2"})
+
 
 #: Named, justified difference since main d3d1daf (2026-12-24): Volta's one-row convolution widths step by a fraction of
 #: their octave (`autotune.buckets.W`), measured with no width losing more than 3 % (volta.yml). On main's side that one
@@ -183,6 +188,8 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     if capability in _ADDED_ROW_LADDERS_CAPABILITIES:
         for dim in _ROW_LADDERS:
             assert _pop(profile, ("autotune", "buckets", dim)), (capability, dim)
+    if capability in _CONV_OUT_WIDTH_CAPABILITIES:
+        assert _pop(profile, ("autotune", "buckets", "conv_out_width")), capability
     main = then["profile"]
     if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
         main = copy.deepcopy(main)

@@ -29,6 +29,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 __all__ = [
     "Ladder",
     "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS",
+    "CONV_OUT_WIDTH",
     "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops",
     "clear_ladder_cache",
 ]
@@ -64,6 +65,7 @@ class PerOctave:
 Ladder = Sequence[Tuple[Optional[int], Union[int, PerOctave]]]
 
 
+_EXACT: Ladder = ((None, 1),)
 _PARSED: Dict[str, Ladder] = {}
 _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 
@@ -87,6 +89,11 @@ _ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDU
 #: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
 #: count). The profile's ladder of this name, else its `default`.
 SPLITS = "splits"
+
+#: The output width of a 2-D convolution (`launch_keys.conv2d_width_key`): the profile's ladder of this name, else EXACT,
+#: never its `default`. A step no one measured on a device would serve a 2-D convolution a setting its width may lose a
+#: third of its speed under.
+CONV_OUT_WIDTH = "conv_out_width"
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -190,7 +197,7 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "conv_out_width", "batch"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -213,6 +220,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             f"no autotune.buckets.{dim} ladder, and {dim!r} never takes the `default` dimension ladder (an element "
             f"count's classes are its launch-overhead and bandwidth regimes, not dimension steps). Add the measured "
             f"ladder, with its source, to its vendor YAML (see nvidia/volta.yml).")
+    if rows is None and dim == CONV_OUT_WIDTH:
+        return _EXACT
     if rows is None:
         rows = spec.get("default") if isinstance(spec, dict) else None
     if rows:
@@ -232,7 +241,7 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             "its own key.\n"
             "  A step of 1 is a legitimate ladder and must be written down as one."
         )
-    return [(None, 1)]        # no target bound: the census's own door, unchanged
+    return _EXACT             # no target bound: the census's own door, unchanged
 
 
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int:

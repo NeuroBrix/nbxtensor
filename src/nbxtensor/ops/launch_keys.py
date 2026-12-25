@@ -17,8 +17,8 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import (GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS,
-                                           bucket_of)
+from nbxtensor.ops.autotune_bucket import (CONV_OUT_WIDTH, GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS,
+                                           SOFTMAX_ROWS, SPLITS, bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -39,7 +39,7 @@ __all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D
            "flash_tiles_certified", "flash_launches", "square_default_key", "sdpa_chunk_rows",
            "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
            "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
-           "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key",
+           "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key", "conv2d_width_key",
            "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
            "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
@@ -878,22 +878,50 @@ _NARROWEST_FIRST = (F16, BF16, F32)
 
 def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride_w: int, pad_w: int,
                    dil_w: int) -> Tuple[int, int]:
-    """The width a convolution's key carries: a ONE-ROW convolution (a 1-D conv over a sequence)
+    """The width a depthwise or a one-row convolution's key carries: a ONE-ROW convolution (a 1-D conv over a sequence)
     keys its width on the profile's W ladder, the output width derived from the input's top by the
-    convolution's arithmetic; a 2-D convolution keeps its exact extents."""
+    convolution's arithmetic; a 2-D depthwise one keeps its exact extents. Any other 2-D convolution: `conv2d_width_key`."""
     if int(in_h) == 1 and int(out_h) == 1:
         top = int(bucket_of("W", int(in_w)))
         return top, (top + 2 * int(pad_w) - int(dil_w) * (int(kw) - 1) - 1) // int(stride_w) + 1
     return int(in_w), int(out_w)
 
 
+#: The widest kernel, in columns, whose 2-D convolutions were timed across a width class.
+_CLASSED_KERNEL_WIDTH = 3
+
+
+def conv2d_width_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w: int, kh: int, kw: int,
+                     stride_w: int, pad_w: int, dil_w: int, groups: int, x: DType, w: DType,
+                     unit: Optional[dict] = None) -> Tuple[int, int]:
+    """The (input, output) widths in the key of a convolution `conv2d_forward_kernel` runs - the wrapper, the census and
+    the certifier read this one function. One row: `conv_width_key`. Two rows and more: the OUTPUT width is classed on
+    the profile's `conv_out_width` ladder (exact where the profile states none), and the input width follows it. The
+    key holds a width a launch can have: the widest of the class that the matrix unit does not take
+    (`matrix_unit_conv_operands`); drawn there, a certified setting ran the kernel its key names. A width stride or
+    dilation over 1 and a kernel over 3 columns keep their exact extents: the first loses more than 3 % inside a class
+    (V100, 2026-12-24), the other two were not timed."""
+    if int(in_h) == 1 and int(out_h) == 1:
+        return conv_width_key(in_h, out_h, in_w, out_w, kw, stride_w, pad_w, dil_w)
+    in_w, out_w = int(in_w), int(out_w)
+    if int(stride_w) != 1 or int(dil_w) != 1 or int(kw) > _CLASSED_KERNEL_WIDTH:
+        return in_w, out_w
+    rows, outf = int(n) * int(out_h), int(out_c) // max(1, int(groups))
+    top = int(bucket_of(CONV_OUT_WIDTH, out_w))
+    for width in range(top, out_w, -1):
+        if int(bucket_of(CONV_OUT_WIDTH, width)) == top and \
+                matrix_unit_conv_operands(x, w, rows * width, outf, kh, kw, unit) is None:
+            return in_w + width - out_w, width      # at stride 1 the input is wider by as much
+    return in_w, out_w
+
+
 def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: int, kw: int, stride_w: int,
                               pad_w: int, dil_w: int, groups: int, x: DType, w: DType, kh: int,
                               unit: Optional[dict] = None) -> Optional[Tuple[int, int]]:
     """(input width, output width) a convolution key is drawn at: the largest input width whose launch forms the key -
-    the key's own width for a 2-D convolution (`conv_width_key` keeps its extents), and for a ONE-ROW convolution the
-    widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as `gemm_row_representative`
-    does for M. At the bucket's top the unit may take the conv (no key): the bucket 65..80 keys in_w 80, M = 74 goes
+    the key's own width for a 2-D convolution (`conv2d_width_key` writes a width that forms it), and for a ONE-ROW
+    convolution the widest of its W bucket the matrix unit does not take (`matrix_unit_conv_operands`), as
+    `gemm_row_representative` does for M. At the bucket's top the unit may take the conv (no key): the bucket 65..80 keys in_w 80, M = 74 goes
     to the unit, while in_w 65..69 (M 59..63 < 64) launches the FMA kernel under the SAME key, never proven there
     (review 1244, 8 conv certifications). None: no width of the bucket forms the key."""
     if not (int(in_h) == 1 and int(out_h) == 1):
@@ -985,7 +1013,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
             return launches
     if matrix_unit_conv_operands(x, w, N * out_h * out_w, out_c // max(1, groups), kh, kw, unit) is not None:  # on the matrix unit: no key
         return []
-    iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, dw)
+    iw_k, ow_k = conv2d_width_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, sw, pw, dw, groups, x, w, unit)
     return [(CONV2D, (N, in_c, in_h, iw_k, out_c, out_h, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
                       x == F16, key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
 
