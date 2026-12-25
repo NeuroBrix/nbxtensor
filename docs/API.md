@@ -2583,7 +2583,7 @@ def gdr_drawn_at(dk: int, dv: int, v_dt: str) -> Dict[str, int]
     # heads are the model's, never invented)
 def output_tolerance(dtype: str, name: str, label: str) -> float
     # The tolerance a further output of `dtype` is judged at: the device file in force's `autotune_screen_rtol` of
-    # that dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `_tolerance_for`); a
+    # that dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `tolerance_for`); a
     # dtype the file states none for is refused by name: a certification never invents a tolerance
 ```
 
@@ -3569,6 +3569,9 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]
     # the name and value of the first key position that cannot be a launch, or None
 def key_repr(key: tuple) -> str                # the key as a file stores it: repr of the tuple
 def parse_key(text: str) -> Optional[tuple]    # its inverse (a literal tuple), None when the text is not one
+def tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]
+    # the profile's own `autotune_screen_rtol[dtype]`, short (`fp16`, `bf16`) and long dtype names alike: the relative
+    # error a kernel's output may show against its reference; None for an unknown profile or an unstated dtype
 # the files and their proofs
 def directory() -> Path                         # the certified store directory in force (`NEUROBRIX_AUTOTUNE_CERTIFIED_DIR`, `set_store`, or cache)
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path

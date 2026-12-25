@@ -57,7 +57,7 @@ def store(tmp_path, monkeypatch):
     prof.mkdir(parents=True)
     monkeypatch.setenv("NEUROBRIX_AUTOTUNE_CERTIFIED_DIR", str(root))
     monkeypatch.setattr(CI, "directory", lambda: tmp_path / "index")
-    monkeypatch.setattr(C, "_tolerance_for", lambda *a: None)
+    monkeypatch.setattr(C, "tolerance_for", lambda *a: None)
     monkeypatch.setattr(C, "_LOADED_CLASS", {})
     monkeypatch.setattr(C, "_LOADED", {})
     held = {}
