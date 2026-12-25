@@ -28,7 +28,8 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 __all__ = [
     "Ladder",
-    "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS",
+    "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS",
+    "BATCHED_COLUMNS", "BATCHED_DEPTH", "SPLITS",
     "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops",
     "clear_ladder_cache",
 ]
@@ -82,7 +83,16 @@ SOFTMAX_ROWS = "softmax_rows"            # softmax and log_softmax, fused or loo
 LAYER_NORM_ROWS = "layer_norm_rows"
 RMS_NORM_ROWS = "rms_norm_rows"          # the RMS norm, alone or with its residual sum
 REDUCE_ROWS = "reduce_rows"              # sum, mean and amax over a row
-_ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDUCE_ROWS})
+
+#: The two other dimensions of the batched GEMM (`bmm`, `baddbmm`): the profile's ladder of this name, where one was
+#: measured, else its `N` (columns) or `K` (depth) ladder, else its `default`. Both follow the request there (the frames
+#: and the text of a speech model), so their classes multiply; matmul and addmm key their columns and depth exact.
+BATCHED_COLUMNS = "batched_columns"
+BATCHED_DEPTH = "batched_depth"
+
+#: The dimension a kernel family's own ladder stands in for, read where the profile declares none of that name.
+_STANDS_FOR = {GEMM_ROWS: "M", SOFTMAX_ROWS: "M", LAYER_NORM_ROWS: "M", RMS_NORM_ROWS: "M", REDUCE_ROWS: "M",
+               BATCHED_COLUMNS: "N", BATCHED_DEPTH: "K"}
 
 #: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
 #: count). The profile's ladder of this name, else its `default`.
@@ -190,7 +200,8 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "batch", "height", "width"),
+    else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -205,8 +216,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
-    if rows is None and dim in _ROWS and isinstance(spec, dict):
-        rows = spec.get("M")
+    if rows is None and dim in _STANDS_FOR and isinstance(spec, dict):
+        rows = spec.get(_STANDS_FOR[dim])
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
             f"ZERO FALLBACK: the bound hardware profile {(profile or {}).get('architecture') or '<unnamed>'!r} declares "
@@ -254,21 +265,20 @@ def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) ->
 
 
 def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int:
-    """The last length keyed as `length` is on EVERY ladder a sequence length meets: the lowest of the tops it has there.
-    A census walking a decode takes its next step one past it, and meets every class of every ladder. Where a ladder
-    sets multiples apart, a multiple with sizes of its step still ahead ends at itself: the next one is of the other
-    class."""
+    """The last length such that every one from `length` to it is keyed as `length` is, on EVERY ladder a sequence length
+    meets. A census walking a decode takes its next step one past it, and meets every class of every ladder wherever the
+    walk starts and stops. Where a ladder sets multiples apart the two classes alternate: a multiple ends at itself, any
+    other size just before the next multiple."""
     length = int(length)
+    if length <= 0:
+        return length
     ends = []
-    for dim in ("M", "N", "K", *sorted(_ROWS)):
-        ladder = ladder_for(dim, profile)
-        end = bucket(length, ladder)
-        if length > 0 and end > length:
-            apart = _span(length, ladder)[2]
-            if apart > 1 and length % apart == 0:
-                end = length
-        ends.append(end)
-    return max(length, min(ends))
+    for dim in ("M", "N", "K", *sorted(_STANDS_FOR)):
+        first, last, apart = _span(length, ladder_for(dim, profile))
+        if apart > 1 and first < last:
+            last = length if length % apart == 0 else min(last, length // apart * apart + apart - 1)
+        ends.append(last)
+    return min(ends)
 
 
 def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]] = None) -> Iterator[int]:

@@ -63,6 +63,37 @@ def test_the_launch_and_the_drawn_row_count_meet_in_one_class(name):
                     assert LK.mm_launches(drawn, 3072, 1024, half, half, False) == formed
 
 
+BATCHED = {B.BATCHED_COLUMNS: "N", B.BATCHED_DEPTH: "K"}
+
+
+@pytest.mark.parametrize("dim, stands_for", BATCHED.items())
+def test_a_batched_dimension_without_a_ladder_keys_on_the_one_it_stands_for_then_the_default(dim, stands_for):
+    step = lambda n: [{"up_to": None, "step": n}]
+    spec = {"M": step(64), "default": step(4)}
+    for more, top in (({}, 12), ({stands_for: step(8)}, 16), ({stands_for: step(8), dim: step(32)}, 32)):
+        assert B.bucket_of(dim, 9, {"architecture": "test", "autotune": {"buckets": {**spec, **more}}}) == top
+
+
+@pytest.mark.parametrize("name", MEASURED)
+@pytest.mark.parametrize("dim", BATCHED)
+def test_a_batched_class_of_multiples_of_16_is_named_by_a_top_of_the_default(name, dim):
+    """The proofs made there serve; the other sizes form a class of their own, never served by a multiple of 16."""
+    p = _profile(name)
+    tops = _tops(dim, p)
+    assert {t for t in tops if t <= 16 or t % 16 == 0} <= set(_tops("default", p))
+    assert all((B.bucket_of(dim, n, p) % 16 == 0) == (n % 16 == 0) for n in range(17, 9001))
+
+
+def test_only_the_batched_products_read_the_two_ladders(monkeypatch):
+    """Columns by 100 and depth by 1 000: `bmm` and `baddbmm` key on them, matmul keeps both exact."""
+    own = {B.BATCHED_COLUMNS: [(None, 100)], B.BATCHED_DEPTH: [(None, 1000)]}
+    monkeypatch.setattr(B, "ladder_for", lambda dim, profile=None: own.get(dim, [(None, 1)]))
+    f = DType.float32
+    assert LK.bmm_launches(640, 512, 747, f, f, False)[0][1][:3] == (640, 800, 1000)
+    assert LK.baddbmm_launches(640, 512, 747, f, f, f)[0][1][:3] == (640, 800, 1000)
+    assert LK.mm_launches(640, 512, 747, f, f, False)[0][1][:3] in ((640, 747, 512), (640, 512, 747))
+
+
 VOLTA_ROWS = {B.LAYER_NORM_ROWS: 26, B.RMS_NORM_ROWS: 48, B.SOFTMAX_ROWS: 48, B.REDUCE_ROWS: 48}
 ROWS = [("nvidia/volta", d, n) for d, n in VOLTA_ROWS.items()] + [("apple/apple_m4_pro", d, 26) for d in VOLTA_ROWS]
 
@@ -95,12 +126,14 @@ def test_each_row_kernel_is_keyed_on_the_ladder_of_its_name():
 
 def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
     p = _profile("nvidia/volta")
-    dims = ("M", "N", "K", B.GEMM_ROWS, *VOLTA_ROWS)
-    met, n, steps = set(), 1, 0
-    while n <= 9000:
-        met |= {(d, B.bucket_of(d, n, p)) for d in dims}
-        n, steps = B.class_end(n, p) + 1, steps + 1
-    assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(1, 9001)} <= met and steps < 200
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    for start, stop in ((1, 9000), (1057, 1200), (1056, 1100), (8209, 9000)):
+        met, n, steps = set(), start, 0
+        while n <= stop:
+            met |= {(d, B.bucket_of(d, n, p)) for d in dims}
+            n, steps = B.class_end(n, p) + 1, steps + 1
+        assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(start, stop + 1)} == met
+        assert steps <= 64 + (stop - start) // 8 + 2
 
 
 def test_no_other_kernel_reads_the_products_ladder():
@@ -108,3 +141,6 @@ def test_no_other_kernel_reads_the_products_ladder():
     assert B.bucket_of("M", 2100, p) == 2176 and B.bucket_of(B.GEMM_ROWS, 2100, p) == 2560
     sources = [f for f in Path(nbxtensor.__file__).parent.rglob("*.py") if "GEMM_ROWS" in f.read_text(encoding="utf-8")]
     assert {f.name for f in sources} == {"autotune_bucket.py", "launch_keys.py", "linalg_wrappers.py"}
+    for name in ("BATCHED_COLUMNS", "BATCHED_DEPTH"):
+        assert {f.name for f in Path(nbxtensor.__file__).parent.rglob("*.py")
+                if name in f.read_text(encoding="utf-8")} == {f.name for f in sources}

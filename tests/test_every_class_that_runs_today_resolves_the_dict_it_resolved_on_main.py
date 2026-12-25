@@ -126,7 +126,8 @@ _OPEN_ROW_PER_OCTAVE = {"up_to": None, "per_octave": 4}
 #: Popped from now's side for these capabilities; that every class top of them was one before is held by
 #: `test_a_matrix_product_classes_its_rows_on_its_own_ladder`; nothing else may move.
 _ADDED_ROW_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
-_ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits")
+_ROW_LADDERS = ("gemm_rows", "softmax_rows", "layer_norm_rows", "rms_norm_rows", "reduce_rows", "splits",
+                "batched_columns", "batched_depth")
 
 
 #: Named, justified difference since main d3d1daf (2026-12-24): Volta's one-row convolution widths step by a fraction of
