@@ -72,10 +72,45 @@ def test_a_fixed_ladder_walks_as_it_did():
     ([{"up_to": 8, "step": 1}, {"up_to": 24, "per_octave": 4}], "close an octave"),
     ([{"up_to": 8, "step": 1}, {"up_to": None, "per_octave": 4, "step": 2}], "not both"),
     ([{"up_to": 8, "step": 1}, {"up_to": None, "per_octave": 0}], "per_octave >= 1"),
+    ([{"up_to": 8, "step": 1}, {"up_to": None, "per_octave": 4, "apart": 1}], "2 or more"),
+    ([{"up_to": 8, "step": 1}, {"up_to": None, "step": 128, "apart": 16}], "sets multiples apart"),
 ])
 def test_a_row_that_cannot_be_cut_in_whole_octave_steps_is_refused_by_name(rows, said):
     with pytest.raises(ValueError, match=said):
         B.parse_ladder(rows)
+
+
+_APART = [{"up_to": 16, "step": 1}, {"up_to": 1024, "per_octave": 4, "apart": 16}, {"up_to": None, "per_octave": 2}]
+
+
+def test_a_row_that_sets_multiples_apart_never_classes_one_with_another_size():
+    lad = B.parse_ladder(_APART)
+    assert [B.bucket(v, lad) for v in (900, 1000, 1023)] == [1023] * 3     # the other sizes: named by their largest
+    assert [B.bucket(v, lad) for v in (912, 1008, 1024)] == [1024] * 3     # the multiples: the row's own top
+    assert [B.bucket(v, lad) for v in (15, 16, 17, 20, 29, 32)] == [15, 16, 20, 20, 31, 32]
+    assert [B.bucket(v, lad) for v in (1025, 1040, 1536)] == [1536] * 3    # the next row splits nothing
+
+
+def test_the_classes_set_apart_invert_and_are_all_named():
+    prof, members = _profile(_APART), {}
+    for size in range(1, 1537):
+        members.setdefault(B.bucket_of("M", size, prof), []).append(size)
+    for top, sizes in members.items():
+        assert (sizes[0], sizes[-1]) == (B.class_floor("M", top, prof), top)
+        assert top <= 16 or top > 1024 or len({size % 16 == 0 for size in sizes}) == 1, top
+    assert list(B.class_tops("M", 1536, prof)) == sorted(members)
+    assert list(B.class_tops("M", 1024, prof))[-2:] == [1023, 1024]
+
+
+@pytest.mark.parametrize("start", [1, 7, 16, 272, 300, 1024])
+def test_a_decode_walk_meets_both_classes_of_every_step(start):
+    prof = {"architecture": "test", "autotune": {"buckets": {"default": [{"up_to": None, "step": 1 << 20}],
+                                                             "N": _APART}}}
+    met, length = set(), start
+    while length <= 1536:
+        met.add(B.bucket_of("N", length, prof))
+        length = B.class_end(length, prof) + 1
+    assert met == {B.bucket_of("N", size, prof) for size in range(start, 1537)}
 
 
 def test_every_shipped_profile_parses_and_its_open_rows_step_by_a_fraction_of_an_octave():
