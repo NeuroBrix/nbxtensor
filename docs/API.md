@@ -675,7 +675,7 @@ def relu(input, inplace=False)
 def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None)
     # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, k_pre_transposed: bool=False, *, contract_half: bool=False)
-    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first).
+    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused).
 def selu(input, inplace=False)
     # The scaled exponential linear unit, torch's constants (op `selu`).
 def sigmoid(input)

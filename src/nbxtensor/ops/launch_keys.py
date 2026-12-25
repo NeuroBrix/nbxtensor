@@ -664,16 +664,22 @@ def flash_tiles_certified() -> bool:
     return not active_vendor_profile().get("sdpa_thresholds")
 
 
+def _attention_bias_dtype(bias: Optional[DType], target: DType) -> DType:
+    """The bias tensor's dtype as an attention kernel receives it: a bool mask is converted to `target` (Q's dtype as
+    the kernel reads it) before any route runs; None uses `target`."""
+    return target if (bias is None or bias == DType.bool_) else bias
+
+
 def flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
                    bias: Optional[DType] = None) -> List[Launch]:
     """The tl.dot flash where its tile is certified (`flash_tiles_certified`): its autotune key - the query rows'
     bucket, the keys' bucket, the head dim - then, as Triton appends them, the dtypes of its seven tensors (Q, K, V, the
-    bias - the mask's, or Q's for the zero / causal bias the wrapper builds -, the output like Q, the fp32 log-sum-exp
-    and its fp32 scratch). No key where the profile's hand table chooses the tile."""
+    bias - the mask's, or Q's for a boolean, zero or causal bias the wrapper builds -, the output like Q, the fp32
+    log-sum-exp and its fp32 scratch). No key where the profile's hand table chooses the tile."""
     if not flash_tiles_certified():
         return []
     return [(FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D),
-                     key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), key_dtype_name(q), key_dtype_name(F32), key_dtype_name(F32)))]
+                     key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(_attention_bias_dtype(bias, q)), key_dtype_name(q), key_dtype_name(F32), key_dtype_name(F32)))]
 
 
 def square_default_key(kernel: str, key: tuple) -> Optional[tuple]:
@@ -815,7 +821,7 @@ def unit_flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
     if got is None:
         return []
     return [(UNIT_FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D), got[0] == "split",
-                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), key_dtype_name(q), key_dtype_name(F32)))]
+                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(_attention_bias_dtype(bias, q)), key_dtype_name(q), key_dtype_name(F32)))]
 
 
 def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budget_bytes: int,
@@ -1316,8 +1322,9 @@ def decode_vec_launches(H: int, Hk: int, Tk: int, D: int, Dv: int, q: DType, k: 
     in Q's dtype."""
     from nbxtensor._impl.ops.decode_attn_vec import decode_vec_splits
     f32 = key_dtype_name(F32)
+    bias_dt = q if bias is None else _attention_bias_dtype(bias, q_round if q_round is not None else q)
     return [(DECODE_VEC, (bucket_of("N", Tk), int(D), int(Dv), int(H) // max(1, int(Hk)), bias is not None,
-                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias if bias is not None else q), f32, f32, f32)),
+                          key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(bias_dt), f32, f32, f32)),
             decode_reduce_launch(decode_vec_splits(Tk), Dv, q_round if q_round is not None else q)]
 
 

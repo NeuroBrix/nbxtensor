@@ -333,8 +333,10 @@ def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
                                  enable_gqa=False, k_pre_transposed: bool = False, *, contract_half: bool = False):
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
-    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `contract_half`:
-    the output product's store width the caller decided (False: conservative; the raw scores always are)."""
+    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask`:
+    optional additive floating-point bias, or a boolean mask where True attends and False hides (converted to 0 / -inf
+    like torch; integer masks are refused). `contract_half`: the output product's store width the caller decided
+    (False: conservative; the raw scores always are)."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
     contract_half = bool(contract_half)
     if not _FAST_INIT:
