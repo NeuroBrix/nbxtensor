@@ -101,7 +101,8 @@ def test_the_classes_of_a_batched_dimension_to_32_768(name, dim, classes):
 
 
 @pytest.mark.parametrize("columns, top", [(1023, 1023), (1024, 1024), (1025, 1055), (1040, 1056),
-                                          (1793, 1823), (1921, 1951), (2049, 2175), (4097, 4223), (16385, 16639), (26879, 26879)])
+                                          (1793, 1823), (1921, 1951), (2049, 2175),
+                                          (4097, 4223), (16385, 16639), (26879, 26879)])
 def test_the_columns_a_v100_product_lost_at_have_a_near_top(columns, top):
     """1 921 columns served by 2 047 lose 15.6 %, 26 879 by 27 135 lose 4 %: each row's step is pinned here."""
     assert B.bucket_of(B.BATCHED_COLUMNS, columns, _profile("nvidia/volta")) == top

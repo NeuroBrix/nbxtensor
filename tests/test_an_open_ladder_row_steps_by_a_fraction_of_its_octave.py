@@ -126,6 +126,7 @@ def test_every_shipped_profile_parses_and_its_open_rows_step_by_a_fraction_of_an
                 continue
             lad = B.parse_ladder(rows)
             if lad and lad[-1][0] is None:
-                assert isinstance(lad[-1][1], B.PerOctave) and lad[-1][1].n in (1, 2, 4, 8, 16, 64), (path.name, dim, lad[-1])
+                assert isinstance(lad[-1][1], B.PerOctave), (path.name, dim, lad[-1])
+                assert lad[-1][1].n in (1, 2, 4, 8, 16, 64), (path.name, dim, lad[-1])
                 seen += 1
     assert seen >= 90, seen
