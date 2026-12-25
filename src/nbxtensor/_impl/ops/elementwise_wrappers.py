@@ -1202,11 +1202,15 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
     the per-side _to_copy done downstream) with a single call to
     rope_forward_kernel (see kernels/ops/rope.py).
 
-    Inputs arrive in the HF-Llama layout, post-transpose:
-        q_raw : [B, H_q,  S, D]  (logical view; physical memory [B,S,H_q,D])
-        k_raw : [B, H_kv, S, D]  (logical view; physical memory [B,S,H_kv,D])
-        cos   : [1|B, 1, S, D]   (broadcast over heads; from unsqueeze)
-        sin   : [1|B, 1, S, D]
+    Accepted layouts (HF-Llama post-transpose):
+        q_raw : [B, H_q,  S, D]  (4D; logical view, physical memory [B,S,H_q,D])
+        k_raw : [B, H_kv, S, D]  (4D; same B, S, D as q_raw; H_kv may differ for GQA)
+        cos   : [1|B, S, D] or [1|B, 1, S, D]  (same S, D as q_raw)
+        sin   : identical shape to cos
+
+    Limitation: this wrapper never guesses the tensor layout and does not support
+    [B, S, H, D] inputs, because when S == 1 the shapes alone cannot distinguish
+    [B, H, S, D] from [B, S, H, D]. Any other shape raises ValueError before any copy.
 
     The kernel expects physical (B, S, H, D) layout with q/k row-stride =
     H*D. Since transpose is a zero-copy stride permutation, we do the
@@ -1214,6 +1218,32 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
     apply the kernel in-place on the fresh buffer, then view it back as
     (B, H, S, D). The contiguous copy doubles as the arena-safety clone.
     """
+    q_shape = tuple(q_raw.shape)
+    k_shape = tuple(k_raw.shape)
+    cos_shape = tuple(cos.shape)
+    sin_shape = tuple(sin.shape)
+    valid = (
+        len(q_shape) == 4
+        and len(k_shape) == 4
+        and q_shape[0] == k_shape[0]
+        and q_shape[2] == k_shape[2]
+        and q_shape[3] == k_shape[3]
+        and cos_shape == sin_shape
+        and (
+            (len(cos_shape) == 3 and cos_shape[0] in (1, q_shape[0])
+             and cos_shape[1] == q_shape[2] and cos_shape[2] == q_shape[3])
+            or (len(cos_shape) == 4 and cos_shape[0] in (1, q_shape[0])
+                and cos_shape[1] == 1 and cos_shape[2] == q_shape[2] and cos_shape[3] == q_shape[3])
+        )
+    )
+    if not valid:
+        raise ValueError(
+            "rope_fused_wrapper expects q [B, H_q, S, D] and k [B, H_kv, S, D] "
+            "(4D with matching B, S, D) and cos/sin of identical shape "
+            "[1|B, S, D] or [1|B, 1, S, D]; "
+            f"got q={q_shape}, k={k_shape}, cos={cos_shape}, sin={sin_shape}"
+        )
+
     # Squeeze cos/sin broadcast dims: [1|B, 1, S, D] -> [1|B, S, D].
     if cos.ndim == 4 and cos.shape[1] == 1:
         cos = cos.view(cos.shape[0], cos.shape[2], cos.shape[3])

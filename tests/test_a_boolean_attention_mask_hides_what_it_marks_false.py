@@ -157,16 +157,51 @@ def test_launch_keys_map_bool_bias_to_converted_q_dtype():
 
 
 def test_math_attention_cost_handles_bool_mask():
+    # Math attention where the scores+mask step is the peak: broadcast vs dense bool mask
+    # must add the exact compact additive-bias size (compact_n * sizeof(float16)) to peak_bytes.
+    q_m = C.Spec.contiguous((1, 4, 64, 16), "float16")
+    k_m = C.Spec.contiguous((1, 4, 64, 16), "float16")
+    v_m = C.Spec.contiguous((1, 4, 64, 16), "float16")
+    m_bcast_bool = C.Spec((1, 4, 64, 64), (64, 0, 0, 1), "bool")
+    m_bcast_f16 = C.Spec((1, 4, 64, 64), (64, 0, 0, 1), "float16")
+    c_bcast_bool = A.math_attention_cost(q_m, k_m, v_m, mask=m_bcast_bool, native_bf16=False, force_accum=False)
+    c_bcast_f16 = A.math_attention_cost(q_m, k_m, v_m, mask=m_bcast_f16, native_bf16=False, force_accum=False)
+    assert c_bcast_bool.peak_bytes == c_bcast_f16.peak_bytes + 64 * 2
+
+    m_dense_bool = C.Spec.contiguous((1, 4, 64, 64), "bool")
+    m_dense_f16 = C.Spec.contiguous((1, 4, 64, 64), "float16")
+    c_dense_bool = A.math_attention_cost(q_m, k_m, v_m, mask=m_dense_bool, native_bf16=False, force_accum=False)
+    c_dense_f16 = A.math_attention_cost(q_m, k_m, v_m, mask=m_dense_f16, native_bf16=False, force_accum=False)
+    assert c_dense_bool.peak_bytes == c_dense_f16.peak_bytes + (1 * 4 * 64 * 64) * 2
+
+    # Under is_causal=True, no bool-to-bias conversion is allocated.
+    c_causal_bool = A.math_attention_cost(
+        q_m, k_m, v_m, mask=m_dense_bool, is_causal=True, native_bf16=False, force_accum=False
+    )
+    c_causal_f16 = A.math_attention_cost(
+        q_m, k_m, v_m, mask=m_dense_f16, is_causal=True, native_bf16=False, force_accum=False
+    )
+    assert c_causal_bool.peak_bytes == c_causal_f16.peak_bytes
+
+    # Chunked math attention: bool_bias lives across all chunks, adding exact compact_n * sizeof(float16).
     q = C.Spec.contiguous((1, 4, 16, 64), "float16")
     k = C.Spec.contiguous((1, 4, 32, 64), "float16")
     v = C.Spec.contiguous((1, 4, 32, 64), "float16")
     m_bool = C.Spec((1, 4, 16, 32), (32, 0, 0, 1), "bool")
     m_f16 = C.Spec((1, 4, 16, 32), (32, 0, 0, 1), "float16")
-    c_bool = A.math_attention_cost(q, k, v, mask=m_bool, native_bf16=False, force_accum=False)
-    c_f16 = A.math_attention_cost(q, k, v, mask=m_f16, native_bf16=False, force_accum=False)
-    assert c_bool.peak_bytes >= c_f16.peak_bytes
     cc_bool = A.chunked_math_attention_cost(q, k, v, chunk_rows=8, mask=m_bool, native_bf16=False, force_accum=False)
-    assert cc_bool.peak_bytes > 0
+    cc_f16 = A.chunked_math_attention_cost(q, k, v, chunk_rows=8, mask=m_f16, native_bf16=False, force_accum=False)
+    assert cc_bool.peak_bytes == cc_f16.peak_bytes + 32 * 2
+
+    m_bool_dense = C.Spec.contiguous((1, 4, 16, 32), "bool")
+    m_f16_dense = C.Spec.contiguous((1, 4, 16, 32), "float16")
+    ccd_bool = A.chunked_math_attention_cost(
+        q, k, v, chunk_rows=8, mask=m_bool_dense, native_bf16=False, force_accum=False
+    )
+    ccd_f16 = A.chunked_math_attention_cost(
+        q, k, v, chunk_rows=8, mask=m_f16_dense, native_bf16=False, force_accum=False
+    )
+    assert ccd_bool.peak_bytes == ccd_f16.peak_bytes + (1 * 4 * 16 * 32) * 2
 
     for bad_dt in ("int8", "int16", "int32", "int64", "uint8"):
         m_bad = C.Spec((1, 4, 16, 32), (32, 0, 0, 1), bad_dt)
@@ -177,14 +212,32 @@ def test_math_attention_cost_handles_bool_mask():
 
 
 @pytest.mark.parametrize("dt", [np.int8, np.int16, np.int32, np.int64, np.uint8])
-def test_integer_mask_refused_cardless(dt):
-    m = Tensor.from_numpy(np.ones((1, 1, 4, 4), dtype=dt))
+def test_integer_mask_refused_cardless(dt, monkeypatch):
+    q = Tensor.from_numpy(np.zeros((1, 2, 4, 64), dtype=np.float16), device="cpu")
+    k = Tensor.from_numpy(np.zeros((1, 2, 8, 64), dtype=np.float16), device="cpu")
+    v = Tensor.from_numpy(np.zeros((1, 2, 8, 64), dtype=np.float16), device="cpu")
+    m = Tensor.from_numpy(np.ones((1, 1, 1, 8), dtype=dt), device="cpu")
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("integer attn_mask must be refused before execution or device access")
+
+    # Block post-validation execution so removing validation or moving it after is_causal
+    # drops attn_mask fails hard instead of hitting a device error converted to skip.
+    monkeypatch.setattr(Tensor, "contiguous", _boom)
+    monkeypatch.setattr(DeviceAllocator, "alloc_device", staticmethod(_boom))
+
     with pytest.raises(ValueError, match="bool or floating-point"):
         A._prepare_attn_mask(m, DType.float16)
+    with pytest.raises(ValueError, match="bool or floating-point"):
+        A.scaled_dot_product_attention_wrapper(q, k, v, attn_mask=m, is_causal=False, k_pre_transposed=False)
+    with pytest.raises(ValueError, match="bool or floating-point"):
+        A.scaled_dot_product_attention_wrapper(q, k, v, attn_mask=m, is_causal=True, k_pre_transposed=False)
+    with pytest.raises(ValueError, match="bool or floating-point"):
+        A._math_attention(q, k, v, attn_mask=m)
 
 
 def test_float_mask_is_returned_unchanged_cardless():
-    m = Tensor.from_numpy(np.zeros((1, 1, 4, 4), dtype=np.float16))
+    m = Tensor.from_numpy(np.zeros((1, 1, 4, 4), dtype=np.float16), device="cpu")
     assert A._prepare_attn_mask(m, DType.float16) is m
 
 
