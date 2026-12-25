@@ -252,7 +252,7 @@ def conv_widths(key: tuple, x_dt: str, w_dt: str) -> Tuple[int, int]:
     from nbxtensor.dtype.nbx_dtype import DType
     (n, _ci, h, w, co, oh, ow, kh, kw, _sh, sw, _ph, pw, _dh, dw, groups) = [int(v) for v in key[:16]]
     if not (h == 1 and oh == 1):
-        return w, ow                                # a 2-D conv's key holds its exact extents (`conv_width_key`)
+        return w, ow                                # a 2-D conv's key holds a width whose launch forms it (`conv2d_width_key`)
     x = _nbx(x_dt) if x_dt in _HALF else DType.float16
     wd = _nbx(w_dt) if w_dt in _HALF else x
     x, wd = LK.conv_dtypes(x, wd)

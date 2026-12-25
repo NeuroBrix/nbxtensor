@@ -29,6 +29,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 __all__ = [
     "Ladder",
     "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS", "SPLITS",
+    "CONV_OUT_WIDTH",
     "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops",
     "clear_ladder_cache",
 ]
@@ -40,8 +41,13 @@ class PerOctave:
     the octave [lo * 2**j, lo * 2**(j+1)] is cut in `n` equal steps of lo * 2**j / n, so a class is at most a 1/n
     octave wide whatever the size, and no class straddles two octaves. A fixed step past a few million cuts a
     request-scale dimension into a class per step forever: the GEMM row ladder's open 524 288 step made 1 020 classes
-    of one MoE combine's rows (2.6 to 537 million) where a quarter-octave makes 32 (certification r5, 2026-12-21)."""
+    of one MoE combine's rows (2.6 to 537 million) where a quarter-octave makes 32 (certification r5, 2026-12-21).
+
+    `apart` splits each class of the row in two: the multiples of `apart`, and the other sizes. A tile that divides the
+    size runs without a masked remainder, and the setting it chooses is not the one a masked size wants, however close
+    the two sizes are (1 023 columns lose half their speed on the setting of 1 024). 1 splits nothing."""
     n: int
+    apart: int = 1
 
     def at(self, lo: int, v: int) -> int:
         """The step of the octave from `lo` that holds `v` (> lo)."""
@@ -54,10 +60,12 @@ class PerOctave:
 #: A ladder is a list of [upper_bound, step] rows in ascending bound order: a value v takes
 #: the smallest multiple of the row's step >= v within the first row whose bound is >= v. A step of
 #: 1 is "exact". The last row's bound may be null (open). A row may instead say `per_octave: n`
-#: (`PerOctave`): its step grows with the octave the value lies in, from the previous row's bound.
+#: (`PerOctave`): its step grows with the octave the value lies in, from the previous row's bound. Such a row may add
+#: `apart: m`: the multiples of m and the other sizes of each of its classes are two classes, each named by its largest.
 Ladder = Sequence[Tuple[Optional[int], Union[int, PerOctave]]]
 
 
+_EXACT: Ladder = ((None, 1),)
 _PARSED: Dict[str, Ladder] = {}
 _BY_ID: Dict[int, Tuple[Any, Ladder]] = {}
 
@@ -82,6 +90,11 @@ _ROWS = frozenset({GEMM_ROWS, SOFTMAX_ROWS, LAYER_NORM_ROWS, RMS_NORM_ROWS, REDU
 #: count). The profile's ladder of this name, else its `default`.
 SPLITS = "splits"
 
+#: The output width of a 2-D convolution (`launch_keys.conv2d_width_key`): the profile's ladder of this name, else EXACT,
+#: never its `default`. A step no one measured on a device would serve a 2-D convolution a setting its width may lose a
+#: third of its speed under.
+CONV_OUT_WIDTH = "conv_out_width"
+
 
 def parse_ladder(rows: Any) -> Ladder:
     """Parsed once per distinct row list: the key of every launch reads the ladder (32 616
@@ -103,9 +116,10 @@ def parse_ladder(rows: Any) -> Ladder:
 def _parse_ladder(rows: Any) -> Ladder:
     out: List[Tuple[Optional[int], Union[int, PerOctave]]] = []
     for r in rows or []:
-        per = None
+        per = apart = None
         if isinstance(r, dict):
             bound, step, per = r.get("up_to"), r.get("step"), r.get("per_octave")
+            apart = r.get("apart")
         else:
             bound, step = r[0], r[1]
         if per is not None:
@@ -113,8 +127,12 @@ def _parse_ladder(rows: Any) -> Ladder:
                 raise ValueError(f"ZERO FALLBACK: a bucket ladder row says a step OR per_octave, not both: {r!r}")
             if int(per) < 1:
                 raise ValueError(f"ZERO FALLBACK: a geometric ladder row needs per_octave >= 1: {r!r}")
-            out.append((None if bound is None else int(bound), PerOctave(int(per))))
+            if apart is not None and int(apart) < 2:
+                raise ValueError(f"ZERO FALLBACK: `apart` names the multiple it sets apart, 2 or more: {r!r}")
+            out.append((None if bound is None else int(bound), PerOctave(int(per), int(apart or 1))))
             continue
+        if apart is not None:
+            raise ValueError(f"ZERO FALLBACK: only a geometric ladder row (`per_octave`) sets multiples apart: {r!r}")
         if step is None or int(step) < 1:
             raise ValueError(f"ZERO FALLBACK: a bucket ladder row needs a step >= 1: {r!r}")
         out.append((None if bound is None else int(bound), int(step)))
@@ -145,17 +163,29 @@ def _row_step(ladder: Ladder, i: int, v: int) -> int:
     return step
 
 
+def _span(value: int, ladder: Ladder) -> Tuple[int, int, int]:
+    """(first, last, apart) of the row step that holds `value` (> 0): the sizes one class covers before `apart` splits
+    it, and the multiple its row sets apart (1: none)."""
+    v, prev, i = int(value), 0, 0
+    for i, (bound, _step) in enumerate(ladder):
+        if bound is None or v <= bound:
+            break
+        prev = bound
+    step, kind = _row_step(ladder, i, v), ladder[i][1]
+    last = -(-v // step) * step
+    return max(prev + 1, last - step + 1), last, kind.apart if isinstance(kind, PerOctave) else 1
+
+
 def bucket(value: int, ladder: Ladder) -> int:
-    """The bucket's TOP for `value`: the smallest multiple of the row's step that is >= value."""
+    """The bucket's TOP for `value`: the smallest multiple of the row's step that is >= value. In a row that sets
+    multiples apart, the largest size of that step on `value`'s own side."""
     v = int(value)
     if v <= 0:
         return v
-    for i, (bound, _step) in enumerate(ladder):
-        if bound is None or v <= bound:
-            step = _row_step(ladder, i, v)
-            return -(-v // step) * step
-    step = _row_step(ladder, len(ladder) - 1, v)
-    return -(-v // step) * step
+    _first, last, apart = _span(v, ladder)
+    if apart == 1:
+        return last
+    return last // apart * apart if v % apart == 0 else last - (last % apart == 0)
 
 
 _LADDER_CACHE: Dict[Tuple[str, int, int], Tuple[Dict[str, Any], Ladder]] = {}
@@ -167,7 +197,7 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "batch", "height", "width"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "conv_out_width", "batch"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -190,6 +220,8 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             f"no autotune.buckets.{dim} ladder, and {dim!r} never takes the `default` dimension ladder (an element "
             f"count's classes are its launch-overhead and bandwidth regimes, not dimension steps). Add the measured "
             f"ladder, with its source, to its vendor YAML (see nvidia/volta.yml).")
+    if rows is None and dim == CONV_OUT_WIDTH:
+        return _EXACT
     if rows is None:
         rows = spec.get("default") if isinstance(spec, dict) else None
     if rows:
@@ -209,22 +241,20 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             "its own key.\n"
             "  A step of 1 is a legitimate ladder and must be written down as one."
         )
-    return [(None, 1)]        # no target bound: the census's own door, unchanged
+    return _EXACT             # no target bound: the census's own door, unchanged
 
 
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The fewest `dim` that form the class whose top is `top` (`bucket_of`'s inverse floor): the row holding `top`,
-    one past the class below it (its top minus the row's step) or past the previous row's bound."""
+    one past the class below it (its top minus the row's step) or past the previous row's bound, on `top`'s own side
+    of the multiples the row sets apart."""
     t = int(top)
     if t <= 0:
         return t
-    ladder = ladder_for(dim, profile)
-    prev = 0
-    for i, (bound, _step) in enumerate(ladder):
-        if bound is None or t <= bound:
-            return max(prev + 1, t - _row_step(ladder, i, t) + 1)
-        prev = bound
-    return max(prev + 1, t - _row_step(ladder, len(ladder) - 1, t) + 1)
+    first, _last, apart = _span(t, ladder_for(dim, profile))
+    if apart == 1:
+        return first
+    return -(-first // apart) * apart if t % apart == 0 else first + (first % apart == 0)
 
 
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int:
@@ -234,27 +264,30 @@ def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) ->
 
 def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The last length keyed as `length` is on EVERY ladder a sequence length meets: the lowest of the tops it has there.
-    A census walking a decode takes its next step one past it, and meets every class of every ladder."""
-    tops = [bucket_of(dim, length, profile) for dim in ("M", "N", "K", *sorted(_ROWS))]
-    return max(int(length), min(tops))
+    A census walking a decode takes its next step one past it, and meets every class of every ladder. Where a ladder
+    sets multiples apart, a multiple with sizes of its step still ahead ends at itself: the next one is of the other
+    class."""
+    length = int(length)
+    ends = []
+    for dim in ("M", "N", "K", *sorted(_ROWS)):
+        ladder = ladder_for(dim, profile)
+        end = bucket(length, ladder)
+        if length > 0 and end > length:
+            apart = _span(length, ladder)[2]
+            if apart > 1 and length % apart == 0:
+                end = length
+        ends.append(end)
+    return max(length, min(ends))
 
 
 def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]] = None) -> Iterator[int]:
-    """The top of every class of `dim` whose floor is at most `largest`, in ascending order: what a census walks
-    when it must name every class a dimension up to `largest` can form (`launch_keys.elementwise_classes`)."""
+    """The top of every class of `dim` whose row step begins at or below `largest`, in ascending order: what a census
+    walks when it must name every class a dimension up to `largest` can form (`launch_keys.elementwise_classes`)."""
     ladder = ladder_for(dim, profile)
     largest = max(1, int(largest))
-    prev = 0
-    for i, (bound, step) in enumerate(ladder):
-        hi = largest if bound is None else min(bound, largest)
-        v = prev + 1
-        while v <= hi:
-            s = _row_step(ladder, i, v)
-            top = -(-v // s) * s
-            yield top
-            v = top + 1
-            if bound is not None and v > bound:
-                break
-        if bound is None or largest <= bound:
-            return
-        prev = bound
+    v = 1
+    while v <= largest:
+        _first, last, _apart = _span(v, ladder)
+        tops = {bucket(size, ladder): size for size in (last, last - 1) if size >= v}
+        yield from sorted(tops)
+        v = last + 1
