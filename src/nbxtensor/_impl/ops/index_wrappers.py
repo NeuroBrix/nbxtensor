@@ -530,7 +530,7 @@ def scatter_wrapper(input, dim: int, index,
 def scatter_add_wrapper(input, dim: int, index,
                         src) :
     """Scatter add: out[outer][index_val][inner] += src[outer][dim][inner]. A boolean says whether any is true."""
-    if input._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+    if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         return scatter_add_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64)).to(input._dtype)
     input = input.contiguous()
     src = src.contiguous()
