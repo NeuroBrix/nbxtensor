@@ -430,8 +430,9 @@ def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropou
     )
 
 
-def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, **kwargs):
-    """Run a routed SwiGLU mixture-of-experts layer (op `fused_moe`)."""
+def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *,
+              activation: str = "silu", **kwargs):
+    """Run a routed gated mixture-of-experts layer (op `fused_moe`; `activation` in "silu", "gelu", "gelu_tanh")."""
     return _op("fused_moe")(
         gate_scores,
         hidden_states,
@@ -440,6 +441,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
         down_weights,
         top_k,
         num_experts,
+        activation=activation,
         **kwargs,
     )
 

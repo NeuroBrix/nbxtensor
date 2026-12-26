@@ -11,6 +11,20 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from ._common import tanh_fn
 from nbxtensor._impl.kernel_identity import kernel_identity
 
+
+@kernel_identity("gelu.fp32")
+@triton.jit
+def gelu_fp32(x, approximate: tl.constexpr):
+    """GELU on an fp32 value: tanh approximation when `approximate`, else exact erf."""
+    if approximate:
+        # Tanh approximation: 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+        cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x * (1.0 + 0.044715 * x * x)))
+    else:
+        # Exact GELU: x * 0.5 * (1 + erf(x / sqrt(2)))
+        cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x))
+    return cdf * x
+
+
 @tile_independent
 @kernel_identity("gelu.forward")
 @triton.jit
@@ -35,13 +49,5 @@ def gelu_forward_kernel(
         tl.store(output_ptr + offset, out, mask=mask)
     else:
         x_fp32 = x.to(tl.float32)
-
-        if approximate:
-            # Tanh approximation: 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
-            cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
-        else:
-            # Exact GELU: x * 0.5 * (1 + erf(x / sqrt(2)))
-            cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
-
-        out = cdf * x_fp32
+        out = gelu_fp32(x_fp32, approximate)
         tl.store(output_ptr + offset, out, mask=mask)

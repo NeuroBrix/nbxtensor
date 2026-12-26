@@ -658,8 +658,8 @@ def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=No
     # Normalize `input` along `dim` with Lp norm clamped below by `eps`.
 def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0, train: bool = False, bidirectional: bool = False, batch_first: bool = False)
     # Run an LSTM layer sequence through the backend seam.
-def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, **kwargs)
-    # Run a routed SwiGLU mixture-of-experts layer through the backend seam.
+def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *, activation: str = "silu", **kwargs)
+    # Run a routed gated mixture-of-experts layer through the backend seam (`activation`: "silu", "gelu", "gelu_tanh").
 def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor, *, contract_half: bool=False)
     # Run band-streaming 2D convolution through the backend seam.
 def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilation, transposed, output_padding, groups, tile_factor, *, contract_half: bool=False)
@@ -1912,7 +1912,7 @@ class ExpertSlotStore(residency, device_idx: int, like, in_place: bool = False)
     #   acquire(layer, routed, n_experts, host) -> (gate, up, down) lists over all experts, the misses copied into their slots on the store's stream (`host(e)` gives expert e's host triple), an unrouted entry pointing at a routed slot
     #   prefetch(layer, experts, host, protect) -> the number of experts copied ahead of their call into slots outside `protect`
     #   enable_device_decode(layer_index, n_experts): arms the residency ON THE CARD for one-token calls (slot map, owners, stamps, a clock)
-    #   decode_on_card(layer, flat_indices, flat_scores, hidden, host, top_k, K, N_gate) -> [1, K]: slots assigned and misses copied by kernels, the half decode band read through the slots' table; no host decision
+    #   decode_on_card(layer, flat_indices, flat_scores, hidden, host, top_k, K, N_gate, activation="silu") -> [1, K]: slots assigned and misses copied by kernels, the half decode band read through the slots' table; no host decision
     #   what the fused op (`ops.moe_fused.fused_moe`) asks and tells it, a subclass deciding more: decodes_on_card(layer) -> bool (armed, and `layer` in the card's map); on_routed(layer, routed, host) (the experts a call routes to, read back before its slots are acquired; nothing kept); on_enqueued(layer, routed) (a grouped call's launches enqueued; nothing done)
     #   slots, slot_bytes, device_bytes, bytes_in, table_pins, summary(), release()
 class HeldExperts(device_idx: int, layers)

@@ -67,7 +67,27 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 
 from nbxtensor._impl.ops._configs import fits_shared_memory, nbx_autotune
+from nbxtensor._impl.ops.gelu import gelu_fp32
 from nbxtensor._impl.kernel_identity import kernel_identity
+
+ACT_SILU = 0
+ACT_GELU = 1
+ACT_GELU_TANH = 2
+MOE_ACTIVATION_CODES = {
+    "silu": ACT_SILU,
+    "gelu": ACT_GELU,
+    "gelu_tanh": ACT_GELU_TANH,
+}
+
+
+def moe_activation_code(activation: str) -> int:
+    """Compile-time activation code for gated MoE kernels; refuses any other value by name."""
+    if not isinstance(activation, str) or activation not in MOE_ACTIVATION_CODES:
+        raise ValueError(
+            f"fused_moe: unknown activation {activation!r}; "
+            f"expected one of {tuple(MOE_ACTIVATION_CODES)}"
+        )
+    return MOE_ACTIVATION_CODES[activation]
 
 # The half-precision band's tiles, candidates the certification measures per key: the ladder the band was first
 # measured over (BLOCK_N {16, 32, 64} x BLOCK_K {64, 128, 256} x warps {2, 4, 8}, Qwen3-30B-A3B's experts on a V100,
@@ -100,6 +120,7 @@ def moe_gateup_vec_kernel(
     BLOCK_K: tl.constexpr,    # divides GROUP (128)
     GROUP: tl.constexpr,
     PACK: tl.constexpr,       # 8 nibbles per int32
+    ACTIVATION: tl.constexpr = 0,
 ):
     pid_e = tl.program_id(0).to(tl.int64)
     pid_n = tl.program_id(1).to(tl.int64)
@@ -155,8 +176,13 @@ def moe_gateup_vec_kernel(
         b = tl.where(mask, w, 0.0)
         acc_u += tl.sum(a[:, None] * b, axis=0)
 
-    # SwiGLU epilogue: silu(gate) * up, pure fp32.
-    h = acc_g * tl.sigmoid(acc_g) * acc_u
+    # Gated epilogue: act(gate) * up, pure fp32.
+    if ACTIVATION == 0:
+        h = acc_g * tl.sigmoid(acc_g) * acc_u
+    elif ACTIVATION == 1:
+        h = gelu_fp32(acc_g, False) * acc_u
+    else:
+        h = gelu_fp32(acc_g, True) * acc_u
     tl.store(h_ptr + pid_e * N + offs_n, h, mask=mask_n)
 
 
@@ -314,13 +340,14 @@ def moe_gateup_vec_half_kernel(
     x_ptr,            # [K] activation
     topk_ids_ptr,     # [TOP_K] int - active expert ids, fixed order
     gate_tab, up_tab,  # [E] int64 - expert weight ptrs ([N, K] or [K, N] by the strides)
-    h_ptr,            # [TOP_K, N] fp32 out - silu(gate) * up
+    h_ptr,            # [TOP_K, N] fp32 out - act(gate) * up
     K, N,
     stride_wk, stride_wn,
     TOP_K,            # the routed experts (the grid's first axis): the autotune key's, unused in the body
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
     W_BF16: tl.constexpr,
+    ACTIVATION: tl.constexpr = 0,
 ):
     pid_e = tl.program_id(0).to(tl.int64)
     pid_n = tl.program_id(1).to(tl.int64)
@@ -342,7 +369,12 @@ def moe_gateup_vec_half_kernel(
         acc_g += tl.sum(a[:, None] * g, axis=0)
         u = tl.load(u_w + w_off, mask=mask, other=0.0).to(tl.float32)
         acc_u += tl.sum(a[:, None] * u, axis=0)
-    h = acc_g * tl.sigmoid(acc_g) * acc_u
+    if ACTIVATION == 0:
+        h = acc_g * tl.sigmoid(acc_g) * acc_u
+    elif ACTIVATION == 1:
+        h = gelu_fp32(acc_g, False) * acc_u
+    else:
+        h = gelu_fp32(acc_g, True) * acc_u
     tl.store(h_ptr + pid_e * N + offs_n, h, mask=mask_n)
 
 
