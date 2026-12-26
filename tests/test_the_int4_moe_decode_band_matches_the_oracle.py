@@ -155,15 +155,27 @@ def _dequant64(raw, group=128):
     return q.astype(np.float64) * s + m           # [K, N]
 
 
-def _ref_band64(x, raws_g, raws_u, raws_d, ids, ws, group=128):
+def _act64(g, activation="silu"):
+    import math
+    if activation == "silu":
+        return g / (1.0 + np.exp(-g))
+    if activation == "gelu":
+        erf_v = np.vectorize(math.erf)
+        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
+    if activation == "gelu_tanh":
+        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
+    raise ValueError(activation)
+
+
+def _ref_band64(x, raws_g, raws_u, raws_d, ids, ws, group=128, activation="silu"):
     """Independent float64 band: per active expert e (fixed order),
-    h_e = silu(Wg_e^T x) * (Wu_e^T x); out = sum_e w_e * (Wd_e^T h_e)."""
+    h_e = act(Wg_e^T x) * (Wu_e^T x); out = sum_e w_e * (Wd_e^T h_e)."""
     x64 = x.astype(np.float64)
     out = None
     for i, e in enumerate(ids):
         g = _dequant64(raws_g[e], group).T @ x64      # [N_gate]
         u = _dequant64(raws_u[e], group).T @ x64
-        h = g / (1.0 + np.exp(-g)) * u
+        h = _act64(g, activation) * u
         d = _dequant64(raws_d[e], group).T @ h        # [K]
         out = d * float(ws[i]) if out is None else out + d * float(ws[i])
     return out
@@ -185,13 +197,13 @@ def _build_band(seed=0, E=16, K=2048, N_gate=768, top_k=8):
     return (gates, ups, downs), (rg, ru, rd), xn, logits
 
 
-def _run_band(weights, xn, logits, top_k=8, int4_band=True, split_down=True):
+def _run_band(weights, xn, logits, top_k=8, int4_band=True, split_down=True, activation="silu"):
     gates, ups, downs = weights
     h = Tensor.from_numpy(xn.reshape(1, -1))
     gs = Tensor.from_numpy(logits)
     out = MOE.fused_moe(
         gs, h, gates, ups, downs, top_k, len(gates),
-        norm_topk_prob=True, int4_band=int4_band, split_down=split_down)
+        activation=activation, norm_topk_prob=True, int4_band=int4_band, split_down=split_down)
     return _d2h_f(out).astype(np.float64).ravel()
 
 
@@ -382,3 +394,22 @@ def test_the_band_refuses_where_it_cannot_address_its_experts() -> None:
         "fused_moe returned instead of refusing on a backend that "
         "cannot dereference a pointer loaded from memory - the answer it "
         "returned would be silently zero")
+
+
+@pytest.mark.skipif(_CANNOT_ADDRESS_EXPERTS, reason=_WHY)
+@pytest.mark.skipif(_QUANT_REFUSED, reason=_WHY_QUANT)
+@pytest.mark.parametrize("activation", ["silu", "gelu", "gelu_tanh"])
+def test_moe_vec_int4_matches_oracle_and_grouped_for_all_activations(activation: str) -> None:
+    if not _has_gpu():
+        pytest.skip("no GPU")
+    weights, raws, xn, logits = _build_band(seed=19)
+    ids, wts = _ref_routing(logits, 8)
+    ref = _ref_band64(xn, *raws, ids, wts, activation=activation)
+    got_vec = _run_band(weights, xn, logits, int4_band=True, activation=activation)
+    got_grp = _run_band(weights, xn, logits, int4_band=False, activation=activation)
+    err_vec = float(np.abs(got_vec - ref).max() / np.abs(ref).max())
+    err_grp = float(np.abs(got_grp - ref).max() / np.abs(ref).max())
+    mutual = float(np.abs(got_vec - got_grp).max() / np.abs(got_grp).max())
+    assert err_vec <= BOUND, f"int4 vec {activation}: rel {err_vec:.3e} > {BOUND:.0e}"
+    assert err_grp <= BOUND, f"int4 grouped {activation}: rel {err_grp:.3e} > {BOUND:.0e}"
+    assert mutual <= 2e-3, f"int4 vec vs grouped {activation}: rel {mutual:.3e}"

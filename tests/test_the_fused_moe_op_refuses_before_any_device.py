@@ -83,3 +83,25 @@ def test_a_slot_store_answers_the_ops_questions_by_default():
     assert store.decodes_on_card("L1") is False
     assert store.on_routed("L0", [1, 2], lambda e: None) is None
     assert store.on_enqueued("L0", [1, 2]) is None
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("bad", ["relu", "swish", "", None, 123])
+def test_unknown_activation_is_refused_before_any_device(op, bad):
+    import nbxtensor.nn.functional as F
+    from nbxtensor._impl.ops import moe_multi_device, moe_wrappers
+    from nbxtensor.memory.expert_slots import ExpertSlotStore
+
+    with pytest.raises(ValueError, match=repr(bad).replace("(", "\\(").replace(")", "\\)")):
+        F.fused_moe(object(), object(), [], [], [], 2, 4, activation=bad)
+    with pytest.raises(ValueError, match="unknown activation"):
+        op.fused_moe(object(), object(), [], [], [], 2, 4, activation=bad)
+    with pytest.raises(ValueError, match="unknown activation"):
+        moe_multi_device.fused_moe_across_devices(object(), object(), object(), object(), 2, 4, 32, 0, activation=bad)
+    with pytest.raises(ValueError, match="unknown activation"):
+        moe_wrappers.moe_decode_vec_half_pass(object(), object(), 0, object(), object(), 2, 64, 32, False, activation=bad)
+    with pytest.raises(ValueError, match="unknown activation"):
+        moe_wrappers.moe_decode_vec_int4_pass(object(), object(), 0, object(), object(), 2, 64, 32, True, activation=bad)
+    store = ExpertSlotStore.__new__(ExpertSlotStore)
+    with pytest.raises(ValueError, match="unknown activation"):
+        store.decode_on_card("L0", object(), object(), object(), lambda e: None, 2, 64, 32, activation=bad)

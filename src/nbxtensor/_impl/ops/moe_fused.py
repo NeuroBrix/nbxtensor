@@ -31,7 +31,8 @@ from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor._impl.ops import elementwise_wrappers as _elementwise
 from nbxtensor._impl.ops import moe_wrappers as _moe
 from nbxtensor._impl.ops import reduction_wrappers as _reduction
-from nbxtensor._impl.ops.moe_multi_device import fused_moe_across_devices, on_device
+from nbxtensor._impl.ops.moe_decode_vec import moe_activation_code
+from nbxtensor._impl.ops.moe_multi_device import activate_gate, fused_moe_across_devices, on_device
 from nbxtensor.tensor import Tensor
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
@@ -67,18 +68,18 @@ class StackedSlabPromotion:
 class _Call:
     """One call's routing, experts and placement, filled in by `fused_moe`'s steps."""
 
-    def __init__(self, top_k: int, num_experts: int, store, layer, dump, label: str):
+    def __init__(self, top_k: int, num_experts: int, store, layer, dump, label: str, activation: str = "silu"):
         self.top_k, self.num_experts, self.store, self.layer = top_k, num_experts, store, layer
-        self.dump, self.label, self.memory_log = dump, label, False
+        self.dump, self.label, self.memory_log, self.activation = dump, label, False, activation
         self.act_dev = self.orig_shape = self.experts = self.host = self.tables = None
         self.hidden = self.flat_indices = self.flat_scores = self.M = self.K = self.n_gate = None
         self.per_call = False
 
 
 def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *,
-              norm_topk_prob: bool = True, topk_indices=None, topk_weights=None, weights_per_call: bool = False,
-              store=None, layer=None, int4_band: bool = True, split_down: bool = True, dump=None, label: str = "",
-              log_memory: bool = False):
+              activation: str = "silu", norm_topk_prob: bool = True, topk_indices=None, topk_weights=None,
+              weights_per_call: bool = False, store=None, layer=None, int4_band: bool = True, split_down: bool = True,
+              dump=None, label: str = "", log_memory: bool = False):
     """The routed SwiGLU sum of one mixture-of-experts layer: [M, K] (or the activations' [B, S, K]) on the
     activations' device.
 
@@ -93,8 +94,8 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     projection puts the experts on the grid (else its fused combine). dump(label, tensor): called with the call's
     intermediate values when given (a diagnostic; `label` names the call in the placement and stride lines it also
     logs then). log_memory: log the device's live bytes around a host promotion."""
-    _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights)
-    c = _Call(top_k, num_experts, store, layer, dump, label)
+    _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights, activation)
+    c = _Call(top_k, num_experts, store, layer, dump, label, activation=activation)
     c.act_dev = hidden_states._device_idx
     _use(c.act_dev)
     blended = topk_indices is not None or topk_weights is not None
@@ -112,7 +113,8 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     return _dispatch(c, int4_band, split_down)
 
 
-def _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights) -> None:
+def _refuse_unless_routable(hidden_states, gate_scores, topk_indices, topk_weights, activation: str = "silu") -> None:
+    moe_activation_code(activation)
     if hidden_states is None:
         raise RuntimeError("MoE fused: hidden_states is None")
     # EVERY path reaches an expert's weights through the [E] int64 pointer table (`memory.pointer_tables`): the SIMT
@@ -260,7 +262,7 @@ def _decode_on_card(c: _Call):
     sdev = c.store.device_idx
     hidden, scores, indices = _onto(c, sdev, c.hidden, c.flat_scores, c.flat_indices)
     output = c.store.decode_on_card(c.layer, indices, scores, hidden, _host_reader(c.experts), c.top_k, c.K,
-                                    c.n_gate)
+                                    c.n_gate, activation=c.activation)
     if sdev != c.act_dev:
         output = on_device(output, c.act_dev)
     output = _shaped_back(c, output)
@@ -301,10 +303,10 @@ def _band(c: _Call, band: str, split_down: bool):
     hidden, scores, indices = _onto(c, dev, c.hidden, c.flat_scores, c.flat_indices)
     if band == "int4":
         output = _moe.moe_decode_vec_int4_pass(hidden, c.tables, dev, indices, scores, c.top_k, c.K, c.n_gate,
-                                               split_down)
+                                               split_down, activation=c.activation)
     else:
         output = _moe.moe_decode_vec_half_pass(hidden, c.tables, dev, indices, scores, c.top_k, c.K, c.n_gate,
-                                               c.experts[0][0].nbx_dtype == DType.bfloat16)
+                                               c.experts[0][0].nbx_dtype == DType.bfloat16, activation=c.activation)
     if dev != c.act_dev:
         output = on_device(output, c.act_dev)
         if band == "int4":          # as the int4 band always did; the half band's device comes back below
@@ -323,7 +325,7 @@ def _grouped(c: _Call):
         # a layer whose experts sit on several devices: one share per device, summed (the placement is the caller's,
         # read from the tables); each device aligns its own share, so the layer's whole routing is never aligned
         return fused_moe_across_devices(c.hidden, c.flat_indices, c.flat_scores, c.tables, c.top_k, c.num_experts,
-                                        c.n_gate, c.act_dev)
+                                        c.n_gate, c.act_dev, activation=c.activation)
     aligned = _moe.moe_align_block_size(c.flat_indices, _moe.MOE_BLOCK_M, c.num_experts, c.act_dev)
     dev = next(iter(c.tables.device_experts))
     hidden, scores, *aligned = _onto(c, dev, c.hidden, c.flat_scores, *aligned)
@@ -398,8 +400,8 @@ def _three_passes(c: _Call, dev: int, hidden, scores, aligned_at):
     up_out = _nt.zeros((padded, c.n_gate), dtype=dt, device=f"{_gpu_backend()}:{dev}")
     _projection(c, c.tables, dev, "up", hidden, up_out, scores, aligned_at)
     _dump(c, "up_out", up_out)
-    gate_silu = _elementwise.silu(gate_out)
-    activated = _elementwise.mul(gate_silu, up_out)
+    gate_act = activate_gate(gate_out, c.activation)
+    activated = _elementwise.mul(gate_act, up_out)
     _dump(c, "activated", activated)
     down_out = _nt.zeros((padded, c.K), dtype=dt, device=f"{_gpu_backend()}:{dev}")
     _projection(c, c.tables, dev, "down", activated, down_out, scores, aligned_at)
@@ -500,6 +502,6 @@ def _store_run(c: _Call, experts, aligned_at, outs) -> None:
     _use(dev)
     _projection(c, tables, dev, "gate", c.hidden, gate_out, c.flat_scores, aligned_at)
     _projection(c, tables, dev, "up", c.hidden, up_out, c.flat_scores, aligned_at)
-    activated = _elementwise.mul(_elementwise.silu(gate_out), up_out)
+    activated = _elementwise.mul(activate_gate(gate_out, c.activation), up_out)
     _projection(c, tables, dev, "down", activated, down_out, c.flat_scores, aligned_at)
     _pt.end_call_pins(tables, c.store.table_pins)

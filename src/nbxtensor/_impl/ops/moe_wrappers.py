@@ -456,18 +456,22 @@ def moe_align_block_size(topk_ids_flat, block_size, num_experts, device_idx, pai
     return sorted_ids, expert_ids, num_post_pad
 
 
-def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, bf16):
-    """The SIMT decode band for half-precision experts (`moe_decode_vec` half kernels): gateup with SwiGLU, the down
-    projection with the expert axis on the grid writing router-weighted partials, their fixed-order sum. hidden [1, K]
-    -> [1, K] in hidden's dtype. `tables`: the experts' pointer tables and strides per device (`gate_ptrs[dev]`,
-    `up_ptrs[dev]`, `down_ptrs[dev]`, `gate_stride_bk/bn[dev]`, `down_stride_bk/bn[dev]`), indexed by what
-    `flat_indices` holds - an expert's number, or its slot."""
+def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, bf16,
+                             activation: str = "silu"):
+    """The SIMT decode band for half-precision experts (`moe_decode_vec` half kernels): gateup with gated activation
+    (`activation` in "silu", "gelu", "gelu_tanh"), the down projection with the expert axis on the grid writing
+    router-weighted partials, their fixed-order sum. hidden [1, K] -> [1, K] in hidden's dtype. `tables`: the experts'
+    pointer tables and strides per device (`gate_ptrs[dev]`, `up_ptrs[dev]`, `down_ptrs[dev]`,
+    `gate_stride_bk/bn[dev]`, `down_stride_bk/bn[dev]`), indexed by what `flat_indices` holds - an expert's number, or
+    its slot."""
     from nbxtensor._impl.ops.moe_decode_vec import (
+        moe_activation_code,
         moe_gateup_vec_half_kernel,
         moe_down_split_vec_half_kernel,
         moe_part_reduce_kernel,
     )
 
+    act = moe_activation_code(activation)
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
     h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
@@ -477,7 +481,7 @@ def moe_decode_vec_half_pass(hidden_states, tables, dev, flat_indices, flat_scor
     # the tiles are each key's certified configuration (`moe_decode_vec._HALF_VEC_CONFIGS`, `_PART_REDUCE_CONFIGS`)
     moe_gateup_vec_half_kernel[lambda META: (top_k, triton.cdiv(N_gate, META["BLOCK_N"]))](
         x, flat_indices, tables.gate_ptrs[dev], tables.up_ptrs[dev], h, K, N_gate,
-        tables.gate_stride_bk[dev], tables.gate_stride_bn[dev], top_k, W_BF16=bool(bf16))
+        tables.gate_stride_bk[dev], tables.gate_stride_bn[dev], top_k, W_BF16=bool(bf16), ACTIVATION=act)
     moe_down_split_vec_half_kernel[lambda META: (top_k, triton.cdiv(K, META["BLOCK_N"]))](
         h, flat_indices, flat_scores, tables.down_ptrs[dev], part, N_gate, K,
         tables.down_stride_bk[dev], tables.down_stride_bn[dev], top_k, W_BF16=bool(bf16))
@@ -502,25 +506,29 @@ _INT4_BAND_DOWN_WARPS = _INT4_BAND_WARPS
 _INT4_BAND_STAGES = 1
 
 
-def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, split_down):
-    """The SIMT decode band for int4-g128 experts (`moe_decode_vec` int4 kernels): gateup with SwiGLU, then the down
-    projection - `split_down`: the expert axis on the grid writing router-weighted partials and their fixed-order sum
-    (adopted 2026-08-25); else the first pass's fused down combine. hidden [1, K] -> [1, K] in hidden's dtype;
-    `flat_indices` [top_k] int64, `flat_scores` [top_k]; `tables` carries the quantized pointer tables per device
-    (`q_tables`). The kernels are imported at each call, so a caller counting their launches sees them."""
+def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scores, top_k, K, N_gate, split_down,
+                             activation: str = "silu"):
+    """The SIMT decode band for int4-g128 experts (`moe_decode_vec` int4 kernels): gateup with gated activation
+    (`activation` in "silu", "gelu", "gelu_tanh"), then the down projection - `split_down`: the expert axis on the
+    grid writing router-weighted partials and their fixed-order sum (adopted 2026-08-25); else the first pass's fused
+    down combine. hidden [1, K] -> [1, K] in hidden's dtype; `flat_indices` [top_k] int64, `flat_scores` [top_k];
+    `tables` carries the quantized pointer tables per device (`q_tables`). The kernels are imported at each call, so a
+    caller counting their launches sees them."""
     from nbxtensor._impl.ops.moe_decode_vec import (
+        moe_activation_code,
         moe_gateup_vec_kernel,
         moe_down_combine_vec_kernel,
         moe_down_split_vec_kernel,
         moe_part_reduce_kernel,
     )
 
+    act = moe_activation_code(activation)
     dt = hidden_states.nbx_dtype
     x = hidden_states.reshape(K)
     h = _nt.empty((top_k, N_gate), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
     out32 = _nt.empty((K,), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
     set_device(h)
-    _int4_gateup(moe_gateup_vec_kernel, x, flat_indices, tables, dev, h, (top_k, K, N_gate))
+    _int4_gateup(moe_gateup_vec_kernel, x, flat_indices, tables, dev, h, (top_k, K, N_gate), activation=act)
     if split_down:
         part = _nt.empty((top_k, K), dtype=DType.float32, device=f"{_gpu_backend()}:{dev}")
         _int4_down(moe_down_split_vec_kernel, (top_k, triton.cdiv(K, _INT4_BAND_DOWN_BLOCK_N)), {},
@@ -532,7 +540,7 @@ def moe_decode_vec_int4_pass(hidden_states, tables, dev, flat_indices, flat_scor
     return out32.to(dt).reshape(1, K)
 
 
-def _int4_gateup(kernel, x, flat_indices, tables, dev, h, dims):
+def _int4_gateup(kernel, x, flat_indices, tables, dev, h, dims, activation: int = 0):
     top_k, K, N_gate = dims
     g_sc, g_mn, sg, sn = tables.q_tables["gate"][dev]
     u_sc, u_mn, _, _ = tables.q_tables["up"][dev]
@@ -544,6 +552,7 @@ def _int4_gateup(kernel, x, flat_indices, tables, dev, h, dims):
         tables.gate_stride_bk[dev], tables.gate_stride_bn[dev],
         sg, sn,
         BLOCK_N=_INT4_BAND_BLOCK_N, BLOCK_K=_INT4_BAND_BLOCK_K, GROUP=MOE_INT4_GROUP, PACK=_INT4_PACK,
+        ACTIVATION=activation,
         num_warps=_INT4_BAND_WARPS, num_stages=_INT4_BAND_STAGES)
 
 

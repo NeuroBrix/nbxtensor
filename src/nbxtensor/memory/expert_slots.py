@@ -202,12 +202,15 @@ class ExpertSlotStore:
     def on_enqueued(self, layer, routed) -> None:
         """A grouped call at `layer` has its launches enqueued, its slots acquired for `routed`. Nothing here."""
 
-    def decode_on_card(self, layer, flat_indices, flat_scores, hidden, host, top_k: int, K: int, N_gate: int):
+    def decode_on_card(self, layer, flat_indices, flat_scores, hidden, host, top_k: int, K: int, N_gate: int,
+                       activation: str = "silu"):
         """One token through a store-served layer with the residency on the card: assign the routed experts' slots
         (misses evicting the least recently used), copy the misses from page-locked host memory, run the half decode
         band through the slots' pointer table. No host decision: every launch is the same at every token."""
         import triton as _tr
+        from nbxtensor._impl.ops.moe_decode_vec import moe_activation_code
         from nbxtensor._impl.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
+        moe_activation_code(activation)
         self._host_tables_for(layer, host)
         if not self._dev_valid:
             self._sync_device_from_host()
@@ -228,9 +231,10 @@ class ExpertSlotStore:
             miss, slot_ids, *self._host_tabs, *self._slot_tabs, base, n[0], n[1], n[2], BLOCK=block, W_BF16=bf16,
             num_warps=warps)
         self._host_dirty = True
-        return self._band_through_slots(hidden, slot_ids, flat_scores, top_k, K, N_gate, bf16)
+        return self._band_through_slots(hidden, slot_ids, flat_scores, top_k, K, N_gate, bf16, activation=activation)
 
-    def _band_through_slots(self, hidden, slot_ids, flat_scores, top_k: int, K: int, N_gate: int, bf16: bool):
+    def _band_through_slots(self, hidden, slot_ids, flat_scores, top_k: int, K: int, N_gate: int, bf16: bool,
+                            activation: str = "silu"):
         """The half decode band read through the slots' fixed pointer tables, indexed by slot."""
         from types import SimpleNamespace
         from nbxtensor._impl.ops.moe_wrappers import moe_decode_vec_half_pass
@@ -239,7 +243,8 @@ class ExpertSlotStore:
             gate_ptrs={dev: self._slot_tabs[0]}, up_ptrs={dev: self._slot_tabs[1]}, down_ptrs={dev: self._slot_tabs[2]},
             gate_stride_bk={dev: s0[0].stride(1)}, gate_stride_bn={dev: s0[0].stride(0)},
             down_stride_bk={dev: s0[2].stride(1)}, down_stride_bn={dev: s0[2].stride(0)})
-        return moe_decode_vec_half_pass(hidden, tables, dev, slot_ids, flat_scores, top_k, K, N_gate, bf16)
+        return moe_decode_vec_half_pass(hidden, tables, dev, slot_ids, flat_scores, top_k, K, N_gate, bf16,
+                                        activation=activation)
 
     def _copy_launch(self):
         """(block, warps) of the miss copy on this store's card: the profile's measured `expert_copy` (measured at the

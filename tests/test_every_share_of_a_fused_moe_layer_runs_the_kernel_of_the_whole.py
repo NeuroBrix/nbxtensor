@@ -190,3 +190,135 @@ def test_the_split_op_on_one_device_gives_the_whole_calls_bytes(kernels):
     tables.release_pins()
     assert launched == [kernel] * 6
     assert np.array_equal(got, ref), f"{int((got != ref).sum())} of {ref.size} elements differ"
+
+
+def _act64(g: np.ndarray, activation: str) -> np.ndarray:
+    import math
+    if activation == "silu":
+        return g / (1.0 + np.exp(-g))
+    if activation == "gelu":
+        erf_v = np.vectorize(math.erf)
+        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
+    if activation == "gelu_tanh":
+        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
+    raise ValueError(activation)
+
+
+def _oracle_layer(hidden, scores, experts, activation: str) -> np.ndarray:
+    h = hidden.astype(np.float64)
+    sc = scores.astype(np.float64)
+    idx = np.argsort(-sc, axis=-1, kind="stable")[:, :TOP_K]
+    w = np.take_along_axis(sc, idx, -1)
+    gate, up, down = experts
+    out = np.zeros_like(h)
+    for t in range(h.shape[0]):
+        for e, s in zip(idx[t], w[t]):
+            g = h[t] @ gate[e].astype(np.float64).T
+            u = h[t] @ up[e].astype(np.float64).T
+            out[t] += s * ((_act64(g, activation) * u) @ down[e].astype(np.float64).T)
+    return out
+
+
+@pytest.mark.parametrize("activation", ["silu", "gelu", "gelu_tanh"])
+def test_every_route_matches_oracle_for_all_activations(kernels, activation):
+    import nbxtensor.nn.functional as F_nn
+    from nbxtensor.memory.expert_slots import ExpertSlotStore
+    from nbxtensor.memory.pointer_tables import build_ptr_tables
+    from nbxtensor._impl.ops.moe_multi_device import fused_moe_across_devices
+    from test_the_expert_slots_hold_what_the_host_copied import _host, _Residency
+
+    _kernel, _launched = kernels
+    hidden, scores, experts = _layer()
+    held = [[Tensor.from_numpy(w) for w in ws] for ws in experts]
+    out = F_nn.fused_moe(Tensor.from_numpy(scores), Tensor.from_numpy(hidden), *held, TOP_K, E,
+                         activation=activation, norm_topk_prob=False)
+    DeviceAllocator.sync_device()
+    got_f = np.asarray(out.numpy(), dtype=np.float64)
+    got_b = np.array(out.numpy()).view(np.uint16)
+    ref = _oracle_layer(hidden, scores, experts, activation)
+    rel = float(np.abs(got_f - ref).max() / np.abs(ref).max())
+    assert rel < 2e-2, f"multi-token {activation}: rel {rel:.3e}"
+
+    # store_grouped route matches whole bytes
+    host = [[_host(w) for w in ws] for ws in experts]
+    store = ExpertSlotStore(_Residency(3), 0, tuple(ws[0] for ws in host))
+    try:
+        got_store = _whole(hidden, scores, host, store=store, layer="L", activation=activation)
+    finally:
+        store.release()
+    assert np.array_equal(got_store, got_b), f"store_grouped {activation} differed from whole"
+
+    # multi-device route on one device matches whole bytes
+    call = moe_fused._Call(TOP_K, E, None, None, None, "", activation=activation)
+    call.act_dev, call.experts = 0, tuple(held)
+    moe_fused._shape_and_route(call, Tensor.from_numpy(hidden), Tensor.from_numpy(scores), None, None, False, False)
+    tables = build_ptr_tables(*held)
+    try:
+        out_md = fused_moe_across_devices(call.hidden, call.flat_indices, call.flat_scores, tables, TOP_K, E, F, 0,
+                                          activation=activation)
+        DeviceAllocator.sync_device()
+        got_md = np.array(out_md.numpy()).view(np.uint16)
+    finally:
+        tables.release_pins()
+    assert np.array_equal(got_md, got_b), f"multi_device {activation} differed from whole"
+
+
+def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypatch):
+    import nbxtensor.nn.functional as F_nn
+    from nbxtensor.memory.expert_slots import ExpertSlotStore
+    from test_the_expert_slots_hold_what_the_host_copied import _host, _Residency
+
+    if DeviceAllocator.device_count() == 0:
+        pytest.skip("no accelerator on this machine")
+    DeviceAllocator.set_device(0)
+    DeviceAllocator.ensure_launch_device(0)
+
+    hidden, scores, experts = _layer()
+    h1, s1 = hidden[:1], scores[:1]
+    held = [[Tensor.from_numpy(w) for w in ws] for ws in experts]
+
+    half_calls = []
+    orig_half = moe_wrappers.moe_decode_vec_half_pass
+
+    def counting_half(*a, **k):
+        half_calls.append(k.get("activation", a[9] if len(a) > 9 else "silu"))
+        return orig_half(*a, **k)
+
+    monkeypatch.setattr(moe_wrappers, "moe_decode_vec_half_pass", counting_half)
+
+    # Default silu vs explicit activation="silu" must be bit-identical
+    out_default = F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *held, TOP_K, E, norm_topk_prob=False)
+    DeviceAllocator.sync_device()
+    bytes_default = np.array(out_default.numpy()).view(np.uint16)
+
+    outputs = {}
+    for act in ("silu", "gelu", "gelu_tanh"):
+        out = F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *held, TOP_K, E,
+                             activation=act, norm_topk_prob=False)
+        DeviceAllocator.sync_device()
+        got_f = np.asarray(out.numpy(), dtype=np.float64)
+        got_b = np.array(out.numpy()).view(np.uint16)
+        ref = _oracle_layer(h1, s1, experts, act)
+        rel = float(np.abs(got_f - ref).max() / np.abs(ref).max())
+        assert rel < 2e-2, f"one-token half {act}: rel {rel:.3e}"
+        outputs[act] = got_b
+
+        # decode_on_card through ExpertSlotStore
+        host = [[_host(w) for w in ws] for ws in experts]
+        store = ExpertSlotStore(_Residency(4), 0, tuple(ws[0] for ws in host))
+        store.enable_device_decode({"L": 0}, E)
+        store._copy = (256, 4)
+        try:
+            out_doc = F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *host, TOP_K, E,
+                                     activation=act, norm_topk_prob=False, store=store, layer="L")
+            DeviceAllocator.sync_device()
+            got_doc = np.array(out_doc.numpy()).view(np.uint16)
+        finally:
+            store.release()
+        assert np.array_equal(got_doc, got_b), f"decode_on_card {act} differed from resident half band"
+
+    assert np.array_equal(outputs["silu"], bytes_default), "silu default and explicit silu differed"
+    assert not np.array_equal(outputs["silu"], outputs["gelu"]), "gelu matched silu"
+    assert not np.array_equal(outputs["silu"], outputs["gelu_tanh"]), "gelu_tanh matched silu"
+    assert not np.array_equal(outputs["gelu"], outputs["gelu_tanh"]), "gelu matched gelu_tanh"
+    assert half_calls == ["silu", "silu", "silu", "gelu", "gelu", "gelu_tanh", "gelu_tanh"], half_calls

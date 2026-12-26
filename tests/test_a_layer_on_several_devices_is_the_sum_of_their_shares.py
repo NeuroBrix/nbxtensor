@@ -37,19 +37,32 @@ def _routing(probs):
     return idx, sc / sc.sum(-1, keepdims=True)
 
 
-def _oracle(h, idx, sc, gate, up, down):
+def _act64(g, activation="silu"):
+    import math
+    if activation == "silu":
+        return g / (1.0 + np.exp(-g))
+    if activation == "gelu":
+        erf_v = np.vectorize(math.erf)
+        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
+    if activation == "gelu_tanh":
+        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
+    raise ValueError(activation)
+
+
+def _oracle(h, idx, sc, gate, up, down, activation="silu"):
     h = h.astype(np.float64)
     out = np.zeros((T, H))
     for t in range(T):
         for e, s in zip(idx[t], sc[t]):
             g = h[t] @ gate[e].astype(np.float64).T
             u = h[t] @ up[e].astype(np.float64).T
-            out[t] += s * (((g / (1.0 + np.exp(-g))) * u) @ down[e].astype(np.float64).T)
+            out[t] += s * ((_act64(g, activation) * u) @ down[e].astype(np.float64).T)
     return out
 
 
+@pytest.mark.parametrize("activation", ["silu", "gelu", "gelu_tanh"])
 @pytest.mark.parametrize("held", ["one_device", "in_table", "every_expert"])
-def test_the_layer_is_the_sum_of_each_devices_share(held):
+def test_the_layer_is_the_sum_of_each_devices_share(held, activation):
     from nbxtensor.memory.device_transfer import transfer_tensor
     from nbxtensor.memory.pointer_tables import build_ptr_tables
     from nbxtensor._impl.ops.moe_multi_device import fused_moe_across_devices
@@ -81,11 +94,12 @@ def test_the_layer_is_the_sum_of_each_devices_share(held):
     DeviceAllocator.ensure_launch_device(here)
     out = fused_moe_across_devices(
         Tensor.from_numpy(h, device=here), Tensor.from_numpy(idx.reshape(-1).astype(np.int64), device=here),
-        Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, here)
+        Tensor.from_numpy(sc.reshape(-1).astype(np.float16), device=here), tables, K_, E, F, here,
+        activation=activation)
     got = np.asarray(out.numpy(), dtype=np.float64).reshape(T, H)
-    ref = _oracle(h, idx, sc, gate, up, down)
+    ref = _oracle(h, idx, sc, gate, up, down, activation=activation)
     rel = np.abs(got - ref).max() / np.abs(ref).max()
-    assert rel < 2e-2, f"{held}: max rel {rel:.3e} against the oracle"
+    assert rel < 2e-2, f"{held} ({activation}): max rel {rel:.3e} against the oracle"
     tables.release_pins()
 
 
