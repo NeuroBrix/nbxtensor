@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 import nbxtensor.memory.pool as pool_mod
+from nbxtensor.backend import launcher
 
 from nbxtensor._native_loader import load_native
 
@@ -177,6 +178,7 @@ def test_metal_buffer_registry_and_op_fast_misses():
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
+    launcher.drop_op_plans()             # a copy another test recorded for this shape would run on the made-up address
     native.metal_register_buffer(0xA00000, 0x10000, 0x1234)
     native.metal_unregister_buffer(0xA00000)
 
@@ -200,6 +202,17 @@ def test_metal_buffer_registry_and_op_fast_misses():
             native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0)
     else:
         assert native.metal_op_cat_dim0_fast(nt.Tensor, [t1, t2], 0, "cuda", 0) is None
+
+
+def test_a_recorded_copy_is_not_launched_on_the_made_up_address():
+    """Run after a real copy of the same shape, as a worker of the whole suite does."""
+    import numpy as np
+    import nbxtensor as nt
+    whole = np.arange(32, dtype=np.float16).reshape(4, 8)
+    for _ in range(2):
+        copy = nt.Tensor.from_numpy(whole, device=0).transpose(0, 1).contiguous()
+    test_metal_buffer_registry_and_op_fast_misses()
+    np.testing.assert_array_equal(copy.numpy(), whole.T)
 
 
 def test_functional_empty_direct_fast_path(monkeypatch):
@@ -238,6 +251,7 @@ def test_tensor_contiguous_fast_path_uses_launcher(monkeypatch):
     import nbxtensor.tensor as nt
     from nbxtensor.dtype.nbx_dtype import DType
 
+    launcher.drop_op_plans()             # a copy another test recorded for this shape would run on the made-up address
     t = nt.Tensor(0xC00000, (8, 4), (1, 8), DType.float16, "cuda", device_idx=0)
     t._owns_data = False
     out = nt._make_contig_tensor(0xC01000, (8, 4), (4, 1), DType.float16, "cuda", 0, 32, 2, 64)

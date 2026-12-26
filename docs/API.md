@@ -2479,8 +2479,9 @@ def gemv_rows(n, k) -> int                   # the matrix rows the GEMV referenc
 class Exact(ref)                             # an integer reference met exactly (deviation 0 or inf)
 class WindowedOracle(blocks, oh, ow, n)      # a convolution's windows: .slices(out), .device_slices(t), .describe
 class RowWindowedOracle(blocks, m, row_axis=-2)   # row windows of [..., M, N]: .slices(out), .device_slices(t), .describe
-class HostWindows(x, wins)                   # only the rows of a host draw a row-windowed reference reads
-def oracle_rows(x)                           # x itself when read whole, else HostWindows of its windows
+    # a reference computed when measured is kept for the next candidates where the host has room, else computed again
+class HostWindows(x, wins, added=None)       # only the rows of a host draw (of x + added) a row-windowed reference reads
+def oracle_rows(x, added=None)               # x (or x + added in fp32) when read whole, else HostWindows of its windows
 def conv_out_hw(h, wd, kh, kw, stride, padding, dilation) -> (oh, ow)
 def conv2d_oracle(x, w, stride, padding, dilation, groups, window=None) -> np.ndarray
 def matmul_oracle(a, b, bias=None)           # (..., M, K) @ (..., K, N) (+ bias)

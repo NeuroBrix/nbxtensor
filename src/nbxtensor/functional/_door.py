@@ -28,6 +28,11 @@ def _is_cpu_device(device) -> bool:
     )
 
 
+def _host_or_placement(device, door: str):
+    """The host for a `device` that names it, else the library's placement (`_placement`)."""
+    return _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, door)
+
+
 def _placement(device, door: str):
     """The library's placement for `device` (`nbxtensor.Device` on the backend in force), None for the current device."""
     if device is None:

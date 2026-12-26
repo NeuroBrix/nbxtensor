@@ -80,9 +80,12 @@ def dft_rfft_matrix_kernel(
     mask = offs < total
     k = offs // N
     n = offs % N
-    angle = (k * n).to(tl.float32) * two_pi_over_N
-    tl.store(cos_ptr + offs, tl.cos(angle), mask=mask)
-    tl.store(nsin_ptr + offs, -tl.sin(angle), mask=mask)
+    r = (k * n) % N                                 # one period, in integers: the angle keeps its bits
+    angle = r.to(tl.float32) * two_pi_over_N
+    sin_zero = (2 * r) % N == 0                     # +0.0 where the sine is zero, never -0.0
+    cos_zero = ((4 * r) % N == 0) & ~sin_zero
+    tl.store(cos_ptr + offs, tl.where(cos_zero, 0.0, tl.cos(angle)), mask=mask)
+    tl.store(nsin_ptr + offs, tl.where(sin_zero, 0.0, -tl.sin(angle)), mask=mask)
 
 
 @synthetic(_idft_basis_launch)
@@ -112,6 +115,9 @@ def idft_c2r_matrix_kernel(
     n = offs % N
     is_edge = (k == 0) | ((n_even == 1) & (k == N_bins - 1))
     weight = tl.where(is_edge, 1.0, 2.0) * inv_N
-    angle = (k * n).to(tl.float32) * two_pi_over_N
-    tl.store(cos_ptr + offs, weight * tl.cos(angle), mask=mask)
-    tl.store(sin_ptr + offs, -weight * tl.sin(angle), mask=mask)
+    r = (k * n) % N                                 # one period, in integers: the angle keeps its bits
+    angle = r.to(tl.float32) * two_pi_over_N
+    sin_zero = (2 * r) % N == 0                     # +0.0 where the sine is zero, never -0.0
+    cos_zero = ((4 * r) % N == 0) & ~sin_zero
+    tl.store(cos_ptr + offs, tl.where(cos_zero, 0.0, weight * tl.cos(angle)), mask=mask)
+    tl.store(sin_ptr + offs, tl.where(sin_zero, 0.0, -weight * tl.sin(angle)), mask=mask)

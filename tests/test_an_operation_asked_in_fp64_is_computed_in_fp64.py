@@ -96,14 +96,16 @@ def _ptx(name, dtype, numbers):
 
 
 _NUMBERS = {"scalar", "start", "step", "exponent", "base", "fill_value", "value", "alpha", "beta", "threshold", "divisor",
-            "negative_slope", "min_val", "max_val", "correction"}
+            "negative_slope", "min_val", "max_val", "correction", "inverse"}
 _ELEMENT_WISE = sorted((fp64.COMPUTES | {
     "cos.forward", "sin.forward", "exp.forward", "exp2.forward", "log.forward", "log2.forward", "sqrt.forward",
     "reciprocal.forward", "sigmoid.forward", "silu.forward", "erf.forward", "le.forward", "le.scalar", "floor.forward",
     "floor.ceil_forward", "floor.trunc_forward", "add.scalar", "mul.scalar", "div.scalar", "sub.rsub_forward", "arange",
-    "add.forward", "sub.forward", "mul.forward", "div.forward", "full", "fill", "pow.scalar_base", "pow.elements"})
+    "add.forward", "sub.forward", "mul.forward", "div.forward", "full", "fill", "pow.scalar_base", "pow.elements",
+    "floor_divide.forward", "floor_divide.scalar"})
     - {"argmin", "atan2.atan", "atan2.unit", "cummax.scan_part_max", "cummin.scan_part_min", "floor.round_half_even",
-       "cumsum.scan_part_sum", "cumsum.scan_part_sum_abc", "max_reduce", "min_reduce", "trace", "copy", "strided_copy.nd"})
+       "cumsum.scan_part_sum", "cumsum.scan_part_sum_abc", "max_reduce", "min_reduce", "trace", "copy", "strided_copy.nd",
+       "floor_divide.of_floats", "remainder.of_floats"})
 #: the device library's own double functions that read an fp32 estimate or the high word inside (`__nv_tanh`, `__nv_erf`)
 _LIBRARY_ESTIMATES = {"tanh.forward", "erf.forward", "mish.forward", "gelu.forward", "glu.forward"}
 

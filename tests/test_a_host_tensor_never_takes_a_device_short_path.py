@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 import nbxtensor as nt
-from nbxtensor import device as D
 from nbxtensor.backend import launcher, runtime
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.functional import creation, linear
@@ -127,8 +126,8 @@ def test_a_host_mask_of_an_attention_on_a_device_is_refused_by_name(two_cards):
         F.scaled_dot_product_attention(q, q, q, attn_mask=_host(3, 3))
 
 
-@pytest.mark.skipif(not D.available(), reason="a device gives the memory")
+@pytest.mark.cardless
 @pytest.mark.parametrize("shape", [(2, 3), (0, 3)])
-def test_empty_like_a_host_tensor_is_on_the_device_it_says(pool, shape):
+def test_empty_like_a_host_tensor_is_on_the_host_as_it_says(no_runtime, shape):
     got = empty_like(_host(*shape))
-    assert tuple(got.shape) == shape and got._dtype == DType.float32 and not got.is_cpu
+    assert tuple(got.shape) == shape and got._dtype == DType.float32 and got.is_cpu and not no_runtime

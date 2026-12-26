@@ -561,15 +561,16 @@ def test_where_beside_a_number_is_torch_s(dtype, card):
 @pytest.mark.parametrize("name", ["sub", "div", "remainder"])
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
 def test_a_first_number_past_the_range_is_an_infinity_as_torch_s(name, dtype, card):
-    """An infinity in the operation, but a quotient that fits a half is the quotient of the number itself."""
+    """An infinity in the operation; the operator `number / tensor` is the reciprocal times the number, which may fit."""
     torch = pytest.importorskip("torch")
     from nbxtensor import functional
     t, r = _pair(dtype, [1, 4, -2, 0.5])
     for number in (1e5, -1e5, 65520.0, -3.4028234663852886e38, 1e39, -1e39, float("inf")):
         if dtype != "float16" and abs(number) <= 1e5 or dtype == "float32" and abs(number) < 1e39:
             continue                                         # in range: the operation's own rounding is not this rule
-        want = number / r if name == "div" else getattr(torch, name)(torch.tensor(number), r)
-        assert _same(getattr(functional, name)(number, t), want), number
+        assert _same(getattr(functional, name)(number, t), getattr(torch, name)(torch.tensor(number), r)), number
+        if name == "div":
+            assert _same(number / t, number / r), number
 
 
 @pytest.mark.parametrize("name", ["sub", "bitwise_and", "bitwise_or"])
