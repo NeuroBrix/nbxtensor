@@ -44,6 +44,8 @@ K_ONE_BY_ONE = {"transposed rows cut", "one column stretched", "one row stretche
 LAID_BY_MANY_ROWS = {name for name in LAYOUTS if "stretched" in name}
 ROWS = (1, 2, 4, 33)
 CELLS = [(op, M, name) for op in ("mm", "addmm") for M in ROWS for name in LAYOUTS]
+#: the bias of an `addmm` whose one column stands for N: (its rows, its shape, the bytes of its dense copy)
+SPREAD = [(M, s, 24) for M in ROWS for s in ((), (1,), (1, 1))] + [(M, (M, 1), 24 * M) for M in (2, 4)]
 
 
 def _copies(op, M, name):
@@ -129,6 +131,33 @@ def test_the_announced_bytes_are_those_the_product_makes(op, M, name, made_on_th
     made_on_the_host.clear()
     getattr(W, op)(*operands)
     assert made_on_the_host == want
+
+
+def _spread_bias(M, shape, copied, on):
+    """The operands of an `addmm` by a transposed `b`, which no product copies, and the bytes its cost announces: the
+    bias laid N columns wide before the output."""
+    operands = on(np.ones(shape, np.float32)), *_operands("mm", M, "transposed", on)
+    buffers = W.addmm_cost(*_specs(operands)).buffers
+    assert [x.nbytes for x in buffers][:2] == [copied, M * 6 * 4]
+    return operands, [x.nbytes for x in buffers]
+
+
+@pytest.mark.parametrize("M, shape, copied", SPREAD)
+def test_a_bias_of_one_column_is_laid_over_the_columns(M, shape, copied, made_on_the_host):
+    operands, want = _spread_bias(M, shape, copied, lambda x: Tensor.from_numpy(x, device="cpu"))
+    made_on_the_host.clear()
+    W.addmm(*operands)
+    assert made_on_the_host == want
+
+
+@pytest.mark.usefixtures("needs_device")
+@pytest.mark.parametrize("M, shape, copied", SPREAD)
+def test_on_a_device_a_bias_of_one_column_is_laid_over_the_columns(M, shape, copied, counted_allocations):
+    operands, want = _spread_bias(M, shape, copied, lambda x: Tensor.from_numpy(x).to_device(0))
+    W.addmm(*operands)          # a first launch may sweep its key: its buffers are not the op's
+    sizes = counted_allocations()
+    W.addmm(*operands)
+    assert list(sizes) == want
 
 
 @pytest.mark.usefixtures("needs_device")
