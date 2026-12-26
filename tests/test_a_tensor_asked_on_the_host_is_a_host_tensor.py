@@ -107,3 +107,13 @@ def test_a_host_request_looks_for_no_card(monkeypatch):
 def test_an_operation_computed_on_a_device_refuses_a_host_tensor_by_name(name, call):
     with pytest.raises(RuntimeError, match=r"got a tensor of the host, shape .*, fp32: move it with"):
         call(_host(np.ones((4, 4), dtype=np.float32)))
+
+
+@pytest.mark.parametrize("left", [np.float32(6), np.int64(6), np.array([1.0, 2.0])])
+def test_a_numpy_value_on_the_left_is_left_whole_to_the_tensor(monkeypatch, left):
+    """NumPy hands its value over as it is; it neither spells it as a Python number nor walks the array's elements."""
+    seen = []
+    monkeypatch.setattr(nt.Tensor, "__rtruediv__", lambda self, other: seen.append(other) or self)
+    x = nt.zeros((2,), device="cpu")
+    assert left / x is x
+    assert len(seen) == 1 and seen[0] is left
