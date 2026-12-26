@@ -478,7 +478,7 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
 def matmul_route(a_rank: int, b_rank: int) -> str:
     """`matmul_wrapper`'s route by operand ranks (torch.matmul semantics): "mm" (2-D x 2-D), "bmm"
     (3-D x 3-D), "mv" (2-D x 1-D, the SIMT GEMV), "batched" (N-D x 2-D:
-    the leading dims folded into bmm's batch), "general" (N-D x N-D: both batches collapsed)."""
+    the leading dims folded into bmm's batch), "general" (N-D x N-D and 2-D x N-D: both batches collapsed)."""
     if a_rank == 2 and b_rank == 2:
         return "mm"
     if a_rank == 3 and b_rank == 3:
@@ -487,7 +487,7 @@ def matmul_route(a_rank: int, b_rank: int) -> str:
         return "mv"
     if a_rank >= 3 and b_rank == 2:
         return "batched"
-    if a_rank >= 3 and b_rank >= 3:
+    if a_rank >= 2 and b_rank >= 3:
         return "general"
     raise ValueError(f"matmul: unsupported ranks {a_rank} x {b_rank}")
 

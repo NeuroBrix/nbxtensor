@@ -367,6 +367,38 @@ def _dequant_gemv_block_n(N: int) -> int:
     return bn
 
 
+def _refuse_another_contraction(op, a_shape, b_shape, batched: bool = False) -> None:
+    """The shapes a product of two matrices is computed at, for its wrapper and its cost: [M, K] by [K, N], or [B, M, K]
+    by [B, K, N] when `batched`. The kernels take K and B from one operand and walk the other with them: any other pair
+    would be read past its end, or in the wrong place, so it is refused by name before anything is copied."""
+    a_shape, b_shape = (tuple(int(d) for d in s) for s in (a_shape, b_shape))
+    wanted = "[B, M, K] by [B, K, N]" if batched else "[M, K] by [K, N]"
+    if not len(a_shape) == len(b_shape) == (3 if batched else 2):
+        raise ValueError(f"{op}: {a_shape} by {b_shape} is not a product {wanted}")
+    if a_shape[-1] != b_shape[-2]:
+        raise ValueError(f"{op}: {a_shape} by {b_shape}: the contracted dimension differs, "
+                         f"{a_shape[-1]} against {b_shape[-2]} ({wanted})")
+    if batched and a_shape[0] != b_shape[0]:
+        raise ValueError(
+            f"{op}: {a_shape} by {b_shape}: the batch differs, {a_shape[0]} against {b_shape[0]} ({wanted})")
+
+
+def _refuse_another_vector(op, mat_shape, vec_shape) -> None:
+    """The shapes a matrix [N, K] by a vector is computed at: a vector of K, no other. The kernels read K elements."""
+    mat_shape, vec_shape = (tuple(int(d) for d in s) for s in (mat_shape, vec_shape))
+    if len(mat_shape) != 2 or vec_shape != mat_shape[1:]:
+        raise ValueError(f"{op}: a matrix {mat_shape} by a vector {vec_shape}: a matrix [N, K] takes a vector [K]")
+
+
+def _refuse_another_bias(op, shape, product) -> None:
+    """The bias of `addmv` and `baddbmm`: what `aten::expand` spreads over the product's shape, no more dims than it has
+    and each, from the last, its extent or 1. A kernel walks the bias by the product's extents, so any other shape would
+    be read past its end."""
+    shape = tuple(int(d) for d in shape)
+    if len(shape) > len(product) or any(d not in (1, p) for d, p in zip(reversed(shape), reversed(product))):
+        raise ValueError(f"{op}: a bias of shape {shape} does not spread over a product {list(product)}")
+
+
 def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
     """mm where B is an int4-g128-asym QuantizedTensor (weight triplet).
 
@@ -393,6 +425,7 @@ def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
             "quantized mm without the graph-side transpose marker is "
             "outside the v1 contract (the packed layout is [K, N]; "
             "the container's linear always transposes) - named follow-up.")
+    _refuse_another_contraction("mm", a.shape if a.ndim != 1 else (1, *a.shape), qt.shape)
     a = _core._ensure_cuda(a)
     K, N = qt.shape
     M = a.shape[0] if a.ndim == 2 else 1
@@ -610,10 +643,13 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
 
     `out_dtype` (`aten::mm.dtype`): see `_in_out_dtype`.
     """
+    from nbxtensor.quant.quantized_tensor import QuantizedTensor
+    quantized = isinstance(b, QuantizedTensor)
+    if not quantized:                                  # `_mm_quantized` checks its own, in the packed layout
+        _refuse_another_contraction("mm", a.shape, b.shape)
     if out_dtype is not None:
         a, b = _in_out_dtype("mm", out_dtype, a, b)
-    from nbxtensor.quant.quantized_tensor import QuantizedTensor
-    if isinstance(b, QuantizedTensor):
+    if quantized:
         return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
     a = _core._ensure_cuda(a)
     b = _core._ensure_cuda(b)
@@ -681,8 +717,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     # values the materialised cast did; the outputs are expected to be
     # bit-identical and that is checked, not assumed.
     M, K = a.shape
-    K2, N = b.shape
-    assert K == K2, f"Incompatible dimensions: {K} vs {K2}"
+    N = b.shape[1]
 
     # === TEMP DIAGNOSTIC: record M,N,K per call ===
     if _NBX_MM_SHAPES:
@@ -816,6 +851,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
 
     `out_dtype` (`aten::bmm.dtype`): see `_in_out_dtype`.
     """
+    _refuse_another_contraction("bmm", a.shape, b.shape, batched=True)
     if out_dtype is not None:
         a, b = _in_out_dtype("bmm", out_dtype, a, b)
     contract_half = bool(contract_half)
@@ -851,8 +887,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
                                            _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
     B, M, K = a.shape
-    B2, K2, N = b.shape
-    assert B == B2 and K == K2, f"bmm shape mismatch: {tuple(a.shape)} @ {tuple(b.shape)}"
+    N = b.shape[2]
     a, b = _product_operand(a, a_to), _product_operand(b, b_to, row_major=not allow_strided_b)
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, False, promote_b, _core._compute().native_bf16)
@@ -906,11 +941,12 @@ def matmul_wrapper(a, b, contract_half: bool = False):
     - 3D × 3D → bmm
     - 2D × 1D → mv
     - ND × 2D → reshape to batched mm
+    - ND × ND, 2D × ND, 3D × 3D of unequal batches → the leading dims broadcast, then folded into bmm's batch
     """
     route = _lk.matmul_route(a.ndim, b.ndim)      # the route the derived census keys with
     if route == "mm":
         return mm(a, b, contract_half=contract_half)
-    if route == "bmm":
+    if route == "bmm" and a.shape[0] == b.shape[0]:
         return bmm(a, b, contract_half=contract_half)
     if route == "mv":
         return mv_wrapper(a, b, contract_half=contract_half)
@@ -918,26 +954,31 @@ def matmul_wrapper(a, b, contract_half: bool = False):
         # Batched: reshape a to (batch, M, K), mm each, reshape back
         orig_shape = a.shape
         M, K = orig_shape[-2], orig_shape[-1]
-        batch = a.numel() // (M * K)
+        batch = math.prod(orig_shape[:-2])
         a_3d = a.view(batch, M, K)
-        result = bmm(a_3d, b.unsqueeze(0).expand(batch, K, b.shape[1]), contract_half=contract_half)
+        # `b` keeps its own rows: a `b` of one row spread over K would be computed instead of refused
+        result = bmm(a_3d, b.unsqueeze(0).expand(batch, *b.shape), contract_half=contract_half)
         return result.view(*orig_shape[:-1], b.shape[1])
-    if route == "general":
+    if route in ("bmm", "general"):
+        _refuse_another_contraction("matmul", a.shape[-2:], b.shape[-2:])
         # General batched matmul. bmm is strictly 3D, so collapse the leading
         # batch dims into one, bmm, then restore the batch shape. Passing raw 4-D
         # tensors straight to bmm unpacked a 3-tuple → "too many values".
         M, K = a.shape[-2], a.shape[-1]
         Kb, N = b.shape[-2], b.shape[-1]
-        batch_a = a.numel() // (M * K)
-        batch_b = b.numel() // (Kb * N)
-        a_3d = a.view(batch_a, M, K)
-        b_3d = b.view(batch_b, Kb, N)
-        lead = list(a.shape[:-2])
-        if batch_b == 1 and batch_a != 1:
-            b_3d = b_3d.expand(batch_a, Kb, N)
-        elif batch_a == 1 and batch_b != 1:
-            a_3d = a_3d.expand(batch_b, M, K)
-            lead = list(b.shape[:-2])
+        lead_a, lead_b = tuple(a.shape[:-2]), tuple(b.shape[:-2])
+        try:
+            lead = broadcast_shapes(lead_a, lead_b)
+        except ValueError as e:
+            raise ValueError(f"matmul: {tuple(a.shape)} by {tuple(b.shape)}: the leading dims do not broadcast") from e
+        batch, batch_a, batch_b = math.prod(lead), math.prod(lead_a), math.prod(lead_b)
+        # both batches repeat along different axes ([2, 1] by [1, 3]): their pairs are laid out, no stride walks them
+        if batch_a not in (1, batch):
+            a = a.expand(*lead, M, K).contiguous()
+        if batch_b not in (1, batch):
+            b = b.expand(*lead, Kb, N).contiguous()
+        a_3d = a.view(1, M, K).expand(batch, M, K) if batch_a == 1 != batch else a.view(batch, M, K)
+        b_3d = b.view(1, Kb, N).expand(batch, Kb, N) if batch_b == 1 != batch else b.view(batch, Kb, N)
         result = bmm(a_3d, b_3d, contract_half=contract_half)
         return result.view(*lead, M, N)
     raise RuntimeError(f"matmul: unsupported shapes {a.shape} × {b.shape}")
@@ -1005,6 +1046,9 @@ def addmm(bias, a, b, out_dtype=None, *,
 
     `out_dtype` (`aten::addmm.dtype`): see `_in_out_dtype`.
     """
+    rows = (math.prod(a.shape[:-1]), *a.shape[-1:])    # an `a` of more than two dims is computed on its flat rows
+    _refuse_another_contraction("addmm", rows, b.shape)
+    spread = _addmm_bias_shape("addmm", bias.shape, rows[0], b.shape[1])
     if out_dtype is not None:
         bias, a, b = _in_out_dtype("addmm", out_dtype, bias, a, b)
     a = _core._ensure_cuda(a)
@@ -1035,16 +1079,7 @@ def addmm(bias, a, b, out_dtype=None, *,
         return out2d.view(*orig_lead, out2d.shape[-1])
 
     M, K = a.shape
-    K2, N = b.shape
-    # Named, not bare: a shape mismatch here reaches the census as
-    # "AssertionError: " with nothing in it, and a failure that carries no
-    # numbers costs a whole reproduction run to say what the raise could
-    # have said itself (2026-09-23, the two PixArt -MS containers).
-    if K != K2:
-        raise AssertionError(
-            f"addmm shape mismatch: ({M}, {K}) @ ({K2}, {N}) - the contracted "
-            f"dimension differs, {K} against {K2}")
-    spread = _addmm_bias_shape("addmm", bias.shape, M, N)
+    N = b.shape[1]
     if spread != tuple(bias.shape):
         bias = bias.expand(spread)              # made dense below, with any other bias of a repeated element
 
@@ -1165,8 +1200,10 @@ _NBX_MM_MAX_OUTPUT_ELEMS = 2 ** 31 - 2 ** 20
 # ---------------------------------------------------------------------------
 
 def dot_wrapper(x, y) :
-    """Dot product: sum(x * y). Two-phase reduction for large N."""
-    x, y = x.contiguous().view(-1), y.contiguous().view(-1)
+    """Dot product of two vectors of one length: sum(x * y). Two-phase reduction for large N."""
+    if x.ndim != 1 or tuple(x.shape) != tuple(y.shape):
+        raise ValueError(f"dot: {tuple(x.shape)} by {tuple(y.shape)}: two vectors of one length")
+    x, y = x.contiguous(), y.contiguous()
     N = x.numel()
     BLOCK_SIZE = min(triton.next_power_of_2(N), 4096)
 
@@ -1219,8 +1256,13 @@ def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
     row. Rows per program stay the certificate's: capping them below it only slowed the launch (M4 Pro, 4 to 8 rows,
     2 048 to 5 632 wide: 1.5x to 20x slower at 1 to 2 rows per program, the same at the certificate's or above), and
     rows per program cannot move a bit (they do not enter the sum order)."""
-    M, N = (int(d) for d in out.shape)
-    K = int(mat.shape[1])
+    if vecs.ndim != 2 or not 2 <= vecs.shape[0] <= 8:
+        raise ValueError(f"gemv_rows: the activation rows are {tuple(vecs.shape)}: 2 to 8 rows [M, K]")
+    _refuse_another_vector("gemv_rows", mat.shape, vecs.shape[1:])
+    (N, K), M = (int(d) for d in mat.shape), int(vecs.shape[0])
+    store = _matmul_out_dtype(mat, contract_half=contract_half)
+    if tuple(out.shape) != (M, N) or out.nbx_dtype != store:
+        raise ValueError(f"gemv_rows: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({M}, {N}) {store}")
     if mat.stride(1) != 1:
         mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
     if vecs.stride(1) != 1:
@@ -1260,6 +1302,11 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
     census forms (`launch_keys.mv_launches`). `contract_half`: the store width the caller decided (False:
     conservative), as `mm`.
     """
+    _refuse_another_vector("mv", mat.shape, vec.shape)
+    N, K = mat.shape
+    store = _matmul_out_dtype(mat, contract_half=contract_half)
+    if out is not None and (tuple(out.shape) != (N,) or out.nbx_dtype != store):
+        raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) {store}")
     # A wrapper that copies whatever it is given cannot honour a caller that took care not to
     # give it a copy. The gemv kernels take the matrix's two strides and the vector's one; what
     # they need is K-contiguous ROWS (stride(1) == 1: the pre-transposed weight layout, where
@@ -1269,12 +1316,8 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
         mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
     if vec.stride(0) == 0:
         vec = vec.contiguous()          # justified: a broadcast vector has no stride to walk
-    N, K = mat.shape
-    store = _matmul_out_dtype(mat, contract_half=contract_half)
     if out is None:
         out = _nt.empty(N, device=mat.device, dtype=store)
-    elif tuple(out.shape) != (N,) or out.nbx_dtype != store:
-        raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) {store}")
     set_device(mat)
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel
     gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
@@ -1295,33 +1338,22 @@ def baddbmm_wrapper(
     input, batch1, batch2, out_dtype=None, *,
     beta: float = 1.0, alpha: float = 1.0,
 ) :
-    """Batched addmm: out = beta * input + alpha * (batch1 @ batch2). `out_dtype`: see `_in_out_dtype`."""
+    """Batched addmm: out = beta * input + alpha * (batch1 @ batch2), `input` spread over [B, M, N] as `aten::baddbmm`
+    does. `out_dtype`: see `_in_out_dtype`."""
+    _refuse_another_contraction("baddbmm", batch1.shape, batch2.shape, batched=True)
+    (B, M, K), N = batch1.shape, batch2.shape[2]
+    _refuse_another_bias("baddbmm", input.shape, (B, M, N))
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
     batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
     input = input.contiguous()
-    B, M, K = batch1.shape
-    _, K2, N = batch2.shape
-    if K != K2:
-        raise AssertionError(
-            f"baddbmm shape mismatch: ({B}, {M}, {K}) @ (..., {K2}, {N}) - the "
-            f"contracted dimension differs, {K} against {K2}")
-
-    output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.dtype)
+    output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.nbx_dtype)
     if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
         return output
 
-    # Handle bias broadcasting: input may be [M, N], [B, M, N], [1, M, N],
-    # [B, 1, N], [M, 1], etc. Any size-1 dim broadcasts with stride 0 -
-    # keeping the memory stride of a size-1 dim would walk PAST the bias
-    # row/column (wrong values, OOB on the last batch).
-    if input.ndim == 2:
-        bias_batch_stride = 0
-        bias_m_stride = input.stride(0) if input.shape[0] > 1 else 0
-        bias_n_stride = input.stride(1) if input.shape[1] > 1 else 0
-    else:
-        bias_batch_stride = input.stride(0) if input.shape[0] > 1 else 0
-        bias_m_stride = input.stride(-2) if input.shape[-2] > 1 else 0
-        bias_n_stride = input.stride(-1) if input.shape[-1] > 1 else 0
+    # A dim the bias does not have, or has at size 1, is walked with stride 0: the memory stride of a size-1 dim would
+    # walk PAST the bias row or column (wrong values, out of bounds on the last batch).
+    bias_batch_stride, bias_m_stride, bias_n_stride = (0,) * (3 - input.ndim) + tuple(
+        input.stride(d) if input.shape[d] > 1 else 0 for d in range(input.ndim))
 
     _mu_tile = _gemm_unit_tile(batch1, batch2, M, N)
     if _mu_tile is not None:           # the matrix unit (same epilogue: alpha * acc + beta * bias, cast to output)
@@ -1370,11 +1402,15 @@ def addmv_wrapper(
     input, mat, vec,
     beta: float = 1.0, alpha: float = 1.0, contract_half: bool = False,
 ) :
-    """Matrix-vector with bias: out = beta * input + alpha * (mat @ vec); `contract_half` the store width the caller
-    decided (False: conservative), as `mm`."""
+    """Matrix-vector with bias: out = beta * input + alpha * (mat @ vec), one number of `input` standing for the N as
+    `aten::addmv` spreads it; `contract_half` the store width the caller decided (False: conservative), as `mm`."""
+    _refuse_another_vector("addmv", mat.shape, vec.shape)
+    N, M = mat.shape
+    _refuse_another_bias("addmv", input.shape, (N,))
+    if tuple(input.shape) != (N,):
+        input = input.expand(N)                        # laid below: the kernel reads N elements
     mat, vec = mat.contiguous(), vec.contiguous()
     input = input.contiguous()
-    N, M = mat.shape
     out = _nt.empty(N, device=mat.device, dtype=_matmul_out_dtype(mat, contract_half=contract_half))
     set_device(mat)
     # rows, reduction tile, warps: the certified configuration of the key (workstream 1, small-M GEMM) - the N and M
@@ -1465,6 +1501,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
     contract_half = bool(contract_half)
     st = C._Steps()
+    _refuse_another_contraction("mm_cost", a.shape, b.shape)
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
     flops = 2 * M * N * K
@@ -1525,6 +1562,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
     contract_half = bool(contract_half)
+    rows = (math.prod(a.shape[:-1]), *a.shape[-1:])
+    _refuse_another_contraction("addmm_cost", rows, b.shape)
+    spread = _addmm_bias_shape("addmm_cost", bias.shape, rows[0], b.shape[1])
     st = C._Steps()
     held = {}
 
@@ -1547,13 +1587,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     if len(a.shape) > 2:
         if not is_contiguous(a.shape, a.strides):
             a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous (flattened)")
-        rows = 1
-        for d in a.shape[:-1]:
-            rows *= int(d)
-        a = C.Spec.contiguous((rows, int(a.shape[-1])), a.dtype)
+        a = C.Spec.contiguous(rows, a.dtype)
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
-    spread = _addmm_bias_shape("addmm_cost", bias.shape, M, N)
     if spread != tuple(bias.shape):                          # one column stands for N: a step of 0
         bias = C.Spec(spread, (*bias.strides[:-1], 0), bias.dtype)
     flops = 2 * M * N * K
@@ -1600,6 +1636,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     force_accum = bool(NBX_FORCE_FP32_ACCUM) if force_accum is None else force_accum
     contract_half = bool(contract_half)
     st = C._Steps()
+    _refuse_another_contraction("bmm_cost", a.shape, b.shape, batched=True)
     Bz, M, K = (int(d) for d in a.shape)
     N = int(b.shape[2])
     flops = 2 * Bz * M * N * K

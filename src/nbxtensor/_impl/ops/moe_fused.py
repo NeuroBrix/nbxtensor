@@ -88,6 +88,7 @@ def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights
     `topk_weights` together, [tokens, top_k]: a multi-gate layer's blend, consumed verbatim - `norm_topk_prob` is then
     not applied). hidden_states: [tokens, K] or [B, S, K]. gate/up/down_weights: one weight per expert ([N, K] /
     [K, N] linear layout, or int4-g128 `QuantizedTensor`s), on devices or on the host (promoted for this call).
+    activation: the gate's, `silu`, `gelu` (the exact one, by erf) or `gelu_tanh`; any other is refused by name.
     weights_per_call: the caller promoted them for this call (`StackedSlabPromotion`): no cached table, released
     before return. store, layer: an `ExpertSlotStore` serving the layer named `layer` (its experts stay on the host).
     int4_band: one int4-g128 token takes the SIMT band (else the grouped GEMMs); split_down: that band's down

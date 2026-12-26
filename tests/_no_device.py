@@ -149,7 +149,8 @@ def fake_tensor(shape, dtype=None):
     from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor.shape import contiguous_strides
     from nbxtensor.tensor import Tensor
-    return Tensor(0x1000, tuple(shape), contiguous_strides(tuple(shape)), dtype or DType.float32, device_idx=0)
+    return Tensor(0x1000, tuple(shape), contiguous_strides(tuple(shape)),
+                  DType.float32 if dtype is None else dtype, device_idx=0)
 
 
 def forbid_the_device(monkeypatch) -> None:

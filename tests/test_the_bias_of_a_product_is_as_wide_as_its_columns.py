@@ -46,6 +46,7 @@ def test_a_bias_is_spread_over_the_columns(M, shape, beta, alpha, dtype):
     np.testing.assert_array_equal(got, np.broadcast_to(beta * want + alpha * (a @ b), (M, N)))
 
 
+@pytest.mark.cardless
 @pytest.mark.parametrize("M, shape, says", [
     (3, (4,), "4 columns, the product N = 6"), (33, (4,), "4 columns, the product N = 6"),
     (3, (1, 2), "2 columns, the product N = 6"), (33, (1, 7), "7 columns, the product N = 6"),
