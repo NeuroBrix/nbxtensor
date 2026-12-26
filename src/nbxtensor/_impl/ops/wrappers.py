@@ -510,7 +510,7 @@ def _spread_first_operand(a, b):
     if isinstance(a, Tensor) and (a._device, getattr(a, "_device_idx", None)) == (
             b._device, getattr(b, "_device_idx", None)):
         return a.to(dtype).expand(*b.shape).contiguous()
-    return _nt.empty(tuple(b.shape), dtype, b.device).fill_(_to_scalar(a))
+    return _nt._fill_number(_nt.empty(tuple(b.shape), dtype, b.device), _to_scalar(a), "operand")
 
 
 def _prepare_binary(a, b, commutative=True):
