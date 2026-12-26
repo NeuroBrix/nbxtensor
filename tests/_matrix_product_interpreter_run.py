@@ -70,7 +70,8 @@ def _on_the_interpreter():
     W._lk = types.SimpleNamespace(**dict(vars(W._lk), gemv_takes=lambda a, b, M: M <= 4))
     W.set_device = lambda *_a: None
     W._gemm_unit_tile = lambda *_a: None
-    W._core = types.SimpleNamespace(**dict(vars(W._core), _ensure_cuda=lambda t: t,
+    # the interpreter's kernels read host memory: the library's refusal of a host operand is not theirs
+    W._core = types.SimpleNamespace(**dict(vars(W._core), _ensure_cuda=lambda t: t, refuse_apart=lambda *_a, **_k: None,
                                            _autotune_headroom_guard=lambda f: f,
                                            _compute=lambda: types.SimpleNamespace(native_bf16=True)))
     W._nt = types.SimpleNamespace(**dict(                    # every product here is one of fp32 operands
