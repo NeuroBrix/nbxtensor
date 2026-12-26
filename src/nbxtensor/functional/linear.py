@@ -54,6 +54,7 @@ def matmul(input, other, *, contract_half: bool = False, out=None):
         and other.ndim == 2
         and input._shape[1] == other._shape[0]      # any other pair goes to the op, which refuses it by name
         and input._device_idx == other._device_idx
+        and "cpu" not in (input._device, other._device)      # a host tensor goes to the op, which refuses it by name
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
         stream, rt = _launcher._fast_op_stream()

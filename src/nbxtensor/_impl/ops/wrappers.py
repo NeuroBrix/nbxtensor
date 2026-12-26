@@ -751,6 +751,22 @@ def refuse_argument(op: str, name: str, value, computed: str):
     raise ValueError(f"ZERO FALLBACK: aten::{op}'s {name} is {value!r}; {computed}")
 
 
+def refuse_apart(op: str, **operands) -> None:
+    """Refuse, before the first launch, operands the kernels of `op` cannot address together: one in host memory (its
+    kernels are handed device memory alone), or two on different devices. `operands`: name -> tensor, or None when the
+    call has none. The error names the operand and both devices; nothing is moved in silence. A call wholly on the host
+    gets the refusal every operation gives it (`set_device`)."""
+    held = {name: t for name, t in operands.items() if t is not None}
+    on_device = next((name for name, t in held.items() if t._device != "cpu"), None)
+    if on_device is None:
+        return set_device(next(iter(held.values())))
+    home = held[on_device]
+    for name, t in held.items():
+        if t._device == "cpu" or t._device_idx != home._device_idx:
+            raise RuntimeError(f"{op}: {name} is on {t.device} and {on_device} on {home.device}; "
+                               f"the operands of one call are on one device")
+
+
 def refuse_generator(op: str, generator) -> None:
     """A generator given to a drawing operation is refused: the library draws from its own seeded stream."""
     if generator is not None:

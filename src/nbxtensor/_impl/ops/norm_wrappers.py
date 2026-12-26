@@ -304,8 +304,8 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     """
     if epsilon is not None:
         eps = epsilon
-    x = _core._ensure_cuda(x)
-    weight = _core._ensure_cuda(weight)
+    _core.refuse_apart("rms_norm", input=x, weight=weight)
+    set_device(x)
     feat_dim = x.shape[-1]
     batch_dim = x.numel() // feat_dim
 

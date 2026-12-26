@@ -1084,6 +1084,16 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if enable_gqa:
         raise ValueError("ZERO FALLBACK: aten::scaled_dot_product_attention's enable_gqa is True; the attention takes as "
                          "many key and value heads as query heads: repeat them first")
+    # Validate attn_mask dtype before dropping it under is_causal=True (matching torch).
+    if attn_mask is not None and not attn_mask.is_floating_point():
+        _validate_attn_mask_dtype(attn_mask.nbx_dtype)
+
+    # When is_causal=True with an explicit attn_mask, drop the mask -
+    # the causal bias materializer below covers the causal semantics
+    # uniformly through memory.
+    if is_causal and attn_mask is not None:
+        attn_mask = None
+    _core.refuse_apart("scaled_dot_product_attention", query=q, key=k, value=v, attn_mask=attn_mask)
     set_device(q)
     # A scale is a number: a numpy scalar (np.float64) carries a `.dtype`, and the autotuner - Triton's key and
     # `autotune_cache.key_of` alike - appends the dtype of every argument that has one, so the kernel's key grew a
@@ -1137,15 +1147,6 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if hasattr(dropout_p, 'item'):
         dropout_p = float(dropout_p.item()) if hasattr(dropout_p, 'numel') and dropout_p.numel() == 1 else float(dropout_p)
 
-    # Validate attn_mask dtype before dropping it under is_causal=True (matching torch).
-    if attn_mask is not None and not attn_mask.is_floating_point():
-        _validate_attn_mask_dtype(attn_mask.nbx_dtype)
-
-    # When is_causal=True with an explicit attn_mask, drop the mask -
-    # the causal bias materializer below covers the causal semantics
-    # uniformly through memory.
-    if is_causal and attn_mask is not None:
-        attn_mask = None
     # The former heuristic "2D square mask with seqlen_q == seqlen_k →
     # assume causal tril" has been removed. The kernel is now strictly
     # bias-driven (no IS_CAUSAL constexpr path), and any causal pattern
@@ -1253,7 +1254,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     if attn_mask is not None:
         attn_mask = _prepare_attn_mask(attn_mask, _q_round_eff if _q_round_eff is not None else _qd)
 
-    if (seqlen_q == 1 and q._device != "cpu" and not return_lse
+    if (seqlen_q == 1 and not return_lse
             and _os_fd.environ.get("NBX_DECODE_VEC", "") == "1"):
         _dv_out = _ew._try_decode_vec(q, k, v, attn_mask, softmax_scale,
                                   batch, nheads, nheads_k, seqlen_k,
