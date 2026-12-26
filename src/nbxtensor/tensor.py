@@ -459,6 +459,12 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
     )
 
 
+def _refuse_past_64_bits(value, high: int = 2 ** 64) -> None:
+    """A Python whole number that no 64-bit integer holds is refused by name, in every dtype."""
+    if isinstance(value, int) and not -2 ** 63 <= value < high:
+        raise OverflowError(f"{value!r} is past the 64-bit integers: it cannot be read as a tensor's element")
+
+
 def _number_for(dtype: DType, value, taken_as: str = "fill"):
     """The Python or NumPy number `value` as an element of `dtype` holds it, by torch's rules: a boolean says "not zero",
     an integer drops the fraction, a real takes the real part of a complex with no imaginary part. What a value past the
@@ -479,6 +485,8 @@ def _number_for(dtype: DType, value, taken_as: str = "fill"):
         elif not isinstance(value, (int, float, complex)):
             raise TypeError(f"can't write a {type(value).__name__} into a {dtype.name} tensor: "
                             f"a Python or NumPy number, or a Tensor, is expected")
+    if taken_as == "fill" or dtype == DType.bool_:
+        _refuse_past_64_bits(value, 2 ** 64 if taken_as == "fill" else 2 ** 63)
     if dtype == DType.bool_:
         return int(value != 0)
     if dtype in _COMPLEX_DTYPES:
@@ -1711,6 +1719,9 @@ class Tensor(_TensorBase):
             # real source is converted on the copy's store.
             if value._dtype != dst._dtype and _cast_before_a_store(value._dtype, dst._dtype):
                 value = value.to(dst._dtype)
+            if dst._device == 'cpu':
+                _copy_nd_cpu(value.to_host(), dst)
+                return
             # Device guard: transfer source to destination device
             if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
                 src_contig = value.contiguous()
@@ -1739,7 +1750,9 @@ class Tensor(_TensorBase):
         """Return a newly allocated contiguous copy of this tensor on the same device."""
         new = empty(self._shape, self._dtype, self.device)
         n = self._numel
-        if n > 0:
+        if self._device == 'cpu':
+            _copy_nd_cpu(self, new)
+        elif n > 0:
             if self.is_contiguous():
                 DeviceAllocator.memcpy(new._data_ptr, self.data_ptr(), self._nbytes)
             else:
@@ -2164,6 +2177,15 @@ class Tensor(_TensorBase):
         from nbxtensor._impl.ops.elementwise_wrappers import div
         return div(self, other)
 
+    def __rtruediv__(self, other):
+        """`other / self` as torch computes it, `self.reciprocal() * other`: two roundings, and a finite result where
+        `other` alone is past the dtype's range."""
+        from nbxtensor._impl.ops.elementwise_wrappers import mul, reciprocal
+        return mul(reciprocal(self), other)
+
+    #: A NumPy number on the left leaves the operation to the tensor's reflected operator, as torch's does.
+    __array_priority__ = 1000
+
     def __neg__(self):
         from nbxtensor._impl.ops.elementwise_wrappers import neg
         return neg(self)
@@ -2178,7 +2200,8 @@ class Tensor(_TensorBase):
 
 
 def empty(shape, dtype=None, device=None) -> 'Tensor':
-    """A tensor of `shape` on a device, its values not written (float32 and the current device by default)."""
+    """A tensor of `shape` on a device or on the host (`cpu`), its values not written (float32 and the current device by
+    default)."""
     if type(shape) is not tuple:
         if isinstance(shape, int):
             shape = (shape,)
@@ -2190,10 +2213,14 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
     if device is not None:
         t_dev = type(device)
         if t_dev is str:
+            if device.startswith('cpu'):
+                return _host_empty(shape, nbx_dt)
             if ':' in device:
                 dev_idx = int(device.split(':')[1])
         elif t_dev is int:
             dev_idx = device
+        elif getattr(device, 'kind', None) == 'cpu':
+            return _host_empty(shape, nbx_dt)
         elif hasattr(device, '_device_idx'):
             dev_idx = device._device_idx
         elif hasattr(device, 'index') and device.index is not None:
@@ -2248,6 +2275,14 @@ def empty(shape, dtype=None, device=None) -> 'Tensor':
                                dev_idx, numel, elem_size, nbytes)
 
 
+def _host_empty(shape: tuple, dtype: DType) -> 'Tensor':
+    """`empty` on the host: NumPy's memory, held by the tensor. No device and no runtime is asked."""
+    import numpy as np
+    memory = np.empty(math.prod(shape) * dtype_size(dtype), dtype=np.uint8)
+    return Tensor(memory.ctypes.data if memory.nbytes else 0, shape, contiguous_strides(shape), dtype, "cpu",
+                  owns_data=False, device_idx=0, base=memory)
+
+
 def _make_contig_tensor(ptr: int, shape: tuple, strides: tuple, dtype: DType,
                         dev_str: str, dev_idx: int, numel: int, elem_size: int, nbytes: int) -> 'Tensor':
     """Construct a contiguous owning Tensor directly without re-running math.prod / is_contiguous."""
@@ -2273,7 +2308,9 @@ def _make_contig_tensor(ptr: int, shape: tuple, strides: tuple, dtype: DType,
 def zeros(shape, dtype=None, device=None) -> 'Tensor':
     """A tensor of `shape` filled with 0."""
     t = empty(shape, dtype, device)
-    if t._nbytes > 0:
+    if t._device == 'cpu':
+        ctypes.memset(t._data_ptr, 0, t._nbytes)
+    elif t._nbytes > 0:
         DeviceAllocator.fill_device_bytes(t._data_ptr, 0, t._nbytes)
     return t
 
@@ -2363,6 +2400,18 @@ def _joined(tensors: Sequence['Tensor'], dim: int) -> Tuple[int, Tuple[int, ...]
     return axis, tuple(whole), parse_dtype(functools.reduce(binary_result, names))
 
 
+def _host_cat(tensors: list, dim: int, shape: tuple, dtype: DType) -> 'Tensor':
+    """`cat` of host tensors, on the host; a device's tensor among them is refused by name, as torch refuses it."""
+    if any(t._device != 'cpu' for t in tensors):
+        places = sorted({str(t.device) for t in tensors})
+        raise RuntimeError(f"cat: every tensor is expected on one device, got {places}")
+    out, start = empty(shape, dtype, "cpu"), 0
+    for t in tensors:
+        _copy_nd_cpu(t, out.narrow(dim, start, t._shape[dim]))
+        start += t._shape[dim]
+    return out
+
+
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
     """The tensors joined along `dim`; dtypes of two kinds meet in the higher one, of one kind in the first's."""
     dim, joined_shape, target_dtype = _joined(tensors, dim)
@@ -2389,6 +2438,8 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # addresses - layout-dependent illegal access at runtime.
     # Contiguous inputs short-circuit at zero cost.
     tensors = [t.contiguous() for t in tensors]
+    if any(t._device == 'cpu' for t in tensors):
+        return _host_cat(tensors, dim, joined_shape, target_dtype)
     # Align devices - all tensors must be on same GPU
     target_dev = tensors[0]._device_idx
     aligned = []

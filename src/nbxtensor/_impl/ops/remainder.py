@@ -1,15 +1,9 @@
-"""Remainder (modulo) - pure @triton.jit kernel.
+"""Remainder (modulo) and floor division of floating numbers - pure @triton.jit kernels.
 
-torch.remainder / Python `%` define the result to follow the sign of the
-DIVISOR: remainder(a, b) = a - floor(a / b) * b, so the result lies in [0, b)
-for b > 0 (e.g. remainder(-0.1, 1) = 0.9). Triton's `%` operator on floats is C
-`fmod` (trunc division), which follows the sign of the DIVIDEND (fmod(-0.1, 1) =
--0.1). Using `%` silently broke any negative-input modulo - surfaced by the
-Kokoro SineGen phase wrap `(f0*harmonics/sr) % 1`, where the predictor's
-unconstrained (sometimes negative) F0 produced negative phases that never
-wrapped into [0,1), degrading the harmonic source. The floor formula matches
-torch for floats and for integers (the result is integer-valued, cast back
-cleanly); x/y promotes to float so `floor` is well-defined for int inputs too.
+remainder(a, b) has the sign of the DIVISOR: for b > 0 it lies in [0, b) (remainder(-0.1, 1) = 0.9), where C's fmod has
+the sign of the dividend. floor_divide(a, b) is the whole quotient that remainder leaves. Both start from the exact fmod
+(`_fmod`), as torch's do: a - floor(a / b) * b answers from the rounded quotient, which is already 0 for a tiny negative
+over one, where the quotient is -1 and the remainder one.
 """
 
 import triton
@@ -21,6 +15,61 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+
+
+@kernel_identity("remainder.signed_zero")
+@triton.jit
+def _signed_zero(sign_of):
+    """The zero that has the sign of `sign_of`."""
+    zero = tl.zeros_like(sign_of)
+    return tl.where(sign_of < 0, -zero, tl.where(sign_of == 0, sign_of, zero))
+
+
+@kernel_identity("remainder.fmod")
+@triton.jit
+def _fmod(x, y):
+    """C's fmod, with the sign of `x`: exact in fp64, and in fp32 as long as |x / y| is below 2^46."""
+    if x.dtype == tl.float64:
+        rest = libdevice.fmod(x, y)
+    else:
+        rest = x
+        for _ in tl.static_range(2):                       # each pass takes 23 bits of the quotient, without rounding
+            q = rest / y
+            q = tl.where(q < 0, tl.math.ceil(q), tl.math.floor(q))
+            rest = tl.where(q == 0, rest, tl.math.fma(-q, y, rest))
+        step = tl.where(x < 0, -tl.abs(y), tl.abs(y))      # a rounded quotient is one off at most
+        rest = tl.where((rest != 0) & ((rest < 0) != (x < 0)), rest + step, rest)
+        rest = tl.where(tl.abs(rest) >= tl.abs(y), rest - step, rest)
+    return tl.where((rest == 0) & (x < 0), _signed_zero(x), rest)
+
+
+@kernel_identity("remainder.of_floats")
+@triton.jit
+def _float_remainder(x, y):
+    """torch.remainder of two floating numbers of one dtype; a half is computed in fp32, each step rounded to it."""
+    wide = tl.float64 if x.dtype == tl.float64 else tl.float32
+    a, b = x.to(wide), y.to(wide)
+    rest = _fmod(a, b).to(x.dtype).to(wide)
+    rest = tl.where((rest != 0) & ((rest < 0) != (b < 0)), rest + b, rest)
+    return rest.to(x.dtype)
+
+
+@kernel_identity("floor_divide.of_floats")
+@triton.jit
+def _float_floor_divide(x, y):
+    """torch.floor_divide of two floating numbers; a half is computed in fp32 and rounded once, at the end."""
+    wide = tl.float64 if x.dtype == tl.float64 else tl.float32
+    a, b = x.to(wide), y.to(wide)
+    rest = _fmod(a, b)
+    dividend = a - rest
+    quotient = dividend / b
+    nearer = quotient + tl.math.fma(-quotient, b, dividend) / b            # the device's fp32 quotient is a unit off
+    quotient = tl.where(tl.abs(nearer) < float("inf"), nearer, quotient)
+    quotient = tl.where((rest != 0) & ((b < 0) != (rest < 0)), quotient - 1, quotient)
+    whole = tl.math.floor(quotient)
+    whole = tl.where(quotient - whole > 0.5, whole + 1, whole)
+    whole = tl.where(quotient == 0, _signed_zero(a / b), whole)
+    return tl.where(b == 0, a / b, whole).to(x.dtype)
 
 
 @tile_independent
@@ -37,14 +86,11 @@ def remainder_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    if x.dtype == tl.float64:
-        rest = libdevice.fmod(x, y)      # exact, with the sign of x
-        result = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
-    elif x.dtype.is_int():
+    if x.dtype.is_int():
         rest = x % y                   # C's, with the sign of x: the quotient in fp32 is wrong past 2^24
         result = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
     else:
-        result = x - tl.math.floor((x / y).to(tl.float32)).to(x.dtype) * y
+        result = _float_remainder(x, y)
     tl.store(output_ptr + offset, result, mask=mask)
 
 @synthetic(flat("n_elements"))
@@ -62,12 +108,67 @@ def remainder_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    if x.dtype == tl.float64:
-        rest = libdevice.fmod(x, tl.zeros_like(x) + divisor)      # exact, with the sign of x
-        result = tl.where((rest != 0) & ((rest < 0) != (divisor < 0)), rest + divisor, rest)
-    elif x.dtype.is_int():
+    if x.dtype.is_int():
         rest = (x if x.dtype.is_int_signed() else x.to(tl.int64)) % divisor                   # C's, with the sign of x: the quotient in fp32 is wrong past 2^24
         result = tl.where((rest != 0) & ((rest < 0) != (divisor < 0)), rest + divisor, rest)
     else:
-        result = x - tl.math.floor((x / divisor).to(tl.float32)).to(x.dtype) * divisor
+        result = _float_remainder(x, (tl.zeros_like(x) + divisor).to(x.dtype))      # torch rounds the number to a half
     tl.store(output_ptr + offset, result, mask=mask)
+
+
+@tile_independent
+@kernel_identity("floor_divide.forward")
+@triton.jit
+def floor_divide_forward_kernel(
+    x_ptr, y_ptr, output_ptr,
+    n_elements,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """out = the quotient of two floating tensors, rounded down."""
+    pid = tl.program_id(0).to(tl.int64)
+    offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offset < n_elements
+    x = tl.load(x_ptr + offset, mask=mask)
+    y = tl.load(y_ptr + offset, mask=mask)
+    tl.store(output_ptr + offset, _float_floor_divide(x, y), mask=mask)
+
+
+@synthetic(flat("n_elements"))
+@tile_independent
+@kernel_identity("floor_divide.scalar")
+@triton.jit
+def floor_divide_scalar_kernel(
+    x_ptr, output_ptr,
+    n_elements,
+    divisor,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """out = the quotient of a floating tensor by a number, rounded down."""
+    pid = tl.program_id(0).to(tl.int64)
+    offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offset < n_elements
+    x = tl.load(x_ptr + offset, mask=mask)
+    wide = tl.float64 if x.dtype == tl.float64 else tl.float32       # the number at its value, not rounded to a half
+    tl.store(output_ptr + offset, _float_floor_divide(x, tl.zeros_like(x.to(wide)) + divisor), mask=mask)
+
+
+@synthetic(flat("n_elements"))
+@tile_independent
+@kernel_identity("trunc_divide.scalar")
+@triton.jit
+def trunc_divide_scalar_kernel(
+    x_ptr, output_ptr,
+    n_elements,
+    inverse,
+    BLOCK_SIZE: tl.constexpr,
+):
+    """out = a floating tensor by a number, rounded toward zero: the product by the number's inverse, as torch's own; a
+    half is computed in fp32 and rounded once, at the end."""
+    pid = tl.program_id(0).to(tl.int64)
+    offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offset < n_elements
+    x = tl.load(x_ptr + offset, mask=mask)
+    wide = tl.float64 if x.dtype == tl.float64 else tl.float32
+    product = x.to(wide) * inverse
+    whole = tl.where(product < 0, tl.math.ceil(product), tl.math.floor(product))
+    tl.store(output_ptr + offset, whole.to(x.dtype), mask=mask)

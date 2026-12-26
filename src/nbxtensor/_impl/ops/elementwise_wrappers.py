@@ -12,7 +12,7 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name, finite_max, kind
+from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
@@ -50,7 +50,7 @@ from nbxtensor._impl.ops.log import log_forward_kernel
 from nbxtensor._impl.ops.log10 import log10_forward_kernel
 from nbxtensor._impl.ops.log2 import log2_forward_kernel
 from nbxtensor._impl.ops.reciprocal import reciprocal_forward_kernel
-from nbxtensor._impl.ops.pow import pow_elements_kernel, pow_forward_kernel, pow_scalar_base_kernel
+from nbxtensor._impl.ops.pow import pow_elements_kernel, pow_forward_kernel, pow_scalar_base_kernel, pow_whole_kernel
 from nbxtensor._impl.ops.clamp import clamp_forward_kernel
 from nbxtensor._impl.ops.erf import erf_forward_kernel
 from nbxtensor._impl.ops.copy import copy_forward_kernel
@@ -514,10 +514,17 @@ def pow_wrapper(x, exponent) :
     #                       frequency base (Flex DiT) - a**b = exp(b·ln a)
     #   tensor ** tensor  → exp(b·ln a)
     #   scalar ** scalar  → constant
+    # A whole result is computed in the integers, whichever operand is the scalar.
     # All non-fast cases route through exp/mul/log (R33-pure, no torch).
     import math
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
+    if e_is_t:
+        dtype = _core._result_dtype(x, exponent)
+        if dtype == DType.bool_:
+            raise NotImplementedError("pow: a boolean to a boolean power has no kernel; convert one operand first")
+        if kind(canonical_name(dtype)) in ("int", "uint"):
+            return _int_elements(x, exponent, dtype, pow_whole_kernel, BITS=8 * dtype_size(dtype))
     if x_is_t and not e_is_t:
         x = x.to(_core._result_dtype(x, exponent)).contiguous()
         output = _nt.empty_like(x)
@@ -527,8 +534,11 @@ def pow_wrapper(x, exponent) :
         # general exp/log route. Measured 2026-09-20 on CUDA: x**2 by exp/log is
         # up to 15 ulps from the fp64 oracle, by multiplication within 1.
         _e = float(exponent)
-        if _core._is_whole(x) and _e >= 0 and _e == int(_e):
-            return _whole_power(x, int(_e))
+        if _core._is_whole(x):
+            if _e < 0:
+                raise RuntimeError(f"pow: a whole number to the negative power {exponent!r} is not a whole number; "
+                                   "convert the tensor to a floating dtype first")
+            return _whole_power(x, _nt._number_for(x._dtype, exponent))
         # In fp64 the multiplications stop where ATen's do (1, 2, 3, -1, -2): past them the device library's `pow`
         # is the more exact.
         _whole = _e == int(_e) if math.isfinite(_e) else False
@@ -613,19 +623,42 @@ def floor_divide_wrapper(a, b):
 
 def _rounded_divide(a, b, floor):
     """a / b rounded down (`floor`) or toward zero, in the operands' result dtype: an integer result divides in the
-    integers (`_int_divide`), exact at every magnitude; a floating one rounds the true division (`div`)."""
+    integers (`int_div_kernel`), exact at every magnitude; a floating one is, toward zero, the true division (`div`)
+    truncated, and, rounded down, the quotient the exact remainder leaves (`remainder.py`): the true division of a tiny
+    negative by one has already lost the -1."""
     dtype = _core._result_dtype(a, b)
     if kind(canonical_name(dtype)) in ("int", "uint"):
-        return _int_divide(a, b, dtype, floor)
-    q = div(a, b)
-    return floor_wrapper(q) if floor else trunc_wrapper(q)
+        return _int_elements(a, b, dtype, int_div_kernel, FLOOR=floor)
+    from nbxtensor._impl.ops.remainder import (
+        floor_divide_forward_kernel, floor_divide_scalar_kernel, trunc_divide_scalar_kernel)
+    if not floor and isinstance(a, Tensor) and isinstance(b, (int, float)) and b and kind(canonical_name(dtype)) != "bool":
+        a = a.to(dtype).contiguous()
+        set_device(a)
+        output, n = _nt.empty_like(a), a.numel()
+        if n:
+            trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, 1.0 / b), **_ew_meta(n))
+        return output
+    if not floor:
+        return trunc_wrapper(div(a, b))
+    if dtype == DType.bool_:
+        a, b = (x.to(DType.float32) if isinstance(x, Tensor) else x for x in (a, b))
+    a, b, output, n, _ctx, scalar = _core._prepare_binary(a, b, commutative=False)
+    if scalar == "dev":                                      # read on the card, element by element: no host sync
+        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
+    if scalar:
+        floor_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+    else:
+        floor_divide_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
+    return output
 
 
 def _int_operands(a, b, dtype):
     """Two operands of an integer kernel that reads both element by element, in their order: each a tensor at the
-    result `dtype` (a Python int placed at it), on one device, broadcast and contiguous; and the output."""
+    result `dtype` (a number placed at it, its low bits kept as torch keeps them), on one device, broadcast and
+    contiguous; and the output."""
     import numpy as np
-    a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(np.array(x, dtype=np.dtype(dtype.name)))
+    a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(
+        np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)))
             for x in (a, b))
     if hasattr(a, "_device_idx") and hasattr(b, "_device_idx") and a._device_idx != b._device_idx:
         b = _core._transfer_to_device(b, a._device_idx)
@@ -636,13 +669,12 @@ def _int_operands(a, b, dtype):
     return a, b, _nt.empty_like(a)
 
 
-def _int_divide(a, b, dtype, floor):
-    """Integer // integer in the integers (`int_div_kernel`) at the result `dtype`: truncated, or floored when
-    `floor`."""
+def _int_elements(a, b, dtype, kernel, **options):
+    """`kernel` over two operands read element by element in the integers, at the result `dtype`."""
     a, b, output = _int_operands(a, b, dtype)
     n = output.numel()
     if n:
-        int_div_kernel[_1d_grid(n)](a, b, output, n, FLOOR=floor, **_ew_meta(n))
+        kernel[_1d_grid(n)](a, b, output, n, **options, **_ew_meta(n))
     return output
 
 
@@ -913,14 +945,6 @@ def div(a, b, rounding_mode=None) :
     quotient = parse_dtype(float_math_input(canonical_name(result)))
     if quotient != result:
         a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
-    if (dtype_size(quotient) == 2 and isinstance(a, (int, float)) and math.isfinite(a)
-            and abs(a) > finite_max(quotient)):
-        # A finite number no half holds, over a tensor: the quotient may fit. The kernel divides in float32 and rounds
-        # once, at its store into the half (`.to` would hold a quotient past the range at the largest finite half)
-        a, b, _, n, _, _ = _core._prepare_binary(a, b.to(DType.float32), commutative=False)
-        output = _nt.empty(b.shape, quotient, b.device)
-        div_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-        return output
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided

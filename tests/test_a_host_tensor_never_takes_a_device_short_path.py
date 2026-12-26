@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 import nbxtensor as nt
-from nbxtensor import device as D
 from nbxtensor.backend import launcher, runtime
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.functional import creation
@@ -84,8 +83,8 @@ def test_the_short_path_is_asked_for_device_tensors_alone(pool, monkeypatch):
     assert F.softmax(_host(2, 3), -1) == "softmax"
 
 
-@pytest.mark.skipif(not D.available(), reason="a device gives the memory")
+@pytest.mark.cardless
 @pytest.mark.parametrize("shape", [(2, 3), (0, 3)])
-def test_empty_like_a_host_tensor_is_on_the_device_it_says(pool, shape):
+def test_empty_like_a_host_tensor_is_on_the_host_as_it_says(no_runtime, shape):
     got = empty_like(_host(*shape))
-    assert tuple(got.shape) == shape and got._dtype == DType.float32 and not got.is_cpu
+    assert tuple(got.shape) == shape and got._dtype == DType.float32 and got.is_cpu and not no_runtime

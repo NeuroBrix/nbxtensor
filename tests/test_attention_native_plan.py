@@ -9,9 +9,12 @@ def _device():
     nbx = pytest.importorskip("nbxtensor")
     from nbxtensor import device as D
     try:
-        return nbx, D.Device.default()
+        device = D.Device.default()
     except Exception:
         pytest.skip("a device is required")
+    if device.kind == "cpu":
+        pytest.skip("a device is required")
+    return nbx, device
 
 
 def _qkv(nbx, dev, seed, shape=(2, 8, 256, 64)):

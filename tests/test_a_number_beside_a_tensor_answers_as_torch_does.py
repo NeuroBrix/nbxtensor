@@ -1,0 +1,178 @@
+"""A number beside a tensor, and whole numbers among themselves, answer what torch answers: the values below are torch
+2.14's on a CUDA device."""
+import math
+
+import numpy as np
+import pytest
+
+import nbxtensor as nt
+from nbxtensor import DType
+from nbxtensor.backend import capabilities
+
+
+@pytest.fixture(autouse=True)
+def _declared():
+    held = capabilities._BACKEND_HAS_FP64
+    capabilities.set_backend_has_fp64(True)
+    yield
+    capabilities._BACKEND_HAS_FP64 = held
+
+
+def _t(values, dtype="float32", device=None):
+    return nt.tensor(np.asarray(values, dtype=dtype), device=device)
+
+
+def _is(t, values, dtype):
+    assert t.nbx_dtype == dtype
+    got, want = t.numpy().ravel().tolist(), list(values)
+    assert [repr(v) for v in got] == [repr(v) for v in want]
+
+
+def test_a_number_over_a_tensor():
+    _is(6 / _t([2.0, -4.0, 0.0]), [3.0, -1.5, math.inf], DType.float32)
+    _is(np.float32(6) / _t([2.0, -4.0]), [3.0, -1.5], DType.float32)
+    _is(3 / _t([2, 4], "int64"), [1.5, 0.75], DType.float32)
+    _is(1e5 / _t([3.0], "float16"), [33312.0], DType.float16)          # the reciprocal's rounding, as torch's operator
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+def test_a_number_and_a_tensor_of_no_dimension_keep_their_sides(dtype):
+    x = _t(4.0, dtype)
+    want = DType[dtype] if hasattr(DType, "__getitem__") else getattr(DType, dtype)
+    _is(nt.div(2, x), [0.5], want)
+    _is(2 / x, [0.5], want)
+    _is(nt.sub(2, x), [-2.0], want)
+    _is(nt.remainder(7, x), [3.0], want)
+    _is(nt.floor_divide(7, x), [1.0], want)
+    _is(nt.add(2, x), [6.0], want)
+    _is(nt.mul(2, x), [8.0], want)
+
+
+@pytest.mark.parametrize("number", [1e5, np.float32(1e5), np.float64(1e5), np.int64(100000), "host"])
+def test_a_first_operand_past_the_half_is_infinite_in_the_half(number):
+    if isinstance(number, str):
+        number = _t(1e5, device="cpu")
+    _is(nt.div(number, _t([4.0, -1000.0], "float16")), [math.inf, -math.inf], DType.float16)
+
+
+def test_a_zero_remainder_and_a_zero_quotient_keep_their_sign():
+    for one in (1.0, _t([1.0, 1.0, 1.0])):
+        _is(nt.remainder(_t([-3.0, 3.0, -0.0]), one), [-0.0, 0.0, -0.0], DType.float32)
+    _is(nt.floor_divide(_t([-0.0, 0.0, 0.5]), 1.0), [-0.0, 0.0, 0.0], DType.float32)
+    _is(nt.floor_divide(_t([-0.0, 0.0, 0.5]), _t([1.0, -1.0, 2.0])), [-0.0, -0.0, 0.0], DType.float32)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
+@pytest.mark.parametrize("scalar", [False, True])
+def test_the_roundings_of_a_quotient_and_of_a_remainder_are_torch_s(dtype, scalar):
+    """The formulas of torch's CUDA kernels, in NumPy: a remainder rounds the fmod, then the step, to the tensor's dtype;
+    a floor computes in fp32, with a number at its own value, and rounds its result alone."""
+    f32, rng = np.float32, np.random.default_rng(4060)
+    def held(v):
+        t = nt.tensor(np.asarray(v, f32)).to(dtype)
+        return t.to("float32").numpy()
+    a = held(rng.uniform(-300, 300, 4096))
+    for y in (0.1, 0.3, -7.3, 3.0):
+        b = held(np.full(a.shape, y))
+        rest = held(np.fmod(a, b))
+        rest = np.where((rest != 0) & ((rest < 0) != (b < 0)), held(rest + b), rest)
+        d = np.full(a.shape, y, f32) if scalar else b
+        left = np.fmod(a, d)
+        whole = (a - left) / d
+        whole = np.where((left != 0) & ((left < 0) != (d < 0)), whole - f32(1), whole)
+        low = np.floor(whole)
+        low = held(np.where(whole - low > 0.5, low + f32(1), low))
+        x, other = nt.tensor(a).to(dtype), y if scalar else nt.tensor(b).to(dtype)
+        np.testing.assert_array_equal(nt.remainder(x, other).to("float32").numpy(), rest)
+        np.testing.assert_array_equal(nt.floor_divide(x, other).to("float32").numpy(), low)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_a_division_by_a_number_rounded_toward_zero_multiplies_by_the_inverse(dtype):
+    a = np.random.default_rng(4060).uniform(-300, 300, 4096).astype(dtype)
+    for y in (0.1, 0.3, -7.3, 3.0):
+        want = np.trunc(a.astype(np.float32) * np.float32(1.0 / y)).astype(dtype)
+        np.testing.assert_array_equal(nt.div(_t(a, dtype), y, rounding_mode="trunc").numpy(), want)
+    _is(nt.div(_t([1.0, -1.0, 0.0], dtype), 0.0, rounding_mode="trunc"), [math.inf, -math.inf, math.nan], getattr(DType, dtype))
+
+
+@pytest.mark.parametrize("number, dtype, value", [(np.int64(3), DType.int64, 3), (np.int32(3), DType.int64, 3),
+                                                  (np.float32(2.5), DType.float32, 2.5),
+                                                  (np.bool_(True), DType.float32, 1.0), (True, DType.bool_, True)])
+def test_where_reads_a_numpy_number_beside_a_boolean(number, dtype, value):
+    c, b = _t([True, False], "bool"), _t([True, False], "bool")
+    zero = {DType.int64: 0, DType.bool_: False}.get(dtype, 0.0)
+    _is(nt.where(c, number, b), [value, zero], dtype)
+    _is(nt.where(c, b, number), [type(value)(1), value], dtype)
+
+
+def test_a_whole_power_is_computed_in_whole_numbers():
+    e = _t([0, 1, 2, 39], "int64")
+    _is(nt.pow(3, e), [1, 3, 9, 3 ** 39], DType.int64)                 # past what a float64 holds
+    _is(nt.pow(_t([3, -2, 7, 3], "int64"), e), [1, -2, 49, 3 ** 39], DType.int64)
+    _is(nt.pow(3, _t([1, 5, 6], "uint8")), [3, 243, 217], DType.uint8)  # wraps as the dtype does
+    with pytest.raises(OverflowError, match="300 does not fit uint8"):
+        nt.pow(300, _t([1], "uint8"))
+    _is(nt.pow(_t([-2, 3], "int8"), _t([3, 2], "int64")), [-8, 9], DType.int64)
+    _is(nt.pow(2, _t([True, False], "bool")), [2, 1], DType.int64)
+    _is(nt.pow(2.0, _t([3, -1], "int32")), [8.0, 0.5], DType.float32)
+
+
+def test_a_negative_whole_power():
+    base = _t([1, -1, -1, 2, -3, 0], "int32")
+    _is(nt.pow(base, _t([-5, -3, -4, -1, -2, -1], "int32")), [1, -1, 1, 0, 0, 0], DType.int32)
+    with pytest.raises(RuntimeError, match="negative power -1"):
+        nt.pow(_t([2], "int64"), -1)
+    with pytest.raises(NotImplementedError, match="boolean"):
+        nt.pow(_t([True], "bool"), _t([True], "bool"))
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("scalar", [False, True])
+def test_a_tiny_negative_over_one_is_minus_one(dtype, scalar):
+    one = 1.0 if scalar else _t([1.0], dtype)
+    want = getattr(DType, dtype)
+    _is(nt.floor_divide(_t([-1e-6], dtype), one), [-1.0], want)
+    _is(nt.div(_t([-1e-6], dtype), one, rounding_mode="floor"), [-1.0], want)
+    rest = nt.remainder(_t([-1e-6], dtype), one).numpy()[0]
+    assert rest == np.dtype(dtype).type(1) + np.dtype(dtype).type(-1e-6)
+
+
+@pytest.mark.parametrize("scalar", [False, True])
+def test_the_quotient_and_the_remainder_are_exact_far_from_zero(scalar):
+    x = np.array([16777215.0, -16777215.0, 1e13, -1e13, 5.0, -5.0, 0.0], np.float32)
+    for y in (3.0, -3.0, 0.7):
+        y32 = np.float32(y)
+        d = y if scalar else _t(np.full(x.shape, y32))
+        exact = [math.fmod(float(v), float(y32)) for v in x]
+        exact = [r + float(y32) if r and (r < 0) != (y < 0) else r for r in exact]
+        got = nt.remainder(_t(x), d).numpy()
+        assert got.tolist() == [float(np.float32(r)) for r in exact]
+
+
+@pytest.mark.parametrize("scalar", [False, True])
+def test_a_quotient_by_zero_or_infinity(scalar):
+    x = _t([1.0, -1.0, 0.0, math.inf])
+    d = lambda v: v if scalar else _t([v] * 4)
+    _is(nt.floor_divide(x, d(0.0)), [math.inf, -math.inf, math.nan, math.inf], DType.float32)
+    _is(nt.floor_divide(x, d(math.inf)), [0.0, -1.0, 0.0, math.nan], DType.float32)
+    assert all(math.isnan(v) for v in nt.remainder(x, d(0.0)).numpy().tolist())
+    _is(nt.floor_divide(1e5, _t([3.0], "float16")), [math.nan], DType.float16)
+
+
+@pytest.mark.parametrize("dtype", ["bool", "int32", "float32"])
+def test_a_whole_number_past_64_bits_fills_nothing(dtype):
+    x = _t([0, 0], dtype)
+    for value in (2 ** 70, 2 ** 64, -2 ** 63 - 1):
+        for fill in (lambda: x.fill_(value), lambda: nt.full_like(x, value), lambda: nt.full((2,), value, dtype=dtype)):
+            with pytest.raises(OverflowError, match=str(value)):
+                fill()
+    assert x.numpy().tolist() == [0, 0]
+
+
+def test_a_card_s_tensor_is_written_into_a_host_one_and_never_joined_to_it():
+    host, card = _t([0.0, 0.0], device="cpu"), _t([5.0, 6.0])
+    host[0] = card[1]
+    assert host.numpy().tolist() == [6.0, 0.0]
+    with pytest.raises(RuntimeError, match="cat: every tensor is expected on one device"):
+        nt.cat([card, host])

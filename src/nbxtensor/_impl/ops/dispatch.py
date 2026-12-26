@@ -214,8 +214,16 @@ def _meta_fill(x, value):
     if value is None:
         from nbxtensor._impl.ops import wrappers
         wrappers.refuse_argument("fill", "value", None, "the graph names a value nobody gave")
-    out = _nt.empty(x._shape, x._dtype, f"{_gpu_backend()}:{x._device_idx}")
-    return out.fill_(value)
+    return _nt.empty_like(x).fill_(value)
+
+def _where(condition, x=None, y=None):
+    """aten::where. A NumPy number is read as the Python number torch reads it as: `np.int64(3)` is whole, any other
+    (`np.bool_` too) a fraction."""
+    import numpy as np
+    from nbxtensor._impl.ops import index_wrappers as _nbx_index_wrappers
+    x, y = ((int(v) if isinstance(v, np.integer) else float(v)) if isinstance(v, (np.number, np.bool_)) else v
+            for v in (x, y))
+    return _nbx_index_wrappers.where_wrapper(condition, x, y)
 
 def _meta_as_strided(x, size, stride, storage_offset=None):
     return x.as_strided(size, stride, storage_offset)
@@ -525,7 +533,8 @@ def _create_empty(size=(), *, dtype=None, layout=None, device=None, pin_memory=N
 
 def _filled(out, value):
     """`out` with every element `value`. A whole number goes to a whole-number tensor as it is: through a float, it is
-    rounded past 2 ** 24."""
+    rounded past 2 ** 24. One no 64-bit integer holds is refused by name before that float."""
+    _nt_mod()._refuse_past_64_bits(value)
     return out.fill_(float(value) if out.is_floating_point() else value)
 
 
@@ -772,7 +781,7 @@ def _build_op_map() -> Dict[str, Callable]:
         "floor_divide": _nbx_elementwise_wrappers.floor_divide_wrapper,
         "sub": _nbx_elementwise_wrappers.sub,
         "rsub": _nbx_elementwise_wrappers.rsub,
-        "where": _nbx_index_wrappers.where_wrapper,
+        "where": _where,
         "maximum": _nbx_elementwise_wrappers.maximum_wrapper,
         "minimum": _nbx_elementwise_wrappers.minimum_wrapper,
         "masked_fill": _nbx_index_wrappers.masked_fill,

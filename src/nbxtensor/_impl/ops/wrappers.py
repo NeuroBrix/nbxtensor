@@ -549,10 +549,13 @@ def _prepare_binary(a, b, commutative=True):
                 f"or place it at a dtype this backend has.")
         return True
 
-    if not commutative and _is_scalar(a) and not _is_scalar(b):
+    def _number_over_0d():
+        return not isinstance(a, Tensor) and isinstance(b, Tensor)
+
+    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d()):
         a = _spread_first_operand(a, b)
 
-    if _is_scalar(b):
+    if _is_scalar(b) and not _number_over_0d():
         a = a.to(_result_dtype(a, b)).contiguous()
         set_device(a)
         output = _nt.empty_like(a)
