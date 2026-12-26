@@ -214,6 +214,28 @@ autotune:
       - {up_to: 256, step: 16}
       - {up_to: 8192, per_octave: 8}
       - {up_to: null, per_octave: 4}
+    # batched_columns, batched_depth - the columns N and the depth K of a BATCHED matrix product alone (`bmm`,
+    # `baddbmm`; `matmul` and `addmm` keep both exact). Measured on V100-SXM2 2026-12-24 and 25, 17 settings at each
+    # size, two passes, one choosing and the other judging; a size is lost when both ways exceed 3 % beyond what the two
+    # passes differ by. Columns to 32 768 in fp32: 868 sizes at M x K = 16 x 64, 32 x 128, 32 x 1 024 and 64 x 64, 1 002
+    # at 32 x 64, 1 066 at 64 x 1; to 64 in fp16: 38 at 16 x 128 and at 64 x 64. Depth: 150 sizes to 4 096 at M x N = 32
+    # x 64, and 361 pairs of columns and depth at 32 rows. With these rows no size is lost and the worst mean is 0.27 %.
+    # Coarser columns lose, the lower of the two ways: a quarter of an octave throughout, 369 of 6 675 judgements, up to
+    # 19.7 % (7 297 columns at 32 x 1 024); an eighth, 88 of 6 106, up to 15.6 % (1 921 columns); a sixteenth above
+    # 2 048, 20 of 4 971, up to 8.9 % (11 280); a thirty-second above 16 384, one, 4.0 % (26 879). Nothing was timed
+    # above 32 768 columns. The products of 64 rows or more whose operands the matrix unit takes form no key. The class
+    # of the multiples of 16 is a top of `default` for the depth, and for the columns to 1 024: a proof made there
+    # serves.
+    batched_columns:
+      - {up_to: 16, step: 1}
+      - {up_to: 1024, per_octave: 4, apart: 16}
+      - {up_to: 2048, per_octave: 32, apart: 16}
+      - {up_to: 4096, per_octave: 16, apart: 16}
+      - {up_to: 16384, per_octave: 32, apart: 16}
+      - {up_to: null, per_octave: 64, apart: 16}
+    batched_depth:
+      - {up_to: 16, step: 1}
+      - {up_to: null, per_octave: 4, apart: 16}
     # The rows of the norms, the softmax and the row reductions, each kernel its own class width: the widest whose worst loss
     # stays under 3 %. Same timer, card and two rounds as above, 15 row counts from 36 to 32 768 each (one setting timed twice:
     # 0.1 to 0.2 % in the median, 1.0 % at most). Worst loss, class an octave / half / quarter: LayerNorm (rows of 1 024) 5.6 /

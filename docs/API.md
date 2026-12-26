@@ -2583,7 +2583,7 @@ def gdr_drawn_at(dk: int, dv: int, v_dt: str) -> Dict[str, int]
     # heads are the model's, never invented)
 def output_tolerance(dtype: str, name: str, label: str) -> float
     # The tolerance a further output of `dtype` is judged at: the device file in force's `autotune_screen_rtol` of
-    # that dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `_tolerance_for`); a
+    # that dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `tolerance_for`); a
     # dtype the file states none for is refused by name: a certification never invents a tolerance
 ```
 
@@ -3465,31 +3465,38 @@ SOFTMAX_ROWS: str = "softmax_rows"         # of the softmaxes'
 LAYER_NORM_ROWS: str = "layer_norm_rows"   # of the layer norms'
 RMS_NORM_ROWS: str = "rms_norm_rows"       # of the RMS norms'
 REDUCE_ROWS: str = "reduce_rows"           # of the reductions' (sum, mean, amax)
+BATCHED_COLUMNS: str = "batched_columns"   # of the batched products' columns (bmm, baddbmm)
+BATCHED_DEPTH: str = "batched_depth"       # of the batched products' depth, the extent they sum over
 SPLITS: str = "splits"                     # of the splits a paged decode reads its keys in
 CONV_OUT_WIDTH: str = "conv_out_width"     # of a 2-D convolution's output width; exact where the profile states none
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
-    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "splits", "conv_out_width", "batch"), else exact
+    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "batch"),
+    # else exact
     # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
     # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
-    # answers by its "M" ladder, then "default". SPLITS "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH
-    # "conv_out_width": exact without its own ladder, never "default"
+    # answers by its "M" ladder, then "default". BATCHED_COLUMNS "batched_columns", BATCHED_DEPTH "batched_depth": the
+    # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". SPLITS
+    # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width": exact without its own ladder,
+    # never "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the class `value` falls in on `dim`'s ladder (bucket(value, ladder_for(dim, profile)))
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the fewest `dim` that form the class whose top is `top`: bucket_of's inverse floor
 def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int
-    # the last length keyed as `length` is on every ladder a sequence length meets: a census's walk steps one past it
+    # the last length such that every one from `length` to it is keyed alike, on every ladder a sequence length meets: a
+    # census's walk steps one past it
 NO_DEFAULT: frozenset
     # Dimensions that are NOT a tensor dimension and never take the profile's `default` ladder: an element-wise
     # launch's element count is classed by the launch-overhead and bandwidth regimes (four classes on volta and
     # apple_m4_pro), and answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference
     # Apple Silicon host's census, 2026-10-24 12:26) - five days of certification for one launch tile
-class PerOctave   # The step of a GEOMETRIC row: `n` classes an octave, each split in two by `apart`: the multiples of `apart` and
-    # the other sizes (1 splits nothing)
+class PerOctave   # The step of a GEOMETRIC row: `n` classes an octave (`per_octave: n` in a profile)
+    # `apart` (`apart: m`, 1 by default: nothing) splits each of these classes in two, each named by its largest size:
+    # the multiples of m, which a tile divides, and the other sizes, whose last tile is masked
 def class_tops(dim: str, largest: int, profile: Optional[Dict[str, Any]]=None) -> Iterator[int]
-    # The top of every class of `dim` whose floor is at most `largest`, in ascending order: what a census walks when
-    # it must name every class a dimension up to `largest` can form (`launch_keys.elementwise_classes`)
+    # The top of every class of `dim` whose row step begins at or below `largest`, in ascending order: what a census
+    # walks when it must name every class a dimension up to `largest` can form (`launch_keys.elementwise_classes`)
 def clear_ladder_cache() -> None   # Clear the cached profile bucket ladders
 ```
 
@@ -3562,6 +3569,9 @@ def degenerate_extent(qual: str, key: tuple) -> Optional[str]
     # the name and value of the first key position that cannot be a launch, or None
 def key_repr(key: tuple) -> str                # the key as a file stores it: repr of the tuple
 def parse_key(text: str) -> Optional[tuple]    # its inverse (a literal tuple), None when the text is not one
+def tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]
+    # the profile's own `autotune_screen_rtol[dtype]`, short (`fp16`, `bf16`) and long dtype names alike: the relative
+    # error a kernel's output may show against its reference; None for an unknown profile or an unstated dtype
 # the files and their proofs
 def directory() -> Path                         # the certified store directory in force (`NEUROBRIX_AUTOTUNE_CERTIFIED_DIR`, `set_store`, or cache)
 def file_for(vendor: str, profile: str, kernel_qual: str, dtype: str, root: Optional[Path] = None) -> Path

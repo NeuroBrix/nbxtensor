@@ -17,8 +17,8 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import (CONV_OUT_WIDTH, GEMM_ROWS, LAYER_NORM_ROWS, REDUCE_ROWS, RMS_NORM_ROWS,
-                                           SOFTMAX_ROWS, SPLITS, bucket_of)
+from nbxtensor.ops.autotune_bucket import (BATCHED_COLUMNS, BATCHED_DEPTH, CONV_OUT_WIDTH, GEMM_ROWS, LAYER_NORM_ROWS,
+                                           REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS, bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -409,7 +409,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     out = bmm_out(M, a, b, native_bf16, force_accum, contract_half)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
     ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
-    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of("N", N), bucket_of("K", K),
+    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of(BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K),
                        ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 
 
@@ -421,7 +421,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
         return []
     if matrix_unit_takes(a, b, M):
         return []
-    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of("N", N), bucket_of("K", K),
+    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of(BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K),
                        True, False, True, key_dtype_name(a), key_dtype_name(b), key_dtype_name(a), key_dtype_name(bias)))]
 
 

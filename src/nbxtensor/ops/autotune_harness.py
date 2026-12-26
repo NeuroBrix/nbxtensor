@@ -1154,7 +1154,7 @@ def launch_and_measure(tuner, args, kwargs, cfg, out, oracle):
 
 def output_tolerance(dtype: str, name: str, label: str) -> float:
     """The tolerance a further output of `dtype` is judged at: the device file in force's `autotune_screen_rtol` of that
-    dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `_tolerance_for`); a dtype
+    dtype (`launcher._screen_rtol`, the table the certifier reads the main output's from, `tolerance_for`); a dtype
     the file states none for is refused by name: a certification never invents a tolerance."""
     from nbxtensor.backend import launcher as L
     canon = {"fp16": "float16", "bf16": "bfloat16", "fp32": "float32", "fp64": "float64"}.get(dtype, dtype)

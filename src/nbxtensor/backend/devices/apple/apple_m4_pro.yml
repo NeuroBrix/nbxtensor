@@ -224,6 +224,22 @@ autotune:
       - {up_to: 4, step: 1}
       - {up_to: 64, step: 8}
       - {up_to: null, per_octave: 4}
+    # batched_columns, batched_depth - the columns N and the depth K of a BATCHED matrix product alone (`bmm`, `baddbmm`;
+    # `matmul` and `addmm` keep both exact). Measured on this chip 2026-12-24 and 25, fp32, every setting at each size, two
+    # passes, the second in the reverse order, one choosing and the other judging; a size is lost when both ways exceed 3 %
+    # beyond what the two passes differ by. Columns to 32 768 at M x K = 32 x 64, 64 x 1, 512 x 40, 640 x 40 and 640 x 512,
+    # depths to 4 096 at M x N = 32 x 64, 512 x 100 and 640 x 1 024, and pairs of both at 32 and 640 rows: thirteen lists. The
+    # rows below lose no size, 0.5 % in the mean at worst. A quarter of an octave below 4 096 columns loses 9.9 and 11.3 % at
+    # 640 x 288 x 512 and 46 % at 32 x 704 x 64. In one class with the multiples of 16 a size off 16 loses far more, on the
+    # steps of `default` too: 54 % at 640 rows, 162 % at 64 x 1; hence `apart`. The class of the multiples of 16 is a top of
+    # `default`: a proof made there serves.
+    batched_columns:
+      - {up_to: 16, step: 1}
+      - {up_to: 4096, per_octave: 8, apart: 16}
+      - {up_to: null, per_octave: 4, apart: 16}
+    batched_depth:
+      - {up_to: 16, step: 1}
+      - {up_to: null, per_octave: 4, apart: 16}
     # The rows of the norms, the softmax and the row reductions: half an octave. Same rounds and timer, 16 lengths from 36 to
     # 32 768 rows each. Loss in the mean, class an octave / half / a setting chosen at its own length: LayerNorm (rows of
     # 1 024) 5.9 / 5.0 / 2.5 %; RMS norm (512) 13 / 3.9 / 12 %; softmax (128) 13 / 8.0 / 9.5 %; sum (8) 7.2 / 7.5 / 7.3 %. Below
@@ -266,6 +282,20 @@ autotune:
       - {up_to: 262144, step: 32768}
       - {up_to: 524288, step: 65536}
       - {up_to: null, per_octave: 4}
+    # The OUTPUT width of a 2-D convolution of width stride 1, width dilation 1 and at most 3 columns of kernel (the
+    # others and the depthwise ones keep their exact extents, `launch_keys.conv2d_width_key`): exact to 512, then a
+    # sixteenth of an octave, the multiples of 16 classed apart. Measured on this chip 2026-12-24 and 25 on seven
+    # convolutions, each at 56 or 93 widths of 65 to 992: five of 3x3 in fp32 (1 to 32 channels at a height of 80, 32
+    # to 32 at 20, 32 to 32 at 80 with a height stride of 2, 64 to 256 at 72, 180 to 64 at 264), one of 3x3 in bf16
+    # (384 to 384 at 122) and one of 1x1 in fp32 (384 to 384 at 60). Every setting ran in two passes, the second in
+    # the reverse order, one choosing and the other judging: no width loses more than 3 % beyond what the two passes
+    # differ by, both ways; 0.83 % in the mean at worst, 8 to 20 widths of a convolution judged above 512. These rows
+    # were chosen among several on the same measurements. Below 512 the coarser ladders tried lose: a sixteenth, 9.9
+    # and 12.5 % at 326 and 5.1 and 7.1 % at 153 (kernels of 0.03 to 0.04 ms); an eighth, at three widths. The steps
+    # of `default`, not split by 16, lose at ten widths, 83 % at worst. No width under 65 was timed: those are exact.
+    conv_out_width:
+      - {up_to: 512, step: 1}
+      - {up_to: null, per_octave: 16, apart: 16}
 
 autotune_screen_rtol:
   float16: 2.0e-2

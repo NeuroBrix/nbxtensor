@@ -6,7 +6,9 @@ extents, and so does every convolution where the profile states no such ladder.
 
 Injections, each seen red: the split by 16 removed; each of the three exact criteria removed, or moved by one; the input
 width left where it was; the matrix unit's refusal removed; a one-row convolution classed on this ladder; the ladder read
-from the profile's `default` where it is not stated; the depthwise key classed; the wrapper's key left exact."""
+from the profile's `default` where it is not stated; the depthwise key classed; the wrapper's key left exact;
+the batch or the groups left out of what the unit is asked; the wrapper's two keys swapped, or the output's passed as the
+true width."""
 from __future__ import annotations
 
 import ast
@@ -25,6 +27,7 @@ from nbxtensor.ops import launch_keys as LK
 
 DEVICES = pathlib.Path(nbxtensor.__file__).parent / "backend" / "devices"
 VOLTA = DEVICES / "nvidia" / "volta.yml"
+APPLE = DEVICES / "apple" / "apple_m4_pro.yml"
 F32 = DType.float32
 
 
@@ -46,6 +49,15 @@ def test_the_output_width_goes_to_its_class_on_its_side_of_16(width, top):
         assert _census(width + 2, pad=(1, 0))[0] == (top + 2, top)                           # none: the input follows
         assert _census(width, k=(3, 1), pad=(1, 0))[0] == (top, top)
         assert _census(width, stride=(2, 1))[0] == (top, top)                                # a height stride is no width one
+
+
+def test_the_m4_pro_keeps_its_widths_exact_to_512_and_classes_them_as_volta_above():
+    with tuning.bind_hardware_file(APPLE):
+        assert all(_census(width)[0] == (width, width) for width in range(1, 513))
+        above = [_census(width)[0] for width in range(513, 1200)]
+        assert _census(737, stride=(1, 2))[0] == (737, 369) and _census(737, k=(3, 5), pad=(1, 2))[0] == (737, 737)
+    with tuning.bind_hardware_file(VOLTA):
+        assert above == [_census(width)[0] for width in range(513, 1200)]
 
 
 @pytest.mark.parametrize("call", [
@@ -93,7 +105,16 @@ def test_the_unit_that_takes_the_top_leaves_the_widest_width_below(monkeypatch):
         assert _census(752)[0] == (752, 752)                                                 # 768 is taken, 752 is not
 
 
-@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p != VOLTA), ids=lambda p: p.stem)
+def test_the_unit_is_asked_with_the_rows_of_the_batch_and_the_columns_of_one_group(monkeypatch):
+    asked = []
+    monkeypatch.setattr(LK, "matrix_unit_conv_operands",
+                        lambda x, w, M, N, kh, kw, unit=None: asked.append((M, N)))
+    with tuning.bind_hardware_file(VOLTA):
+        assert LK.conv2d_width_key(3, 64, 737, 48, 64, 737, 3, 3, 1, 1, 1, 2, F32, F32) == (767, 767)
+    assert asked == [(3 * 64 * 767, 48 // 2)]
+
+
+@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p not in (VOLTA, APPLE)), ids=lambda p: p.stem)
 def test_a_profile_that_states_no_ladder_keeps_every_extent(path):
     profile = yaml.safe_load(path.read_text())
     assert [B.bucket_of(B.CONV_OUT_WIDTH, w, profile) for w in (17, 513, 737, 752, 4097)] == [17, 513, 737, 752, 4097]
@@ -107,3 +128,18 @@ def test_the_wrapper_hands_the_kernel_the_census_s_widths():
     assert [ast.unparse(a) for a in calls["conv2d_width_key"].args] == [
         "N", "in_h", "in_w", "out_c", "out_h", "out_w", "kh", "kw", "stride_w", "pad_w", "dil_w", "groups",
         "x_c.nbx_dtype", "w_c.nbx_dtype"]
+
+
+def test_the_wrapper_passes_the_two_widths_in_the_key_s_places_and_the_true_ones_in_theirs():
+    from nbxtensor._impl.ops import conv2d, conv_wrappers as CW
+    (kernel,) = [n for n in ast.parse(pathlib.Path(conv2d.__file__).read_text()).body
+                 if isinstance(n, ast.FunctionDef) and n.name == "conv2d_forward_kernel"]
+    tree = ast.parse(inspect.getsource(CW))
+    (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+               and ast.unparse(n.func).endswith("_autotune_headroom_guard(conv2d_forward_kernel[grid])")]
+    passed = {a.arg: ast.unparse(v) for a, v in zip(kernel.args.args, call.args)}
+    assert [passed[n] for n in ("in_width", "out_width", "in_width_key", "out_width_key")] == [
+        "in_w", "out_w", "_in_w_key", "_out_w_key"]
+    (kept,) = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+               and ast.unparse(n.value.func).endswith(".conv2d_width_key")]
+    assert ast.unparse(kept.targets[0]) == "(_in_w_key, _out_w_key)"                         # as the function returns them

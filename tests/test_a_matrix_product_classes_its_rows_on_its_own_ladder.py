@@ -63,6 +63,74 @@ def test_the_launch_and_the_drawn_row_count_meet_in_one_class(name):
                     assert LK.mm_launches(drawn, 3072, 1024, half, half, False) == formed
 
 
+BATCHED = {B.BATCHED_COLUMNS: "N", B.BATCHED_DEPTH: "K"}
+
+
+@pytest.mark.parametrize("dim, stands_for", BATCHED.items())
+def test_a_batched_dimension_without_a_ladder_keys_on_the_one_it_stands_for_then_the_default(dim, stands_for):
+    step = lambda n: [{"up_to": None, "step": n}]
+    spec = {"M": step(64), "default": step(4)}
+    for more, top in (({}, 12), ({stands_for: step(8)}, 16), ({stands_for: step(8), dim: step(32)}, 32)):
+        assert B.bucket_of(dim, 9, {"architecture": "test", "autotune": {"buckets": {**spec, **more}}}) == top
+
+
+FINER_THAN_THE_DEFAULT_ABOVE = {("nvidia/volta", B.BATCHED_COLUMNS): 1024}
+
+
+@pytest.mark.parametrize("name", MEASURED)
+@pytest.mark.parametrize("dim", BATCHED)
+def test_a_batched_class_of_multiples_of_16_is_named_by_a_top_of_the_default(name, dim):
+    """The proofs made there serve (the V100's columns are cut finer than `default` above 1 024); the other sizes form a
+    class of their own, never served by a multiple of 16."""
+    p = _profile(name)
+    shared = FINER_THAN_THE_DEFAULT_ABOVE.get((name, dim), FAR)
+    tops = _tops(dim, p)
+    assert {t for t in tops if t <= shared and (t <= 16 or t % 16 == 0)} <= set(_tops("default", p))
+    assert all((B.bucket_of(dim, n, p) % 16 == 0) == (n % 16 == 0) for n in range(17, 9001))
+
+
+BATCHED_CLASSES = {"nvidia/volta": {B.BATCHED_COLUMNS: 411, B.BATCHED_DEPTH: 99},
+                   "apple/apple_m4_pro": {B.BATCHED_COLUMNS: 151, B.BATCHED_DEPTH: 99}}
+
+
+@pytest.mark.parametrize("name, dim, classes", [(n, d, c) for n, of in BATCHED_CLASSES.items() for d, c in of.items()])
+def test_the_classes_of_a_batched_dimension_to_32_768(name, dim, classes):
+    """Sixteen exact, then each class of an octave twice (the multiples of 16, the others) wherever it holds both."""
+    p = _profile(name)
+    assert len({B.bucket_of(dim, n, p) for n in range(1, 32769)}) == classes
+
+
+@pytest.mark.parametrize("columns, top", [(1023, 1023), (1024, 1024), (1025, 1055), (1040, 1056),
+                                          (1793, 1823), (1921, 1951), (2049, 2175),
+                                          (4097, 4223), (16385, 16639), (26879, 26879)])
+def test_the_columns_a_v100_product_lost_at_have_a_near_top(columns, top):
+    """1 921 columns served by 2 047 lose 15.6 %, 26 879 by 27 135 lose 4 %: each row's step is pinned here."""
+    assert B.bucket_of(B.BATCHED_COLUMNS, columns, _profile("nvidia/volta")) == top
+
+
+@pytest.mark.parametrize("name", MEASURED)
+def test_a_batched_product_drawn_at_its_key_forms_that_key(name):
+    """The certifier draws operands of the key's own columns and depth: they must key where the launch that asked did."""
+    f = DType.float32
+    with tuning.bind_hardware_file(DEVICES / f"{name}.yml"):
+        for n, k in ((17, 23), (747, 84), (752, 80), (1791, 1), (4097, 511), (4112, 512), (24577, 1000)):
+            for launches in (lambda n, k: LK.bmm_launches(32, k, n, f, f, False),
+                             lambda n, k: LK.baddbmm_launches(32, k, n, f, f, f)):
+                (formed,) = launches(n, k)
+                top_n, top_k = formed[1][1:3]
+                assert top_n >= n and top_k >= k and launches(top_n, top_k) == [formed]
+
+
+def test_only_the_batched_products_read_the_two_ladders(monkeypatch):
+    """Columns by 100 and depth by 1 000: `bmm` and `baddbmm` key on them, matmul keeps both exact."""
+    own = {B.BATCHED_COLUMNS: [(None, 100)], B.BATCHED_DEPTH: [(None, 1000)]}
+    monkeypatch.setattr(B, "ladder_for", lambda dim, profile=None: own.get(dim, [(None, 1)]))
+    f = DType.float32
+    assert LK.bmm_launches(640, 512, 747, f, f, False)[0][1][:3] == (640, 800, 1000)
+    assert LK.baddbmm_launches(640, 512, 747, f, f, f)[0][1][:3] == (640, 800, 1000)
+    assert LK.mm_launches(640, 512, 747, f, f, False)[0][1][:3] in ((640, 747, 512), (640, 512, 747))
+
+
 VOLTA_ROWS = {B.LAYER_NORM_ROWS: 26, B.RMS_NORM_ROWS: 48, B.SOFTMAX_ROWS: 48, B.REDUCE_ROWS: 48}
 ROWS = [("nvidia/volta", d, n) for d, n in VOLTA_ROWS.items()] + [("apple/apple_m4_pro", d, 26) for d in VOLTA_ROWS]
 
@@ -95,12 +163,22 @@ def test_each_row_kernel_is_keyed_on_the_ladder_of_its_name():
 
 def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
     p = _profile("nvidia/volta")
-    dims = ("M", "N", "K", B.GEMM_ROWS, *VOLTA_ROWS)
-    met, n, steps = set(), 1, 0
-    while n <= 9000:
-        met |= {(d, B.bucket_of(d, n, p)) for d in dims}
-        n, steps = B.class_end(n, p) + 1, steps + 1
-    assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(1, 9001)} <= met and steps < 200
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    for start, stop in ((1, 9000), (1057, 1200), (1056, 1100), (8209, 9000)):
+        met, n, steps = set(), start, 0
+        while n <= stop:
+            met |= {(d, B.bucket_of(d, n, p)) for d in dims}
+            n, steps = B.class_end(n, p) + 1, steps + 1
+        assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(start, stop + 1)} == met
+        assert steps <= 64 + (stop - start) // 8 + 2
+
+
+@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS])
+def test_a_class_ends_where_any_one_ladder_ends_it(dim):
+    """One ladder by 7, the others by 1 000: a ladder `class_end` forgot would let the length run to 1 000."""
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    rows = {d: [{"up_to": None, "step": 7 if d == dim else 1000}] for d in dims}
+    assert B.class_end(8, {"architecture": "test", "autotune": {"buckets": rows}}) == 14
 
 
 def test_no_other_kernel_reads_the_products_ladder():
@@ -108,3 +186,6 @@ def test_no_other_kernel_reads_the_products_ladder():
     assert B.bucket_of("M", 2100, p) == 2176 and B.bucket_of(B.GEMM_ROWS, 2100, p) == 2560
     sources = [f for f in Path(nbxtensor.__file__).parent.rglob("*.py") if "GEMM_ROWS" in f.read_text(encoding="utf-8")]
     assert {f.name for f in sources} == {"autotune_bucket.py", "launch_keys.py", "linalg_wrappers.py"}
+    for name in ("BATCHED_COLUMNS", "BATCHED_DEPTH"):
+        assert {f.name for f in Path(nbxtensor.__file__).parent.rglob("*.py")
+                if name in f.read_text(encoding="utf-8")} == {f.name for f in sources}

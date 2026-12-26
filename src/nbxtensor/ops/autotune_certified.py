@@ -38,8 +38,8 @@ from nbxtensor.errors import UnreadableKey, KeyNotCertified
 __all__ = ["proof_records_clock", "FORMAT", "BITS_EPOCH", "format_for", "document_text", "write_document", "restamp",
            "enabled", "active_profile", "directory", "file_for",
            "UnreadableKey", "key_dtypes", "output_dtype", "EXTENT_POSITIONS", "degenerate_extent", "key_repr",
-           "parse_key", "describe_key", "proof_memory_gb", "refused_path", "read_refused", "size_refused",
-           "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",
+           "parse_key", "describe_key", "tolerance_for", "proof_memory_gb", "refused_path", "read_refused",
+           "size_refused", "proof_backend", "ALSO_PROVEN", "ALTERNATES", "certification_proofs", "class_certifications",
            "entry_certifications", "entry_proofs", "entry_epochs", "epoch_refusal", "certification_for_generator",
            "class_proven_since", "reproof_source", "proof_backends", "covered_memory_gbs", "generator_aliased",
            "running_generator", "say_once", "generator_identity", "entry_for_generator", "generator_refusals",
@@ -306,8 +306,10 @@ def describe_key(tuner, key: tuple) -> str:
 # ---------------------------------------------------------------------------
 # the gate: a file is trusted only if its proof re-reads
 # ---------------------------------------------------------------------------
-def _tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]:
-    """The profile's `autotune_screen_rtol[dtype]`, read from the profile file itself."""
+def tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]:
+    """The profile's `autotune_screen_rtol[dtype]`, read from the profile file itself: the relative error a kernel's
+    output of this dtype may show against its reference. A dtype's short name (`fp16`, `bf16`) reads as its long one;
+    None for a profile no device file describes and for a dtype the profile states no tolerance for."""
     try:
         from nbxtensor.backend import device_files
         cfg = device_files.merged((vendor, profile))     # the device's description (library half + application's)
@@ -1201,7 +1203,7 @@ def validate(doc: Any, path: Path, tuner=None) -> List[str]:
     if not isinstance(entries, dict) or not entries:
         problems.append("no entries")
         return problems
-    expected_tol = _tolerance_for(vendor, profile, stem_dtype)
+    expected_tol = tolerance_for(vendor, profile, stem_dtype)
     # the kernel's parameter spaces: an entry naming parameters no config of the kernel has is not servable (the Apple
     # depthwise entries of the old BLOCK_HW/BLOCK_C tile passed this gate against the BC/TH/TW kernel, 2026-11-03)
     spaces = {frozenset(c.kwargs) for c in getattr(tuner, "configs", None) or []}
@@ -1425,7 +1427,7 @@ def _load_class(vendor: str, profile: str, kernel_qual: str, dtype: str, tuner, 
         register = refused_path(vendor, profile, memory_gb)
         if register.exists():                 # the register decides what is served: a changed one is a new index
             source += b"\0" + register.read_bytes()
-        where = CI.path_for(path, memory_gb, CI.fingerprint(source, _tolerance_for(vendor, profile, dtype), tuner))
+        where = CI.path_for(path, memory_gb, CI.fingerprint(source, tolerance_for(vendor, profile, dtype), tuner))
         served = CI.read(where)
         if served is None and (entries := _load(vendor, profile, kernel_qual, dtype, tuner)) is not None:
             served = {k: c for k, e in entries.items()

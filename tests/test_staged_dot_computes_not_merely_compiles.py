@@ -107,13 +107,13 @@ def _profile_tolerance(dtype: str) -> float:
     gate uses -- not a number written here, and not a second table that could
     drift from the one the library trusts.
     """
-    from nbxtensor.ops.autotune_certified import _tolerance_for, active_profile
+    from nbxtensor.ops.autotune_certified import tolerance_for, active_profile
 
     prof = active_profile()
     if prof is None:
         pytest.skip("no active profile on this machine")
     vendor, profile = prof
-    tol = _tolerance_for(vendor, profile, dtype)
+    tol = tolerance_for(vendor, profile, dtype)
     if tol is None:
         pytest.skip(f"{vendor}/{profile} declares no tolerance for {dtype}")
     return tol
