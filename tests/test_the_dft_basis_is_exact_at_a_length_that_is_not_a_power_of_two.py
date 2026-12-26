@@ -93,7 +93,10 @@ def test_an_stft_and_its_phase_are_torchs(n):
     edges = [0, n // 2] if n % 2 == 0 else [0]
     assert (real[edges] < 0).any()                      # the frames the phase used to turn on
     assert (imag[edges] == 0.0).all()
-    np.testing.assert_array_equal(_np(nt.angle(ours))[edges], torch.angle(want).numpy()[edges])
+    phase = _np(nt.angle(ours))[edges]
+    np.testing.assert_array_equal(phase, np.where(real[edges] < 0, np.float32(np.pi), np.float32(0.0)))
+    # one step of float32 at pi: torch's arm64 atan2 rounds it to the value below, its x86 one to the nearest
+    assert np.abs(phase - torch.angle(want).numpy()[edges]).max() <= np.spacing(np.float32(np.pi))
 
 
 @pytest.mark.parametrize("n", (20, 400))
