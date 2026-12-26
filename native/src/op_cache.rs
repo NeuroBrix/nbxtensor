@@ -461,6 +461,7 @@ pub fn op_softmax_fast(
 
 /// The cached plan of a 2-D matmul. `store_half` is the output store width its caller passed (`contract_half`): it is part
 /// of the key, so a half-store plan and a conservative-store plan of the same operands are two plans, never one for the other.
+/// Every extent of both operands is in the key too: a plan reads `b` by the extents it was recorded at.
 #[pyfunction]
 pub fn op_matmul_fast(
     py: Python<'_>,
@@ -489,6 +490,7 @@ pub fn op_matmul_fast(
     let b_ptr = bb.effective_data_ptr();
     let m = a_shape_b.get_item(0)?.extract::<i64>()?;
     let k = a_shape_b.get_item(1)?.extract::<i64>()?;
+    let b_rows = b_shape_b.get_item(0)?.extract::<i64>()?;
     let n = b_shape_b.get_item(1)?.extract::<i64>()?;
     let sb0 = b_strides_b.get_item(0)?.extract::<i64>()?;
     let sb1 = b_strides_b.get_item(1)?.extract::<i64>()?;
@@ -500,7 +502,7 @@ pub fn op_matmul_fast(
         dev_idx,
         dt_id: (dt_a << 8) | (dt_b & 0xff),
         align_mask: compute_align_mask(&[a_ptr, b_ptr]),
-        shape_extra: vec![m, k, n, sb0, sb1, store_half as i64, compute_alias_mask(&[a_ptr, b_ptr])],
+        shape_extra: vec![m, k, b_rows, n, sb0, sb1, store_half as i64, compute_alias_mask(&[a_ptr, b_ptr])],
     };
     let plan_opt = get_op_cache().lock().unwrap().get(&key).cloned();
     let Some(plan) = plan_opt else {

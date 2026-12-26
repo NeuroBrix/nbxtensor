@@ -391,9 +391,9 @@ def _refuse_another_vector(op, mat_shape, vec_shape) -> None:
 
 
 def _refuse_another_bias(op, shape, product) -> None:
-    """The bias of `addmv` and `baddbmm`: what `aten::expand` spreads over the product's shape, no more dims than it has
-    and each, from the last, its extent or 1. A kernel walks the bias by the product's extents, so any other shape would
-    be read past its end."""
+    """The bias of `addr`, `addmv` and `baddbmm`: what `aten::expand` spreads over the product's shape, no more dims
+    than it has and each, from the last, its extent or 1. A kernel walks the bias by the product's extents, so any other
+    shape would be read past its end."""
     shape = tuple(int(d) for d in shape)
     if len(shape) > len(product) or any(d not in (1, p) for d, p in zip(reversed(shape), reversed(product))):
         raise ValueError(f"{op}: a bias of shape {shape} does not spread over a product {list(product)}")
@@ -972,11 +972,11 @@ def matmul_wrapper(a, b, contract_half: bool = False):
         except ValueError as e:
             raise ValueError(f"matmul: {tuple(a.shape)} by {tuple(b.shape)}: the leading dims do not broadcast") from e
         batch, batch_a, batch_b = math.prod(lead), math.prod(lead_a), math.prod(lead_b)
-        # both batches repeat along different axes ([2, 1] by [1, 3]): their pairs are laid out, no stride walks them
+        # both batches repeat along different axes ([2, 1] by [1, 3]): no stride walks their pairs, `view` lays them out
         if batch_a not in (1, batch):
-            a = a.expand(*lead, M, K).contiguous()
+            a = a.expand(*lead, M, K)
         if batch_b not in (1, batch):
-            b = b.expand(*lead, Kb, N).contiguous()
+            b = b.expand(*lead, Kb, N)
         a_3d = a.view(1, M, K).expand(batch, M, K) if batch_a == 1 != batch else a.view(batch, M, K)
         b_3d = b.view(1, Kb, N).expand(batch, Kb, N) if batch_b == 1 != batch else b.view(batch, Kb, N)
         result = bmm(a_3d, b_3d, contract_half=contract_half)

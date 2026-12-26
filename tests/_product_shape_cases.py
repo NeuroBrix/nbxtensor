@@ -6,6 +6,7 @@ import itertools
 
 import numpy as np
 
+from nbxtensor._impl.ops import elementwise_wrappers as E
 from nbxtensor._impl.ops import linalg_wrappers as W
 
 BEYOND = 1.0e4
@@ -40,6 +41,12 @@ def _addmv(shape):
             lambda t: t.addmv(*map(t.from_numpy, (bias, a, x)), beta=BETA, alpha=ALPHA))
 
 
+def _addr(shape):
+    bias, x, y = numbers(*shape), numbers(M), numbers(N)
+    return (lambda on: E.addr_wrapper(guarded(on, bias), guarded(on, x), guarded(on, y), beta=BETA, alpha=ALPHA),
+            lambda t: t.addr(*map(t.from_numpy, (bias, x, y)), beta=BETA, alpha=ALPHA))
+
+
 def _mv(_shape):
     a, x = numbers(N, K), numbers(K)
     return lambda on: W.mv_wrapper(guarded(on, a), guarded(on, x)), lambda t: t.mv(*map(t.from_numpy, (a, x)))
@@ -67,7 +74,9 @@ def _matmul(leads):
 
 
 SHAPE_CASES = {f"{op.__name__[1:]} {shape}": (op, shape) for op, shapes in (
-    (_baddbmm, BIASES), (_addmv, [(), (1,), (N,)]), (_mv, [()]), (_gemv_rows, [(2,), (8,)]), (_dot, [(1,), (7,)]),
+    (_baddbmm, BIASES), (_addmv, [(), (1,), (N,)]),
+    (_addr, [(), (1,), (N,), (1, 1), (M, 1), (1, N), (M, N)]),
+    (_mv, [()]), (_gemv_rows, [(2,), (8,)]), (_dot, [(1,), (7,)]),
     (_matmul, LEADS)) for shape in shapes}
 
 

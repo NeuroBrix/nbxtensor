@@ -19,6 +19,7 @@ pytest.importorskip("triton")
 
 from _no_device import fake_tensor, forbid_the_device  # noqa: E402
 from _product_shape_cases import SHAPE_CASES, shape_case  # noqa: E402
+from nbxtensor._impl.ops import elementwise_wrappers as E  # noqa: E402
 from nbxtensor._impl.ops import linalg_wrappers as W  # noqa: E402
 from nbxtensor.backend import runtime  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType  # noqa: E402
@@ -42,7 +43,8 @@ def stopped(monkeypatch):
     for door in ("contiguous", "to", "copy_"):
         monkeypatch.setattr(Tensor, door, start)
     monkeypatch.setattr(W._nt, "empty", start)
-    monkeypatch.setattr(W, "set_device", start)
+    for wrappers in (W, E):
+        monkeypatch.setattr(wrappers, "set_device", start)
     monkeypatch.setattr(W._core, "_ensure_cuda", start)
     monkeypatch.setattr(W._core, "_compute", lambda: SimpleNamespace(native_bf16=True))
 
@@ -54,7 +56,8 @@ def _taken(product, *shapes, **options):
     except Started:
         return True
     except ValueError as refusal:
-        assert str(refusal).split(":")[0] in ("mm", "bmm", "mv", "dot", "addmv", "baddbmm", "addmm", "matmul"), refusal
+        assert str(refusal).split(":")[0] in ("mm", "bmm", "mv", "dot", "addmv", "baddbmm", "addmm", "matmul",
+                                              "addr"), refusal
         return False
     raise AssertionError(f"{shapes}: neither started nor refused")
 
@@ -81,11 +84,13 @@ GRID = {
     "addmv": [(bias, (n, 3), (k,)) for bias in _of_ranks((0, 1, 2, 4), 0, 1, 2) for n in (1, 4) for k in (1, 2, 3, 4)],
     "baddbmm": [(bias, (2, 3, 5), (2, 5, 4)) for bias in _of_ranks((1, 2, 3, 4), 0, 1, 2, 3, 4)]
     + [((1,), a, b) for a, b in itertools.product(BATCHES, BATCHES)],
+    "addr": [(bias, (m,), (n,)) for bias in _of_ranks((0, 1, 2, 5, 6), 0, 1, 2) for m in (0, 1, 5) for n in (0, 1, 6)]
+    + [((1, 5, 6), (5,), (6,)), ((5, 6), (5, 1), (6,)), ((5, 6), (5,), (1, 6)), ((), (), (6,)), ((), (5,), ())],
     "matmul": [((*la, 3, 5), (*lb, k, 4)) for k in (1, 5)
                for la, lb in itertools.product(_of_ranks((1, 2, 3), 0, 1, 2), repeat=2)],
 }
 PRODUCTS = {"mm": W.mm, "bmm": W.bmm, "mv": W.mv_wrapper, "dot": W.dot_wrapper, "addmv": W.addmv_wrapper,
-            "baddbmm": W.baddbmm_wrapper, "matmul": W.matmul_wrapper}
+            "baddbmm": W.baddbmm_wrapper, "addr": E.addr_wrapper, "matmul": W.matmul_wrapper}
 
 
 @pytest.mark.cardless
@@ -104,6 +109,33 @@ def test_a_product_takes_the_shapes_aten_takes_and_no_other(name, stopped):
 def test_the_shape_is_refused_before_an_operand_is_converted(name, shapes, stopped):
     product = W.addmm if name == "addmm" else PRODUCTS[name]
     assert not _taken(product, *shapes, out_dtype=DType.float16)
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("dtype", [DType.float16, DType.bfloat16, DType.float32])
+@pytest.mark.parametrize("name, shapes, product", [("baddbmm", ((4,), (2, 5, 3), (2, 3, 4)), (2, 5, 4)),
+                                                   ("addr", ((4,), (5,), (4,)), (5, 4))])
+def test_a_product_and_its_bias_is_allocated_in_the_library_s_own_dtype(name, shapes, product, dtype, monkeypatch):
+    asked = []
+
+    def empty(shape, *, dtype, **_k):
+        asked.append((tuple(shape), type(dtype), dtype))
+        raise Started
+    forbid_the_device(monkeypatch)
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "cuda")
+    monkeypatch.setattr(W._core, "_ensure_cuda", lambda *_a, **_k: None)
+    monkeypatch.setattr(W._nt, "empty", empty)
+    with pytest.raises(Started):
+        PRODUCTS[name](*(fake_tensor(s, dtype) for s in shapes))
+    assert asked == [(product, DType, dtype)]
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("m, n", [(0, 4), (5, 0), (0, 0)])
+def test_an_empty_outer_product_launches_nothing(m, n, stopped, monkeypatch):
+    monkeypatch.setattr(Tensor, "contiguous", lambda self: self)
+    monkeypatch.setattr(W._nt, "empty", lambda shape, **_k: fake_tensor(shape))
+    assert E.addr_wrapper(fake_tensor((n,)), fake_tensor((m,)), fake_tensor((n,))).shape == (m, n)
 
 
 @pytest.mark.cardless

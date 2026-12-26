@@ -42,8 +42,7 @@ class _Native:
 
     def op_matmul_fast(self, tensor_cls, a, b, store_half, stream, gen):
         dt = (int(a._dtype) << 8) | (int(b._dtype) & 0xff)
-        extra = (a._shape[0], a._shape[1], b._shape[1], b._strides[0], b._strides[1], int(store_half),
-                 _alias([self._ptr(a), self._ptr(b)]))
+        extra = (*a._shape, *b._shape, *b._strides, int(store_half), _alias([self._ptr(a), self._ptr(b)]))
         key = (3, a._device_idx, dt, extra)
         self.lookups.append(key)
         return self.plans.get(key)
@@ -139,6 +138,26 @@ def test_a_plan_is_never_served_to_a_call_of_the_other_width(fast, which, first_
     assert call(contract_half=first_half) is one and call(contract_half=not first_half) is other
     assert call() is (one if not first_half else other), "a call that says nothing is the conservative plan's"
     assert len(records) == 2
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("rows", [1, 16, 31, 33])
+def test_a_plan_is_never_served_to_a_second_operand_of_other_rows(fast, monkeypatch, rows):
+    """The plan reads K rows of `b`. After a right call, a `b` at the same address with other rows is refused by the
+    product's own shape rule: no lookup, no record. Both extents of `b` are in the key as well."""
+    from nbxtensor._impl.ops import linalg_wrappers as W
+    FL, NF, native, records = fast
+    call = _matmul(FL)
+    assert call() is call() and len(records) == 1
+    assert records[0][0][3] == (64, 32, 32, 48, 48, 1, 0, 0)
+    lookups = len(native.lookups)
+    ops = {"matmul": W.matmul_wrapper}.__getitem__      # one object: the fast path asks whether the two names are one
+    for name in ("_op", "_ORIG_LIN_OP"):
+        monkeypatch.setattr(FL, name, ops)
+    assert call() is records[0][1], "the right call still replays"
+    with pytest.raises(ValueError, match=f"^mm: .*the contracted dimension differs, 32 against {rows} "):
+        FL.matmul(_tensor(0xB00000, (64, 32)), _tensor(0xB10000, (rows, 48)))
+    assert len(native.lookups) == lookups + 1 and len(records) == 1
 
 
 def test_the_native_lookups_take_the_store_width():
