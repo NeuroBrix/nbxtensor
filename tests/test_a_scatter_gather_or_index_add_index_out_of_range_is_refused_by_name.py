@@ -14,13 +14,16 @@ import textwrap
 import pytest
 
 OPS = ["scatter", "scatter_add", "scatter_reduce_sum", "scatter_reduce_amax", "scatter_reduce_amin",
-       "scatter_reduce_amax_without_self", "gather", "index_add", "embedding", "index_select", "index_put"]
+       "scatter_reduce_amax_without_self", "gather", "index_add", "embedding", "index_select", "index_put",
+       "index_put_accumulate", "index_put_accumulate_int64"]
 #: ops that count a negative index from the end (torch's index_select / index_put): -1 is in range for them
-WRAPS = {"index_select", "index_put"}
+WRAPS = {"index_select", "index_put", "index_put_accumulate", "index_put_accumulate_int64"}
 NAMES = {"scatter": "scatter: index out of range", "scatter_add": "scatter_add: index out of range",
          "gather": "gather: index out of range", "index_add": "index_add: index out of range",
          "embedding": "embedding: index out of range", "index_select": "index_select: index out of range",
-         "index_put": "index_put: index out of range"}
+         "index_put": "index_put: index out of range",
+         "index_put_accumulate": "index_put: index out of range",
+         "index_put_accumulate_int64": "index_put: index out of range"}
 
 
 def _name(op):
@@ -63,9 +66,11 @@ _CHILD = textwrap.dedent('''
         out = embedding(x, Tensor.from_numpy(np.array([0, row, 1], dtype=np.int64)))
     elif op == "index_select":
         out = index_select_wrapper(x, 1, Tensor.from_numpy(np.array([0, bad, 1], dtype=np.int64)))
-    elif op == "index_put":
+    elif op.startswith("index_put"):
         rows = Tensor.from_numpy(np.array([0, 4 if bad >= 0 else -5, 1], dtype=np.int64))   # 4 rows: -5 + 4 < 0
-        out = index_put_wrapper(x, [rows], Tensor.from_numpy(np.ones((3, size), np.float32)))
+        held = np.int64 if op.endswith("int64") else np.float32      # int64: one owner per cell; float32: the atomic
+        out = index_put_wrapper(Tensor.from_numpy(x.numpy().astype(held)), [rows],
+                                Tensor.from_numpy(np.ones((3, size), held)), "accumulate" in op)
     else:
         ia = np.array([0, bad, 1], dtype=np.int64)
         out = index_add_wrapper(x, 1, Tensor.from_numpy(ia), Tensor.from_numpy(np.ones((4, 3), np.float32)))
@@ -89,6 +94,18 @@ def test_an_index_out_of_range_is_refused_by_name(op, bad):
     assert "NOT REFUSED" not in said, f"{op} with index {value} ran to the end:\n{said[-2000:]}"
     assert r.returncode != 0, said[-2000:]
     assert _name(op) in said, f"{op} with index {value} failed without naming its contract:\n{said[-2000:]}"
+
+
+@pytest.mark.parametrize("dtype", ["float32", "int64"])
+@pytest.mark.parametrize("accumulate", [False, True])
+def test_index_put_into_a_tensor_of_no_row_is_refused_by_name(accumulate, dtype):
+    _accelerator()
+    import numpy as np
+    from nbxtensor.tensor import Tensor
+    from nbxtensor._impl.ops.index_wrappers import index_put_wrapper
+    x, row = Tensor.from_numpy(np.zeros((0, 3), dtype)), Tensor.from_numpy(np.zeros(1, np.int64))
+    with pytest.raises(IndexError, match="index_put: index out of range"):
+        index_put_wrapper(x, [row], Tensor.from_numpy(np.ones((1, 3), dtype)), accumulate)
 
 
 def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():

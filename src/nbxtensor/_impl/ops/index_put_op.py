@@ -12,7 +12,9 @@ and post-`aten::nonzero` masked scatter):
 the flattened tail `x.shape[1:]` (numel = T).  `out` is contiguous so
 the leading-dim stride is exactly T.  Duplicate indices follow torch
 semantics: summed when accumulating, last-writer-wins (unspecified
-order) otherwise.
+order) otherwise.  The wrapper sums 64-bit integers, and the narrower
+ones it widens to them, through `scatter_owner_kernel` instead: not
+every device has a 64-bit atomic add.
 
 Index decomposition logic mirrors `index_add_op.py` (FlagGems
 lineage, Apache-2.0).

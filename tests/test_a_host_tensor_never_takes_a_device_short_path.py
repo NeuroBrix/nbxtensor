@@ -20,8 +20,9 @@ from nbxtensor.tensor import Tensor, empty_like
 HELD = np.zeros(64, np.int64)
 
 
-def _host(*shape):
-    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), DType.float32, "cpu", owns_data=False)
+def _host(*shape, device="cpu"):
+    """A tensor over host memory. `device`: the name it answers to, for a rule that reads names and no memory."""
+    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), DType.float32, device, owns_data=False)
 
 
 @pytest.fixture(params=[False, True], ids=["pool closed", "pool open"])
@@ -80,7 +81,9 @@ def test_the_short_path_is_asked_for_device_tensors_alone(pool, monkeypatch):
         module._init_fast()
         monkeypatch.setattr(module, "_op", ruled)
         monkeypatch.setattr(module, original, ruled)
-    assert nt.cat([_host(2, 3), _host(2, 3)], 0) == "cat"
+    for devices in (("cpu", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cpu"), ("cuda:0", "cuda:0", "cpu")):
+        for dim in (0, 1):
+            assert nt.cat([_host(2, 3, device=name) for name in devices], dim) == "cat", (devices, dim)
     assert F.softmax(_host(2, 3), -1) == "softmax"
 
 
