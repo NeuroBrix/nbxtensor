@@ -218,7 +218,7 @@ def test_bernoulli_and_normal_route_through_launch_state_rng(monkeypatch) -> Non
 
     class _FakeTensor:
         device = "cuda:0"
-        dtype = DType.float32
+        dtype = nbx_dtype = DType.float32
         shape = (4,)
         def numel(self) -> int:
             return 4

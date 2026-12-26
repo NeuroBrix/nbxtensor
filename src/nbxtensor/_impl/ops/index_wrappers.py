@@ -250,7 +250,7 @@ def masked_fill(x, mask, value: float) :
     else:
         x, mask = x.contiguous(), mask.contiguous()
     if isinstance(value, Tensor):
-        return where_wrapper(mask, value.to(x.dtype).expand(x.shape).contiguous(), x)
+        return where_wrapper(mask, value.to(x.nbx_dtype).expand(x.shape).contiguous(), x)
     output = _nt.empty_like(x)
     set_device(x)
     masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
@@ -297,7 +297,7 @@ def embedding(weight, indices, padding_idx=-1, scale_grad_by_freq=False, sparse=
         new_indices = _nt.empty(indices._shape, indices._dtype, dev)
         DeviceAllocator.memcpy(new_indices.data_ptr(), indices.data_ptr(), indices._nbytes)
         indices = new_indices
-    output = _nt.empty((*indices.shape, N), dtype=weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype, device=dev)
+    output = _nt.empty((*indices.shape, N), dtype=weight.nbx_dtype, device=dev)
     set_device(weight)
     # weight.shape[0] = the id bound the kernel traps on (OOB parity with torch).
     embedding_kernel[M,](
@@ -352,7 +352,7 @@ def index_select_wrapper(x, dim: int, index) :
         for d_ in inp_shape[dim + 1:]:
             inner *= d_
         out_shape = list(inp_shape); out_shape[dim] = index_len
-        out = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
+        out = _nt.empty(out_shape, dtype=x.nbx_dtype, device=x.device)
         total = outer * index_len * inner
         if total > 0:
             from nbxtensor._impl.ops.index_select import index_select_mid_kernel
@@ -368,7 +368,7 @@ def index_select_wrapper(x, dim: int, index) :
     M = x.numel() // N
     out_shape = list(x.shape)
     out_shape[-1] = index_len
-    out = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
+    out = _nt.empty(out_shape, dtype=x.nbx_dtype, device=x.device)
     # Diagnostic (NBX_INDEX_SELECT_SENTINEL=1, §8): pre-fill the output with a
     # sentinel and count what the kernel leaves unwritten - the kernel stores
     # under `index_valid_mask`, so an out-of-range index leaves its output
@@ -415,7 +415,7 @@ def gather_wrapper(input, dim: int, index, sparse_grad: bool = False) :
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
 
-    out = _nt.empty_like(index, dtype=input.dtype)
+    out = _nt.empty_like(index, dtype=input.nbx_dtype)
     N = index.numel()
     if N == 0:
         return out
@@ -474,8 +474,8 @@ def masked_scatter_wrapper(x, mask, source) :
         return x_flat.reshape(*x.shape)
     mask_flat = mask.contiguous().reshape(n)
     src_flat = source.contiguous().reshape(n_src)
-    if src_flat.dtype != x_flat.dtype:
-        src_flat = src_flat.to(x_flat.dtype)
+    if src_flat.nbx_dtype != x_flat.nbx_dtype:
+        src_flat = src_flat.to(x_flat.nbx_dtype)
     idx = _ew.clamp(_ew.sub(_red.cumsum_wrapper(mask_flat, dim=0), 1), min_val=0, max_val=n_src - 1)
     gathered = gather_wrapper(src_flat, 0, idx)
     out = where_wrapper(mask_flat, gathered, x_flat)
@@ -495,7 +495,7 @@ def scatter_wrapper(input, dim: int, index,
     input = input.contiguous()
     if not isinstance(src, Tensor):
         import nbxtensor as _nbx_top
-        src = _nbx_top.full(index.shape, src, dtype=input.dtype, device=input.device)
+        src = _nbx_top.full(index.shape, src, dtype=input.nbx_dtype, device=input.device)
     src = src.contiguous()
     index = index.contiguous()
     dim = dim % input.ndim
@@ -529,7 +529,9 @@ def scatter_wrapper(input, dim: int, index,
 
 def scatter_add_wrapper(input, dim: int, index,
                         src) :
-    """Scatter add: out[outer][index_val][inner] += src[outer][dim][inner]."""
+    """Scatter add: out[outer][index_val][inner] += src[outer][dim][inner]. A boolean says whether any is true."""
+    if input._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+        return scatter_add_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64)).to(input._dtype)
     input = input.contiguous()
     src = src.contiguous()
     index = index.contiguous()
@@ -571,7 +573,9 @@ def scatter_add_wrapper(input, dim: int, index,
 def index_add_wrapper(x, dim: int, index,
                       source, alpha: float = 1.0) :
     """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]. Whole numbers are summed as whole numbers, so
-    they take a whole `alpha`, as `aten::index_add`."""
+    they take a whole `alpha`, as `aten::index_add`; a boolean says whether any is true."""
+    if x._dtype == DType.bool_:
+        return index_add_wrapper(x.to(DType.int64), dim, index, source.to(DType.int64), alpha).to(DType.bool_)
     if not x.is_floating_point():
         if alpha != int(alpha):
             raise TypeError(f"index_add: alpha {alpha} is not a whole number and the tensor holds {x.nbx_dtype}")
@@ -738,9 +742,10 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     broadcasting rules (via stride-0 `expand` + `contiguous`, zero host
     fallback).  k>=2 advanced indices and non-leading-dim indexing raise
     NotImplementedError with a named follow-up; genuinely incompatible
-    `values` shapes raise RuntimeError.
+    `values` shapes raise RuntimeError. A boolean that accumulates says whether any is true.
     """
-    from nbxtensor.dtype.nbx_dtype import DType
+    if accumulate and x._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+        return index_put_wrapper(x.to(DType.int64), indices, values.to(DType.int64), accumulate).to(x._dtype)
 
     if not isinstance(indices, (list, tuple)):
         indices = [indices]

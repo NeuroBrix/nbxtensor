@@ -183,12 +183,12 @@ def bind_tied(weights: dict, param: str, source_weights: dict, source_key: str, 
     if held is not None and held is not source:
         if tuple(getattr(held, "shape", ())) != tuple(source.shape):
             raise _spec_differs(param, "shape", tuple(getattr(held, "shape", ())), tuple(source.shape))
-        if getattr(held, "dtype", None) != source.dtype:
-            raise _spec_differs(param, "dtype", getattr(held, "dtype", None), source.dtype)
+        if getattr(held, "nbx_dtype", None) != source.nbx_dtype:
+            raise _spec_differs(param, "dtype", getattr(held, "nbx_dtype", None), source.nbx_dtype)
     if shape is not None and tuple(shape) != tuple(source.shape):
         raise _spec_differs(param, "shape", tuple(shape), tuple(source.shape))
-    if dtype is not None and _dtype_of(dtype) != source.dtype:
-        raise _spec_differs(param, "dtype", _dtype_of(dtype), source.dtype)
+    if dtype is not None and _dtype_of(dtype) != source.nbx_dtype:
+        raise _spec_differs(param, "dtype", _dtype_of(dtype), source.nbx_dtype)
     offer = (source, _keeper(source_weights, source, param))
     cons = _record_for(weights)
     src = cons if source_weights is weights else _record_for(source_weights)

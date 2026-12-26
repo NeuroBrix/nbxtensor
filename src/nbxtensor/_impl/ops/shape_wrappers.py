@@ -337,7 +337,7 @@ def upsample_nearest2d_wrapper(
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
     reciprocal_scale_w = (1.0 / scales_w) if scales_w is not None else (IW / OW)
 
-    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total_threads = OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
@@ -449,7 +449,7 @@ def roll_wrapper(x, shifts, dims=None):
             moves.append([(dim, n - s, 0, s), (dim, 0, s, n - s)])     # (dim, from, to, length)
     if not moves:
         return x.contiguous()
-    out = _nt.empty(tuple(x.shape), device=x.device, dtype=x.dtype)
+    out = _nt.empty(tuple(x.shape), device=x.device, dtype=x.nbx_dtype)
     for blocks in product(*moves):
         src, dst = x, out
         for dim, frm, to, length in blocks:
@@ -549,7 +549,7 @@ def pixel_shuffle_wrapper(x, upscale_factor: int) :
     C_out = C_in // (r * r)
     OH, OW = H * r, W * r
     x = x.contiguous()
-    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
     set_device(x)
@@ -601,7 +601,7 @@ def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
     OH, OW = H * r, W * r
 
     output = _nt.empty((N, C_out, OH, OW),
-                             device=view.device, dtype=view.dtype)
+                             device=view.device, dtype=view.nbx_dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
     set_device(view)
@@ -620,7 +620,7 @@ def pixel_unshuffle_wrapper(x, downscale_factor: int) :
     C_out = C * r * r
     OH, OW = IH // r, IW // r
     x = x.contiguous()
-    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C_out * OH * OW
     grid = _ew._1d_grid(total)
     set_device(x)
@@ -650,7 +650,7 @@ def upsample_nearest3d_wrapper(
     reciprocal_scale_h = (1.0 / scales_h) if scales_h is not None else (IH / OH)
     reciprocal_scale_w = (1.0 / scales_w) if scales_w is not None else (IW / OW)
 
-    output = _nt.empty((N, C, OD, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OD, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total_threads = OD * OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
@@ -680,7 +680,7 @@ def repeat_interleave_self_int_wrapper(
     output_shape[dim] *= repeats
 
     if repeats == 0:
-        return _nt.empty(output_shape, dtype=inp.dtype, device=inp.device)
+        return _nt.empty(output_shape, dtype=inp.nbx_dtype, device=inp.device)
 
     # Use expand + clone to implement the stride trick
     view_shape = inp_shape[:dim + 1] + [repeats] + inp_shape[dim + 1:]
@@ -700,7 +700,7 @@ def repeat_interleave_tensor_wrapper(
     if repeats.size(0) == 0:
         # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
         # to launch.
-        return _nt.empty((0,), dtype=repeats.dtype, device=repeats.device)
+        return _nt.empty((0,), dtype=repeats.nbx_dtype, device=repeats.device)
     # Tensor has no .cumsum()/[-1] - use the cumsum wrapper + select/item
     # (the wrapper was never exercised in triton before Kokoro's alignment).
     cumsum = _red.cumsum_wrapper(repeats, 0)
@@ -708,7 +708,7 @@ def repeat_interleave_tensor_wrapper(
     if output_size is not None and int(output_size) != result_size:
         raise ValueError(f"repeat_interleave: output_size {output_size} is not the {result_size} entries the repeats make")
 
-    out = _nt.empty((result_size,), dtype=repeats.dtype, device=repeats.device)
+    out = _nt.empty((result_size,), dtype=repeats.nbx_dtype, device=repeats.device)
     size = repeats.size(0)
 
     BLOCK_SIZE = 32
@@ -786,7 +786,7 @@ def constant_pad_nd_wrapper(x, pad_list, value: float = 0.0) :
 
     if ndim > 5:
         raise NotImplementedError(f"constant_pad_nd: {ndim}-D input; the one-pass kernel takes up to 5 dims")
-    output = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
+    output = _nt.empty(out_shape, dtype=x.nbx_dtype, device=x.device)
     total = output.numel()
 
     if total == 0:
@@ -1009,7 +1009,7 @@ def _replication_pad_last(x, pad_list, n_axes: int):
     out_shape = list(x.shape)
     for k in range(n_axes):
         out_shape[ndim - 1 - k] += pads[2 * k] + pads[2 * k + 1]
-    output = _nt.empty(out_shape, dtype=x.dtype, device=x.device)
+    output = _nt.empty(out_shape, dtype=x.nbx_dtype, device=x.device)
     total = output.numel()
     if total == 0:
         return output

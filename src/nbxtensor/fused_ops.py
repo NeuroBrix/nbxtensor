@@ -48,7 +48,7 @@ def fused_residual_rms_norm(
         if str(getattr(weight, "device", "")).startswith("cpu"):
             raise RuntimeError("ZERO FALLBACK: fused_residual_rms_norm weight requires a GPU tensor")
 
-    target_out_dt = parse_dtype(out_dtype) if out_dtype is not None else parse_dtype(x.dtype)
+    target_out_dt = parse_dtype(out_dtype) if out_dtype is not None else x.nbx_dtype
 
     import triton
     from nbxtensor.backend.runtime import set_device

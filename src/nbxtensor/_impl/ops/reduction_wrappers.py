@@ -314,6 +314,7 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     dtype = _core._reduction_dtype("mean", dtype)
     if dtype is not None and x._dtype != dtype:
         x = x.to(dtype)
+    _core._refuse_a_boolean("mean", x)
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(mean_wrapper, x, dim, keepdim)
     if dim is None:
@@ -343,14 +344,14 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     )
 
     if dim is None:
-        return output.squeeze(0).to(x.dtype)
+        return output.squeeze(0).to(x.nbx_dtype)
 
     shape = list(x.shape)
     if keepdim:
         shape[dim] = 1
     else:
         shape.pop(dim)
-    return output.to(x.dtype).view(shape)
+    return output.to(x.nbx_dtype).view(shape)
 
 
 def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
@@ -383,7 +384,7 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
         return outr.view_as_complex()
     # x.dtype is a triton dtype handle (not DType) - gate on the tensor's
     # own is_floating_point() rather than dtype membership.
-    out_dtype = x.dtype if x.is_floating_point() else DType.int64
+    out_dtype = x.nbx_dtype if x.is_floating_point() else DType.int64
 
     if dim is None:
         x_flat = x.contiguous().view(-1)
@@ -439,7 +440,7 @@ def amax_wrapper(x, dim=None, keepdim=False) :
         x_perm = x.movedim(dim, -1).contiguous()
         x_2d = x_perm.reshape(batch_dim, feat_dim)
 
-    output = _nt.empty(batch_dim, dtype=x.dtype, device=x.device)
+    output = _nt.empty(batch_dim, dtype=x.nbx_dtype, device=x.device)
     # rows per program, the feature tile and the warps: the certified configuration of this key (chantier 1), the
     # key the derived census forms (`launch_keys.row_reduce_launches`)
     grid = lambda META: (triton.cdiv(batch_dim, META['BLOCK_SIZE_BATCH']),)
@@ -470,7 +471,7 @@ def argmax_wrapper(x, dim=None, keepdim=False) :
         mid_size = triton.cdiv(M, block_size)
         block_mid = triton.next_power_of_2(mid_size)
 
-        mid_value = _nt.empty((mid_size,), dtype=x.dtype, device=x.device)
+        mid_value = _nt.empty((mid_size,), dtype=x.nbx_dtype, device=x.device)
         mid_index = _nt.empty((mid_size,), dtype=DType.int64, device=x.device)
         out = _nt.empty([], dtype=DType.int64, device=x.device)
 
@@ -509,7 +510,7 @@ def argmin_wrapper(x, dim=None, keepdim=False) :
         mid_size = triton.cdiv(M, block_size)
         block_mid = triton.next_power_of_2(mid_size)
 
-        mid_value = _nt.empty((mid_size,), dtype=x.dtype, device=x.device)
+        mid_value = _nt.empty((mid_size,), dtype=x.nbx_dtype, device=x.device)
         mid_index = _nt.empty((mid_size,), dtype=DType.int64, device=x.device)
         out = _nt.empty([], dtype=DType.int64, device=x.device)
 
@@ -567,7 +568,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
                 f"DType.")
     if _out_dtype is None and _core._is_whole_or_bool(x):
         _out_dtype = DType.int64
-    if _out_dtype is not None and x.dtype != _out_dtype:
+    if _out_dtype is not None and x.nbx_dtype != _out_dtype:
         x = x.to(_out_dtype)
     dim = dim % x.ndim
     if x.numel() == 0:
@@ -603,7 +604,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
                 row_out, partial_sum, scan_size, part_num, BLOCK_SIZE=BLOCK_SIZE)
 
     result = output_2d.view_as(x_perm).movedim(-1, dim)
-    if _out_dtype is not None and result.dtype != _out_dtype:
+    if _out_dtype is not None and result.nbx_dtype != _out_dtype:
         result = result.to(_out_dtype)
     return result
 
@@ -706,8 +707,8 @@ def prod_wrapper(x, dim=None, keepdim=False, dtype=None) :
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = _nt.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = _nt.empty([], dtype=x.dtype, device=x.device)
+        mid = _nt.empty(mid_size, dtype=x.nbx_dtype, device=x.device)
+        out = _nt.empty([], dtype=x.nbx_dtype, device=x.device)
         set_device(x.view(-1))
         prod_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -719,7 +720,7 @@ def prod_wrapper(x, dim=None, keepdim=False, dtype=None) :
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = _nt.empty(M, dtype=x.dtype, device=x.device)
+        out = _nt.empty(M, dtype=x.nbx_dtype, device=x.device)
         _red_bm, _red_bn, _red_warps = _ew._reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
         set_device(x_perm)
@@ -752,6 +753,7 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     reduced dims are flattened to one axis so the correction divides by the
     total reduced count - matching torch.std over a list of dims)."""
     import math
+    _core._refuse_a_boolean("std", x)
     dim, correction = _spread_over(dim, correction)
     if dim is None:
         x = x.contiguous()
@@ -775,7 +777,7 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
         std_reduce_kernel[(1,)](
             tmp_sum, tmp_sum_sq, out, N, float(correction), num_blocks,
             BLOCK_SIZE=BLOCK_SIZE)
-        return out.to(x.dtype)
+        return out.to(x.nbx_dtype)
     else:
         if isinstance(dim, (list, tuple)):
             dim = dim[0]
@@ -799,13 +801,14 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
             shape[dim] = 1
         else:
             shape.pop(dim)
-        return out_flat.to(x.dtype).view(shape)
+        return out_flat.to(x.nbx_dtype).view(shape)
 
 
 def var_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Variance. Global (Welford), single-dim, or multi-dim (reduced dims
     flattened to one axis → correction over the total reduced count)."""
     import math
+    _core._refuse_a_boolean("var", x)
     dim, correction = _spread_over(dim, correction)
     if dim is None:
         x = x.contiguous()
@@ -828,7 +831,7 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
         var_kernel_2[(1,)](
             acc, average, count, out, N, float(correction), num_blocks,
             BLOCK_N=BLOCK_NUM)
-        return out.to(x.dtype)
+        return out.to(x.nbx_dtype)
     else:
         if isinstance(dim, (list, tuple)):
             dim = dim[0]
@@ -848,7 +851,7 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
             shape[dim] = 1
         else:
             shape.pop(dim)
-        return out_flat.to(x.dtype).view(shape)
+        return out_flat.to(x.nbx_dtype).view(shape)
 
 
 #: the reduction modes `scatter_reduce_wrapper` runs, each with its kernel; any other (aten also names prod and mean)
@@ -904,9 +907,13 @@ def scatter_reduce_wrapper(input, dim: int, index,
 
     include_self=False (aten): a position some index reaches is the reduction of the values scattered there alone;
     a position no index reaches keeps `input`'s value. The output starts as a copy of `input`; one scatter writes the
-    mode's identity at the REACHED positions only (duplicates write the same value), then the reduction runs."""
+    mode's identity at the REACHED positions only (duplicates write the same value), then the reduction runs.
+    A boolean is reduced as the whole numbers 0 and 1."""
     if reduce not in _SCATTER_REDUCE_KERNELS:
         raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, amax, amin are)")
+    if input._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+        wide = scatter_reduce_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64), reduce, include_self)
+        return wide.to(input._dtype)
     input = input.contiguous()
     src = src.contiguous()
     index = index.contiguous()
@@ -932,7 +939,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
 
     set_device(out)
     if not include_self:
-        identity = _nt.empty_like(index, dtype=out.dtype).fill_(_scatter_reduce_identity(reduce, out.nbx_dtype))
+        identity = _nt.empty_like(index, dtype=out.nbx_dtype).fill_(_scatter_reduce_identity(reduce, out.nbx_dtype))
         scatter_kernel[_ew._1d_grid(N)](
             identity, index, out, N, out_dim,
             *collapsed_strides(identity, dim, index, "scatter_reduce", bounded_on_dim=True),

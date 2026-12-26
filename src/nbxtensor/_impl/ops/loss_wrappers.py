@@ -231,7 +231,7 @@ def mse_loss_wrapper(input, target,
         input, target, mid, M, BLOCK_SIZE=BLOCK_SIZE, reduction=reduction)
     set_device(mid)
     mse_loss_reduce_kernel[(1,)](mid, out, mid_size, BLOCK_MID=BLOCK_MID)
-    return out.to(input.dtype)
+    return out.to(input.nbx_dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -268,11 +268,11 @@ def nll_loss_wrapper(input, target,
     )
 
     if reduction == 0:
-        return out.to(input.dtype)
+        return out.to(input.nbx_dtype)
     elif reduction == 1:
-        return out[3].to(input.dtype)
+        return out[3].to(input.nbx_dtype)
     else:
-        return out[0].to(input.dtype)
+        return out[0].to(input.nbx_dtype)
 
 
 # ---------------------------------------------------------------------------

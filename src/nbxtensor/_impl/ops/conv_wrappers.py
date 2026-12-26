@@ -316,8 +316,8 @@ def conv_transpose_wrapper(
         dh, dw = _pair2(dilation); oph, opw = _pair2(output_padding)
 
     # dtype alignment NARROWING (mirror conv2d_wrapper; fp32 accum in-kernel)
-    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
-    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    x_nbx = x.nbx_dtype
+    w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
         _order = (DType.float16, DType.bfloat16, DType.float32)
         narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
@@ -328,7 +328,7 @@ def conv_transpose_wrapper(
 
     x_c = x.contiguous()
     w_c = weight.contiguous()
-    out_dtype = _conv_out_dtype(x.dtype, contract_half)
+    out_dtype = _conv_out_dtype(x.nbx_dtype, contract_half)
 
     N, C_in, IH, IW = x_c.shape
     _, C_out_per_g, KH, KW = w_c.shape
@@ -394,8 +394,8 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     """A 1-D transposed convolution (groups=1) as a single batched GEMM (`matmul`) + `col2im1d_kernel` (N=1)
     or batched `col2im2d_kernel` (N>1) via `_nbx_launcher.launch` (20-307x faster than the scatter kernel on vocoder upsamplers)."""
     _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
-    x_nbx = x._dtype if hasattr(x, "_dtype") else x.dtype
-    w_nbx = weight._dtype if hasattr(weight, "_dtype") else weight.dtype
+    x_nbx = x.nbx_dtype
+    w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
         _order = (DType.float16, DType.bfloat16, DType.float32)
         narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
@@ -441,8 +441,8 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
 def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1, contract_half=False):
     """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
     _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
-    x_nbx = x._dtype if hasattr(x, "_dtype") else x.dtype
-    w_nbx = weight._dtype if hasattr(weight, "_dtype") else weight.dtype
+    x_nbx = x.nbx_dtype
+    w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
         _order = (DType.float16, DType.bfloat16, DType.float32)
         narrowest = next(d for d in _order if d in (x_nbx, w_nbx))
@@ -528,7 +528,7 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contr
         # 2026-10-21). The first tap writes the output; each later one writes a tap buffer added to it.
         Ho = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         Wo = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
-        out_dt = _conv_out_dtype(x.dtype, contract_half)
+        out_dt = _conv_out_dtype(x.nbx_dtype, contract_half)
         out = None
         for kti in range(kt):
             start = kti * dt
@@ -664,7 +664,7 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
         y = acc.reshape(B, n, Cout, Ho, Wo).permute(0, 2, 1, 3, 4).contiguous()
         acc = None
         if out is None:
-            out_dt = y.nbx_dtype if hasattr(y, 'nbx_dtype') else y.dtype
+            out_dt = y.nbx_dtype
             out = _nt.empty((B, Cout, T_out, Ho, Wo),
                                   device=y.device, dtype=out_dt)
         out[:, :, t0:t0 + n] = y  # strided-scatter into the temporal slice
@@ -819,8 +819,8 @@ def conv2d_wrapper(
     # (already implicit; weight transfer handled by upstream callers / arena)
 
     # Step 2: dtype alignment NARROWING (opposite of mm widening)
-    x_nbx = x.nbx_dtype if hasattr(x, 'nbx_dtype') else x.dtype
-    w_nbx = weight.nbx_dtype if hasattr(weight, 'nbx_dtype') else weight.dtype
+    x_nbx = x.nbx_dtype
+    w_nbx = weight.nbx_dtype
     # `launch_keys.conv_dtypes`: the pair narrowed to the narrowest when they differ - the
     # function the derived census keys with.
     x_to, w_to = _lk.conv_dtypes(x_nbx, w_nbx)
@@ -839,15 +839,12 @@ def conv2d_wrapper(
 
     # Step 4: output dtype = compute_dtype from per-component Prism context.
     # Falls back to x.dtype when no TritonSequence is active.
-    out_dtype = _conv_out_dtype(x.dtype, contract_half)
+    out_dtype = _conv_out_dtype(x.nbx_dtype, contract_half)
 
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
     # 4 GiB), it runs tile by tile (`tiling_sizes.conv2d_tiles`).
-    # x.dtype returns a triton.language dtype; use x.nbx_dtype for the
-    # DType used by dtype_size().
-    out_nbx_dtype = out_dtype if isinstance(out_dtype, DType) else (x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
-    out_dtype_bytes = dtype_size(out_nbx_dtype)
+    out_dtype_bytes = dtype_size(out_dtype)
     if _NBX_CONV2D_TRACE:
         out_mb = N * out_c * out_h * out_w * out_dtype_bytes / 1024 / 1024
         _log.debug(f"[CONV2D] in=({N},{in_c},{in_h},{in_w}) out=({N},{out_c},{out_h},{out_w}) "
@@ -858,7 +855,7 @@ def conv2d_wrapper(
     # depthwise pattern (groups == in_c == out_c, weight (C,1,kh,kw)) on
     # Sana 4Kpx VAE: ~4.8 s per call vs cuDNN dedicated path ~2.6 ms,
     # ~1800x gap. Route to the dedicated stencil kernel instead.
-    _route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dil_h, dil_w, groups, out_nbx_dtype,
+    _route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dil_h, dil_w, groups, out_dtype,
                               _ts.conv2d_band_bytes())
     if out is not None and _route == "depthwise":
         raise RuntimeError("conv2d out=: the depthwise route writes its own result - refused")
@@ -876,7 +873,7 @@ def conv2d_wrapper(
         # the caller's own [N, out_c, out_h, out_w] view (any strides) receives the result: a conv3d writes each temporal
         # tap straight into its [B, C, T, H, W] layout instead of a contiguous result permuted after
         if (tuple(out.shape) != (N, out_c, out_h, out_w) or bias is not None
-                or (out._dtype != out_dtype and out.dtype != out_dtype)):
+                or out._dtype != out_dtype):
             raise RuntimeError(f"conv2d out=: a {tuple(out.shape)} {out._dtype} view for a ({N}, {out_c}, {out_h}, "
                                f"{out_w}) {out_dtype} result{' with a bias' if bias is not None else ''} - refused")
         output = out
@@ -1146,7 +1143,7 @@ def avg_pool2d_wrapper(
         oh = (H + 2 * ph - kh) // sh + 1
         ow = (W + 2 * pw - kw) // sw + 1
 
-    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.nbx_dtype)
 
     # Contiguous-guard (manifesto pattern): materialize ONCE and launch
     # with THAT tensor's strides. The previous form passed
@@ -1270,7 +1267,7 @@ def max_pool2d_wrapper(
         oh = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
         ow = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
 
-    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.nbx_dtype)
     indices = _nt.empty((N, C, oh, ow), device=x.device, dtype=DType.int64)
 
     # Contiguous-guard: same fix as avg_pool2d_wrapper - one
@@ -1333,7 +1330,7 @@ def max_pool3d_with_indices_wrapper(
     ow = _odim(W, kw, sw, pw, dw)
 
     x_c = x.contiguous()
-    output = _nt.empty((N, C, ot, oh, ow), device=x_c.device, dtype=x_c.dtype)
+    output = _nt.empty((N, C, ot, oh, ow), device=x_c.device, dtype=x_c.nbx_dtype)
     indices = _nt.empty((N, C, ot, oh, ow), device=x_c.device,
                               dtype=DType.int64)
 
@@ -1370,7 +1367,7 @@ def adaptive_avg_pool2d_wrapper(x, output_size) :
         OH = OW = output_size
     else:
         OH, OW = output_size
-    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C * OH * OW
     grid = _ew._1d_grid(total)
     x_c = x.contiguous()
@@ -1393,7 +1390,7 @@ def conv_depthwise2d_wrapper(x, weight, bias=None,
     _, _, KH, KW = weight.shape
     OH = (IH + 2*padding[0] - dilation[0]*(KH-1) - 1) // stride[0] + 1
     OW = (IW + 2*padding[1] - dilation[1]*(KW-1) - 1) // stride[1] + 1
-    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     grid = (
         triton.cdiv(OW, _core._BILINEAR_BX),
         triton.cdiv(OH, _core._BILINEAR_BY),
@@ -1437,7 +1434,7 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
     for d in out_shape[:dim]:
         B *= d
     g2 = grad_in.reshape(B, N_frames, sz)
-    out = _nt.zeros((B, L), dtype=grad_in.dtype, device=grad_in.device)
+    out = _nt.zeros((B, L), dtype=grad_in.nbx_dtype, device=grad_in.device)
     set_device(g2)
     max_overlap = (sz // step) + 2
     BLOCK = 256
@@ -1470,7 +1467,7 @@ def im2col_wrapper(x, kernel_size, dilation, padding, stride):
     OH = (IH + 2 * pad_h - dil_h * (KH - 1) - 1) // stride_h + 1
     OW = (IW + 2 * pad_w - dil_w * (KW - 1) - 1) // stride_w + 1
     L = OH * OW
-    out = _nt.empty((N, C * KH * KW, L), dtype=x.dtype, device=x.device)
+    out = _nt.empty((N, C * KH * KW, L), dtype=x.nbx_dtype, device=x.device)
     in_sn, in_sc, in_sh, in_sw = C * IH * IW, IH * IW, IW, 1
     out_sn, out_sc, out_sl = C * KH * KW * L, L, 1
     BLOCK_L = min(1024, triton.next_power_of_2(L))
@@ -1537,7 +1534,7 @@ def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, strid
         )
 
     x = _core._ensure_cuda(x)
-    out = _nt.empty((N, C, OH, OW), dtype=x.dtype, device=x.device)
+    out = _nt.empty((N, C, OH, OW), dtype=x.nbx_dtype, device=x.device)
     stride_n, stride_ckk, stride_l = x.stride()
     BLOCK = 256
     grid = (N * C, triton.cdiv(OH * OW, BLOCK))

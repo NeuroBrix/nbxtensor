@@ -243,7 +243,7 @@ def tiled_conv2d(
 
     output = _nt.empty(
         (N, out_c, out_h, out_w),
-        device=input_tensor.device, dtype=input_tensor.dtype,
+        device=input_tensor.device, dtype=input_tensor.nbx_dtype,
     )
     # The bands are `launch_keys.tiled_conv2d_bands` - the cut the derived census keys with.
     from nbxtensor.ops.launch_keys import tiled_conv2d_bands
@@ -263,7 +263,7 @@ def tiled_conv2d(
             # 2048 px on 16 GB, 2026-10-22).
             hb, wb = int(view.shape[2]), int(view.shape[3])
             in_band = _nt.zeros((int(view.shape[0]), int(view.shape[1]), hb + pad_top_real + pad_bot_real,
-                                       wb + 2 * pad_w), dtype=view.dtype, device=view.device)
+                                       wb + 2 * pad_w), dtype=view.nbx_dtype, device=view.device)
             in_band.narrow(2, pad_top_real, hb).narrow(3, pad_w, wb).copy_(view)
         else:
             in_band = view.contiguous()
@@ -342,7 +342,7 @@ def tiled_upsample_conv2d(
 
     output = _nt.empty(
         (N, out_c, conv_out_h, conv_out_w),
-        device=pre_input.device, dtype=pre_input.dtype,
+        device=pre_input.device, dtype=pre_input.nbx_dtype,
     )
 
     pre_h = pre_input.shape[2]

@@ -503,6 +503,7 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
     dtype = _core._reduction_dtype("linalg_vector_norm", dtype)
     if dtype is not None and x.nbx_dtype != dtype:
         x = x.to(dtype)
+    _core._refuse_a_boolean("vector_norm", x)
 
     if dim is None:
         dim_list = list(range(x.ndim))
@@ -548,7 +549,7 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
         set_device(x_2d)
         lp_norm_kernel[grid](x_2d, out, M, N, ord, BLOCK_M=_bm, BLOCK_N=_bn, num_warps=4)
 
-    result = out.to(x.dtype).view(out_shape)
+    result = out.to(x.nbx_dtype).view(out_shape)
     if not keepdim:
         for d in sorted(dim_list, reverse=True):
             result = result.squeeze(d)
