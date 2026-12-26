@@ -167,6 +167,22 @@ def test_a_large_quotient_is_the_nearest_one(scalar):
 
 
 @pytest.mark.parametrize("scalar", [False, True])
+def test_a_dividend_beside_a_whole_multiple(scalar):
+    """Its fp32 quotient rounds to the whole number above it: the rest changes sign, and one divisor puts it back."""
+    rng = np.random.default_rng(4060)
+    for y in (0.7, -1.3, 3.1):
+        b = np.full(4096, y, np.float32)
+        a = (b * rng.integers(1 << 18, 1 << 24, 4096)).astype(np.float32) * rng.choice([-1, 1], 4096).astype(np.float32)
+        rest = np.fmod(a, b)
+        under = (rest != 0) & ((rest < 0) != (b < 0))
+        quotient = (a - rest) / b - under.astype(np.float32)              # torch's formula, in fp32
+        whole = np.floor(quotient)
+        divisor = y if scalar else _t(b)
+        np.testing.assert_array_equal(nt.floor_divide(_t(a), divisor).numpy(), whole + (quotient - whole > 0.5))
+        np.testing.assert_array_equal(nt.remainder(_t(a), divisor).numpy(), np.where(under, rest + b, rest))
+
+
+@pytest.mark.parametrize("scalar", [False, True])
 def test_a_quotient_by_zero_or_infinity(scalar):
     x = _t([1.0, -1.0, 0.0, math.inf])
     d = lambda v: v if scalar else _t([v] * 4)
