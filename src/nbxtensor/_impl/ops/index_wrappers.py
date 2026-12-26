@@ -107,7 +107,7 @@ from nbxtensor._impl.ops.scatter_op import (
     scatter_reduce_amax_kernel,
     scatter_reduce_amin_kernel,
 )
-from nbxtensor._impl.ops.scatter_op import collapsed_strides, SCATTER_OOB, SCATTER_ADD_OOB
+from nbxtensor._impl.ops.scatter_op import collapsed_strides, reached_region, SCATTER_OOB, SCATTER_ADD_OOB
 from nbxtensor._impl.ops.gather_op import GATHER_OOB
 from nbxtensor._impl.ops.index_add import INDEX_ADD_OOB
 from nbxtensor._impl.ops.gather_op import gather_kernel
@@ -415,6 +415,16 @@ def gather_wrapper(input, dim: int, index, sparse_grad: bool = False) :
     index = index.contiguous()
     dim = dim % input.ndim
 
+    out = _nt.empty_like(index, dtype=input.nbx_dtype)
+    N = index.numel()
+    if N == 0:
+        return out
+    _red.refuse_an_empty_dimension(input, dim, index, GATHER_OOB)
+    region = reached_region(input, dim, index)
+    if region is not None:
+        input = region.contiguous()
+
+    inp_outer, inp_dim, inp_inner = collapsed_strides(input, dim, index, "gather")
     outer_size = 1
     for i in range(dim):
         outer_size *= index.shape[i]
@@ -422,13 +432,6 @@ def gather_wrapper(input, dim: int, index, sparse_grad: bool = False) :
     for i in range(dim + 1, index.ndim):
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
-
-    out = _nt.empty_like(index, dtype=input.nbx_dtype)
-    N = index.numel()
-    if N == 0:
-        return out
-
-    inp_outer, inp_dim, inp_inner = collapsed_strides(input, dim, index, "gather")
     set_device(input)
     gather_kernel[_ew._1d_grid(N)](
         input, index, out,
@@ -510,7 +513,16 @@ def scatter_wrapper(input, dim: int, index,
 
     out = input.clone()
     N = index.numel()
+    if N == 0:
+        return out
+    _red.refuse_an_empty_dimension(out, dim, index, SCATTER_OOB)
+    region = reached_region(out, dim, index)
+    if region is not None:
+        region.copy_(scatter_wrapper(region, dim, index, src))
+        return out
+    src = _red.walked_source(src, dim, index)
 
+    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index)
     outer_size = 1
     for i in range(dim):
         outer_size *= index.shape[i]
@@ -518,8 +530,6 @@ def scatter_wrapper(input, dim: int, index,
     for i in range(dim + 1, index.ndim):
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
-
-    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index)
     set_device(src)
     scatter_kernel[_ew._1d_grid(N)](
         src, index, out,
@@ -550,7 +560,13 @@ def scatter_add_wrapper(input, dim: int, index,
     if N == 0:
         return out
     _red.refuse_an_empty_dimension(out, dim, index, SCATTER_ADD_OOB)
+    region = reached_region(out, dim, index)
+    if region is not None:
+        region.copy_(scatter_add_wrapper(region, dim, index, src))
+        return out
+    src = _red.walked_source(src, dim, index)
 
+    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_add")
     outer_size = 1
     for i in range(dim):
         outer_size *= index.shape[i]
@@ -561,7 +577,6 @@ def scatter_add_wrapper(input, dim: int, index,
 
     if _red.reduced_by_owner("sum", out.nbx_dtype.name):     # no atomic for them on every device: one owner per cell
         return _red.scatter_by_owner(out, dim, index, src, "sum", SCATTER_ADD_OOB)
-    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_add")
     set_device(src)
     scatter_add_kernel[_ew._1d_grid(N)](
         src, index, out,
@@ -584,7 +599,18 @@ def scatter_add_wrapper(input, dim: int, index,
 def index_add_wrapper(x, dim: int, index,
                       source, alpha: float = 1.0) :
     """Index add: out[..., index[i], ...] += alpha * source[..., i, ...]. Whole numbers are summed as whole numbers, so
-    they take a whole `alpha`, as `aten::index_add`; a boolean says whether any is true."""
+    they take a whole `alpha`, as `aten::index_add`; a boolean says whether any is true. `index` holds one position per
+    slice of `source` along `dim`, and `source` has x's extents on every other dim: anything else is refused, and so is
+    an index of at least one element into a dimension that holds nothing (torch drops it unsaid past one dimension)."""
+    dim = dim % x.ndim
+    if index.ndim > 1:
+        raise IndexError(f"index_add: the index is a vector, got the shape {tuple(index.shape)}")
+    expected = tuple(index.numel() if d == dim else s for d, s in enumerate(x.shape))
+    if tuple(source.shape) != expected:
+        raise RuntimeError(f"index_add along dim {dim} of a tensor of shape {tuple(x.shape)}: {index.numel()} indices "
+                           f"take a source of shape {expected}, got {tuple(source.shape)}")
+    if x.shape[dim] == 0 and index.numel():
+        raise IndexError(f"{INDEX_ADD_OOB}: {index.numel()} indices into dimension {dim}, which holds nothing")
     if x._dtype == DType.bool_:
         return index_add_wrapper(x.to(DType.int64), dim, index, source.to(DType.int64), alpha).to(DType.bool_)
     if not x.is_floating_point():
@@ -594,7 +620,6 @@ def index_add_wrapper(x, dim: int, index,
     x = x.contiguous()
     source = source.contiguous()
     index = index.contiguous()
-    dim = dim % x.ndim
 
     outer_size = 1
     for i in range(dim):

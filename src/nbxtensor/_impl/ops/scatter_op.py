@@ -26,6 +26,37 @@ SCATTER_REDUCE_OOB = "scatter_reduce: index out of range"
 
 
 
+def _merged_stride(t, dims, ishape):
+    """The one stride walking `dims` (flattened over the index's extents) through `t`, or None when none does."""
+    live = [d for d in dims if ishape[d] > 1]
+    if not live:
+        return 0
+    step = t.stride(live[-1])
+    for d in live:
+        inside = 1
+        for e in range(d + 1, live[-1] + 1):
+            inside *= ishape[e]
+        if t.stride(d) != step * inside:
+            return None
+    return step
+
+
+def reached_region(t, dim, index, bounded_on_dim=False):
+    """The view of `t` an `index` smaller than it on dims other than `dim` can reach (on `dim` too when
+    `bounded_on_dim`), when no single stride a group walks `t` itself; None when `collapsed_strides` answers for `t`,
+    by its strides or by its refusal of an index larger than `t`. A contiguous copy of the view is always walked: its
+    extents are the index's own on every dim of both groups."""
+    n, ishape = index.ndim, tuple(index.shape)
+    if t.ndim != n or any(ishape[d] > t.shape[d] for d in range(n) if d != dim or bounded_on_dim):
+        return None
+    if None not in (_merged_stride(t, range(dim), ishape), _merged_stride(t, range(dim + 1, n), ishape)):
+        return None
+    for d in range(n):
+        if d != dim:
+            t = t.narrow(d, 0, ishape[d])
+    return t
+
+
 def collapsed_strides(t, dim, index, op="scatter", bounded_on_dim=False):
     """The (outer, dim, inner) strides of the operand `t` as the kernels of this file (and gather's) address it: the
     walk is the INDEX's own positions, its flat position decomposed into outer (every dim before `dim`, flattened over
@@ -37,7 +68,7 @@ def collapsed_strides(t, dim, index, op="scatter", bounded_on_dim=False):
     other such dim must step `t` by that stride times the index extents inside it. On a contiguous `t` that means: the
     same extent as the index on every dim after the group's outermost dim of index extent > 1, up to its innermost one.
     A layout breaking it (for example dim 2, index (2, 2, 1, 2) of (2, 3, 3, 2)) cannot be walked by the merged
-    arithmetic and is refused by name, never addressed wrongly."""
+    arithmetic and is refused by name, never addressed wrongly: the wrappers walk its `reached_region` instead."""
     n = index.ndim
     shape, ishape = tuple(t.shape), tuple(index.shape)
     if t.ndim != n or any(ishape[d] > shape[d] for d in range(n) if d != dim or bounded_on_dim):
@@ -46,21 +77,7 @@ def collapsed_strides(t, dim, index, op="scatter", bounded_on_dim=False):
             f" the index must have the tensor's rank and no larger an extent on any dim"
             f"{'' if bounded_on_dim else f' other than {dim}'}")
 
-    def merged(dims):
-        """The one stride walking `dims` (flattened over the index's extents) through `t`, or None when none does."""
-        live = [d for d in dims if ishape[d] > 1]
-        if not live:
-            return 0
-        step = t.stride(live[-1])
-        for d in live:
-            inside = 1
-            for e in range(d + 1, live[-1] + 1):
-                inside *= ishape[e]
-            if t.stride(d) != step * inside:
-                return None
-        return step
-
-    outer, inner = merged(range(dim)), merged(range(dim + 1, n))
+    outer, inner = _merged_stride(t, range(dim), ishape), _merged_stride(t, range(dim + 1, n), ishape)
     if outer is None or inner is None:
         group = "before" if outer is None else "after"
         raise RuntimeError(

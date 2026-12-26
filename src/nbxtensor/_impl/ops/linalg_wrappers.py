@@ -943,6 +943,7 @@ def matmul_wrapper(a, b, contract_half: bool = False):
     - ND × 2D → reshape to batched mm
     - ND × ND, 2D × ND, 3D × 3D of unequal batches → the leading dims broadcast, then folded into bmm's batch
     """
+    _core.refuse_apart("matmul", input=a, other=b)
     route = _lk.matmul_route(a.ndim, b.ndim)      # the route the derived census keys with
     if route == "mm":
         return mm(a, b, contract_half=contract_half)

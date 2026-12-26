@@ -108,7 +108,7 @@ from nbxtensor._impl.ops.scatter_op import (
     scatter_reduce_amin_kernel,
 )
 from nbxtensor._impl.ops.scatter_op import SCATTER_REDUCE_OOB
-from nbxtensor._impl.ops.scatter_op import collapsed_strides
+from nbxtensor._impl.ops.scatter_op import collapsed_strides, reached_region
 from nbxtensor._impl.ops.scatter_op import OWNER_MODES, reduced_by_owner, scatter_owner_kernel
 from nbxtensor._impl.ops.gather_op import gather_kernel
 from nbxtensor._impl.ops.avg_pool2d import avg_pool2d_forward_kernel
@@ -881,6 +881,12 @@ def refuse_an_empty_dimension(out, dim: int, index, oob: str):
         raise RuntimeError(f"{oob}: {index.numel()} indices into dimension {dim}, which holds nothing")
 
 
+def walked_source(src, dim: int, index):
+    """The contiguous `src` of a scatter, or the copy of the part `index` reads when no single stride does."""
+    region = reached_region(src, dim, index, bounded_on_dim=True)
+    return src if region is None else region.contiguous()
+
+
 def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
     """Reduce `src` into `out` (in place) along `dim` at `index`, by `mode` (sum, amax, amin), one program per output
     cell and no atomics (`scatter_op.scatter_owner_kernel`): the path `scatter_op.reduced_by_owner` names.
@@ -933,7 +939,13 @@ def scatter_reduce_wrapper(input, dim: int, index,
     if N == 0:
         return out
     refuse_an_empty_dimension(out, dim, index, SCATTER_REDUCE_OOB)
+    region = reached_region(out, dim, index)
+    if region is not None:
+        region.copy_(scatter_reduce_wrapper(region, dim, index, src, reduce, include_self))
+        return out
+    src = walked_source(src, dim, index)
 
+    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_reduce")
     outer_size = 1
     for i in range(dim):
         outer_size *= index.shape[i]
@@ -941,8 +953,6 @@ def scatter_reduce_wrapper(input, dim: int, index,
     for i in range(dim + 1, index.ndim):
         inner_size *= index.shape[i]
     dim_size = index.shape[dim]
-
-    out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_reduce")
     index_strides = collapsed_strides(index, dim, index, "scatter_reduce")
     tail = (out_outer, out_inner, outer_size, dim_size, inner_size,
             out.shape[dim], *fault_channel(SCATTER_REDUCE_OOB, out))

@@ -254,6 +254,7 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
         and input._contig
         and weight._contig
         and input._device_idx == weight._device_idx
+        and "cpu" not in (input._device, weight._device)     # a host tensor goes to the op, which refuses it by name
     ):
         eps_bits = struct.unpack("<q", struct.pack("<d", float(eps)))[0]
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
@@ -359,6 +360,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and _launcher._RECORDER is None
         and query._contig and key._contig and value._contig
         and query._device_idx == key._device_idx == value._device_idx
+        and "cpu" not in (query._device, key._device, value._device)     # refused by name in the op
         and query._dtype == key._dtype == value._dtype
     ):
         causal_i = 1 if is_causal else 0

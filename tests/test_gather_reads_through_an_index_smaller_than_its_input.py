@@ -3,7 +3,8 @@ smaller than the input on a dim other than `dim` (aten's contract) reads exactly
 2-D to 4-D inputs, against numpy element by element. The wrapper once flattened the walk over the INPUT's outer and
 inner extents while walking the index's positions: wrong values and reads past the input. The shipped layouts
 (dim 3, index (1, 8, 23, 23) of (1, 8, 23, 45) and (1, 8, 180, 180) of (1, 8, 180, 359); dim 1, index (1, 23) of
-(1, 512)) stay right; a layout the merged walk cannot address is refused by name."""
+(1, 512)) stay right; a layout no single stride walks is read through the
+region the index reaches, and an index larger than the input is refused by name."""
 import zlib
 
 import numpy as np
@@ -19,7 +20,10 @@ LAYOUTS = [((1, 8, 23, 45), (1, 8, 23, 23), 3), ((1, 8, 180, 359), (1, 8, 180, 1
            ((4, 5, 6), (2, 7, 4), 1),
            ((3, 4, 5, 6), (2, 4, 5, 6), 0), ((3, 4, 5, 6), (2, 1, 5, 6), 0), ((3, 4, 5, 6), (2, 4, 3, 6), 1),
            ((3, 4, 5, 6), (1, 2, 5, 4), 2), ((3, 4, 5, 6), (2, 4, 2, 3), 2), ((3, 4, 5, 6), (3, 1, 1, 6), 3),
-           ((3, 4, 5, 6), (2, 4, 5, 2), 3), ((2, 2, 3, 2), (1, 1, 1, 2), 2)]
+           ((3, 4, 5, 6), (2, 4, 5, 2), 3), ((2, 2, 3, 2), (1, 1, 1, 2), 2),
+           # no single stride walks these: the wrappers go through the region the index reaches
+           ((3, 6, 5), (2, 4, 5), 2), ((2, 3, 3, 2), (2, 2, 1, 2), 2), ((4, 5, 6), (3, 2, 4), 0),
+           ((3, 4, 5, 6), (2, 3, 7, 4), 2)]
 IDS = [f"{'x'.join(map(str, i))}-index{'x'.join(map(str, x))}-dim{d}" for i, x, d in LAYOUTS]
 
 
@@ -43,12 +47,10 @@ def test_gather_reads_every_index_coordinate_of_the_input(shape, ishape, dim):
     assert got.shape == ishape and np.array_equal(got, x[tuple(coords)])
 
 
-@pytest.mark.parametrize("shape,ishape,dim", [((4, 5, 6), (3, 2, 4), 0), ((2, 3, 3, 2), (2, 2, 1, 2), 2)],
-                         ids=["4x5x6-index3x2x4-dim0", "2x3x3x2-index2x2x1x2-dim2"])
-def test_gather_refuses_by_name_a_layout_the_merged_walk_cannot_address(shape, ishape, dim):
+@pytest.mark.parametrize("ishape", [(4, 2, 4), (3, 6, 4), (3, 2)], ids=["dim 0", "dim 1", "rank"])
+def test_gather_refuses_by_name_an_index_larger_than_its_input(ishape):
     _accelerator()
     from nbxtensor._impl.ops.index_wrappers import gather_wrapper
-    x = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
-    index = np.zeros(ishape, dtype=np.int64)
-    with pytest.raises(RuntimeError, match="gather along dim .* cannot walk"):
-        gather_wrapper(Tensor.from_numpy(x), dim, Tensor.from_numpy(index))
+    x, index = np.zeros((3, 5, 6), np.float32), np.zeros(ishape, np.int64)
+    with pytest.raises(RuntimeError, match="gather along dim 2 .* no larger an extent"):
+        gather_wrapper(Tensor.from_numpy(x), 2, Tensor.from_numpy(index))

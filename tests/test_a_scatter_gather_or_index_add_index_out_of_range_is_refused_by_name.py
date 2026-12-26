@@ -108,6 +108,66 @@ def test_index_put_into_a_tensor_of_no_row_is_refused_by_name(accumulate, dtype)
         index_put_wrapper(x, [row], Tensor.from_numpy(np.ones((1, 3), dtype)), accumulate)
 
 
+def _call(op, x, dim, index, rows):
+    """`op` of `x` at `index` along `dim`, `rows` its source (none for gather)."""
+    from nbxtensor.tensor import Tensor
+    from nbxtensor._impl.ops import index_wrappers, reduction_wrappers
+    x, index, rows = (Tensor.from_numpy(a) for a in (x, index, rows))
+    if op == "gather":
+        return index_wrappers.gather_wrapper(x, dim, index)
+    if op.startswith("scatter_reduce_"):
+        return reduction_wrappers.scatter_reduce_wrapper(x, dim, index, rows, op.split("_")[2],
+                                                         include_self=not op.endswith("without_self"))
+    return getattr(index_wrappers, f"{op}_wrapper")(x, dim, index, rows)
+
+
+#: the operations that read or write `x` at an index along one dim
+ALONG = [op for op in OPS if op.startswith("scatter") or op in ("gather", "index_add")]
+
+
+@pytest.mark.parametrize("dtype", ["float32", "int64", "bool"])
+@pytest.mark.parametrize("shape,dim", [((0,), 0), ((0, 3), 0), ((3, 0), 1), ((3, 0), -1), ((2, 0, 3), 1)],
+                         ids=["0", "0x3", "3x0", "3x0 from the end", "2x0x3"])
+@pytest.mark.parametrize("op", ALONG)
+def test_an_index_into_a_dimension_of_no_element_is_refused_by_name(op, shape, dim, dtype):
+    _accelerator()
+    import numpy as np
+    from nbxtensor.tensor import Tensor
+    if op.startswith("scatter_reduce") and dtype == "bool":
+        pytest.skip("a boolean reduction is not this contract's")
+    rows = np.ones([2 if s == 0 else s for s in shape], dtype)
+    for value in (0, -1):
+        index = np.full(2 if op == "index_add" else rows.shape, value, np.int64)
+        with pytest.raises((RuntimeError, IndexError), match=f"{_name(op)}: .* which holds nothing"):
+            _call(op, np.zeros(shape, dtype), dim, index, rows)
+    after = Tensor.from_numpy(np.arange(3, dtype=np.float32))       # refused before a launch: no fault is left behind
+    assert np.array_equal((after + after).numpy(), [0, 2, 4])
+
+
+@pytest.mark.parametrize("op", ALONG)
+def test_nothing_to_walk_gives_the_tensor_back(op):
+    _accelerator()
+    import numpy as np
+    for shape, dim, width in (((0, 3), 0, 0), ((4, 3), 0, 0), ((3, 0), 0, 2)):      # no index; no element, other dim
+        rows = np.ones((width,) + shape[1:], np.float32)
+        index = np.zeros(width if op == "index_add" else rows.shape, np.int64)
+        x = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
+        got = _call(op, x, dim, index, rows).numpy()
+        assert np.array_equal(got, rows if op == "gather" else x), (op, shape)
+
+
+@pytest.mark.parametrize("rows", [4, 0])
+def test_index_add_refuses_by_name_a_source_that_does_not_fit(rows):
+    _accelerator()
+    import numpy as np
+    x = np.zeros((rows, 3), np.float32)
+    for held, count in (((1, 2), 1), ((1, 3), 2), ((2, 3), 1), ((3,), 1), ((1, 3), 0)):
+        with pytest.raises(RuntimeError, match="index_add along dim 0 .* take a source of shape"):
+            _call("index_add", x, 0, np.zeros(count, np.int64), np.ones(held, np.float32))
+    with pytest.raises(IndexError, match="index_add: the index is a vector"):
+        _call("index_add", x, 0, np.zeros((1, 1), np.int64), np.ones((1, 3), np.float32))
+
+
 def test_no_bounded_kernel_compiles_in_debug_mode_or_asserts():
     # debug=True keeps tl.device_assert but also arms Triton's integer-overflow sanitizer over the index
     # arithmetic; the refusal goes through the library's fault word instead, armed on every backend
