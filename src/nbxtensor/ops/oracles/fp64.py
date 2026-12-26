@@ -65,6 +65,14 @@ def sum_in_fp32(a, b) -> np.ndarray:
     return (f64(a).astype(np.float32) + f64(b).astype(np.float32)).astype(np.float64)
 
 
+def _host_has_room(more: int) -> bool:
+    """Whether the host can hold `more` bytes and still have `ORACLE_MAX_MACS` bytes free for the arrays a window is
+    computed with (`host_memory.memory_state`, read now). A host whose free memory cannot be read has no room."""
+    from nbxtensor.backend.host_memory import memory_state
+    free_mb = memory_state().available_mb
+    return free_mb is not None and free_mb * 2 ** 20 >= more + ORACLE_MAX_MACS
+
+
 def _distinct(wins: list) -> list:
     seen, out = set(), []
     for w in wins:
@@ -148,15 +156,19 @@ class RowWindowedOracle:
     [B, M, N], an attention's [B, H, Tq, D], a row op's [rows, feat]); measured on those rows only. A row REDUCTION's
     output is one value a row ([rows]): its rows are the LAST axis (`row_axis=-1`).
 
-    A block's reference is an array, or a function of no argument that computes it: called when its window is measured
-    and let go before the next, so one reference is held at a time, computed again for each candidate. Held together,
-    the three of a 16 777 216 x 128 row norm kept its key 361 MiB over an 18 GB Mac (Sana 4K's decoder, 2026-12-22)."""
+    A block's reference is an array, or a function of no argument that computes it, called when its window is measured.
+    Where the host has room for all of them (`_host_has_room`, read once, when the first is computed) each is kept for
+    the next candidates of the key. Elsewhere it is let go before the next window, so one reference is held at a time,
+    computed again for each candidate: held together, the three of a 16 777 216 x 128 row norm kept its key 361 MiB over
+    an 18 GB Mac (Sana 4K's decoder, 2026-12-22)."""
 
     def __init__(self, blocks, m, row_axis: int = -2):
         if row_axis not in (-1, -2):
             raise ValueError(f"a row window cuts the last or the second-to-last axis, not {row_axis}")
         self.blocks = blocks                              # [((r0, r1), float64 array [..., r1-r0, N] or [r1-r0], or its function)]
         self.row_axis = row_axis
+        self._kept = {}                                   # block index -> its computed reference (host with room)
+        self._keeps: Optional[bool] = None                # None until the first reference is computed
         self.describe = (f"on {len(blocks)} row window(s) of the output (" +
                          "; ".join(f"rows {r0}-{r1}" for (r0, r1), _ in blocks) + f") of {m} rows")
 
@@ -171,34 +183,54 @@ class RowWindowedOracle:
         """The same row windows, cut on the tensor where it lives, whatever its rank."""
         yield from self._measured(lambda r0, r1: materialise(t[self._cut(len(tuple(t.shape)), r0, r1)]))
 
+    def _reference(self, at: int, block) -> np.ndarray:
+        """Block `at`'s reference: the array given, the one kept, or computed now (and kept where the host has room)."""
+        if not callable(block):
+            return block
+        if at in self._kept:
+            return self._kept[at]
+        ref = block()
+        if self._keeps is None:
+            size = sum(a.nbytes for a in (ref, getattr(ref, "lo", None), getattr(ref, "hi", None)) if a is not None)
+            self._keeps = _host_has_room(size * (len(self.blocks) - 1))         # this one is already held
+        if self._keeps:
+            self._kept[at] = ref
+        return ref
+
     def _measured(self, piece: Callable[[int, int], Any]):
         """(the output's rows, their reference) a window: the reference first, its working arrays gone before the rows
-        are cut; nothing of a window kept here once the next is asked for."""
-        for (r0, r1), block in self.blocks:
-            ref = block() if callable(block) else block
+        are cut; where the host has no room, nothing of a window is held once the next is asked for."""
+        for at, ((r0, r1), block) in enumerate(self.blocks):
+            ref = self._reference(at, block)
             yield piece(r0, r1), ref
             del ref
 
 
 class HostWindows:
     """The rows of a host draw a row-windowed reference reads, and nothing else, as numbers: built from the draw before
-    it is dropped (on a unified-memory device the draw and its device copy share one pool), read as `x[r0:r1, :]`."""
+    it is dropped (on a unified-memory device the draw and its device copy share one pool), read as `x[r0:r1, :]`.
+    With `added`, a second draw of x's shape: the rows of their sum (`sum_in_fp32`), formed on those rows only."""
 
-    def __init__(self, x, wins):
+    def __init__(self, x, wins, added=None):
         self.shape = tuple(x.shape)
-        self._rows = {(int(r0), int(r1)): np.array(values(x[r0:r1])) for r0, r1 in wins}
+        self._rows = {(int(r0), int(r1)): np.array(values(x[r0:r1])) if added is None else
+                      sum_in_fp32(x[r0:r1], added[r0:r1]) for r0, r1 in wins}
 
     def __getitem__(self, idx):
         rs = idx[0] if isinstance(idx, tuple) else idx
         return self._rows[(int(rs.start), int(rs.stop))]
 
 
-def oracle_rows(x):
+def oracle_rows(x, added=None):
     """What a row-windowed reference keeps of a host draw: the draw itself when it reads it whole, else only the rows of
-    its windows (`HostWindows`)."""
+    its windows (`HostWindows`). With `added`, the same of the sum of two draws as a kernel forms it (`sum_in_fp32`):
+    only the rows read are summed. Summed whole, a 163 840 x 8 192 residual norm made a 10.7 GB float64 array for the
+    6 % of its rows the reference reads (2026-12-26)."""
     m, n = x.shape[-2], x.shape[-1]
     wins = row_windows(m, n, ROW_F64_ARRAYS * 8)
-    return x if wins is None else HostWindows(x, wins)
+    if wins is None:
+        return x if added is None else sum_in_fp32(x, added)
+    return HostWindows(x, wins, added)
 
 
 def _by_rows(rows: Callable[[int, int], np.ndarray], m: int, n: int) -> Callable[[], Any]:
@@ -230,7 +262,7 @@ def conv2d_oracle(x, w, stride, padding, dilation, groups, window=None) -> np.nd
 
 def matmul_oracle(a, b, bias=None) -> Callable[[], Any]:
     """The reference of a (..., M, K) x (..., K, N) product (+ bias over N, or a [..., M, N] bias), whole under the cap,
-    row-windowed above it."""
+    row-windowed above it: b is cast to float64 once for all the windows, a and a per-row bias on each window's rows."""
     m, k = a.shape[-2], a.shape[-1]
     n = b.shape[-1]
     batch = int(np.prod(a.shape[:-2])) if a.ndim > 2 else 1
@@ -243,12 +275,11 @@ def matmul_oracle(a, b, bias=None) -> Callable[[], Any]:
     wins = row_windows(m, n, k, cap=max(1, ORACLE_MAX_MACS // batch)) or [(0, m)]
 
     def windowed():
-        blocks = []
+        blocks, b64 = [], f64(b)
         for (r0, r1) in wins:
-            r = f64(a[..., r0:r1, :]) @ f64(b)
+            r = f64(a[..., r0:r1, :]) @ b64
             if bias is not None:
-                bb = f64(bias)
-                r = r + (bb[..., r0:r1, :] if bb.ndim >= 2 and bb.shape[-2] == m else bb)
+                r = r + f64(bias[..., r0:r1, :] if bias.ndim >= 2 and bias.shape[-2] == m else bias)
             blocks.append(((r0, r1), r))
         return RowWindowedOracle(blocks, m)
     return windowed
