@@ -530,7 +530,7 @@ def scatter_wrapper(input, dim: int, index,
 def scatter_add_wrapper(input, dim: int, index,
                         src) :
     """Scatter add: out[outer][index_val][inner] += src[outer][dim][inner]. A boolean says whether any is true."""
-    if input._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+    if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         return scatter_add_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64)).to(input._dtype)
     input = input.contiguous()
     src = src.contiguous()
@@ -743,8 +743,10 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     fallback).  k>=2 advanced indices and non-leading-dim indexing raise
     NotImplementedError with a named follow-up; genuinely incompatible
     `values` shapes raise RuntimeError. A boolean that accumulates says whether any is true.
+    An integer accumulates as int64, one owner per output cell (`reduction_wrappers.scatter_by_owner`), when no
+    atomic serves its dtype on every device; the answer is the same, an integer sum being exact in any order.
     """
-    if accumulate and x._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+    if accumulate and x._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         return index_put_wrapper(x.to(DType.int64), indices, values.to(DType.int64), accumulate).to(x._dtype)
 
     if not isinstance(indices, (list, tuple)):
@@ -769,7 +771,8 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
     # raw triton dtype (tl.uint8) by an upstream bitwise_not/isin. The shape-prefix
     # + scalar-value test keeps genuine 1-D integer indices on the integer path.
     _idx_dtn = str(idx.dtype).lower()
-    if (("uint8" in _idx_dtn or "bool" in _idx_dtn)
+    # An accumulate adds to what the cell holds: it takes the row route below.
+    if (not accumulate and ("uint8" in _idx_dtn or "bool" in _idx_dtn)
             and idx.ndim < x.ndim
             and list(idx.shape) == list(x.shape[:idx.ndim])
             and values.numel() == 1):
@@ -841,6 +844,16 @@ def index_put_wrapper(x, indices, values, accumulate: bool = False):
             f"{list(val_shape)} cannot be broadcast to indexing result "
             f"of shape {list(target_shape)}.")
 
+    if x.shape[0] == 0:                     # no row to reach: every index is out of range, and there is no memory
+        raise IndexError(f"{INDEX_PUT_OOB}: {Sn} indices into a tensor of no row")
+    if accumulate and _red.reduced_by_owner("sum", out.nbx_dtype.name):     # no atomic for them on every device
+        rows = idx.reshape([Sn]).to(DType.int64)
+        # a negative row counts from the end; one still negative is refused by name
+        rows = where_wrapper(_ew.lt(rows, 0), rows + x.shape[0], rows)
+        rows = rows.reshape([Sn, 1]).expand((Sn, T)).contiguous()
+        added = (vbuf.reshape([1, 1]).expand((Sn, T)).contiguous() if val_scalar else vbuf.reshape([Sn, T]))
+        _red.scatter_by_owner(out.reshape([x.shape[0], T]), 0, rows, added, "sum", INDEX_PUT_OOB)
+        return out
     set_device(out)
     index_put_kernel[_ew._1d_grid(N)](
         out, idx, vbuf,

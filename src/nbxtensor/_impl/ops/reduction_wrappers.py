@@ -876,7 +876,8 @@ def _scatter_reduce_identity(reduce: str, dtype):
 def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
     """Reduce `src` into `out` (in place) along `dim` at `index`, by `mode` (sum, amax, amin), one program per output
     cell and no atomics (`scatter_op.scatter_owner_kernel`): the path `scatter_op.reduced_by_owner` names.
-    `out`, `index` and `src` contiguous; `oob` the message an out-of-range index is refused with. Returns `out`."""
+    `out`, `index` and `src` contiguous; `oob` the message an out-of-range index is refused with, before any launch
+    when `out` holds no cell along `dim`: no owner would run to refuse it. Returns `out`."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     outer_size = 1
     for i in range(dim):
@@ -885,6 +886,8 @@ def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
     for i in range(dim + 1, index.ndim):
         inner_size *= index.shape[i]
     bound = out.shape[dim]
+    if bound == 0 and index.numel():
+        raise RuntimeError(f"{oob}: {index.numel()} indices into dimension {dim}, which holds nothing")
     out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, oob.split(":")[0])
     meta = _ew_meta(inner_size)
     set_device(out)
@@ -902,7 +905,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
                            src, reduce: str,
                            include_self: bool = True) :
     """scatter_reduce: accumulate src into input along dim using reduce mode.
-    Supported modes: sum, amax, amin (Triton atomics; 64-bit integers, and the amax / amin of a
+    Supported modes: sum, amax, amin (Triton atomics; every integer but the 32-bit one, and the amax / amin of a
     16-bit float, by one owner per output cell, `scatter_by_owner`); prod and mean are refused by name.
 
     include_self=False (aten): a position some index reaches is the reduction of the values scattered there alone;
@@ -911,7 +914,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
     A boolean is reduced as the whole numbers 0 and 1."""
     if reduce not in _SCATTER_REDUCE_KERNELS:
         raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, amax, amin are)")
-    if input._dtype in (DType.bool_, DType.uint8):   # no atomic on a byte
+    if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         wide = scatter_reduce_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64), reduce, include_self)
         return wide.to(input._dtype)
     input = input.contiguous()
