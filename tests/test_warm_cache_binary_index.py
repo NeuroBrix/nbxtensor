@@ -25,7 +25,7 @@ def _setup_fake_env(tmp_path, monkeypatch, artifact_kind="cubin", artifact_bytes
     monkeypatch.setattr(launcher, "_DISK_CACHE_PROBE_WARNED", set())
     monkeypatch.setattr(launcher, "_TARGET", GPUTarget("cuda", 70, 32))
     monkeypatch.setattr(launcher._triton_floor, "ensure", lambda: None)
-    monkeypatch.setattr(launcher, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: "ck_1")
+    monkeypatch.setattr("triton.runtime.jit.compute_cache_key", lambda kc, spec, opts: "ck_1")
     monkeypatch.setattr(launcher._rt, "_cached_device_idx", lambda: 0)
     monkeypatch.setattr(launcher, "_class_tiles", lambda ba, asked: None)
     monkeypatch.setattr(compile_bound, "precompile", lambda *a, **kw: None)

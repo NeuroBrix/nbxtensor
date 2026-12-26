@@ -41,7 +41,7 @@ def test_prepare_skips_precompile_on_disk_cache_hit(monkeypatch):
     compile_calls = []
     monkeypatch.setattr(compile_bound, "precompile", lambda k, a, kw: precompile_calls.append((k, a, kw)))
     monkeypatch.setattr(launcher._triton_floor, "ensure", lambda: None)
-    monkeypatch.setattr(launcher, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: ("ck", tuple(spec)))
+    monkeypatch.setattr("triton.runtime.jit.compute_cache_key", lambda kc, spec, opts: ("ck", tuple(spec)))
     monkeypatch.setattr(launcher._rt, "_cached_device_idx", lambda: 0)
     monkeypatch.setattr(launcher, "_class_tiles", lambda ba, asked: None)
 

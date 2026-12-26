@@ -60,7 +60,8 @@ class _FakeKernel:
         return types.SimpleNamespace(), {"x": "i32"}, {}, {}
 
 
-def _fake_compile_stack(monkeypatch, drv):
+def _fake_compile_stack(monkeypatch, drv, key="k"):
+    """The launcher over `drv`, its compile stood in; `key` answers for Triton's cache key, None leaves Triton's own."""
     import triton.compiler
     import triton.runtime.jit
     compiled = []
@@ -73,7 +74,8 @@ def _fake_compile_stack(monkeypatch, drv):
     monkeypatch.setattr(L, "target", lambda: "cuda-70")
     monkeypatch.setattr(L, "_class_tiles", lambda *a: {})
     monkeypatch.setattr("nbxtensor.backend.runtime._cached_device_idx", lambda: 0)
-    monkeypatch.setattr(triton.runtime.jit, "compute_cache_key", lambda *a: "k")
+    if key is not None:
+        monkeypatch.setattr(triton.runtime.jit, "compute_cache_key", lambda *a: key)
 
     def compile_(src, target=None, options=None):
         compiled.append(src)                    # Triton's compile writes its on-disk cache here, nothing loaded
@@ -107,6 +109,26 @@ def test_the_parent_s_prepare_still_loads(monkeypatch):
     L.prepare(_FakeKernel(), (1,), {})
     assert len(asked) == 1, "the parent's first compile was not bounded in the compile child first"
     assert drv.calls == ["cuDevicePrimaryCtxRetain", "cuModuleLoadData"]
+
+
+def test_what_stood_in_for_the_cache_key_answers_no_later_launch(monkeypatch):
+    """The launcher kept the key function of its first launch for the whole process: the stand-in above, one key for
+    everything, then gave every later specialisation of a kernel the first one's binary (matmul, attention and sort
+    cells wrong on an M4 Pro whenever this file ran before them, 2026-12-26)."""
+    def two_specialisations(patch, key):
+        """The binaries `prepare` answers for one kernel launched over two argument types."""
+        _fake_compile_stack(patch, _RecordingDriver(), key=key)
+        patch.setattr(CB, "precompile", lambda *a: None)
+        held = ({}, {}, object())
+        patch.setattr(L, "_binder", lambda kernel: held)
+        patch.setattr(L, "nbx_binder", lambda kernel, args, kwargs: ({"x": args[0]}, [("i32", args[0])], {}))
+        return [L.prepare(_FakeKernel(), (n,), {})[0] for n in (1, 2)]
+
+    with monkeypatch.context() as stood_in:
+        first, second = two_specialisations(stood_in, "k")
+        assert first is second, "the stand-in is not the function asked: this process kept an earlier one"
+    first, second = two_specialisations(monkeypatch, None)
+    assert first is not second, "two specialisations of one kernel were given one binary"
 
 
 # --- 2. a compile worker that dies still stops the sweep -------------------------------------------------------

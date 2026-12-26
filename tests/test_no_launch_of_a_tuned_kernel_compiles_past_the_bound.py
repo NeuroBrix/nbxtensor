@@ -95,8 +95,7 @@ def _launcher_stood_in(monkeypatch):
     monkeypatch.setattr(L._triton_floor, "ensure", lambda: None)
     monkeypatch.setattr(L, "_binder", lambda k: (cache, None, None))
     monkeypatch.setattr(L, "_bind", lambda k, a, kw: (dict(kw), {}, (kw.get("BLOCK"),), {}))
-    # the launcher's own copy, kept from the process's first real launch: Triton's module is not read again
-    monkeypatch.setattr(L, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: ("key",) + tuple(spec))
+    monkeypatch.setattr("triton.runtime.jit.compute_cache_key", lambda kc, spec, opts: ("key",) + tuple(spec))
     monkeypatch.setattr(RT, "_cached_device_idx", lambda: 0)
 
     def compile_(*a):
