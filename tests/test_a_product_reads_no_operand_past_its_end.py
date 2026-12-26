@@ -20,6 +20,7 @@ pytest.importorskip("triton")
 from _no_device import fake_tensor, forbid_the_device  # noqa: E402
 from _product_shape_cases import SHAPE_CASES, shape_case  # noqa: E402
 from nbxtensor._impl.ops import linalg_wrappers as W  # noqa: E402
+from nbxtensor.backend import runtime  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import DType  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 
@@ -32,10 +33,12 @@ class Started(Exception):
 
 @pytest.fixture
 def stopped(monkeypatch):
-    """Every operand is shapes alone: the first copy, conversion, allocation or launch raises `Started`."""
+    """Every operand is shapes alone: the first copy, conversion, allocation or launch raises `Started`. The backend is
+    named here, so the shape rules are judged the same on a host with no GPU runtime."""
     def start(*_a, **_k):
         raise Started
     forbid_the_device(monkeypatch)
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "cuda")
     for door in ("contiguous", "to", "copy_"):
         monkeypatch.setattr(Tensor, door, start)
     monkeypatch.setattr(W._nt, "empty", start)

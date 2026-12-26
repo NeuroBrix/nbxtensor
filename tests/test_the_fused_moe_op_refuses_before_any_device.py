@@ -121,7 +121,9 @@ def test_the_cards_residency_is_refused_where_a_kernel_does_not_read_data_ptr(mo
         raise Reached
 
     monkeypatch.setattr(expert_slots, "backend_kernels_read_data_ptr", lambda: reads)
+    monkeypatch.setattr(expert_slots, "_gpu_backend", lambda: "metal")      # named in the refusal; no runtime needed
     store = expert_slots.ExpertSlotStore.__new__(expert_slots.ExpertSlotStore)
     store.layer_index, store.n_experts, store._host_layers = {"L0": 0}, 4, set()
-    with pytest.raises(Reached if reads else RuntimeError, match=None if reads else "do not read a tensor's data_ptr"):
+    refused = "the metal backend's kernels do not read a tensor's data_ptr"
+    with pytest.raises(Reached if reads else RuntimeError, match=None if reads else refused):
         store.decode_on_card("L0", object(), object(), object(), host, 2, 64, 32)
