@@ -50,7 +50,7 @@ def test_tuning_bind_hardware_restores_previous_state(monkeypatch):
 
     prev_compute = policy.compute()
     monkeypatch.setattr(device_facts, "kernels_carry_fp64", lambda profile=None: False)
-    capabilities.set_backend_has_fp64(True)
+    monkeypatch.setattr(capabilities, "_BACKEND_HAS_FP64", True)  # the state found here is given back after the test
 
     fake_hardware = SimpleNamespace(has_native_bf16=False, devices=[])
     with tuning.bind_hardware(fake_hardware) as bound:

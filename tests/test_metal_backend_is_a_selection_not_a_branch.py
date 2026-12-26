@@ -22,6 +22,8 @@ import pytest
 
 from nbxtensor.backend import metal_backend as MB
 
+pytestmark = pytest.mark.usefixtures("device_profile_comes_back")   # the selection binds this machine's own
+
 
 @pytest.fixture
 def profile(monkeypatch):

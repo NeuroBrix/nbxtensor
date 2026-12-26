@@ -8,24 +8,25 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("triton_knobs_come_back")
+
 
 def _setup_fake_env(tmp_path, monkeypatch, artifact_kind="cubin", artifact_bytes=b"FAKE_CUBIN"):
     import triton
     from triton.backends.compiler import GPUTarget
     from nbxtensor.backend import compile_bound, launcher
 
-    monkeypatch.setenv("TRITON_CACHE_DIR", str(tmp_path))
     monkeypatch.delenv("NBX_WARM_CACHE_INDEX", raising=False)
-    monkeypatch.setattr(triton.knobs.cache, "dir", str(tmp_path))
-    monkeypatch.setattr(triton.knobs.cache, "manager_class", None)
-    monkeypatch.setattr(triton.knobs.compilation, "always_compile", False)
-    monkeypatch.setattr(triton.knobs.runtime, "add_stages_inspection_hook", None)
+    triton.knobs.cache.dir = str(tmp_path)
+    triton.knobs.cache.manager_class = None
+    triton.knobs.compilation.always_compile = False
+    triton.knobs.runtime.add_stages_inspection_hook = None
 
     monkeypatch.setattr(launcher, "_WARM_INDEX_BY_ROOT", {})
     monkeypatch.setattr(launcher, "_DISK_CACHE_PROBE_WARNED", set())
     monkeypatch.setattr(launcher, "_TARGET", GPUTarget("cuda", 70, 32))
     monkeypatch.setattr(launcher._triton_floor, "ensure", lambda: None)
-    monkeypatch.setattr(launcher, "_COMPUTE_CACHE_KEY", lambda kc, spec, opts: "ck_1")
+    monkeypatch.setattr("triton.runtime.jit.compute_cache_key", lambda kc, spec, opts: "ck_1")
     monkeypatch.setattr(launcher._rt, "_cached_device_idx", lambda: 0)
     monkeypatch.setattr(launcher, "_class_tiles", lambda ba, asked: None)
     monkeypatch.setattr(compile_bound, "precompile", lambda *a, **kw: None)

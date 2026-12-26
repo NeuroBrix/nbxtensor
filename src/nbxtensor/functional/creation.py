@@ -217,6 +217,7 @@ def cat(tensors: Sequence, dim: int = 0):
         _op is _ORIG_OP
         and 2 <= n <= 4
         and isinstance(ts[0], _NATIVE.NativeTensorBase)
+        and "cpu" not in [t._device for t in ts]    # its native copies run between device buffers alone
         and _DA._interceptor is None
         and _DA._pool_enabled
         and _DA._pool_enabled_init
