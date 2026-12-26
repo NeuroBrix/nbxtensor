@@ -92,7 +92,8 @@ def test_a_stored_key_says_whether_it_leaves_a_choice(monkeypatch):
 
 
 @pytest.mark.parametrize("native_bf16", [False, True])
-@pytest.mark.parametrize("rel,exact", [("nvidia/volta.yml", False), ("nvidia/volta.yml", True), ("apple/apple_m4_pro.yml", False)])
+@pytest.mark.parametrize("rel,exact", [("nvidia/volta.yml", False), ("nvidia/volta.yml", True),
+                                       ("apple/apple_m4_pro.yml", False)])
 def test_a_key_is_kept_when_and_only_when_a_row_count_of_its_class_forms_it(monkeypatch, rel, exact, native_bf16):
     """Every class of rows to 2 048, every pair of operand types, both products. A V100's unit takes 64 rows of an fp32
     product and leaves 57 to 63 to the FMA kernel under the key of 64: judged at 64 alone, 315 settings a launch reads
@@ -105,7 +106,8 @@ def test_a_key_is_kept_when_and_only_when_a_row_count_of_its_class_forms_it(monk
     tops = {M: B.bucket_of(B.GEMM_ROWS, M) for M in rows}
     kept = {True: 0, False: 0}
     for a, b in itertools.product((F16, BF16, F32), repeat=2):
-        products = {LK.MATMUL: (lambda M: LK.mm_launches(M, K, N, a, b, native_bf16), LK.mm_dtypes(a, b, native_bf16)[:2]),
+        products = {LK.MATMUL: (lambda M: LK.mm_launches(M, K, N, a, b, native_bf16),
+                                LK.mm_dtypes(a, b, native_bf16)[:2]),
                     LK.ADDMM: (lambda M: LK.addmm_launches(M, K, N, a, b, b, native_bf16),
                                LK.addmm_dtypes(a, b, b, native_bf16)[:3])}
         for kernel, (launches, cast) in products.items():

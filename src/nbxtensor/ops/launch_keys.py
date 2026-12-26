@@ -392,8 +392,8 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
                    native_bf16: bool, force_accum: bool = False, contract_half: bool = False, bias_row: bool = True) -> List[Launch]:
     """`addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first): M <= 4 runs
     per-row addmv; otherwise one key, the unit running it by rule where it takes it (and at its only tile, no key:
-    `matrix_unit_rules`). `bias_row`: the bias is one row, [N] or [1, N]. A bias per row is served by the addmv rows alone:
-    above 4 rows `addmm` refuses it by name, so nothing launches and no key is formed."""
+    `matrix_unit_rules`). `bias_row`: the bias is one row, [N] or [1, N]. A bias per row is served by the addmv rows
+    alone: above 4 rows `addmm` refuses it by name, so nothing launches and no key is formed."""
     if empty_product(M, N):
         return []
     a, b, bias, promote_a, promote_b, _ = addmm_dtypes(a, b, bias, native_bf16, force_accum)
