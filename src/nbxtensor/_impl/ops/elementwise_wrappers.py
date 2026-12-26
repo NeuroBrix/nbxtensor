@@ -12,7 +12,7 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name, kind
+from nbxtensor.dtype.itemsize import canonical_name, finite_max, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
@@ -913,6 +913,14 @@ def div(a, b, rounding_mode=None) :
     quotient = parse_dtype(float_math_input(canonical_name(result)))
     if quotient != result:
         a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
+    if (dtype_size(quotient) == 2 and isinstance(a, (int, float)) and math.isfinite(a)
+            and abs(a) > finite_max(quotient)):
+        # A finite number no half holds, over a tensor: the quotient may fit. The kernel divides in float32 and rounds
+        # once, at its store into the half (`.to` would hold a quotient past the range at the largest finite half)
+        a, b, _, n, _, _ = _core._prepare_binary(a, b.to(DType.float32), commutative=False)
+        output = _nt.empty(b.shape, quotient, b.device)
+        div_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
+        return output
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
@@ -1491,6 +1499,12 @@ def addcmul_wrapper(input, tensor1,
 # Bitwise ops (binary: AND/OR, unary: NOT)
 # ---------------------------------------------------------------------------
 
+def _spread_second_operand(a, b):
+    """The number or 0-d device tensor `b` as a full tensor beside `a`, in its dtype."""
+    spread = _nt.empty_like(a)
+    return spread.fill_(b) if isinstance(b, _nt.Tensor) else _nt._fill_number(spread, b, "operand")
+
+
 def bitwise_and_wrapper(a, b) :
     # _prepare_binary = the universal binary contract (dtype align, device
     # align, BROADCAST, contiguous). The former `a.contiguous(); empty_like(a)`
@@ -1507,7 +1521,7 @@ def bitwise_and_wrapper(a, b) :
         # 0-dim / python-scalar operand (e.g. the built `mask.all() & qside`
         # opening the T5 extended-mask chain): materialize to a full tensor of
         # a's dtype and run the tensor kernel without host .item() sync.
-        b = _nt.empty_like(a).fill_(b)
+        b = _spread_second_operand(a, b)
     bitwise_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1517,7 +1531,7 @@ def bitwise_or_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b)
+        b = _spread_second_operand(a, b)
     bitwise_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1545,7 +1559,7 @@ def logical_and_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1555,7 +1569,7 @@ def logical_or_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1860,7 +1874,7 @@ def logical_xor_wrapper(a, b) :
     # case was wrong (found by the reference bank, 2026-09-05).
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_xor_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
