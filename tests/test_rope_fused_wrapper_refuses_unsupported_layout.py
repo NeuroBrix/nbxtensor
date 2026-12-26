@@ -68,6 +68,7 @@ def _chain(x: Tensor, cos_4d: Tensor, sin_4d: Tensor) -> Tensor:
         # B mismatch
         ("k_b_mismatch", (2, 4, 16, 64), (3, 4, 16, 64), (1, 1, 16, 64), (1, 1, 16, 64)),
         ("cos_b_mismatch", (2, 4, 16, 64), (2, 4, 16, 64), (3, 1, 16, 64), (3, 1, 16, 64)),
+        ("cos_b_mismatch_3d", (2, 4, 16, 64), (2, 4, 16, 64), (3, 16, 64), (3, 16, 64)),
         # Wrong rank for q, k, or cos/sin
         ("q_3d", (1, 16, 64), (1, 4, 16, 64), (1, 1, 16, 64), (1, 1, 16, 64)),
         ("k_3d", (1, 4, 16, 64), (1, 16, 64), (1, 1, 16, 64), (1, 1, 16, 64)),
@@ -77,6 +78,7 @@ def _chain(x: Tensor, cos_4d: Tensor, sin_4d: Tensor) -> Tensor:
         ("cos_axis1_ne_1", (1, 4, 16, 64), (1, 4, 16, 64), (1, 4, 16, 64), (1, 4, 16, 64)),
     ],
 )
+@pytest.mark.cardless
 def test_rope_fused_wrapper_refuses_invalid_shapes_cardless(label, q_shape, k_shape, cos_shape, sin_shape):
     q = _cpu(q_shape)
     k = _cpu(k_shape)
@@ -91,6 +93,7 @@ def test_rope_fused_wrapper_refuses_invalid_shapes_cardless(label, q_shape, k_sh
         assert f"{tag}={shape}" in msg, f"{label}: missing {tag}={shape} in {msg!r}"
 
 
+@pytest.mark.cardless
 def test_rope_fused_wrapper_refuses_before_any_copy_cardless(monkeypatch):
     def _boom(*args, **kwargs):
         raise AssertionError("validation must run before any copy, cast, or transpose")

@@ -211,6 +211,7 @@ def test_math_attention_cost_handles_bool_mask():
             A.chunked_math_attention_cost(q, k, v, chunk_rows=8, mask=m_bad, native_bf16=False, force_accum=False)
 
 
+@pytest.mark.cardless
 @pytest.mark.parametrize("dt", [np.int8, np.int16, np.int32, np.int64, np.uint8])
 def test_integer_mask_refused_cardless(dt, monkeypatch):
     q = Tensor.from_numpy(np.zeros((1, 2, 4, 64), dtype=np.float16), device="cpu")
@@ -223,6 +224,7 @@ def test_integer_mask_refused_cardless(dt, monkeypatch):
 
     # Block post-validation execution so removing validation or moving it after is_causal
     # drops attn_mask fails hard instead of hitting a device error converted to skip.
+    monkeypatch.setattr(A, "set_device", lambda *_a, **_kw: None)
     monkeypatch.setattr(Tensor, "contiguous", _boom)
     monkeypatch.setattr(DeviceAllocator, "alloc_device", staticmethod(_boom))
 
@@ -236,6 +238,7 @@ def test_integer_mask_refused_cardless(dt, monkeypatch):
         A._math_attention(q, k, v, attn_mask=m)
 
 
+@pytest.mark.cardless
 def test_float_mask_is_returned_unchanged_cardless():
     m = Tensor.from_numpy(np.zeros((1, 1, 4, 4), dtype=np.float16), device="cpu")
     assert A._prepare_attn_mask(m, DType.float16) is m
