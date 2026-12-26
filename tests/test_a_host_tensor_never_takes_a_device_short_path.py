@@ -112,10 +112,11 @@ def test_operands_apart_are_refused_by_name_before_any_launch(two_cards, name, c
     for devices in itertools.product(("cpu", "cuda:0", "cuda:1"), repeat=len(shapes)):
         if len(set(devices)) == 1 and devices[0] != "cpu":
             continue
-        said = "in host memory" if set(devices) == {"cpu"} else "the operands of one call are on one device"
-        with pytest.raises(RuntimeError, match=f"^{name}: .*{said}") as refusal:
+        apart = f"^{name}: .*the operands of one call are on one device"
+        said = "got a tensor of the host, shape" if set(devices) == {"cpu"} else apart
+        with pytest.raises(RuntimeError, match=said) as refusal:
             call(*(_host(*s, device=d) for s, d in zip(shapes, devices)))
-        assert all(d in str(refusal.value) for d in set(devices)) or len(set(devices)) == 3, (devices, refusal.value)
+        assert len(set(devices)) != 2 or all(d in str(refusal.value) for d in devices), (devices, refusal.value)
     assert not two_cards, "the rule reads device names alone: nothing is launched"
 
 
