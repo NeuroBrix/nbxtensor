@@ -181,11 +181,12 @@ def report(root: str = "/sys/bus/pci/devices", visible=None) -> str:
 
 def no_runtime_message(root: str = "/sys/bus/pci/devices") -> str:
     """The refusal when no GPU runtime answers: which runtimes were tried, and - when a GPU IS in the machine - what to
-    install for it, never a bare trace."""
+    install for it, never a bare trace. `visible=()`: no runtime answers, and asking which cards one shows would come
+    back here."""
     head = "No GPU runtime found (tried CUDA, ROCm/HIP, Level Zero and Metal)."
     if not pci_gpus(root):
         return head
-    return f"{head}\n{report(root)}"
+    return f"{head}\n{report(root, visible=())}"
 
 
 def hidden_gpus(root: str = "/sys/bus/pci/devices"):

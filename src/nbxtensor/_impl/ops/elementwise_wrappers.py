@@ -1545,7 +1545,7 @@ def logical_and_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1555,7 +1555,7 @@ def logical_or_wrapper(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 
@@ -1860,7 +1860,7 @@ def logical_xor_wrapper(a, b) :
     # case was wrong (found by the reference bank, 2026-09-05).
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        b = _nt.empty_like(a).fill_(b)
+        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
     logical_xor_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
 

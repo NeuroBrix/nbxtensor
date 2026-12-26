@@ -374,8 +374,9 @@ def index_select_wrapper(x, dim: int, index) :
     # under `index_valid_mask`, so an out-of-range index leaves its output
     # element as whatever the allocation held (pool gate 2026-09-02).
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
+    _mark = -7777 if x.element_size() > 1 else 119
     if _sentinel:
-        out.fill_(float("nan") if x.is_floating_point() else -7777)
+        out.fill_(float("nan") if x.is_floating_point() else _mark)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
     BLOCK_N = min(64, triton.next_power_of_2(index_len))
@@ -388,7 +389,7 @@ def index_select_wrapper(x, dim: int, index) :
     if _sentinel:
         import numpy as _np
         _o = out.numpy()
-        _unwritten = int(_np.isnan(_o).sum()) if _o.dtype.kind == "f" else int((_o == -7777).sum())
+        _unwritten = int(_np.isnan(_o).sum()) if _o.dtype.kind == "f" else int((_o == _mark).sum())
         if _unwritten:
             _ix = index.numpy()
             _log.debug(f"[INDEX_SELECT_SENTINEL] {_unwritten}/{_o.size} output elements UNWRITTEN "

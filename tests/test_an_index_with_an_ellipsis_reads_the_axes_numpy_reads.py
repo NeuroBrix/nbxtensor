@@ -320,3 +320,202 @@ def test_ellipsis_write_overlapping_storage_preserves_source_values(monkeypatch)
     t2 = Tensor.from_numpy(arr2.copy(), device="cpu")
     t2.permute(1, 0)[...] = t2
     assert np.array_equal(t2.numpy(), arr2.T)
+
+
+# A number written by index, or by fill_: torch's result, or an error naming the type.
+
+DTYPES = ("float16", "bfloat16", "float32", "float64", "int8", "int16", "int32", "int64", "uint8", "bool", "complex64",
+          "complex128")
+NUMBERS = (0, -0.0, 2, 3.7, 0.1, -1, -1.0, -0.5, -255, -256, 127.5, -128.5, 300, 16777217, 65519.0, 1e5, 3.395e38, 3.5e38,
+           1e39, float("inf"), float("-inf"), float("nan"), True, False, 2 ** 40 + 1, 2 ** 63, -2.0 ** 63, 1 + 2j, 3 + 0j,
+           complex(-0.0, 1.0), complex(0.0, -0.0), complex(1e39, 0), -7777)
+
+
+@pytest.fixture
+def card():
+    """The first card, whose kernels are declared to compute float64 or not, as an application declares it."""
+    from nbxtensor.backend import capabilities
+    from nbxtensor.backend.device_facts import kernels_carry_fp64
+    Tensor.from_numpy(np.ones(1, dtype=np.float32), device=0)
+    held = capabilities._BACKEND_HAS_FP64
+    capabilities.set_backend_has_fp64(kernels_carry_fp64())
+    yield 0
+    capabilities._BACKEND_HAS_FP64 = held
+
+
+def _on_a_card(dtype):
+    from nbxtensor.backend.capabilities import backend_has_fp64
+    if dtype in ("float64", "complex128") and not backend_has_fp64():
+        pytest.skip("this card's kernels hold no float64")
+
+
+def _bytes(a, dtype):
+    """The bytes of `a`; a half's "not a number" has several spellings, one here."""
+    if dtype == "float16":
+        a = np.frombuffer(a.tobytes(), dtype=np.uint16)
+        a = np.where((a & 0x7fff) > 0x7c00, np.uint16(0x7e00), a)
+    return a.tobytes()
+
+
+def _written(dtype, view, number, how, place):
+    """The bytes of a 3x8 tensor of ones after `number` is written to it, or to a block of its columns; None if refused."""
+    of_torch = isinstance(place, str) and place.startswith("torch")
+    if of_torch:
+        import torch
+        t = torch.ones(3, 8, dtype=getattr(torch, dtype), device=place.partition(" ")[2])
+    else:
+        ones = np.ones((3, 8), dtype=dtype if dtype.startswith("complex") else np.uint8)
+        t = Tensor.from_numpy(ones, device=place).to(dtype)
+    x = t[:, 1:6] if view else t
+    try:
+        if how == "fill_":
+            assert x.fill_(number) is x
+        else:
+            x[...] = number
+    except (RuntimeError, ValueError, OverflowError):
+        return None
+    if not of_torch:
+        return _bytes(t.numpy(), dtype)
+    t = torch.view_as_real(t) if t.is_complex() else t
+    return _bytes(t.cpu().contiguous().view(torch.uint8).numpy(), dtype)
+
+
+def _is_torch_s(dtype, view, how, ours, theirs):
+    pytest.importorskip("torch")
+    wrong = [n for n in NUMBERS if _written(dtype, view, n, how, ours) != _written(dtype, view, n, how, theirs)
+             and not (n == 2 ** 63 and how == "index" and dtype.startswith(("float", "bfloat", "complex", "bool")))]
+    assert not wrong, f"{dtype}, view {view}, {how}: {wrong}"         # torch's index parser takes no whole number past int64
+
+
+@pytest.mark.parametrize("how", ["fill_", "index"])
+@pytest.mark.parametrize("view", [False, True])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_number_written_on_the_host_is_torch_s(dtype, view, how, monkeypatch):
+    forbid_the_device(monkeypatch)
+    _is_torch_s(dtype, view, how, "cpu", "torch cpu")
+
+
+@pytest.mark.parametrize("how", ["fill_", "index"])
+@pytest.mark.parametrize("view", [False, True])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_number_written_on_the_card_is_torch_s(dtype, view, how, card):
+    _on_a_card(dtype)
+    if not pytest.importorskip("torch").cuda.is_available():
+        pytest.skip("torch sees no CUDA card to compare with")
+    _is_torch_s(dtype, view, how, card, "torch cuda")
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_tensor_of_one_element_fills_as_torch_s(dtype, card):
+    """The value beside the tensor, on the host, or on the host into a host tensor."""
+    _on_a_card(dtype)
+    torch = pytest.importorskip("torch")
+    for value in (np.float32(0.5), np.int64(3), np.bool_(True), np.complex64(2 + 0j), np.complex64(2 + 3j)):
+        kind = getattr(torch, dtype)
+        if value.imag != 0 and not kind.is_complex:
+            continue
+        for at, there in ((0, 0), (0, "cpu"), ("cpu", 0), ("cpu", "cpu")):
+            for view in (False, True):
+                start = np.full((3, 8), 1 + 1j if kind.is_complex else 1, dtype=dtype if kind.is_complex else np.uint8)
+                t, r = Tensor.from_numpy(start, device=at).to(dtype), torch.from_numpy(start.copy()).to(kind)
+                (t[:, 1:6] if view else t).fill_(Tensor.from_numpy(np.array(value), device=there))
+                (r[:, 1:6] if view else r).fill_(torch.tensor(value.item()))
+                r = torch.view_as_real(r) if kind.is_complex else r
+                assert t.numpy().tobytes() == r.contiguous().view(torch.uint8).numpy().tobytes(), (value, at, there, view)
+
+
+@pytest.mark.parametrize("number, dtype, stored", [
+    (3.0, "float32", 3.0), (-1.5, "int32", -1), (0.25, "bool", True), (-1, "uint8", 255), (0.1, "float64", 0.1),
+    (1e5, "float16", np.inf), (-1e5, "float16", -np.inf), (1 - 2j, "complex64", 1 - 2j), (np.float32(0.5), "float16", 0.5),
+    (np.int64(7), "int64", 7), (np.bool_(True), "bool", True), (np.float16(2.5), "float64", 2.5),
+    (np.complex64(3 + 4j), "complex128", 3 + 4j), (2 ** 53 + 1, "int64", 2 ** 53 + 1)])
+def test_a_number_is_written_where_the_index_says_and_nowhere_else(number, dtype, stored, monkeypatch):
+    forbid_the_device(monkeypatch)
+    expected = np.zeros((2, 3, 4), dtype=dtype)
+    t = Tensor.from_numpy(expected.copy(), device="cpu")
+    for key in ((..., slice(1, 3)), (1, ..., 0), (0, 2, 3)):
+        t[key] = number
+        expected[key] = stored
+    assert np.array_equal(t.numpy(), expected)
+
+
+@pytest.mark.parametrize("wrong", ["a", None, [1.0], (1, 2), np.array([1.0, 2.0]), object()])
+def test_what_is_no_number_and_no_tensor_is_refused_with_its_type(wrong, monkeypatch):
+    forbid_the_device(monkeypatch)
+    t = Tensor.from_numpy(np.ones(3, dtype=np.float32), device="cpu")
+    for write in (lambda: t.__setitem__(..., wrong), lambda: t.fill_(wrong), lambda: t.copy_(wrong)):
+        with pytest.raises(TypeError, match=type(wrong).__name__):
+            write()
+    assert np.array_equal(t.numpy(), np.ones(3))
+
+
+def test_an_asynchronous_move_to_no_known_device_is_refused(monkeypatch):
+    class Elsewhere:
+        type, index = "nowhere", 0
+    forbid_the_device(monkeypatch)
+    with pytest.raises(ValueError, match="nowhere:0"):
+        Tensor.from_numpy(np.ones(3, dtype=np.float32), device="cpu").to(Elsewhere(), non_blocking=True)
+
+
+@pytest.mark.parametrize("at", ["cpu", 0])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_item_reads_the_element_of_every_dtype(dtype, at, request):
+    if at == "cpu":
+        forbid_the_device(request.getfixturevalue("monkeypatch"))
+    else:
+        request.getfixturevalue("card")
+        _on_a_card(dtype)
+    kind = dtype if dtype.startswith("complex") else np.float32
+    number = {"bool": True, "uint8": 200, "complex64": 1.5 - 2j, "complex128": 1.5 - 2j}.get(
+        dtype, -1.5 if "float" in dtype else -7)
+    got = Tensor.from_numpy(np.array([0, number], dtype=kind), device=at).to(dtype)[1].item()
+    assert got == number and type(got) is type(number)
+
+
+@pytest.mark.parametrize("name, torch_name", [("logical_and_wrapper", "logical_and"), ("logical_or_wrapper", "logical_or"),
+                                              ("logical_xor_wrapper", "logical_xor")])
+@pytest.mark.parametrize("scalar", [0, 0.5, 300, -1, True])
+def test_a_logical_operation_reads_whether_its_number_is_zero(name, torch_name, scalar):
+    from nbxtensor._impl.ops import elementwise_wrappers as W
+    a = np.array([0, 1, 7], dtype=np.uint8)
+    got = getattr(W, name)(Tensor.from_numpy(a, device=0), scalar).numpy()
+    assert np.array_equal(got, getattr(np, torch_name)(a, scalar))
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "bool", "int32", "float16"])
+def test_the_unwritten_mark_of_a_selection_fits_every_dtype(dtype, monkeypatch):
+    from nbxtensor._impl.ops.index_wrappers import index_select_wrapper
+    monkeypatch.setenv("NBX_INDEX_SELECT_SENTINEL", "1")
+    a = np.array([[0, 1, 0], [1, 1, 0]], dtype=dtype)
+    got = index_select_wrapper(Tensor.from_numpy(a, device=0), 1, Tensor.from_numpy(np.array([2, 1]), device=0))
+    assert np.array_equal(got.numpy(), a[:, [2, 1]])
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_ones_are_one_in_every_dtype(dtype, card):
+    import nbxtensor
+    from nbxtensor import tensor
+    _on_a_card(dtype)
+    from nbxtensor._impl.ops.dispatch import _create_ones, _create_ones_like
+    of_library = DType[dtype.replace("bool", "bool_")]
+    for made in (nbxtensor.ones((2, 5), dtype=dtype), tensor.ones((2, 5), of_library), _create_ones((2, 5), dtype=dtype),
+                 _create_ones_like(nbxtensor.zeros((2, 5), dtype=dtype))):
+        host = made.to("float32") if dtype == "bfloat16" else made
+        assert np.array_equal(host.numpy(), np.ones((2, 5)))
+
+
+@pytest.mark.cardless
+def test_a_host_without_a_gpu_runtime_gets_one_message_once(tmp_path, monkeypatch):
+    """The refusal asks no runtime which cards it shows: the question came back to the refusal, a hundred levels deep."""
+    from nbxtensor.backend import install_help
+    card = tmp_path / "0000:03:00.0"
+    card.mkdir()
+    for name, text in (("class", "0x030000"), ("vendor", "0x10de"), ("device", "0x1db4")):
+        (card / name).write_text(text + "\n")
+    asked = []
+    monkeypatch.setattr(install_help, "_loads", lambda names: False)
+    monkeypatch.setattr(install_help, "_visible_bus_ids", lambda: asked.append(1) or set())
+    message = install_help.no_runtime_message(str(tmp_path))
+    assert asked == [] and message.count("No GPU runtime found") == 1 and message.count("install with:") == 1
+    install_help.report(str(tmp_path))
+    assert asked == [1]                                               # a direct report still asks which cards are shown

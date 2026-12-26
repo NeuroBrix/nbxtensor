@@ -62,6 +62,10 @@ _log = logging.getLogger(__name__)
 # ============================================================================
 
 _TL_DTYPE_MAP = None
+# The `struct` spelling of one element (Tensor.item); bfloat16 has none.
+_ITEM_FORMATS = {DType.float16: 'e', DType.float32: 'f', DType.float64: 'd', DType.int8: 'b', DType.int16: 'h',
+                 DType.int32: 'i', DType.int64: 'q', DType.uint8: 'B', DType.bool_: '?', DType.complex64: 'ff',
+                 DType.complex128: 'dd'}
 # The integer that reads an element of each width as its bits (Tensor.bits).
 _BITS_OF_WIDTH = {1: DType.uint8, 2: DType.int16, 4: DType.int32, 8: DType.int64}
 
@@ -455,44 +459,118 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
     )
 
 
-def _fill_constant(t: 'Tensor', value) -> 'Tensor':
-    """Fill a Tensor's storage with a host scalar (`fill_kernel`) or a 0-d
-    device Tensor (`fill_scalar_dev_kernel`, without host `.item()` sync). Backs
-    `ones` and the non-zero / device-scalar branches of `fill_`; host-zero on a
-    contiguous tensor stays on the byte-`memset` path.
-    """
+def _number_for(dtype: DType, value, beyond_a_half_is_inf: bool = False):
+    """The Python or NumPy number `value` as an element of `dtype` holds it, by torch's rules: a boolean says "not zero",
+    an integer drops the fraction, a real takes the real part of a complex with no imaginary part. A value the dtype
+    cannot hold is refused by name, as torch does; `beyond_a_half_is_inf`: a write by index stores the nearest half,
+    an infinity past its range. Anything that is not a number is a TypeError naming its type."""
+    if type(value) not in (float, int, bool, complex):
+        import numpy as np
+        if isinstance(value, np.bool_):
+            value = bool(value)
+        elif isinstance(value, np.integer):
+            value = int(value)
+        elif isinstance(value, np.floating):
+            value = float(value)
+        elif isinstance(value, np.complexfloating):
+            value = complex(value)
+        elif not isinstance(value, (int, float, complex)):
+            raise TypeError(f"can't write a {type(value).__name__} into a {dtype.name} tensor: "
+                            f"a Python or NumPy number, or a Tensor, is expected")
+    if dtype == DType.bool_:
+        return int(value != 0)
+    if dtype in _COMPLEX_DTYPES:
+        part = DType.float64 if dtype == DType.complex128 else DType.float32
+        value = value if isinstance(value, complex) else complex(value, 0.0)
+        return complex(_number_for(part, value.real), _number_for(part, value.imag))
+    refused = f"{value!r} cannot be written into a {dtype.name} tensor without overflow"
+    if isinstance(value, complex):
+        if value.imag != 0:
+            raise RuntimeError(refused)
+        value = value.real
+    if dtype not in _FLOATING_DTYPES:
+        bits = 8 * dtype_size(dtype)
+        low, high = (0, 2 ** bits - 1) if dtype == DType.uint8 else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
+        if isinstance(value, float):
+            if not math.isfinite(value) or value < low or int(value) > high:
+                raise RuntimeError(refused)
+            return int(value)
+        if dtype == DType.uint8 and -high <= value < 0:       # torch wraps a negative whole number into uint8
+            return int(value) + high + 1
+        if not low <= value <= high:
+            raise RuntimeError(refused)
+        return int(value)
+    from nbxtensor.dtype.itemsize import finite_max
+    given, value = value, float(value)
+    size = dtype_size(dtype)
+    if not math.isfinite(value) or size == 8:
+        return value
+    if abs(value) > finite_max(dtype):
+        if size == 2 and beyond_a_half_is_inf:
+            return _host_element(dtype, value).item()        # the nearest half: an infinity, or the largest finite one
+        raise RuntimeError(refused)
+    return int(given) if isinstance(given, int) and abs(given) < 2 ** 63 else value      # whole: one rounding, on the card
+
+
+def _host_element(dtype: DType, number) -> 'Tensor':
+    """A 0-d host tensor of `dtype` holding `number` (`_number_for`'s)."""
+    import numpy as np
+    from nbxtensor.dtype.convert import f32_to_bf16_bits
+    if dtype == DType.bfloat16:
+        with np.errstate(over="ignore"):
+            element = f32_to_bf16_bits(np.array([number]).astype(np.float32)).reshape(())
+    elif dtype == DType.float16:                             # through float32, as a kernel's scalar argument goes
+        with np.errstate(over="ignore"):
+            element = np.array(number).astype(np.float32).astype(np.float16)
+    else:
+        element = np.array(number, dtype=dtype.name.rstrip("_"))
+    return Tensor.from_numpy(element, dtype, device="cpu")
+
+
+def _halves(t: 'Tensor') -> list:
+    """The real and the imaginary parts of a complex `t`, each a strided view of its memory."""
+    part = DType.float64 if t._dtype == DType.complex128 else DType.float32
+    return [Tensor(t._data_ptr, t._shape, tuple(s * 2 for s in t._strides), part, t._device, t._offset * 2 + half,
+                   device_idx=t._device_idx, base=t._base if t._base is not None else t, pinned=t._pinned)
+            for half in (0, 1)]
+
+
+def _fill_number(t: 'Tensor', value, beyond_a_half_is_inf: bool = False) -> 'Tensor':
+    """Every element of `t` (host or device, any strides) set to the number `value`, converted by `_number_for`."""
+    number = _number_for(t._dtype, value, beyond_a_half_is_inf)
     if t._nbytes == 0:
         return t
-    import triton
+    if t._device == 'cpu':
+        _copy_nd_cpu(_host_element(t._dtype, number), t)
+        return t
+    if t._contig and number == 0 and "-" not in repr(number):      # -0.0 is not all zero bytes
+        # Bytes zero only over a contiguous span: on a strided view the span from data_ptr() is not the view's
+        # elements (it zeroes ones outside the view and misses ones inside), so a view goes to the kernel.
+        DeviceAllocator.fill_device_bytes(t.data_ptr(), 0, t._nbytes)
+        return t
+    if t._dtype in _COMPLEX_DTYPES:
+        for half, part in zip(_halves(t), (number.real, number.imag)):
+            _fill_number(half, part)
+        return t
+    return _fill_constant(t, number)
+
+
+def _fill_constant(t: 'Tensor', value) -> 'Tensor':
+    """Fill a device Tensor of real elements with a number its dtype holds (`fill_kernel`) or a 0-d Tensor of its
+    device (`fill_scalar_dev_kernel`, without host `.item()` sync): the launches behind `fill_`."""
     from nbxtensor._impl.ops.fill_op import fill_kernel, fill_scalar_dev_kernel
 
     n = t._numel
     _m = _ew_meta(n)                 # the certified tile of the count's class (ops/elementwise_launch.py)
-    BLOCK = _m['BLOCK_SIZE']
-    is_dev_scalar = isinstance(value, Tensor)
-    if is_dev_scalar:
-        value = value.reshape(())
-        if hasattr(value, '_device_idx') and hasattr(t, '_device_idx') and value._device_idx != t._device_idx:
-            value = value.to(t.device)
-    if not t.is_contiguous():
-        # Flat 1-D indexing assumes contiguous storage; on a strided view it
-        # would write the wrong addresses. Fill a contiguous temp, then scatter
-        # into the view's strided positions.
-        tmp = empty(t._shape, t._dtype, t.device)
-        _rt.set_device(tmp)
-        if is_dev_scalar:
-            fill_scalar_dev_kernel[_ew_grid_of(_per_tile(n))](
-                tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
-        else:
-            fill_kernel[_ew_grid_of(_per_tile(n))](tmp, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
-        _strided_scatter(tmp, t)
-        return t
-    grid = _ew_grid_of(_per_tile(n))       # a function of the tile (elementwise_launch.ew_grid_of)
-    _rt.set_device(t)
-    if is_dev_scalar:
-        fill_scalar_dev_kernel[grid](t, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
-    else:
-        fill_kernel[grid](t, value, n, BLOCK_SIZE=BLOCK, num_warps=_m['num_warps'])
+    # Flat 1-D indexing assumes contiguous storage; on a strided view it
+    # would write the wrong addresses. Fill a contiguous temp, then scatter
+    # into the view's strided positions.
+    flat = t if t.is_contiguous() else empty(t._shape, t._dtype, t.device)
+    _rt.set_device(flat)
+    kernel = fill_scalar_dev_kernel if isinstance(value, Tensor) else fill_kernel
+    kernel[_ew_grid_of(_per_tile(n))](flat, value, n, BLOCK_SIZE=_m['BLOCK_SIZE'], num_warps=_m['num_warps'])
+    if flat is not t:
+        _strided_scatter(flat, t)
     return t
 
 
@@ -1610,9 +1688,13 @@ class Tensor(_TensorBase):
         Handles the KV cache pattern: contiguous slice assignment.
         Uses strided_scatter_kernel when the destination view is non-contiguous.
         Guards: dtype cast and device transfer before copy.
+        A Python or NumPy number is written into every element of the view (`fill_`); past a two-byte float's range it
+        is an infinity, as torch writes it. Any other type is a TypeError naming it.
         """
         dst = self[key]
-        if isinstance(value, Tensor):
+        if not isinstance(value, Tensor):
+            _fill_number(dst, value, beyond_a_half_is_inf=True)
+        else:
             if dst._device == 'cpu' and value._device == 'cpu':
                 _copy_nd_cpu(value, dst)
                 return
@@ -1660,18 +1742,25 @@ class Tensor(_TensorBase):
         return self  # no autograd in triton mode
 
     def fill_(self, value) -> 'Tensor':
+        """Every element set to `value`, in place (`torch.Tensor.fill_`): a Python or NumPy number, or a one-element
+        Tensor. A number the dtype cannot hold and a type that is no number are refused by name."""
+        if not isinstance(value, Tensor):
+            return _fill_number(self, value)
+        value = value.reshape(())
+        if 'cpu' in (self._device, value._device) or (value.is_complex() and not self.is_complex()):
+            return _fill_number(self, value.item())
         if self._nbytes == 0:
             return self
         # aten::fill carries its value as a 0-dim tensor (e.g. via
         # aten::lift_fresh); keep it on-device via fill_scalar_dev_kernel.
-        if isinstance(value, Tensor):
-            return _fill_constant(self, value)
-        if value == 0 and self.is_contiguous():
-            # Bytes zero only over a contiguous span: on a strided view the span from data_ptr() is not the view's
-            # elements (it zeroes ones outside the view and misses ones inside), so a view goes to the kernel.
-            DeviceAllocator.fill_device_bytes(self.data_ptr(), 0, self._nbytes)
+        value = value.to_device(self._device_idx)
+        if self._dtype == DType.bool_:
+            return _fill_constant(self, value.to(DType.bool_))
+        if self.is_complex():
+            real, imag = _halves(self)
+            _fill_constant(real, value.real)
+            _fill_constant(imag, value.imag) if value.is_complex() else _fill_number(imag, 0.0)
             return self
-        # Non-zero fill, or a strided view, via the pure-Triton fill_kernel.
         return _fill_constant(self, value)
 
     def zero_(self) -> 'Tensor':
@@ -1747,7 +1836,9 @@ class Tensor(_TensorBase):
                 or self.storage_root().storage_address() == other.storage_root().storage_address())
 
     def copy_(self, src, non_blocking: bool = False) -> 'Tensor':
-        if isinstance(src, Tensor):
+        if not isinstance(src, Tensor):
+            raise TypeError(f"Tensor.copy_ takes a Tensor, not a {type(src).__name__}")
+        else:
             # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
             # memcpy across a dtype boundary reinterprets the bits - e.g. an
             # fp16 source written into an fp32 destination decodes the fp16
@@ -1817,30 +1908,23 @@ class Tensor(_TensorBase):
             DeviceAllocator.memcpy(self.data_ptr(), src.data_ptr(), self._nbytes)
         return self
 
-    def item(self) -> float:
-        """Read single scalar from GPU via cudaMemcpy D2H."""
+    def item(self):
+        """The one element as a Python number (float, int, bool or complex by the dtype), read from the device or the
+        host."""
         assert self._numel == 1, f"item() requires 1 element, got {self._numel}"
         esz = dtype_size(self._dtype)
-        buf = (ctypes.c_char * esz)()
-        DeviceAllocator.memcpy(ctypes.addressof(buf), self.data_ptr(), esz, kind=2)
-
-        if self._dtype == DType.float32:
-            return ctypes.cast(buf, ctypes.POINTER(ctypes.c_float))[0]
-        elif self._dtype == DType.float64:
-            return ctypes.cast(buf, ctypes.POINTER(ctypes.c_double))[0]
-        elif self._dtype == DType.int32:
-            return ctypes.cast(buf, ctypes.POINTER(ctypes.c_int32))[0]
-        elif self._dtype == DType.int64:
-            return ctypes.cast(buf, ctypes.POINTER(ctypes.c_int64))[0]
-        elif self._dtype == DType.float16:
-            raw = ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint16))[0]
-            return struct.unpack('e', struct.pack('H', raw))[0]
-        elif self._dtype == DType.bfloat16:                  # the high half of a float32
-            raw = ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint16))[0]
-            return struct.unpack('f', struct.pack('I', raw << 16))[0]
-        elif self._dtype == DType.bool_:
-            return bool(ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint8))[0])
-        return 0.0
+        if self._device == 'cpu':
+            raw = ctypes.string_at(self.data_ptr(), esz)
+        else:
+            buf = (ctypes.c_char * esz)()
+            DeviceAllocator.memcpy(ctypes.addressof(buf), self.data_ptr(), esz, kind=2)
+            raw = buf.raw
+        if self._dtype == DType.bfloat16:                    # the high half of a float32
+            return struct.unpack('<f', b'\0\0' + raw)[0]
+        if self._dtype not in _ITEM_FORMATS:
+            raise TypeError(f"Tensor.item reads no {self._dtype.name} element")
+        parts = struct.unpack('<' + _ITEM_FORMATS[self._dtype], raw)
+        return parts[0] if len(parts) == 1 else complex(*parts)
 
     # ========================================================================
     # DTYPE CONVERSION
@@ -1890,7 +1974,7 @@ class Tensor(_TensorBase):
                 dev_idx = int(tail) if tail.isdigit() else 0
                 moved = self.to_device_async(dev_idx, stream=stream_handle)
             else:
-                moved = self
+                raise ValueError(f"Tensor.to: {dev_str!r} names no device a copy goes to")
             if target is not None and target != moved._dtype:
                 return moved.to(target)
             return moved
@@ -2188,7 +2272,7 @@ def zeros(shape, dtype=None, device=None) -> 'Tensor':
 
 def ones(shape, dtype=None, device=None) -> 'Tensor':
     """A tensor of `shape` filled with 1."""
-    return _fill_constant(empty(shape, dtype, device), 1.0)
+    return empty(shape, dtype, device).fill_(1.0)
 
 
 def _like_device(other, device):
