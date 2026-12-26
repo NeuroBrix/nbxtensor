@@ -210,30 +210,40 @@ def test_a_card_s_tensor_is_written_into_a_host_one_and_never_joined_to_it():
         nt.cat([card, host])
 
 
-PAST_FP32 = {
-    "add": lambda t, n: t + n, "sub": lambda t, n: t - n, "rsub": lambda t, n: n - t, "mul": lambda t, n: t * n,
-    "div": lambda t, n: t / n, "rdiv": lambda t, n: n / t, "floor": lambda t, n: t // n, "remainder": lambda t, n: t % n,
-    "gt": lambda t, n: t > n, "ge": lambda t, n: t >= n, "lt": lambda t, n: t < n, "le": lambda t, n: t <= n,
-    "eq": lambda t, n: t == n, "ne": lambda t, n: t != n, "trunc": lambda t, n: _lib(t).div(t, n, rounding_mode="trunc"),
-    "max": lambda t, n: _lib(t).maximum(t, n if _lib(t) is nt else _lib(t).tensor(n)),
-    "min": lambda t, n: _lib(t).minimum(t, n if _lib(t) is nt else _lib(t).tensor(n))}
+PAST_FP32 = ("add", "sub", "rsub", "mul", "div", "trunc", "rdiv", "floor_divide", "remainder", "maximum", "minimum",
+             "gt", "ge", "lt", "le", "eq", "ne")
 
 
-def _lib(t):
-    return nt if isinstance(t, nt.Tensor) else pytest.importorskip("torch")
+def _beside(lib, name, t, number):
+    if name == "rsub":
+        return number - t
+    if name == "rdiv":
+        return number / t
+    if name == "trunc":
+        return lib.div(t, number, rounding_mode="trunc")
+    if name in ("maximum", "minimum") and lib is not nt:         # torch's take a tensor
+        number = lib.tensor(number)
+    return getattr(lib, name)(t, number)
 
 
 @pytest.mark.parametrize("strided", [False, True])
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
-@pytest.mark.parametrize("name", sorted(PAST_FP32))
+@pytest.mark.parametrize("name", PAST_FP32)
 def test_a_number_past_fp32_is_an_infinity(name, dtype, strided):
-    """And the largest one fp32 still rounds to a finite number stays finite."""
+    """In fp32 the largest number that rounds to a finite one stays finite (a half's tensor meets it unrounded here, as an
+    infinity in torch; `div` is a true division here, a product by the inverse in torch)."""
     torch = pytest.importorskip("torch")
     values = np.array([[3, -2, 0, 0.5], [30000, 1, np.inf, -np.inf]], np.float32)
     t, r = nt.Tensor.from_numpy(values, device=0).to(dtype), torch.from_numpy(values).to(getattr(torch, dtype))
     t, r = (t.transpose(0, 1), r.transpose(0, 1)) if strided else (t, r)
-    for number in (1e39, -1e39, 3.4028235e38, -3.4028235e38):
-        ours, theirs = PAST_FP32[name](t, number), PAST_FP32[name](r, number)
-        if ours.is_floating_point():
+    largest = (3.4028235e38, -3.4028235e38) if dtype == "float32" and name != "div" else ()
+    for number in (1e39, -1e39, *largest):
+        ours, theirs = _beside(nt, name, t, number), _beside(torch, name, r, number)
+        if theirs.is_floating_point():
             ours, theirs = ours.to("float32"), theirs.float()
-        np.testing.assert_array_equal(ours.cpu().numpy(), theirs.contiguous().numpy(), err_msg=f"{number}")
+        np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy(), err_msg=f"{number}")
+
+
+def test_a_number_past_fp32_beside_doubles_stays_itself():
+    _is(nt.mul(_t([2.0], "float64"), 1e39), [2e39], DType.float64)
+    _is(nt.div(_t([2e39], "float64"), 1e39), [2.0], DType.float64)
