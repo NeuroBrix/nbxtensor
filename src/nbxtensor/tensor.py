@@ -459,11 +459,13 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
     )
 
 
-def _number_for(dtype: DType, value, beyond_a_half_is_inf: bool = False):
+def _number_for(dtype: DType, value, taken_as: str = "fill"):
     """The Python or NumPy number `value` as an element of `dtype` holds it, by torch's rules: a boolean says "not zero",
-    an integer drops the fraction, a real takes the real part of a complex with no imaginary part. A value the dtype
-    cannot hold is refused by name, as torch does; `beyond_a_half_is_inf`: a write by index stores the nearest half,
-    an infinity past its range. Anything that is not a number is a TypeError naming its type."""
+    an integer drops the fraction, a real takes the real part of a complex with no imaginary part. What a value past the
+    dtype's range becomes is the rule of the call that takes it (`taken_as`): "fill" (`fill_`, `full`) refuses it by
+    name; "element" (a write by index, `where`) stores the nearest half, an infinity past its range, and refuses it in
+    every other dtype; "operand" (an element-wise op) makes it an infinity in every real dtype and keeps the low bits of
+    a whole number. Anything that is not a number is a TypeError naming its type."""
     if type(value) not in (float, int, bool, complex):
         import numpy as np
         if isinstance(value, np.bool_):
@@ -482,7 +484,7 @@ def _number_for(dtype: DType, value, beyond_a_half_is_inf: bool = False):
     if dtype in _COMPLEX_DTYPES:
         part = DType.float64 if dtype == DType.complex128 else DType.float32
         value = value if isinstance(value, complex) else complex(value, 0.0)
-        return complex(_number_for(part, value.real), _number_for(part, value.imag))
+        return complex(_number_for(part, value.real, taken_as), _number_for(part, value.imag, taken_as))
     refused = f"{value!r} cannot be written into a {dtype.name} tensor without overflow"
     if isinstance(value, complex):
         if value.imag != 0:
@@ -491,6 +493,10 @@ def _number_for(dtype: DType, value, beyond_a_half_is_inf: bool = False):
     if dtype not in _FLOATING_DTYPES:
         bits = 8 * dtype_size(dtype)
         low, high = (0, 2 ** bits - 1) if dtype == DType.uint8 else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
+        if taken_as == "operand" and isinstance(value, int):
+            if not -2 ** 63 <= value < 2 ** 63:              # no element of an integer tensor: refused, not wrapped
+                raise OverflowError(refused)
+            return (int(value) - low) % 2 ** bits + low
         if isinstance(value, float):
             if not math.isfinite(value) or value < low or int(value) > high:
                 raise RuntimeError(refused)
@@ -506,8 +512,10 @@ def _number_for(dtype: DType, value, beyond_a_half_is_inf: bool = False):
     if not math.isfinite(value) or size == 8:
         return value
     if abs(value) > finite_max(dtype):
-        if size == 2 and beyond_a_half_is_inf:
+        if size == 2 and taken_as != "fill":
             return _host_element(dtype, value).item()        # the nearest half: an infinity, or the largest finite one
+        if taken_as == "operand":
+            return math.copysign(math.inf, value)
         raise RuntimeError(refused)
     return int(given) if isinstance(given, int) and abs(given) < 2 ** 63 else value      # whole: one rounding, on the card
 
@@ -535,9 +543,9 @@ def _halves(t: 'Tensor') -> list:
             for half in (0, 1)]
 
 
-def _fill_number(t: 'Tensor', value, beyond_a_half_is_inf: bool = False) -> 'Tensor':
+def _fill_number(t: 'Tensor', value, taken_as: str = "fill") -> 'Tensor':
     """Every element of `t` (host or device, any strides) set to the number `value`, converted by `_number_for`."""
-    number = _number_for(t._dtype, value, beyond_a_half_is_inf)
+    number = _number_for(t._dtype, value, taken_as)
     if t._nbytes == 0:
         return t
     if t._device == 'cpu':
@@ -1693,7 +1701,7 @@ class Tensor(_TensorBase):
         """
         dst = self[key]
         if not isinstance(value, Tensor):
-            _fill_number(dst, value, beyond_a_half_is_inf=True)
+            _fill_number(dst, value, "element")
         else:
             if dst._device == 'cpu' and value._device == 'cpu':
                 _copy_nd_cpu(value, dst)

@@ -343,6 +343,15 @@ def card():
     capabilities._BACKEND_HAS_FP64 = held
 
 
+OPERANDS = {"float": (0.1, -1.0, 65519.0, 65520.0, 1e5, -1e5, 3.4e38, -3.4028234663852886e38, 1e39, -1e39, float("inf"),
+                      float("nan"), 2 ** 40, 300),
+            "int": (7, -1, 127, 128, 255, 256, 300, -300, 2 ** 31, 2 ** 40, -2 ** 40, 2 ** 63 - 1, -2 ** 63)}
+
+
+def _operands(dtype):
+    return OPERANDS["float" if "float" in dtype else "int"]
+
+
 def _on_a_card(dtype):
     from nbxtensor.backend.capabilities import backend_has_fp64
     if dtype in ("float64", "complex128") and not backend_has_fp64():
@@ -439,6 +448,16 @@ def test_a_number_is_written_where_the_index_says_and_nowhere_else(number, dtype
     assert np.array_equal(t.numpy(), expected)
 
 
+@pytest.mark.parametrize("number", [np.int64(200), np.int16(-3), np.uint8(255), np.int32(70000)])
+@pytest.mark.parametrize("dtype", ["int32", "int64", "float32", "float64"])
+def test_a_numpy_whole_number_is_written_whole(number, dtype, monkeypatch):
+    forbid_the_device(monkeypatch)
+    t = Tensor.from_numpy(np.zeros(3, dtype=dtype), device="cpu")
+    t[1:] = number
+    t[:1].fill_(number)
+    assert t.numpy().tolist() == [int(number)] * 3
+
+
 @pytest.mark.parametrize("wrong", ["a", None, [1.0], (1, 2), np.array([1.0, 2.0]), object()])
 def test_what_is_no_number_and_no_tensor_is_refused_with_its_type(wrong, monkeypatch):
     forbid_the_device(monkeypatch)
@@ -472,6 +491,103 @@ def test_item_reads_the_element_of_every_dtype(dtype, at, request):
     assert got == number and type(got) is type(number)
 
 
+@pytest.mark.parametrize("dtype", [d for d in DTYPES if d.startswith(("float", "bfloat", "int", "uint"))])
+def test_a_number_an_operation_takes_is_torch_s(dtype):
+    """The element a number is as an operand: an infinity past a real dtype's range, the low bits of a whole number."""
+    torch = pytest.importorskip("torch")
+    from nbxtensor.tensor import _number_for
+    zeros = torch.zeros(1, dtype=getattr(torch, dtype))
+    for number in _operands(dtype):
+        want = (number - zeros).item()
+        got = _number_for(DType[dtype], number, "operand")
+        got = torch.tensor([got], dtype=zeros.dtype).item()
+        assert got == want or (got != got and want != want), (number, got, want)
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int64"])
+def test_a_whole_number_no_integer_tensor_holds_is_refused_and_not_wrapped(dtype):
+    """Past 64 bits a number is no element whose low bits could be read: `2**70 - booleans` is an error, not -1."""
+    from nbxtensor.tensor import _number_for
+    for number in (2 ** 63, -2 ** 63 - 1, 2 ** 70):
+        with pytest.raises(OverflowError, match=dtype):
+            _number_for(DType[dtype], number, "operand")
+    low = _number_for(DType[dtype], -2 ** 63, "operand")
+    assert low == (-2 ** 63 if dtype == "int64" else 0)
+
+
+def test_each_part_of_a_complex_operand_past_the_range_is_an_infinity():
+    from nbxtensor.tensor import _number_for
+    assert _number_for(DType.complex64, complex(1e39, -1e39), "operand") == complex(float("inf"), float("-inf"))
+    with pytest.raises(RuntimeError, match="complex64|float32"):
+        _number_for(DType.complex64, complex(1e39, 0.0))
+
+
+def _pair(dtype, values):
+    """The same values on the card, ours and torch's (on the host: a CPU's arithmetic is the reference)."""
+    import torch
+    host = np.array(values, dtype=np.float32 if "float" in dtype else dtype)
+    return Tensor.from_numpy(host, device=0).to(dtype), torch.from_numpy(host).to(getattr(torch, dtype))
+
+
+def _same(ours, theirs):
+    import torch
+    name = ours.nbx_dtype.name.rstrip("_")
+    assert name == str(theirs.dtype).rpartition(".")[2]
+    ours, theirs = (ours.to("float32"), theirs.to(torch.float32)) if name == "bfloat16" else (ours, theirs)
+    return np.array_equal(ours.numpy(), theirs.numpy(), equal_nan=ours.is_floating_point())
+
+
+@pytest.mark.parametrize("dtype", [d for d in DTYPES if not d.startswith("complex")])
+def test_where_beside_a_number_is_torch_s(dtype, card):
+    """An infinity past a half's range, a refusal past every other's; a whole number beside booleans is an int64."""
+    torch = pytest.importorskip("torch")
+    from nbxtensor._impl.ops.index_wrappers import where_wrapper
+    _on_a_card(dtype)
+    t, r = _pair(dtype, [1, 0, 1, 1])
+    here = np.array([True, False, True, False])
+    c, d = Tensor.from_numpy(here, device=0), torch.from_numpy(here)
+    for number in (*_operands(dtype), 2.5, True):
+        for ours, theirs in ((lambda: where_wrapper(c, number, t), lambda: torch.where(d, number, r)),
+                             (lambda: where_wrapper(c, t, number), lambda: torch.where(d, r, number))):
+            try:
+                want = theirs()
+            except RuntimeError:
+                with pytest.raises(RuntimeError, match=dtype):
+                    ours()
+                continue
+            assert _same(ours(), want), number
+
+
+@pytest.mark.parametrize("name", ["sub", "div", "remainder"])
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
+def test_a_first_number_past_the_range_is_an_infinity_as_torch_s(name, dtype, card):
+    """An infinity in the operation, but a quotient that fits a half is the quotient of the number itself."""
+    torch = pytest.importorskip("torch")
+    from nbxtensor import functional
+    t, r = _pair(dtype, [1, 4, -2, 0.5])
+    for number in (1e5, -1e5, 65520.0, -3.4028234663852886e38, 1e39, -1e39, float("inf")):
+        if dtype != "float16" and abs(number) <= 1e5 or dtype == "float32" and abs(number) < 1e39:
+            continue                                         # in range: the operation's own rounding is not this rule
+        want = number / r if name == "div" else getattr(torch, name)(torch.tensor(number), r)
+        assert _same(getattr(functional, name)(number, t), want), number
+
+
+@pytest.mark.parametrize("name", ["sub", "bitwise_and", "bitwise_or"])
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "int32"])
+def test_a_host_element_past_the_range_keeps_its_low_bits_as_torch_s(name, dtype, card):
+    """A 0-d tensor takes the dtype of the tensor beside it; a Python number past it is refused by name (README)."""
+    torch = pytest.importorskip("torch")
+    from nbxtensor._impl.ops import elementwise_wrappers as W
+    ours = getattr(W, name if name == "sub" else name + "_wrapper")
+    t, r = _pair(dtype, [1, 3, 100, 45])
+    for number in _operands(dtype):
+        element = np.array(number, dtype=np.int64)
+        assert _same(ours(Tensor.from_numpy(element, device="cpu"), t),
+                     getattr(torch, name)(torch.from_numpy(element), r)), number
+    with pytest.raises(OverflowError, match=dtype):
+        ours(2 ** 40, t)
+
+
 @pytest.mark.parametrize("name, torch_name", [("logical_and_wrapper", "logical_and"), ("logical_or_wrapper", "logical_or"),
                                               ("logical_xor_wrapper", "logical_xor")])
 @pytest.mark.parametrize("scalar", [0, 0.5, 300, -1, True])
@@ -489,6 +605,23 @@ def test_the_unwritten_mark_of_a_selection_fits_every_dtype(dtype, monkeypatch):
     a = np.array([[0, 1, 0], [1, 1, 0]], dtype=dtype)
     got = index_select_wrapper(Tensor.from_numpy(a, device=0), 1, Tensor.from_numpy(np.array([2, 1]), device=0))
     assert np.array_equal(got.numpy(), a[:, [2, 1]])
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "bool", "int32", "float16"])
+def test_the_unwritten_entries_of_a_selection_are_counted(dtype, monkeypatch, caplog):
+    """A selection whose kernel writes nothing leaves its mark everywhere, booleans included."""
+    from nbxtensor._impl.ops import index_wrappers
+    monkeypatch.setenv("NBX_INDEX_SELECT_SENTINEL", "1")
+
+    class Nothing:
+        def __getitem__(self, grid):
+            return lambda *args, **kwargs: None
+    monkeypatch.setattr(index_wrappers, "index_select_kernel", Nothing())
+    a = np.array([[0, 1, 0], [1, 1, 0]], dtype=dtype)
+    with caplog.at_level("DEBUG", logger=index_wrappers._log.name):
+        index_wrappers.index_select_wrapper(Tensor.from_numpy(a, device=0), 1,
+                                            Tensor.from_numpy(np.array([2, 1]), device=0))
+    assert "4/4 output elements UNWRITTEN" in caplog.text
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
