@@ -1,5 +1,5 @@
-"""The float64 references of a row-wise family (softmax, row norm, group norm) on row windows are held one at a time,
-computed when their window is measured, and a comparison takes its float64 copies a chunk at a time. Held together, with
+"""Where the host has no room to keep them (`_host_has_room`, pinned here), the float64 references of a row-wise family
+(softmax, row norm, group norm) on row windows are held one at a time, computed when their window is measured, and a comparison takes its float64 copies a chunk at a time. Held together, with
 whole-length copies, they kept a 16 777 216 x 128 row norm out of an 18 GB Mac's certified tables: Sana 4K's decoder
 then swept it at its first launch (2026-12-22).
 
@@ -36,7 +36,8 @@ def _whole(out, ref) -> float:
     return float(np.abs(x[finite] - y[finite]).max() / scale)
 
 
-def test_one_reference_is_alive_at_a_time():
+def test_one_reference_is_alive_at_a_time(monkeypatch):
+    monkeypatch.setattr(F, "_host_has_room", lambda more: False)
     alive, most = [], []
 
     class Reference(np.ndarray):
@@ -95,6 +96,7 @@ def test_a_comparison_by_chunks_is_the_whole_comparison(monkeypatch, chunk):
 
 
 def test_measuring_a_windowed_row_norm_holds_less_than_its_three_references(monkeypatch):
+    monkeypatch.setattr(F, "_host_has_room", lambda more: False)
     monkeypatch.setattr(F, "ORACLE_MAX_MACS", 48_000_000)
     x = np.random.default_rng(7).standard_normal((60_000, 128)).astype(np.float32)
     oracle = F.rownorm_oracle(x, np.ones(128, dtype=np.float32), None, False)()

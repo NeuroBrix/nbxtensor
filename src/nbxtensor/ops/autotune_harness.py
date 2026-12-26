@@ -821,8 +821,8 @@ def _row_norm(k):
 def _residual_rms_norm(k):
     """The fused residual add + RMS norm through its wrapper (`fused_residual_rms_norm`) at the wrapper's own epsilon:
     x, residual, weight and output at the key's dtypes; the reference is the norm of their sum as the kernel forms it: the
-    operands widened to float32 and added there (`F.sum_in_fp32`), whatever the dtypes and the saturating cast of the
-    output, which only act after the norm."""
+    operands widened to float32 and added there (`F.sum_in_fp32`, on the rows the reference reads), whatever the dtypes
+    and the saturating cast of the output, which only act after the norm."""
     from nbxtensor.dtype import parse_dtype
     from nbxtensor.fused_ops import fused_residual_rms_norm
     has_w, x_dt = bool(k.key[2]), k.d(0, "fp32")
@@ -834,8 +834,8 @@ def _residual_rms_norm(k):
     w = k.arr((feat,), w_dt) if has_w else None
     oracle = None
     if k.values:
-        summed = F.sum_in_fp32(x, r)
-        oracle = F.rownorm_oracle(F.oracle_rows(summed), w, None, False, round_to=w_dt if w_dt in ("fp16", "bf16") else None)
+        oracle = F.rownorm_oracle(F.oracle_rows(x, added=r), w, None, False,
+                                  round_to=w_dt if w_dt in ("fp16", "bf16") else None)
     xd, rd, wd = upload(x), upload(r), (upload(w) if has_w else None)
     del x, r
     return (lambda: fused_residual_rms_norm(xd, rd, wd, out_dtype=parse_dtype(o_dt))[0]), oracle, "out_ptr"
