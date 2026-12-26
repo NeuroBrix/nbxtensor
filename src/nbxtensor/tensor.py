@@ -82,12 +82,20 @@ def _get_tl_dtype(nbx_dtype: DType):
             DType.int64: tl.int64,
             DType.uint8: tl.uint8,
             DType.bool_: tl.uint8,  # bool stored as uint8 (same as PyTorch)
+            # a complex element is a pair of floats and a kernel only ever sees the pair: the type of one of its floats
+            DType.complex64: tl.float32,
+            DType.complex128: tl.float64,
         }
     result = _TL_DTYPE_MAP.get(nbx_dtype)
     if result is None:
-        import triton.language as tl
-        return tl.float32
+        raise TypeError(f"no Triton type corresponds to the library dtype {nbx_dtype!r}")
     return result
+
+
+def _cast_before_a_store(src: DType, dst: DType) -> bool:
+    """Whether a source of dtype `src` is cast before it is written into a `dst` of another dtype: a complex element is
+    a pair the copy kernel does not convert, and a boolean says "not zero", which a store into its byte does not."""
+    return src in _COMPLEX_DTYPES or dst in _COMPLEX_DTYPES or dst == DType.bool_
 
 
 # ============================================================================
@@ -1609,8 +1617,9 @@ class Tensor(_TensorBase):
                 _copy_nd_cpu(value, dst)
                 return
             # Dtype guard: a complex source is cast first (the nd copy kernel
-            # is real-only); a real source is converted on the copy's store.
-            if value._dtype != dst._dtype and (value.is_complex() or dst.is_complex()):
+            # is real-only), so is a source written into a boolean; any other
+            # real source is converted on the copy's store.
+            if value._dtype != dst._dtype and _cast_before_a_store(value._dtype, dst._dtype):
                 value = value.to(dst._dtype)
             # Device guard: transfer source to destination device
             if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
@@ -1746,10 +1755,10 @@ class Tensor(_TensorBase):
             # s3gen prompt-feat copy: fp16 src 50240 B into fp32 dst 100480 B).
             # Cast to self's dtype first, then contiguous-pack the source so the
             # flat copy of self._nbytes bytes is well-defined.
-            if src.dtype != self.dtype and (src.is_complex() or self.is_complex()):
-                src = src.to(self.dtype)
+            if src._dtype != self._dtype and _cast_before_a_store(src._dtype, self._dtype):
+                src = src.to(self._dtype)
             if not (src.is_contiguous() and self.is_contiguous()
-                    and src.dtype == self.dtype
+                    and src._dtype == self._dtype
                     and tuple(src._shape) == tuple(self._shape)) and not self.is_complex():
                 # Strides on either side, a dtype to convert, or a source to
                 # broadcast: one launch, the source read in place.
@@ -1915,6 +1924,10 @@ class Tensor(_TensorBase):
             # a complex element is a pair of floats: the pair is cast, the kernel never sees a complex pointer
             part = DType.float64 if target == DType.complex128 else DType.float32
             return self.view_as_real().to(part).view_as_complex()
+        if target == DType.bool_:
+            # a boolean says "not zero": a store into its byte would truncate 0.5 and 256 to 0
+            from nbxtensor._impl.ops.elementwise_wrappers import ne
+            return ne(self, 0)
         # Cast via Triton copy kernel (tl.store auto-converts dtype).
         # Downcasts from wider floats to float16 use the PROTECTED
         # conversion (clamp finite values to ±65504) - the triton mirror

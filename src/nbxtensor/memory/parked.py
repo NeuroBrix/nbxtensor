@@ -24,7 +24,7 @@ class ParkedTensor:
     returns the tensor on the device it came from (a host tensor comes back as it is), ONCE: a second upload is
     refused by name, never a stale copy."""
 
-    __slots__ = ("_host", "shape", "dtype", "_device")
+    __slots__ = ("_host", "shape", "dtype", "nbx_dtype", "_device")
     #: the device bytes it holds: none
     _nbytes = 0
 
@@ -34,6 +34,7 @@ class ParkedTensor:
         self._device: Optional[int] = getattr(t, "_device_idx", 0) if on_device else None
         self.shape: Tuple[int, ...] = tuple(t.shape)
         self.dtype = t.dtype
+        self.nbx_dtype = t.nbx_dtype
 
     def nbytes(self) -> int:
         """The device bytes it holds: none."""

@@ -8,7 +8,7 @@ from nbxtensor.dtype import DType
 class _FakeTensor:
     def __init__(self, shape, dtype=DType.float16, device="cuda:0", stride_override=None, tag=None):
         self.shape = tuple(shape)
-        self.dtype = dtype
+        self.dtype = self.nbx_dtype = dtype
         self.device = device
         self._stride_override = tuple(stride_override) if stride_override is not None else None
         self.tag = tag

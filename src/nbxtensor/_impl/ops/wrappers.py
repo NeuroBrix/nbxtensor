@@ -717,7 +717,7 @@ def _nbx_to_numpy(t):
         DType.int32:   np.int32,
         DType.int64:   np.int64,
     }
-    dt = t.dtype
+    dt = t.nbx_dtype
     if dt == DType.bfloat16:
         t = t.to(DType.float32)
         dt = DType.float32
@@ -740,6 +740,12 @@ def refuse_generator(op: str, generator) -> None:
     """A generator given to a drawing operation is refused: the library draws from its own seeded stream."""
     if generator is not None:
         refuse_argument(op, "generator", generator, "the library draws from its own stream (nbxtensor.manual_seed)")
+
+
+def _refuse_a_boolean(op: str, x) -> None:
+    """A mean, a spread or a norm of booleans is not a boolean: refused by name, as `aten` does."""
+    if x._dtype == DType.bool_:
+        raise TypeError(f"{op}: the tensor holds bool and the answer is a fraction; cast it to a floating dtype first")
 
 
 def _reduction_dtype(op, dtype):

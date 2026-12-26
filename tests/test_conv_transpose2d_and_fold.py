@@ -76,7 +76,7 @@ class _FakeTensor:
             self._strides = tuple(reversed(s))
         else:
             self._strides = tuple(strides)
-        self.dtype = dtype
+        self.dtype = self.nbx_dtype = dtype
         self.device = "cuda:0"
         self.squeezed = False
 
