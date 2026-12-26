@@ -144,6 +144,7 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
     if (
         _op is _ORIG_NN_OP
         and isinstance(input, _NATIVE.NativeTensorBase)
+        and input._device != "cpu"                  # a host tensor goes to the op, whose own refusals come first
         and _alloc.DeviceAllocator._interceptor is None
         and _alloc.DeviceAllocator._pool_enabled
         and _alloc.DeviceAllocator._pool_enabled_init

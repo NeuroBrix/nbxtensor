@@ -52,7 +52,6 @@ __all__ = [
     "CudaCompiledKernel", "driver", "driver_identity",
 ]
 
-_COMPUTE_CACHE_KEY = None
 _DEVICE_ALLOCATOR = None
 
 import numpy as np
@@ -1866,11 +1865,8 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     (`compile_bound.precompile`): one that does not end is refused by name, never a hang of the main process, and this
     compile is then a hit of Triton's disk cache. A hit costs nothing more.
     """
-    global _COMPUTE_CACHE_KEY, _DEVICE_ALLOCATOR
+    global _DEVICE_ALLOCATOR
     _triton_floor.ensure()              # the installed Triton against the declared floor, once; refused by name
-    if _COMPUTE_CACHE_KEY is None:
-        from triton.runtime.jit import compute_cache_key as _cck
-        _COMPUTE_CACHE_KEY = _cck
     kernel_cache, key_cache, backend = _binder(kernel)
     asked_args, asked_kwargs = args, kwargs
     kwargs, bound_args, specialization, options = _bind(kernel, args, kwargs)
@@ -1885,7 +1881,10 @@ def prepare(kernel, args, kwargs) -> Tuple[_Prepared, Dict[str, Any]]:
     if prep is not None:
         return prep, bound_args
     asked = dict(options)                 # the launch's own options: `_pack_args` below replaces `options`
-    key = (_COMPUTE_CACHE_KEY(key_cache, specialization, options), dev)
+    # read at the miss, never kept: a function kept from the process's first launch outlives whatever stood in for it,
+    # and one answer for two specialisations launches the binary of the first for the second
+    from triton.runtime.jit import compute_cache_key
+    key = (compute_cache_key(key_cache, specialization, options), dev)
     prep = kernel_cache.get(key)
     if prep is None:
         drv = active_driver()

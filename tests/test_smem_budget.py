@@ -51,18 +51,8 @@ def _vendor_file(path):
     return device_files.read(p.parent.name, p.stem)
 
 
-@pytest.fixture(autouse=True)
-def _the_library_profile_is_left_as_found():
-    """A test here that resolves a capability under a patched launcher target (`arch_smem_budget`) leaves the library's
-    `_ACTIVE_PROFILE` on the last profile it resolved: `test_capability_resolution_covers_more_than_three_cards` ended
-    on Blackwell, and every later test in the same process read Blackwell's figures.
-    The profile is restored in place, on the object the test found."""
-    from nbxtensor._impl.ops import _configs
-    held = _configs._ACTIVE_PROFILE
-    saved = dict(held)
-    yield
-    held.clear()
-    held.update(saved)
+pytestmark = pytest.mark.usefixtures("device_profile_comes_back")
+
 
 def _budget(vendor: str, arch: str) -> int:
     cfg = device_files.read(vendor, arch)

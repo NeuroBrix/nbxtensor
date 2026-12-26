@@ -112,8 +112,11 @@ def test_random_mt_randn_remains_callable_after_generator_and_rng_stream():
 
     _ = R.Generator(42)
     R.set_run_seed(7)
-    assert callable(R.mt_randn)
-    out = R.mt_randn(42, (2, 4))
+    try:
+        assert callable(R.mt_randn)
+        out = R.mt_randn(42, (2, 4))
+    finally:
+        R.set_run_seed(None)  # the seed is the whole process's: a later draw must not find it
     assert out.shape == (2, 4)
 
 

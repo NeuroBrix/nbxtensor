@@ -2,6 +2,7 @@
 two shapes: they were joined all the same, the first one's sizes taken for the others', and the answer held memory no
 tensor had written. What each case answers is PyTorch 2.14's, whose own function is run beside when it is installed. The
 rule itself (`tensor._joined`) reads shapes and types alone: its cells need no card."""
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,9 +22,10 @@ card = pytest.mark.skipif(not D.available(), reason="a device runs the copy kern
 HELD = np.zeros(64, np.int64)
 
 
-def _t(*shape, dtype=DType.float32):
-    """A host tensor over bytes of this file: no device is needed to be refused."""
-    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), dtype, "cpu", owns_data=False)
+def _t(*shape, dtype=DType.float32, on="cpu"):
+    """A host tensor over bytes of this file: no device is needed to be refused. `on="cuda"` names the device, the only
+    tensors the short path takes; its bytes are never read by the cells that ask it."""
+    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), dtype, on, owns_data=False)
 
 
 @ENTRIES
@@ -58,21 +60,43 @@ def test_a_stack_of_two_shapes_is_refused():
 @pytest.fixture(params=[("nvidia", 0), ("amd", 1), ("intel", 2), ("apple", -1), ("processor", -1)], ids=lambda p: p[0])
 def maker(request, monkeypatch):
     """`nt.cat` as it goes on this maker's device, its launcher and its encoder replaced: a native copy that answered
-    would be sent to no driver."""
+    would be sent to no driver. The short path is open only once the process's memory pool is, which a file run alone
+    never opened: it is opened here, so the cells take the short path whatever ran before them. The value holds
+    the native copies asked, and those this maker's join along `dim` asks."""
     name, code = request.param
     creation._init_fast()
-    for attribute, value in (("_IS_METAL_CAT", name == "apple"), ("_CAT_BACKEND_CODE", code),
-                             ("_CAT_METAL_RT", SimpleNamespace(fast_encoder_ptr=lambda kind: 1)),
-                             ("_launcher", SimpleNamespace(_BUILD=None, _RECORDER=None, _stream=lambda: 0, _ze_cmd_list=lambda stream: 0,
-                                                           _fast_op_stream=lambda: (0, None), record_op_plan=lambda *a: a[-1]()))):
+    launcher = SimpleNamespace(_BUILD=None, _RECORDER=None, _stream=lambda: 0, _ze_cmd_list=lambda stream: 1,
+                               _fast_op_stream=lambda: (0, None), record_op_plan=lambda *a: a[-1]())
+    for attribute, value in (("_IS_METAL_CAT", name == "apple"), ("_CAT_BACKEND_CODE", code), ("_launcher", launcher),
+                             ("_CAT_METAL_RT", SimpleNamespace(fast_encoder_ptr=lambda kind: 1))):
         monkeypatch.setattr(creation, attribute, value)
+    pool = creation._DA
+    for owner, attribute, value in ((pool, "_interceptor", None), (pool, "_pool_enabled", True),
+                                    (pool, "_pool_enabled_init", True), (pool._POOL, "ranges", {}),
+                                    (creation._alloc, "_MALLOC_TRACE_FILE", None)):
+        monkeypatch.setattr(owner, attribute, value)
+    asked, native = [], creation._NATIVE
+
+    def copy(entry):
+        def ask(*args):
+            asked.append(entry)
+            # the Metal copy is built on macOS alone: elsewhere it is stood in by the answer the rule waits for
+            return None if entry.startswith("metal_") and sys.platform != "darwin" else getattr(native, entry)(*args)
+        return ask
+
+    copies = {entry: copy(entry) for entry in ("metal_op_cat_dim0_fast", "op_cat_dim0_memcpy_fast", "op_cat_fast")}
+    monkeypatch.setattr(creation, "_NATIVE", SimpleNamespace(NativeTensorBase=native.NativeTensorBase, **copies))
+    along_the_first = {"apple": ["metal_op_cat_dim0_fast"], "processor": []}.get(name, ["op_cat_dim0_memcpy_fast"])
+    return SimpleNamespace(asked=asked, expected=lambda dim: (along_the_first if dim == 0 else []) + ["op_cat_fast"])
 
 
 @pytest.mark.parametrize("shapes, dim", [(((1, 3, 8), (2, 1, 8)), 1), (((2, 3), (2, 4)), 0), (((2, 3), (2, 3), (2, 3, 1)), 0)])
 def test_the_short_path_of_every_maker_leaves_the_refusal_to_the_rule(maker, shapes, dim):
-    for join in (nt.cat, nt.concat):
-        with pytest.raises(ValueError, match="does not fit"):
-            join([_t(*shape) for shape in shapes], dim)
+    with pytest.raises(ValueError, match="does not fit"):
+        nt.cat([_t(*shape, on="cuda") for shape in shapes], dim)
+    assert maker.asked == maker.expected(dim), "the short path was not the one taken"
+    with pytest.raises(ValueError, match="does not fit"):
+        nt.concat([_t(*shape, on="cuda") for shape in shapes], dim)
 
 
 @pytest.mark.parametrize("dim", [0, 1])
@@ -80,7 +104,8 @@ def test_the_short_path_of_every_maker_leaves_two_kinds_to_the_rule(maker, monke
     ruled = lambda name: lambda tensors, dim: name
     monkeypatch.setattr(creation, "_op", ruled)
     monkeypatch.setattr(creation, "_ORIG_OP", ruled)
-    assert nt.cat([_t(2, 3, dtype=DType.int64), _t(2, 3)], dim) == "cat"
+    assert nt.cat([_t(2, 3, dtype=DType.int64, on="cuda"), _t(2, 3, on="cuda")], dim) == "cat"
+    assert maker.asked == maker.expected(dim), "the short path was not the one taken"
 
 
 @pytest.mark.parametrize("shapes, dim, shape", [

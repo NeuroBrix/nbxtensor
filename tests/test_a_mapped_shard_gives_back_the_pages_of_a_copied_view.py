@@ -9,6 +9,8 @@ anything.
 from __future__ import annotations
 
 import mmap
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -234,12 +236,15 @@ def test_advise_no_cache_uses_posix_fadvise_on_linux_and_refuses_access_copy_mma
 
 
 def test_advise_no_cache_is_exported_from_nbxtensor_io_without_torch():
-    import sys
     from nbxtensor.io import ShardMaps, advise_no_cache
 
     assert ShardMaps is MS.ShardMaps
     assert advise_no_cache is MS.advise_no_cache
-    assert "torch" not in sys.modules
+    # What this import brings is read in a process of its own: in this one, any test may have imported torch before.
+    seen = subprocess.run([sys.executable, "-c", "import sys; from nbxtensor.io import ShardMaps, advise_no_cache; "
+                                                 "print('nbxtensor.io' in sys.modules, 'torch' in sys.modules)"],
+                          capture_output=True, text=True)
+    assert seen.stdout.split() == ["True", "False"], seen.stderr
 
 
 def test_shard_maps_one_shot_give_back_forget_releases_spans_and_pops_on_error(tmp_path, monkeypatch):
