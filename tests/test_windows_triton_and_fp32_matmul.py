@@ -151,9 +151,12 @@ def _device():
     nbx = pytest.importorskip("nbxtensor")
     from nbxtensor import device as D
     try:
-        return nbx, D.Device.default()
+        dev = D.Device.default()
     except Exception:
         pytest.skip("a device is required")
+    if dev.kind == "cpu":
+        pytest.skip("a device is required")
+    return nbx, dev
 
 
 @pytest.mark.parametrize("tf32", [True, False])

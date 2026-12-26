@@ -11,9 +11,10 @@ from __future__ import annotations
 COMPUTES = frozenset("""
     add.scalar_dev argmin atan2 atan2.atan atan2.unit celu.forward copy cummax.scan_part_max
     cummin.scan_part_min cumsum.scan_part_sum cumsum.scan_part_sum_abc div.scalar_dev elu.forward
-    floor.round_forward floor.round_half_even gelu.forward glu.forward log10.forward log_sigmoid.forward
-    max_reduce min_reduce mish.forward mul.scalar_dev pow.forward remainder.forward remainder.scalar
-    rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward tanh.forward trace
+    floor.round_forward floor.round_half_even floor_divide.of_floats floor_divide.scalar gelu.forward glu.forward
+    log10.forward log_sigmoid.forward max_reduce min_reduce mish.forward mul.scalar_dev pow.forward remainder.forward remainder.of_floats
+    remainder.scalar rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward tanh.forward trace
+    trunc_divide.scalar
 """.split())
 
 REFUSES = frozenset("""

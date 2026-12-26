@@ -7,7 +7,7 @@ from typing import Optional, Sequence
 
 from nbxtensor.device import Device as _Device
 from nbxtensor.dtype.nbx_dtype import DType as _DType
-from nbxtensor.functional._door import _dtype, _is_cpu_device, _op, _placement, _refuse
+from nbxtensor.functional._door import _dtype, _host_or_placement, _op, _placement, _refuse
 
 _ORIG_OP = _op
 _FAST_INIT = False
@@ -89,7 +89,7 @@ def tensor(data, dtype=None, device=None):
         _TENSOR_CLS = tensor_cls
     if isinstance(data, tensor_cls):
         raise TypeError("nbxtensor.tensor: data is already a Tensor; .clone() copies it, .to(dtype) casts it")
-    where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.tensor")
+    where = _host_or_placement(device, "nbxtensor.tensor")
     want = _dtype(dtype)
     if isinstance(data, np.ndarray):
         # CPU tensors share host memory, so copy on CPU; GPU tensors already copy via H2D memcpy.
@@ -125,18 +125,18 @@ def from_numpy(arr, device=None, dtype=None):
     When `device="cpu"`, shares memory with `arr` (when contiguous) without requiring a GPU runtime;
     unlike `nbxtensor.tensor(..., device="cpu")`, which always copies."""
     from nbxtensor.tensor import Tensor
-    where = _Device("cpu", 0) if _is_cpu_device(device) else _placement(device, "nbxtensor.from_numpy")
+    where = _host_or_placement(device, "nbxtensor.from_numpy")
     return Tensor.from_numpy(arr, dtype=dtype, device=where)
 
 
 def zeros(*size, dtype=None, device=None):
     """A tensor of `size` (ints, or one sequence of them) filled with 0, float32 unless `dtype` is given (op `zeros`)."""
-    return _op("zeros")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.zeros"))
+    return _op("zeros")(_size(size), dtype=_dtype(dtype), device=_host_or_placement(device, "nbxtensor.zeros"))
 
 
 def ones(*size, dtype=None, device=None):
     """A tensor of `size` filled with 1, float32 unless `dtype` is given (op `ones`)."""
-    return _op("ones")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.ones"))
+    return _op("ones")(_size(size), dtype=_dtype(dtype), device=_host_or_placement(device, "nbxtensor.ones"))
 
 
 def empty(*size, dtype=None, device=None):
@@ -165,7 +165,7 @@ def empty(*size, dtype=None, device=None):
                     return res
             shape = size[0] if (len(size) == 1 and type(size[0]) is tuple) else _size(size)
             return _nt_mod.empty(shape, dtype, device)
-        if type(device) is _Device:
+        if type(device) is _Device and device.kind != "cpu":
             gk = _GPU_KIND
             if gk is None:
                 gk = _rt.gpu_backend()
@@ -190,14 +190,14 @@ def empty(*size, dtype=None, device=None):
                     if res is not None:
                         return res
                 return _nt_mod.empty(shape, dtype, device)
-    return _op("empty")(_size(size), dtype=_dtype(dtype), device=_placement(device, "nbxtensor.empty"))
+    return _op("empty")(_size(size), dtype=_dtype(dtype), device=_host_or_placement(device, "nbxtensor.empty"))
 
 
 def full(size, fill_value, dtype=None, device=None):
     """A tensor of `size` filled with `fill_value` (op `full`); without `dtype`, torch's dtype of the value (bool ->
     bool, int -> int64, float -> float32)."""
     want = _scalar_dtype(fill_value) if dtype is None else _dtype(dtype)   # float16 is DType 0: never `or`
-    return _op("full")(_size((size,)), fill_value, dtype=want, device=_placement(device, "nbxtensor.full"))
+    return _op("full")(_size((size,)), fill_value, dtype=want, device=_host_or_placement(device, "nbxtensor.full"))
 
 
 def arange(start, end=None, step=1, dtype=None, device=None):
@@ -385,7 +385,7 @@ def _size(size) -> tuple:
 def _like(door: str, input, fill, dtype, layout, device, requires_grad, memory_format):
     _refuse(door, layout=layout, requires_grad=requires_grad, memory_format=memory_format)
     args = (input,) if fill is None else (input, fill)
-    return _op(door)(*args, dtype=_dtype(dtype), device=_placement(device, f"nbxtensor.{door}"))
+    return _op(door)(*args, dtype=_dtype(dtype), device=_host_or_placement(device, f"nbxtensor.{door}"))
 
 
 def empty_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=None):

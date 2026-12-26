@@ -249,8 +249,12 @@ def set_device(t):
     Triton" when the pointer lives on a different GPU. Single source of
     truth - imported by wrappers.py, dispatch.py, shape_utils.py,
     triton/weight_loader.py so every kernel-launching module honours
-    the contract.
+    the contract. A tensor of the host is refused by name: its address means
+    nothing to a kernel, and what is allocated beside it is on the host too.
     """
+    if getattr(t, '_device', None) == 'cpu':
+        raise RuntimeError(f"this operation is computed on a device and got a tensor of the host, shape "
+                           f"{tuple(t.shape)}, {t.dtype}: move it with .to(<device>) first")
     if hasattr(t, '_device_idx'):
         _alloc.DeviceAllocator.ensure_launch_device(t._device_idx)
 
