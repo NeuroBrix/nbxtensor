@@ -966,14 +966,35 @@ def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     return _ew.add(out, bias)
 
 
+def _addmm_bias_shape(op, shape, M, N):
+    """The shape the bias of a product [M, N] is read at, for `addmm` and its cost: [N], [1, N] or, at M <= 4, [M, N].
+    One number ([], [1], [1, 1]) or one number per row ([M, 1]) stands for N columns, as `aten::addmm` spreads it: the
+    kernels read N elements of a row, so a narrower bias handed as it is would be read past its end. Any other shape is
+    refused by name."""
+    shape = tuple(int(d) for d in shape)
+    rows, columns = shape[:-1], shape[-1] if shape else 1
+    if len(rows) > 1 or (rows and rows[0] not in (1, M)):
+        raise ValueError(f"{op}: a bias of shape {shape} does not spread over a product [{M}, {N}]: "
+                         f"[N], [1, N] or [M, N], where one column stands for N")
+    if columns not in (1, N):
+        raise ValueError(f"{op}: a bias of shape {shape} has {columns} columns, the product N = {N}")
+    if M > 4 and rows and rows[0] != 1:
+        # The kernel adds ONE bias row [N] to every output row: a per-row bias above the decode rows would be computed
+        # with its first row only. Refused by name, never computed wrong (no catalogue graph forms one: its 10 478
+        # addmm carry a bias [N], read 2026-10-29).
+        raise ValueError(f"{op}: a per-row bias {shape} is served at M <= 4 only (here M = {M}); "
+                         f"the kernel adds one bias row [N] to every row")
+    return (*rows, N)
+
+
 def addmm(bias, a, b, out_dtype=None, *,
           beta: float = 1.0, alpha: float = 1.0, _epilogue: int = 0, contract_half: bool = False) :
     """C = beta * bias + alpha * (A @ B).
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles overflow protection externally.
 
-    Small-M fast path (M <= 4): per-row addmv. Bias is broadcast the same
-    way torch.addmm does: (N,), (1, N), or (M, N).
+    Small-M fast path (M <= 4): per-row addmv. The bias is broadcast as `aten::addmm` does, a per-row one at M <= 4
+    only (`_addmm_bias_shape`).
 
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
     (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) with per-stage rounding
@@ -1023,6 +1044,9 @@ def addmm(bias, a, b, out_dtype=None, *,
         raise AssertionError(
             f"addmm shape mismatch: ({M}, {K}) @ ({K2}, {N}) - the contracted "
             f"dimension differs, {K} against {K2}")
+    spread = _addmm_bias_shape("addmm", bias.shape, M, N)
+    if spread != tuple(bias.shape):
+        bias = bias.expand(spread)              # made dense below, with any other bias of a repeated element
 
     if M <= 4:
         a = a.contiguous()
@@ -1030,24 +1054,11 @@ def addmm(bias, a, b, out_dtype=None, *,
         bt = b.t()
         c = _nt.empty((M, N), device=a.device,
                             dtype=_matmul_out_dtype(a, M, contract_half=contract_half))
-        bias_per_row = (bias.ndim == 2 and bias.shape[0] == M)
-        if bias.ndim == 2 and bias.shape[0] == 1:
-            bias_shared = bias[0]
-        elif bias.ndim == 1:
-            bias_shared = bias
-        else:
-            bias_shared = None
         for i in range(M):
-            br = bias[i] if bias_per_row else bias_shared
+            br = bias if bias.ndim == 1 else bias[i if bias.shape[0] == M else 0]
             c[i] = addmv_wrapper(br, bt, a[i], beta=beta, alpha=alpha, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
 
-    if bias.ndim == 2 and bias.shape[0] != 1:
-        # The kernel adds ONE bias row [N] to every output row: a per-row bias above the decode rows would be computed
-        # with its first row only. Refused by name, never computed wrong (no catalogue graph forms one: its 10 478
-        # addmm carry a bias [N], read 2026-10-29).
-        raise ValueError(f"addmm: a per-row bias {tuple(bias.shape)} is served at M <= 4 only (here M = {M}); "
-                         f"the kernel adds one bias row [N] to every row")
     a = _product_operand(a)
     # A pre-transposed weight is walked by its strides (as mm); only a repeated row
     # or column (stride 0) is materialised, the kernel's tile loads need a real address.
@@ -1063,7 +1074,7 @@ def addmm(bias, a, b, out_dtype=None, *,
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
         bands = [(r, min(r + per, M)) for r in range(0, M, per)]
     m_bucket = _bucket_of(GEMM_ROWS, M)
-    _mu_tile = _gemm_unit_tile(a, b, M, N) if bias.ndim == 1 or (bias.ndim == 2 and bias.shape[0] == 1) else None
+    _mu_tile = _gemm_unit_tile(a, b, M, N)
     for r0, r1 in bands:
         rows = r1 - r0
         a_b = a[r0:r1] if len(bands) > 1 else a
@@ -1499,16 +1510,15 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
 
 
 def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contract_half: bool = False):
-    """`addmm` on `bias` ([N], [1, N] or [M, N]), `a` [..., K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order:
+    """`addmm` on `bias` (`_addmm_bias_shape`), `a` [..., K] and `b` [K, N] (`operand.Spec`s), in the wrapper's order:
     the three operands cast to `launch_keys.addmm_dtypes` (a dense copy each); an `a` of more than two dims made
     contiguous and flattened, the product computed on the flat rows (its view returned); then, at M <= 4, `a` and the
     bias made contiguous, the output [M, N] at `matmul_out_dtype` and per row the GEMV's own output (N for one row) -
     and the whole weight copied when `addmv_wrapper` copies it (`operand_layout.a_few_rows_copy`: a row-major weight,
     not a pre-transposed one nor a single row or column in one run) - each freed once copied into the output's row,
     then an epilogue's output beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row
-    or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias
-    of another shape is refused by name (the wrapper's own rows: shared [N] / [1, N], per-row [M, N] at M <= 4 only, as
-    the wrapper).
+    or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of
+    one column is spread over N (its dense copy counted) and one of another shape refused, by the wrapper's own rule.
     `contract_half`: the store width the caller passes `addmm` (False, the default: conservative)."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
@@ -1543,8 +1553,9 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
         a = C.Spec.contiguous((rows, int(a.shape[-1])), a.dtype)
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
-    if not (len(bias.shape) == 1 or (len(bias.shape) == 2 and int(bias.shape[0]) in (1, M))):
-        raise ValueError(f"addmm_cost: a bias of shape {tuple(bias.shape)} is none of the wrapper's ([N], [1, N], [M, N])")
+    spread = _addmm_bias_shape("addmm_cost", bias.shape, M, N)
+    if spread != tuple(bias.shape):                          # one column stands for N: a step of 0
+        bias = C.Spec(spread, (*bias.strides[:-1], 0), bias.dtype)
     flops = 2 * M * N * K
     if not is_contiguous(a.shape, a.strides):
         a = rebind("a", C.Spec.contiguous(a.shape, a.dtype), "a made contiguous")
@@ -1565,9 +1576,6 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
             for i in st.nest(C.elementwise_unary(C.Spec.contiguous((M, N), out.name)), "epilogue"):
                 st.buffers[i][4] = True
         return st.done(flops)
-    if len(bias.shape) == 2 and int(bias.shape[0]) != 1:
-        raise ValueError(f"addmm_cost: a per-row bias {tuple(bias.shape)} is served at M <= 4 only (here M = {M}), "
-                         f"as the wrapper refuses it")
     if _repeats_inside(b.shape, b.strides):
         b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
     out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
