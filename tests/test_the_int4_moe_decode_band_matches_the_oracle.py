@@ -53,6 +53,7 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU venv
 
 import numpy as np
 
+from _moe_activation import act64
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
@@ -155,18 +156,6 @@ def _dequant64(raw, group=128):
     return q.astype(np.float64) * s + m           # [K, N]
 
 
-def _act64(g, activation="silu"):
-    import math
-    if activation == "silu":
-        return g / (1.0 + np.exp(-g))
-    if activation == "gelu":
-        erf_v = np.vectorize(math.erf)
-        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
-    if activation == "gelu_tanh":
-        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
-    raise ValueError(activation)
-
-
 def _ref_band64(x, raws_g, raws_u, raws_d, ids, ws, group=128, activation="silu"):
     """Independent float64 band: per active expert e (fixed order),
     h_e = act(Wg_e^T x) * (Wu_e^T x); out = sum_e w_e * (Wd_e^T h_e)."""
@@ -175,7 +164,7 @@ def _ref_band64(x, raws_g, raws_u, raws_d, ids, ws, group=128, activation="silu"
     for i, e in enumerate(ids):
         g = _dequant64(raws_g[e], group).T @ x64      # [N_gate]
         u = _dequant64(raws_u[e], group).T @ x64
-        h = _act64(g, activation) * u
+        h = act64(g, activation) * u
         d = _dequant64(raws_d[e], group).T @ h        # [K]
         out = d * float(ws[i]) if out is None else out + d * float(ws[i])
     return out

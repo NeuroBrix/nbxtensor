@@ -25,6 +25,7 @@ import pytest
 
 pytest.importorskip("triton")
 
+from _moe_activation import act64  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
 
@@ -37,18 +38,6 @@ def _routing(probs):
     return idx, sc / sc.sum(-1, keepdims=True)
 
 
-def _act64(g, activation="silu"):
-    import math
-    if activation == "silu":
-        return g / (1.0 + np.exp(-g))
-    if activation == "gelu":
-        erf_v = np.vectorize(math.erf)
-        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
-    if activation == "gelu_tanh":
-        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
-    raise ValueError(activation)
-
-
 def _oracle(h, idx, sc, gate, up, down, activation="silu"):
     h = h.astype(np.float64)
     out = np.zeros((T, H))
@@ -56,7 +45,7 @@ def _oracle(h, idx, sc, gate, up, down, activation="silu"):
         for e, s in zip(idx[t], sc[t]):
             g = h[t] @ gate[e].astype(np.float64).T
             u = h[t] @ up[e].astype(np.float64).T
-            out[t] += s * ((_act64(g, activation) * u) @ down[e].astype(np.float64).T)
+            out[t] += s * ((act64(g, activation) * u) @ down[e].astype(np.float64).T)
     return out
 
 

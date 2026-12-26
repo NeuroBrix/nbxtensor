@@ -1892,23 +1892,28 @@ def bitwise_right_shift_wrapper(a, b) :
 
 def addr_wrapper(input, vec1, vec2,
                  beta: float = 1.0, alpha: float = 1.0) :
-    """Outer product add: out = beta*input + alpha*(vec1 outer vec2)."""
-    M = vec1.numel()
-    N = vec2.numel()
-    inp_c = input.contiguous()
-    v1_c = vec1.contiguous()
-    v2_c = vec2.contiguous()
-    output = _nt.empty((M, N), device=input.device, dtype=input.dtype)
+    """Outer product add: out = beta*input + alpha*(vec1 outer vec2), of vectors of M and N and a bias ATen spreads over
+    [M, N]. Any other shape is refused by name before anything is copied."""
+    if vec1.ndim != 1 or vec2.ndim != 1:
+        raise ValueError(f"addr: {tuple(vec1.shape)} by {tuple(vec2.shape)}: the outer product takes two vectors")
+    M, N = vec1.shape[0], vec2.shape[0]
+    _la._refuse_another_bias("addr", input.shape, (M, N))
+    input, vec1, vec2 = input.contiguous(), vec1.contiguous(), vec2.contiguous()
+    output = _nt.empty((M, N), device=input.device, dtype=input.nbx_dtype)
+    if output.numel() == 0:
+        return output
+    # the kernel walks the bias by its strides: 0 along an axis it is spread over
+    bias_strides = (0,) * (2 - input.ndim) + tuple(
+        input.stride(d) if input.shape[d] > 1 else 0 for d in range(input.ndim))
     BLOCK_M = min(32, triton.next_power_of_2(M))
     BLOCK_N = min(32, triton.next_power_of_2(N))
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
-    set_device(inp_c)
+    set_device(input)
     addr_kernel[grid](
-        inp_c, v1_c, v2_c, output,
+        input, vec1, vec2, output,
         beta, alpha, M, N,
-        inp_c.stride(0) if inp_c.ndim >= 2 else 0,
-        inp_c.stride(1) if inp_c.ndim >= 2 else 1,
-        v1_c.stride(0), v2_c.stride(0),
+        *bias_strides,
+        vec1.stride(0), vec2.stride(0),
         output.stride(0), output.stride(1),
         BLOCK_M, BLOCK_N)
     return output

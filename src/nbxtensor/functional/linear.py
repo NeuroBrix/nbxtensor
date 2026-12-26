@@ -52,6 +52,7 @@ def matmul(input, other, *, contract_half: bool = False, out=None):
         and input._contig
         and input.ndim == 2
         and other.ndim == 2
+        and input._shape[1] == other._shape[0]      # any other pair goes to the op, which refuses it by name
         and input._device_idx == other._device_idx
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
@@ -63,8 +64,7 @@ def matmul(input, other, *, contract_half: bool = False, out=None):
                 rt.note_dispatch(0)
             return res
         dt_key = (int(input._dtype) << 8) | (int(other._dtype) & 0xff)
-        shape_extra = (input._shape[0], input._shape[1], other._shape[1], other._strides[0], other._strides[1],
-                       int(contract_half))
+        shape_extra = (*input._shape, *other._shape, *other._strides, int(contract_half))
         return _launcher.record_op_plan(
             3, input._device_idx, dt_key, shape_extra,
             [input, other], lambda: _op("matmul")(input, other, contract_half=contract_half),

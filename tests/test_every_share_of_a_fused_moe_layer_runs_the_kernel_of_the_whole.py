@@ -19,6 +19,7 @@ import pytest
 
 pytest.importorskip("triton")
 
+from _moe_activation import act64  # noqa: E402
 from nbxtensor._impl.ops import moe_fused, moe_wrappers  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
 from nbxtensor.tensor import Tensor  # noqa: E402
@@ -192,18 +193,6 @@ def test_the_split_op_on_one_device_gives_the_whole_calls_bytes(kernels):
     assert np.array_equal(got, ref), f"{int((got != ref).sum())} of {ref.size} elements differ"
 
 
-def _act64(g: np.ndarray, activation: str) -> np.ndarray:
-    import math
-    if activation == "silu":
-        return g / (1.0 + np.exp(-g))
-    if activation == "gelu":
-        erf_v = np.vectorize(math.erf)
-        return 0.5 * g * (1.0 + erf_v(g / math.sqrt(2.0)))
-    if activation == "gelu_tanh":
-        return 0.5 * g * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (g + 0.044715 * (g ** 3))))
-    raise ValueError(activation)
-
-
 def _oracle_layer(hidden, scores, experts, activation: str) -> np.ndarray:
     h = hidden.astype(np.float64)
     sc = scores.astype(np.float64)
@@ -215,7 +204,7 @@ def _oracle_layer(hidden, scores, experts, activation: str) -> np.ndarray:
         for e, s in zip(idx[t], w[t]):
             g = h[t] @ gate[e].astype(np.float64).T
             u = h[t] @ up[e].astype(np.float64).T
-            out[t] += s * ((_act64(g, activation) * u) @ down[e].astype(np.float64).T)
+            out[t] += s * ((act64(g, activation) * u) @ down[e].astype(np.float64).T)
     return out
 
 
@@ -265,6 +254,7 @@ def test_every_route_matches_oracle_for_all_activations(kernels, activation):
 
 def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypatch):
     import nbxtensor.nn.functional as F_nn
+    from nbxtensor.device import backend_kernels_read_data_ptr
     from nbxtensor.memory.expert_slots import ExpertSlotStore
     from test_the_expert_slots_hold_what_the_host_copied import _host, _Residency
 
@@ -309,6 +299,11 @@ def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypa
         store.enable_device_decode({"L": 0}, E)
         store._copy = (256, 4)
         try:
+            if not backend_kernels_read_data_ptr():      # its tables hold data_ptr(): refused, never zeros
+                with pytest.raises(RuntimeError, match="do not read a tensor's data_ptr"):
+                    F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *host, TOP_K, E,
+                                   activation=act, norm_topk_prob=False, store=store, layer="L")
+                continue
             out_doc = F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *host, TOP_K, E,
                                      activation=act, norm_topk_prob=False, store=store, layer="L")
             DeviceAllocator.sync_device()
@@ -321,4 +316,5 @@ def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypa
     assert not np.array_equal(outputs["silu"], outputs["gelu"]), "gelu matched silu"
     assert not np.array_equal(outputs["silu"], outputs["gelu_tanh"]), "gelu_tanh matched silu"
     assert not np.array_equal(outputs["gelu"], outputs["gelu_tanh"]), "gelu matched gelu_tanh"
-    assert half_calls == ["silu", "silu", "silu", "gelu", "gelu", "gelu_tanh", "gelu_tanh"], half_calls
+    through_slots = 1 if backend_kernels_read_data_ptr() else 0
+    assert half_calls == ["silu"] + [act for act in outputs for _ in range(1 + through_slots)], half_calls

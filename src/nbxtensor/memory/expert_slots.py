@@ -43,6 +43,7 @@ from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.layout import aligned
 from nbxtensor.shape import numel
 from nbxtensor.tensor import Tensor
+from nbxtensor.backend.capabilities import backend_kernels_read_data_ptr
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
@@ -206,11 +207,19 @@ class ExpertSlotStore:
                        activation: str = "silu"):
         """One token through a store-served layer with the residency on the card: assign the routed experts' slots
         (misses evicting the least recently used), copy the misses from page-locked host memory, run the half decode
-        band through the slots' pointer table. No host decision: every launch is the same at every token."""
+        band through the slots' pointer table. No host decision: every launch is the same at every token.
+        Refused by name on a backend whose kernels do not read a tensor's `data_ptr()` as its address (Metal): the
+        host and slot tables hold those, and the band read through them came back as zeros, nothing raised."""
         import triton as _tr
         from nbxtensor._impl.ops.moe_decode_vec import moe_activation_code
         from nbxtensor._impl.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
         moe_activation_code(activation)
+        if not backend_kernels_read_data_ptr():
+            raise RuntimeError(
+                f"ZERO FALLBACK: decode_on_card at {layer!r}: the {_gpu_backend()} backend's kernels do not read a "
+                f"tensor's data_ptr() as its address, which this store's pointer tables hold - do not arm "
+                f"`enable_device_decode` where `nbxtensor.device.backend_kernels_read_data_ptr()` is False: the host "
+                f"residency (`acquire`) serves the call")
         self._host_tables_for(layer, host)
         if not self._dev_valid:
             self._sync_device_from_host()

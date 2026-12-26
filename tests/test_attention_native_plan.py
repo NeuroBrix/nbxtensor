@@ -132,6 +132,7 @@ def test_matmul_hits_its_own_plan_aliased_or_not(dev_nbx):
         hit = _matmul_hit(nbx, x, y)
         assert hit is not None, "a warm matmul must replay from the native plan"
         assert hit.numpy().tobytes() == ref.tobytes()
+    assert _matmul_hit(nbx, a, b.narrow(0, 0, 63)) is None, "the rows of the second operand are in the native key"
 
 
 def test_a_call_with_several_launches_falls_back_to_the_plain_path(dev_nbx):
