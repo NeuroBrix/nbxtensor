@@ -67,6 +67,31 @@ def _a_fresh_compile_memo():
 
 
 @_pytest.fixture
+def device_profile_comes_back():
+    """The device description in force, the capability it was resolved for and the card's read facts are given back as
+    the test found them, on the same objects. Resolving a capability records it as the one in force
+    (`device_files.for_arch`), so a test that resolves another class's leaves every later test of the process under it:
+    a Blackwell's figures, an Intel class's tiles on a V100, an AMD class on a machine without a card."""
+    from nbxtensor._impl.ops import _configs
+    held = [(d, dict(d)) for d in (_configs._ACTIVE_PROFILE, _configs._IN_FORCE, _configs._DEVICE_FACTS)]
+    yield
+    for d, before in held:
+        d.clear()
+        d.update(before)
+
+
+@_pytest.fixture
+def triton_knobs_come_back():
+    """Triton's own knobs, given back as the test found them: the test assigns them (`triton.knobs.cache.dir = ...`),
+    which also sets their environment variables. Never `monkeypatch.setattr` on one: its undo writes the value it READ
+    as an explicit setting, and from then on the environment is no longer asked. Every later test of the process that
+    set `TRITON_CACHE_DIR` to own a cold cache compiled in the machine's warm one."""
+    knobs = _pytest.importorskip("triton").knobs
+    with knobs.cache.scope(), knobs.compilation.scope(), knobs.runtime.scope():
+        yield knobs
+
+
+@_pytest.fixture
 def native_paths_stepped_aside():
     """The allocator's designed door (`AllocatorInterceptor`) stands in front of the device operations for the cell
     and is removed at its teardown. While one stands, the native fast paths step aside (each runs only with no

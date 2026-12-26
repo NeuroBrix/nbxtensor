@@ -69,7 +69,7 @@ class FakeHip:
 
 
 @pytest.fixture
-def hip(monkeypatch, request):
+def hip(monkeypatch, request, device_profile_comes_back):
     from triton.backends.compiler import GPUTarget
     from nbxtensor.memory.allocator import DeviceAllocator
     arch, warp = request.param

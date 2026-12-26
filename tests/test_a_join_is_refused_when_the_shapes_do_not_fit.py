@@ -22,9 +22,10 @@ card = pytest.mark.skipif(not D.available(), reason="a device runs the copy kern
 HELD = np.zeros(64, np.int64)
 
 
-def _t(*shape, dtype=DType.float32):
-    """A host tensor over bytes of this file: no device is needed to be refused."""
-    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), dtype, "cpu", owns_data=False)
+def _t(*shape, dtype=DType.float32, on="cpu"):
+    """A host tensor over bytes of this file: no device is needed to be refused. `on="cuda"` names the device, the only
+    tensors the short path takes; its bytes are never read by the cells that ask it."""
+    return Tensor(HELD.ctypes.data, shape, contiguous_strides(shape), dtype, on, owns_data=False)
 
 
 @ENTRIES
@@ -92,10 +93,10 @@ def maker(request, monkeypatch):
 @pytest.mark.parametrize("shapes, dim", [(((1, 3, 8), (2, 1, 8)), 1), (((2, 3), (2, 4)), 0), (((2, 3), (2, 3), (2, 3, 1)), 0)])
 def test_the_short_path_of_every_maker_leaves_the_refusal_to_the_rule(maker, shapes, dim):
     with pytest.raises(ValueError, match="does not fit"):
-        nt.cat([_t(*shape) for shape in shapes], dim)
+        nt.cat([_t(*shape, on="cuda") for shape in shapes], dim)
     assert maker.asked == maker.expected(dim), "the short path was not the one taken"
     with pytest.raises(ValueError, match="does not fit"):
-        nt.concat([_t(*shape) for shape in shapes], dim)
+        nt.concat([_t(*shape, on="cuda") for shape in shapes], dim)
 
 
 @pytest.mark.parametrize("dim", [0, 1])
@@ -103,7 +104,7 @@ def test_the_short_path_of_every_maker_leaves_two_kinds_to_the_rule(maker, monke
     ruled = lambda name: lambda tensors, dim: name
     monkeypatch.setattr(creation, "_op", ruled)
     monkeypatch.setattr(creation, "_ORIG_OP", ruled)
-    assert nt.cat([_t(2, 3, dtype=DType.int64), _t(2, 3)], dim) == "cat"
+    assert nt.cat([_t(2, 3, dtype=DType.int64, on="cuda"), _t(2, 3, on="cuda")], dim) == "cat"
     assert maker.asked == maker.expected(dim), "the short path was not the one taken"
 
 

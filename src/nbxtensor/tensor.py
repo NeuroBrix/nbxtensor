@@ -2208,6 +2208,7 @@ def empty_like(other: 'Tensor', dtype=None, device=None) -> 'Tensor':
     if (
         dtype is None
         and device is None
+        and other._device != "cpu"                  # the pool's memory is a device's: never under a host tensor's name
         and DeviceAllocator._interceptor is None
         and DeviceAllocator._pool_enabled
         and DeviceAllocator._pool_enabled_init

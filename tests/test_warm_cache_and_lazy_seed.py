@@ -98,7 +98,7 @@ def test_prepare_skips_precompile_on_disk_cache_hit(monkeypatch):
     assert compile_calls[-1] == prebuilt_miss
 
 
-def test_is_triton_disk_cache_hit_real_cache_dir(tmp_path, monkeypatch):
+def test_is_triton_disk_cache_hit_real_cache_dir(tmp_path, monkeypatch, triton_knobs_come_back):
     import hashlib
     import json
     import triton
@@ -106,11 +106,10 @@ def test_is_triton_disk_cache_hit_real_cache_dir(tmp_path, monkeypatch):
     from triton.runtime.cache import _base32
     from nbxtensor.backend import launcher
 
-    monkeypatch.setenv("TRITON_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(triton.knobs.cache, "dir", str(tmp_path))
-    monkeypatch.setattr(triton.knobs.cache, "manager_class", None)
-    monkeypatch.setattr(triton.knobs.compilation, "always_compile", False)
-    monkeypatch.setattr(triton.knobs.runtime, "add_stages_inspection_hook", None)
+    triton.knobs.cache.dir = str(tmp_path)
+    triton.knobs.cache.manager_class = None
+    triton.knobs.compilation.always_compile = False
+    triton.knobs.runtime.add_stages_inspection_hook = None
 
     packed_options = SimpleNamespace(num_warps=4, num_stages=2)
     signature = {"x": "*fp16"}
@@ -153,7 +152,7 @@ def test_is_triton_disk_cache_hit_real_cache_dir(tmp_path, monkeypatch):
     assert prebuilt == (src, signature, packed_options.__dict__)
 
     # always_compile=True -> (False, None)
-    monkeypatch.setattr(triton.knobs.compilation, "always_compile", True)
+    triton.knobs.compilation.always_compile = True
     disk_hit, prebuilt = launcher._is_triton_disk_cache_hit(kernel, backend, {}, {}, [], {})
     assert disk_hit is False
     assert prebuilt is None
