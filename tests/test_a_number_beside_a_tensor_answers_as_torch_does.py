@@ -7,7 +7,7 @@ import pytest
 
 import nbxtensor as nt
 from nbxtensor import DType
-from nbxtensor.backend import capabilities
+from nbxtensor.backend import capabilities, launcher
 
 
 @pytest.fixture(autouse=True)
@@ -244,10 +244,18 @@ def test_a_number_past_fp32_is_an_infinity(name, dtype, strided):
         np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy(), err_msg=f"{number}")
 
 
+@pytest.fixture
+def first_launch(monkeypatch):
+    """Every launch packs its numbers as a kernel's first one does, which refuses a number past fp32: a launch met before is
+    replayed by the native path, which makes an infinity of it."""
+    monkeypatch.setattr(launcher, "_fast_cache", lambda kernel: {})
+    launcher.drop_op_plans()
+
+
 @pytest.mark.parametrize("strided", [False, True])
 @pytest.mark.parametrize("name", ["add", "sub"])
 @pytest.mark.parametrize("number, alpha", [(1e39, 1e-5), (1e30, 1e10), (-1e30, 1e10)])
-def test_a_number_and_its_factor_past_fp32_are_infinities(name, number, alpha, strided):
+def test_a_number_and_its_factor_past_fp32_are_infinities(first_launch, name, number, alpha, strided):
     """The number is an infinity before its factor, and so is a product past fp32 of two numbers that are not."""
     torch = pytest.importorskip("torch")
     values = np.array([[3, -2], [0, 1e30]], np.float32)
@@ -257,7 +265,7 @@ def test_a_number_and_its_factor_past_fp32_are_infinities(name, number, alpha, s
     np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy())
 
 
-def test_a_quotient_toward_zero_by_a_number_whose_inverse_passes_fp32():
+def test_a_quotient_toward_zero_by_a_number_whose_inverse_passes_fp32(first_launch):
     _is(nt.div(_t([3.0, -2.0]), 1e-39, rounding_mode="trunc"), [math.inf, -math.inf], DType.float32)
 
 
