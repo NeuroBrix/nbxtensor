@@ -636,7 +636,7 @@ def _rounded_divide(a, b, floor):
         set_device(a)
         output, n = _nt.empty_like(a), a.numel()
         if n:
-            trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, 1.0 / b), **_ew_meta(n))
+            trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, 1.0 / (_core._operand(a, b) or b)), **_ew_meta(n))
         return output
     if not floor:
         return trunc_wrapper(div(a, b))
@@ -646,7 +646,7 @@ def _rounded_divide(a, b, floor):
     if scalar == "dev":                                      # read on the card, element by element: no host sync
         b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
     if scalar:
-        floor_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        floor_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         floor_divide_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -767,7 +767,7 @@ def add(a, b, alpha: float = 1.0) :
     sc = _core._prepare_scalar_strided(a, b)
     if sc is not None:
         x, scalar, output, n, shp, x_st, ndim = sc
-        add_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._number(x, scalar) * _core._factor(x, alpha), shp, x_st,
+        add_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._operand(x, _core._operand(x, scalar) * _core._factor(x, alpha)), shp, x_st,
                                                   **_ew_meta(n), NDIM=ndim)
         return output
     strided = _core._prepare_binary_strided(a, b)
@@ -781,7 +781,7 @@ def add(a, b, alpha: float = 1.0) :
     if scalar == "dev":
         add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, _core._number(a, alpha), **_ew_meta(n))
     elif scalar:
-        add_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b) * _core._factor(a, alpha), **_ew_meta(n))
+        add_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, _core._operand(a, b) * _core._factor(a, alpha)), **_ew_meta(n))
     else:
         add_forward_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), **_ew_meta(n))
     return output
@@ -907,7 +907,7 @@ def mul(a, b) :
     sc = _core._prepare_scalar_strided(a, b)
     if sc is not None:
         x, scalar, output, n, shp, x_st, ndim = sc
-        mul_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._number(x, scalar), shp, x_st,
+        mul_scalar_strided_nd_kernel[_1d_grid(n)](x, output, n, _core._operand(x, scalar), shp, x_st,
                                                   **_ew_meta(n), NDIM=ndim)
         return output
     strided = _core._prepare_binary_strided(a, b)
@@ -922,7 +922,7 @@ def mul(a, b) :
         mul_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
         # Contract: tensor is always `a`, scalar is always `b`
-        mul_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        mul_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         mul_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -956,7 +956,7 @@ def div(a, b, rounding_mode=None) :
     if scalar == "dev":
         div_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
-        div_scalar_kernel[_1d_grid(n)](a, output, n, float(b), **_ew_meta(n))
+        div_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, float(b)), **_ew_meta(n))
     else:
         div_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -976,7 +976,7 @@ def sub(a, b, alpha: float = 1.0) :
     if scalar == "dev":
         add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, -_core._number(a, alpha), **_ew_meta(n))
     elif scalar:
-        add_scalar_kernel[_1d_grid(n)](a, output, n, -_core._number(a, b) * _core._factor(a, alpha), **_ew_meta(n))
+        add_scalar_kernel[_1d_grid(n)](a, output, n, -_core._operand(a, _core._operand(a, b) * _core._factor(a, alpha)), **_ew_meta(n))
     else:
         sub_forward_kernel[_1d_grid(n)](a, b, output, n, _core._factor(a, alpha), **_ew_meta(n))
     return output
@@ -990,7 +990,7 @@ def rsub(a, b, alpha=1) :
         return sub(b, a)
     a, _, _, n, dev_ctx, _ = _core._prepare_binary(a.to(_core._result_dtype(a, b)), a)  # just prepare a
     output = _nt.empty_like(a)
-    rsub_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, _core._to_scalar(b)), **_ew_meta(n))
+    rsub_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, _core._to_scalar(b)), **_ew_meta(n))
     return output
 
 
@@ -1000,7 +1000,7 @@ def maximum_wrapper(a, b) :
         b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
     if scalar:
         # scalar maximum: clamp_min
-        clamp_min_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        clamp_min_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         maximum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1014,7 +1014,7 @@ def minimum_wrapper(a, b) :
         minimum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     else:
         # scalar minimum: clamp(max=b)
-        clamp_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, 0), _core._number(a, b), has_min=False, has_max=True, **_ew_meta(n))
+        clamp_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, 0), _core._operand(a, b), has_min=False, has_max=True, **_ew_meta(n))
     return output
 
 
@@ -1027,7 +1027,7 @@ def gt(a, b) :
         return lt(b, a)   # a Python scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         gt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1038,7 +1038,7 @@ def ge(a, b) :
         return le(b, a)   # a Python scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         ge_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1049,7 +1049,7 @@ def lt(a, b) :
         return gt(b, a)   # a Python scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         lt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1058,7 +1058,7 @@ def lt(a, b) :
 def eq(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        eq_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        eq_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         eq_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1067,7 +1067,7 @@ def eq(a, b) :
 def ne(a, b) :
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        ne_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        ne_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         ne_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1400,7 +1400,7 @@ def le(a, b) :
         return ge(b, a)   # a Python scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        le_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        le_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         le_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output
@@ -1417,7 +1417,7 @@ def remainder_wrapper(a, b) :
     if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
         b, scalar = _core._to_scalar(b), True
     if scalar:
-        remainder_scalar_kernel[_1d_grid(n)](a, output, n, _core._number(a, b), **_ew_meta(n))
+        remainder_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
     else:
         remainder_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     return output

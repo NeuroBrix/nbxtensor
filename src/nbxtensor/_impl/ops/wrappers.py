@@ -449,6 +449,18 @@ def _number(t, v):
     return float(v)
 
 
+_PAST_FP32 = 2.0 ** 128 - 2.0 ** 103                         # the first magnitude fp32 rounds to an infinity
+
+
+def _operand(t, v):
+    """The number `v` as the operand of an element-wise op over `t`: `_number`, an infinity past fp32 as torch reads it
+    (a kernel over fp64 takes its numbers in fp64). A value to write (`masked_fill`, a pad, a clamp) is not one."""
+    v = _number(t, v)
+    if type(v) is float and abs(v) >= _PAST_FP32 and t._dtype != DType.float64:
+        return math.copysign(math.inf, v)
+    return v
+
+
 def _factor(t, alpha):
     """The factor `alpha` of an `alpha * tensor`: whole beside whole numbers, as it was given beside floats."""
     return _number(t, alpha) if _is_whole(t) else alpha
