@@ -1,5 +1,5 @@
 """`Tensor.__getitem__` and `Tensor.__setitem__`: Ellipsis expands to as many full axes as are missing (including
-zero), NumPy integers index like Python ints, and unsupported key types are refused with their type in the message.
+zero), None inserts an axis of size 1, NumPy integers index like Python ints, and unsupported key types are refused with their type in the message.
 
 Every view's shape, element offset, element strides, and values are compared against NumPy on 0D to 5D tensors,
 without a GPU device."""
@@ -86,6 +86,24 @@ def _assert_matches_numpy(base_np: np.ndarray, t: Tensor, key) -> None:
     ((2, 2, 3, 4, 5), (1, 0, 2, ...)),
     ((2, 2, 3, 4, 5), (0, 1, 2, 3, 4, ...)),
     ((2, 2, 3, 4, 5), (0, 1, ..., 2, 3, 4)),
+    # None: alone, first, in the middle, last, several, beside every other key, on no axis at all
+    ((), None),
+    ((), (None, ..., None)),
+    ((6,), None),
+    ((6,), (slice(None), None)),
+    ((6,), (2, None)),
+    ((3, 5), (None, 1)),
+    ((3, 5), (slice(None), None, slice(1, 4))),
+    ((3, 5), (1, None, 2)),
+    ((3, 5), (None, None, slice(4, 2), None)),
+    ((3, 5), (slice(None), slice(None), None)),
+    ((2, 3, 5), (..., None)),
+    ((2, 3, 5), (None, ...)),
+    ((2, 3, 5), (..., None, 1)),
+    ((2, 3, 5), (1, None, ..., None, slice(1, 4))),
+    ((2, 3, 5), (0, 1, 2, None)),
+    ((2, 3, 5), (0, None, 1, ..., None, 2)),
+    ((2, 3, 4, 5), (slice(None), None, slice(1, 3), None)),
 ])
 def test_ellipsis_read_matches_numpy(monkeypatch, shape, key):
     forbid_the_device(monkeypatch)
@@ -119,12 +137,28 @@ def test_standalone_ellipsis_returns_view_including_0d(monkeypatch):
         assert np.array_equal(v.numpy(), arr[...])
 
 
+def test_an_inserted_axis_is_a_view_a_write_goes_through(monkeypatch):
+    forbid_the_device(monkeypatch)
+    arr = np.arange(30, dtype=np.float32).reshape(2, 3, 5)
+    t = Tensor.from_numpy(arr.copy(), device="cpu")
+    v = t[:, None, 1]
+    assert v is not t and v.shares_storage(t) and tuple(v.shape) == (2, 1, 5)
+    row = np.array([[7.0], [9.0]], dtype=np.float32)
+    v[:, 0, None, 2] = Tensor.from_numpy(row.copy(), device="cpu")
+    arr[:, None, 1][:, 0, None, 2] = row
+    assert np.array_equal(t.numpy(), arr)
+    # a value spread over the axes it lacks
+    t[None, 0, ..., None] = Tensor.from_numpy(np.arange(5, dtype=np.float32).reshape(5, 1), device="cpu")
+    arr[None, 0, ..., None] = np.arange(5, dtype=np.float32).reshape(5, 1)
+    assert np.array_equal(t.numpy(), arr)
+
+
 def test_ellipsis_on_permuted_non_contiguous_tensor(monkeypatch):
     forbid_the_device(monkeypatch)
     arr = np.arange(2 * 3 * 4 * 5, dtype=np.float32).reshape(2, 3, 4, 5)
     t = Tensor.from_numpy(arr.copy(), device="cpu").permute(2, 0, 3, 1)
     arr_p = arr.transpose(2, 0, 3, 1)
-    for key in (..., (..., slice(-2, None)), (1, ..., -1), (slice(1, 3), ..., 0)):
+    for key in (..., (..., slice(-2, None)), (1, ..., -1), (slice(1, 3), ..., 0), (None, 1, ..., None, slice(1, 3))):
         got = t[key]
         exp = arr_p[key]
         assert tuple(got.shape) == exp.shape
@@ -159,6 +193,11 @@ def test_numpy_integer_keys_work_like_python_int(monkeypatch, idx_type):
     ((2, 2, 3, 4, 5), (..., slice(-2, None))),
     ((2, 2, 3, 4, 5), (1, ..., slice(1, 3), -2)),
     ((2, 3, 5), (np.int64(1), ..., slice(-2, None))),
+    ((6,), None),
+    ((3, 5), (slice(None), None, slice(1, 4))),
+    ((3, 5), (1, None, 2)),
+    ((2, 3, 5), (..., None)),
+    ((2, 3, 5), (1, None, ..., slice(1, 4))),
 ])
 def test_ellipsis_write_matches_numpy(monkeypatch, shape, key):
     forbid_the_device(monkeypatch)
@@ -186,17 +225,17 @@ def test_multiple_ellipses_raise_index_error(monkeypatch):
 def test_too_many_indices_raise_index_error(monkeypatch):
     forbid_the_device(monkeypatch)
     t2 = Tensor.from_numpy(np.zeros((2, 3), dtype=np.float32), device="cpu")
-    for bad in ((0, 1, 2), (slice(None), slice(None), slice(None)), (0, 1, 2, ...), (..., 0, 1, 2)):
+    for bad in ((0, 1, 2), (slice(None), slice(None), slice(None)), (0, 1, 2, ...), (..., 0, 1, 2),
+                (None, 0, 1, 2), (0, None, slice(None), ..., 0)):
         with pytest.raises(IndexError):
             _ = t2[bad]
     t0 = Tensor.from_numpy(np.array(1.0, dtype=np.float32), device="cpu")
-    for bad in (0, slice(None), (0,), (0, ...)):
+    for bad in (0, slice(None), (0,), (0, ...), (None, 0)):
         with pytest.raises(IndexError):
             _ = t0[bad]
 
 
 @pytest.mark.parametrize("bad_key, expected_type_name", [
-    (None, "NoneType"),
     (True, "bool"),
     (False, "bool"),
     (np.bool_(True), type(np.bool_(True)).__name__),

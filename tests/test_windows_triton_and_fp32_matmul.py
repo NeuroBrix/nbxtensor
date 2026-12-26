@@ -161,7 +161,8 @@ def _device():
 @pytest.mark.parametrize("a_dt,b_dt", _PAIRS)
 def test_mm_addmm_and_bmm_launch_with_the_flag_the_census_keys(monkeypatch, a_dt, b_dt, native_bf16, tf32):
     """Keyed as it launches: the IEEE_PRECISION each wrapper passes to its kernel is the one `*_launches` keys, across
-    the device's TF32 fact and native bf16. Needs a device (the wrappers run on tensors); the launch itself never runs."""
+    the device's TF32 fact and native bf16. 48 rows: below a V100's matrix unit, whose products form no key. Needs a device
+    (the wrappers run on tensors); the launch itself never runs."""
     import numpy as np
     nbx, dev = _device()
     from nbxtensor._impl.ops import linalg_wrappers as LW
@@ -201,7 +202,7 @@ def test_mm_addmm_and_bmm_launch_with_the_flag_the_census_keys(monkeypatch, a_dt
             pytest.skip(f"no {dt} on this device")
 
     fa = LW.NBX_FORCE_FP32_ACCUM
-    a, b, bias = mk((64, 256), a_dt), mk((256, 128), b_dt), mk((128,), a_dt)
+    a, b, bias = mk((48, 256), a_dt), mk((256, 128), b_dt), mk((128,), a_dt)
     with pytest.raises(_Launched):
         LW.mm(a, b)
     with pytest.raises(_Launched):
@@ -209,8 +210,8 @@ def test_mm_addmm_and_bmm_launch_with_the_flag_the_census_keys(monkeypatch, a_dt
     ab, bb = mk((2, 3, 256), a_dt), mk((2, 256, 128), b_dt)
     with pytest.raises(_Launched):
         LW.bmm(ab, bb)
-    (_, mm_key), = LK.mm_launches(64, 256, 128, a_dt, b_dt, native_bf16, fa)
-    (_, am_key), = LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, native_bf16, fa)
+    (_, mm_key), = LK.mm_launches(48, 256, 128, a_dt, b_dt, native_bf16, fa)
+    (_, am_key), = LK.addmm_launches(48, 256, 128, a_dt, b_dt, a_dt, native_bf16, fa)
     (_, bm_key), = LK.bmm_launches(3, 256, 128, a_dt, b_dt, native_bf16, fa)
     assert seen == [mm_key[3], am_key[3], bm_key[3]], (seen, mm_key, am_key, bm_key)
 
@@ -221,3 +222,18 @@ def test_a_device_file_stating_a_non_boolean_tf32_fact_is_refused_by_name(monkey
         LK.fp32_dot_takes_tf32()
     _on(monkeypatch, {})
     assert LK.fp32_dot_takes_tf32() is False
+
+
+@pytest.mark.parametrize("force_accum", [False, True])
+@pytest.mark.parametrize("a_dt,b_dt", _PAIRS)
+def test_a_product_the_v100_s_matrix_unit_takes_at_its_only_tile_forms_no_key(monkeypatch, a_dt, b_dt, force_accum):
+    """64 rows of 256 by 128 with an fp32 or bf16 operand: the V100's unit runs them at its only split tile, so nothing is
+    keyed. Two fp16 operands have several tiles to choose from and keep their key, unless an fp32 accumulation widens them
+    first; on a device without that unit every pair keeps its own."""
+    volta = [1, 1] if a_dt is b_dt is F16 and not force_accum else [0, 0]
+    counts = {}
+    for rel in ("nvidia/volta.yml", "apple/apple_m4_pro.yml"):
+        _on(monkeypatch, _profile(rel))
+        counts[rel] = [len(LK.mm_launches(64, 256, 128, a_dt, b_dt, False, force_accum)),
+                       len(LK.addmm_launches(64, 256, 128, a_dt, b_dt, a_dt, False, force_accum))]
+    assert counts == {"nvidia/volta.yml": volta, "apple/apple_m4_pro.yml": [1, 1]}

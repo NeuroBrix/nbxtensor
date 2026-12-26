@@ -60,6 +60,7 @@ def test_partials_sum_in_the_accumulator_dtype_and_store_once_in_the_output_s():
     for p in parts:
         acc = AX.accumulate(acc, p, DType.float32)
     assert acc.nbx_dtype == DType.float32
+    assert AX.store(acc, DType.float32) is acc                       # already in the output's dtype: no copy
     out = AX.store(acc, DType.float16)
     assert out.nbx_dtype == DType.float16
     assert np.array_equal(out.to(DType.float32).numpy(), np.full((3,), 1.75, np.float32))

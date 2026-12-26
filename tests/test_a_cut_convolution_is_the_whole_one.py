@@ -269,6 +269,55 @@ def test_a_conv3d_whose_frames_are_over_the_budget_is_the_whole_one(monkeypatch,
                                              None, tiling_sizes.conv2d_band_bytes()))
 
 
+def _strided(a, how, dtype):
+    """`a` on the card through strides: a frame of a video, [T, C, H, W] read in [C, T, H, W]; or one row repeated."""
+    if how == "frames":
+        return _to_card(a.transpose(1, 0, 2, 3).copy(), dtype).transpose(0, 1)
+    return _to_card(a[:, :, :1].copy(), dtype).expand(*a.shape)
+
+
+def _to_card(a, dtype):
+    return nbxtensor.Tensor.from_numpy(a, device=0).to(DType[dtype])
+
+
+@gpu
+@pytest.mark.parametrize("dtype", ["float32", "float16", "bfloat16"])
+@pytest.mark.parametrize("how", ["frames", "stretched"])
+@pytest.mark.parametrize("route", ["matrix unit", "implicit GEMM", "depthwise", "tiles"])
+def test_an_input_read_through_its_strides_gives_the_dense_one_s_bits(monkeypatch, route, how, dtype):
+    rng = np.random.default_rng(13)
+    a = rng.integers(-9, 10, (2, 8, 24, 32)).astype(np.float32)
+    if how == "stretched":
+        a[:] = a[:, :, :1]
+    groups = 8 if route == "depthwise" else 1
+    w, b = _ints(rng, (8, 8 // groups, 3, 3), 2, dtype), _ints(rng, (8,), 3, dtype)
+    if route in ("implicit GEMM", "tiles"):
+        monkeypatch.setattr(LK, "matrix_unit_conv_operands", lambda *a: None)
+    if route == "tiles":
+        monkeypatch.setattr(tiling_sizes, "conv2d_band_bytes", lambda: 2 * 8 * 32 * 4 * 5)
+    x = _strided(a, how, dtype)
+    assert not x.is_contiguous()
+    conv_wrappers.conv2d_wrapper(x, w, b, padding=1, groups=groups)    # a tile's first launch is judged on the host: it reads x
+    seen, contiguous = [], nbxtensor.Tensor.contiguous
+    monkeypatch.setattr(nbxtensor.Tensor, "contiguous", lambda t, *k: (seen.append(t) if t is x else None, contiguous(t, *k))[1])
+    got, dense = (conv_wrappers.conv2d_wrapper(t, w, b, padding=1, groups=groups).float().numpy() for t in (x, _to_card(a, dtype)))
+    assert np.array_equal(got, dense)
+    assert not seen
+    assert np.array_equal(got, _host_conv(_Host(a), _Host(w.float().numpy()), _Host(b.float().numpy()), padding=(1, 1), groups=groups).a)
+
+
+@pytest.mark.parametrize("groups, unit, budget", [(8, {}, 1 << 30), (1, {}, 5000), (1, None, 1 << 30)])
+def test_an_input_read_through_its_strides_costs_what_the_dense_one_costs(monkeypatch, groups, unit, budget):
+    """Depthwise, tiles, the matrix unit (`unit` None: every convolution its own): no route copies the input."""
+    monkeypatch.setattr(tiling_sizes, "conv2d_band_bytes", lambda: budget)
+    monkeypatch.setattr(LK, "matrix_unit_conv_operands", lambda *a: (1, False) if unit is None else None)
+    shape, w = (2, 8, 24, 32), _spec((8, 8 // groups, 3, 3), "float16")
+    dense = _spec(shape, "float16")
+    laid = type(dense)(shape, (24 * 32, 2 * 24 * 32, 32, 1), "float16")
+    a, b = (conv_wrappers.conv2d_cost(x, w, 1, 1, 1, groups).peak_bytes for x in (dense, laid))
+    assert a == b
+
+
 @gpu
 @pytest.mark.parametrize("dtype", ["float32", "float16"])
 @pytest.mark.parametrize("bias", [False, True])
