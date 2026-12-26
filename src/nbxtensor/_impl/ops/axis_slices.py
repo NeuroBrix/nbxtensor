@@ -86,9 +86,9 @@ def accumulate(acc: Any, part: Any, dtype: Any) -> Any:
     in `dtype`, the accumulator dtype, never the dtype the partial arrives in."""
     if acc is None:
         return own(part, dtype)
-    return acc + (part if part.dtype == dtype else part.to(dtype))
+    return acc + part.to(dtype)
 
 
 def store(acc: Any, dtype: Any) -> Any:
-    """A contraction's sum stored once in `dtype`, the dtype its own output was given."""
-    return acc if acc.dtype == dtype else own(acc, dtype)
+    """A contraction's sum stored once in `dtype`, the dtype its own output was given; already in it, the sum itself."""
+    return acc.to(dtype)

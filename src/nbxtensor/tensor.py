@@ -1516,10 +1516,11 @@ class Tensor(_TensorBase):
     def __getitem__(self, key):
         """Basic tensor indexing: t[0], t[:, :, 0], t[:, 2:5], t[..., -1], etc.
 
-        Supports Python and NumPy integers, slices (step 1), and at most one
-        Ellipsis ('...'), alone or in a tuple, matching NumPy's axis mapping.
-        Fancy indexing (Python lists, NumPy arrays, Tensors), None/newaxis,
-        booleans, and any other unsupported key type are refused explicitly.
+        Supports Python and NumPy integers, slices (step 1), None (an axis of
+        size 1 inserted where it stands) and at most one Ellipsis ('...'),
+        alone or in a tuple, matching NumPy's axis mapping. The result is a
+        view. Fancy indexing (Python lists, NumPy arrays, Tensors), booleans,
+        and any other unsupported key type are refused explicitly.
         """
         if isinstance(key, list):
             raise RuntimeError(
@@ -1540,7 +1541,7 @@ class Tensor(_TensorBase):
                     raise IndexError("an index can only have a single ellipsis ('...')")
                 ellipsis_pos = i
                 normalized.append(Ellipsis)
-            elif isinstance(k, slice):
+            elif k is None or isinstance(k, slice):
                 normalized.append(k)
             elif type(k) is int:
                 normalized.append(k)
@@ -1566,12 +1567,12 @@ class Tensor(_TensorBase):
                 else:
                     raise TypeError(f"Tensor indexing does not support key of type {type(k).__name__}")
 
+        n_other = sum(k is not None and k is not Ellipsis for k in normalized)    # None reads no axis
+        if n_other > self.ndim:
+            raise IndexError(
+                f"too many indices for tensor of dimension {self.ndim}: got {n_other}"
+            )
         if ellipsis_pos != -1:
-            n_other = len(normalized) - 1
-            if n_other > self.ndim:
-                raise IndexError(
-                    f"too many indices for tensor of dimension {self.ndim}: got {n_other}"
-                )
             missing = self.ndim - n_other
             expanded = (
                 normalized[:ellipsis_pos]
@@ -1579,10 +1580,6 @@ class Tensor(_TensorBase):
                 + normalized[ellipsis_pos + 1:]
             )
         else:
-            if len(normalized) > self.ndim:
-                raise IndexError(
-                    f"too many indices for tensor of dimension {self.ndim}: got {len(normalized)}"
-                )
             expanded = normalized
 
         if not expanded:
@@ -1593,6 +1590,9 @@ class Tensor(_TensorBase):
         for k in expanded:
             if type(k) is int:
                 result = result.select(dim, k)
+            elif k is None:
+                result = result.unsqueeze(dim)
+                dim += 1
             else:
                 if k.start is None and k.stop is None and k.step in (None, 1):
                     if result is self:

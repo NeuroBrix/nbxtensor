@@ -12,9 +12,7 @@ from nbxtensor.tensor import Tensor
 
 MODES = ["sum", "amax", "amin"]
 DTYPES = [np.float32, np.float16, np.int32, np.int64]
-#: Triton has no float16 atomic max / min ("atomic_max does not support fp16", on main as here): a half amax / amin
-#: is outside these kernels whatever include_self says, so the half cases run the sum only
-CASES = [(m, d) for m in MODES for d in DTYPES if not (d == np.float16 and m != "sum")]
+CASES = [(m, d) for m in MODES for d in DTYPES]
 _REDUCE = {"sum": np.add, "amax": np.maximum, "amin": np.minimum}
 
 
@@ -70,6 +68,42 @@ def test_scatter_reduce_without_self_keeps_what_no_index_reaches(mode, dtype, in
         np.testing.assert_allclose(got.astype(np.float32), ref.astype(np.float32), rtol=tol, atol=tol)
     else:
         assert np.array_equal(got, ref)
+
+
+@pytest.mark.parametrize("include_self", [False, True], ids=["without-self", "with-self"])
+@pytest.mark.parametrize("mode", ["amax", "amin"])
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
+def test_an_extremum_of_a_16_bit_float_is_aten_s_a_nan_met_included(dtype, mode, include_self):
+    """No 16-bit atomic maximum exists: one owner per cell. Exact on values the 16 bits hold, along each dim, over more
+    cells than one tile; a NaN among the values reduced is the result, as aten's."""
+    _accelerator()
+    from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
+    from nbxtensor.dtype.nbx_dtype import DType
+    rng = np.random.default_rng(3)
+    for dim, shape, out_shape in ((0, (6, 700), (9, 700)), (1, (5, 40), (5, 60)), (1, (3, 4, 129), (3, 9, 129))):
+        x = rng.integers(-100, 101, out_shape).astype(np.float32)
+        src = rng.integers(-100, 101, shape).astype(np.float32)
+        x.flat[1], src.flat[2] = np.nan, np.nan
+        index = rng.integers(0, out_shape[dim] - 2, shape, dtype=np.int64)
+        at = _coords(index, dim)
+        ref = x.copy()
+        if not include_self:
+            ref[at] = -np.inf if mode == "amax" else np.inf
+        _REDUCE[mode].at(ref, at, src)
+        got = scatter_reduce_wrapper(Tensor.from_numpy(x).to(DType[dtype]), dim, Tensor.from_numpy(index),
+                                     Tensor.from_numpy(src).to(DType[dtype]), mode, include_self=include_self)
+        assert got.nbx_dtype == DType[dtype] and np.isnan(ref).any()
+        assert np.array_equal(got.to(DType.float32).numpy(), ref, equal_nan=True), (dim, shape)
+    index[0, 0, 0] = out_shape[1]
+    with pytest.raises((IndexError, RuntimeError), match="scatter_reduce"):
+        scatter_reduce_wrapper(Tensor.from_numpy(x).to(DType[dtype]), dim, Tensor.from_numpy(index),
+                               Tensor.from_numpy(src).to(DType[dtype]), mode, include_self=include_self).numpy()
+
+
+def test_the_scatters_that_run_one_owner_per_cell():
+    from nbxtensor._impl.ops.scatter_op import reduced_by_owner
+    owned = {(m, d) for m in (*MODES, "add") for d in ("float32", "float16", "bfloat16", "int32", "int64") if reduced_by_owner(m, d)}
+    assert owned == {(m, "int64") for m in (*MODES, "add")} | {(m, d) for m in ("amax", "amin") for d in ("float16", "bfloat16")}
 
 
 @pytest.mark.parametrize("mode", ["prod", "mean", "median"])
