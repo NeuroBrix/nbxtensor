@@ -268,7 +268,7 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False, contract_half: bo
     requires either a HMMA-tuned Triton kernel OR adopting
     FlagGems / similar - see Phase 1.5 follow-up.
     """
-    dt = a.nbx_dtype if hasattr(a, 'nbx_dtype') else a.dtype
+    dt = a.nbx_dtype
     # The decision is `launch_keys.matmul_out_dtype` - the one the derived census computes keys
     # with (NBX_FORCE_FP32_ACCUM first, then the hardware gate, then the M / force_fp32 gate).
     return _lk.matmul_out_dtype(dt, M, force_fp32, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
@@ -1211,7 +1211,7 @@ def dot_wrapper(x, y) :
         out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(x)
         dot_kernel_small[(1,)](x, y, out, N, BLOCK_SIZE=BLOCK_SIZE)
-        return out.to(x.dtype)
+        return out.to(x.nbx_dtype)
     else:
         mid_size = triton.cdiv(N, BLOCK_SIZE)
         mid = _nt.empty(mid_size, dtype=DType.float32, device=x.device)
@@ -1221,7 +1221,7 @@ def dot_wrapper(x, y) :
         out = _nt.empty([], dtype=DType.float32, device=x.device)
         set_device(mid)
         dot_kernel_reduce[(1,)](mid, out, mid_size, BLOCK_MID=BLOCK_MID)
-        return out.to(x.dtype)
+        return out.to(x.nbx_dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -1435,7 +1435,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
     N, C, IH, IW = x.shape
     scales_h, scales_w = _sh.axis_scales((scales_h, scales_w))
     OH, OW = _sh.upsampled_size("upsample_bilinear2d", output_size, (IH, IW), (scales_h, scales_w))
-    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.dtype)
+    output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     if align_corners:                                  # an axis of one output entry reads the first input entry
         scale_h = (IH - 1) / (OH - 1) if OH > 1 else 0.0
         scale_w = (IW - 1) / (OW - 1) if OW > 1 else 0.0

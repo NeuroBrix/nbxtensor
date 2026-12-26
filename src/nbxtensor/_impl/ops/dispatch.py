@@ -369,7 +369,7 @@ def _meta_index(x, indices):
                 import nbxtensor.tensor as _nt
                 return _nt.empty(
                     [0] + list(x.shape[idx.ndim:]),
-                    dtype=x.dtype, device=x.device)
+                    dtype=x.nbx_dtype, device=x.device)
             return _nbx_index_wrappers.index_select_wrapper(x_flat, 0, rows)
         orig_idx_shape = idx.shape
         flat_idx = idx.reshape(-1) if idx.ndim > 1 else idx

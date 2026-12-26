@@ -699,6 +699,8 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
 def add(a, b, alpha: float = 1.0) :
     if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
         return _complex_addsub(a, b, alpha, is_sub=False)
+    if isinstance(a, Tensor) and isinstance(b, Tensor) and a._dtype == b._dtype == DType.bool_:
+        return logical_or_wrapper(a, b if alpha else _nt.zeros_like(b))    # true and true is true, not a byte of 2
     # Bias-broadcast fast path: when `b` is a 1D tensor matching `a`'s
     # last dim and `a` is already contiguous, route to the broadcast-aware
     # kernel that reads `bias[offset % feat_dim]` instead of materializing
@@ -1163,12 +1165,12 @@ def swiglu_fused_wrapper(gate, up):
     """
     # Align dtypes (matches the semantics of the pre-fusion aten::mul,
     # which relied on PyTorch dtype promotion).
-    if gate.dtype != up.dtype:
+    if gate.nbx_dtype != up.nbx_dtype:
         _order = (DType.float32, DType.bfloat16, DType.float16)
-        widest = next(d for d in _order if d in (gate.dtype, up.dtype))
-        if gate.dtype != widest:
+        widest = next(d for d in _order if d in (gate.nbx_dtype, up.nbx_dtype))
+        if gate.nbx_dtype != widest:
             gate = gate.to(widest)
-        if up.dtype != widest:
+        if up.nbx_dtype != widest:
             up = up.to(widest)
 
     orig_shape = gate.shape
@@ -1262,12 +1264,12 @@ def rope_fused_wrapper(q_raw, k_raw, cos, sin):
     # explicit fma matched the fp32 path but not the fp16 one - the arithmetic
     # stays the plain expression, and the values arrive as they did. K is rotated
     # in place, so a K of another dtype than Q needs a buffer of Q's dtype.
-    target_dt = q_raw.dtype
+    target_dt = q_raw.nbx_dtype
     if _core._wider_dtype(cos.nbx_dtype, q_raw.nbx_dtype) == q_raw.nbx_dtype and cos.nbx_dtype != q_raw.nbx_dtype:
         cos = _widened_once_per_run(cos, target_dt)      # once per run, not once per layer
     if _core._wider_dtype(sin.nbx_dtype, q_raw.nbx_dtype) == q_raw.nbx_dtype and sin.nbx_dtype != q_raw.nbx_dtype:
         sin = _widened_once_per_run(sin, target_dt)
-    if k_raw.dtype != target_dt:
+    if k_raw.nbx_dtype != target_dt:
         k_raw = k_raw.to(target_dt)
 
     cos = cos.contiguous()
@@ -1609,8 +1611,8 @@ def min_wrapper(x, dim=None, keepdim=False):
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = _nt.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = _nt.empty([], dtype=x.dtype, device=x.device)
+        mid = _nt.empty(mid_size, dtype=x.nbx_dtype, device=x.device)
+        out = _nt.empty([], dtype=x.nbx_dtype, device=x.device)
         set_device(x.view(-1))
         min_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -1622,7 +1624,7 @@ def min_wrapper(x, dim=None, keepdim=False):
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = _nt.empty(M, dtype=x.dtype, device=x.device)
+        out = _nt.empty(M, dtype=x.nbx_dtype, device=x.device)
         out_index = _nt.empty(M, dtype=DType.int64, device=x.device)
         _red_bm, _red_bn, _red_warps = _reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
@@ -1655,8 +1657,8 @@ def max_wrapper(x, dim=None, keepdim=False):
         BLOCK_SIZE = triton.next_power_of_2(math.ceil(math.sqrt(M)))
         mid_size = triton.cdiv(M, BLOCK_SIZE)
         BLOCK_MID = triton.next_power_of_2(mid_size)
-        mid = _nt.empty(mid_size, dtype=x.dtype, device=x.device)
-        out = _nt.empty([], dtype=x.dtype, device=x.device)
+        mid = _nt.empty(mid_size, dtype=x.nbx_dtype, device=x.device)
+        out = _nt.empty([], dtype=x.nbx_dtype, device=x.device)
         set_device(x.view(-1))
         max_kernel_mid[(mid_size,)](x.view(-1), mid, M, BLOCK_SIZE=BLOCK_SIZE)
         set_device(mid)
@@ -1668,7 +1670,7 @@ def max_wrapper(x, dim=None, keepdim=False):
         N = shape[dim]
         M = x.numel() // N
         x_perm = x.movedim(dim, -1).contiguous().reshape(M, N)
-        out = _nt.empty(M, dtype=x.dtype, device=x.device)
+        out = _nt.empty(M, dtype=x.nbx_dtype, device=x.device)
         out_index = _nt.empty(M, dtype=DType.int64, device=x.device)
         _red_bm, _red_bn, _red_warps = _reduction_2d_tile()
         grid = (triton.cdiv(M, _red_bm),)
@@ -1727,8 +1729,8 @@ def histc_wrapper(x, bins: int = 100, min=0, max=0):
     if not (low < high and high - low < float("inf")):
         _core.refuse_argument("histc", "range", (low, high), "it is a finite one, its lower end first")
     if n == 0:
-        return _nt.zeros((bins,), dtype=x.dtype, device=x.device)
-    out = _nt.empty((bins,), dtype=x.dtype, device=x.device)
+        return _nt.zeros((bins,), dtype=x.nbx_dtype, device=x.device)
+    out = _nt.empty((bins,), dtype=x.nbx_dtype, device=x.device)
     BLOCK, BINS_BLOCK = 256, 16
     _core.set_device(x)
     histc_kernel[(triton.cdiv(bins, BINS_BLOCK),)](x, out, low, high, n, bins, BINS_BLOCK=BINS_BLOCK, BLOCK_SIZE=BLOCK)
@@ -1893,11 +1895,13 @@ def bitwise_right_shift_wrapper(a, b) :
 def addr_wrapper(input, vec1, vec2,
                  beta: float = 1.0, alpha: float = 1.0) :
     """Outer product add: out = beta*input + alpha*(vec1 outer vec2), of vectors of M and N and a bias ATen spreads over
-    [M, N]. Any other shape is refused by name before anything is copied."""
+    [M, N]. Any other shape is refused by name before anything is copied. A boolean says whether that is not zero."""
     if vec1.ndim != 1 or vec2.ndim != 1:
         raise ValueError(f"addr: {tuple(vec1.shape)} by {tuple(vec2.shape)}: the outer product takes two vectors")
     M, N = vec1.shape[0], vec2.shape[0]
     _la._refuse_another_bias("addr", input.shape, (M, N))
+    if input._dtype == DType.bool_:
+        return addr_wrapper(*(t.to(DType.int64) for t in (input, vec1, vec2)), beta, alpha).to(DType.bool_)
     input, vec1, vec2 = input.contiguous(), vec1.contiguous(), vec2.contiguous()
     output = _nt.empty((M, N), device=input.device, dtype=input.nbx_dtype)
     if output.numel() == 0:
@@ -1998,7 +2002,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
             f"reduction stage.")
 
     # Stage 1 buffers
-    s1_vals = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=x.dtype)
+    s1_vals = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=x.nbx_dtype)
     s1_idxs = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=DType.int64)
 
     # Stage 1: per-chunk top-k (iterative argmax → already sorted descending
@@ -2024,7 +2028,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
         return s1_vals, s1_idxs
 
     # Stage 2 buffers
-    s2_vals = _nt.empty(out_shape, device=x.device, dtype=x.dtype)
+    s2_vals = _nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype)
     s2_idxs = _nt.empty(out_shape, device=x.device, dtype=DType.int64)
 
     # Stage 2: merge chunks via bitonic sort
@@ -2049,7 +2053,7 @@ def trace_wrapper(x) :
         x.contiguous(), out, n,
         x.stride(-2), x.stride(-1),
         BLOCK_SIZE=triton.next_power_of_2(n))
-    return out.squeeze().to(x.dtype if x.is_floating_point() else carried)
+    return out.squeeze().to(x.nbx_dtype if x.is_floating_point() else carried)
 
 
 def _select_draw_device(device) -> None:
@@ -2094,7 +2098,7 @@ def bernoulli_wrapper(x, p=None, *, generator=None) :
     _rnd._launch_state_rng(rand_state_kernel, temp, n, stateless_kernel=rand_kernel)
     # rand < p gives 1, else 0
     chance = x if p is None else p
-    output.copy_(lt(temp, float(chance) if isinstance(chance, (int, float)) else chance.float()).to(output.dtype))
+    output.copy_(lt(temp, float(chance) if isinstance(chance, (int, float)) else chance.float()).to(output.nbx_dtype))
     return output
 
 
@@ -2239,7 +2243,7 @@ def angle_wrapper(x) :
     else:
         # Real input: pi where x < 0, 0 where x >= 0, NaN where x is NaN (torch's answer), in x's float dtype.
         x = x if x.is_floating_point() else x.float()
-        half_turn = mul(lt(x, 0).to(x.dtype), math.pi)
+        half_turn = mul(lt(x, 0).to(x.nbx_dtype), math.pi)
         return _idx.where_wrapper(isnan_wrapper(x), x, half_turn)
 
 
@@ -2308,15 +2312,15 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
         Wx = add(Wx, b_ih)
     elif b_hh is not None:
         Wx = add(Wx, b_hh)
-    out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.dtype)
+    out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.nbx_dtype)
     if T == 0:
         return out, h, c
     # Two ping-pong buffer pairs keep the caller's h0/c0 untouched at step 0
     # and prevent input/output aliasing between consecutive timesteps.
-    h_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
-              _nt.empty((B, H), device=Wx.device, dtype=Wx.dtype))
-    c_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.dtype),
-              _nt.empty((B, H), device=Wx.device, dtype=Wx.dtype))
+    h_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.nbx_dtype),
+              _nt.empty((B, H), device=Wx.device, dtype=Wx.nbx_dtype))
+    c_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.nbx_dtype),
+              _nt.empty((B, H), device=Wx.device, dtype=Wx.nbx_dtype))
     h_curr, c_curr = h, c
     BLOCK_H = 256
     grid = (B, triton.cdiv(H, BLOCK_H))
@@ -2363,7 +2367,7 @@ def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
         x = x.transpose(0, 1).contiguous()                # [T,B,I] -> [B,T,I]
     if x.ndim == 2:
         x = x.unsqueeze(0)                                # [T,I] -> [1,T,I]
-    cdt = x.dtype
+    cdt = x.nbx_dtype
 
     h0_all, c0_all = hx[0], hx[1]                          # [layers*dir, B, H]
     h_parts, c_parts = [], []
