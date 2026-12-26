@@ -122,3 +122,35 @@ def test_a_window_asked_alone_holds_nothing(monkeypatch):
     for rows in ((0, 5), (5, 10)):
         assert SO._mm(named, rows=rows).tobytes() == _expected(named, rows).tobytes()
     assert [name for name, _ in reads] == ["a", "b"] * 2
+
+
+@pytest.mark.parametrize("room, reads_of_b", [(True, 1), (False, 3)], ids=["held", "no_room"])
+def test_the_runtime_screen_reads_it_once_a_key_and_keeps_the_same_candidates(monkeypatch, room, reads_of_b):
+    from nbxtensor.backend import launcher as L
+    _launch_, named, reads = _launch(monkeypatch, room=room)
+    wins = [(0, 5), (300, 305), (595, 600)]
+    memory = {}
+    good = lambda: np.concatenate([_expected(named, r).astype(np.float32) for r in wins])
+
+    def run(*args, MODE, **meta):
+        memory["out"] = good()
+        if MODE == "bad":
+            memory["out"][-1, -1] += 1.0
+
+    out = SimpleNamespace(shape=(M, N), data_ptr=lambda: 64, _dtype=DType.float32)
+    # a host has no card's profile, and the screen invents no tolerance: this one is the test's
+    monkeypatch.setattr(L, "_screen_rtol", lambda dtype_name: 1e-3)
+    monkeypatch.setattr(L, "_flat_rows", lambda t: (M, N, 4))
+    monkeypatch.setattr(L, "_row_windows_for", lambda *a: wins)
+    monkeypatch.setattr(L, "_snapshot_ranges", lambda addr, ranges: memory["out"].tobytes())
+    tuner = SimpleNamespace(nargs={**named, SO.ORACLES["matmul"][1]: out},
+                            fn=SimpleNamespace(run=run, __kernel_name__="matmul"))
+    configs = [SimpleNamespace(mode=m, all_kwargs=lambda m=m: {"MODE": m}) for m in ("good", "bad", "good")]
+    for key in ("first", "second"):                       # the second key finds other values at the same address
+        reads.clear()
+        kept = L._screen_on_windows(tuner, "matmul", key, configs, (), {}, [(64, M * N * 4, "fp32")], 4096, 1 << 20)
+        assert [c.mode for c in kept] == ["good", "good"]
+        assert L.screen_windows_of(key)["adjudicated_by"] == "fp64 oracle"
+        assert [name for name, _ in reads].count("b") == reads_of_b
+        assert [n for name, n in reads if name == "a"] == [5, 5, 5]
+        named["b_ptr"].bits *= 2

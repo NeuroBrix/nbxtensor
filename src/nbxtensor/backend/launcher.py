@@ -2606,9 +2606,9 @@ def _screen_on_windows(tuner, kernel_name, _rk, configs, args, meta, buffers, bu
     _so.set_last_refusal(None)
     try:
         import numpy as _np
-        parts = []
+        parts, held = [], {}                            # held: what the windows of this key all read whole
         for r0, r1 in wins:
-            piece = _so.windowed_reference(tuner, meta, (r0, r1))
+            piece = _so.windowed_reference(tuner, meta, (r0, r1), held)
             if piece is None:
                 parts = None
                 break
