@@ -1127,9 +1127,9 @@ def launch_oracle(qual: str, tuner, meta, out_tensor) -> Optional[Union[F.WithOu
     m, n = shape
     named = {**dict(getattr(tuner, "nargs", None) or {}), **dict(meta or {})}
     k = int(named.get("K", 0) or 0)
-    blocks = []
+    blocks, held = [], {}                                # held: what this key's windows all read whole, for this call only
     for r0, r1 in (F.row_windows(m, n, k) if k else None) or [(0, m)]:
-        ref = _so.windowed_reference(tuner, meta, (r0, r1))
+        ref = _so.windowed_reference(tuner, meta, (r0, r1), held)
         if ref is None:
             raise RuntimeError(f"{qual}: the launch's operands could not be read for the oracle (rows {r0}-{r1} of {m})")
         blocks.append(((r0, r1), ref))
