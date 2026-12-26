@@ -297,29 +297,38 @@ def matrix_unit_rules(a: DType, b: DType, M: int) -> bool:
 
 
 def key_has_a_choice(kernel: str, key: tuple) -> bool:
-    """False for a `matmul` / `matmul.addmm` key on the bound profile whose launch leaves a certificate nothing to choose
-    (`matrix_unit_rules`): no launch forms it, a certifier given an older list drops it, and a stored proof of it is
-    read by nothing. True for every other key: the pruned candidates of every other autotuned kernel are at least two
-    (counted over the 61 788 stored keys of a V100 and of an M4 Pro, 2026-12-23)."""
+    """True for a `matmul` / `matmul.addmm` key that a row count of its class forms on the bound profile (`mm_launches`,
+    `addmm_launches`). False where none does, each going to the matrix unit at its only tile (`matrix_unit_rules`) or to
+    the GEMV rows: a certifier given an older list drops the key, and a stored proof of it is read by nothing. The class
+    is judged, not its top: a V100's unit takes an fp32 product of 64 rows, the FMA kernel runs 57 to 63 under the key
+    of 64 (315 keys a certifier dropped, 2026-12-26). True for every other kernel: its pruned candidates are at least
+    two (counted over the 61 788 stored keys of a V100 and of an M4 Pro, 2026-12-23)."""
     if kernel not in (MATMUL, ADDMM):
         return True
     spelled = {key_dtype_name(d): d for d in _WIDEST_FIRST}
     named = [spelled.get(x) for x in key if isinstance(x, str)][:2]
-    return len(named) < 2 or None in named or not matrix_unit_rules(*named, int(key[0]))
+    if len(named) < 2 or None in named:
+        return True
+    m = gemm_row_representative(int(key[0]), *named, unit_keyed=True)
+    # the largest such row count: where the GEMV rows take it, they take every smaller one
+    return m is not None and not (m <= 4 if kernel == ADDMM else gemv_takes(*named, m))
 
 
 def gemm_row_representative(m_bucket: int, a: DType, b: DType, unit_keyed: bool = False) -> Optional[int]:
     """The largest row count M whose GEMM launch forms the autotune key of M bucket `m_bucket`: its bucket is
-    `m_bucket` (`bucket_of`) and the matrix unit does not take it (`matrix_unit_takes`). A bucket's top is not always
+    `m_bucket` (`bucket_of`) and the matrix unit leaves it its key. For a batched GEMM that is every row count the unit
+    does not take (`matrix_unit_takes`); for `mm` and `addmm` (`unit_keyed`), whose key the unit's route keeps while it
+    has several tiles, every one it does not take at its only tile (`matrix_unit_rules`). A bucket's top is not always
     one: on Volta the class 57..64 of an fp32 GEMM keys M_BUCKET 64, and at 64 itself the split matrix unit takes the
     GEMM (no key) - a certification synthesising M=64 never reached the autotuner (2026-10-19, 172 keys). Every row
     count down to one is a candidate: a batched GEMM keys its rows however few (`bmm_launches`, no GEMV below five rows
     as `mm` has) - stopping at five refused every bmm key of buckets 1-4 as a census defect (80 attention keys on the
-    Mac, 2026-10-20). `unit_keyed`: a GEMM whose key the unit's route keeps (mm, addmm: `mm_launches`) - every row
-    count of the bucket forms it. None: no row count forms the key."""
+    Mac, 2026-10-20). The rows a GEMV runs instead are the caller's to rule out (`key_has_a_choice`). None: the unit
+    takes every row count of the bucket."""
+    taken = matrix_unit_rules if unit_keyed else matrix_unit_takes
     m = int(m_bucket)
     while m >= 1 and bucket_of(GEMM_ROWS, m) == m_bucket:
-        if unit_keyed or not matrix_unit_takes(a, b, m):
+        if not taken(a, b, m):
             return m
         m -= 1
     return None
@@ -382,15 +391,16 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
                    native_bf16: bool, force_accum: bool = False, contract_half: bool = False, bias_row: bool = True) -> List[Launch]:
     """`addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first): M <= 4 runs
-    per-row addmv; otherwise one key, where a [N] / [1, N] bias (`bias_row`) lets the unit take it, the unit runs it by rule
-    (and at its only tile, no key: `matrix_unit_rules`)."""
+    per-row addmv; otherwise one key, the unit running it by rule where it takes it (and at its only tile, no key:
+    `matrix_unit_rules`). `bias_row`: the bias is one row, [N] or [1, N]. A bias per row is served by the addmv rows alone:
+    above 4 rows `addmm` refuses it by name, so nothing launches and no key is formed."""
     if empty_product(M, N):
         return []
     a, b, bias, promote_a, promote_b, _ = addmm_dtypes(a, b, bias, native_bf16, force_accum)
     if M <= 4:
         # one addmv per row on the operands as cast, the weight transposed to [N, K], the bias its row or the shared one
         return addmv_launches(N, K, b, a, bias, native_bf16, force_accum, contract_half)
-    if bias_row and matrix_unit_rules(a, b, M):
+    if not bias_row or matrix_unit_rules(a, b, M):
         return []
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
