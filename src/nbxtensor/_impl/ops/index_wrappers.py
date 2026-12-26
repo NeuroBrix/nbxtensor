@@ -547,6 +547,9 @@ def scatter_add_wrapper(input, dim: int, index,
 
     out = input.clone()
     N = index.numel()
+    if N == 0:
+        return out
+    _red.refuse_an_empty_dimension(out, dim, index, SCATTER_ADD_OOB)
 
     outer_size = 1
     for i in range(dim):
@@ -557,7 +560,7 @@ def scatter_add_wrapper(input, dim: int, index,
     dim_size = index.shape[dim]
 
     if _red.reduced_by_owner("sum", out.nbx_dtype.name):     # no atomic for them on every device: one owner per cell
-        return _red.scatter_by_owner(out, dim, index, src, "sum", SCATTER_ADD_OOB) if N else out
+        return _red.scatter_by_owner(out, dim, index, src, "sum", SCATTER_ADD_OOB)
     out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, "scatter_add")
     set_device(src)
     scatter_add_kernel[_ew._1d_grid(N)](

@@ -1,9 +1,10 @@
 """scatter_add and scatter_reduce answer as ATen for an int8 and an int16, a sum that overflows included, and refuse an
 index into a dimension that holds nothing.
 
-Before: both asked for an atomic narrower than 32 bits, which Triton's compiler refuses on every device; and the owner
+Before: both asked for an atomic narrower than 32 bits, which Triton's compiler refuses on every device; the owner
 path, which launches one program per output cell, launched none for an empty dimension and gave the empty tensor back
-where ATen refuses the index."""
+where ATen refuses the index; and a kernel launched on an empty output left its fault, on NVIDIA, to be raised by the
+next operation that waited for the device."""
 import numpy as np
 import pytest
 
@@ -21,6 +22,7 @@ for _mode in ("sum", "amax", "amin"):
             lambda x, i, s, m=_mode, k=_self: RW.scatter_reduce_wrapper(x, 0, i, s, m, include_self=k),
             lambda x, i, s, m=_mode, k=_self: x.scatter_reduce(0, i, s, m, include_self=k))
 OWNED = ("bool", "uint8", "int8", "int16", "int64")
+EVERY = (*OWNED, "int32", "float16", "float32")
 
 
 @pytest.mark.parametrize("dtype", ("int8", "int16"))
@@ -44,17 +46,17 @@ def _empty(dtype, rows):
     return np.zeros((0, 3), dtype), np.zeros((rows, 3), np.int64), np.ones((rows, 3), dtype)
 
 
-@pytest.mark.parametrize("dtype", OWNED)
+@pytest.mark.parametrize("dtype", EVERY)
 @pytest.mark.parametrize("op", OPS)
 def test_an_index_into_an_empty_dimension_is_refused(op, dtype):
     torch = pytest.importorskip("torch")
     ours, atens = OPS[op]
     with pytest.raises(RuntimeError):
         atens(*map(torch.from_numpy, _empty(dtype, 1)))
-    # without self, the scatter that writes the identities comes first and the launcher refuses its empty output
-    named = "null pointer" if "without" in op else f"{op.split()[0]}: index out of range"
-    with pytest.raises(RuntimeError, match=named):
+    with pytest.raises(RuntimeError, match=f"^{op.split()[0]}: index out of range: 3 indices into dimension 0"):
         ours(*map(Tensor.from_numpy, _empty(dtype, 1)))
+    held = Tensor.from_numpy(np.arange(3, dtype=np.float32))
+    assert (held + held).numpy().tolist() == [0, 2, 4], "the refusal leaves no fault for the next operation"
 
 
 @pytest.mark.parametrize("dtype", OWNED)
@@ -67,7 +69,7 @@ def test_an_index_put_into_no_row_is_refused(dtype):
         IX.index_put_wrapper(Tensor.from_numpy(x), [Tensor.from_numpy(index[:, 0])], Tensor.from_numpy(values), True)
 
 
-@pytest.mark.parametrize("dtype", OWNED)
+@pytest.mark.parametrize("dtype", EVERY)
 @pytest.mark.parametrize("op", (*OPS, "index_put"))
 def test_no_index_into_an_empty_dimension_is_accepted(op, dtype):
     x, index, source = map(Tensor.from_numpy, _empty(dtype, 0))

@@ -873,11 +873,19 @@ def _scatter_reduce_identity(reduce: str, dtype):
     return int(info.min) if reduce == "amax" else int(info.max)
 
 
+def refuse_an_empty_dimension(out, dim: int, index, oob: str):
+    """Refuse, by the message `oob`, an `index` of at least one element into the dimension `dim` of `out` when it holds
+    nothing. Called before the first launch: a kernel that wrote into the empty output would leave its fault to be
+    raised by a later, unrelated operation, or be handed no memory at all."""
+    if out.shape[dim] == 0:
+        raise RuntimeError(f"{oob}: {index.numel()} indices into dimension {dim}, which holds nothing")
+
+
 def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
     """Reduce `src` into `out` (in place) along `dim` at `index`, by `mode` (sum, amax, amin), one program per output
     cell and no atomics (`scatter_op.scatter_owner_kernel`): the path `scatter_op.reduced_by_owner` names.
-    `out`, `index` and `src` contiguous; `oob` the message an out-of-range index is refused with, before any launch
-    when `out` holds no cell along `dim`: no owner would run to refuse it. Returns `out`."""
+    `out`, `index` and `src` contiguous; `oob` the message an out-of-range index is refused with. The caller refuses an
+    index into a dimension that holds nothing (`refuse_an_empty_dimension`): no owner would run to. Returns `out`."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
     outer_size = 1
     for i in range(dim):
@@ -886,8 +894,6 @@ def scatter_by_owner(out, dim: int, index, src, mode: str, oob: str):
     for i in range(dim + 1, index.ndim):
         inner_size *= index.shape[i]
     bound = out.shape[dim]
-    if bound == 0 and index.numel():
-        raise RuntimeError(f"{oob}: {index.numel()} indices into dimension {dim}, which holds nothing")
     out_outer, out_dim, out_inner = collapsed_strides(out, dim, index, oob.split(":")[0])
     meta = _ew_meta(inner_size)
     set_device(out)
@@ -926,6 +932,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
     N = index.numel()
     if N == 0:
         return out
+    refuse_an_empty_dimension(out, dim, index, SCATTER_REDUCE_OOB)
 
     outer_size = 1
     for i in range(dim):
