@@ -27,7 +27,7 @@ def _has_cuda() -> bool:
 class _SpyTensor(Tensor):
     """Lightweight Tensor subclass stand-in whose `.item()` raises immediately."""
 
-    def __init__(self, shape=(4,), dtype=DType.float32, device="cuda:0"):
+    def __init__(self, shape=(4,), dtype=DType.float32, device="cuda"):
         self._shape = tuple(shape)
         self._dtype = dtype
         self._numel = int(np.prod(self._shape)) if self._shape else 1

@@ -22,18 +22,6 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _OP_MAP: Optional[Dict[str, Callable]] = None
 
 
-def _ew(n):
-    """An element-wise launch's certified tile and warps (`ops/elementwise_launch.ew_meta`)."""
-    from nbxtensor._impl.ops.elementwise_launch import ew_meta
-    return ew_meta(n)
-
-
-def _1d_grid_fixed(n):
-    """Grid for element-wise kernels at the certified tile of the count's class."""
-    from nbxtensor._impl.ops.elementwise_launch import ew_grid
-    return ew_grid(n)                           # a function of the launch's tile (elementwise_launch.ew_grid_of)
-
-
 def _refuse(op, name, value, computed):
     from nbxtensor._impl.ops.wrappers import refuse_argument
     refuse_argument(op, name, value, computed)
@@ -521,14 +509,8 @@ def _nt_mod():
 
 
 def _create_ones(size=(), *, dtype=None, layout=None, device=None, pin_memory=None):
-    """aten::ones - fill with 1.0 via Triton fill kernel."""
-    from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = _nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend())
-    n = out.numel()
-    if n > 0:
-        set_device(out)
-        fill_kernel[_1d_grid_fixed(n)](out, 1.0, n, **_ew(n))
-    return out
+    """aten::ones - every element one."""
+    return _filled(_nt_mod().empty(size, dtype=dtype, device=device or _gpu_backend()), 1.0)
 
 
 def _create_zeros(size=(), *, dtype=None, layout=None, device=None, pin_memory=None):
@@ -544,8 +526,7 @@ def _create_empty(size=(), *, dtype=None, layout=None, device=None, pin_memory=N
 def _filled(out, value):
     """`out` with every element `value`. A whole number goes to a whole-number tensor as it is: through a float, it is
     rounded past 2 ** 24."""
-    exact = isinstance(value, int) and not isinstance(value, bool) and not (out.is_floating_point() or out.is_complex())
-    return out.fill_(value if exact else float(value))
+    return out.fill_(float(value) if out.is_floating_point() else value)
 
 
 def _create_full(size, fill_value, *, dtype=None, layout=None, device=None, pin_memory=None):
@@ -604,15 +585,8 @@ def _create_zeros_like(x, *, dtype=None, layout=None, device=None,
 
 def _create_ones_like(x, *, dtype=None, layout=None, device=None,
                       pin_memory=None, memory_format=None):
-    from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
-    from nbxtensor._impl.ops.fill_op import fill_kernel
-    out = _nt.empty_like(x, dtype=dtype, device=device)
-    n = out.numel()
-    if n > 0:
-        set_device(out)
-        fill_kernel[_1d_grid_fixed(n)](out, 1.0, n, **_ew(n))
-    return out
+    return _filled(_nt.empty_like(x, dtype=dtype, device=device), 1.0)
 
 
 def _create_empty_like(x, *, dtype=None, layout=None, device=None,

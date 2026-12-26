@@ -213,12 +213,16 @@ def _beside(number, tensor):
     """`number` as a one-entry tensor beside `tensor`, and `tensor`, both in the dtype aten gives the pair."""
     if isinstance(number, float) and not tensor.is_floating_point():
         tensor = tensor.to(DType.float32)
-    return _nt.empty((1,) * max(tensor.ndim, 1), dtype=tensor.nbx_dtype, device=tensor.device).fill_(number), tensor
+    elif tensor.nbx_dtype == DType.bool_ and isinstance(number, int) and not isinstance(number, bool):
+        tensor = tensor.to(DType.int64)
+    beside = _nt.empty((1,) * max(tensor.ndim, 1), dtype=tensor.nbx_dtype, device=tensor.device)
+    return _nt._fill_number(beside, number, "element"), tensor
 
 
 def where_wrapper(cond, x=None, y=None) :
     """aten::where: x's entries where `cond` holds, else y's. One of the two may be a number: it takes the other's dtype
-    (float32 for a fraction beside integers). The one-argument form (the indices where `cond` holds) is refused."""
+    (float32 for a fraction beside integers, int64 for a whole number beside booleans). The one-argument form (the
+    indices where `cond` holds) is refused."""
     if x is None or y is None:
         _core.refuse_argument("where", "self", x, "the one-argument form is nonzero(as_tuple=True), which it does not compute")
     if not isinstance(x, Tensor) and not isinstance(y, Tensor):
@@ -374,8 +378,11 @@ def index_select_wrapper(x, dim: int, index) :
     # under `index_valid_mask`, so an out-of-range index leaves its output
     # element as whatever the allocation held (pool gate 2026-09-02).
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
-    if _sentinel:
-        out.fill_(float("nan") if x.is_floating_point() else -7777)
+    _mark = -7777 if x.element_size() > 1 else 119
+    if _sentinel and x.element_size() == 1:              # as bytes: a boolean is filled with 0 or 1, no mark at all
+        DeviceAllocator.fill_device_bytes(out.data_ptr(), _mark, out._nbytes)
+    elif _sentinel:
+        out.fill_(float("nan") if x.is_floating_point() else _mark)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
     BLOCK_N = min(64, triton.next_power_of_2(index_len))
@@ -388,7 +395,8 @@ def index_select_wrapper(x, dim: int, index) :
     if _sentinel:
         import numpy as _np
         _o = out.numpy()
-        _unwritten = int(_np.isnan(_o).sum()) if _o.dtype.kind == "f" else int((_o == -7777).sum())
+        _o = _o.view(_np.uint8) if x.element_size() == 1 else _o
+        _unwritten = int(_np.isnan(_o).sum()) if _o.dtype.kind == "f" else int((_o == _mark).sum())
         if _unwritten:
             _ix = index.numpy()
             _log.debug(f"[INDEX_SELECT_SENTINEL] {_unwritten}/{_o.size} output elements UNWRITTEN "
