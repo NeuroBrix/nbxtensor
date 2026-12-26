@@ -237,11 +237,28 @@ def test_a_number_past_fp32_is_an_infinity(name, dtype, strided):
     t, r = nt.Tensor.from_numpy(values, device=0).to(dtype), torch.from_numpy(values).to(getattr(torch, dtype))
     t, r = (t.transpose(0, 1), r.transpose(0, 1)) if strided else (t, r)
     largest = (3.4028235e38, -3.4028235e38) if dtype == "float32" and name != "div" else ()
-    for number in (1e39, -1e39, *largest):
+    for number in (1e39, -1e39, 2.0 ** 128 - 2.0 ** 103, *largest):
         ours, theirs = _beside(nt, name, t, number), _beside(torch, name, r, number)
         if theirs.is_floating_point():
             ours, theirs = ours.to("float32"), theirs.float()
         np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy(), err_msg=f"{number}")
+
+
+@pytest.mark.parametrize("strided", [False, True])
+@pytest.mark.parametrize("name", ["add", "sub"])
+@pytest.mark.parametrize("number, alpha", [(1e39, 1e-5), (1e30, 1e10), (-1e30, 1e10)])
+def test_a_number_and_its_factor_past_fp32_are_infinities(name, number, alpha, strided):
+    """The number is an infinity before its factor, and so is a product past fp32 of two numbers that are not."""
+    torch = pytest.importorskip("torch")
+    values = np.array([[3, -2], [0, 1e30]], np.float32)
+    t, r = nt.Tensor.from_numpy(values, device=0), torch.from_numpy(values)
+    t, r = (t.transpose(0, 1), r.transpose(0, 1)) if strided else (t, r)
+    ours, theirs = getattr(nt, name)(t, number, alpha=alpha), getattr(torch, name)(r, number, alpha=alpha)
+    np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy())
+
+
+def test_a_quotient_toward_zero_by_a_number_whose_inverse_passes_fp32():
+    _is(nt.div(_t([3.0, -2.0]), 1e-39, rounding_mode="trunc"), [math.inf, -math.inf], DType.float32)
 
 
 def test_a_number_past_fp32_beside_doubles_stays_itself():
