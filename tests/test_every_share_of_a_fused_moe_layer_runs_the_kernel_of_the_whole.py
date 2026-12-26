@@ -254,6 +254,7 @@ def test_every_route_matches_oracle_for_all_activations(kernels, activation):
 
 def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypatch):
     import nbxtensor.nn.functional as F_nn
+    from nbxtensor.device import backend_kernels_read_data_ptr
     from nbxtensor.memory.expert_slots import ExpertSlotStore
     from test_the_expert_slots_hold_what_the_host_copied import _host, _Residency
 
@@ -298,6 +299,11 @@ def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypa
         store.enable_device_decode({"L": 0}, E)
         store._copy = (256, 4)
         try:
+            if not backend_kernels_read_data_ptr():      # its tables hold data_ptr(): refused, never zeros
+                with pytest.raises(RuntimeError, match="do not read a tensor's data_ptr"):
+                    F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *host, TOP_K, E,
+                                   activation=act, norm_topk_prob=False, store=store, layer="L")
+                continue
             out_doc = F_nn.fused_moe(Tensor.from_numpy(s1), Tensor.from_numpy(h1), *host, TOP_K, E,
                                      activation=act, norm_topk_prob=False, store=store, layer="L")
             DeviceAllocator.sync_device()
@@ -310,4 +316,5 @@ def test_one_token_half_band_and_decode_on_card_support_all_activations(monkeypa
     assert not np.array_equal(outputs["silu"], outputs["gelu"]), "gelu matched silu"
     assert not np.array_equal(outputs["silu"], outputs["gelu_tanh"]), "gelu_tanh matched silu"
     assert not np.array_equal(outputs["gelu"], outputs["gelu_tanh"]), "gelu matched gelu_tanh"
-    assert half_calls == ["silu", "silu", "silu", "gelu", "gelu", "gelu_tanh", "gelu_tanh"], half_calls
+    through_slots = 1 if backend_kernels_read_data_ptr() else 0
+    assert half_calls == ["silu"] + [act for act in outputs for _ in range(1 + through_slots)], half_calls

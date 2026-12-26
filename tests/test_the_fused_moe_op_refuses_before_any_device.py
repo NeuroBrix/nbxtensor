@@ -105,3 +105,23 @@ def test_unknown_activation_is_refused_before_any_device(op, bad):
     store = ExpertSlotStore.__new__(ExpertSlotStore)
     with pytest.raises(ValueError, match="unknown activation"):
         store.decode_on_card("L0", object(), object(), object(), lambda e: None, 2, 64, 32, activation=bad)
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("reads", [True, False])
+def test_the_cards_residency_is_refused_where_a_kernel_does_not_read_data_ptr(monkeypatch, reads):
+    """Its tables hold `data_ptr()`. On Metal that is the CPU mapping: the band read through it was zeros, nothing
+    raised. The refusal comes before the first host expert is read."""
+    from nbxtensor.memory import expert_slots
+
+    class Reached(Exception):
+        pass
+
+    def host(_e):
+        raise Reached
+
+    monkeypatch.setattr(expert_slots, "backend_kernels_read_data_ptr", lambda: reads)
+    store = expert_slots.ExpertSlotStore.__new__(expert_slots.ExpertSlotStore)
+    store.layer_index, store.n_experts, store._host_layers = {"L0": 0}, 4, set()
+    with pytest.raises(Reached if reads else RuntimeError, match=None if reads else "do not read a tensor's data_ptr"):
+        store.decode_on_card("L0", object(), object(), object(), host, 2, 64, 32)
