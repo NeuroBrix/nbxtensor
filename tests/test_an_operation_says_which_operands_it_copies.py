@@ -79,6 +79,7 @@ CASES = {
     "aten::convolution": ([I, (8, 8, 3, 3)], 0, (None, [1, 1], [1, 1], [1, 1], False, [0, 0], 1)),
     "aten::convolution, its weight": ([I, (8, 8, 24, 32)], 1, (None, [1, 1], [12, 16], [1, 1], False, [0, 0], 1)),
     "aten::convolution, one axis": ([B, (8, 40, 3)], 0, (None, [1], [1], [1], False, [0], 1)),
+    "aten::convolution, depthwise": ([I, (8, 1, 3, 3)], 0, (None, [1, 1], [1, 1], [1, 1], False, [0, 0], 8)),
     "aten::upsample_nearest2d": ([I], 0, ([48, 64], None, None)),
     "aten::_upsample_nearest_exact2d": ([I], 0, ([48, 64], None, None)),
     "custom::rms_norm": ([B, (48,)], 0, ()), "aten::native_layer_norm": ([B, (48,), (48,)], 0, None),

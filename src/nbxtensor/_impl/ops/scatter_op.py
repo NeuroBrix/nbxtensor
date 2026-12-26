@@ -290,7 +290,7 @@ def scatter_reduce_amin_kernel(
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# scatter_add / scatter_reduce for 64-bit integers - one owner per output cell, no atomics
+# scatter_add / scatter_reduce without atomics - one owner per output cell
 # ═══════════════════════════════════════════════════════════════════════════════
 
 #: The modes of `scatter_owner_kernel`, its MODE constexpr.
@@ -301,6 +301,16 @@ OWNER_MODES = {"sum": 0, "add": 0, "amax": 1, "amin": 2}
 #: integer sum, maximum or minimum is exact whatever the order, so the owner fold gives the atomic kernels' answer on
 #: every device that has them: one path, no device test.
 OWNER_DTYPES = ("int64",)
+
+#: The dtypes whose maximum and minimum are reduced by `scatter_owner_kernel` too: the 16-bit floats. Triton has no
+#: atomic maximum or minimum on them (`tl.atomic_max`: a 16-bit element is refused at the compile), and an extremum is
+#: exact whatever the order. Their sum keeps the atomic kernel, whose 16-bit add exists.
+OWNER_EXTREMUM_DTYPES = ("float16", "bfloat16")
+
+
+def reduced_by_owner(mode: str, dtype: str) -> bool:
+    """Whether a scatter that reduces `dtype` (its library name) by `mode` runs one owner per output cell."""
+    return dtype in OWNER_DTYPES or (OWNER_MODES[mode] != OWNER_MODES["sum"] and dtype in OWNER_EXTREMUM_DTYPES)
 
 
 def _scatter_owner_recipe(S):
@@ -359,7 +369,8 @@ def scatter_owner_kernel(
 
     out[o, d, i] = reduce(out[o, d, i], src[o, m, i] for every m, ascending, with index[o, m, i] == d)
 
-    MODE 0 sums, 1 keeps the maximum, 2 the minimum. No atomics: the program owning a cell is the only one writing it.
+    MODE 0 sums, 1 keeps the maximum, 2 the minimum (a NaN met is the result, as aten's). No atomics: the program owning
+    a cell is the only one writing it.
     A cell of `out` past the index's inner extent is never a destination and is not touched."""
     n_tiles = (inner_size + INNER_BLOCK - 1) // INNER_BLOCK
     pid = tl.program_id(0).to(tl.int64)
@@ -399,8 +410,8 @@ def scatter_owner_kernel(
         if MODE == 0:
             r = acc + v
         elif MODE == 1:
-            r = tl.maximum(acc, v)
+            r = tl.maximum(acc, v, tl.PropagateNan.ALL)
         else:
-            r = tl.minimum(acc, v)
-        acc = tl.where(hit, r, acc)
+            r = tl.minimum(acc, v, tl.PropagateNan.ALL)
+        acc = tl.where(hit, r.to(acc.dtype), acc)          # Triton's extremum of two bf16 is an fp32
     tl.store(out + out_at, acc, mask=live)

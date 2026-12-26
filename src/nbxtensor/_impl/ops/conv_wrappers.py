@@ -829,9 +829,9 @@ def conv2d_wrapper(
     if w_nbx != w_to:
         weight = weight.to(w_to)
 
-    # The implicit GEMM reads the input through its four strides, so a strided view goes in where it lies (a conv3d's
-    # temporal slice permuted to [T, C, H, W]: its copy was 85 ms of a 235 ms VAE conv3d, Mac 2026-10-21); the
-    # depthwise, band and matrix-unit routes take a contiguous copy, as before.
+    # Every route's kernel (implicit GEMM, depthwise, the matrix unit's, a band's tiles) reads the input through its four
+    # strides, so a strided view goes in where it lies (a conv3d's temporal slice permuted to [T, C, H, W]: its copy was
+    # 85 ms of a 235 ms VAE conv3d, Mac 2026-10-21); `operand_layout.copied_operands` announces the one copied here.
     x_c = x.contiguous() if not x.is_contiguous() and not _conv_reads_strided(x) else x
     # A weight the loader stored KRSC (`conv.weight_layout`) is read where it lies: the kernel
     # takes the weight's four strides; copied back to KCRS it would lose what the layout gains.
@@ -863,7 +863,7 @@ def conv2d_wrapper(
         if _NBX_CONV2D_TRACE:
             _log.debug(f"[CONV2D] DEPTHWISE path (g={groups})")
         return _depthwise_conv2d_dispatch(
-            x_c.contiguous(), w_c, bias,
+            x_c, w_c, bias,
             N, in_c, in_h, in_w, out_h, out_w,
             kh, kw, stride_h, stride_w, pad_h, pad_w,
             out_dtype,
@@ -887,7 +887,7 @@ def conv2d_wrapper(
             if _NBX_CONV2D_TRACE:
                 _log.debug(f"[CONV2D] {len(_tiles)} tiles along axis {_axis} "
                            f"(out > {_ts.conv2d_band_bytes()/1024/1024/1024:.1f}GiB)")
-            return _conv2d_band_streamed(x_c.contiguous(), w_c, bias, output, _axis, _tiles, (stride_h, stride_w),
+            return _conv2d_band_streamed(x_c, w_c, bias, output, _axis, _tiles, (stride_h, stride_w),
                                          (pad_h, pad_w), (dil_h, dil_w), groups, contract_half)
 
     unit_route = _lk.matrix_unit_conv_operands(x_c.nbx_dtype, w_c.nbx_dtype, N * out_h * out_w, out_c // groups, kh, kw)
@@ -895,7 +895,6 @@ def conv2d_wrapper(
         reps, split_rows = unit_route
         # The implicit GEMM on the profile's matrix unit (ops/conv2d_m8n8k4.py), bias fused; no autotune key. An
         # operand the DtypeEngine carries split (fp32 on Volta, `matrix_unit.fp32_split`) runs as hi + lo, as the GEMM.
-        x_c = x_c.contiguous()
         # The matrix-unit kernel writes a contiguous result: a caller's strided view (a conv3d tap's frames in their
         # [B, C, T, H, W] layout) receives it by one copy. Refused instead, every CUDA video model whose conv3d runs
         # its taps through here failed at its first convolution (6 gate cells, 2026-10-22).
@@ -980,7 +979,7 @@ def _depthwise_conv2d_dispatch(
 ):
     """Launch the depthwise stencil kernel. Caller has already verified
     the depthwise signature (groups == in_c == out_c, dilation == 1) and
-    done dtype narrowing + contiguous(). Bias is added separately so the
+    done dtype narrowing; the kernel reads the input through its strides. Bias is added separately so the
     kernel stays signature-clean."""
     output = _nt.empty((N, C, out_h, out_w), device=x_c.device, dtype=out_dtype)
     x_nbx_dt = x_c.nbx_dtype if hasattr(x_c, 'nbx_dtype') else x_c._dtype
@@ -1571,16 +1570,16 @@ def _pair(v):
 def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, out_given=False,
                 krsc=False, unit=None, depthwise_enabled=True, contract_half: bool = False):
     """`conv2d_wrapper` on an input `x` and a weight `w` (`operand.Spec`s): the operands narrowed to the narrowest of the
-    pair when they differ (a copy each), the input made contiguous unless the implicit GEMM reads it where it lies, a
-    weight not stored KRSC made contiguous, then the route - depthwise (a contiguous input, its output), band (the whole
-    output, one tile's conv beside it), or the plain launch: its output (none when the caller hands `out_given`), and
-    on the matrix unit the input made contiguous and, for a caller's view, a dense result copied into it. The bias is
-    added in place. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype`
-    of the input's dtype under the store width `contract_half` the caller passes the wrapper, False the conservative
-    one). `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
+    pair when they differ (a copy each), the input made contiguous unless its strides let every route's kernel
+    read it where it lies (`_reads_strided`), a weight not stored KRSC made contiguous, then the route - depthwise (its
+    output), band (the whole output, one tile's conv beside it), or the plain launch: its output (none when the caller
+    hands `out_given`), and on the matrix unit, for a caller's view, a dense result copied into it. The bias is added in
+    place. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype` of the
+    input's dtype under the store width `contract_half` the caller passes the wrapper, False the conservative one).
+    `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.ops import tiling_sizes as _tsz
-    from nbxtensor.shape import contiguous_strides, is_contiguous
+    from nbxtensor.shape import is_contiguous
     st = C._Steps()
     N, in_c, in_h, in_w = (int(d) for d in x.shape)
     out_c, _cg, kh, kw = (int(d) for d in w.shape)
@@ -1605,8 +1604,6 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, DType[out_dt],
                              _tsz.conv2d_band_bytes(), depthwise_enabled=depthwise_enabled)
     if route == "depthwise":
-        if not is_contiguous(x.shape, x.strides):
-            st.alloc("input made contiguous (depthwise)", x.nbytes)
         st.alloc("output", out_bytes, returned=True)
         return st.done(2 * N * out_c * out_h * out_w * kh * kw)
     if not out_given:
@@ -1616,9 +1613,6 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
         axis, tiles = _tsz.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
                                         dtype_size(DType[out_dt]), _tsz.conv2d_band_bytes())
     if tiles:
-        if not is_contiguous(x.shape, x.strides):
-            x = C.Spec.contiguous(x.shape, x.dtype)
-            st.alloc("input made contiguous (tiles)", x.nbytes)
         reads = dict.fromkeys((i1 - i0, in_w) if axis == 2 else (in_h, i1 - i0) for _o0, _o1, i0, i1, _skip in tiles)
         worst = max((conv2d_cost(C.Spec((N, in_c, *hw), x.strides, x.dtype), w, stride, padding, dilation, groups,
                                  False, out_dt, False, True, unit, depthwise_enabled) for hw in reads),
@@ -1628,8 +1622,6 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
         return st.done(2 * N * out_c * out_h * out_w * kh * kw * (in_c // max(1, groups)))
     if _lk.matrix_unit_conv_operands(DType[x.dtype], DType[w.dtype], N * out_h * out_w, out_c // max(1, groups),
                                      kh, kw, unit) is not None:
-        if not is_contiguous(x.shape, x.strides):
-            i = st.alloc("input made contiguous (matrix unit)", x.nbytes)
         if out_given:
             st.alloc("dense result for the caller's view (matrix unit)", out_bytes)
     return st.done(2 * N * out_c * out_h * out_w * kh * kw * (in_c // max(1, groups)))
@@ -1639,13 +1631,12 @@ def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
                 contract_half: bool = False):
     """`_conv3d_via_conv2d` on an input `x` [B, Cin, T, H, W] and a weight `w` [Cout, Cin_g, kt, kh, kw]: the temporal
     pad (a padded copy, alive to the return), then - at temporal stride 1 - each tap's 2-D weight slice, its tap buffer
-    and its per-batch conv2d writing into the tap's view (`conv2d_cost(out_given=True)`: on the matrix unit the
-    frames made contiguous and a dense result), the first tap kept as the output and each later one added into it and
+    and its per-batch conv2d writing into the tap's view (`conv2d_cost(out_given=True)`: on the matrix unit a
+    dense result), the first tap kept as the output and each later one added into it and
     dropped; at a larger stride each tap's frames gathered and folded (a copy), its conv2d output, its result permuted
     back (a copy) and the running sum (a new buffer per tap). The bias adds a new output. `out_dtype`: the dtype the
     wrapper writes; when None, the wrapper's own store under `contract_half` (as `conv2d_cost`)."""
     from nbxtensor._impl.ops import _cost as C
-    from nbxtensor.shape import contiguous_strides
 
     def _triple(v):
         return (v[0], v[1], v[2]) if isinstance(v, (list, tuple)) else (v, v, v)

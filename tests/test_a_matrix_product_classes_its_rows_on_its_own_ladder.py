@@ -126,9 +126,18 @@ def test_only_the_batched_products_read_the_two_ladders(monkeypatch):
     own = {B.BATCHED_COLUMNS: [(None, 100)], B.BATCHED_DEPTH: [(None, 1000)]}
     monkeypatch.setattr(B, "ladder_for", lambda dim, profile=None: own.get(dim, [(None, 1)]))
     f = DType.float32
-    assert LK.bmm_launches(640, 512, 747, f, f, False)[0][1][:3] == (640, 800, 1000)
-    assert LK.baddbmm_launches(640, 512, 747, f, f, f)[0][1][:3] == (640, 800, 1000)
-    assert LK.mm_launches(640, 512, 747, f, f, False)[0][1][:3] in ((640, 747, 512), (640, 512, 747))
+    with tuning.bind_hardware_file(DEVICES / "apple/apple_m4_pro.yml"):      # no matrix unit: every product keys
+        assert LK.bmm_launches(640, 512, 747, f, f, False)[0][1][:3] == (640, 800, 1000)
+        assert LK.baddbmm_launches(640, 512, 747, f, f, f)[0][1][:3] == (640, 800, 1000)
+        assert LK.mm_launches(640, 512, 747, f, f, False)[0][1][:3] in ((640, 747, 512), (640, 512, 747))
+
+
+def test_a_product_the_v100_s_matrix_unit_takes_forms_no_key():
+    f = DType.float32
+    with tuning.bind_hardware_file(DEVICES / "nvidia/volta.yml"):
+        assert LK.bmm_launches(640, 512, 747, f, f, False) == []
+        assert LK.baddbmm_launches(640, 512, 747, f, f, f) == []
+        assert LK.mm_launches(640, 512, 747, f, f, False) == []
 
 
 VOLTA_ROWS = {B.LAYER_NORM_ROWS: 26, B.RMS_NORM_ROWS: 48, B.SOFTMAX_ROWS: 48, B.REDUCE_ROWS: 48}

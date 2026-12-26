@@ -13,9 +13,11 @@ import pytest
 ROOT = Path(nbxtensor.__file__).parent
 MAKERS = {"empty", "zeros", "ones", "full", "tensor", "from_numpy", "empty_host", "empty_like", "zeros_like", "ones_like",
           "full_like", "new_empty", "new_zeros", "new_ones", "new_full", "arange", "to", "Tensor"}
-#: what is read there is not a tensor: an entry of a file's layout, whose `dtype` is the library's own, and the array of
-#: another library, after the tensor was told apart by `isinstance`.
-NOT_A_TENSOR = {"io/direct.py:_host_views", "tensor.py:type_as"}
+#: what is read there is not a tensor: an entry of a file's layout, whose `dtype` is the library's own, the array of
+#: another library, after the tensor was told apart by `isinstance`, and a cost's operand (`operand.Spec`), whose `dtype`
+#: is the library's name.
+NOT_A_TENSOR = {"io/direct.py:_host_views", "tensor.py:type_as", "_impl/ops/attention_wrappers.py:math_attention_cost",
+                "_impl/ops/attention_wrappers.py:chunked_math_attention_cost"}
 
 
 def _name(node):
@@ -42,7 +44,8 @@ def _reads_a_triton_type(node, aliases, in_tensor):
 
 
 def allocations_with_a_triton_type(source, where):
-    """`where:function` of every maker called outside a kernel with a tensor's `dtype`."""
+    """`where:function` of every maker called outside a kernel with a tensor's `dtype`, and of every `parse_dtype` of one:
+    the library's type it gives back is already the wrong one, whatever it is handed to next."""
     found = []
 
     def visit(node, function, aliases, in_tensor):
@@ -57,7 +60,8 @@ def allocations_with_a_triton_type(source, where):
                          and _reads_a_triton_type(n.value, set(), in_tensor) for t in n.targets if isinstance(t, ast.Name)}
                 visit(child, child.name, bound, in_tensor)
                 continue
-            if isinstance(child, ast.Call) and _name(child.func) in MAKERS and _name(getattr(child.func, "value", None)) != "np":
+            if isinstance(child, ast.Call) and _name(child.func) in MAKERS | {"parse_dtype"} \
+                    and _name(getattr(child.func, "value", None)) != "np":
                 given = [*child.args, *(k.value for k in child.keywords)]
                 if any(_reads_a_triton_type(a, aliases, in_tensor) for a in given):
                     found.append(f"{where}:{function}")
@@ -82,6 +86,7 @@ def test_no_allocation_takes_a_triton_type():
     ("_impl/ops/reduction_wrappers.py", "amax_wrapper",
      "_nt.empty(batch_dim, dtype=x.nbx_dtype", "_nt.empty(batch_dim, dtype=x.dtype"),
     ("_impl/ops/index_wrappers.py", "masked_fill", "value.to(x.nbx_dtype)", "value.to(x.dtype)"),
+    ("fused_ops.py", "fused_residual_rms_norm", "is not None else x.nbx_dtype", "is not None else parse_dtype(x.dtype)"),
 ])
 def test_the_control_catches_the_triton_type_put_back(where, function, good, bad):
     source = _library()[where]
@@ -94,6 +99,10 @@ def test_the_control_catches_the_triton_type_put_back(where, function, good, bad
     ("def f(x, d):\n    return empty((2,), dtype=d if d else x.dtype)", True),
     ("def f(x, d):\n    return empty((2,), dtype=d or x.dtype)", True),
     ("def f(x):\n    return empty((2,), dtype=parse_dtype(x.dtype))", True),
+    ("def f(x):\n    d = parse_dtype(x.dtype)\n    return _empty((2,), dtype=d)", True),
+    ("def f(x):\n    return g(parse_dtype(str(x.dtype)))", True),
+    ("def f(x, d):\n    return g(parse_dtype(d))", False),
+    ("def f(x):\n    return g(x.dtype)", False),
     ("class Tensor:\n    def f(self):\n        return empty((2,), self.dtype)", True),
     ("class Pool:\n    def f(self):\n        return empty((2,), self.dtype)", False),
     ("def f(x):\n    return empty((2,), x.nbx_dtype)", False), ("def f(x):\n    return np.empty((2,), x.dtype)", False),
