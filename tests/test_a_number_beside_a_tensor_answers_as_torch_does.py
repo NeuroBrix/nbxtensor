@@ -118,6 +118,12 @@ def test_a_whole_power_is_computed_in_whole_numbers():
     _is(nt.pow(2.0, _t([3, -1], "int32")), [8.0, 0.5], DType.float32)
 
 
+@pytest.mark.parametrize("dtype, exponent", [("int64", 2 ** 32 + 1), ("int32", 2 ** 16 + 1), ("uint8", 17)])
+def test_a_whole_power_reads_every_bit_of_its_exponent(dtype, exponent):
+    want = [int(np.array(pow(b, exponent, 1 << 64), np.uint64).astype(dtype)) for b in (3, 5, 1)]
+    _is(nt.pow(_t([3, 5, 1], dtype), _t([exponent] * 3, dtype)), want, getattr(DType, dtype))
+
+
 def test_a_negative_whole_power():
     base = _t([1, -1, -1, 2, -3, 0], "int32")
     _is(nt.pow(base, _t([-5, -3, -4, -1, -2, -1], "int32")), [1, -1, 1, 0, 0, 0], DType.int32)
@@ -148,6 +154,16 @@ def test_the_quotient_and_the_remainder_are_exact_far_from_zero(scalar):
         exact = [r + float(y32) if r and (r < 0) != (y < 0) else r for r in exact]
         got = nt.remainder(_t(x), d).numpy()
         assert got.tolist() == [float(np.float32(r)) for r in exact]
+
+
+@pytest.mark.parametrize("scalar", [False, True])
+def test_a_large_quotient_is_the_nearest_one(scalar):
+    """Past 2^24 a floor hides nothing of the quotient, and the device's own fp32 division is a unit off."""
+    a = (2.0 ** np.random.default_rng(4060).uniform(26, 40, 4096)).astype(np.float32)
+    for y in (0.7, 1.3, 3.0):
+        b = np.full(a.shape, y, np.float32)
+        want = np.floor((a - np.fmod(a, b)) / b)
+        np.testing.assert_array_equal(nt.floor_divide(_t(a), y if scalar else _t(b)).numpy(), want)
 
 
 @pytest.mark.parametrize("scalar", [False, True])

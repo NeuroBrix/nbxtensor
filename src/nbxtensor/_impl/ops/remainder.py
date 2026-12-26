@@ -46,10 +46,10 @@ def _fmod(x, y):
 @kernel_identity("remainder.of_floats")
 @triton.jit
 def _float_remainder(x, y):
-    """torch.remainder of two floating numbers of one dtype; a half is computed in fp32, each step rounded to it."""
+    """torch.remainder of two floating numbers of one dtype; a half is computed in fp32, where its fmod is a half's own."""
     wide = tl.float64 if x.dtype == tl.float64 else tl.float32
     a, b = x.to(wide), y.to(wide)
-    rest = _fmod(a, b).to(x.dtype).to(wide)
+    rest = _fmod(a, b)
     rest = tl.where((rest != 0) & ((rest < 0) != (b < 0)), rest + b, rest)
     return rest.to(x.dtype)
 
