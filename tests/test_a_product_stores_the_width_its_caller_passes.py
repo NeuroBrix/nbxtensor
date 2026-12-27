@@ -246,13 +246,14 @@ def test_the_convolution_key_and_cost_name_the_run_s_store(told, fp16_compute_in
 
 
 def test_the_attention_s_output_product_takes_the_argument_and_its_scores_never(monkeypatch, no_native_bf16):
-    """`_math_attention`: the raw scores' product is asked contract_half=False whatever the caller passes; the p.v
-    product, the attention's output, is asked what the caller passed (False when it says nothing)."""
+    """`_math_attention`: the raw scores' product is asked contract_half=False, keep_range=True whatever the
+    caller passes; the p.v product, the attention's output, is asked what the caller passed (False when it says
+    nothing) and never keep_range."""
     from nbxtensor._impl.ops import attention_wrappers as A
     asked = []
 
-    def bmm(a, b, allow_strided_b=False, _epilogue=0, contract_half=False):
-        asked.append(contract_half)
+    def bmm(a, b, allow_strided_b=False, _epilogue=0, contract_half=False, keep_range=False):
+        asked.append((contract_half, keep_range))
         if len(asked) % 2 == 0:
             raise _Stop
         return _Op((a.shape[0], a.shape[1], b.shape[2]), F32)
@@ -263,7 +264,7 @@ def test_the_attention_s_output_product_takes_the_argument_and_its_scores_never(
     q, k, v = _Op((1, 2, 5, 16)), _Op((1, 2, 7, 16)), _Op((1, 2, 7, 16))
     for kw in ({}, {"contract_half": False}, {"contract_half": True}):
         _call(A._math_attention, q, k, v, **kw)
-    assert asked == [False, False, False, False, False, True]
+    assert asked == [(False, True), (False, False)] * 2 + [(False, True), (True, False)]
 
 
 @pytest.mark.parametrize("route", [("math", 0), ("chunked", 2)])
