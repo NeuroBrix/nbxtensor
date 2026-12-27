@@ -29,6 +29,7 @@ from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_ta
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.memory.deferred_frees import sync_devices_of
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
@@ -162,8 +163,19 @@ class PagedKVCache:
         if dev not in self.block_tables:
             self.block_tables[dev] = Tensor.from_numpy(self._table_host)
 
+    def _buffers(self) -> List[Tensor]:
+        """Every device buffer the cache holds: each layer's keys, values, scales, zero points and length, then each
+        card's block table."""
+        per_layer = (self.k_pools, self.v_pools, self.k_scales, self.v_scales, self.k_zps, self.v_zps, self.lens)
+        return [t for kind in per_layer for t in kind if t is not None] + list(self.block_tables.values())
+
     def _repage(self) -> None:
-        """Drop the pools of the previous batch (the cache is empty) so `_ensure` allocates them for the new one."""
+        """Drop every device buffer (the cache is empty) once no launched kernel can still read one, so `_ensure`
+        allocates them anew: for another batch, or for the request after a `release`."""
+        buffers = self._buffers()
+        if buffers:
+            sync_devices_of(buffers)
+        del buffers
         if self.fence is not None:
             self.fence.drain(self)
         for tbl in self.tables:
@@ -289,6 +301,9 @@ class PagedKVCache:
             self.fence.drain(self)
         table = self.tables[0]
         moved = table.pages[:pages]
+        for i in range(self.num_layers):        # every layer's widths before the first page: the reach is the real one
+            if self.k_pools[i] is not None:
+                self.host_spill.fit(i, self._layer_k_dims[i], self._layer_v_dims[i])
         for i in range(self.num_layers):
             if self.k_pools[i] is None:
                 continue
@@ -407,7 +422,7 @@ class PagedKVCache:
                                        self.kv_quant, self._layer_k_dims[layer_idx], self._layer_v_dims[layer_idx], self.num_kv_heads)
             host = self._host_partial(layer_idx, q, eff_scale, q_round, q_scale=q_scale, first=first) if self.spilled else None
             out = paged_decode_attention_quant(q, kp, ks, kz, vp, vs, vz, bt, lens, scale, new_len - self.spilled,
-                                               self.kv_quant, self.k_head_dim, self.v_head_dim,
+                                               self.kv_quant, self._layer_k_dims[layer_idx], self._layer_v_dims[layer_idx],
                                                q_round=q_round, host_partial=host, q_scale=q_scale, k_scale_scalar=k_scale,
                                                window=window)
         if layer_idx == self.num_layers - 1:
@@ -719,13 +734,47 @@ class PagedKVCache:
             self._write_lens(0)
 
     def held_bytes(self) -> int:
-        """Bytes the granted pages hold across layers - what the cache costs now (never max_len unless granted)."""
+        """Bytes the granted pages hold, each layer at its own widths (never max_len unless granted). The buffers
+        themselves are larger: what `release` gives back."""
         if self.pool is None:
             return 0
         granted = self.pool.num_pages - self.pool.free_pages
-        per_page = (self._page_bytes(self.k_pools[0]) + self._page_bytes(self.k_scales[0]) + self._page_bytes(self.k_zps[0])
-                    + self._page_bytes(self.v_pools[0]) + self._page_bytes(self.v_scales[0]) + self._page_bytes(self.v_zps[0]))
-        return granted * per_page * self.num_layers
+        paged = (self.k_pools, self.k_scales, self.k_zps, self.v_pools, self.v_scales, self.v_zps)
+        return granted * sum(self._page_bytes(t) for kind in paged for t in kind)
+
+    def release(self) -> int:
+        """Give the cache's device memory back, and return the bytes its buffers occupied: every layer's keys, values,
+        scales, zero points and length, and each card's block table, as the allocator served them. For a cache no
+        request is using; what it held is gone (its spilled positions in host memory too), and it stays usable: the
+        next prefill allocates it as a new cache.
+
+        The cache drops the buffers itself, so the memory comes back at once even while the caller keeps the cache.
+        Every card holding one is synchronised first. A freed block goes where any tensor's does: to the allocator's
+        reserve, where the next allocation takes it (`nbxtensor.memory.release_cached` hands the reserve to the
+        driver), or straight to the driver when the reserve is off. The addresses end, so the generation moves and
+        `on_reallocate` is called once. A cache that holds no buffer returns 0 and nothing moves.
+
+        Refused by name while a session names the cache its own (`holder`): its next turn would match positions that
+        are gone. The session forgets first (`KVSession.forget`).
+
+        Example::
+
+            freed = cache.release()    # bytes; a second call returns 0
+        """
+        if self.holder is not None:
+            raise RuntimeError(f"ZERO FALLBACK: releasing a KV cache whose {self.length} positions a session still "
+                               f"holds - the session forgets them first (KVSession.forget)")
+        if self.pool is None:
+            return 0
+        freed = sum(DeviceAllocator.block_bytes(t.data_ptr()) or t.nbytes() for t in self._buffers())
+        self.length = self.spilled = 0
+        if self.host_spill is not None:
+            self.host_spill.clear()
+        self._repage()
+        self.batch = self.capacity = 0
+        self._layer_k_dims = [self.k_head_dim] * self.num_layers
+        self._layer_v_dims = [self.v_head_dim] * self.num_layers
+        return freed
 
 
 def device_length(cache):
