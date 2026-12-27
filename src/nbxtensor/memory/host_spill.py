@@ -138,6 +138,19 @@ class HostSpill:
             raise RuntimeError(f"ZERO FALLBACK: truncating the host spill to {length} positions; it holds {self.length}")
         self.held = [min(h, int(length)) for h in self.held]
 
+    def evict(self, start: int, count: int) -> None:
+        """Drop the spilled positions `[start, start + count)` of every layer; the later ones move down, bit for bit
+        (`PagedKVCache.evict` turns the keys)."""
+        start, count = int(start), int(count)
+        if start < 0 or count <= 0 or start + count > self.length:
+            raise RuntimeError(f"ZERO FALLBACK: evicting positions {start} to {start + count} of the host spill; it "
+                               f"holds {self.length}")
+        for i, held in enumerate(self.held):
+            for arrs in (self.k, self.v):
+                if arrs[i] is not None:                  # numpy copies overlapping slices as if through a copy
+                    arrs[i][:, start:held - count] = arrs[i][:, start + count:held]
+            self.held[i] = held - count
+
     def clear(self) -> None:
         self.k = [None] * self.num_layers
         self.v = [None] * self.num_layers

@@ -1745,6 +1745,19 @@ class PagedKVCache
     # driver), or to the driver when the reserve is off. The generation moves once; the next prefill allocates the cache
     # as a new one. Refused by name while a session holds it (`KVSession.forget` first). `clear()` ends a request and
     # keeps the buffers; held_bytes() counts the granted pages only
+    evict(start, count, rotary=None) -> None
+    # positions [start, start + count) out of every layer, any start and count: the later ones move down by count, in
+    # order, and length falls by count. What is before start, and every value, keeps its bits. rotary: the KeyRotation of
+    # the keys, or one per layer (None: that layer's keys only move); each key that moves is turned by -count positions
+    # in fp32 and rounded to the cache's dtype. The stored key is the one source, so each cut adds one rounding: half a
+    # unit in the last place, or half a quantization step of a quantized cache, whose values, scales and untouched keys
+    # move as they are stored. The positions on the host of a spilled sequence are served the same way. No buffer moves:
+    # a recorded step replays after a cut. A session that parked the cache no longer names it. An interval outside the
+    # cache, or a rotation that is not of a layer's key width, is an error and nothing has changed
+class KeyRotation(inv_freq, layout, leading=False)
+    # the rotary embedding of a cache's keys, all of it the caller's: inv_freq (one frequency per turned pair, radians
+    # per position) and layout, "halves" (value i with value n + i) or "interleaved" (2i with 2i + 1). The pairs cover
+    # the whole key; leading=True lets them cover its first values only, the others kept
 def readable_keys(queries, keys, window=None, spans=()) -> np.ndarray
     # [queries, keys] bool, on the host: causal, under a window only the last `window` keys, the positions of one span
     # (first, past_last) reading each other both ways whatever the window
@@ -1781,7 +1794,7 @@ class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
     # grown by doubling up to the budget (refused by name past it: reach(), position_bytes()); partial(layer, q,
     # groups, scale, first=0) -> the attention partial over them from position `first` on (the decode step's one row); blocks(layer, positions) ->
     # (k, v) views of at most `positions` positions each, in order (a prefill chunk hands them back to the card);
-    # truncate(length), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
+    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
     # a narrower layer its own (append does it from its pages), and reach() and position_bytes() count it so
 ```
 
