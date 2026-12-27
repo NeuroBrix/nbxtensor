@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import nbxtensor.nn.functional as F
+from nbxtensor import tuning
 from nbxtensor._impl.ops import _cost as C, attention_wrappers as aw, linalg_wrappers as lw
 from nbxtensor._impl.ops._configs import active_vendor_profile
 from nbxtensor.backend import device_files
@@ -75,6 +76,23 @@ def test_only_the_scores_are_priced_with_their_range_kept(said, contract_half, m
     q, k = (C.Spec.contiguous((1, 2, t, 24), "float16") for t in (48, 40))
     aw.math_attention_cost(q, k, k, weights=said, contract_half=contract_half, **FACTS)
     assert asked == [(False, True, False), (contract_half, False, said == "single")]
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("rows", [None, 16])
+@pytest.mark.parametrize("said", ATTENTION_WEIGHTS)
+def test_a_padded_flash_call_prices_its_math_route_with_the_weights_it_is_given(said, rows, monkeypatch):
+    asked, real = [], lw.bmm_cost
+
+    def bmm_cost(*specs, **kw):
+        asked.append(kw.get("wide_a", False))
+        return real(*specs, **kw)
+    monkeypatch.setattr(lw, "bmm_cost", bmm_cost)
+    monkeypatch.setattr(lk, "flash_headdim_detour", lambda d: 32)
+    monkeypatch.setattr(lk, "sdpa_route", lambda *a, **kw: ("chunked", rows) if rows else ("math", None))
+    q, k = (C.Spec.contiguous((1, 2, t, 24), "float16") for t in (48, 40))
+    tuning.flash_attention_cost(q, k, k, 0, weights=said, **FACTS)
+    assert asked and asked[1::2] == [said == "single"] * (len(asked) // 2)
 
 
 def _gpu() -> bool:

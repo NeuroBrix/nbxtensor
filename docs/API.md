@@ -1146,6 +1146,8 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
     # Estimate memory and compute cost for unfused math attention.
 def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for row-chunked math attention.
+def flash_attention_cost(q, k, v, budget_bytes, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, min_chunk_rows=None, max_chunks=None, weights=None)
+    # Estimate memory and compute cost for flash attention, a boolean mask's bias included, whole or by slices of rows.
 def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None, contract_half: bool=False)
     # Estimate workspace and output cost for a 3D convolution.
 def conv3d_chunked_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None, contract_half: bool=False)

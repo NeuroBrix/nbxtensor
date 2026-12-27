@@ -8,7 +8,7 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
-from nbxtensor.dtype.nbx_dtype import DType, dtype_size
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
@@ -68,6 +68,7 @@ from nbxtensor._impl.ops.binary_strided import (
     div_strided_nd_kernel,
     add_scalar_strided_nd_kernel,
     mul_scalar_strided_nd_kernel,
+    elements_strided_nd_kernel,
 )
 from nbxtensor._impl.ops.mul import mul_forward_kernel, mul_scalar_kernel, mul_scalar_dev_kernel
 from nbxtensor._impl.ops.div import div_forward_kernel, div_scalar_kernel, div_scalar_dev_kernel, int_div_kernel
@@ -248,6 +249,18 @@ def _widened_once_per_run(t, target):
 def _1d_grid(n_elements):
     """Grid for element-wise (memory-bound) kernels, at the certified tile of the count's class (`_ew_meta`)."""
     return _ew_grid(n_elements)                 # a function of the launch's tile (elementwise_launch.ew_grid_of)
+
+
+def _launch_elements(kernel, op, a, b, output, n, walk, **options):
+    """`a` op `b` into `output`: the flat `kernel` when both are contiguous at its shape (no `walk`), else the kernel
+    that reads each by its strides, `op` naming the same expression (`_core._walk`)."""
+    if walk is None:
+        kernel[_1d_grid(n)](a, b, output, n, **options, **_ew_meta(n))
+    else:
+        shape, (a_strides, b_strides), ndim = walk
+        elements_strided_nd_kernel[_1d_grid(n)](a, b, output, n, shape, a_strides, b_strides, OP=op,
+                                                **_ew_meta(n), NDIM=ndim)
+    return output
 
 
 def _batch_block(batch_dim, feat_dim):
@@ -536,7 +549,7 @@ def pow_wrapper(x, exponent) :
         if dtype == DType.bool_:
             raise NotImplementedError("pow: a boolean to a boolean power has no kernel; convert one operand first")
         if kind(canonical_name(dtype)) in ("int", "uint"):
-            return _int_elements(x, exponent, dtype, pow_whole_kernel, BITS=8 * dtype_size(dtype))
+            return _int_elements(x, exponent, dtype, pow_whole_kernel, "int_pow")
     if x_is_t and not e_is_t:
         x = x.to(_core._result_dtype(x, exponent)).contiguous()
         output = _nt.empty_like(x)
@@ -572,9 +585,9 @@ def pow_wrapper(x, exponent) :
         return exp(mul(exponent, math.log(float(x))))
     if x_is_t and e_is_t:
         if _core._result_dtype(x, exponent) == DType.float64:
-            x, y, output, n, _ctx, _sc = _core._prepare_binary(*(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
-            pow_elements_kernel[_1d_grid(n)](x, y, output, n, **_ew_meta(n))
-            return output
+            x, y, output, n, walk, _sc = _core._prepare_binary(
+                *(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
+            return _launch_elements(pow_elements_kernel, "pow", x, y, output, n, walk)
         # tensor ** tensor = exp(exponent · ln(base))
         return exp(mul(exponent, log_wrapper(x)))
     return float(x) ** float(exponent)
@@ -643,7 +656,7 @@ def _rounded_divide(a, b, floor):
     negative by one has already lost the -1."""
     dtype = _core._result_dtype(a, b)
     if kind(canonical_name(dtype)) in ("int", "uint"):
-        return _int_elements(a, b, dtype, int_div_kernel, FLOOR=floor)
+        return _int_elements(a, b, dtype, int_div_kernel, "int_floor_div" if floor else "int_div", FLOOR=floor)
     from nbxtensor._impl.ops.remainder import (
         floor_divide_forward_kernel, floor_divide_scalar_kernel, trunc_divide_scalar_kernel)
     if not floor and isinstance(a, Tensor) and isinstance(b, (int, float)) and b and kind(canonical_name(dtype)) != "bool":
@@ -657,20 +670,19 @@ def _rounded_divide(a, b, floor):
         return trunc_wrapper(div(a, b))
     if dtype == DType.bool_:
         a, b = (x.to(DType.float32) if isinstance(x, Tensor) else x for x in (a, b))
-    a, b, output, n, _ctx, scalar = _core._prepare_binary(a, b, commutative=False)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":                                      # read on the card, element by element: no host sync
-        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
-    if scalar:
+        (a, b), walk = _core._walk((a, b.to(a._dtype)), a.shape)
+    elif scalar:
         floor_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        floor_divide_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(floor_divide_forward_kernel, "floor_divide", a, b, output, n, walk)
 
 
 def _int_operands(a, b, dtype):
     """Two operands of an integer kernel that reads both element by element, in their order: each a tensor at the
-    result `dtype` (a number placed at it, its low bits kept as torch keeps them), on one device, broadcast and
-    contiguous; and the output."""
+    result `dtype` (a number placed at it, its low bits kept as torch keeps them), on one device, read at the common
+    shape by `_core._walk`; the output and the walk."""
     import numpy as np
     if isinstance(a, Tensor) and isinstance(b, Tensor):
         if a.ndim == 0 and a._device == "cpu" and b._device != "cpu":
@@ -685,19 +697,17 @@ def _int_operands(a, b, dtype):
         np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)), device=home.device)
             for x in (a, b))
     a, b = (x.to(dtype) for x in (a, b))
-    shape = broadcast_shapes(a.shape, b.shape)
-    a, b = (x.expand(shape).contiguous() if tuple(x.shape) != tuple(shape) else x.contiguous() for x in (a, b))
+    shape = tuple(broadcast_shapes(a.shape, b.shape))
+    (a, b), walk = _core._walk((a, b), shape)
     set_device(a)
-    return a, b, _nt.empty_like(a)
+    return a, b, _nt.empty(shape, dtype, a.device), walk
 
 
-def _int_elements(a, b, dtype, kernel, **options):
-    """`kernel` over two operands read element by element in the integers, at the result `dtype`."""
-    a, b, output = _int_operands(a, b, dtype)
+def _int_elements(a, b, dtype, kernel, op, **options):
+    """`kernel` (`op` by strides) over two operands read element by element in the integers, at the result `dtype`."""
+    a, b, output, walk = _int_operands(a, b, dtype)
     n = output.numel()
-    if n:
-        kernel[_1d_grid(n)](a, b, output, n, **options, **_ew_meta(n))
-    return output
+    return _launch_elements(kernel, op, a, b, output, n, walk, **options) if n else output
 
 
 def round_wrapper(x, *, decimals: int = 0):
@@ -796,7 +806,7 @@ def add(a, b, alpha: float = 1.0) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, _, scalar = _core._prepare_binary(a, b)
     if scalar == "dev":
         add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, _core._number(a, alpha), **_ew_meta(n))
     elif scalar:
@@ -934,7 +944,7 @@ def mul(a, b) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, _, scalar = _core._prepare_binary(a, b)
     if scalar == "dev":
         mul_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
@@ -962,6 +972,7 @@ def div(a, b, rounding_mode=None) :
     quotient = parse_dtype(float_math_input(canonical_name(result)))
     if quotient != result:
         a, b = (x.to(quotient) if isinstance(x, Tensor) else x for x in (a, b))
+    a = _core._keep_first_operand(a, b)
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
@@ -969,7 +980,7 @@ def div(a, b, rounding_mode=None) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
+    a, b, output, n, _, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":
         div_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
     elif scalar:
@@ -982,6 +993,7 @@ def div(a, b, rounding_mode=None) :
 def sub(a, b, alpha: float = 1.0) :
     if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
         return _complex_addsub(a, b, alpha, is_sub=True)
+    a = _core._keep_first_operand(a, b)
     strided = _core._prepare_binary_strided(a, b)
     if strided[0] is not None:
         a, b, output, n, shp, a_st, b_st, ndim = strided
@@ -989,7 +1001,7 @@ def sub(a, b, alpha: float = 1.0) :
                                            **_ew_meta(n), NDIM=ndim)
         return output
     _, a, b = strided
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
+    a, b, output, n, _, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":
         add_scalar_dev_kernel[_1d_grid(n)](a, b, output, n, -_core._number(a, alpha), **_ew_meta(n))
     elif scalar:
@@ -1005,34 +1017,33 @@ def rsub(a, b, alpha=1) :
         a = mul(a, alpha)
     if isinstance(b, Tensor):
         return sub(b, a)
-    a, _, _, n, dev_ctx, _ = _core._prepare_binary(a.to(_core._result_dtype(a, b)), a)  # just prepare a
-    output = _nt.empty_like(a)
+    a = a.to(_core._result_dtype(a, b)).contiguous()
+    set_device(a)
+    output, n = _nt.empty_like(a), a.numel()
     rsub_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, _core._to_scalar(b)), **_ew_meta(n))
     return output
 
 
 def maximum_wrapper(a, b) :
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b)
     if scalar == "dev":  # keep 0-d device tensor on-device without .item() host sync
-        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
-    if scalar:
+        (a, b), walk = _core._walk((a, b.to(a._dtype)), a.shape)
+    elif scalar:
         # scalar maximum: clamp_min
         clamp_min_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        maximum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(maximum_forward_kernel, "maximum", a, b, output, n, walk)
 
 
 def minimum_wrapper(a, b) :
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b)
     if scalar == "dev":  # keep 0-d device tensor on-device without .item() host sync
-        b, scalar = b.to(a._dtype).expand(a.shape).contiguous(), False
-    if not scalar:
-        minimum_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    else:
+        (a, b), walk = _core._walk((a, b.to(a._dtype)), a.shape)
+    elif scalar:
         # scalar minimum: clamp(max=b)
         clamp_forward_kernel[_1d_grid(n)](a, output, n, _core._number(a, 0), _core._operand(a, b), has_min=False, has_max=True, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(minimum_forward_kernel, "minimum", a, b, output, n, walk)
 
 
 # ===========================================================================
@@ -1053,52 +1064,47 @@ def _mirror_ordered_comparison(a, b) -> bool:
 def gt(a, b) :
     if _mirror_ordered_comparison(a, b):
         return lt(b, a)   # a Python or host 0-d scalar first keeps its side: `s > t` is `t < s`
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        gt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(gt_forward_kernel, "gt", a, b, output, n, walk)
 
 
 def ge(a, b) :
     if _mirror_ordered_comparison(a, b):
         return le(b, a)   # a Python or host 0-d scalar first keeps its side: `s >= t` is `t <= s`
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        ge_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(ge_forward_kernel, "ge", a, b, output, n, walk)
 
 
 def lt(a, b) :
     if _mirror_ordered_comparison(a, b):
         return gt(b, a)   # a Python or host 0-d scalar first keeps its side: `s < t` is `t > s`
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        lt_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(lt_forward_kernel, "lt", a, b, output, n, walk)
 
 
 def eq(a, b) :
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         eq_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        eq_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(eq_forward_kernel, "eq", a, b, output, n, walk)
 
 
 def ne(a, b) :
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ne_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        ne_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(ne_forward_kernel, "ne", a, b, output, n, walk)
 
 
 # The 2-D reduction tile (min / max / prod / std / var / norm / all / any over
@@ -1429,12 +1435,11 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 def le(a, b) :
     if _mirror_ordered_comparison(a, b):
         return ge(b, a)   # a Python or host 0-d scalar first keeps its side: `s <= t` is `t >= s`
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         le_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        le_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(le_forward_kernel, "le", a, b, output, n, walk)
 
 
 def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
@@ -1444,14 +1449,13 @@ def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
 def remainder_wrapper(a, b) :
     """Remainder (modulo): a % b."""
     from nbxtensor._impl.ops.remainder import remainder_forward_kernel, remainder_scalar_kernel
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b, commutative=False)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b, commutative=False)
     if scalar == "dev":  # off the timestep hot path: host extract, exact old behavior
         b, scalar = _core._to_scalar(b), True
     if scalar:
         remainder_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
-    else:
-        remainder_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        return output
+    return _launch_elements(remainder_forward_kernel, "remainder", a, b, output, n, walk)
 
 
 # ===========================================================================
@@ -1557,14 +1561,14 @@ def addcmul_wrapper(input, tensor1,
 # ---------------------------------------------------------------------------
 
 def _spread_second_operand(a, b):
-    """The number or 0-d device tensor `b` as a full tensor beside `a`, in its dtype."""
-    spread = _nt.empty_like(a)
-    return spread.fill_(b) if isinstance(b, _nt.Tensor) else _nt._fill_number(spread, b, "operand")
+    """The number or 0-d device tensor `b` read beside each element of the contiguous `a`, in its dtype:
+    ((a, b), walk)."""
+    return _core._walk((a, b.to(a._dtype) if isinstance(b, _nt.Tensor) else _core._one_entry(b, a, a._dtype)), a.shape)
 
 
 def bitwise_and_wrapper(a, b) :
     # _prepare_binary = the universal binary contract (dtype align, device
-    # align, BROADCAST, contiguous). The former `a.contiguous(); empty_like(a)`
+    # align, BROADCAST). The former `a.contiguous(); empty_like(a)`
     # form silently ignored broadcasting: bitwise_and([1,1,S,1], [1,1,1,S])
     # (the T5 extended-attention-mask outer product q_valid & k_valid, Allegro
     # text_encoder) returned the elementwise diagonal [1,1,S,1] instead of
@@ -1573,24 +1577,22 @@ def bitwise_and_wrapper(a, b) :
     # real token attended all pad tokens in every T5 layer (triton cond-branch
     # 35.8% drift vs compiled at native, uncond clean because the empty-prompt
     # mask is all-ones = inert).
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b)
     if scalar:
         # 0-dim / python-scalar operand (e.g. the built `mask.all() & qside`
-        # opening the T5 extended-mask chain): materialize to a full tensor of
-        # a's dtype and run the tensor kernel without host .item() sync.
-        b = _spread_second_operand(a, b)
-    bitwise_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        # opening the T5 extended-mask chain): one element of a's dtype, read
+        # at stride 0 without host .item() sync.
+        (a, b), walk = _spread_second_operand(a, b)
+    return _launch_elements(bitwise_and_forward_kernel, "bitwise_and", a, b, output, n, walk)
 
 
 def bitwise_or_wrapper(a, b) :
     # Same universal binary contract as bitwise_and_wrapper (broadcast fix).
-    a, b, output, n, dev_ctx, scalar = _core._prepare_binary(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_binary(a, b)
     if scalar:
-        # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _spread_second_operand(a, b)
-    bitwise_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        # Scalar operand: read at stride 0 (see bitwise_and_wrapper).
+        (a, b), walk = _spread_second_operand(a, b)
+    return _launch_elements(bitwise_or_forward_kernel, "bitwise_or", a, b, output, n, walk)
 
 
 def bitwise_not_wrapper(x) :
@@ -1611,24 +1613,22 @@ def bitwise_not_wrapper(x) :
 
 def logical_and_wrapper(a, b) :
     # _prepare_comparison = the universal binary contract with a bool output
-    # (dtype align, device align, BROADCAST, contiguous). Same broadcast fix
+    # (dtype align, device align, BROADCAST). Same broadcast fix
     # as bitwise_and_wrapper - the former form silently ignored broadcasting.
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
-    logical_and_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        # Scalar operand: read at stride 0 (see bitwise_and_wrapper).
+        (a, b), walk = _spread_second_operand(a, b != 0)
+    return _launch_elements(logical_and_forward_kernel, "logical_and", a, b, output, n, walk)
 
 
 def logical_or_wrapper(a, b) :
     # Same universal binary contract as logical_and_wrapper (broadcast fix).
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        # Scalar operand: materialize (see bitwise_and_wrapper).
-        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
-    logical_or_forward_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        # Scalar operand: read at stride 0 (see bitwise_and_wrapper).
+        (a, b), walk = _spread_second_operand(a, b != 0)
+    return _launch_elements(logical_or_forward_kernel, "logical_or", a, b, output, n, walk)
 
 
 def logical_not_wrapper(x) :
@@ -1938,18 +1938,17 @@ def sort_wrapper(x, dim: int = -1,
 
 
 def logical_xor_wrapper(a, b) :
-    # The universal binary contract (dtype align, device align, BROADCAST,
-    # contiguous) like logical_and / logical_or: the former form read a
+    # The universal binary contract (dtype align, device align,
+    # BROADCAST) like logical_and / logical_or: the former form read a
     # broadcast operand flat past its end - 34 % of the bank's broadcast
     # case was wrong (found by the reference bank, 2026-09-05).
-    a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
+    a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
-        b = _nt.empty_like(a).fill_(b if isinstance(b, _nt.Tensor) else b != 0)
-    logical_xor_kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+        (a, b), walk = _spread_second_operand(a, b != 0)
+    return _launch_elements(logical_xor_kernel, "logical_xor", a, b, output, n, walk)
 
 
-def _shift(a, b, kernel, scalar_kernel):
+def _shift(a, b, kernel, scalar_kernel, op):
     """a shifted by b, in the operands' result dtype (`_core._result_dtype`): a Python int amount by the scalar
     kernel, a tensor amount element by element once both are broadcast (`_int_operands`)."""
     dtype = _core._result_dtype(a, b)
@@ -1959,21 +1958,17 @@ def _shift(a, b, kernel, scalar_kernel):
         set_device(a)
         scalar_kernel[_1d_grid(a.numel())](a, output, a.numel(), int(b), **_ew_meta(a.numel()))
         return output
-    a, b, output = _int_operands(a, b, dtype)
-    n = output.numel()
-    if n:
-        kernel[_1d_grid(n)](a, b, output, n, **_ew_meta(n))
-    return output
+    return _int_elements(a, b, dtype, kernel, op)
 
 
 def bitwise_left_shift_wrapper(a, b) :
     from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_scalar_kernel
-    return _shift(a, b, bitwise_left_shift_kernel, bitwise_left_shift_scalar_kernel)
+    return _shift(a, b, bitwise_left_shift_kernel, bitwise_left_shift_scalar_kernel, "left_shift")
 
 
 def bitwise_right_shift_wrapper(a, b) :
     from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_scalar_kernel
-    return _shift(a, b, bitwise_right_shift_kernel, bitwise_right_shift_scalar_kernel)
+    return _shift(a, b, bitwise_right_shift_kernel, bitwise_right_shift_scalar_kernel, "right_shift")
 
 
 def addr_wrapper(input, vec1, vec2,

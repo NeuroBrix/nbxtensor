@@ -17,7 +17,8 @@ MAKERS = {"empty", "zeros", "ones", "full", "tensor", "from_numpy", "empty_host"
 #: another library, after the tensor was told apart by `isinstance`, and a cost's operand (`operand.Spec`), whose `dtype`
 #: is the library's name.
 NOT_A_TENSOR = {"io/direct.py:_host_views", "tensor.py:type_as", "_impl/ops/attention_wrappers.py:math_attention_cost",
-                "_impl/ops/attention_wrappers.py:chunked_math_attention_cost"}
+                "_impl/ops/attention_wrappers.py:chunked_math_attention_cost",
+                "_impl/ops/attention_wrappers.py:flash_attention_cost"}
 
 
 def _name(node):

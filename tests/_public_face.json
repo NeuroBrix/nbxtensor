@@ -488,6 +488,7 @@
   "copied_operands",
   "declare_proof_cards",
   "export_ew_proofs",
+  "flash_attention_cost",
   "hardware_file",
   "kernel_qual",
   "launch_key",
