@@ -456,7 +456,10 @@ def _bmm(k):
     a = k.arr((B, M, K), _bmm_given(k.key, k.dts))
     b = k.arr((B, K, N), k.d(1, "fp16"))
     if not has_bias:
-        return ((lambda contract_half=False: LW.bmm(upload(a), upload(b), contract_half=contract_half)),
+        # fp16 by fp16 stored fp32 is an attention's raw scores (`launch_keys.bmm_out`, keep_range) wherever the
+        # hardware's own store is fp16: said to the wrapper, or it forms the key of another product
+        kept = {"keep_range": True} if tuple(k.dts[:3]) == ("fp16", "fp16", "fp32") else {}
+        return ((lambda contract_half=False: LW.bmm(upload(a), upload(b), contract_half=contract_half, **kept)),
                 (F.matmul_oracle(a, b) if k.values else None), "out_ptr")
     bias = k.arr((B, M, N), bias_dt)
     # baddbmm stores batch1's dtype: no width to decide, the keyword taken and unused

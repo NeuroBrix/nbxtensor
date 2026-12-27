@@ -409,7 +409,7 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
 
 
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
-                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
+                 force_accum: bool = False, contract_half: bool = False, keep_range: bool = False) -> List[Launch]:
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
     passed as the bias pointer), every dim bucketed, the output `bmm_out` (the caller's dtypes); on the matrix unit
     (M > 4, operands taken as they are in memory, before the widening) no key."""
@@ -417,7 +417,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
         return []
     if matrix_unit_takes(a, b, M):
         return []
-    out = bmm_out(M, a, b, native_bf16, force_accum, contract_half)
+    out = bmm_out(M, a, b, native_bf16, force_accum, contract_half, keep_range)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
     ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
     return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of(BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K),
@@ -442,13 +442,20 @@ def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = Fa
     return matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
 
 
-def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> DType:
+def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False,
+            keep_range: bool = False) -> DType:
     """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave - never from the copies
     `bmm_dtypes` widens for the launch (an fp16 activation widened in memory on hardware without native bf16 is how
     the kernel computes, not what the caller's product is). The caller's product is its operands' dtype, the widest
     of the two when they differ; on the matrix unit and off it alike (under the fp16 contract the off-unit store
-    was fp32 on hardware without native bf16, where the reference stores fp16)."""
+    was fp32 on hardware without native bf16, where the reference stores fp16).
+
+    `keep_range`: the product is an intermediate of a library composite, read before the factor that brings it back in
+    range (an attention's raw scores): an fp16 one is stored fp32 on every hardware, since fp16 ends at 65504. A bf16
+    one keeps its width, its range being fp32's. False, the default, for every product a graph op names."""
     product = a if a == b else _widest(a, b)
+    if keep_range and product == F16:
+        return F32
     return matmul_out_dtype(product, M, True, native_bf16, force_accum, contract_half)
 
 
@@ -868,9 +875,10 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
     # the scores are the first product's output (`bmm_out`: the caller's product, q's and k's dtype or the widest of
     # the two, on the matrix unit and off it alike): the route's softmax runs on B * H * Tq rows of Tk columns at that
     # dtype (`wrappers.softmax`). They are an intermediate no graph op names, so they are never under the fp16
-    # contract (the route passes contract_half=False); the second product, the attention's output, is.
-    scores = bmm_out(M, q, k, native_bf16, force_accum, False)
-    return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, False)
+    # contract and never stored fp16 (the route passes contract_half=False, keep_range=True); the second product, the
+    # attention's output, is under the contract.
+    scores = bmm_out(M, q, k, native_bf16, force_accum, False, keep_range=True)
+    return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, False, keep_range=True)
             + softmax_launches(B * H * Tq, Tk, False, scores, scores)
             + bmm_launches(M, Tk, Dv, v, v, native_bf16, force_accum, contract_half))
 

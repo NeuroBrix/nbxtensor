@@ -531,7 +531,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     (D_v may differ from D). Returns [B, H, T_q, D_v].
 
     `contract_half`: the store width the caller decided for the attention's output, given to the p.v product (the
-    product that IS the output); the raw scores are an intermediate no graph op names, always the conservative store.
+    product that IS the output); the raw scores are an intermediate no graph op names, never stored fp16.
 
     Algorithm:
         scores = Q @ K^T * scale       (bmm)
@@ -624,12 +624,14 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     k_3d_t = k.merge_dims(0, 1).transpose(-2, -1)
     v_3d = v.merge_dims(0, 1)
 
-    # scores = q @ k^T, unscaled, stored at the conservative width (fp32 where the hardware has no native bf16):
+    # scores = q @ k^T, unscaled, never stored fp16 (`keep_range`: fp32 from fp16 operands, bf16 kept):
     # the scores are an intermediate of this composite that no graph op names, so the engine's census never
     # measured them and the fp16 precision contract does not speak for them (the reference computes them inside
     # its fused attention, never stored half). Under the contract they were stored fp16 before the scale: a model
-    # with a small attention scale (larger raw dot products) lost its prompt (Granite 3.1, Volta, 2026-12-21).
-    scores = _la.bmm(q_3d, k_3d_t, allow_strided_b=True, contract_half=False)  # [BH, M, T_k]
+    # with a small attention scale (larger raw dot products) lost its prompt (Granite 3.1, Volta, 2026-12-21). On
+    # hardware with native bf16 they were stored fp16 whatever the contract: q and k near 32 over 72 columns give
+    # 73 700, past fp16's 65504, so infinity, a NaN softmax scrubbed to 0 below, and a null output without an error.
+    scores = _la.bmm(q_3d, k_3d_t, allow_strided_b=True, contract_half=False, keep_range=True)  # [BH, M, T_k]
     scores = _ew.mul(scores, float(scale))
 
     # Causal/explicit mask handling - additive bias on scores.
@@ -658,7 +660,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
         scores = _ew.add(scores, mask_3d.contiguous())
 
     # softmax along K dim - kernel handles fp16/fp32 internally,
-    # returns same dtype as input (the scores' conservative width above).
+    # returns same dtype as input (the scores' width above).
     lse = _scores_lse(scores) if return_lse else None   # [BH, M] = [B, H, T_q] in q's head order, before they die
     p = softmax(scores, dim=-1)
     # Fully-masked-row guard - parity with PyTorch's fused SDPA backends
@@ -668,8 +670,9 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # passes an all-(-inf) bias) makes softmax(all -inf) = NaN in this
     # plain-softmax math path, whereas the efficient backend emits 0 for such
     # a row. Scrub NaN -> 0 so triton math attention matches compiled and the
-    # NaN does not blacken the whole VAE. In this fp32 score path (bmm is
-    # fp32-accumulated on V100, softmax of any finite row is finite) a NaN can
+    # NaN does not blacken the whole VAE. The scores have fp32's range on
+    # every hardware (fp32, or bf16 from bf16 operands) and the softmax of any
+    # finite row is finite, so from finite operands a NaN can
     # ONLY originate from a fully-masked row, so this is inert - bit-identical
     # - for every attention that has no fully-masked row. Mirror of the flash
     # kernel's fully-masked-row guard in kernels/ops/flash_attention.py (the
@@ -704,7 +707,7 @@ def _lse_rows(lse):
 def _scores_lse(scores):
     """The natural-log log-sum-exp of each row of the scores [N, M, T_k] (scaled, masked) -> [N, M] float32: m + log sum
     exp(s - m), a fully masked row (every key -inf) giving -inf (neutral in a log-sum-exp merge). Read in float32
-    whatever the scores' dtype (half on a device whose bmm keeps it: Apple)."""
+    whatever the scores' dtype (bf16 from bf16 operands on a device whose bmm keeps it)."""
     from nbxtensor._impl.ops import reduction_wrappers as _rw
     if scores.nbx_dtype != DType.float32:
         scores = scores.to(DType.float32)
@@ -1864,8 +1867,9 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
     q3 = C.Spec((BH, M, D), contiguous_strides((BH, M, D)), q.dtype)
     ks = k.strides
     k3t = C.Spec((BH, D, Tk), (ks[1], ks[3], ks[2]), k.dtype)            # merged (B, Hk), transposed: a view
-    # the scores are never under the contract (no graph op names them: `_math_attention`), the output's product is
-    s_cost = _lw.bmm_cost(q3, k3t, allow_strided_b=True, **dict(facts, contract_half=False))
+    # the scores are never under the contract, never fp16 (no graph op names them: `_math_attention`); the output's
+    # product is under the contract
+    s_cost = _lw.bmm_cost(q3, k3t, allow_strided_b=True, **dict(facts, contract_half=False, keep_range=True))
     scores_dt = next(b for b in s_cost.buffers if b.returned)
     sdt = None
     for name in ("float32", "float16", "bfloat16", "float64"):

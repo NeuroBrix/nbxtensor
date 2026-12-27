@@ -57,3 +57,18 @@ def test_a_product_with_a_bias_and_one_stored_in_fp32_are_drawn_as_their_key_rea
 def test_a_reduction_is_keyed_at_the_dtype_it_accumulates_in(kind, x, out):
     ((_, key),) = LK.row_reduce_launches(kind, 8, 32, x)
     assert key[-1] == out
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_the_scores_of_an_fp16_attention_are_drawn_as_the_attention_asks_them(monkeypatch, native):
+    """An fp16 by fp16 product stored fp32 with native bf16 is an attention's raw scores: the synthesis tells `bmm`
+    so (keep_range), or the wrapper stores fp16 and forms the key of a graph's product."""
+    M, N, K = SHAPE
+    ((_, key),) = LK.bmm_launches(M, K, N, F16, F16, native, keep_range=True)
+    seen = []
+    monkeypatch.setattr(H, "upload", lambda a: a)
+    monkeypatch.setattr(LW, "bmm", lambda a, b, **said: seen.append((NAMED[a.dtype.name], NAMED[b.dtype.name], said)))
+    call, _oracle, _out = H.synthesize("baddbmm", None, key, np.random.default_rng(0), out_dt="fp32")
+    call()
+    ((a, b, said),) = seen
+    assert LK.bmm_launches(M, K, N, a, b, native, **said) == [(LK.BADDBMM, key)]

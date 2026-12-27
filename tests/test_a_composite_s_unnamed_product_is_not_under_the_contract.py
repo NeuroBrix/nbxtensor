@@ -8,7 +8,12 @@ never stored half. Under the contract `bmm` stored them fp16 on hardware without
 scale 1/64, so raw dot products 8x those of a 1/sqrt(64) model) lost its prompt and answered end-of-text (Volta,
 2026-12-21; the class bisection kept every product under the contract but this one and got the vendor answer back).
 
-The rule: the scores product passes contract_half=False; the second product, p.v, IS the attention's output and takes
+The same scores overflowed on hardware WITH native bf16, whatever the contract: there an fp16 product is stored fp16
+past the decode rows, q and k near 32 over 72 columns give 73 700 before the scale, past fp16's 65504, and the attention
+answered zeros without an error (the infinite scores' NaN softmax is scrubbed as a fully masked row's).
+
+The rule: the scores product passes contract_half=False and keep_range=True (fp32 from fp16 operands on every hardware,
+bf16 keeping its width: its range is fp32's); the second product, p.v, IS the attention's output and takes
 the argument the attention's caller passes. The census key (`math_attention_launches`) and the route agree.
 
 What it would do if the claim were wrong: the scores launch is keyed (and stored) fp16 under the contract - red."""
@@ -19,7 +24,7 @@ import pytest
 
 from nbxtensor.dtype import policy as P
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.ops.launch_keys import F16, F32
+from nbxtensor.ops.launch_keys import BF16, F16, F32
 from nbxtensor.shape import contiguous_strides
 
 B, H, HK, TQ, TK, D = 1, 2, 2, 5, 7, 16
@@ -47,6 +52,43 @@ def test_the_contract_still_narrows_a_plain_bmm():
     if LK.matrix_unit_takes(F16, F16, TQ):
         pytest.skip("the matrix unit takes this product here")
     assert LK.bmm_out(TQ, F16, F16, False, contract_half=True) == F16
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("dt, scores", [(F16, F32), (BF16, None)])
+@pytest.mark.parametrize("rows", [None, 6])
+def test_the_scores_keep_their_range_on_every_hardware(native, dt, scores, rows):
+    """The predicted keys: an fp16 attention's scores and its softmax are fp32 with native bf16 as without; a bf16 one
+    keeps what `bmm` stores for it. Whole, and in chunks of query rows (each past the decode rows)."""
+    tq = 12
+    want = LK.key_dtype_name(scores or LK.bmm_out(tq, dt, dt, native))
+    if rows is None:
+        launches = LK.math_attention_launches(B, H, HK, tq, TK, D, D, dt, dt, dt, native)
+    else:
+        launches = LK.chunked_math_attention_launches(B, H, HK, tq, TK, D, D, dt, dt, dt, native, rows)
+    softs = [l for l in launches if l[0].startswith("softmax")]
+    assert softs and all(l[1][-2:] == (want, want) for l in softs), launches
+    if not LK.matrix_unit_takes(dt, dt, rows or tq):
+        first, second = [l for l in launches if l[0] == LK.BADDBMM]
+        assert _store_key(first) == want
+        assert _store_key(second) == LK.key_dtype_name(LK.bmm_out(tq, dt, dt, native))
+
+
+def test_a_product_a_graph_op_names_keeps_its_width_with_native_bf16():
+    """The range is the scores' own rule: `bmm`'s default is unchanged, and the rule widens nothing but fp16."""
+    assert LK.bmm_out(12, F16, F16, True) == F16
+    assert LK.bmm_out(12, BF16, BF16, True) == BF16
+    assert LK.bmm_out(12, F16, F16, True, keep_range=True) == F32
+    assert LK.bmm_out(12, F16, F16, True, contract_half=True, keep_range=True) == F32
+    assert LK.bmm_out(12, BF16, BF16, True, keep_range=True) == BF16
+
+
+@pytest.fixture
+def bf16_native(request):
+    before = P.compute()
+    P.set_compute(native_bf16=request.param)
+    yield request.param
+    P.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
 
 
 @pytest.fixture
@@ -82,25 +124,28 @@ class _Fake:
 
 
 def test_the_route_asks_the_scores_outside_the_contract(no_native_bf16, monkeypatch):
-    """The route's call: the first product it asks of `bmm` carries contract_half=False, decided at the call site
-    whatever the attention's caller passed (True here)."""
+    """The route's call: the first product it asks of `bmm` carries contract_half=False and keep_range=True, decided at
+    the call site whatever the attention's caller passed (True here)."""
     from nbxtensor._impl.ops import attention_wrappers as A
     asked = []
 
-    def _bmm(a, b, allow_strided_b=False, _epilogue=0, contract_half=None):
-        asked.append(contract_half)
+    def _bmm(a, b, allow_strided_b=False, _epilogue=0, contract_half=None, keep_range=False):
+        asked.append((contract_half, keep_range))
         raise _Stop
 
     monkeypatch.setattr(A._la, "bmm", _bmm)
     with pytest.raises(_Stop):
         A._math_attention(_Fake((B, H, TQ, D)), _Fake((B, HK, TK, D)), _Fake((B, HK, TK, D)), is_causal=True,
                           contract_half=True)
-    assert asked == [False]
+    assert asked == [(False, True)]
 
 
-def test_the_wrapper_stores_conservative_when_not_told(no_native_bf16, monkeypatch):
-    """`bmm` without contract_half stores the conservative width; told True, the half one. Device-free: the operands are shape-only stand-ins, the allocation and the matrix
-    unit's launch are intercepted, the store dtype is what the wrapper decided."""
+@pytest.mark.parametrize("bf16_native, stores", [(False, [F16, F32, F32]), (True, [F16, F16, F32])],
+                         indirect=["bf16_native"])
+def test_the_wrapper_stores_conservative_when_not_told(bf16_native, stores, monkeypatch):
+    """`bmm` without contract_half stores the conservative width; told True, the half one; told keep_range, fp32 on
+    every hardware, a product without a value included. Device-free: the operands are shape-only stand-ins, the
+    allocation and the matrix unit's launch are intercepted, the store dtype is what the wrapper decided."""
     from nbxtensor._impl.ops import linalg_wrappers as W
     stored = []
 
@@ -123,8 +168,28 @@ def test_the_wrapper_stores_conservative_when_not_told(no_native_bf16, monkeypat
     a, b = _Op((2, 64, 32), F16), _Op((2, 32, 48), F16)
     W.bmm(a, b, contract_half=True)
     W.bmm(a, b)
-    assert stored == [LK.bmm_out(64, F16, F16, False, contract_half=True),
-                      LK.bmm_out(64, F16, F16, False, contract_half=False)] == [F16, F32]
+    W.bmm(a, b, keep_range=True)
+    assert stored == [LK.bmm_out(64, F16, F16, bf16_native, contract_half=True),
+                      LK.bmm_out(64, F16, F16, bf16_native),
+                      LK.bmm_out(64, F16, F16, bf16_native, keep_range=True)] == stores
+    assert W.bmm(a, _Op((2, 32, 0), F16), keep_range=True).nbx_dtype == F32
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("unit", [None, "UNIT"])
+@pytest.mark.parametrize("dt", ["float16", "bfloat16"])
+def test_the_cost_model_prices_the_scores_range(native, unit, dt):
+    """With native bf16 as without, off the matrix unit and on it: 4 bytes a score from fp16, `bmm`'s own from bf16."""
+    from nbxtensor._impl.ops import _cost as C
+    from nbxtensor._impl.ops import attention_wrappers as A
+    from nbxtensor.dtype.nbx_dtype import dtype_size
+    tq = 32
+    q, k = C.Spec.contiguous((B, H, tq, D), dt), C.Spec.contiguous((B, HK, TK, D), dt)
+    cost = A.math_attention_cost(q, k, k, None, False, native_bf16=native, force_accum=False,
+                                 unit=UNIT if unit else {})
+    (scores,) = [b for b in cost.buffers if b.name == "scores: output"]
+    each = 4 if dt == "float16" else dtype_size(LK.bmm_out(tq, BF16, BF16, native))
+    assert scores.nbytes == B * H * tq * TK * each, cost.buffers
 
 
 def test_the_cost_model_prices_the_scores_as_the_route_stores_them():
@@ -163,3 +228,31 @@ def test_bmm_cost_stores_what_the_wrapper_stores(Bz, M, K, N, a, b, unit):
     (out,) = [x for x in cost.buffers if x.returned]
     want = LK.bmm_out(M, LK.DType[a], LK.DType[b], False, contract_half=True)
     assert out.nbytes == Bz * M * N * dtype_size(want), (cost.buffers, want)
+
+
+@pytest.mark.parametrize("route", ["math", "chunked", "dispatch"])
+def test_an_fp16_attention_whose_raw_scores_pass_fp16_answers_the_exact_attention(route):
+    """q and k near 32 over 72 columns, scale 1/64: the raw scores reach 73 700. Against the attention computed in
+    float64, on the accelerator; 5e-3 is ten fp16 steps of the largest value. Stored fp16 the answer is all zeros."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    if DeviceAllocator.device_count() == 0:
+        pytest.skip("no accelerator")
+    from nbxtensor._impl.ops import attention_wrappers as A
+    from nbxtensor.tensor import Tensor
+    rng, scale = np.random.default_rng(0), 1.0 / 64.0
+    q, k = ((32.0 + 0.5 * rng.standard_normal((1, 4, 32, 72))).astype(np.float16) for _ in range(2))
+    v = rng.standard_normal((1, 4, 32, 72)).astype(np.float16)
+    raw = q.astype(np.float64) @ k.astype(np.float64).swapaxes(-1, -2)
+    assert raw.max() > np.finfo(np.float16).max
+    p = np.exp(raw * scale - (raw * scale).max(-1, keepdims=True))
+    want = (p / p.sum(-1, keepdims=True)) @ v.astype(np.float64)
+    dq, dk, dv = (Tensor.from_numpy(np.ascontiguousarray(x)).to(device="cuda:0") for x in (q, k, v))
+    if route == "math":
+        out = A._math_attention(dq, dk, dv, scale=scale)
+    elif route == "chunked":
+        out = A._math_attention_chunked(dq, dk, dv, None, False, scale, 8)
+    else:
+        out = A.scaled_dot_product_attention_wrapper(dq, dk, dv, scale=scale)
+    got = out.to(device="cpu").numpy()
+    assert got.dtype == np.float16
+    assert np.abs(got.astype(np.float64) - want).max() <= 5e-3

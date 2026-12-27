@@ -810,7 +810,8 @@ def _product_operand(x, dtype=None, row_major: bool = True):
     return one.as_strided(x.shape, steps) if spread or steps != tuple(one.stride()) else one
 
 
-def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False) :
+def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False,
+        keep_range: bool = False):
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
@@ -828,6 +829,9 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     `contract_half` is the store width the caller decided for this product (True: its output was measured
     fp16-safe); False, the default, stores conservative. The caller speaks for the products it observed: a library
     composite leaves an intermediate product no graph op names at False (its census cannot have measured it).
+
+    `keep_range=True` stores an fp16 product fp32 on every hardware (`launch_keys.bmm_out`): for an intermediate a
+    composite reads before scaling it, whose sums may pass fp16's 65504.
 
     One batched 3D-grid launch via `baddbmm_kernel` (HAS_BIAS=False) for
     every M - P-KERNEL-LAUNCH-HYGIENE B1. The former per-batch
@@ -851,7 +855,8 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     a = _core._ensure_cuda(a)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
-            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half))
+            a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half,
+            keep_range))
 
     # The matrix unit takes two operands of its operand dtype as they are in memory: the widening below exists
     # because the tl.dot kernel has no PROMOTE_A, and an fp16 value is exact in fp32 with fp16 x fp16 products
@@ -860,7 +865,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     # The store is the caller's product (`launch_keys.bmm_out`), on the unit and off it, decided before any widening:
     # a copy widened for the launch never decides what the caller gets back.
     out_dtype = _lk.bmm_out(a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
-                            contract_half)
+                            contract_half, keep_range)
     _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
     if _mu_tile is not None:
         a, b = _product_operand(a), _product_operand(b, row_major=not allow_strided_b)
@@ -1605,14 +1610,15 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
 
 
 def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=None, contract_half: bool = False,
-             unit=None):
+             unit=None, keep_range: bool = False):
     """`bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s): on the matrix unit (`launch_keys.matrix_unit_operands`)
     `a` made contiguous and `b` unless the caller lets it be walked by its strides (one of its rows or columns repeated
     by a step of 0 is laid even then), then the output; otherwise the
     operands at `launch_keys.bmm_dtypes` (a cast each, dense), made contiguous as above, one matrix spread over the batch
     counted once (`_product_operand`), then the output at
     `launch_keys.matmul_out_dtype` (fp32 for half inputs on hardware without native bf16 unless the caller passes
-    `contract_half=True`, as to the wrapper; False, the default, prices the conservative store). The facts the wrapper
+    `contract_half=True`, as to the wrapper; False, the default, prices the conservative store; `keep_range` as to the
+    wrapper). The facts the wrapper
     reads from the run (`native_bf16`, `force_accum`) are the run's in force when None; `unit` the profile's matrix unit when None. A local rebound frees its old buffer after
     the new one exists; the rest die at the return."""
     from nbxtensor._impl.ops import _cost as C
@@ -1655,7 +1661,7 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
             a = rebind("a", laid(a, a.dtype), "a made contiguous")
         if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
             b = rebind("b", laid(b, b.dtype), "b made contiguous")
-        out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
+        out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range)
         st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
         return st.done(flops)
     a_to, b_to, _promote = _lk.bmm_dtypes(ad, bd, native_bf16, force_accum)
@@ -1668,6 +1674,6 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
         b = rebind("b", laid(b, b.dtype), "b made contiguous")
     # the store is the caller's product (`bmm_out`, as the wrapper), never decided from the copies widened above
-    out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half)
+    out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range)
     st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
     return st.done(flops)
