@@ -32,12 +32,35 @@ def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: Union[int, S
 
 
 def _per_layer(num_layers: int, dim: Union[int, Sequence[int]]) -> List[int]:
-    """`dim` as one width per layer; a sequence of another length is refused by name."""
-    if not isinstance(dim, (list, tuple)):
-        return [int(dim)] * int(num_layers)
-    if len(dim) != int(num_layers):
-        raise ValueError(f"spill_bytes_per_position: {len(dim)} widths for {num_layers} layers")
-    return [int(d) for d in dim]
+    """`dim` as one width per layer; an integer, a 1-D integer ndarray or any non-text Sequence of `num_layers`
+    integers. Anything else or a sequence of another length is refused by name."""
+    n = int(num_layers)
+    if isinstance(dim, (int, np.integer)) and not isinstance(dim, bool):
+        return [int(dim)] * n
+    if isinstance(dim, np.ndarray):
+        if dim.ndim == 0:
+            if np.issubdtype(dim.dtype, np.integer):
+                return [int(dim.item())] * n
+            raise TypeError(f"spill_bytes_per_position: expected integer widths, got ndarray of dtype {dim.dtype}")
+        if dim.ndim != 1:
+            raise ValueError(
+                f"spill_bytes_per_position: expected an int or 1-D sequence of widths, got ndarray of shape {dim.shape}"
+            )
+        if not np.issubdtype(dim.dtype, np.integer):
+            raise TypeError(f"spill_bytes_per_position: expected integer widths, got ndarray of dtype {dim.dtype}")
+        if len(dim) != n:
+            raise ValueError(f"spill_bytes_per_position: {len(dim)} widths for {num_layers} layers")
+        return [int(d) for d in dim]
+    if isinstance(dim, Sequence) and not isinstance(dim, (str, bytes, bytearray)):
+        if len(dim) != n:
+            raise ValueError(f"spill_bytes_per_position: {len(dim)} widths for {num_layers} layers")
+        out = []
+        for d in dim:
+            if not (isinstance(d, (int, np.integer)) and not isinstance(d, bool)):
+                raise TypeError(f"spill_bytes_per_position: expected integer widths, got {type(d).__name__}")
+            out.append(int(d))
+        return out
+    raise TypeError(f"spill_bytes_per_position: expected an int or sequence of widths, got {type(dim).__name__}")
 
 
 class HostSpill:
@@ -137,6 +160,19 @@ class HostSpill:
         if length > self.length:
             raise RuntimeError(f"ZERO FALLBACK: truncating the host spill to {length} positions; it holds {self.length}")
         self.held = [min(h, int(length)) for h in self.held]
+
+    def evict(self, start: int, count: int) -> None:
+        """Drop the spilled positions `[start, start + count)` of every layer; the later ones move down, bit for bit
+        (`PagedKVCache.evict` turns the keys)."""
+        start, count = int(start), int(count)
+        if start < 0 or count <= 0 or start + count > self.length:
+            raise RuntimeError(f"ZERO FALLBACK: evicting positions {start} to {start + count} of the host spill; it "
+                               f"holds {self.length}")
+        for i, held in enumerate(self.held):
+            for arrs in (self.k, self.v):
+                if arrs[i] is not None:                  # numpy copies overlapping slices as if through a copy
+                    arrs[i][:, start:held - count] = arrs[i][:, start + count:held]
+            self.held[i] = held - count
 
     def clear(self) -> None:
         self.k = [None] * self.num_layers

@@ -48,8 +48,9 @@ def release_flow_memory(device=None) -> None:
 
 def release_weights(weights: dict) -> bool:
     """Release a loaded weight set safely: the library's caches that hold weights (the attention-bias tables, the
-    pointer tables that pin experts) dropped; then, when the set is the library's (a Tensor in it, or its arenas
-    under "_arenas", {device: ComponentArena}), every device holding one synchronised, the dict cleared (the
+    pointer tables that pin experts) dropped; then, when the set is the library's (a Tensor, QuantizedTensor or
+    QuantizedWeight in it, or its arenas under "_arenas", {device: ComponentArena}), every device holding one
+    synchronised, the dict cleared (the
     finalizers free) and the pool's cached blocks given back - True. False, the dict untouched: another library's
     weights. A table's ties (`tied.bind_tied`) are kept apart for its reload (`join_weights`): its aliases dropped
     after the synchronisation (the source arenas they kept go with the last), its name withdrawn from the ties it is
@@ -57,13 +58,16 @@ def release_weights(weights: dict) -> bool:
     import sys
     from nbxtensor.memory import tied
     from nbxtensor.memory.deferred_frees import cards_of
+    from nbxtensor.quant.quantized_tensor import QuantizedTensor
     from nbxtensor.tensor import Tensor
+    from nbxtensor.weight_quant import QuantizedWeight
     for module, release in (("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),
                             ("nbxtensor.memory.pointer_tables", "release_pinned_tables")):
         if module in sys.modules:                   # a run that never built one holds none
             getattr(sys.modules[module], release)()
     arenas = weights.get("_arenas")
-    if arenas is None and not any(isinstance(t, Tensor) for t in weights.values()):
+    owned = (Tensor, QuantizedTensor, QuantizedWeight)
+    if arenas is None and not any(isinstance(t, owned) for t in weights.values()):
         return False
     devs = cards_of(weights.values())               # refused by name before the table's ties are touched
     ties = tied.before_release(weights)             # its record taken out of the arenas: the rest are ComponentArenas

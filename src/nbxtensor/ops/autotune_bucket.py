@@ -29,7 +29,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 __all__ = [
     "Ladder",
     "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS",
-    "BATCHED_COLUMNS", "BATCHED_DEPTH", "SPLITS", "CONV_OUT_WIDTH", "CONV_PATCHES",
+    "BATCHED_COLUMNS", "BATCHED_DEPTH", "ONE_DEEP_COLUMNS", "ATTENTION_ROWS", "ATTENTION_KEYS", "SPLITS", "CONV_OUT_WIDTH", "CONV_PATCHES",
     "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops",
     "clear_ladder_cache",
 ]
@@ -78,7 +78,7 @@ NO_DEFAULT = frozenset({"elements"})
 #: The rows of one kernel family, each a dimension of its own: the profile's ladder of this name, where one was measured,
 #: else its `M` ladder, else its `default`. How far one setting serves differs from a family to the next (on Volta a
 #: LayerNorm keeps its setting over half an octave, a matrix product over an eighth), so a step measured on one says
-#: nothing about another. `M` classes the rows no family names: the group norm, a prefill's queries, the MoE pairs.
+#: nothing about another. `M` classes the rows no family names: the group norm, the MoE pairs.
 GEMM_ROWS = "gemm_rows"                  # a matrix product: matmul, addmm, the batched GEMM
 SOFTMAX_ROWS = "softmax_rows"            # softmax and log_softmax, fused or looped
 LAYER_NORM_ROWS = "layer_norm_rows"
@@ -91,9 +91,22 @@ REDUCE_ROWS = "reduce_rows"              # sum, mean and amax over a row
 BATCHED_COLUMNS = "batched_columns"
 BATCHED_DEPTH = "batched_depth"
 
-#: The dimension a kernel family's own ladder stands in for, read where the profile declares none of that name.
+#: The columns of a batched GEMM that sums over ONE element in fp32 (`launch_keys.batched_product_classes`): the profile's
+#: ladder of this name, where one was measured, else its `batched_columns` one, else what stands for that. Such a product is
+#: an outer product, a column as cheap as it gets, and its columns are a waveform: they run far past the others'.
+ONE_DEEP_COLUMNS = "one_deep_columns"
+
+#: The two lengths of a flash attention (`launch_keys.flash_launches`, `unit_flash_launches`), its query rows and its keys:
+#: the profile's ladder of this name, where one was measured, else its `M` (rows) or `N` (keys) ladder, else its `default`.
+#: The decodes, one query row a program, keep `N` and `splits`.
+ATTENTION_ROWS = "attention_rows"
+ATTENTION_KEYS = "attention_keys"
+
+#: The dimension a kernel family's own ladder stands in for, read where the profile declares none of that name; the
+#: dimension named may stand for another in its turn.
 _STANDS_FOR = {GEMM_ROWS: "M", SOFTMAX_ROWS: "M", LAYER_NORM_ROWS: "M", RMS_NORM_ROWS: "M", REDUCE_ROWS: "M",
-               BATCHED_COLUMNS: "N", BATCHED_DEPTH: "K"}
+               BATCHED_COLUMNS: "N", BATCHED_DEPTH: "K", ONE_DEEP_COLUMNS: BATCHED_COLUMNS,
+               ATTENTION_ROWS: "M", ATTENTION_KEYS: "N"}
 
 #: The splits a paged decode cuts its longest sequence into: the length class of its key (its grid stays the true
 #: count). The profile's ladder of this name, else its `default`.
@@ -213,8 +226,9 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "conv_patches",
-    "batch"), else exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "one_deep_columns", "attention_rows",
+    "attention_keys", "splits", "conv_out_width", "conv_patches", "batch"), else the one of the dimension it stands for,
+    else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -229,8 +243,9 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
     else:
         ckey = None
     rows = spec.get(dim) if isinstance(spec, dict) else None
-    if rows is None and dim in _STANDS_FOR and isinstance(spec, dict):
-        rows = spec.get(_STANDS_FOR[dim])
+    general = _STANDS_FOR.get(dim)
+    while rows is None and general is not None and isinstance(spec, dict):
+        rows, general = spec.get(general), _STANDS_FOR.get(general)
     if rows is None and dim in NO_DEFAULT and bound:
         raise RuntimeError(
             f"ZERO FALLBACK: the bound hardware profile {(profile or {}).get('architecture') or '<unnamed>'!r} declares "

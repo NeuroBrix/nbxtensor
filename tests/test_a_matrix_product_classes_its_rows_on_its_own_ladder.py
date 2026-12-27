@@ -113,7 +113,7 @@ def test_a_batched_product_drawn_at_its_key_forms_that_key(name):
     """The certifier draws operands of the key's own columns and depth: they must key where the launch that asked did."""
     f = DType.float32
     with tuning.bind_hardware_file(DEVICES / f"{name}.yml"):
-        for n, k in ((17, 23), (747, 84), (752, 80), (1791, 1), (4097, 511), (4112, 512), (24577, 1000)):
+        for n, k in ((17, 23), (747, 84), (752, 80), (1791, 1), (33279, 1), (34816, 1), (113663, 1), (131073, 1), (4097, 511), (4112, 512), (24577, 1000)):
             for launches in (lambda n, k: LK.bmm_launches(32, k, n, f, f, False),
                              lambda n, k: LK.baddbmm_launches(32, k, n, f, f, f)):
                 (formed,) = launches(n, k)
@@ -170,9 +170,12 @@ def test_each_row_kernel_is_keyed_on_the_ladder_of_its_name():
         assert LK.paged_decode_launches(8, 2, 33 * 256, 64, 64, f, DType.float16, 64)[1][1][0] == 33
 
 
+LENGTHS = (B.ONE_DEEP_COLUMNS, B.ATTENTION_ROWS, B.ATTENTION_KEYS)
+
+
 def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
     p = _profile("nvidia/volta")
-    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES)
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES, *LENGTHS)
     for start, stop in ((1, 9000), (1057, 1200), (1056, 1100), (8209, 9000)):
         met, n, steps = set(), start, 0
         while n <= stop:
@@ -182,10 +185,10 @@ def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
         assert steps <= 84 + (stop - start) // 8 + 2                 # the patches' ladder adds 20, all below 256
 
 
-@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES])
+@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES, *LENGTHS])
 def test_a_class_ends_where_any_one_ladder_ends_it(dim):
     """One ladder by 7, the others by 1 000: a ladder `class_end` forgot would let the length run to 1 000."""
-    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES)
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES, *LENGTHS)
     rows = {d: [{"up_to": None, "step": 7 if d == dim else 1000}] for d in dims}
     assert B.class_end(8, {"architecture": "test", "autotune": {"buckets": rows}}) == 14
 
@@ -195,6 +198,7 @@ def test_no_other_kernel_reads_the_products_ladder():
     assert B.bucket_of("M", 2100, p) == 2176 and B.bucket_of(B.GEMM_ROWS, 2100, p) == 2560
     sources = [f for f in Path(nbxtensor.__file__).parent.rglob("*.py") if "GEMM_ROWS" in f.read_text(encoding="utf-8")]
     assert {f.name for f in sources} == {"autotune_bucket.py", "launch_keys.py", "linalg_wrappers.py"}
+    # The batched products' two ladders are read in one place, `launch_keys.batched_product_classes`.
     for name in ("BATCHED_COLUMNS", "BATCHED_DEPTH"):
         assert {f.name for f in Path(nbxtensor.__file__).parent.rglob("*.py")
-                if name in f.read_text(encoding="utf-8")} == {f.name for f in sources}
+                if name in f.read_text(encoding="utf-8")} == {"autotune_bucket.py", "launch_keys.py"}

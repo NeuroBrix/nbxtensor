@@ -102,6 +102,15 @@ def test_release_counts_every_buffer_of_every_layer_and_leaves_a_new_cache(fille
 
 
 @pytest.mark.cardless
+def test_release_counts_the_block_the_allocator_served_and_not_the_bytes_the_buffer_asked_for(filled, monkeypatch):
+    """The allocator serves whole granules: the first key pool starts a block 4096 bytes larger than itself."""
+    cache = filled(_cache("int8"))
+    keys = cache.k_pools[0]
+    monkeypatch.setitem(DeviceAllocator._cuda_ptr_size, keys.data_ptr(), keys.nbytes() + 4096)
+    assert cache.release() == PAGES * PAGE_BYTES + 4 * len(WIDTHS) + 4 * PAGES + 4096
+
+
+@pytest.mark.cardless
 def test_the_card_is_synchronised_before_a_page_is_freed(filled):
     filled(_cache("int8")).release()
     assert [e[0] for e in filled.events] == ["sync", "free"]
@@ -162,6 +171,37 @@ def test_a_spilled_position_costs_each_layer_its_own_widths():
     for i, w in enumerate(widths):
         spill.fit(i, w, w)
     assert spill.position_bytes() == 917_504 and spill.reach() == 10
+
+
+@pytest.mark.cardless
+def test_spill_bytes_per_position_accepts_any_int_or_1d_sequence_and_refuses_others_by_name():
+    from collections.abc import Sequence as AbcSequence
+
+    class _Widths(AbcSequence):
+        def __init__(self, items):
+            self._items = tuple(items)
+        def __getitem__(self, i):
+            return self._items[i]
+        def __len__(self):
+            return len(self._items)
+
+    want = spill_bytes_per_position(2, 8, [256, 512], [256, 512])
+    assert spill_bytes_per_position(2, 8, range(256, 768, 256), range(256, 768, 256)) == want
+    assert spill_bytes_per_position(2, 8, np.array([256, 512], dtype=np.int32),
+                                    np.array([256, 512], dtype=np.int64)) == want
+    assert spill_bytes_per_position(2, 8, _Widths([256, 512]), (256, 512)) == want
+    assert spill_bytes_per_position(2, 8, np.int64(512), np.array(512, dtype=np.int32)) == 65536
+
+    for bad_len in (range(3), np.array([256]), np.array([256, 512, 1024]), _Widths([256])):
+        with pytest.raises(ValueError, match="spill_bytes_per_position:.*for 2 layers"):
+            spill_bytes_per_position(2, 8, bad_len, 512)
+
+    with pytest.raises(ValueError, match="spill_bytes_per_position:"):
+        spill_bytes_per_position(2, 8, np.array([[256, 512]]), 512)
+
+    for bad_type in ("256", b"25", True, 256.5, None, {0: 256}, np.array([256.0, 512.0]), [256, True]):
+        with pytest.raises(TypeError, match="spill_bytes_per_position:"):
+            spill_bytes_per_position(2, 8, bad_type, 512)
 
 
 @pytest.mark.cardless

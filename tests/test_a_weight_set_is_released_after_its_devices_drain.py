@@ -11,6 +11,7 @@ import gc
 import numpy as np
 import pytest
 
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory import deferred_frees, memory_pool
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.arena import Arena
@@ -67,6 +68,41 @@ def test_the_cards_are_those_of_the_arenas_and_of_every_weight_the_host_s_and_a_
 
 
 @pytest.mark.cardless
+def test_a_quantized_only_weight_set_is_released_and_its_cards_drained(driver):
+    from nbxtensor.weight_quant import QuantizedWeight
+
+    qt_dev = QuantizedTensor(_on(4), _on(4), _on(4), (4, 4))
+    weights = {"q": qt_dev}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 4), ("empty",)]
+
+    driver.clear()
+    qt_host = QuantizedTensor(_on(0, "cpu"), _on(0, "cpu"), _on(0, "cpu"), (4, 4))
+    weights = {"q": qt_host}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == []
+
+    driver.clear()
+    qw_dev = QuantizedWeight(mode="int8", data=_on(2), scale=_on(5), orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_dev}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 2), ("sync", 5), ("empty",)]
+
+    driver.clear()
+    qw_noscale = QuantizedWeight(mode="none", data=_on(3), scale=None, orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_noscale}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 3), ("empty",)]
+
+    driver.clear()
+    qw_host = QuantizedWeight(mode="int8", data=_on(0, "cpu"), scale=_on(0, "cpu"),
+                              orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_host}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == []
+
+
+@pytest.mark.cardless
 def test_an_arena_without_its_card_is_an_error_and_not_a_card_skipped(driver):
     class Nameless:
         pass
@@ -74,6 +110,25 @@ def test_an_arena_without_its_card_is_an_error_and_not_a_card_skipped(driver):
     with pytest.raises(AttributeError, match="device_idx"):
         memory_pool.release_weights({"w": _on(1), "_arenas": {"3": Nameless()}})
     assert driver == []
+
+
+@pytest.mark.cardless
+def test_a_refused_release_has_not_touched_the_tied_weights_record(driver, monkeypatch):
+    """The cards are named before the table's ties are touched: after the error the set is whole and releases again."""
+    from nbxtensor.memory import tied
+    asked = []
+    before_release = tied.before_release
+    monkeypatch.setattr(tied, "before_release", lambda w: asked.append(1) or before_release(w))
+
+    class Unnumbered:                                            # not a Tensor, whose own fields refuse an absent index
+        _device = "cuda"
+
+    weights = {"w": _on(1), "q": Unnumbered(), "_arenas": {"3": _Arena(3)}}
+    with pytest.raises(DeviceNotNamed, match="carries no card index"):
+        memory_pool.release_weights(weights)
+    assert asked == [] and driver == [] and set(weights) == {"w", "q", "_arenas"}
+    weights["q"]._device_idx = 4
+    assert memory_pool.release_weights(weights) is True and asked == [1] and weights == {}
 
 
 def test_another_library_s_weights_are_left_alone_and_an_empty_arena_set_drains_nothing(driver):

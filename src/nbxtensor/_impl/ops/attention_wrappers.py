@@ -5,7 +5,6 @@ import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
-from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
@@ -886,6 +885,24 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
     return out
 
 
+def paged_keys_turn(keys, cos, sin, interleaved: bool):
+    """Turn cached keys in place by one shift of their position (`PagedKVCache.evict`).
+
+    keys [..., D] float32, contiguous · cos / sin [n] float32, 2 * n <= D: the shift's angle for each frequency ·
+    interleaved: pair i is (2i, 2i + 1), else (i, n + i). Returns the keys."""
+    from nbxtensor._impl.ops.paged_decode_attn import paged_keys_turn_kernel
+    d, n = int(keys.shape[-1]), int(cos.numel())
+    if any(t.nbx_dtype != DType.float32 for t in (keys, cos, sin)) or not keys.is_contiguous():
+        raise ValueError("paged_keys_turn: the keys and both angle tables must be float32, the keys contiguous")
+    if n <= 0 or int(sin.numel()) != n or 2 * n > d:
+        raise ValueError(f"paged_keys_turn: {n} cosines and {int(sin.numel())} sines for keys of {d} values")
+    set_device(keys)
+    paged_keys_turn_kernel[(int(keys.numel()) // d,)](
+        keys, cos, sin, d, BLOCK_P=max(triton.next_power_of_2(n), _fa_min_tile()), PAIRS=n,
+        INTERLEAVED=bool(interleaved), num_warps=1)
+    return keys
+
+
 def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_scale, max_seq_len, q_round=None,
                            host_partial=None, q_scale=None, k_scale=None, window=None):
     """Decode attention (one query position) read through the page table - the vector split-KV kernel of
@@ -1084,7 +1101,7 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
             bias.stride(0), bias.stride(1), bias.stride(-2),
             o.stride(0), o.stride(1), o.stride(2),
             nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-            _lk.bucket_of("M", seqlen_q), _lk.bucket_of("N", seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
+            _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
             SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
     return (o, lse.narrow(2, 0, int(q.shape[2]))) if return_lse else o
 
@@ -1667,7 +1684,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                 bias.stride(0), bias.stride(1), bias.stride(-2),
                 o.stride(0), o.stride(1), o.stride(2),
                 nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-                _bucket_of("M", seqlen_q), _bucket_of("N", seqlen_k),
+                _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k),
                 BIAS_TYPE=bias_type,
                 BLOCK_HEADDIM=BLOCK_HEADDIM,
                 GQA_GROUPS=gqa_groups,

@@ -1,58 +1,20 @@
-"""Unit test - top-k stage-2 bitonic merge (P-TOPK-STAGE2-MERGE).
+"""Unit test - top-k iterative-selection merge (P-TOPK-STAGE2-MERGE).
 
-Permanent differential microtest for `wrappers.topk_wrapper` against an
-EXTERNAL reference (numpy), never against a recorded NeuroBrix baseline.
+Permanent differential microtest for `wrappers.topk_wrapper` and the stage-1 /
+stage-2 kernels against EXTERNAL references (torch and numpy), never against a
+recorded NeuroBrix baseline.
 
-=== WHY AN EXTERNAL ORACLE IS THE POINT OF THIS FILE ===
-
-The defect this test locks down shipped in 0.5.1 and survived every gate
-we had, because every gate compared NeuroBrix to NeuroBrix. A byte gate
-cannot see an error that is present on both sides of the diff, and a
-kernel that returns both VALUES and INDICES can be wrong in the indices
-while the values still look plausible. Any kernel of that shape needs a
-differential against something outside the project.
-
-=== THE DEFECT ===
-
-`topk_wrapper` runs two stages: per-chunk top-k, then a bitonic merge of
-the chunk winners. The merge loads `chunk_num * k` real entries into a
-BLOCK = next_power_of_2(...) tile and pads the rest. Two independent
-bugs made those pads lethal:
-
-  1. `_get_finfo_val` took a dtype and ignored it, always returning the
-     fp32 limit. Stage 2's buffer is fp16, and `tl.load(..., other=v)`
-     materialises `v` in the pointer's element type, so -3.4028235e+38
-     overflowed to -inf (measured directly).
-  2. `_compare_and_swap` permuted with a masked SUM (`y * (1 - mask)`).
-     `0 * -inf` is NaN, NaN loses every comparison, and the sort network
-     collapsed - real values dropped out and pad slots surfaced carrying
-     their INT32_MIN sentinel index.
-
-Trigger: pads exist iff `chunk_num * k` is not already a power of two.
-That is why the boundary is neither the vocabulary size nor k alone, and
-why an early bisection that varied only V found a contradictory answer.
-
-MoE expert routing was mostly, but not universally, immune. A router with
-`num_experts <= 256` (or exactly 1024) lands on `chunk_num == 1`, and the
-wrapper returns stage 1 directly without ever entering the merge - which
-is why 64/128/160 experts measured exact while sampling was corrupt. That
-immunity belongs to the chunk heuristic, not to routing: widths in
-257..1023 DO enter the merge and were exposed. Both sides of that window
-are covered below.
-
-=== WHAT IS CHECKED, SEPARATELY ===
-
-A kernel returning a (values, indices) pair has three failure modes that
-must not be collapsed into one assertion:
-
-  values      the returned values are the true top-k values
-  indices     every index is in range and distinct
-  coherence   x[index] == value, elementwise
-
-Index EQUALITY against the reference's argsort is deliberately NOT
-asserted: the wrapper computes in fp16, ties are common there, and two
-correct sorts may break a tie differently. Coherence catches every real
-corruption without manufacturing failures out of legitimate ties.
+Covers both:
+  1. CPU tests (always run without a GPU): structural guards (no bitonic sort
+     or dead helpers, no merge-tile cap constants) and Triton-interpreter
+     differential tests of `topk_stage1_kernel` + hierarchical
+     `topk_stage2_kernel` against `torch.topk` (fp32/fp16/bf16, largest True
+     and False, ties, fewer than k finite values with -inf/+inf, short last
+     chunk < k, NaN, multi-row, multi-level merge).
+  2. GPU tests (run on CUDA/V100): full `nbxtensor.topk` differential matrix
+     against `torch.topk` and numpy across fp32/fp16/bf16, k in
+     {1, 6, 20, 50, 100, 1024, 5000}, N in {64, 6562, 151748, 262144},
+     multi-row, ties, <k finite values (-inf/+inf), and NaN.
 
 Runnable two ways:
   - pytest:  PYTHONPATH=src python3 -m pytest tests/test_topk_stage2_merge.py -v
@@ -61,6 +23,11 @@ Runnable two ways:
 from __future__ import annotations
 
 import ctypes
+import inspect
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -77,15 +44,22 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
         def skip(*a, **k):
             raise SystemExit(0)
 
+        @staticmethod
+        def importorskip(name: str):
+            return __import__(name)
+
     pytest = _NoPytest()  # type: ignore[assignment]
 
 import triton
 
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
+from nbxtensor._impl.ops import topk as _nbx_topk
 import nbxtensor as _nbx
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
+
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 
 _NP = {
     DType.float32: (np.float32, 4),
@@ -94,10 +68,6 @@ _NP = {
     DType.int32: (np.int32, 4),
 }
 
-# Real vocabularies from the zoo, plus the shapes that bracket the
-# padding boundary. `pad` is the property that actually decides the
-# outcome; it is recomputed in the test so a future chunking heuristic
-# change shows up as a changed label rather than a silent hole.
 _VOCABS = [
     (4096, 5),        # 4 chunks x 5   = 20   -> BLOCK 32   padded
     (4096, 16),       # 4 chunks x 16  = 64   -> BLOCK 64   exact
@@ -109,14 +79,11 @@ _VOCABS = [
     (128256, 20),     # Llama-3
     (151936, 1),      # Qwen3 - greedy width
     (151936, 5),
-    (151936, 50),     # Qwen3 - the canonical decode row's sampler width
-    (152064, 64),     # Qwen2 - needed a wider chunk to keep the tile bounded
-    (151936, 100),    # large-k sampling, same
+    (151936, 50),     # Qwen3 - canonical decode sampler width
+    (152064, 64),     # Qwen2
+    (151936, 100),    # large-k sampling
 ]
 
-# Router widths. The first five bypass the merge (chunk_num == 1); 512
-# and 768 fall inside the 257..1023 window that DOES enter it, so they
-# were exposed to the shipped defect and must be covered explicitly.
 _MOE = [(64, 6), (64, 8), (128, 8), (160, 8), (256, 4),
         (512, 2), (512, 6), (768, 6)]
 
@@ -130,26 +97,22 @@ def _has_gpu() -> bool:
 
 
 def _d2h(t):
+    if t._dtype == DType.bfloat16:
+        t = t.to(DType.float32)
     dt, sz = _NP[t._dtype]
     n = t.numel()
     buf = (ctypes.c_char * (n * sz))()
     DeviceAllocator.memcpy(ctypes.addressof(buf), t.data_ptr(), n * sz, kind=2)
-    return np.frombuffer(bytes(buf), dtype=dt).copy()
+    return np.frombuffer(bytes(buf), dtype=dt).copy().reshape(t.shape)
 
 
 def _chunking(V: int, k: int):
-    """Mirror of the wrapper's chunk heuristic, for labelling only.
-
-    Reads the wrapper's own bounds rather than restating them, so a
-    change there cannot silently leave this test printing labels that
-    describe a partitioning the kernel no longer uses.
-    """
+    """Mirror of the wrapper's stage-1 chunk heuristic."""
     chunk = 256 if V < 1024 else 1024
     if chunk < k:
         chunk = triton.next_power_of_2(k)
-    while (chunk < _nbx_elementwise_wrappers._TOPK_CHUNK_MAX
-           and triton.cdiv(V, chunk) * k > _nbx_elementwise_wrappers._TOPK_MERGE_TILE_TARGET):
-        chunk *= 2
+    if V > chunk and chunk < 2 * k:
+        chunk = min(_nbx_elementwise_wrappers._TOPK_CHUNK_MAX, triton.next_power_of_2(2 * k))
     n_chunks = triton.cdiv(V, chunk)
     stage2_n = n_chunks * k
     return n_chunks, stage2_n, triton.next_power_of_2(stage2_n)
@@ -158,38 +121,272 @@ def _chunking(V: int, k: int):
 def _run(x16: np.ndarray, k: int):
     """Return (values, indices, fp32 view of the fp16 input row)."""
     v, i = _nbx.topk(Tensor.from_numpy(x16), k, dim=-1)
-    return _d2h(v).astype(np.float32), _d2h(i), x16[0].astype(np.float32)
+    return _d2h(v).reshape(-1).astype(np.float32), _d2h(i).reshape(-1), x16[0].astype(np.float32)
+
+
+def _assert_topk_vs_torch(got_v: np.ndarray, got_i: np.ndarray, x_f32: np.ndarray,
+                          want_v: np.ndarray, k: int, largest: bool, label: str) -> None:
+    """Compare (got_v, got_i) against torch.topk values row-by-row."""
+    assert got_v.shape == want_v.shape == got_i.shape, (
+        f"{label}: shape mismatch got={got_v.shape} want={want_v.shape}")
+    N = x_f32.shape[-1]
+    rows_gv = got_v.reshape(-1, k)
+    rows_gi = got_i.reshape(-1, k)
+    rows_wv = want_v.reshape(-1, k)
+    rows_x = x_f32.reshape(-1, N)
+
+    for r in range(rows_gv.shape[0]):
+        gv, gi, wv, xr = rows_gv[r], rows_gi[r], rows_wv[r], rows_x[r]
+        nan_g = np.isnan(gv)
+        nan_w = np.isnan(wv)
+        assert np.array_equal(nan_g, nan_w), (
+            f"{label} row {r}: NaN mask mismatch\n  got  {gv[:10]}\n  want {wv[:10]}")
+        assert np.array_equal(gv[~nan_g], wv[~nan_w]), (
+            f"{label} row {r}: values mismatch\n  got  {gv[:10]}\n  want {wv[:10]}")
+        if k > 0:
+            assert int(gi.min()) >= 0 and int(gi.max()) < N, (
+                f"{label} row {r}: index out of range [0, {N}): {gi[:10]}")
+            assert len(np.unique(gi)) == k, (
+                f"{label} row {r}: duplicate indices ({len(np.unique(gi))} unique of {k}): {gi[:16]}")
+            picked = xr[gi]
+            assert np.array_equal(np.isnan(picked), nan_g), (
+                f"{label} row {r}: NaN coherence mismatch")
+            assert np.array_equal(picked[~nan_g], gv[~nan_g]), (
+                f"{label} row {r}: index/value incoherent\n  x[idx] {picked[:10]}\n  vals   {gv[:10]}")
 
 
 def _assert_topk(x16: np.ndarray, k: int, label: str) -> None:
     got_v, got_i, ref = _run(x16, k)
     want_v = np.sort(ref)[::-1][:k]
 
-    # 1. VALUES - the multiset must be the true top-k. Compared after a
-    #    sort so this assertion is independent of ordering, which #4
-    #    checks on its own.
     assert np.array_equal(np.sort(got_v)[::-1], want_v), (
         f"{label}: wrong VALUES\n  got  {got_v[:8]}\n  want {want_v[:8]}")
-
-    # 2. INDICES - in range and distinct. A pad slot leaking through the
-    #    merge shows up here as INT32_MIN.
     assert got_i.min() >= 0 and got_i.max() < x16.shape[-1], (
-        f"{label}: index out of range (pad sentinel leaked?) {got_i[:8]}")
+        f"{label}: index out of range {got_i[:8]}")
     assert len(np.unique(got_i)) == k, (
         f"{label}: duplicate indices {got_i[:8]}")
-
-    # 3. COHERENCE - each index must actually carry its value. This is
-    #    the check that a values-only comparison cannot make, and the one
-    #    the shipped defect would have failed.
     assert np.array_equal(ref[got_i], got_v), (
         f"{label}: index/value incoherent\n"
         f"  x[idx] {ref[got_i][:8]}\n  vals   {got_v[:8]}")
-
-    # 4. ORDER - sorted=True is part of the contract.
     assert np.all(np.diff(got_v) <= 0), f"{label}: not descending {got_v[:8]}"
-
-    # 5. No non-finite output for finite input.
     assert np.isfinite(got_v).all(), f"{label}: non-finite output {got_v[:8]}"
+
+
+# ---------------------------------------------------------------------------
+# CPU tests (no GPU required) - structural guards + Triton interpreter vs torch
+# ---------------------------------------------------------------------------
+
+
+def test_no_bitonic_sort_or_dead_merge_constants() -> None:
+    """Bitonic sort helpers and the old bitonic merge-tile bounds are gone."""
+    for dead in ("argsort", "_bitonic_merge", "_compare_and_swap", "_get_finfo_val"):
+        assert not hasattr(_nbx_topk, dead), f"dead bitonic helper still present: {dead}"
+    for dead_const in ("_TOPK_MERGE_TILE_TARGET", "_TOPK_MERGE_TILE_MAX"):
+        assert not hasattr(_nbx_elementwise_wrappers, dead_const), (
+            f"dead merge-tile constant still present: {dead_const}")
+    src = inspect.getsource(_nbx_topk)
+    assert "bitonic" not in src.lower().replace("no bitonic sort", ""), (
+        "unexpected bitonic reference in topk.py")
+
+
+def test_topk_kernels_do_not_specialize_k_or_N() -> None:
+    """k and N are runtime ints (not tl.constexpr, and in do_not_specialize), keeping first-compile flat."""
+    for fn in (_nbx_topk.topk_stage1_kernel, _nbx_topk.topk_stage2_kernel):
+        constexpr_names = {fn.arg_names[i] for i in fn.constexprs}
+        assert "k" not in constexpr_names, f"{fn.__name__}: k must not be tl.constexpr"
+        assert "N" not in constexpr_names, f"{fn.__name__}: N must not be tl.constexpr"
+        assert "k" in fn.do_not_specialize and "N" in fn.do_not_specialize, (
+            f"{fn.__name__}: k and N must be in do_not_specialize, got {fn.do_not_specialize}")
+
+
+def test_topk_kernels_match_torch_on_interpreter() -> None:
+    """Run topk_stage1_kernel + hierarchical topk_stage2_kernel on CPU via TRITON_INTERPRET=1
+    and compare every case directly against torch.topk.
+
+    Exercises: fp32/fp16/bf16, largest True/False, multi-row, non-power-of-two candidate count,
+    short last chunk (< k elements), multi-level stage-2 reduction, all-equal ties,
+    fewer than k finite values (-inf/+inf), and NaN.
+    """
+    pytest.importorskip("torch")
+    script = r"""
+import os
+os.environ["TRITON_INTERPRET"] = "1"
+import numpy as np
+import torch
+import triton
+from nbxtensor._impl.ops.topk import topk_stage1_kernel, topk_stage2_kernel
+
+def run_hierarchical(x: torch.Tensor, k: int, chunk_size: int, merge_chunk: int, largest: bool):
+    B, N = x.shape
+    chunk_num = triton.cdiv(N, chunk_size)
+    s1_v = torch.empty(B * chunk_num * k, dtype=x.dtype)
+    s1_i = torch.empty(B * chunk_num * k, dtype=torch.int64)
+    topk_stage1_kernel[(B, chunk_num)](s1_v, s1_i, x.contiguous(), k, N, chunk_size, largest)
+    if chunk_num == 1:
+        return s1_v.reshape(B, k), s1_i.reshape(B, k)
+    cur_v, cur_i, cur_n = s1_v, s1_i, chunk_num * k
+    while True:
+        if cur_n <= merge_chunk:
+            blk = triton.next_power_of_2(cur_n)
+            out_v = torch.empty((B, k), dtype=x.dtype)
+            out_i = torch.empty((B, k), dtype=torch.int64)
+            topk_stage2_kernel[(B, 1)](out_v, out_i, cur_v, cur_i, k, cur_n, blk, largest)
+            return out_v, out_i
+        mc = triton.cdiv(cur_n, merge_chunk)
+        nxt_n = mc * k
+        nxt_v = torch.empty(B * nxt_n, dtype=x.dtype)
+        nxt_i = torch.empty(B * nxt_n, dtype=torch.int64)
+        topk_stage2_kernel[(B, mc)](nxt_v, nxt_i, cur_v, cur_i, k, cur_n, merge_chunk, largest)
+        cur_v, cur_i, cur_n = nxt_v, nxt_i, nxt_n
+
+def check(x: torch.Tensor, k: int, chunk_size: int, merge_chunk: int, largest: bool, label: str):
+    gv, gi = run_hierarchical(x, k, chunk_size, merge_chunk, largest)
+    wv, _ = torch.topk(x, k, dim=-1, largest=largest, sorted=True)
+    gvf = gv.float().numpy()
+    wvf = wv.float().numpy()
+    gin = gi.numpy()
+    xf = x.float().numpy()
+    B, N = xf.shape
+    for r in range(B):
+        ng, nw = np.isnan(gvf[r]), np.isnan(wvf[r])
+        assert np.array_equal(ng, nw), f"{label} r={r}: nan mask {gvf[r]} vs {wvf[r]}"
+        assert np.array_equal(gvf[r][~ng], wvf[r][~nw]), f"{label} r={r}: vals {gvf[r]} vs {wvf[r]}"
+        assert int(gin[r].min()) >= 0 and int(gin[r].max()) < N, f"{label} r={r}: oob {gin[r]}"
+        assert len(np.unique(gin[r])) == k, f"{label} r={r}: dup idx {gin[r]}"
+        picked = xf[r][gin[r]]
+        assert np.array_equal(np.isnan(picked), ng), f"{label} r={r}: nan coherence"
+        assert np.array_equal(picked[~ng], gvf[r][~ng]), f"{label} r={r}: coherence"
+
+gen = torch.Generator().manual_seed(42)
+
+# 1. fp32, fp16, bf16 x largest True/False, non-pow2 candidates, multi-row, multi-level merge
+for dt in (torch.float32, torch.float16, torch.bfloat16):
+    for largest in (True, False):
+        x = torch.randn((3, 133), generator=gen, dtype=torch.float32).to(dt)
+        check(x, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"hier-{dt}-{largest}")
+        x_s = torch.randn((2, 13), generator=gen, dtype=torch.float32).to(dt)
+        check(x_s, k=5, chunk_size=16, merge_chunk=16, largest=largest, label=f"single-{dt}-{largest}")
+
+# 2. Fewer than k finite values (-inf for largest=True, +inf for largest=False), single & multi-chunk with short tail
+for largest in (True, False):
+    fill = float("-inf") if largest else float("inf")
+    x = torch.full((2, 35), fill, dtype=torch.float32)
+    x[0, [1, 17, 34]] = torch.tensor([2.5, 9.0, 4.0])
+    x[1, [0, 33]] = torch.tensor([-1.0, 3.0])
+    check(x, k=8, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-multi-{largest}")
+    xs = torch.full((2, 12), fill, dtype=torch.float32)
+    xs[0, [2, 9]] = torch.tensor([1.0, 5.0])
+    check(xs, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-single-{largest}")
+
+# 3. All-equal values
+for largest in (True, False):
+    x = torch.full((2, 45), 1.5, dtype=torch.float16)
+    check(x, k=7, chunk_size=16, merge_chunk=16, largest=largest, label=f"equal-{largest}")
+
+# 4. NaN mixed with finite, -inf, +inf (single-chunk and multi-chunk)
+for dt in (torch.float32, torch.float16, torch.bfloat16):
+    for largest in (True, False):
+        x = torch.randn((2, 37), generator=gen, dtype=torch.float32).to(dt)
+        x[0, 3] = float("nan")
+        x[0, 19] = float("nan")
+        x[0, 36] = float("inf")
+        x[0, 12] = float("-inf")
+        x[1, 0] = float("nan")
+        x[1, 35] = float("-inf")
+        check(x, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-{dt}-{largest}")
+        check(x[:, :14].contiguous(), k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-s1-{dt}-{largest}")
+
+print("INTERPRETER_OK")
+"""
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1", PYTHONPATH=_SRC_DIR)
+    res = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, f"interpreter failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    assert "INTERPRETER_OK" in res.stdout
+
+
+
+def test_topk_wrapper_hierarchical_and_sort_routing_cpu(monkeypatch) -> None:
+    """Verify topk_wrapper dispatch on CPU without a GPU:
+      - N=151748, k=1024 and N=262144, k=1024 no longer raise ValueError and run multi-level stage2
+      - k > _TOPK_CHUNK_MAX // 2 routes to sort_wrapper
+      - k == 0 returns empty tensors without launching a kernel; k > N raises RuntimeError
+    """
+    ew = _nbx_elementwise_wrappers
+    calls = []
+
+    class _FakeTensor:
+        def __init__(self, shape, dtype=DType.float16):
+            self.shape = tuple(shape) if isinstance(shape, (tuple, list)) else (int(shape),)
+            self.ndim = len(self.shape)
+            self.nbx_dtype = dtype
+            self._dtype = dtype
+            self.device = "cuda:0"
+        def numel(self):
+            n = 1
+            for d in self.shape:
+                n *= d
+            return n
+        def contiguous(self):
+            return self
+        def reshape(self, *s):
+            shape = s[0] if len(s) == 1 and isinstance(s[0], tuple) else s
+            return _FakeTensor(shape, self.nbx_dtype)
+        def narrow(self, dim, start, length):
+            sh = list(self.shape)
+            sh[dim] = length
+            return _FakeTensor(tuple(sh), self.nbx_dtype)
+
+    class _FakeKernel:
+        def __init__(self, name):
+            self.name = name
+        def __getitem__(self, grid):
+            def _launch(*args, **kwargs):
+                calls.append((self.name, grid, args))
+            return _launch
+
+    monkeypatch.setattr(ew._nt, "empty", lambda shape, device=None, dtype=DType.float16: _FakeTensor(shape, dtype))
+    monkeypatch.setattr(ew, "set_device", lambda *a, **k: None)
+    monkeypatch.setattr(ew._core, "_is_whole", lambda x: False)
+    monkeypatch.setattr(_nbx_topk, "topk_stage1_kernel", _FakeKernel("stage1"))
+    monkeypatch.setattr(_nbx_topk, "topk_stage2_kernel", _FakeKernel("stage2"))
+    sort_calls = []
+    def _fake_sort(x, dim=-1, descending=False, stable=False):
+        sort_calls.append((x.shape, dim, descending))
+        return _FakeTensor(x.shape, x.nbx_dtype), _FakeTensor(x.shape, DType.int64)
+    monkeypatch.setattr(ew, "sort_wrapper", _fake_sort)
+
+    # 1. N=151748, k=1024 -> multi-level stage2 (no ValueError)
+    calls.clear()
+    v, i = ew.topk_wrapper(_FakeTensor((2, 151748)), 1024, dim=-1, largest=True)
+    assert v.shape == (2, 1024) and i.shape == (2, 1024)
+    s2_calls = [c for c in calls if c[0] == "stage2"]
+    assert len(s2_calls) >= 2, f"expected multi-level stage2, got {calls}"
+    assert s2_calls[-1][1] == (2, 1), f"final stage2 must reduce to 1 chunk, got {s2_calls[-1][1]}"
+
+    # 2. N=262144, k=1024 -> multi-level stage2
+    calls.clear()
+    v, i = ew.topk_wrapper(_FakeTensor((1, 262144)), 1024, dim=-1, largest=False)
+    assert v.shape == (1, 1024) and i.shape == (1, 1024)
+    s2_calls = [c for c in calls if c[0] == "stage2"]
+    assert len(s2_calls) >= 2 and s2_calls[-1][1] == (1, 1)
+
+    # 3. k > _TOPK_CHUNK_MAX // 2 -> routes to sort_wrapper
+    calls.clear()
+    sort_calls.clear()
+    v, i = ew.topk_wrapper(_FakeTensor((2, 10000)), 5000, dim=-1, largest=True)
+    assert v.shape == (2, 5000) and i.shape == (2, 5000)
+    assert len(sort_calls) == 1 and len(calls) == 0
+
+    # 4. k == 0 -> empty without launching kernels; k > N -> RuntimeError
+    calls.clear()
+    v, i = ew.topk_wrapper(_FakeTensor((2, 64)), 0, dim=-1)
+    assert v.shape == (2, 0) and i.shape == (2, 0) and len(calls) == 0
+    with pytest.raises(RuntimeError, match="out of range"):
+        ew.topk_wrapper(_FakeTensor((2, 64)), 65, dim=-1)
+
+# ---------------------------------------------------------------------------
+# GPU tests (V100 / CUDA)
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("V,k", _VOCABS)
@@ -214,7 +411,7 @@ def test_topk_fp32_input(V: int, k: int) -> None:
         pytest.skip("no GPU")
     a32 = np.random.default_rng(3).standard_normal((1, V)).astype(np.float32)
     v, i = _nbx.topk(Tensor.from_numpy(a32), k, dim=-1)
-    got_v, got_i = _d2h(v).astype(np.float32), _d2h(i)
+    got_v, got_i = _d2h(v).reshape(-1).astype(np.float32), _d2h(i).reshape(-1)
     ref = a32[0]
     want = np.sort(ref)[::-1][:k]
     assert np.array_equal(np.sort(got_v)[::-1], want), f"V={V} k={k} values"
@@ -224,18 +421,7 @@ def test_topk_fp32_input(V: int, k: int) -> None:
 
 @pytest.mark.parametrize("n_experts,k", _MOE)
 def test_topk_moe_routing(n_experts: int, k: int) -> None:
-    """MoE router widths. Expert routing has no tolerance - a wrong index
-    sends the token to the wrong expert.
-
-    Most router widths bypass the merge entirely (chunk_num == 1) and so
-    were never exposed to the stage-2 defect, which is why 64/128/160
-    experts measured clean while sampling was corrupt. That immunity is
-    NOT a property of MoE routing though, it is a property of the chunk
-    heuristic: `chunk = 256 if V < 1024 else 1024`. A router with 257 to
-    1023 experts lands on chunk_num == 2+ and WAS exposed. This test
-    covers both sides of that window rather than assuming the window
-    away.
-    """
+    """MoE router widths across both sides of the single-chunk window."""
     if not _has_gpu():
         pytest.skip("no GPU")
     n_chunks, _, _ = _chunking(n_experts, k)
@@ -248,11 +434,7 @@ def test_topk_moe_routing(n_experts: int, k: int) -> None:
 
 
 def test_moe_single_chunk_window_is_documented() -> None:
-    """Lock the boundary the routing immunity actually rests on.
-
-    If the chunk heuristic changes, this fails and forces the exposure
-    window to be re-derived instead of silently moving.
-    """
+    """Lock the boundary the routing single-chunk fast path rests on."""
     assert _chunking(256, 8)[0] == 1, "<=256 experts must bypass the merge"
     assert _chunking(257, 8)[0] == 2, "257 experts must enter the merge"
     assert _chunking(1023, 8)[0] == 4, "1023 experts must enter the merge"
@@ -261,14 +443,7 @@ def test_moe_single_chunk_window_is_documented() -> None:
 
 @pytest.mark.parametrize("V,k", [(16384, 8), (16384, 5), (151936, 50)])
 def test_topk_after_neg_inf_mask(V: int, k: int) -> None:
-    """The live sampler shape: top-k over a vector already masked to -inf.
-
-    `CombinedSampler` writes -inf into rejected entries and keeps the
-    vector at full width, so every subsequent top-k sees a mostly
-    non-finite input. The masked-sum permutation turned those -inf into
-    NaN regardless of padding, which made this case fail even at widths
-    where the padded/unpadded distinction says it should pass.
-    """
+    """The live sampler shape: top-k over a vector already masked to -inf."""
     if not _has_gpu():
         pytest.skip("no GPU")
     base = np.random.default_rng(0).standard_normal((1, V)).astype(np.float16)
@@ -280,12 +455,12 @@ def test_topk_after_neg_inf_mask(V: int, k: int) -> None:
     assert np.array_equal(got_v, want), (
         f"V={V} k={k} masked: values\n  got  {got_v[:8]}\n  want {want[:8]}")
     assert got_i.min() >= 0 and got_i.max() < V, f"V={V} k={k} masked: range"
+    assert len(np.unique(got_i)) == k, f"V={V} k={k} masked: distinct"
     assert np.array_equal(ref[got_i], got_v), f"V={V} k={k} masked: coherence"
 
 
 def test_topk_all_equal() -> None:
-    """Every entry identical: the sort is free to return any k indices,
-    but they must be distinct, in range, and carry the right value."""
+    """Every entry identical: distinct in-range indices carrying the exact value."""
     if not _has_gpu():
         pytest.skip("no GPU")
     V, k = 16384, 5
@@ -293,6 +468,116 @@ def test_topk_all_equal() -> None:
     got_v, got_i, ref = _run(x, k)
     assert np.array_equal(got_v, np.full(k, 1.5, dtype=np.float32))
     assert len(np.unique(got_i)) == k and got_i.min() >= 0 and got_i.max() < V
+
+
+def _to_nbx_and_torch(arr_f32: np.ndarray, dtype_name: str):
+    import torch
+    if dtype_name == "fp32":
+        tx = torch.from_numpy(arr_f32.astype(np.float32))
+        nx = Tensor.from_numpy(arr_f32.astype(np.float32))
+    elif dtype_name == "fp16":
+        a16 = arr_f32.astype(np.float16)
+        tx = torch.from_numpy(a16)
+        nx = Tensor.from_numpy(a16)
+    elif dtype_name == "bf16":
+        tx = torch.from_numpy(arr_f32.astype(np.float32)).to(torch.bfloat16)
+        nx = Tensor.from_numpy(arr_f32.astype(np.float32)).to(DType.bfloat16)
+    else:
+        raise ValueError(dtype_name)
+    return nx, tx, tx.float().numpy()
+
+
+@pytest.mark.parametrize("dtype_name", ["fp32", "fp16", "bf16"])
+@pytest.mark.parametrize("largest", [True, False])
+@pytest.mark.parametrize("N,k", [
+    (64, 1),
+    (64, 6),
+    (64, 20),
+    (6562, 20),
+    (6562, 50),
+    (151748, 20),
+    (151748, 50),
+    (151748, 100),
+    (151748, 1024),
+    (262144, 100),
+    (262144, 1024),
+])
+def test_topk_gpu_matrix_vs_torch(dtype_name: str, largest: bool, N: int, k: int) -> None:
+    """Full matrix against torch.topk: fp32/fp16/bf16, largest True/False, k up to 1024, N up to 262144."""
+    if not _has_gpu():
+        pytest.skip("no GPU")
+    torch = pytest.importorskip("torch")
+    rows = 3 if N <= 6562 else 2
+    arr = np.random.default_rng(17 + k).standard_normal((rows, N)).astype(np.float32)
+    nx, tx, xf = _to_nbx_and_torch(arr, dtype_name)
+    gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
+    wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
+    _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                          wv.float().numpy(), k, largest,
+                          f"{dtype_name} largest={largest} N={N} k={k}")
+
+
+@pytest.mark.parametrize("largest", [True, False])
+@pytest.mark.parametrize("N,k,n_finite", [
+    (64, 20, 3),        # single chunk, fewer than k finite values
+    (1025, 50, 5),      # 2 chunks, tail chunk has 1 < k elements
+    (151748, 100, 7),   # full vocab, fewer than k finite values (banned tokens)
+])
+def test_topk_gpu_fewer_than_k_finite(largest: bool, N: int, k: int, n_finite: int) -> None:
+    """Fewer than k finite values (rest -inf / +inf): indices stay in range and strictly distinct."""
+    if not _has_gpu():
+        pytest.skip("no GPU")
+    torch = pytest.importorskip("torch")
+    fill = -np.inf if largest else np.inf
+    arr = np.full((2, N), fill, dtype=np.float32)
+    rng = np.random.default_rng(99)
+    for r in range(2):
+        pos = rng.choice(N, size=n_finite, replace=False)
+        arr[r, pos] = rng.standard_normal(n_finite).astype(np.float32)
+    nx, tx, xf = _to_nbx_and_torch(arr, "fp16")
+    gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
+    wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
+    _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                          wv.float().numpy(), k, largest,
+                          f"few-finite largest={largest} N={N} k={k}")
+
+
+@pytest.mark.parametrize("dtype_name", ["fp32", "fp16", "bf16"])
+@pytest.mark.parametrize("largest", [True, False])
+def test_topk_gpu_nan_matches_torch(dtype_name: str, largest: bool) -> None:
+    """NaN ordering matches torch.topk (first for largest=True, last for largest=False)."""
+    if not _has_gpu():
+        pytest.skip("no GPU")
+    torch = pytest.importorskip("torch")
+    for N, k in ((64, 10), (6562, 20)):
+        arr = np.random.default_rng(7).standard_normal((2, N)).astype(np.float32)
+        arr[0, [0, 5, N - 1]] = np.nan
+        arr[0, 2] = np.inf
+        arr[0, 3] = -np.inf
+        arr[1, [1, N // 2]] = np.nan
+        arr[1, N - 2] = -np.inf
+        nx, tx, xf = _to_nbx_and_torch(arr, dtype_name)
+        gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
+        wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
+        _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                              wv.float().numpy(), k, largest,
+                              f"nan {dtype_name} largest={largest} N={N} k={k}")
+
+
+def test_topk_gpu_large_k_routes_to_sort_wrapper() -> None:
+    """k > _TOPK_CHUNK_MAX // 2 (cannot be shrunk by hierarchical chunks) falls through to sort_wrapper."""
+    if not _has_gpu():
+        pytest.skip("no GPU")
+    torch = pytest.importorskip("torch")
+    N, k = 10000, 5000
+    arr = np.random.default_rng(123).standard_normal((2, N)).astype(np.float32)
+    for largest in (True, False):
+        nx, tx, xf = _to_nbx_and_torch(arr, "fp32")
+        gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
+        wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
+        _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                              wv.float().numpy(), k, largest,
+                              f"sort-route largest={largest} N={N} k={k}")
 
 
 if __name__ == "__main__":  # script mode

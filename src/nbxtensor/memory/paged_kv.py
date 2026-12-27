@@ -27,10 +27,61 @@ import numpy as np
 
 from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_table, key_window
 from nbxtensor.tensor import Tensor
+from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.deferred_frees import sync_devices_of
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
+
+
+class KeyRotation:
+    """The rotary position encoding a model gave its keys, as `PagedKVCache.evict` needs it to move them.
+
+    `inv_freq`: the model's own frequencies, in radians a position, one per pair of values (scaled ones as the model
+    scaled them; the library has no default). `layout`: "halves" (pair i is the values i and n + i, n frequencies) or
+    "interleaved" (2i and 2i + 1). `leading`: the frequencies cover only the first 2 n values of a key and the others
+    carry no position (a partial rotary); without it a head dimension other than 2 n is refused."""
+
+    LAYOUTS = ("halves", "interleaved")
+
+    def __init__(self, inv_freq, layout: str, leading: bool = False):
+        self.inv_freq = np.array(inv_freq, dtype=np.float64)
+        if self.inv_freq.ndim != 1 or not self.inv_freq.size or not np.isfinite(self.inv_freq).all():
+            raise ValueError(f"KeyRotation: inv_freq must be one row of finite frequencies, got shape "
+                             f"{self.inv_freq.shape}")
+        if layout not in self.LAYOUTS:
+            raise ValueError(f"KeyRotation: layout {layout!r} is none of {self.LAYOUTS}")
+        self.layout, self.leading = layout, bool(leading)
+
+    def check(self, head_dim: int, where: str) -> None:
+        """Refuse a head dimension these frequencies do not describe."""
+        turned = 2 * self.inv_freq.size
+        if turned > head_dim or (turned < head_dim and not self.leading):
+            raise ValueError(f"ZERO FALLBACK: {where}: {self.inv_freq.size} frequencies turn {turned} values and the "
+                             f"keys have {head_dim} (a rotary over the first values only is `leading`)")
+
+    def angles(self, shift: int) -> Tuple[np.ndarray, np.ndarray]:
+        """(cos, sin) in float32 of `shift` positions, one per frequency."""
+        a = int(shift) * self.inv_freq
+        return np.cos(a).astype(np.float32), np.sin(a).astype(np.float32)
+
+    def turn(self, keys: np.ndarray, shift: int) -> np.ndarray:
+        """Host keys `[..., D]` turned by `shift` positions, in float32: a new array."""
+        n = self.inv_freq.size
+        cos, sin = self.angles(shift)
+        out = np.array(keys, dtype=np.float32)
+        x_at, y_at = ((slice(0, 2 * n, 2), slice(1, 2 * n, 2)) if self.layout == "interleaved"
+                      else (slice(0, n), slice(n, 2 * n)))
+        x, y = out[..., x_at].copy(), out[..., y_at].copy()
+        out[..., x_at], out[..., y_at] = x * cos - y * sin, y * cos + x * sin
+        return out
+
+
+def _rounded(x: np.ndarray, dtype) -> np.ndarray:
+    """Float32 values at the precision of `dtype`, still float32: what a card's pool of that dtype would hold."""
+    if dtype == DType.float16:
+        return x.astype(np.float16).astype(np.float32)
+    return bf16_bits_to_f32(f32_to_bf16_bits(x)) if dtype == DType.bfloat16 else x
 
 
 class PagedKVCache:
@@ -318,6 +369,8 @@ class PagedKVCache:
                 vz_np = np.stack([self.v_zps[i].select(0, p).numpy() for p in moved]) if self.v_zps[i] is not None else None
                 k = dequantize_pages_numpy(k, ks_np, kz_np, self.kv_quant, self.dtype)
                 v = dequantize_pages_numpy(v, vs_np, vz_np, self.kv_quant, self.dtype)
+            elif self.dtype == DType.bfloat16:          # numpy has no such dtype: the bits, widened
+                k, v = (bf16_bits_to_f32(x) for x in (k, v))
             self.host_spill.append(i, k, v)
         n = pages * self.page_tokens
         table.pages = table.pages[pages:] + moved
@@ -505,6 +558,119 @@ class PagedKVCache:
         self.length = length
         if self.pool is not None:
             self._write_lens(length)
+
+    def evict(self, start: int, count: int, rotary=None) -> None:
+        """Drop the positions `[start, start + count)` of every sequence and every layer; the later ones move down by
+        `count`, in order, and the length becomes `length - count`. The positions before `start` are not touched.
+
+        Values only move. Keys move and, with `rotary`, are turned by `-count` positions, so they read as if they had
+        been written at their new position: a `KeyRotation`, or one entry per layer (None: that layer's keys carry no
+        position). The turn is computed in float32 from the stored key and rounded to the cache's dtype. A quantized
+        cache moves its codes and scales as they are; a turned key is quantized again by the same append, which adds at
+        most half a quantization step a cut.
+
+        Every buffer keeps its address and its generation, so a recorded step replays after a cut. Positions already
+        spilled to the host are cut there. The cache leaves the session that filled it (`holder`): the token ids the
+        session kept no longer name these positions."""
+        start, count = int(start), int(count)
+        end = start + count
+        if start < 0 or count <= 0 or end > self.length:
+            raise RuntimeError(f"ZERO FALLBACK: evicting {count} positions from {start} of a KV cache that holds "
+                               f"{self.length}")
+        turns = list(rotary) if isinstance(rotary, (list, tuple)) else [rotary] * self.num_layers
+        if len(turns) != self.num_layers:
+            raise ValueError(f"PagedKVCache.evict: {len(turns)} rotations for {self.num_layers} layers")
+        for i, turn in enumerate(turns):
+            if turn is not None:
+                turn.check(self._layer_k_dims[i], f"PagedKVCache.evict, layer {i}")
+        if self.pool is not None:
+            if self.fence is not None:
+                self.fence.drain(self)
+            # a step inside a granted page moved the length alone: the page tables count its positions from here, or
+            # refuse them while nothing has changed
+            self._reserve(self.length)
+        self.holder = None
+        if self.pool is not None:
+            spilled = self.spilled
+            if end <= spilled:
+                self.host_spill.evict(start, count)
+                self.spilled = spilled - count
+            elif start < spilled:
+                self.host_spill.truncate(start)
+                self.spilled = start
+            source, target = max(end, spilled) - spilled, max(start, self.spilled) - self.spilled
+            for i, turn in enumerate(turns):
+                if turn is not None and start < self.spilled:
+                    self._turn_spilled(i, start, turn, -count)
+                if self.k_pools[i] is not None:
+                    self._shift_card(i, source, target, self.length - spilled, turn, -count)
+        self.length -= count
+        if self.pool is not None:
+            self._write_lens(self.length)
+
+    def _turn_spilled(self, layer_idx: int, start: int, turn: KeyRotation, shift: int) -> None:
+        """Layer `layer_idx`'s spilled keys from `start` on, turned by `shift` positions where they are."""
+        dtype = self.dtype if self.kv_quant == "none" or self.dtype == DType.float16 else DType.float32
+        keys = self.host_spill.k[layer_idx]
+        for a in range(start, self.spilled, self.page_tokens):
+            b = min(a + self.page_tokens, self.spilled)
+            keys[:, a:b] = _rounded(turn.turn(keys[:, a:b], shift), dtype)
+
+    def _shift_card(self, layer_idx: int, source: int, target: int, held: int, turn, shift: int) -> None:
+        """Layer `layer_idx`'s card positions `[source, held)` to `target` on (`target <= source`), the keys turned by
+        `shift` positions. In ascending order through a bounded copy (`KV_STAGE_BYTES`): a chunk is read whole before
+        any of it is written, and what a write covers was read by this chunk or an earlier one."""
+        from nbxtensor._impl.ops import attention_wrappers as aw
+        from nbxtensor._impl.ops.paged_kv_quant import paged_kv_append_quant, paged_kv_gather_quant
+        from nbxtensor.memory.kv_host_pages import kv_stage_bytes
+        i, tokens = layer_idx, self.page_tokens
+        moves = source != target
+        if source >= held or not (moves or turn is not None):
+            return
+        device = self.layer_device[i]
+        DeviceAllocator.set_device(device)
+        d_k = self._layer_k_dims[i]
+        plain = []                                       # the buffers that move as they are, a quantized cache's codes
+        if moves:                                        # with their scales and zero points
+            plain = [self.v_pools[i], self.v_scales[i], self.v_zps[i]]
+            if turn is None:
+                plain += [self.k_pools[i], self.k_scales[i], self.k_zps[i]]
+            plain = [t if t.dim() == 4 else t.unsqueeze(-1) for t in plain if t is not None]
+        if turn is not None:
+            cos, sin = (Tensor.from_numpy(t) for t in turn.angles(shift))
+        widest = max([d_k * 4] + [int(t.shape[3]) * t.element_size() for t in plain])
+        page_bytes = self.batch * self.num_kv_heads * tokens * widest
+        # a grid axis holds at most 65535 positions (the quantized gather's third)
+        pages = min(kv_stage_bytes(1, page_bytes, page_bytes, len(self.tables[0].pages)) // (2 * page_bytes),
+                    max(1, 65535 // tokens))
+        a = source
+        while a < held:
+            first = a // tokens
+            b = min((first + pages) * tokens, held)
+            window = -(-b // tokens) - first
+            table = self.block_tables[device].narrow(1, first, window)
+            to = target + a - source
+            slots = [Tensor.from_numpy(np.asarray(t.slots(range(to, to + b - a)), dtype=np.int32)) for t in self.tables]
+            lead = a - first * tokens
+            for pool in plain:
+                x = aw.paged_kv_gather(pool, table, window * tokens, self.num_kv_heads, pool.nbx_dtype)
+                for row, s in enumerate(slots):
+                    aw.paged_kv_append(x[row].narrow(1, lead, b - a).permute(1, 0, 2), pool, s)
+            if turn is not None:
+                pool, scale, zp = self.k_pools[i], self.k_scales[i], self.k_zps[i]
+                if self.kv_quant == "none":
+                    x = aw.paged_kv_gather(pool, table, window * tokens, self.num_kv_heads, DType.float32)
+                else:
+                    x = paged_kv_gather_quant(pool, scale, zp, table, window * tokens, self.num_kv_heads,
+                                              DType.float32, self.kv_quant, d_k)
+                aw.paged_keys_turn(x, cos, sin, turn.layout == "interleaved")
+                for row, s in enumerate(slots):
+                    new = x[row].narrow(1, lead, b - a).permute(1, 0, 2)
+                    if self.kv_quant == "none":
+                        aw.paged_kv_append(new, pool, s)
+                    else:
+                        paged_kv_append_quant(new, pool, scale, zp, s, self.kv_quant, d_k)
+            a = b
 
     def gather_pages(self, layer_idx: int, which: str, positions: int, heads: int, dtype) -> Tensor:
         """Layer `layer_idx`'s K (`which` "k") or V ("v") of every sequence over its first `positions` positions, a
@@ -1028,6 +1194,7 @@ def _chunk_attention_spilled(cache: "PagedKVCache", layer_idx: int, q, start: in
 
 __all__ = [
     "PagedKVCache",
+    "KeyRotation",
     "device_length",
     "device_positions",
     "keys_seq_major",

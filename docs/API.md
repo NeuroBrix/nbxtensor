@@ -1745,6 +1745,19 @@ class PagedKVCache
     # driver), or to the driver when the reserve is off. The generation moves once; the next prefill allocates the cache
     # as a new one. Refused by name while a session holds it (`KVSession.forget` first). `clear()` ends a request and
     # keeps the buffers; held_bytes() counts the granted pages only
+    evict(start, count, rotary=None) -> None
+    # positions [start, start + count) out of every layer, any start and count: the later ones move down by count, in
+    # order, and length falls by count. What is before start, and every value, keeps its bits. rotary: the KeyRotation of
+    # the keys, or one per layer (None: that layer's keys only move); each key that moves is turned by -count positions
+    # in fp32 and rounded to the cache's dtype. The stored key is the one source, so each cut adds one rounding: half a
+    # unit in the last place, or half a quantization step of a quantized cache, whose values, scales and untouched keys
+    # move as they are stored. The positions on the host of a spilled sequence are served the same way. No buffer moves:
+    # a recorded step replays after a cut. A session that parked the cache no longer names it. An interval outside the
+    # cache, or a rotation that is not of a layer's key width, is an error and nothing has changed
+class KeyRotation(inv_freq, layout, leading=False)
+    # the rotary embedding of a cache's keys, all of it the caller's: inv_freq (one frequency per turned pair, radians
+    # per position) and layout, "halves" (value i with value n + i) or "interleaved" (2i with 2i + 1). The pairs cover
+    # the whole key; leading=True lets them cover its first values only, the others kept
 def readable_keys(queries, keys, window=None, spans=()) -> np.ndarray
     # [queries, keys] bool, on the host: causal, under a window only the last `window` keys, the positions of one span
     # (first, past_last) reading each other both ways whatever the window
@@ -1781,7 +1794,7 @@ class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
     # grown by doubling up to the budget (refused by name past it: reach(), position_bytes()); partial(layer, q,
     # groups, scale, first=0) -> the attention partial over them from position `first` on (the decode step's one row); blocks(layer, positions) ->
     # (k, v) views of at most `positions` positions each, in order (a prefill chunk hands them back to the card);
-    # truncate(length), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
+    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
     # a narrower layer its own (append does it from its pages), and reach() and position_bytes() count it so
 ```
 
@@ -2193,6 +2206,8 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, f
     # `mm` (and `mm_epilogue`)
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, bias_row: bool=True)
     # `addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first)
+def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]
+    # The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # `bmm`
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType)
@@ -3504,6 +3519,9 @@ BATCHED_DEPTH: str = "batched_depth"       # of the batched products' depth, the
 SPLITS: str = "splits"                     # of the splits a paged decode reads its keys in
 CONV_OUT_WIDTH: str = "conv_out_width"     # of a 2-D convolution's output width; exact where the profile states none
 CONV_PATCHES: str = "conv_patches"         # of the patches a patch embedding reads; exact where the profile states none
+ONE_DEEP_COLUMNS: str = "one_deep_columns" # of the columns of a batched product of depth 1, every tensor in fp32
+ATTENTION_ROWS: str = "attention_rows"     # of a flash attention's queries
+ATTENTION_KEYS: str = "attention_keys"     # of a flash attention's keys
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
     # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width",
@@ -3511,7 +3529,9 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
     # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
     # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
     # answers by its "M" ladder, then "default". BATCHED_COLUMNS "batched_columns", BATCHED_DEPTH "batched_depth": the
-    # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". SPLITS
+    # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". ONE_DEEP_COLUMNS
+    # "one_deep_columns": else the "batched_columns" ladder, and so on down. ATTENTION_ROWS "attention_rows",
+    # ATTENTION_KEYS "attention_keys": a flash attention's queries and keys, else "M" and "N", then "default". SPLITS
     # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width" and
     # CONV_PATCHES "conv_patches": exact without their own ladder, never "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int

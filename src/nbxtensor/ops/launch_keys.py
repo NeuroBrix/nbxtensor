@@ -17,8 +17,9 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import (BATCHED_COLUMNS, BATCHED_DEPTH, CONV_OUT_WIDTH, CONV_PATCHES, GEMM_ROWS, LAYER_NORM_ROWS,
-                                           REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS, bucket_of)
+from nbxtensor.ops.autotune_bucket import (ATTENTION_KEYS, ATTENTION_ROWS, BATCHED_COLUMNS, BATCHED_DEPTH, CONV_OUT_WIDTH, CONV_PATCHES,
+                                           GEMM_ROWS, LAYER_NORM_ROWS, ONE_DEEP_COLUMNS, REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS,
+                                           bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import _get_tl_dtype
@@ -32,7 +33,7 @@ __all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D
            "declared_decode_rows", "matmul_out_dtype", "ieee_dot", "fp32_dot_takes_tf32", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
            "matrix_unit_operands", "empty_product", "matrix_unit_takes", "matrix_unit_rules", "key_has_a_choice", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
-           "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
+           "batched_product_classes", "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
            "matmul_launches", "lstm_launches", "gated_delta_rule_launches", "gated_delta_rule_chunked_launches",
            "gated_delta_rule_op_launches", "moe_route_launches", "dft_r2c_launches", "dft_c2r_launches",
            "stft_launches", "istft_launches", "sdpa_operand_dtypes", "decode_vec_takes", "flash_any_head_dim",
@@ -408,6 +409,14 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
     return [(ADDMM, (bucket_of(GEMM_ROWS, M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(bias), key_dtype_name(out)))]
 
 
+def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]:
+    """The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on (`bmm`, `baddbmm`). A
+    product that sums over one element with every tensor in fp32 classes its columns on their own ladder
+    (`ONE_DEEP_COLUMNS`)."""
+    one_deep = int(K) == 1 and a == b == out == bias == F32
+    return bucket_of(GEMM_ROWS, M), bucket_of(ONE_DEEP_COLUMNS if one_deep else BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K)
+
+
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
                  force_accum: bool = False, contract_half: bool = False, keep_range: bool = False) -> List[Launch]:
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
@@ -420,8 +429,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     out = bmm_out(M, a, b, native_bf16, force_accum, contract_half, keep_range)
     a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
     ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
-    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of(BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K),
-                       ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
+    return [(BADDBMM, (*batched_product_classes(M, N, K, a, b, out, out), ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 
 
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) -> List[Launch]:
@@ -432,8 +440,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
         return []
     if matrix_unit_takes(a, b, M):
         return []
-    return [(BADDBMM, (bucket_of(GEMM_ROWS, M), bucket_of(BATCHED_COLUMNS, N), bucket_of(BATCHED_DEPTH, K),
-                       True, False, True, key_dtype_name(a), key_dtype_name(b), key_dtype_name(a), key_dtype_name(bias)))]
+    return [(BADDBMM, (*batched_product_classes(M, N, K, a, b, a, bias), True, False, True, key_dtype_name(a), key_dtype_name(b), key_dtype_name(a), key_dtype_name(bias)))]
 
 
 def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> DType:
@@ -696,7 +703,7 @@ def flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
     log-sum-exp and its fp32 scratch). No key where the profile's hand table chooses the tile."""
     if not flash_tiles_certified():
         return []
-    return [(FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D),
+    return [(FLASH, (bucket_of(ATTENTION_ROWS, Tq), bucket_of(ATTENTION_KEYS, Tk), int(D),
                      key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(_attention_bias_dtype(bias, q)), key_dtype_name(q), key_dtype_name(F32), key_dtype_name(F32)))]
 
 
@@ -712,7 +719,7 @@ def square_default_key(kernel: str, key: tuple) -> Optional[tuple]:
     kernel, or q >= Tk)."""
     if kernel not in (FLASH, UNIT_FLASH) or len(key) < 2 or not int(key[0]) < int(key[1]):
         return None
-    return (bucket_of("M", int(key[1])),) + tuple(key[1:])
+    return (bucket_of(ATTENTION_ROWS, int(key[1])),) + tuple(key[1:])
 
 
 def sdpa_chunk_rows(bound: int, batch: int, nheads: int, Tq: int, Tk: int,
@@ -838,7 +845,7 @@ def unit_flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType,
     got = unit_flash(D, q, k, v)
     if got is None:
         return []
-    return [(UNIT_FLASH, (bucket_of("M", Tq), bucket_of("N", Tk), int(D), got[0] == "split",
+    return [(UNIT_FLASH, (bucket_of(ATTENTION_ROWS, Tq), bucket_of(ATTENTION_KEYS, Tk), int(D), got[0] == "split",
                           key_dtype_name(q), key_dtype_name(k), key_dtype_name(v), key_dtype_name(_attention_bias_dtype(bias, q)), key_dtype_name(q), key_dtype_name(F32)))]
 
 
