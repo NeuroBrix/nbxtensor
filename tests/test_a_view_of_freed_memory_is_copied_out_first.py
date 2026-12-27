@@ -1,11 +1,11 @@
 """`nbxtensor.memory.memory_pool.break_aliases`: before tensors are freed, every other entry of the same list or dict
 that views one of their allocations is replaced by a copy in an allocation of its own, whether the view is contiguous
-or not; the library's weight eviction (zero3) calls it over its arena or its store. It lived in the library twice (triton/sequence.py and triton/sequential.py) until
-2026-11-12.
+or not; the library's weight eviction (zero3) calls it over its arena or its store. It lived in the library twice
+(triton/sequence.py and triton/sequential.py) until 2026-11-12.
 
 What this test would do if the code were wrong: a view of a freed weight, strided or contiguous, left in place (it
-would read freed memory), a view of a kept tensor copied for nothing, a freed entry itself replaced, a None or a non-tensor entry
-touched - RED."""
+would read freed memory), a view of a weight loaded into an arena missed, a view of a kept tensor or a neighbour of
+the same arena copied for nothing, a freed entry itself replaced, a None or a non-tensor entry touched - RED."""
 import numpy as np
 import pytest
 
@@ -82,8 +82,7 @@ def test_a_view_contiguous_or_not_keeps_its_values_once_the_weight_is_freed_and_
 
 @pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])
 def test_a_pinned_host_view_is_copied_out_too_and_stays_pinned(kind):
-    """Pinned host memory is the runtime's: it goes with its tensor, as a card's does. (A plain host view keeps its numpy
-    array alive by itself: it is its own `storage_root()`, and nothing is copied.)"""
+    """Pinned host memory is the runtime's: it goes with its tensor, as a card's does."""
     _accelerator()
     w = Tensor.empty_host((3, 4), DType.float32, pinned=True)
     w.copy_(Tensor.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4), device="cpu"))
@@ -100,11 +99,64 @@ def test_a_pinned_mask_copied_out_is_still_a_mask():
     assert store["act"].nbx_dtype == DType.bool_ and np.array_equal(store["act"].numpy(), mask[None])
 
 
-def test_a_view_on_the_second_card_is_copied_on_that_card():
+class _Arena:
+    """What a loaded weight keeps alive in place of a Tensor: the owner of a block that several weights share."""
+
+    def __init__(self, block):
+        self.block = block
+
+    def weight(self, row):
+        """The block's row `row` as a loader places a weight: its own address, this object as its base."""
+        b, n = self.block, self.block.shape[1]
+        return Tensor(b.data_ptr() + row * n * b.element_size(), (3, 4), (4, 1), b.nbx_dtype, "cuda", owns_data=False,
+                      device_idx=b.device.index, base=self)
+
+
+@pytest.mark.parametrize("kind", sorted(VIEWS))
+def test_a_view_of_a_weight_loaded_into_an_arena_is_copied_and_its_neighbour_is_not(kind):
+    _accelerator()
+    values = np.arange(24, dtype=np.float32).reshape(2, 12)
+    arena = _Arena(Tensor.from_numpy(values, device=0))
+    w, neighbour = arena.weight(0), arena.weight(1)
+    view_of, expected_of = VIEWS[kind]
+    beside = view_of(neighbour)
+    store = {"w": w, "act": view_of(w), "neighbour": neighbour, "beside": beside}
+    assert store["act"].storage_root() is store["act"]                                 # its root says nothing of `w`
+    assert break_aliases(store, ["w"]) == 1
+    assert store["w"] is w and store["neighbour"] is neighbour and store["beside"] is beside
+    arena.block.fill_(-1.0)
+    assert np.array_equal(store["act"].numpy(), expected_of(values[0].reshape(3, 4)))
+
+
+def test_a_weight_held_at_a_second_key_stays_shared():
+    _accelerator()
+    w, _ = _weights()
+    for held in (w, _Arena(Tensor.from_numpy(np.zeros((1, 12), np.float32), device=0)).weight(0)):
+        store = [held, held]
+        assert break_aliases(store, [0]) == 0 and store[1] is held
+
+
+def test_a_clone_is_queued_on_its_tensors_card(monkeypatch):
+    """The copy between two addresses of a card goes on the current card's queue: that card is the tensor's."""
+    _accelerator()
+    from nbxtensor.backend import runtime
+    from nbxtensor.memory.allocator import DeviceAllocator
+    w, _ = _weights()
+    calls, set_device, memcpy = [], runtime.set_device, DeviceAllocator.memcpy
+    monkeypatch.setattr(runtime, "set_device", lambda t: (calls.append(t), set_device(t))[1])
+    monkeypatch.setattr(DeviceAllocator, "memcpy", staticmethod(lambda *a, **k: (calls.append("copy"), memcpy(*a, **k))[1]))
+    out = w.clone()
+    assert calls[-2] is w and calls[-1] == "copy"
+    monkeypatch.undo()
+    assert np.array_equal(out.numpy(), w.numpy())
+
+
+@pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])
+def test_a_view_on_the_second_card_is_copied_on_that_card(kind):
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() < 2:
         pytest.skip("two cards")
     DeviceAllocator.ensure_launch_device(0)
     w = Tensor.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4), device=1)
     DeviceAllocator.ensure_launch_device(0)
-    assert _survives(w, "unsqueeze").device.index == 1
+    assert _survives(w, kind).device.index == 1

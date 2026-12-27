@@ -1792,6 +1792,7 @@ class Tensor(_TensorBase):
             _copy_nd_cpu(self, new)
         elif n > 0:
             if self.is_contiguous():
+                _rt.set_device(self)         # queued on this tensor's card, whichever card is current
                 DeviceAllocator.memcpy(new._data_ptr, self.data_ptr(), self._nbytes)
             else:
                 _strided_copy(self, new)
