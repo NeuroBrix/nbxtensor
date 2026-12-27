@@ -10,6 +10,7 @@ splits a large array across workers calls them on each span with `out=`.
 """
 from __future__ import annotations
 
+import functools
 from typing import Optional
 
 import numpy as np
@@ -77,37 +78,80 @@ def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray:
     return _widen(b).reshape(b.shape)
 
 
+@functools.lru_cache(maxsize=2)
+def _bf16_to_f16_table(saturate: bool) -> np.ndarray:
+    """65 536-entry uint16 -> float16 lookup table (128 KiB), built once per `saturate` value from the exact
+    float32 -> float16 rule (with float16 saturation at +-65504 when `saturate` is True, NaNs preserved)."""
+    wide = _widen(np.arange(1 << 16, dtype=np.uint16))
+    table = np.empty(1 << 16, dtype=np.float16)
+    with np.errstate(over="ignore"):
+        np.copyto(table, wide, casting="unsafe")
+    if saturate:
+        np.clip(table, -_F16_MAX, _F16_MAX, out=table)
+    table.setflags(write=False)
+    return table
+
+
 def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturate: bool = False) -> np.ndarray:
-    """bfloat16 patterns narrowed to float16, exactly as widening to float32 then numpy's float32 -> float16 cast
-    (round to nearest even; past the float16 range: infinity). `out`, when given, is a float16 array of the same
-    number of elements the result is written into (a caller splitting the work across workers passes spans).
-    `saturate`: a value past the float16 range, an infinity included, is held at +-65504 instead, clamped once
+    """bfloat16 patterns narrowed to float16, bit-for-bit identical to widening to float32 then numpy's
+    float32 -> float16 cast (round to nearest even; past the float16 range: infinity). `out`, when given, is a float16
+    array of the same number of elements the result is written into (a caller splitting the work across workers passes
+    spans). `saturate`: a value past the float16 range, an infinity included, is held at +-65504 instead, clamped once
     converted, in float16, where 65504 is exact (in bfloat16 the bound rounds to 65536, which converts to an
-    infinity); a NaN stays a NaN. The weight loaders narrow with it (`nbxtensor.io`)."""
+    infinity); a NaN stays a NaN. Uses a cached 65 536-entry lookup table in fixed `_STEP` blocks."""
     src = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
     dst = np.empty(src.shape, dtype=np.float16) if out is None else out.reshape(-1)
-    wide = _widen(src)                                        # one float32 temporary, whatever the interpreter
-    if saturate:
-        with np.errstate(over="ignore"):                       # the infinities an overflow makes are clamped next
-            np.copyto(dst, wide, casting="unsafe")
-        np.clip(dst, -_F16_MAX, _F16_MAX, out=dst)            # np.clip keeps a NaN
+    lut = _bf16_to_f16_table(bool(saturate))
+    aliased = out is not None and np.shares_memory(src, dst)
+    if aliased and src.ctypes.data != dst.ctypes.data:
+        src = src.copy()
+        aliased = False
+    if src.size <= _STEP:
+        np.take(lut, src.copy() if aliased else src, out=dst)
     else:
-        np.copyto(dst, wide, casting="unsafe")
+        for i in range(0, src.size, _STEP):
+            chunk = src[i:i + _STEP]
+            np.take(lut, chunk.copy() if aliased else chunk, out=dst[i:i + _STEP])
     return dst.reshape(np.shape(bits)) if out is None else out
+
+
+# Unsigned magnitude bit mask and infinity pattern in IEEE-754 bfloat16:
+# 0x0000..0x7F7F are finite magnitudes in strict ascending uint16 order, 0x7F80 is +inf, >0x7F80 are NaNs.
+_BF16_ABS_MASK = np.uint16(0x7FFF)
+_BF16_INF_BITS = np.uint16(0x7F80)
 
 
 def bf16_abs_max(bits: np.ndarray) -> float:
     """The largest magnitude among bfloat16 patterns, NaN ignored (an infinity is infinite): what a caller compares to
-    a narrower dtype's `finite_max` to know whether the values fit it. Streamed in fixed steps."""
+    a narrower dtype's `finite_max` to know whether the values fit it. Compares unsigned magnitude bits directly in
+    fixed `_STEP` blocks (one reused uint16 step buffer) and widens only the single winning pattern to float."""
     flat = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
-    top = 0.0
+    if flat.size == 0:
+        return 0.0
+    if flat.size <= _STEP:
+        mag = np.bitwise_and(flat, _BF16_ABS_MASK)
+        m = int(mag.max())
+        if m > 0x7F80:
+            mag[mag > _BF16_INF_BITS] = np.uint16(0)
+            m = int(mag.max())
+        if m == 0x7F80:
+            return float("inf")
+        return float(np.uint32(m << 16).view(np.float32))
+    top_bits = 0
+    buf = np.empty(_STEP, dtype=np.uint16)
     for i in range(0, flat.size, _STEP):
-        v = _widen(flat[i:i + _STEP])
-        np.abs(v, out=v)
-        v = v[~np.isnan(v)]
-        if v.size:
-            top = max(top, float(v.max()))
-    return top
+        n = min(_STEP, flat.size - i)
+        mag = buf[:n]
+        np.bitwise_and(flat[i:i + n], _BF16_ABS_MASK, out=mag)
+        m = int(mag.max())
+        if m > 0x7F80:
+            mag[mag > _BF16_INF_BITS] = np.uint16(0)
+            m = int(mag.max())
+        if m > top_bits:
+            top_bits = m
+            if top_bits == 0x7F80:
+                return float("inf")
+    return float(np.uint32(top_bits << 16).view(np.float32))
 
 
 def saturate_scalar(value, dtype):
