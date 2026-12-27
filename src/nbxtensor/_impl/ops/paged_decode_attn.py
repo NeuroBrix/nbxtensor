@@ -337,6 +337,32 @@ def paged_kv_gather_kernel(
     tl.store(out_ptr + b * stride_ob + h * stride_oh + t * stride_ot + offs, x.to(out_ptr.dtype.element_ty), mask=m)
 
 
+@kernel_identity("paged_decode_attn.keys_turn")
+@triton.jit
+def paged_keys_turn_kernel(
+    keys_ptr,        # [N, D] float32, contiguous: one row per (sequence, head, position), turned in place
+    cos_ptr, sin_ptr,        # [PAIRS] float32: the shift's angle for each frequency
+    D,
+    BLOCK_P: tl.constexpr,
+    PAIRS: tl.constexpr,
+    INTERLEAVED: tl.constexpr,
+):
+    """Cached keys turned by one shift of their position (`PagedKVCache.evict`): one program per row, pair i
+    (x, y) -> (x cos_i - y sin_i, y cos_i + x sin_i). Pair i is (i, PAIRS + i), or (2i, 2i + 1) INTERLEAVED; the
+    values past 2 * PAIRS carry no position and are not touched. Every row is read whole before it is written."""
+    row = keys_ptr + tl.program_id(0).to(tl.int64) * D
+    i = tl.arange(0, BLOCK_P)
+    m = i < PAIRS
+    x_at = i * 2 if INTERLEAVED else i
+    y_at = i * 2 + 1 if INTERLEAVED else i + PAIRS
+    x = tl.load(row + x_at, mask=m, other=0.0)
+    y = tl.load(row + y_at, mask=m, other=0.0)
+    c = tl.load(cos_ptr + i, mask=m, other=0.0)
+    s = tl.load(sin_ptr + i, mask=m, other=0.0)
+    tl.store(row + x_at, x * c - y * s, mask=m)
+    tl.store(row + y_at, y * c + x * s, mask=m)
+
+
 @kernel_identity("paged_decode_attn.lens_advance")
 @triton.jit
 def paged_lens_advance_kernel(lens_ptr, n):

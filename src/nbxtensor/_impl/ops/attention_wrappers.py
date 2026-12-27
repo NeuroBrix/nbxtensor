@@ -882,6 +882,24 @@ def paged_kv_gather(pool, block_table, positions, heads, dtype):
     return out
 
 
+def paged_keys_turn(keys, cos, sin, interleaved: bool):
+    """Turn cached keys in place by one shift of their position (`PagedKVCache.evict`).
+
+    keys [..., D] float32, contiguous · cos / sin [n] float32, 2 * n <= D: the shift's angle for each frequency ·
+    interleaved: pair i is (2i, 2i + 1), else (i, n + i). Returns the keys."""
+    from nbxtensor._impl.ops.paged_decode_attn import paged_keys_turn_kernel
+    d, n = int(keys.shape[-1]), int(cos.numel())
+    if any(t.nbx_dtype != DType.float32 for t in (keys, cos, sin)) or not keys.is_contiguous():
+        raise ValueError("paged_keys_turn: the keys and both angle tables must be float32, the keys contiguous")
+    if n <= 0 or int(sin.numel()) != n or 2 * n > d:
+        raise ValueError(f"paged_keys_turn: {n} cosines and {int(sin.numel())} sines for keys of {d} values")
+    set_device(keys)
+    paged_keys_turn_kernel[(int(keys.numel()) // d,)](
+        keys, cos, sin, d, BLOCK_P=max(triton.next_power_of_2(n), _fa_min_tile()), PAIRS=n,
+        INTERLEAVED=bool(interleaved), num_warps=1)
+    return keys
+
+
 def paged_decode_attention(q, k_pool, v_pool, block_table, seq_lens, softmax_scale, max_seq_len, q_round=None,
                            host_partial=None, q_scale=None, k_scale=None, window=None):
     """Decode attention (one query position) read through the page table - the vector split-KV kernel of
