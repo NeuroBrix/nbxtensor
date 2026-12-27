@@ -1,0 +1,178 @@
+"""An operand smaller than the answer, or strided, is read where it lies: an element-wise call holds its answer and
+nothing of the answer's size beside it, with the bytes torch gives."""
+import numpy as np
+import pytest
+
+from nbxtensor import Tensor
+from nbxtensor._impl.ops import attention_wrappers as A
+from nbxtensor._impl.ops import elementwise_wrappers as E
+from nbxtensor._impl.ops import index_wrappers as I
+from nbxtensor.dtype import DType
+from nbxtensor.memory.allocator import DeviceAllocator
+
+ROWS, COLUMNS = 700, 900
+
+
+@pytest.fixture
+def card():
+    try:
+        there = DeviceAllocator.device_count() > 0
+    except Exception:
+        there = False
+    if not there:
+        pytest.skip("no accelerator on this machine")
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """The bytes of every device allocation a call makes."""
+    sizes, real = [], DeviceAllocator.alloc_device
+    monkeypatch.setattr(DeviceAllocator, "alloc_device",
+                        staticmethod(lambda n, *a, **k: (sizes.append(int(n)), real(n, *a, **k))[1]))
+    return sizes
+
+
+def _card(a):
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+
+
+def _values(dtype, shape, seed, positive=False):
+    rng = np.random.default_rng(seed)
+    if dtype == np.bool_:
+        return rng.random(shape) > 0.5
+    if np.issubdtype(dtype, np.integer):
+        low = 1 if positive else -9
+        got = rng.integers(low, 9, shape).astype(dtype)
+        return np.where(got == 0, dtype(1), got)
+    got = rng.integers(1 if positive else -24, 24, shape).astype(dtype) / 8
+    return np.where(got == 0, dtype(1), got).astype(dtype)
+
+
+def _torch(name, a, b):
+    import torch
+
+    a, b = torch.from_numpy(a), torch.from_numpy(b)
+    return getattr(torch, name)(a, b).numpy()
+
+
+COMPARE = {"eq": E.eq, "ne": E.ne, "lt": E.lt, "le": E.le, "gt": E.gt, "ge": E.ge}
+LOGICAL = {"logical_and": E.logical_and_wrapper, "logical_or": E.logical_or_wrapper,
+           "logical_xor": E.logical_xor_wrapper}
+NUMERIC = {"maximum": E.maximum_wrapper, "minimum": E.minimum_wrapper, "floor_divide": E.floor_divide_wrapper,
+           "remainder": E.remainder_wrapper}
+BITS = {"bitwise_and": E.bitwise_and_wrapper, "bitwise_or": E.bitwise_or_wrapper}
+CASES = ([(n, f, t) for n, f in COMPARE.items() for t in (np.int64, np.int32, np.float16, np.float32)]
+         + [(n, f, t) for n, f in LOGICAL.items() for t in (np.bool_, np.int64, np.float32)]
+         + [(n, f, t) for n, f in NUMERIC.items() for t in (np.int64, np.int32, np.float32)]
+         + [(n, f, t) for n, f in BITS.items() for t in (np.int64, np.int32, np.bool_)])
+
+
+@pytest.mark.parametrize("layout", ["row_by_column", "column_by_row", "one_row", "transposed"])
+@pytest.mark.parametrize("name,call,dtype", CASES, ids=[f"{n}-{t.__name__}" for n, _, t in CASES])
+def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name, call, dtype, layout):
+    row, column = _values(dtype, (1, COLUMNS), 1), _values(dtype, (ROWS, 1), 2)
+    whole = _values(dtype, (ROWS, COLUMNS), 3)
+    if layout == "row_by_column":
+        a, b = row, column
+        x, y = _card(a), _card(b)
+    elif layout == "column_by_row":
+        a, b = column, row
+        x, y = _card(a), _card(b)
+    elif layout == "one_row":
+        a, b = whole, row
+        x, y = _card(a), _card(b)
+    else:
+        a, b = whole, whole[::-1].copy()
+        x, y = _card(a.T).transpose(0, 1), _card(b)
+    expected = _torch(name, a, b)
+    call(x, y)                                              # its first call reads its setting
+    asked.clear()
+    got = call(x, y)
+    answer = got.numel() * got.itemsize if hasattr(got, "itemsize") else expected.nbytes
+    assert sum(n >= ROWS * COLUMNS for n in asked) <= 1, asked
+    assert max(asked, default=0) <= max(answer, expected.nbytes) * 2
+    assert np.array_equal(got.to("cpu").numpy(), expected)
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.float16, np.float32])
+def test_a_choice_and_a_fill_read_their_operands_in_place(card, asked, dtype):
+    cond, row = _values(np.bool_, (ROWS, 1), 4), _values(dtype, (1, COLUMNS), 5)
+    other, whole = _values(dtype, (ROWS, 1), 6), _values(dtype, (ROWS, COLUMNS), 7)
+    c, x, y, w = _card(cond), _card(row), _card(other), _card(whole)
+    I.where_wrapper(c, x, y), I.masked_fill(w, c, 3)
+    asked.clear()
+    chosen = I.where_wrapper(c, x, y)
+    assert sum(n >= ROWS * COLUMNS for n in asked) == 1, asked
+    asked.clear()
+    filled = I.masked_fill(w, c, 3)
+    assert sum(n >= ROWS * COLUMNS for n in asked) == 1, asked
+    assert np.array_equal(chosen.to("cpu").numpy(), np.where(cond, row, other))
+    assert np.array_equal(filled.to("cpu").numpy(), np.where(cond, dtype(3), whole))
+
+
+def test_an_answer_past_two_to_the_thirty_two_entries_is_whole(card, asked):
+    """70 000 x 70 000 booleans, 4.9 G entries: the rows on both sides of entry 2^32 and the last ones."""
+    n = 70000
+    if DeviceAllocator.free_memory_mb(0) < 6500:
+        pytest.skip("the answer alone is 4.9 GB")
+    ids = np.arange(n, dtype=np.int64) // 7
+    row = _card(ids[None])
+    asked.clear()
+    got = E.eq(row, _card(ids[:, None]))
+    assert sum(size >= n * n for size in asked) == 1 and max(asked) < n * n * 1.01, asked
+    past = 2 ** 32 // n
+    for start in (0, past - 1, past + 1, n - 3):
+        rows = got.narrow(0, start, 3).contiguous().to("cpu").numpy()
+        assert np.array_equal(rows, ids[start:start + 3, None] == ids[None]), start
+
+
+FLASH = ["unit", "certified", "simple"]
+
+
+@pytest.fixture
+def flash(monkeypatch):
+    """`route(name)`: the flash route alone, on the kernel named, or a skip where this card has none."""
+    from nbxtensor.ops import launch_keys as LK
+
+    def route(name, dt):
+        monkeypatch.setattr(LK, "sdpa_route", lambda *a, **k: ("flash", 0))
+        if name == "unit":
+            if LK.unit_flash(64, dt, dt, dt) is None:
+                pytest.skip("no matrix unit flash here")
+        else:
+            monkeypatch.setattr(LK, "unit_flash", lambda *a, **k: None)
+            monkeypatch.setattr(LK, "flash_tiles_certified", lambda *a, **k: name == "certified")
+    return route
+
+
+@pytest.mark.parametrize("kernel", FLASH)
+@pytest.mark.parametrize("heads_share", [True, False])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+def test_a_boolean_mask_is_converted_by_slices_with_the_whole_bias_s_bytes(card, asked, flash, monkeypatch, kernel,
+                                                                           heads_share, dtype):
+    B, H, Tq, Tk, D = 2, 4, 700, 900, 64
+    flash(kernel, DType[np.dtype(dtype).name])
+    rng = np.random.default_rng(8)
+    q, k, v = (_card(rng.standard_normal((B, H, t, D)).astype(dtype)) for t in (Tq, Tk, Tk))
+    mask = rng.random((1, 1, Tq, Tk) if heads_share else (B, H, Tq, Tk)) > 0.4
+    mask[..., 5, :] = False                                    # one query sees nothing
+    m = _card(mask)
+    call = lambda: A.scaled_dot_product_attention_wrapper(q, k, v, attn_mask=m, k_pre_transposed=False,
+                                                          return_lse=True)
+    whole, whole_lse = call()
+    whole_bias = mask.size * np.dtype(dtype).itemsize
+    made, real = [], A._prepare_attn_mask
+
+    def spy(part, dt):
+        made.append(int(part.shape[-2]))
+        return real(part, dt)
+
+    monkeypatch.setattr(A, "_prepare_attn_mask", spy)
+    monkeypatch.setattr(A._ts, "sdpa_scores_bound", lambda *a, **k: whole_bias // 2)
+    asked.clear()
+    cut, cut_lse = call()
+    assert len(made) > 2 and sum(made) == Tq and all(n % 128 == 0 for n in made[:-1])
+    if not heads_share:
+        assert max(asked) < whole_bias
+    assert np.array_equal(cut.to("cpu").numpy(), whole.to("cpu").numpy())
+    assert np.array_equal(cut_lse.to("cpu").numpy(), whole_lse.to("cpu").numpy())

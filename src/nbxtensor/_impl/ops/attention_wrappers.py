@@ -486,8 +486,22 @@ def _validate_attn_mask_dtype(dt: DType) -> None:
         )
 
 
+def _compact_mask(attn_mask):
+    """`attn_mask` with every broadcast (stride-0) axis narrowed to its one entry: the entries it really holds."""
+    for axis, (size, stride) in enumerate(zip(tuple(attn_mask.shape), attn_mask.stride())):
+        if size > 1 and stride == 0:
+            attn_mask = attn_mask.narrow(axis, 0, 1)
+    return attn_mask
+
+
+def _mask_has_rows(attn_mask) -> bool:
+    """The mask holds an entry per query row (its axis -2 is neither one entry nor broadcast)."""
+    return attn_mask.ndim > 1 and int(attn_mask.shape[-2]) > 1 and attn_mask.stride(-2) != 0
+
+
 def _prepare_attn_mask(attn_mask, bias_dtype: DType):
-    """Validate and convert an attention mask to an additive bias once, on its compact unexpanded shape.
+    """Validate and convert an attention mask to an additive bias, on its compact unexpanded shape: one buffer, the
+    bias itself.
 
     - None -> None.
     - Floating-point tensor -> returned unchanged (zero copy, bit-identical).
@@ -501,20 +515,46 @@ def _prepare_attn_mask(attn_mask, bias_dtype: DType):
         return attn_mask
     _validate_attn_mask_dtype(attn_mask.nbx_dtype)
     orig_shape = tuple(attn_mask.shape)
-    compact = attn_mask
-    broadcast_axes = False
-    for axis, (size, stride) in enumerate(zip(orig_shape, attn_mask.stride())):
-        if size > 1 and stride == 0:
-            compact = compact.narrow(axis, 0, 1)
-            broadcast_axes = True
-    zeros = _nt.zeros(tuple(compact.shape), dtype=bias_dtype, device=compact.device)
+    compact = _compact_mask(attn_mask)
     if compact.numel() == 0:
-        bias = zeros
+        bias = _nt.zeros(tuple(compact.shape), dtype=bias_dtype, device=compact.device)
     else:
-        bias = _idx.masked_fill(zeros, _ew.logical_not_wrapper(compact), float("-inf"))
-    if broadcast_axes:
-        bias = bias.expand(*orig_shape)
-    return bias
+        bias = _idx.where_wrapper(compact, _core._one_entry(0.0, compact, bias_dtype),
+                                  _core._one_entry(float("-inf"), compact, bias_dtype))
+    return bias if tuple(compact.shape) == orig_shape else bias.expand(*orig_shape)
+
+
+_FLASH_TILE_ROWS = 128      # the tallest query tile of the flash kernels: a slice of whole tiles keeps each row's tile
+
+
+def _flash_bias_rows(attn_mask, bias_dtype: DType, device_idx) -> int:
+    """Query rows a flash launch takes when its boolean [B, H, Tq, Tk] mask is converted by slices, 0 when it is
+    converted whole. Sliced where the mask has a row per query and its bias passes the bytes the math route may hold in
+    scores (`tiling_sizes.sdpa_scores_bound`); two slices' biases live at once (the next is made while the last one is
+    still bound), so each takes half of them."""
+    Tq = int(attn_mask.shape[2])
+    if not _mask_has_rows(attn_mask):
+        return 0
+    row_bytes = _compact_mask(attn_mask).numel() // Tq * dtype_size(bias_dtype)
+    bound = _ts.sdpa_scores_bound(_sdpa_math_scores_budget_bytes_for(device_idx), False)
+    if Tq * row_bytes <= bound:
+        return 0
+    return max(bound // 2 // row_bytes // _FLASH_TILE_ROWS, 1) * _FLASH_TILE_ROWS
+
+
+def _flash_slices(rows: int, q, bias, *outputs):
+    """(query rows, q, bias, *outputs) of each flash launch over the query axis: the tensors themselves when `rows` is
+    0, else slices of `rows` queries, the boolean `bias` converted for the slice alone. Every slice launches under the
+    whole call's key (its setting) and holds whole tiles, so each row is computed as in one launch."""
+    Tq = int(q.shape[2])
+    if not rows:
+        yield (Tq, q, bias, *outputs)
+        return
+    for start in range(0, Tq, rows):
+        n = min(rows, Tq - start)
+        part = _prepare_attn_mask(bias.narrow(2, start, n), q.nbx_dtype)
+        yield (n, q.narrow(2, start, n), part if part.stride(-1) == 1 else part.contiguous(),
+               *(t.narrow(2, start, n) for t in outputs))
 
 
 def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False, contract_half=False):
@@ -655,6 +695,7 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
         if mask_3d.nbx_dtype != scores.nbx_dtype:
             mask_3d = mask_3d.to(scores.nbx_dtype)
         scores = _ew.add(scores, mask_3d.contiguous())
+        del mask_3d, attn_mask           # a bias converted here dies with the sum
 
     # softmax along K dim - kernel handles fp16/fp32 internally,
     # returns same dtype as input (the scores' conservative width above).
@@ -742,8 +783,8 @@ def _math_attention_chunked(q, k, v, attn_mask, is_causal, scale,
     out = _nt.empty((B, H, T_q, D_v), dtype=q.nbx_dtype,
                           device=f"{_gpu_backend()}:{device_idx}")
     lse = _nt.empty((B, H, T_q), dtype=DType.float32, device=f"{_gpu_backend()}:{device_idx}") if return_lse else None
-    if attn_mask is not None:
-        attn_mask = _prepare_attn_mask(attn_mask, q.nbx_dtype)
+    if attn_mask is not None and not _mask_has_rows(attn_mask):
+        attn_mask = _prepare_attn_mask(attn_mask, q.nbx_dtype)      # one conversion serves every chunk
     bias_full = None
     if is_causal and attn_mask is None:
         bias_full = _ew._get_causal_bias(device_idx, T_q, T_k,
@@ -1049,12 +1090,14 @@ def _decode_attn_vec(q, k, v, bias, softmax_scale,
     return out.reshape(batch, nheads, 1, D_v)
 
 
-def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, split=False, return_lse=False):
+def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, split=False, return_lse=False,
+                  bias_rows=0):
     """Flash forward on the m8n8k4 matrix unit (ops/flash_attention_m8n8k4.py); `bias` is the wrapper's
     memory-resident [B, H, Sq, Sk] bias view (unit stride on the key axis), not read when `has_bias` is False (the
     zero bias of a call with neither mask nor causality). `split`: the operands carried as hi + lo (the DtypeEngine's
     "split" representation, `launch_keys.unit_flash`), `tile` then a `matrix_unit.fp32_split.flash` row whose
-    `block_k` head-dim columns the unit sums before each round-to-nearest add."""
+    `block_k` head-dim columns the unit sums before each round-to-nearest add. `bias_rows`: the query rows a launch
+    takes of a boolean `bias` (`_flash_slices`), 0 for all of an additive one."""
     from nbxtensor._impl.ops.flash_attention_m8n8k4 import flash_attention_m8n8k4_kernel, head_parts
     from nbxtensor._impl.ops.mma_m8n8k4 import UNIT
     from nbxtensor.dtype.operands import matrix_unit_split_scale   # the library's operand rules
@@ -1070,18 +1113,19 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
     lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
     set_device(q)
-    for n, q_n, k_n, v_n, bias_n, o_n, lse_n in axis_slices(batch, q, k, v, bias, o, lse, per=nheads):
-        grid = lambda META, _n=n: (triton.cdiv(seqlen_q, 16 * META["MB"]), _n * nheads)
-        flash_attention_m8n8k4_kernel[grid](
-            q_n, k_n, v_n, bias_n, o_n, lse_n, softmax_scale,
-            q.stride(0), q.stride(1), q.stride(2),
-            k.stride(0), k.stride(1), k.stride(2),
-            v.stride(0), v.stride(1), v.stride(2),
-            bias.stride(0), bias.stride(1), bias.stride(-2),
-            o.stride(0), o.stride(1), o.stride(2),
-            nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-            _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
-            SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
+    for rows, q_r, bias_r, o_r, lse_r in _flash_slices(bias_rows, q, bias, o, lse):
+        for n, q_n, k_n, v_n, bias_n, o_n, lse_n in axis_slices(batch, q_r, k, v, bias_r, o_r, lse_r, per=nheads):
+            grid = lambda META, _n=n, _rows=rows: (triton.cdiv(_rows, 16 * META["MB"]), _n * nheads)
+            flash_attention_m8n8k4_kernel[grid](
+                q_n, k_n, v_n, bias_n, o_n, lse_n, softmax_scale,
+                q.stride(0), q.stride(1), q.stride(2),
+                k.stride(0), k.stride(1), k.stride(2),
+                v.stride(0), v.stride(1), v.stride(2),
+                bias_r.stride(0), bias_r.stride(1), bias_r.stride(-2),
+                o.stride(0), o.stride(1), o.stride(2),
+                nheads, rows, seqlen_k, seqlen_q_rounded, headdim,
+                _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k), DA=DA, DB=DB,
+                GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias), SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
     return (o, lse.narrow(2, 0, int(q.shape[2]))) if return_lse else o
 
 
@@ -1281,10 +1325,11 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     def _q_cast(t):
         return t.to(q_round) if (q_round is not None and t._dtype != q_round) else t
 
-    # Determine the aligned operand dtypes once so a boolean mask converts once, before the first
-    # decode route, to the exact additive bias dtype the kernels expect (Q as the kernel receives it).
+    # The aligned operand dtypes, read once: a boolean mask becomes an additive bias in the dtype the kernels expect
+    # (Q as the kernel receives it) - here for a single query, whose decode routes read a bias; otherwise in the route,
+    # which converts the rows it computes.
     _qd, _kd, _vd, _q_round_eff = _lk.sdpa_operand_dtypes(q._dtype, k._dtype, v._dtype, q_round)
-    if attn_mask is not None:
+    if attn_mask is not None and seqlen_q == 1:
         attn_mask = _prepare_attn_mask(attn_mask, _q_round_eff if _q_round_eff is not None else _qd)
 
     if (seqlen_q == 1 and not return_lse
@@ -1579,6 +1624,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # memory-resident bias.
     device_idx = q._device_idx if hasattr(q, '_device_idx') else 0
     _bias_read = attn_mask is not None or bool(is_causal)     # else the zero base below: nothing to add
+    _bias_rows = 0                                            # query rows a launch, 0 for all (`_flash_bias_rows`)
     if attn_mask is not None:
         if attn_mask.ndim == 2:
             attn_mask = attn_mask.unsqueeze(0).unsqueeze(0).expand(
@@ -1605,7 +1651,11 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         # (a real tl.load, bit-equivalent - only the strides change). Only
         # materialize if the key axis is not unit-stride (kernel reads offs_n
         # with implicit stride 1).
-        bias = attn_mask if attn_mask.stride(-1) == 1 else attn_mask.contiguous()
+        if not attn_mask.is_floating_point():
+            _bias_rows = _flash_bias_rows(attn_mask, q.nbx_dtype, device_idx)
+            if not _bias_rows:
+                attn_mask = _prepare_attn_mask(attn_mask, q.nbx_dtype)
+        bias = attn_mask if _bias_rows or attn_mask.stride(-1) == 1 else attn_mask.contiguous()
     elif is_causal:
         causal_base = _ew._get_causal_bias(device_idx, seqlen_q, seqlen_k, q.dtype)
         bias = causal_base.unsqueeze(0).unsqueeze(0).expand(
@@ -1632,7 +1682,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     _mu_flash = _lk.unit_flash(headdim, q._dtype, k._dtype, v._dtype)
     if _mu_flash is not None:
         o = _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, _mu_flash[1], _bias_read,
-                          split=_mu_flash[0] == "split", return_lse=return_lse)
+                          split=_mu_flash[0] == "split", return_lse=return_lse, bias_rows=_bias_rows)
         o, lse = o if return_lse else (o, None)
         if attn_mask is not None:
             o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
@@ -1651,23 +1701,25 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         set_device(q)
-        for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q, k, v, bias, o, lse, tmp,
-                                                                       per=nheads):
-            flash_attention_certified_kernel[lambda META, _n=n: (triton.cdiv(seqlen_q, META["BLOCK_M"]), _n * nheads)](
-                q_n, k_n, v_n, bias_n,
-                o_n, lse_n, tmp_n,
-                softmax_scale,
-                q.stride(0), q.stride(1), q.stride(2),
-                k.stride(0), k.stride(1), k.stride(2),
-                v.stride(0), v.stride(1), v.stride(2),
-                bias.stride(0), bias.stride(1), bias.stride(-2),
-                o.stride(0), o.stride(1), o.stride(2),
-                nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-                _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k),
-                BIAS_TYPE=bias_type,
-                BLOCK_HEADDIM=BLOCK_HEADDIM,
-                GQA_GROUPS=gqa_groups,
-            )
+        for rows, q_r, bias_r, o_r, lse_r, tmp_r in _flash_slices(_bias_rows, q, bias, o, lse, tmp):
+            for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q_r, k, v, bias_r, o_r, lse_r, tmp_r,
+                                                                              per=nheads):
+                flash_attention_certified_kernel[
+                    lambda META, _n=n, _rows=rows: (triton.cdiv(_rows, META["BLOCK_M"]), _n * nheads)](
+                    q_n, k_n, v_n, bias_n,
+                    o_n, lse_n, tmp_n,
+                    softmax_scale,
+                    q.stride(0), q.stride(1), q.stride(2),
+                    k.stride(0), k.stride(1), k.stride(2),
+                    v.stride(0), v.stride(1), v.stride(2),
+                    bias_r.stride(0), bias_r.stride(1), bias_r.stride(-2),
+                    o.stride(0), o.stride(1), o.stride(2),
+                    nheads, rows, seqlen_k, seqlen_q_rounded, headdim,
+                    _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k),
+                    BIAS_TYPE=bias_type,
+                    BLOCK_HEADDIM=BLOCK_HEADDIM,
+                    GQA_GROUPS=gqa_groups,
+                )
         if attn_mask is not None:
             o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
         return (o, _lse_rows(lse.narrow(2, 0, seqlen_q))) if return_lse else o
@@ -1715,7 +1767,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     _smem_budget = _nbx_launcher.max_shared_memory_per_block()
     if _smem_budget is not None:
         _probe_args = (
-            q, k, v, bias, o, lse, tmp, softmax_scale,
+            q, k, v, _core._one_entry(0.0, bias, q.nbx_dtype) if _bias_rows else bias, o, lse, tmp, softmax_scale,
             q.stride(0), q.stride(1), q.stride(2),
             k.stride(0), k.stride(1), k.stride(2),
             v.stride(0), v.stride(1), v.stride(2),
@@ -1767,27 +1819,28 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             tmp = _nt.empty((batch, nheads, seqlen_q_rounded),
                                   dtype=DType.float32, device=_dev)
 
-    for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q, k, v, bias, o, lse, tmp,
-                                                                   per=nheads):
-        flash_attention_forward_kernel[(triton.cdiv(seqlen_q, BLOCK_M), n * nheads)](
-            q_n, k_n, v_n, bias_n,
-            o_n, lse_n, tmp_n,
-            softmax_scale,
-            q.stride(0), q.stride(1), q.stride(2),
-            k.stride(0), k.stride(1), k.stride(2),
-            v.stride(0), v.stride(1), v.stride(2),
-            bias.stride(0), bias.stride(1), bias.stride(-2),
-            o.stride(0), o.stride(1), o.stride(2),
-            nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-            seqlen_q // 32, seqlen_k // 32,  # cache keys
-            BIAS_TYPE=bias_type,
-            BLOCK_HEADDIM=BLOCK_HEADDIM,
-            BLOCK_M=BLOCK_M,
-            BLOCK_N=BLOCK_N,
-            GQA_GROUPS=gqa_groups,
-            QK_CHUNK=QK_CHUNK,
-            **_flash_launch_meta,
-        )
+    for rows, q_r, bias_r, o_r, lse_r, tmp_r in _flash_slices(_bias_rows, q, bias, o, lse, tmp):
+        for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q_r, k, v, bias_r, o_r, lse_r, tmp_r,
+                                                                          per=nheads):
+            flash_attention_forward_kernel[(triton.cdiv(rows, BLOCK_M), n * nheads)](
+                q_n, k_n, v_n, bias_n,
+                o_n, lse_n, tmp_n,
+                softmax_scale,
+                q.stride(0), q.stride(1), q.stride(2),
+                k.stride(0), k.stride(1), k.stride(2),
+                v.stride(0), v.stride(1), v.stride(2),
+                bias_r.stride(0), bias_r.stride(1), bias_r.stride(-2),
+                o.stride(0), o.stride(1), o.stride(2),
+                nheads, rows, seqlen_k, seqlen_q_rounded, headdim,
+                seqlen_q // 32, seqlen_k // 32,  # cache keys
+                BIAS_TYPE=bias_type,
+                BLOCK_HEADDIM=BLOCK_HEADDIM,
+                BLOCK_M=BLOCK_M,
+                BLOCK_N=BLOCK_N,
+                GQA_GROUPS=gqa_groups,
+                QK_CHUNK=QK_CHUNK,
+                **_flash_launch_meta,
+            )
     # Fully-masked-row guard at the SDPA-op level - parity with PyTorch's fused
     # SDPA backends (which NeuroBrix compiled mode uses as the numerical oracle).
     # A query row whose every key is masked (an additive attn_mask of -inf on ALL
@@ -1854,11 +1907,7 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
             if not (int(size) > 1 and int(stride) == 0):
                 compact_n *= int(size)
         bbytes = compact_n * dtype_size(DType[q.dtype])
-        bz = st.alloc("bool mask zeros", bbytes)
-        bi = st.alloc("bool mask inverted", compact_n)
         bool_bias = st.alloc("bool mask as additive bias", bbytes)
-        st.free(bi)
-        st.free(bz)
     facts = dict(native_bf16=native_bf16, force_accum=force_accum, contract_half=contract_half, unit=unit)
     q3 = C.Spec((BH, M, D), contiguous_strides((BH, M, D)), q.dtype)
     ks = k.strides
@@ -1922,17 +1971,14 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
     st = C._Steps()
     bool_bias = None
     mask_chunk_dtype = None if mask is None else mask.dtype
-    if mask is not None and not is_causal and mask.dtype == "bool":
+    by_rows = (mask is not None and len(mask.shape) > 1 and int(mask.shape[-2]) > 1
+               and int(mask.strides[-2]) != 0)     # `_mask_has_rows`
+    if mask is not None and not is_causal and mask.dtype == "bool" and not by_rows:
         compact_n = 1
         for size, stride in zip(mask.shape, mask.strides):
             if not (int(size) > 1 and int(stride) == 0):
                 compact_n *= int(size)
-        bbytes = compact_n * dtype_size(DType[q.dtype])
-        bz = st.alloc("bool mask zeros", bbytes)
-        bi = st.alloc("bool mask inverted", compact_n)
-        bool_bias = st.alloc("bool mask as additive bias", bbytes)
-        st.free(bi)
-        st.free(bz)
+        bool_bias = st.alloc("bool mask as additive bias", compact_n * dtype_size(DType[q.dtype]))
         mask_chunk_dtype = q.dtype
     st.alloc("output", B * H * Tq * Dv * dtype_size(DType[q.dtype]), returned=True)
     rows, q0 = [], 0
@@ -1955,6 +2001,8 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
         else:
             m = None if mask is None else C.Spec.contiguous(tuple(mask.shape[:-2]) + (c, int(mask.shape[-1])),
                                                             mask_chunk_dtype)
+            if m is not None and m.dtype == "bool":      # converted for the chunk on the entries it holds
+                m = C.Spec(m.shape, tuple(mask.strides), "bool")
         outs = st.nest(math_attention_cost(qc, k, v, m, False, native_bf16, force_accum, contract_half, unit),
                        f"chunk {n} (rows {start}..{start + c})")
         for i in prev_o:

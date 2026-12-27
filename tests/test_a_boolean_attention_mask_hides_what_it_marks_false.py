@@ -183,7 +183,8 @@ def test_math_attention_cost_handles_bool_mask():
     )
     assert c_causal_bool.peak_bytes == c_causal_f16.peak_bytes
 
-    # Chunked math attention: bool_bias lives across all chunks, adding exact compact_n * sizeof(float16).
+    # Chunked math attention: one row for every query converts once and lives across all chunks; a row per query
+    # converts inside each chunk, the chunk's 32 rows of 64.
     q = C.Spec.contiguous((1, 4, 16, 64), "float16")
     k = C.Spec.contiguous((1, 4, 32, 64), "float16")
     v = C.Spec.contiguous((1, 4, 32, 64), "float16")
@@ -193,15 +194,13 @@ def test_math_attention_cost_handles_bool_mask():
     cc_f16 = A.chunked_math_attention_cost(q, k, v, chunk_rows=8, mask=m_f16, native_bf16=False, force_accum=False)
     assert cc_bool.peak_bytes == cc_f16.peak_bytes + 32 * 2
 
-    m_bool_dense = C.Spec.contiguous((1, 4, 16, 32), "bool")
-    m_f16_dense = C.Spec.contiguous((1, 4, 16, 32), "float16")
     ccd_bool = A.chunked_math_attention_cost(
-        q, k, v, chunk_rows=8, mask=m_bool_dense, native_bf16=False, force_accum=False
+        q_m, k_m, v_m, chunk_rows=32, mask=m_dense_bool, native_bf16=False, force_accum=False
     )
     ccd_f16 = A.chunked_math_attention_cost(
-        q, k, v, chunk_rows=8, mask=m_f16_dense, native_bf16=False, force_accum=False
+        q_m, k_m, v_m, chunk_rows=32, mask=m_dense_f16, native_bf16=False, force_accum=False
     )
-    assert ccd_bool.peak_bytes == ccd_f16.peak_bytes + (1 * 4 * 16 * 32) * 2
+    assert ccd_bool.peak_bytes == ccd_f16.peak_bytes + (1 * 4 * 32 * 64) * 2
 
     for bad_dt in ("int8", "int16", "int32", "int64", "uint8"):
         m_bad = C.Spec((1, 4, 16, 32), (32, 0, 0, 1), bad_dt)

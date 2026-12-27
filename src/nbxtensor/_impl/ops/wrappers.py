@@ -514,8 +514,40 @@ def _spread_first_operand(a, b):
     dtype = _result_dtype(a, b)
     if isinstance(a, Tensor) and (a._device, getattr(a, "_device_idx", None)) == (
             b._device, getattr(b, "_device_idx", None)):
-        return a.to(dtype).expand(*b.shape).contiguous()
-    return _nt._fill_number(_nt.empty(tuple(b.shape), dtype, b.device), _to_scalar(a), "operand")
+        return a.to(dtype).expand(*b.shape)
+    return _one_entry(_to_scalar(a), b, dtype).expand(*b.shape)
+
+
+def _one_entry(number, beside, dtype):
+    """`number` as a tensor of one element on `beside`'s device, of its rank: what a walk reads at stride 0."""
+    return _nt._fill_number(_nt.empty((1,) * beside.ndim, dtype, beside.device), number, "operand")
+
+
+def _keep_first_operand(a, b):
+    """`a`, spread over `b`'s shape as a view when it is the scalar of a non-commutative op whose `b` is not one."""
+    if not _is_scalar(a) or not isinstance(b, Tensor):
+        return a
+    host_0d_over_device = isinstance(a, Tensor) and a._device == "cpu" and b._device != "cpu"
+    if not _is_scalar(b) or not isinstance(a, Tensor) or host_0d_over_device:
+        return _spread_first_operand(a, b)
+    return a
+
+
+def _walk(operands, shape):
+    """The operands of one element-wise launch over `shape`, and how its kernel reads them: (operands, None) when every
+    one is contiguous at that shape (the flat kernels), else the operands spread as VIEWS and (shape buffer, stride
+    buffers in the operands' order, rank), which the kernels of `binary_strided.py` walk: an operand smaller than the
+    answer costs its own bytes and never the answer's. A rank past `_NBX_MAX_NDIM` is copied."""
+    shape = tuple(shape)
+    if all(tuple(t.shape) == shape and t.is_contiguous() for t in operands):
+        return list(operands), None
+    views = [t if tuple(t.shape) == shape else t.expand(*shape) for t in operands]
+    if len(shape) > _NBX_MAX_NDIM:
+        return [t.contiguous() for t in views], None
+    card = views[0]._device_idx
+    set_device(views[0])
+    return views, (_nbx_upload_int64(shape or (1,), card),
+                   [_nbx_upload_int64(tuple(t._strides) or (0,), card) for t in views], max(len(shape), 1))
 
 
 def _prepare_binary(a, b, commutative=True):
@@ -523,13 +555,13 @@ def _prepare_binary(a, b, commutative=True):
 
     UNIVERSAL CONTRACT:
       - Scalar position normalized: tensor ALWAYS in `a`, scalar ALWAYS in `b`; a scalar or 0-d `a` of a
-        non-commutative op (`commutative=False`) is never moved: it is spread to `b`'s shape (`_spread_first_operand`)
+        non-commutative op (`commutative=False`) is never moved: it is spread to `b`'s shape (`_keep_first_operand`)
       - Dtype aligned: the tensor (both tensors) at the result dtype `_result_dtype` gives
       - Device aligned: both on same GPU
-      - Shape broadcast: expanded to common shape
-      - Contiguous: both made contiguous before kernel launch
+      - Shape broadcast: two tensors are read at the common shape by `_walk`, a smaller or strided one in place;
+        beside a scalar the tensor is contiguous
 
-    Returns: (a, b_or_scalar, output, n_elements, device_ctx, is_scalar)
+    Returns: (a, b_or_scalar, output, n_elements, walk, is_scalar)
     When is_scalar=True: a is tensor, b is Python scalar (int/float/bool).
     """
     # --- Scalar path: normalize so tensor=a, scalar=b ---
@@ -563,8 +595,8 @@ def _prepare_binary(a, b, commutative=True):
             and isinstance(b, Tensor) and b._device != "cpu"
         )
 
-    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d() or _host_0d_over_device()):
-        a = _spread_first_operand(a, b)
+    if not commutative:
+        a = _keep_first_operand(a, b)
 
     if _is_scalar(b) and not _number_over_0d() and not _host_0d_over_device():
         if isinstance(b, Tensor) and b._device != "cpu":
@@ -597,18 +629,12 @@ def _prepare_binary(a, b, commutative=True):
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
 
-    # 3) Broadcast shapes
-    if a.shape != b.shape:
-        out_shape = broadcast_shapes(a.shape, b.shape)
-        a = a.expand(out_shape).contiguous()
-        b = b.expand(out_shape).contiguous()
-    else:
-        a = a.contiguous()
-        b = b.contiguous()
-
+    # 2) Broadcast shapes
+    out_shape = tuple(broadcast_shapes(a.shape, b.shape))
+    (a, b), walk = _walk((a, b), out_shape)
     set_device(a)
-    output = _nt.empty_like(a)
-    return a, b, output, a.numel(), None, False
+    output = _nt.empty(out_shape, a._dtype, a.device)
+    return a, b, output, output.numel(), walk, False
 
 
 def _prepare_binary_strided(a, b):
@@ -628,25 +654,13 @@ def _prepare_binary_strided(a, b):
         a = a.to(common_dtype)
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
-    if a.shape == b.shape and a.is_contiguous() and b.is_contiguous():
+    out_shape = tuple(broadcast_shapes(a.shape, b.shape))
+    (a, b), walk = _walk((a, b), out_shape)
+    if walk is None:
         return None, a, b
-    out_shape = broadcast_shapes(a.shape, b.shape) if a.shape != b.shape else tuple(a.shape)
-    if tuple(a.shape) != tuple(out_shape):
-        a = a.expand(*out_shape)
-    if tuple(b.shape) != tuple(out_shape):
-        b = b.expand(*out_shape)
-    ndim = max(len(out_shape), 1)
-    if ndim > _NBX_MAX_NDIM:
-        return None, a, b
-    shape = tuple(out_shape) or (1,)
-    a_st = tuple(a._strides) or (0,)
-    b_st = tuple(b._strides) or (0,)
-    set_device(a)
-    output = _nt.empty(tuple(out_shape), a._dtype, f"{_gpu_backend()}:{a._device_idx}")
-    n = output.numel()
-    return (a, b, output, n,
-            _nbx_upload_int64(shape, a._device_idx), _nbx_upload_int64(a_st, a._device_idx),
-            _nbx_upload_int64(b_st, a._device_idx), ndim)
+    shape_buf, (a_st, b_st), ndim = walk
+    output = _nt.empty(out_shape, a._dtype, f"{_gpu_backend()}:{a._device_idx}")
+    return a, b, output, output.numel(), shape_buf, a_st, b_st, ndim
 
 
 def _prepare_scalar_strided(a, b):
@@ -678,8 +692,10 @@ def _prepare_scalar_strided(a, b):
 def _prepare_comparison(a, b):
     """Prepare two tensors for a comparison kernel (output is bool).
 
-    Same guards as _prepare_binary (dtype align, device align, broadcast,
-    contiguous) but output tensor is always bool dtype.
+    Same guards and same returns as _prepare_binary (dtype align, device align,
+    broadcast read by `_walk`) but the output tensor is always bool dtype: two
+    vectors spread over a table cost the table's booleans and nothing else. A
+    0-d operand of the device is walked too, at stride 0.
 
     CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`. The swap of a Python scalar `a` keeps the
     meaning of a symmetric comparison only: an ordered one (lt, le, gt, ge) mirrors itself before coming here.
@@ -706,18 +722,11 @@ def _prepare_comparison(a, b):
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
 
-    # Broadcast
-    if a.shape != b.shape:
-        out_shape = broadcast_shapes(a.shape, b.shape)
-        a = a.expand(out_shape).contiguous()
-        b = b.expand(out_shape).contiguous()
-    else:
-        a = a.contiguous()
-        b = b.contiguous()
-
+    out_shape = tuple(broadcast_shapes(a.shape, b.shape))
+    (a, b), walk = _walk((a, b), out_shape)
     set_device(a)
-    output = _nt.empty(a.shape, DType.bool_, device=a.device)
-    return a, b, output, a.numel(), None, False
+    output = _nt.empty(out_shape, DType.bool_, device=a.device)
+    return a, b, output, output.numel(), walk, False
 
 
 def _nbx_to_numpy(t):
