@@ -1859,6 +1859,9 @@ class Tensor(_TensorBase):
     def copy_(self, src, non_blocking: bool = False) -> 'Tensor':
         if not isinstance(src, Tensor):
             raise TypeError(f"Tensor.copy_ takes a Tensor, not a {type(src).__name__}")
+        if self._device == "cpu" and src._device == "cpu":
+            _copy_nd_cpu(src, self)
+            return self
         else:
             # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
             # memcpy across a dtype boundary reinterprets the bits - e.g. an
@@ -2415,6 +2418,9 @@ def _host_cat(tensors: list, dim: int, shape: tuple, dtype: DType) -> 'Tensor':
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
     """The tensors joined along `dim`; dtypes of two kinds meet in the higher one, of one kind in the first's."""
     dim, joined_shape, target_dtype = _joined(tensors, dim)
+    if any(t._device == 'cpu' for t in tensors) and any(t._device != 'cpu' for t in tensors):
+        places = sorted({str(t.device) for t in tensors})
+        raise RuntimeError(f"cat: every tensor is expected on one device, got {places}")
     valid = [t for t in tensors if t._numel > 0]
     if not valid:
         return empty(joined_shape, target_dtype, tensors[0]._device)
@@ -2437,9 +2443,9 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # de-interleave slices x[..., 0::2]) fed directly reads wrong
     # addresses - layout-dependent illegal access at runtime.
     # Contiguous inputs short-circuit at zero cost.
-    tensors = [t.contiguous() for t in tensors]
     if any(t._device == 'cpu' for t in tensors):
         return _host_cat(tensors, dim, joined_shape, target_dtype)
+    tensors = [t.contiguous() for t in tensors]
     # Align devices - all tensors must be on same GPU
     target_dev = tensors[0]._device_idx
     aligned = []

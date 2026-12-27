@@ -1737,6 +1737,8 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
     """aten::bincount on the host (the input is a small 1-D integer tensor). Counts are int64; with `weights`, the sum
     of each bin's weights, in float32 for float32 weights and float64 for any other, as ATen's."""
     import numpy as np
+    if weights is not None and (x._device != weights._device or x._device_idx != weights._device_idx):
+        _core.refuse_apart("bincount", input=x, weights=weights)
     arr = np.asarray(x.contiguous().numpy()).astype(np.int64)
     if weights is None:
         counts = np.bincount(arr, minlength=int(minlength)).astype(np.int64)
@@ -1744,6 +1746,8 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
         w = np.asarray(weights.contiguous().numpy())
         counts = np.bincount(arr, weights=w, minlength=int(minlength)).astype(
             np.float32 if weights.nbx_dtype == DType.float32 else np.float64)
+    if x._device == "cpu":
+        return Tensor.from_numpy(counts, device="cpu")
     DeviceAllocator.set_device(x._device_idx)
     return Tensor.from_numpy(counts)
 

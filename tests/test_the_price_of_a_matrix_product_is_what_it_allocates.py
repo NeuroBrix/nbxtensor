@@ -118,7 +118,8 @@ def made_on_the_host(monkeypatch):
     monkeypatch.setattr(W, "_lk", types.SimpleNamespace(**dict(vars(W._lk), gemv_takes=lambda _a, _b, M: M <= 4)))
     monkeypatch.setattr(W, "_nt", types.SimpleNamespace(**dict(vars(W._nt), empty=empty)))
     monkeypatch.setattr(W, "_core", types.SimpleNamespace(**dict(
-        vars(W._core), _ensure_cuda=lambda t: t, _autotune_headroom_guard=lambda f: f,
+        vars(W._core), _ensure_cuda=lambda t: t, refuse_apart=lambda *_a, **_k: None,
+        _autotune_headroom_guard=lambda f: f,
         _compute=lambda: types.SimpleNamespace(native_bf16=True))))
     monkeypatch.setattr("nbxtensor.ops.launch_keys.gemv_takes", lambda _a, _b, M: M <= 4)
     return made
