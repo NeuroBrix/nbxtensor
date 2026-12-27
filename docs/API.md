@@ -2208,13 +2208,13 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, nati
     # `addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first)
 def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]
     # The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on
-def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
+def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False)
     # `bmm`
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType)
     # `baddbmm_wrapper`
 def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # The dtype `mm` stores for these operands (its launch or its per-row GEMV alike).
-def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
+def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False)
     # The dtype `bmm` stores for these operands
 def row_breakpoints(lo: int, hi: int)
     # The row counts M in (lo, hi] at which a GEMM's launch CLASS changes on the bound profile
