@@ -2017,116 +2017,84 @@ def clamp_min_wrapper(x, min_val) :
     return _flat_unary(x, clamp_min_forward_kernel, None, _core._number(x, min_val))
 
 
-# Bounds for the two-stage top-k, measured on sm_70. See the comment at
-# the chunk-widening loop in topk_wrapper for the numbers behind them.
-_TOPK_MERGE_TILE_TARGET = 2048   # widen chunks to keep the merge tile here
-_TOPK_MERGE_TILE_MAX = 8192      # past this, refuse rather than stall
-_TOPK_CHUNK_MAX = 8192           # stage-1 window still flat at this width
+# Maximum per-chunk width for iterative top-k selection (stage 1 and hierarchical stage 2).
+# Stage 2 merges candidates with the same iterative selection kernel in levels of at most
+# _TOPK_CHUNK_MAX, so compile time stays flat regardless of k or vocabulary width.
+_TOPK_CHUNK_MAX = 8192
 
 
 def topk_wrapper(x, k: int, dim: int = -1,
                  largest: bool = True, sorted: bool = True):
-    """Top-k via 2-stage Triton pipeline. Stage 1: per-chunk top-k. Stage 2: merge via bitonic sort.
-    Triton kernels + Tensor allocation."""
+    """Top-k via iterative-selection Triton kernels (stage 1 per-chunk + hierarchical stage 2 merge)."""
     from nbxtensor._impl.ops.topk import topk_stage1_kernel, topk_stage2_kernel
-    import math as _math
 
     if dim < 0:
         dim = dim + x.ndim
     assert dim == x.ndim - 1, "topk currently supports last dim only"
 
-    if _core._is_whole(x):
-        # whole numbers go through the radix sort, which orders them by their bits: the kernels below compare in fp32
+    topk_n = x.shape[dim]
+    if k < 0 or k > topk_n:
+        raise RuntimeError(f"topk: selected index k={k} out of range for dimension of size {topk_n}")
+
+    out_shape = x.shape[:-1] + (k,)
+    if k == 0 or x.numel() == 0:
+        return (_nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype),
+                _nt.empty(out_shape, device=x.device, dtype=DType.int64))
+
+    if _core._is_whole(x) or k > _TOPK_CHUNK_MAX // 2:
+        # Whole numbers go through radix sort (bitwise exact; topk kernels compare in fp32).
+        # Very large k (> _TOPK_CHUNK_MAX // 2) cannot be shrunk by hierarchical merge chunks
+        # of width _TOPK_CHUNK_MAX (2 * k > _TOPK_CHUNK_MAX) and is faster via O(N) radix sort.
         values, indices = sort_wrapper(x, dim, descending=largest)
         return values.narrow(dim, 0, k).contiguous(), indices.narrow(dim, 0, k).contiguous()
 
-    # The kernels read the input in its own dtype (`_get_finfo_val` has the fp16, bf16 and fp32 limits) and compare
-    # in float32: a float32 input is never narrowed (rounded through float16 it lost its values, past 65504 became
-    # inf, and values float16 cannot tell apart ranked by chance).
     descending = largest
-    topk_n = x.shape[dim]
     batch_size = x.numel() // topk_n
 
-    # Heuristic chunk size
-    if topk_n < 1024:
-        chunk_size = 256
-    else:
-        chunk_size = 1024
+    # Heuristic chunk size for stage 1: keep chunks small for SM parallelism and ensure
+    # chunk_size >= 2 * k when multiple chunks are needed so stage 1 strictly shrinks candidates.
+    chunk_size = 256 if topk_n < 1024 else 1024
     if chunk_size < k:
         chunk_size = triton.next_power_of_2(k)
-
-    # Keep the stage-2 merge tile small.
-    #
-    # Stage 2 sorts next_power_of_2(chunk_num * k) elements inside ONE
-    # Triton program, fully unrolled over log2(tile) bitonic stages, so
-    # its FIRST-COMPILE cost explodes with the tile: measured on sm_70,
-    # 2048 -> 15 s, 4096 -> 48 s, 8192 -> over 150 s, and 16384 did not
-    # finish in the budget. That cost is paid once per (k, N, tile)
-    # triple and then cached, but it lands on the first token of a
-    # request, where minutes of apparent hang is indistinguishable from
-    # a deadlock. Qwen2's 152k vocabulary with top_k=64 sat squarely in
-    # that hole.
-    #
-    # Widening the chunk trades the merge tile for stage-1 work, which
-    # is a k-iteration reduction rather than a sort - measured flat at
-    # 1.1 s up to CHUNK 8192. Partitioning does not change the answer:
-    # the top-k of the per-chunk top-k's IS the global top-k for any
-    # partition. Only the index chosen among exactly-tied values can
-    # move, so this is a FLOATING-class change, not an EXACT one.
-    while (chunk_size < _TOPK_CHUNK_MAX
-           and triton.cdiv(topk_n, chunk_size) * k > _TOPK_MERGE_TILE_TARGET):
-        chunk_size *= 2
+    if topk_n > chunk_size and chunk_size < 2 * k:
+        chunk_size = min(_TOPK_CHUNK_MAX, triton.next_power_of_2(2 * k))
 
     chunk_num = triton.cdiv(topk_n, chunk_size)
 
-    if chunk_num > 1 and chunk_num * k > _TOPK_MERGE_TILE_MAX:
-        raise ValueError(
-            f"topk: k={k} over {topk_n} elements needs a merge tile of "
-            f"{triton.next_power_of_2(chunk_num * k)} even at the widest "
-            f"chunk ({_TOPK_CHUNK_MAX}), past the {_TOPK_MERGE_TILE_MAX} "
-            f"bound where the bitonic merge's first-compile cost runs to "
-            f"minutes. Reduce k, or extend topk with a hierarchical "
-            f"reduction stage.")
-
-    # Stage 1 buffers
+    # Stage 1: per-chunk top-k (iterative selection -> already sorted in requested order).
     s1_vals = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=x.nbx_dtype)
     s1_idxs = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=DType.int64)
-
-    # Stage 1: per-chunk top-k (iterative argmax → already sorted descending
-    # for largest=True).
     set_device(s1_vals)
     topk_stage1_kernel[batch_size, chunk_num](
         s1_vals, s1_idxs, x.contiguous(),
         k, topk_n, chunk_size, descending)
 
-    out_shape = x.shape[:-1] + (k,)
-
-    # Single-chunk fast path: stage 1 already produces the correct top-k in
-    # sorted order, so stage 2's bitonic merge is redundant. Skipping it also
-    # avoids a kernel bug where the BLOCK=next_pow2(k) padding corrupts the
-    # last entries for power-of-2-misaligned k (e.g. k=6 → BLOCK=8, with
-    # DeepSeek-MoE's 64-expert softmax the 2 pad slots leaked near-zero
-    # garbage into the real top-k, producing negative scores for slots 5–6
-    # and a 28× routed-MoE magnitude collapse). Also saves one kernel launch
-    # for every MoE model whose num_experts ≤ chunk_size.
     if chunk_num == 1:
-        s1_vals = s1_vals.reshape(out_shape)
-        s1_idxs = s1_idxs.reshape(out_shape)
-        return s1_vals, s1_idxs
+        return s1_vals.reshape(out_shape), s1_idxs.reshape(out_shape)
 
-    # Stage 2 buffers
-    s2_vals = _nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype)
-    s2_idxs = _nt.empty(out_shape, device=x.device, dtype=DType.int64)
+    # Stage 2: hierarchical iterative-selection merge carrying true int64 indices.
+    cur_vals, cur_idxs, cur_n = s1_vals, s1_idxs, chunk_num * k
+    merge_chunk = min(_TOPK_CHUNK_MAX, max(2048, triton.next_power_of_2(2 * k)))
+    while True:
+        if cur_n <= merge_chunk:
+            block_size = triton.next_power_of_2(cur_n)
+            out_vals = _nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype)
+            out_idxs = _nt.empty(out_shape, device=x.device, dtype=DType.int64)
+            set_device(out_vals)
+            topk_stage2_kernel[batch_size, 1](
+                out_vals, out_idxs, cur_vals, cur_idxs,
+                k, cur_n, block_size, descending)
+            return out_vals, out_idxs
 
-    # Stage 2: merge chunks via bitonic sort
-    stage2_n = chunk_num * k
-    BLOCK = triton.next_power_of_2(stage2_n)
-    set_device(s2_vals)
-    topk_stage2_kernel[batch_size,](
-        s2_vals, s2_idxs, s1_vals, s1_idxs,
-        dim, k, stage2_n, BLOCK, descending)
-
-    return s2_vals, s2_idxs
+        merge_chunks = triton.cdiv(cur_n, merge_chunk)
+        next_n = merge_chunks * k
+        next_vals = _nt.empty(batch_size * next_n, device=x.device, dtype=x.nbx_dtype)
+        next_idxs = _nt.empty(batch_size * next_n, device=x.device, dtype=DType.int64)
+        set_device(next_vals)
+        topk_stage2_kernel[batch_size, merge_chunks](
+            next_vals, next_idxs, cur_vals, cur_idxs,
+            k, cur_n, merge_chunk, descending)
+        cur_vals, cur_idxs, cur_n = next_vals, next_idxs, next_n
 
 
 def trace_wrapper(x) :
