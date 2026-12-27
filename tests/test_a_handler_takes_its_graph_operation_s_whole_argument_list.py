@@ -43,7 +43,8 @@ SCHEMA_TORCH = "2.14"
 
 #: the operations no graph names: the library's fused, sampling and tiled ones, and its short names of a cast
 OWN = set("""_scaled_dot_product_attention addmm_epilogue apply_token_bitmask bfloat16 bmm_epilogue conv_depthwise2d
-depthwise_conv2d float fold fused_moe gated_delta_rule group_norm_apply group_norm_statistics half int interpolate long
+depthwise_conv2d float fold fused_moe gated_delta_rule group_norm_apply group_norm_from_sums
+group_norm_partial_sums group_norm_statistics half int interpolate long
 mm_epilogue normalize outside_nucleus penalize_repeats pool_hidden rope_fused swiglu_fused tiled_conv2d
 tiled_upsample_conv2d""".split())
 

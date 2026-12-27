@@ -457,7 +457,7 @@ def test_multi_operand_public_doors_refuse_mixed_and_two_cards_and_keep_0d_host_
 
 @pytest.mark.cardless
 def test_copy_between_host_and_device_uses_h2d_and_d2h_never_d2d(two_cards, monkeypatch):
-    """copy_(cuda <- cpu) uses kind=1 (H2D) and copy_(cpu <- cuda) uses to('cpu') (D2H), never kind=3."""
+    """copy_(cuda <- cpu) uses kind=1 (H2D) and copy_(cpu <- cuda) uses kind=2 (D2H), never kind=3."""
     calls = []
     monkeypatch.setattr(allocator.DeviceAllocator, "ensure_launch_device", staticmethod(lambda idx: None))
     monkeypatch.setattr(allocator.DeviceAllocator, "memcpy",
@@ -471,13 +471,12 @@ def test_copy_between_host_and_device_uses_h2d_and_d2h_never_d2d(two_cards, monk
     src_row = Tensor.from_numpy(np.arange(3, dtype=np.float32), device="cpu")
     dst_gpu.copy_(src_row)
     assert len(calls) == 1 and calls[0][3] == 1 and calls[0][2] == dst_gpu._nbytes, calls
-    # D2H: cpu <- gpu converts via to("cpu") and copies on host (no kind=3)
+    # D2H: cpu <- gpu is one copy into the destination itself (`to("cpu")` moves nothing)
     calls.clear()
     dst_cpu = Tensor.from_numpy(np.zeros((2, 3), dtype=np.float32), device="cpu")
     src_gpu = _typed(2, 3, device="cuda:0")
-    monkeypatch.setattr(Tensor, "to", lambda self, *a, **k: src_cpu if a == ("cpu",) else self)
     dst_cpu.copy_(src_gpu)
-    assert np.array_equal(dst_cpu.numpy(), src_cpu.numpy()) and not calls
+    assert calls == [(dst_cpu.data_ptr(), src_gpu.data_ptr(), dst_cpu._nbytes, 2)]
     assert not two_cards
 
 

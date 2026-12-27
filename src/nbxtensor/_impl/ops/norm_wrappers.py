@@ -650,6 +650,55 @@ def group_norm_statistics(x, num_groups: int, eps: float):
     return mean, rstd
 
 
+def group_norm_partial_sums(x_slice, num_groups: int):
+    """(sum, sum of squares, count) of one slice [N, C, ...] of a group norm's input: the first two [N, G] fp32 on the
+    slice's card, `count` the elements each group has in the slice (an int). The slices of one input, cut along any
+    axis after the channels, go together to `group_norm_from_sums`, their counts added; an empty slice adds nothing."""
+    from nbxtensor._impl.ops.group_norm_tiled import (group_norm_partial_sums_kernel, TILED_NORM_BLOCK,
+                                                      TILED_NORM_WARPS)
+    N, C, G = int(x_slice.shape[0]), int(x_slice.shape[1]), int(num_groups)
+    if C % G:
+        raise ValueError(f"tiled group norm: {C} channels in {G} groups")
+    if x_slice.numel() == 0:
+        return (_nt.zeros((N, G), dtype=DType.float32, device=x_slice.device),
+                _nt.zeros((N, G), dtype=DType.float32, device=x_slice.device), 0)
+    x = x_slice.contiguous()
+    HW = x.numel() // (N * C)
+    total = _nt.empty((N, G), dtype=DType.float32, device=x.device)
+    total_sq = _nt.empty((N, G), dtype=DType.float32, device=x.device)
+    set_device(x)
+    group_norm_partial_sums_kernel[(N * G,)](x, total, total_sq, C // G, C, HW, G,
+                                             BLOCK_SIZE=TILED_NORM_BLOCK, num_warps=TILED_NORM_WARPS)
+    return total, total_sq, (C // G) * HW
+
+
+def group_norm_from_sums(sum, sum_sq, count: int, eps: float):
+    """(mean, rstd) [N, G] fp32 from the `group_norm_partial_sums` of every slice of an input - what
+    `group_norm_statistics` gives for the input whole, by the same formula; `group_norm_apply` takes them. `sum` and
+    `sum_sq` are the lists of the slices' tensors, added here with the rounding compensated, or one tensor each when
+    they are added already; `count` is the elements of a group over all the slices."""
+    from nbxtensor._impl.ops.group_norm_tiled import group_norm_from_sums_kernel, TILED_NORM_WARPS
+    if int(count) <= 0:
+        raise ValueError(f"group_norm_from_sums: count is {count}, the statistics of no element are undefined")
+    sums = list(sum) if isinstance(sum, (list, tuple)) else [sum]
+    squares = list(sum_sq) if isinstance(sum_sq, (list, tuple)) else [sum_sq]
+    if not sums or len(sums) != len(squares):
+        raise ValueError(f"group_norm_from_sums: {len(sums)} sums and {len(squares)} sums of squares")
+    for part in sums + squares:
+        if part.nbx_dtype != DType.float32:
+            raise TypeError(f"group_norm_from_sums takes float32 sums, not {part.nbx_dtype.name}")
+        if tuple(part.shape) != tuple(sums[0].shape) or part.device != sums[0].device:
+            raise ValueError(f"group_norm_from_sums: a sum is {tuple(part.shape)} on {part.device}, "
+                             f"the first {tuple(sums[0].shape)} on {sums[0].device}")
+    mean, rstd = _nt.empty_like(sums[0]), _nt.empty_like(sums[0])
+    total = _nt.stack(sums) if len(sums) > 1 else sums[0].contiguous()
+    total_sq = _nt.stack(squares) if len(squares) > 1 else squares[0].contiguous()
+    set_device(mean)
+    group_norm_from_sums_kernel[(mean.numel(),)](total, total_sq, mean, rstd, mean.numel(), len(sums), float(count),
+                                                 float(eps), num_warps=TILED_NORM_WARPS)
+    return mean, rstd
+
+
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
     """`aten::native_group_norm`'s three outputs for a slice `x` given the whole input's statistics - the second pass;
     the output in `x`'s dtype, as the engine's group norm writes it (`group_norm_wrapper`)."""

@@ -718,6 +718,8 @@ def _build_recurrent_ops():
         "normalize": _normalize_op,
         "pool_hidden": _nbx_embedding_pool.pool_hidden,
         "group_norm_statistics": _nbx_norm_wrappers.group_norm_statistics,
+        "group_norm_partial_sums": _nbx_norm_wrappers.group_norm_partial_sums,
+        "group_norm_from_sums": _nbx_norm_wrappers.group_norm_from_sums,
         "group_norm_apply": _nbx_norm_wrappers.group_norm_apply,
         "fused_moe": _nbx_moe_fused.fused_moe,
         "tiled_conv2d": _nbx_fused_upsample_conv.tiled_conv2d,

@@ -28,7 +28,9 @@ REFUSES = frozenset("""
     fused_moe.wna16 fused_moe_m8n8k4 gated_delta_rule.scan gated_delta_rule_chunked.forward_substitution
     gated_delta_rule_chunked.ieee gated_delta_rule_chunked.output gated_delta_rule_chunked.prepare
     gated_delta_rule_chunked.state gemv_rows gemv_vec gemv_vec.row_term glu.geglu glu.swiglu grid_sampler.cc1
-    grid_sampler.cc2 grid_sampler.rank2 group_norm_tiled.apply group_norm_tiled.stats groupnorm.forward histc
+    grid_sampler.cc2 grid_sampler.rank2 group_norm_tiled.apply
+    group_norm_tiled.compensated_total group_norm_tiled.from_sums group_norm_tiled.group_sums
+    group_norm_tiled.partial_sums group_norm_tiled.stats groupnorm.forward histc
     layernorm.forward lstm.cell_step matmul matmul.addmm matmul_m8n8k4 matmul_m8n8k4.bcast_cols
     matmul_m8n8k4.bcast_rows matmul_m8n8k4.hi_lo matmul_m8n8k4.pow2 matmul_m8n8k4.sigmoid
     matmul_m8n8k4.split_exponent matmul_m8n8k4.stage_split matmul_m8n8k4.tanh mma_m8n8k4.acc_rows_cols
