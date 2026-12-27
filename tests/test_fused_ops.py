@@ -37,6 +37,7 @@ def test_fused_ops_zero_fallback_refusals():
 
 
 def test_conv_transpose1d_batched_col2im2d_arg_mapping(monkeypatch):
+    pytest.importorskip("triton")
     import nbxtensor._impl.ops.conv_wrappers as cw
     from nbxtensor.backend import launcher as nbx_launcher
 

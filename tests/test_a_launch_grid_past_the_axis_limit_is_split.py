@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+pytest.importorskip("triton")
+
 import nbxtensor
 import nbxtensor.tensor as T
 from nbxtensor._impl.ops.elementwise_launch import class_meta, ew_bucket
