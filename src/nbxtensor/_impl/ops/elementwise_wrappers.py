@@ -375,6 +375,7 @@ def prelu_wrapper(x, weight) :
 def prelu_kernel_wrapper(x, weight) :
     """aten::_prelu_kernel: x where positive, weight * x elsewhere, `weight` spread over x. Its slopes are read where they
     lie when they follow neighbouring axes (one a channel: a run of `inner` elements shares one), spread first otherwise."""
+    _core.refuse_apart("prelu", input=x, weight=weight)
     if weight._dtype != x._dtype:
         raise ValueError(f"ZERO FALLBACK: aten::prelu reads an input and slopes of one type; they are {x.nbx_dtype} and "
                          f"{weight.nbx_dtype}")
@@ -519,6 +520,16 @@ def pow_wrapper(x, exponent) :
     import math
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
+    if x_is_t and e_is_t:
+        if exponent.ndim == 0 and exponent._device == "cpu" and x._device != "cpu":
+            return pow_wrapper(x, exponent.item())
+        if x.ndim == 0 and x._device == "cpu" and exponent._device != "cpu":
+            return pow_wrapper(x.item(), exponent)
+        _core.refuse_apart("pow", input=x, exponent=exponent)
+    elif x_is_t:
+        set_device(x)
+    elif e_is_t:
+        set_device(exponent)
     if e_is_t:
         dtype = _core._result_dtype(x, exponent)
         if dtype == DType.bool_:
@@ -588,6 +599,9 @@ def clamp(x, min_val=None, max_val=None) :
     # bounds through elementwise maximum/minimum (R33-pure); scalar bounds keep
     # the fused kernel. Mixed (one tensor, one scalar) handled per side.
     if isinstance(min_val, Tensor) or isinstance(max_val, Tensor):
+        _m_min = min_val if isinstance(min_val, Tensor) and not (min_val.ndim == 0 and min_val._device == "cpu" and x._device != "cpu") else None
+        _m_max = max_val if isinstance(max_val, Tensor) and not (max_val.ndim == 0 and max_val._device == "cpu" and x._device != "cpu") else None
+        _core.refuse_apart("clamp", input=x, min=_m_min, max=_m_max)
         out = x
         if min_val is not None:
             out = (maximum_wrapper(out, min_val) if isinstance(min_val, Tensor)
@@ -657,11 +671,18 @@ def _int_operands(a, b, dtype):
     result `dtype` (a number placed at it, its low bits kept as torch keeps them), on one device, broadcast and
     contiguous; and the output."""
     import numpy as np
+    if isinstance(a, Tensor) and isinstance(b, Tensor):
+        if a.ndim == 0 and a._device == "cpu" and b._device != "cpu":
+            a = a.item()
+        elif b.ndim == 0 and b._device == "cpu" and a._device != "cpu":
+            b = b.item()
+        else:
+            _core.refuse_apart("integer_op", input=a, other=b)
+    home = a if isinstance(a, Tensor) else b
+    set_device(home)
     a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(
-        np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)))
+        np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)), device=home.device)
             for x in (a, b))
-    if hasattr(a, "_device_idx") and hasattr(b, "_device_idx") and a._device_idx != b._device_idx:
-        b = _core._transfer_to_device(b, a._device_idx)
     a, b = (x.to(dtype) for x in (a, b))
     shape = broadcast_shapes(a.shape, b.shape)
     a, b = (x.expand(shape).contiguous() if tuple(x.shape) != tuple(shape) else x.contiguous() for x in (a, b))
@@ -745,16 +766,13 @@ def add(a, b, alpha: float = 1.0) :
             and a.ndim >= 1 and b.ndim == 1
             and a.shape[-1] == b.shape[0]
             and a.is_contiguous()):
+        _core.refuse_apart("add", input=a, other=b)
         # Dtype align (mirror _prepare_binary).
         common_dtype = _core._wider_dtype(a._dtype, b._dtype)
         if a._dtype != common_dtype:
             a = a.to(common_dtype)
         if b._dtype != common_dtype:
             b = b.to(common_dtype)
-        # Device align.
-        if (hasattr(a, '_device_idx') and hasattr(b, '_device_idx')
-                and a._device_idx != b._device_idx):
-            b = _core._transfer_to_device(b, a._device_idx)
         n = a.numel()
         feat_dim = b.shape[0]
         output = _nt.empty_like(a)
@@ -823,11 +841,9 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     # kernels. Fall back to the standard non-in-place `add` when
     # target is not contiguous (handles strided views correctly via
     # `_prepare_binary` + `expand+contiguous`).
+    _core.refuse_apart("add_", input=target, other=other)
     if not target.is_contiguous():
         return add(target, other, alpha=alpha)
-    if hasattr(target, '_device_idx') and hasattr(other, '_device_idx') \
-            and target._device_idx != other._device_idx:
-        other = _core._transfer_to_device(other, target._device_idx)
     # Dtype alignment. In-place semantics require writing into target's
     # buffer, so target's dtype is the result dtype. If `other` is at a
     # different precision, cast it (the cast allocates a transient sized
@@ -1023,8 +1039,8 @@ def minimum_wrapper(a, b) :
 # ===========================================================================
 
 def gt(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return lt(b, a)   # a Python scalar first keeps its side: `s > t` is `t < s`
+    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+        return lt(b, a)   # a Python or host 0-d scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1034,8 +1050,8 @@ def gt(a, b) :
 
 
 def ge(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return le(b, a)   # a Python scalar first keeps its side: `s >= t` is `t <= s`
+    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+        return le(b, a)   # a Python or host 0-d scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1045,8 +1061,8 @@ def ge(a, b) :
 
 
 def lt(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return gt(b, a)   # a Python scalar first keeps its side: `s < t` is `t > s`
+    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+        return gt(b, a)   # a Python or host 0-d scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1115,19 +1131,19 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
     - a handful of microseconds on CPU. No torch imports.
     """
     import numpy as np
+    if elements._device != test_elements._device or elements._device_idx != test_elements._device_idx:
+        _core.refuse_apart("isin", elements=elements, test_elements=test_elements)
+    if elements._device == "cpu":
+        out_np = np.isin(elements.contiguous().numpy(), test_elements.contiguous().numpy(),
+                         assume_unique=bool(assume_unique), invert=bool(invert))
+        return Tensor.from_numpy(out_np.astype(np.bool_), device="cpu")
+    set_device(elements)
     elements_np = _core._nbx_to_numpy(elements.contiguous())
     test_np = _core._nbx_to_numpy(test_elements.contiguous())
     out_np = np.isin(elements_np, test_np,
                      assume_unique=bool(assume_unique),
                      invert=bool(invert))
-    # isin is a boolean membership predicate - return a true bool_ Tensor so
-    # downstream bool-aware ops recognise it. Staging through uint8 (the earlier
-    # workaround) lost the bool-ness: bitwise_not's `nbx_dtype == bool_` guard
-    # then missed and did a raw byte complement (~0 -> 255) instead of the LOGICAL
-    # NOT, which corrupted the openaudio DualAR attention mask (op #46 of the slow
-    # backbone, first triton-vs-sequential divergence). from_numpy handles |b1
-    # cleanly now (verified empirically), so the uint8 staging is no longer needed.
-    return Tensor.from_numpy(out_np.astype(np.bool_))
+    return Tensor.from_numpy(out_np.astype(np.bool_), device=elements.device)
 
 
 def invoke_silu_and_mul(input_tensor, M, N):
@@ -1396,8 +1412,8 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 # ===========================================================================
 
 def le(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return ge(b, a)   # a Python scalar first keeps its side: `s <= t` is `t >= s`
+    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+        return ge(b, a)   # a Python or host 0-d scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         le_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1498,6 +1514,7 @@ def threshold_wrapper(x, threshold: float, value: float) :
 def addcdiv_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * (tensor1 / tensor2)"""
+    _core.refuse_apart("addcdiv", input=input, tensor1=tensor1, tensor2=tensor2)
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
     output = _nt.empty_like(input)
     set_device(input)
@@ -1510,6 +1527,7 @@ def addcdiv_wrapper(input, tensor1,
 def addcmul_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * tensor1 * tensor2"""
+    _core.refuse_apart("addcmul", input=input, tensor1=tensor1, tensor2=tensor2)
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
     output = _nt.empty_like(input)
     set_device(input)
@@ -1612,6 +1630,11 @@ def logical_not_wrapper(x) :
 
 def lerp_wrapper(input, end, weight) :
     """Linear interpolation: numerically stable two-branch formula."""
+    if isinstance(weight, Tensor) and weight.ndim == 0 and weight._device == "cpu" and input._device != "cpu":
+        _core.refuse_apart("lerp", input=input, end=end)
+        weight = float(weight.item())
+    else:
+        _core.refuse_apart("lerp", input=input, end=end, weight=weight if isinstance(weight, Tensor) else None)
     input, end = input.contiguous(), end.contiguous()
     output = _nt.empty_like(input)
     if isinstance(weight, Tensor):
@@ -1737,6 +1760,10 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
     """aten::bincount on the host (the input is a small 1-D integer tensor). Counts are int64; with `weights`, the sum
     of each bin's weights, in float32 for float32 weights and float64 for any other, as ATen's."""
     import numpy as np
+    if x.ndim != 1:
+        raise RuntimeError("bincount only supports 1-d non-negative integral inputs.")
+    if x.is_floating_point() or x.is_complex() or x.nbx_dtype == DType.bool_:
+        raise NotImplementedError(f"bincount: not implemented for {x.nbx_dtype.name}")
     if weights is not None and (x._device != weights._device or x._device_idx != weights._device_idx):
         _core.refuse_apart("bincount", input=x, weights=weights)
     arr = np.asarray(x.contiguous().numpy()).astype(np.int64)
@@ -1942,6 +1969,7 @@ def addr_wrapper(input, vec1, vec2,
         raise ValueError(f"addr: {tuple(vec1.shape)} by {tuple(vec2.shape)}: the outer product takes two vectors")
     M, N = vec1.shape[0], vec2.shape[0]
     _la._refuse_another_bias("addr", input.shape, (M, N))
+    _core.refuse_apart("addr", input=input, vec1=vec1, vec2=vec2)
     if input._dtype == DType.bool_:
         return addr_wrapper(*(t.to(DType.int64) for t in (input, vec1, vec2)), beta, alpha).to(DType.bool_)
     input, vec1, vec2 = input.contiguous(), vec1.contiguous(), vec2.contiguous()
@@ -2310,6 +2338,7 @@ def complex_wrapper(real, imag) :
     Builds the NBX complex64 representation: stack real/imag on a new last dim
     → [..,N,2] → reinterpret as complex64 [..,N] (Tensor.view_as_complex).
     R33-pure (cat + view; no torch)."""
+    _core.refuse_apart("complex", real=real, imag=imag)
     real = _core._ensure_cuda(real)
     imag = _core._ensure_cuda(imag)
     part = DType.float64 if DType.float64 in (real.nbx_dtype, imag.nbx_dtype) else DType.float32

@@ -157,6 +157,9 @@ def _meta_slice_scatter(x, src, dim=0, start=None, end=None, step=1):
     """aten.slice_scatter: a copy of `x` with `src` written where `x[..., start:end:step]` lies (along `dim`) -
     the functional form of an in-place write into a slice view (a built graph records it for, e.g., Swin's
     shifted-window mask `img_mask[:, h, w, :] = cnt`). The slice is `_meta_slice`'s, the same bounds rules."""
+    if x._device != src._device or x._device_idx != src._device_idx:
+        from nbxtensor._impl.ops.wrappers import refuse_apart
+        refuse_apart("slice_scatter", input=x, src=src)
     out = x.clone()
     _meta_slice(out, dim, start, end, step).copy_(src)
     return out
@@ -165,6 +168,9 @@ def _meta_slice_scatter(x, src, dim=0, start=None, end=None, step=1):
 def _meta_select_scatter(x, src, dim, index):
     """aten.select_scatter: a copy of `x` with `src` written at `index` along `dim` (the functional form of an
     in-place write into a select view)."""
+    if x._device != src._device or x._device_idx != src._device_idx:
+        from nbxtensor._impl.ops.wrappers import refuse_apart
+        refuse_apart("select_scatter", input=x, src=src)
     out = x.clone()
     d, i = _tensor_to_int(dim), _tensor_to_int(index)
     out.select(d, i if i >= 0 else out.shape[d] + i).copy_(src)

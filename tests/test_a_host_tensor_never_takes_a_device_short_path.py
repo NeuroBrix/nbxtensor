@@ -228,17 +228,31 @@ def test_softmax_and_log_softmax_refuse_host_and_match_torch_on_0d_and_empty(two
         with pytest.raises(IndexError, match=f"dim {bad_dim} of a tensor of {len(shape)} dimensions"):
             door(_host(*shape), dim=bad_dim)
     assert not two_cards
-    # 0-d and empty on a device produce torch's scalar (1.0 / 0.0) and empty shape without ZeroDivisionError
+    # integer tensors refused with NotImplementedError as torch does (0-d and 2-d)
+    for shape, dim in (((), 0), ((2, 3), -1)):
+        with pytest.raises(NotImplementedError):
+            (torch.log_softmax if door is F.log_softmax else torch.softmax)(torch.ones(shape, dtype=torch.long), dim=dim)
+        with pytest.raises(NotImplementedError, match="not implemented for int64"):
+            door(_typed(*shape, device="cuda:0", dtype=_I64), dim=dim)
+    # 0-d and empty on a device produce torch's scalar (1.0/0.0 for finite, nan for nan/+inf/-inf) without ZeroDivisionError
     from nbxtensor._impl.ops import attention_wrappers as AW
     monkeypatch.setattr(AW, "set_device", lambda t: None)
-    created = []
-    monkeypatch.setattr(AW._nt, "ones", lambda shape, dtype=None, device=None: (created.append(("ones", shape, dtype)), 1.0)[1])
-    monkeypatch.setattr(AW._nt, "zeros", lambda shape, dtype=None, device=None: (created.append(("zeros", shape, dtype)), 0.0)[1])
+    vals = {}
+    monkeypatch.setattr(AW._ew, "sub", lambda a, b: vals[id(a)] - vals[id(b)])
+    monkeypatch.setattr(AW._ew, "add", lambda a, b: float(a) + float(b))
     monkeypatch.setattr(AW._nt, "empty_like", lambda t: _host(*t.shape, device=str(t.device)))
-    expected_val = 0.0 if door is F.log_softmax else 1.0
     torch_fn = torch.log_softmax if door is F.log_softmax else torch.softmax
-    for dim in (0, -1):
-        assert door(_host(device="cuda:0"), dim=dim) == torch_fn(torch.tensor(2.5), dim=dim).item() == expected_val
+    import math
+    for val in (2.5, float("nan"), float("inf"), float("-inf")):
+        t0 = _host(device="cuda:0")
+        vals[id(t0)] = val
+        for dim in (0, -1):
+            got = door(t0, dim=dim)
+            want = torch_fn(torch.tensor(val), dim=dim).item()
+            if math.isnan(want):
+                assert math.isnan(got), (val, dim, got, want)
+            else:
+                assert got == want
     empty_out = door(_host(2, 0, device="cuda:0"), dim=1)
     assert tuple(empty_out.shape) == tuple(torch_fn(torch.zeros(2, 0), dim=1).shape) == (2, 0)
 
@@ -323,4 +337,213 @@ def test_bincount_roll_and_penalize_repeats_on_host_match_torch_without_a_runtim
     logits_h = Tensor.from_numpy(logits_np.copy(), device="cpu")
     got_p = nt.penalize_repeats(logits_h, Tensor.from_numpy(np.array([0, 1], dtype=np.int64), device="cpu"), 2.0)
     assert got_p.is_cpu and np.array_equal(got_p.numpy(), np.array([[1.0, -4.0, 4.0, 1.0]], dtype=np.float32))
+    assert not two_cards
+
+
+@pytest.mark.cardless
+def test_multi_operand_public_doors_refuse_mixed_and_two_cards_and_keep_0d_host_scalar(two_cards, monkeypatch):
+    """Sweep every multi-operand public door on (host, device), (device, host), (cuda:0, cuda:1) and all-host."""
+    torch = pytest.importorskip("torch")
+    s23 = ((2, 3), _F32)
+    s23i = ((2, 3), _I64)
+    s23b = ((2, 3), _BOOL)
+    doors_refuse_all = {
+        "add": (nt.add, [s23, s23]),
+        "add_bias": (nt.add, [s23, ((3,), _F32)]),
+        "sub": (nt.sub, [s23, s23]),
+        "sub_from": (nt.sub_from, [s23, s23]),
+        "mul": (nt.mul, [s23, s23]),
+        "div": (nt.div, [s23, s23]),
+        "floor_divide": (nt.floor_divide, [s23, s23]),
+        "floor_divide_int": (nt.floor_divide, [s23i, s23i]),
+        "remainder": (nt.remainder, [s23, s23]),
+        "pow": (nt.pow, [s23, s23]),
+        "maximum": (nt.maximum, [s23, s23]),
+        "minimum": (nt.minimum, [s23, s23]),
+        "eq": (nt.eq, [s23, s23]),
+        "ne": (nt.ne, [s23, s23]),
+        "gt": (nt.gt, [s23, s23]),
+        "ge": (nt.ge, [s23, s23]),
+        "lt": (nt.lt, [s23, s23]),
+        "le": (nt.le, [s23, s23]),
+        "equal": (nt.equal, [s23, s23]),
+        "logical_and": (nt.logical_and, [s23b, s23b]),
+        "logical_or": (nt.logical_or, [s23b, s23b]),
+        "logical_xor": (nt.logical_xor, [s23b, s23b]),
+        "bitwise_and": (nt.bitwise_and, [s23i, s23i]),
+        "bitwise_or": (nt.bitwise_or, [s23i, s23i]),
+        "bitwise_left_shift": (nt.bitwise_left_shift, [s23i, s23i]),
+        "bitwise_right_shift": (nt.bitwise_right_shift, [s23i, s23i]),
+        "complex": (nt.complex, [s23, s23]),
+        "fill_where": (lambda x, m: nt.fill_where(x, m, 1.0), [s23, s23b]),
+        "addcmul": (nt.addcmul, [s23, s23, s23]),
+        "addcdiv": (nt.addcdiv, [s23, s23, s23]),
+        "lerp": (nt.lerp, [s23, s23, s23]),
+        "clamp": (nt.clamp, [s23, s23, s23]),
+        "addr": (nt.addr, [s23, ((2,), _F32), ((3,), _F32)]),
+        "bucketize": (nt.bucketize, [s23, ((4,), _F32)]),
+        "layer_norm": (lambda x, w, b: F.layer_norm(x, (3,), w, b), [s23, ((3,), _F32), ((3,), _F32)]),
+        "group_norm": (lambda x, w, b: F.group_norm(x, 1, w, b), [((2, 3, 4), _F32), ((3,), _F32), ((3,), _F32)]),
+        "batch_norm": (lambda x, w, b: F.batch_norm(x, None, None, w, b, training=True), [((2, 3, 4), _F32), ((3,), _F32), ((3,), _F32)]),
+        "prelu": (F.prelu, [((2, 3, 4), _F32), ((3,), _F32)]),
+        "repeat_interleave": (lambda x, r: nt.repeat_interleave(x, r, 0), [s23, ((2,), _I64)]),
+    }
+    for name, (fn, specs) in doors_refuse_all.items():
+        # all-host -> refused by set_device
+        with pytest.raises(RuntimeError, match="got a tensor of the host, shape"):
+            fn(*(_typed(*sh, device="cpu", dtype=dt) for sh, dt in specs))
+        # mixed (cuda:0 with cpu in every non-first position, and cpu first with cuda:0) + 2-card (cuda:0, cuda:1)
+        n_args = len(specs)
+        combos = (
+            [("cuda:0",) + tuple("cpu" if j == i else "cuda:0" for j in range(1, n_args)) for i in range(1, n_args)]
+            + [("cpu",) + ("cuda:0",) * (n_args - 1)]
+            + [("cuda:0",) + tuple("cuda:1" if j == i else "cuda:0" for j in range(1, n_args)) for i in range(1, n_args)]
+        )
+        for devs in combos:
+            with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+                fn(*(_typed(*sh, device=d, dtype=dt) for (sh, dt), d in zip(specs, devs)))
+
+    # Host-capable multi-operand doors: work on all-host matching torch, refuse mixed and two-card
+    host_doors = {
+        "cat": (lambda x, y: nt.cat([x, y], dim=0), "every tensor is expected on one device"),
+        "concat": (lambda x, y: nt.concat([x, y], dim=0), "every tensor is expected on one device"),
+        "stack": (lambda x, y: nt.stack([x, y], dim=0), "every tensor is expected on one device"),
+        "slice_scatter": (lambda x, y: nt.slice_scatter(x, y, 0, 0, 1), "the operands of one call are on one device"),
+        "select_scatter": (lambda x, y: nt.select_scatter(x, y, 0, 0), "the operands of one call are on one device"),
+        "isin": (nt.isin, "the operands of one call are on one device"),
+    }
+    for name, (fn, msg) in host_doors.items():
+        y_shape = (1, 3) if name == "slice_scatter" else (3,) if name == "select_scatter" else (2, 3)
+        for devs in (("cuda:0", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cuda:1")):
+            with pytest.raises(RuntimeError, match=msg):
+                fn(_typed(2, 3, device=devs[0]), _typed(*y_shape, device=devs[1]))
+    # Verify host parity with torch for isin, slice_scatter, select_scatter
+    a_np = np.arange(6, dtype=np.float32).reshape(2, 3)
+    s_np = np.array([[10.0, 20.0, 30.0]], dtype=np.float32)
+    got_ss = nt.slice_scatter(Tensor.from_numpy(a_np, device="cpu"), Tensor.from_numpy(s_np, device="cpu"), 0, 1, 2)
+    want_ss = torch.slice_scatter(torch.from_numpy(a_np), torch.from_numpy(s_np), 0, 1, 2).numpy()
+    assert got_ss.is_cpu and np.array_equal(got_ss.numpy(), want_ss)
+    got_sel = nt.select_scatter(Tensor.from_numpy(a_np, device="cpu"), Tensor.from_numpy(s_np[0], device="cpu"), 0, 0)
+    want_sel = torch.select_scatter(torch.from_numpy(a_np), torch.from_numpy(s_np[0]), 0, 0).numpy()
+    assert got_sel.is_cpu and np.array_equal(got_sel.numpy(), want_sel)
+    e_np = np.array([1, 2, 3, 4], dtype=np.int64)
+    t_np = np.array([2, 4], dtype=np.int64)
+    got_in = nt.isin(Tensor.from_numpy(e_np, device="cpu"), Tensor.from_numpy(t_np, device="cpu"))
+    want_in = torch.isin(torch.from_numpy(e_np), torch.from_numpy(t_np)).numpy()
+    assert got_in.is_cpu and np.array_equal(got_in.numpy(), want_in)
+
+    # 0-d host scalar alongside a device tensor is accepted (never refused as apart)
+    from nbxtensor._impl.ops import wrappers as W
+    reached = []
+    def stop_at_device(t):
+        reached.append(t._device)
+        raise StopIteration("reached device launch")
+    monkeypatch.setattr(W, "set_device", stop_at_device)
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    monkeypatch.setattr(EW, "set_device", stop_at_device)
+    scalar0 = Tensor.from_numpy(np.array(2.0, dtype=np.float32), device="cpu")
+    for fn in (
+        lambda: nt.add(_typed(2, 3, device="cuda:0"), scalar0),
+        lambda: nt.eq(_typed(2, 3, device="cuda:0"), scalar0),
+        lambda: nt.pow(_typed(2, 3, device="cuda:0"), scalar0),
+        lambda: nt.clamp(_typed(2, 3, device="cuda:0"), min=scalar0),
+    ):
+        reached.clear()
+        with pytest.raises(StopIteration):
+            fn()
+        assert reached == ["cuda:0"]
+    assert not two_cards
+
+
+@pytest.mark.cardless
+def test_copy_between_host_and_device_uses_h2d_and_d2h_never_d2d(two_cards, monkeypatch):
+    """copy_(cuda <- cpu) uses kind=1 (H2D) and copy_(cpu <- cuda) uses to('cpu') (D2H), never kind=3."""
+    calls = []
+    monkeypatch.setattr(allocator.DeviceAllocator, "ensure_launch_device", staticmethod(lambda idx: None))
+    monkeypatch.setattr(allocator.DeviceAllocator, "memcpy",
+                        staticmethod(lambda dst, src, n, kind=3: calls.append((dst, src, n, kind))))
+    dst_gpu = _typed(2, 3, device="cuda:0")
+    src_cpu = Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3), device="cpu")
+    dst_gpu.copy_(src_cpu)
+    assert len(calls) == 1 and calls[0][3] == 1, calls
+    # Broadcast cpu -> gpu stages on host then H2D kind=1
+    calls.clear()
+    src_row = Tensor.from_numpy(np.arange(3, dtype=np.float32), device="cpu")
+    dst_gpu.copy_(src_row)
+    assert len(calls) == 1 and calls[0][3] == 1 and calls[0][2] == dst_gpu._nbytes, calls
+    # D2H: cpu <- gpu converts via to("cpu") and copies on host (no kind=3)
+    calls.clear()
+    dst_cpu = Tensor.from_numpy(np.zeros((2, 3), dtype=np.float32), device="cpu")
+    src_gpu = _typed(2, 3, device="cuda:0")
+    monkeypatch.setattr(Tensor, "to", lambda self, *a, **k: src_cpu if a == ("cpu",) else self)
+    dst_cpu.copy_(src_gpu)
+    assert np.array_equal(dst_cpu.numpy(), src_cpu.numpy()) and not calls
+    assert not two_cards
+
+
+@pytest.mark.cardless
+def test_mm_quantized_and_out_dtype_refuse_before_cast_or_launch(two_cards, monkeypatch):
+    """_mm_quantized refuses host/mixed/2-card operands; mm/bmm/addmm/baddbmm refuse before _in_out_dtype casts."""
+    from nbxtensor._impl.ops import linalg_wrappers as LA
+    from nbxtensor.quant.quantized_tensor import QuantizedTensor
+
+    # Due 1: _mm_quantized direct and via nt.mm
+    def _qt(dev):
+        qw = _typed(3, 2, device=dev, dtype=DType.int32)
+        sc = _typed(1, 2, device=dev, dtype=_F32)
+        mn = _typed(1, 2, device=dev, dtype=_F32)
+        qt = QuantizedTensor(qw, sc, mn, (2, 3), transposed=True)
+        return qt
+
+    with pytest.raises(RuntimeError, match="got a tensor of the host, shape"):
+        LA._mm_quantized(_typed(2, 3, device="cpu"), _qt("cpu"))
+    for d_a, d_q in (("cuda:0", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cuda:1")):
+        with pytest.raises(RuntimeError, match="^mm: .*the operands of one call are on one device"):
+            LA._mm_quantized(_typed(2, 3, device=d_a), _qt(d_q))
+
+    # Due 2: out_dtype never casts before refuse_apart
+    cast_called = []
+    monkeypatch.setattr(LA, "_in_out_dtype", lambda *a, **k: (cast_called.append(a[0]), a[2:])[1])
+    for fn in (
+        lambda: LA.mm(_typed(2, 3, device="cuda:0"), _typed(3, 2, device="cpu"), out_dtype=DType.float16),
+        lambda: LA.bmm(_typed(1, 2, 3, device="cuda:0"), _typed(1, 3, 2, device="cpu"), out_dtype=DType.float16),
+        lambda: LA.addmm(_typed(2, 2, device="cuda:0"), _typed(2, 3, device="cpu"), _typed(3, 2, device="cuda:0"), out_dtype=DType.float16),
+        lambda: LA.baddbmm_wrapper(_typed(1, 2, 2, device="cuda:0"), _typed(1, 2, 3, device="cpu"), _typed(1, 3, 2, device="cuda:0"), out_dtype=DType.float16),
+    ):
+        with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+            fn()
+    assert not cast_called, f"_in_out_dtype ran before refuse_apart: {cast_called}"
+    assert not two_cards
+
+
+@pytest.mark.cardless
+def test_bincount_float_and_overlapping_host_copy_match_torch_refusals(two_cards):
+    """bincount refuses float/2-d inputs as torch does; overlapping host copy_ refuses as torch does."""
+    torch = pytest.importorskip("torch")
+    # bincount float & 2-d
+    with pytest.raises(NotImplementedError):
+        torch.bincount(torch.tensor([1.0, 2.0]))
+    with pytest.raises(NotImplementedError, match="bincount: not implemented for float32"):
+        nt.bincount(Tensor.from_numpy(np.array([1.0, 2.0], dtype=np.float32), device="cpu"))
+    with pytest.raises(RuntimeError):
+        torch.bincount(torch.tensor([[1, 2]]))
+    with pytest.raises(RuntimeError, match="1-d non-negative integral"):
+        nt.bincount(Tensor.from_numpy(np.array([[1, 2]], dtype=np.int64), device="cpu"))
+    # overlapping host copy_
+    x = Tensor.from_numpy(np.arange(5, dtype=np.float32), device="cpu")
+    tx = torch.arange(5)
+    with pytest.raises(RuntimeError):
+        tx[1:].copy_(tx[:-1])
+    with pytest.raises(RuntimeError, match="refer to a single memory location"):
+        x.narrow(0, 1, 4).copy_(x.narrow(0, 0, 4))
+    # expanded (internal overlap) dst refused
+    z = Tensor.from_numpy(np.zeros((1, 4), dtype=np.float32), device="cpu")
+    ones = Tensor.from_numpy(np.ones((3, 4), dtype=np.float32), device="cpu")
+    with pytest.raises(RuntimeError, match="more than one element of the written-to tensor"):
+        z.expand(3, 4).copy_(ones)
+    # exact self-copy and disjoint slices succeed as torch does
+    x.copy_(x)
+    assert np.array_equal(x.numpy(), np.arange(5, dtype=np.float32))
+    x.narrow(0, 0, 2).copy_(x.narrow(0, 2, 2))
+    assert np.array_equal(x.numpy(), np.array([2, 3, 2, 3, 4], dtype=np.float32))
     assert not two_cards

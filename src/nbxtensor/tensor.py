@@ -121,10 +121,26 @@ def _saturating_cast(src_dtype, dst_dtype) -> bool:
             and src_dtype in (DType.float32, DType.float64, DType.bfloat16))
 
 
-def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor') -> None:
+def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor', *, allow_overlap: bool = False) -> None:
     """Copy host tensor `src` into host tensor `dst` (any strides, broadcast, or dtype cast via Tensor.to)."""
     if dst._numel == 0:
         return
+    if not allow_overlap and any(d > 1 and st == 0 for d, st in zip(dst._shape, dst._strides)):
+        raise RuntimeError(
+            "unsupported operation: more than one element of the written-to tensor refers to a single memory location.")
+    if not allow_overlap and src.shares_storage(dst):
+        if (src.data_ptr() == dst.data_ptr() and tuple(src._shape) == tuple(dst._shape)
+                and tuple(src._strides) == tuple(dst._strides) and src._dtype == dst._dtype):
+            return
+        src_esz, dst_esz = dtype_size(src._dtype), dtype_size(dst._dtype)
+        src_lo = src.data_ptr()
+        src_hi = src_lo + (1 + sum((d - 1) * st for d, st in zip(src._shape, src._strides) if d > 0)) * src_esz
+        dst_lo = dst.data_ptr()
+        dst_hi = dst_lo + (1 + sum((d - 1) * st for d, st in zip(dst._shape, dst._strides) if d > 0)) * dst_esz
+        if src_lo < dst_hi and dst_lo < src_hi:
+            raise RuntimeError(
+                "unsupported operation: some elements of the input tensor and the written-to tensor refer to a single "
+                "memory location. Please clone() the tensor before performing the operation.")
     import numpy as np
     if src._dtype != dst._dtype:
         src = src.to(dst._dtype)
@@ -1712,7 +1728,7 @@ class Tensor(_TensorBase):
             _fill_number(dst, value, "element")
         else:
             if dst._device == 'cpu' and value._device == 'cpu':
-                _copy_nd_cpu(value, dst)
+                _copy_nd_cpu(value, dst, allow_overlap=True)
                 return
             # Dtype guard: a complex source is cast first (the nd copy kernel
             # is real-only), so is a source written into a boolean; any other
@@ -1862,7 +1878,25 @@ class Tensor(_TensorBase):
         if self._device == "cpu" and src._device == "cpu":
             _copy_nd_cpu(src, self)
             return self
-        else:
+        if self._device == "cpu" and src._device != "cpu":
+            _copy_nd_cpu(src.to("cpu"), self)
+            return self
+        if self._device != "cpu" and src._device == "cpu":
+            if self._numel == 0:
+                return self
+            staged = src.to(self._dtype) if src._dtype != self._dtype else src
+            if tuple(staged._shape) != tuple(self._shape) or not staged.is_contiguous():
+                host_buf = empty(self._shape, self._dtype, "cpu")
+                _copy_nd_cpu(staged, host_buf)
+                staged = host_buf
+            if self.is_contiguous():
+                DeviceAllocator.ensure_launch_device(self._device_idx)
+                DeviceAllocator.memcpy(self.data_ptr(), staged.data_ptr(), self._nbytes, kind=1)
+                return self
+            return self.copy_(staged.to(self.device))
+        if self._device_idx != src._device_idx:
+            src = src.to(self.device)
+        if True:
             # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
             # memcpy across a dtype boundary reinterprets the bits - e.g. an
             # fp16 source written into an fp32 destination decodes the fp16
@@ -2418,7 +2452,7 @@ def _host_cat(tensors: list, dim: int, shape: tuple, dtype: DType) -> 'Tensor':
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
     """The tensors joined along `dim`; dtypes of two kinds meet in the higher one, of one kind in the first's."""
     dim, joined_shape, target_dtype = _joined(tensors, dim)
-    if any(t._device == 'cpu' for t in tensors) and any(t._device != 'cpu' for t in tensors):
+    if len({(t._device, 0 if t._device == 'cpu' else t._device_idx) for t in tensors}) > 1:
         places = sorted({str(t.device) for t in tensors})
         raise RuntimeError(f"cat: every tensor is expected on one device, got {places}")
     valid = [t for t in tensors if t._numel > 0]

@@ -217,6 +217,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
 
     Returns (output, mean, rstd).
     """
+    _core.refuse_apart("layer_norm", input=x, weight=weight, bias=bias)
     # Flatten to [batch, feat] for the kernel
     feat_dim = 1
     for s in normalized_shape:
@@ -275,6 +276,7 @@ def aten_rms_norm(input, normalized_shape, weight=None, eps=None):
     axes = [normalized_shape] if isinstance(normalized_shape, int) else [int(n) for n in normalized_shape]
     if axes != list(input.shape[input.ndim - len(axes):]):
         raise ValueError(f"aten::rms_norm's normalized_shape {axes} is not the end of the input's {list(input.shape)}")
+    _core.refuse_apart("rms_norm", input=input, weight=weight)
     flat = input.contiguous().view(*input.shape[:input.ndim - len(axes)], math.prod(axes))
     scale = weight.contiguous().view(-1) if weight is not None else \
         _nt.ones((flat.shape[-1],), dtype=input.nbx_dtype, device=input.device)
@@ -377,6 +379,7 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-5):
     (input, weight, bias, N, C, HxW, num_groups, eps) - see
     `native_group_norm_wrapper` below for the adapter.
     """
+    _core.refuse_apart("group_norm", input=x, weight=weight, bias=bias)
     x = x.contiguous()
     N = x.shape[0]
     C = x.shape[1]
@@ -450,6 +453,8 @@ def batch_norm_wrapper(
             "batch_norm eval mode (training=False) requires running_mean and "
             "running_var; got None. For statistics-from-input use training=True."
         )
+    _core.refuse_apart("batch_norm", input=x, weight=weight, bias=bias,
+                       running_mean=running_mean, running_var=running_var)
     orig_shape = x.shape
     if x.ndim == 2:
         x = x.unsqueeze(-1)

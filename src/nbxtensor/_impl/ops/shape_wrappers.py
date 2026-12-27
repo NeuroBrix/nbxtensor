@@ -727,6 +727,7 @@ def repeat_interleave_self_tensor_wrapper(
     If repeats is a scalar tensor, delegates to self_int version.
     Otherwise builds index tensor and uses index_select.
     """
+    _core.refuse_apart("repeat_interleave", input=inp, repeats=repeats)
     if dim is None:
         inp = inp.flatten()
         dim = 0

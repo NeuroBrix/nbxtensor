@@ -426,10 +426,10 @@ def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
             "outside the v1 contract (the packed layout is [K, N]; "
             "the container's linear always transposes) - named follow-up.")
     _refuse_another_contraction("mm", a.shape if a.ndim != 1 else (1, *a.shape), qt.shape)
+    _core.refuse_apart("mm", input=a, other=qt)
     a = _core._ensure_cuda(a)
     K, N = qt.shape
     M = a.shape[0] if a.ndim == 2 else 1
-    _core.refuse_apart("mm", input=a, other=qt)
     wq, sc, mn = qt.qweight, qt.scales, qt.qmins
     set_device(wq)
 
@@ -646,11 +646,14 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     quantized = isinstance(b, QuantizedTensor)
     if not quantized:                                  # `_mm_quantized` checks its own, in the packed layout
         _refuse_another_contraction("mm", a.shape, b.shape)
-    if out_dtype is not None:
-        a, b = _in_out_dtype("mm", out_dtype, a, b)
     if quantized:
+        if out_dtype is not None:
+            _core.refuse_apart("mm", input=a, other=b)
+            a, b = _in_out_dtype("mm", out_dtype, a, b)
         return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
     _core.refuse_apart("mm", input=a, other=b)
+    if out_dtype is not None:
+        a, b = _in_out_dtype("mm", out_dtype, a, b)
     a = _core._ensure_cuda(a)
 
     # Hardware-gated fp16 overflow protection. On GPUs without native bf16
@@ -848,10 +851,10 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     `out_dtype` (`aten::bmm.dtype`): see `_in_out_dtype`.
     """
     _refuse_another_contraction("bmm", a.shape, b.shape, batched=True)
+    _core.refuse_apart("bmm", input=a, other=b)
     if out_dtype is not None:
         a, b = _in_out_dtype("bmm", out_dtype, a, b)
     contract_half = bool(contract_half)
-    _core.refuse_apart("bmm", input=a, other=b)
     a = _core._ensure_cuda(a)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
@@ -1045,9 +1048,9 @@ def addmm(bias, a, b, out_dtype=None, *,
     rows = (math.prod(a.shape[:-1]), *a.shape[-1:])    # an `a` of more than two dims is computed on its flat rows
     _refuse_another_contraction("addmm", rows, b.shape)
     spread = _addmm_bias_shape("addmm", bias.shape, rows[0], b.shape[1])
+    _core.refuse_apart("addmm", input=bias, mat1=a, mat2=b)
     if out_dtype is not None:
         bias, a, b = _in_out_dtype("addmm", out_dtype, bias, a, b)
-    _core.refuse_apart("addmm", input=bias, mat1=a, mat2=b)
     a = _core._ensure_cuda(a)
 
     # Hardware-gated fp16→fp32 input upcast - same rationale as mm().
@@ -1340,8 +1343,8 @@ def baddbmm_wrapper(
     _refuse_another_contraction("baddbmm", batch1.shape, batch2.shape, batched=True)
     (B, M, K), N = batch1.shape, batch2.shape[2]
     _refuse_another_bias("baddbmm", input.shape, (B, M, N))
-    input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
     _core.refuse_apart("baddbmm", input=input, batch1=batch1, batch2=batch2)
+    input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
     batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
     input = input.contiguous()
     output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.nbx_dtype)

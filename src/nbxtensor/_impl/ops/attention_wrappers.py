@@ -253,10 +253,16 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
     if x.ndim == 0:
         if dim not in (-1, 0):
             raise IndexError(f"softmax: dim {dim} of a tensor of 0 dimensions")
+        if not x.is_floating_point():
+            raise NotImplementedError(f"softmax: not implemented for {x.nbx_dtype.name}")
         set_device(x)
-        return _nt.ones((), dtype=DType.float32 if half_to_float else x.nbx_dtype, device=x.device)
+        if half_to_float:
+            x = x.to(DType.float32)
+        return _ew.add(_ew.sub(x, x), 1.0)
     if not -x.ndim <= dim < x.ndim:
         raise IndexError(f"softmax: dim {dim} of a tensor of {x.ndim} dimensions")
+    if not x.is_floating_point():
+        raise NotImplementedError(f"softmax: not implemented for {x.nbx_dtype.name}")
     set_device(x)
     if half_to_float:
         x = x.to(DType.float32)
@@ -305,10 +311,16 @@ def log_softmax(x, dim: int = -1, half_to_float: bool = False) :
     if x.ndim == 0:
         if dim not in (-1, 0):
             raise IndexError(f"log_softmax: dim {dim} of a tensor of 0 dimensions")
+        if not x.is_floating_point():
+            raise NotImplementedError(f"log_softmax: not implemented for {x.nbx_dtype.name}")
         set_device(x)
-        return _nt.zeros((), dtype=DType.float32 if half_to_float else x.nbx_dtype, device=x.device)
+        if half_to_float:
+            x = x.to(DType.float32)
+        return _ew.sub(x, x)
     if not -x.ndim <= dim < x.ndim:
         raise IndexError(f"log_softmax: dim {dim} of a tensor of {x.ndim} dimensions")
+    if not x.is_floating_point():
+        raise NotImplementedError(f"log_softmax: not implemented for {x.nbx_dtype.name}")
     set_device(x)
     if half_to_float:
         x = x.to(DType.float32)

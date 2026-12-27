@@ -248,6 +248,11 @@ def where_wrapper(cond, x=None, y=None) :
 
 
 def masked_fill(x, mask, value: float) :
+    if isinstance(value, Tensor) and value.ndim == 0 and value._device == "cpu" and x._device != "cpu":
+        _core.refuse_apart("masked_fill", input=x, mask=mask)
+        value = value.item()
+    else:
+        _core.refuse_apart("masked_fill", input=x, mask=mask, value=value if isinstance(value, Tensor) else None)
     # Broadcast mask to match x shape
     if x.shape != mask.shape:
         out_shape = broadcast_shapes(x.shape, mask.shape)
@@ -746,6 +751,7 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
     if boundaries.ndim != 1:
         raise ValueError(f"bucketize: the boundaries must be one sorted vector (1-D); got shape "
                          f"{list(boundaries.shape)}")
+    _core.refuse_apart("bucketize", input=x, boundaries=boundaries)
     xc = x.contiguous()
     bc = boundaries.contiguous()
     n = 1
