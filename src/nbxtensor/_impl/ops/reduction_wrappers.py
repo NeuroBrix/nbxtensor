@@ -930,6 +930,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
     A boolean is reduced as the whole numbers 0 and 1."""
     if reduce not in _SCATTER_REDUCE_KERNELS:
         raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, amax, amin are)")
+    _core.refuse_apart("scatter_reduce", input=input, index=index, src=src)
     if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         wide = scatter_reduce_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64), reduce, include_self)
         return wide.to(input._dtype)

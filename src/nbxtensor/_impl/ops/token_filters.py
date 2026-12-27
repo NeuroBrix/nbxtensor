@@ -28,7 +28,8 @@ def penalize_repeats(logits, seen_ids, penalty: float):
     ids = seen_ids.numpy().reshape(-1) if isinstance(seen_ids, Tensor) else np.asarray(list(seen_ids))
     row = logits.to(DType.float32).numpy().reshape(-1)
     apply_repetition_penalty(row, ids.tolist(), penalty)
-    logits.copy_(Tensor.from_numpy(row.reshape(logits.shape), device=logits._device_idx))
+    logits.copy_(Tensor.from_numpy(row.reshape(logits.shape),
+                                   device="cpu" if logits._device == "cpu" else logits._device_idx))
     return logits
 
 

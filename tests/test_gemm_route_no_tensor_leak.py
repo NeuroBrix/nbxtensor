@@ -82,6 +82,8 @@ class _FakeAddmmTensor:
         self.ndim = len(self.shape)
         self.nbx_dtype = dtype
         self.device = device
+        self._device = str(device).partition(":")[0]
+        self._device_idx = int(str(device).partition(":")[2] or 0)
         if strides is None:
             acc = 1
             s = []

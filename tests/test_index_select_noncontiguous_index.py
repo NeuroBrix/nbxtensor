@@ -113,6 +113,7 @@ def cpu_index_select(monkeypatch):
     monkeypatch.setattr(_isel, "index_select_mid_kernel", _make_fake_mid_kernel(captured))
     monkeypatch.setattr(_iw, "index_select_kernel", _make_fake_last_kernel(captured))
     monkeypatch.setattr(_iw, "set_device", lambda *a, **kw: None)
+    monkeypatch.setattr(_iw._core, "refuse_apart", lambda *a, **kw: None)
     monkeypatch.setattr(_iw, "fault_channel", lambda code, tensor: (0, 0))
     monkeypatch.setattr(_iw, "_ew_meta", lambda n: {"BLOCK_SIZE": 256, "num_warps": 4})
     monkeypatch.setattr(_iw, "_ew_grid", lambda n, m: (1,))

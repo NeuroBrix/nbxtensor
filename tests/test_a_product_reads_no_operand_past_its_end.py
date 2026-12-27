@@ -193,6 +193,7 @@ def test_a_packed_weight_is_multiplied_by_rows_of_its_columns(a, taken, stopped,
     from nbxtensor.quant.quantized_tensor import QuantizedTensor
     weight = object.__new__(QuantizedTensor)
     monkeypatch.setattr(QuantizedTensor, "shape", (256, 128))
+    weight.qweight = fake_tensor((256, 128))
     weight.transposed = True
     assert _packed(a, weight) is taken
 

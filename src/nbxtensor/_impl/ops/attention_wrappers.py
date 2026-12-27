@@ -251,9 +251,25 @@ def aten_softmax_wrapper(x, dim: int = -1, dtype=None):
 
 def softmax(x, dim: int = -1, half_to_float: bool = False) :
     """aten::_softmax over the given dimension; `half_to_float` casts a half input to float32 first."""
+    if x.ndim == 0:
+        if dim not in (-1, 0):
+            raise IndexError(f"softmax: dim {dim} of a tensor of 0 dimensions")
+        if not x.is_floating_point():
+            raise NotImplementedError(f"softmax: not implemented for {x.nbx_dtype.name}")
+        set_device(x)
+        if half_to_float:
+            x = x.to(DType.float32)
+        return _ew.add(_ew.sub(x, x), 1.0)
+    if not -x.ndim <= dim < x.ndim:
+        raise IndexError(f"softmax: dim {dim} of a tensor of {x.ndim} dimensions")
+    if not x.is_floating_point():
+        raise NotImplementedError(f"softmax: not implemented for {x.nbx_dtype.name}")
+    set_device(x)
     if half_to_float:
         x = x.to(DType.float32)
     dim = dim % x.ndim
+    if x.numel() == 0:
+        return _nt.empty_like(x)
     # Reshape to [batch, feat] where feat = softmax dim
     feat_dim = x.shape[dim]
     batch_dim = x.numel() // feat_dim
@@ -293,9 +309,25 @@ def aten_log_softmax_wrapper(x, dim: int = -1, dtype=None):
 
 def log_softmax(x, dim: int = -1, half_to_float: bool = False) :
     """aten::_log_softmax over the given dimension; `half_to_float` casts a half input to float32 first."""
+    if x.ndim == 0:
+        if dim not in (-1, 0):
+            raise IndexError(f"log_softmax: dim {dim} of a tensor of 0 dimensions")
+        if not x.is_floating_point():
+            raise NotImplementedError(f"log_softmax: not implemented for {x.nbx_dtype.name}")
+        set_device(x)
+        if half_to_float:
+            x = x.to(DType.float32)
+        return _ew.sub(x, x)
+    if not -x.ndim <= dim < x.ndim:
+        raise IndexError(f"log_softmax: dim {dim} of a tensor of {x.ndim} dimensions")
+    if not x.is_floating_point():
+        raise NotImplementedError(f"log_softmax: not implemented for {x.nbx_dtype.name}")
+    set_device(x)
     if half_to_float:
         x = x.to(DType.float32)
     dim = dim % x.ndim
+    if x.numel() == 0:
+        return _nt.empty_like(x)
     feat_dim = x.shape[dim]
     batch_dim = x.numel() // feat_dim
 

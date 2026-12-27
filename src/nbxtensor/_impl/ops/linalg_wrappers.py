@@ -422,12 +422,11 @@ def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
             "outside the v1 contract (the packed layout is [K, N]; "
             "the container's linear always transposes) - named follow-up.")
     _refuse_another_contraction("mm", a.shape if a.ndim != 1 else (1, *a.shape), qt.shape)
+    _core.refuse_apart("mm", input=a, other=qt)
     a = _core._ensure_cuda(a)
     K, N = qt.shape
     M = a.shape[0] if a.ndim == 2 else 1
     wq, sc, mn = qt.qweight, qt.scales, qt.qmins
-    if hasattr(a, '_device_idx') and a._device_idx != wq._device_idx:
-        a = _core._transfer_to_device(a, wq._device_idx)
     set_device(wq)
 
     if a.ndim == 2 and M == 1 or a.ndim == 1:
@@ -640,15 +639,15 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     quantized = isinstance(b, QuantizedTensor)
     if not quantized:                                  # `_mm_quantized` checks its own, in the packed layout
         _refuse_another_contraction("mm", a.shape, b.shape)
+    if quantized:
+        if out_dtype is not None:
+            _core.refuse_apart("mm", input=a, other=b)
+            a, b = _in_out_dtype("mm", out_dtype, a, b)
+        return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
+    _core.refuse_apart("mm", input=a, other=b)
     if out_dtype is not None:
         a, b = _in_out_dtype("mm", out_dtype, a, b)
-    if quantized:
-        return _mm_quantized(a, b, _epilogue, contract_half=contract_half)
     a = _core._ensure_cuda(a)
-    b = _core._ensure_cuda(b)
-    # Multi-device: align b to a's device
-    if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
-        b = _core._transfer_to_device(b, a._device_idx)
 
     # Hardware-gated fp16 overflow protection. On GPUs without native bf16
     # (Volta/Turing/older), fp16 inputs whose upstream producers had large
@@ -845,13 +844,11 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     `out_dtype` (`aten::bmm.dtype`): see `_in_out_dtype`.
     """
     _refuse_another_contraction("bmm", a.shape, b.shape, batched=True)
+    _core.refuse_apart("bmm", input=a, other=b)
     if out_dtype is not None:
         a, b = _in_out_dtype("bmm", out_dtype, a, b)
     contract_half = bool(contract_half)
     a = _core._ensure_cuda(a)
-    b = _core._ensure_cuda(b)
-    if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
-        b = _core._transfer_to_device(b, a._device_idx)
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
             a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half))
@@ -985,6 +982,7 @@ def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     implicit transpose on `weight`. No new kernel launches beyond what
     these helpers already do. `contract_half`: the product's store width the caller decided (False: conservative).
     """
+    _core.refuse_apart("linear", input=input, weight=weight, bias=bias)
     w_t = weight.t()
     if bias is None:
         return matmul_wrapper(input, w_t, contract_half=contract_half)
@@ -1037,11 +1035,10 @@ def addmm(bias, a, b, out_dtype=None, *,
     rows = (math.prod(a.shape[:-1]), *a.shape[-1:])    # an `a` of more than two dims is computed on its flat rows
     _refuse_another_contraction("addmm", rows, b.shape)
     spread = _addmm_bias_shape("addmm", bias.shape, rows[0], b.shape[1])
+    _core.refuse_apart("addmm", input=bias, mat1=a, mat2=b)
     if out_dtype is not None:
         bias, a, b = _in_out_dtype("addmm", out_dtype, bias, a, b)
     a = _core._ensure_cuda(a)
-    b = _core._ensure_cuda(b)
-    bias = _core._ensure_cuda(bias)
 
     # Hardware-gated fp16→fp32 input upcast - same rationale as mm().
     # Use nbx_dtype for guard comparisons; .dtype returns triton.language.dtype.
@@ -1191,6 +1188,7 @@ def dot_wrapper(x, y) :
     """Dot product of two vectors of one length: sum(x * y). Two-phase reduction for large N."""
     if x.ndim != 1 or tuple(x.shape) != tuple(y.shape):
         raise ValueError(f"dot: {tuple(x.shape)} by {tuple(y.shape)}: two vectors of one length")
+    _core.refuse_apart("dot", input=x, other=y)
     x, y = x.contiguous(), y.contiguous()
     N = x.numel()
     BLOCK_SIZE = min(triton.next_power_of_2(N), 4096)
@@ -1295,6 +1293,7 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
     store = _matmul_out_dtype(mat, contract_half=contract_half)
     if out is not None and (tuple(out.shape) != (N,) or out.nbx_dtype != store):
         raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) {store}")
+    _core.refuse_apart("mv", input=mat, vec=vec, out=out)
     # A wrapper that copies whatever it is given cannot honour a caller that took care not to
     # give it a copy. The gemv kernels take the matrix's two strides and the vector's one; what
     # they need is K-contiguous ROWS (stride(1) == 1: the pre-transposed weight layout, where
@@ -1331,6 +1330,7 @@ def baddbmm_wrapper(
     _refuse_another_contraction("baddbmm", batch1.shape, batch2.shape, batched=True)
     (B, M, K), N = batch1.shape, batch2.shape[2]
     _refuse_another_bias("baddbmm", input.shape, (B, M, N))
+    _core.refuse_apart("baddbmm", input=input, batch1=batch1, batch2=batch2)
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
     batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
     input = input.contiguous()
@@ -1389,6 +1389,7 @@ def addmv_wrapper(
     _refuse_another_vector("addmv", mat.shape, vec.shape)
     N, M = mat.shape
     _refuse_another_bias("addmv", input.shape, (N,))
+    _core.refuse_apart("addmv", input=input, mat=mat, vec=vec)
     if tuple(input.shape) != (N,):
         input = input.expand(N)                        # laid below: the kernel reads N elements
     mat, vec = mat.contiguous(), vec.contiguous()

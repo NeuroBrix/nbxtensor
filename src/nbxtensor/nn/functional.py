@@ -145,6 +145,7 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
         _op is _ORIG_NN_OP
         and isinstance(input, _NATIVE.NativeTensorBase)
         and input._device != "cpu"                  # a host tensor goes to the op, whose own refusals come first
+        and input.ndim > 0 and input._numel > 0 and input.is_floating_point()  # 0-d, empty, or non-float go to op
         and _alloc.DeviceAllocator._interceptor is None
         and _alloc.DeviceAllocator._pool_enabled
         and _alloc.DeviceAllocator._pool_enabled_init
