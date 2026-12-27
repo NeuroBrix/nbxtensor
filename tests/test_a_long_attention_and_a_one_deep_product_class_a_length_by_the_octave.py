@@ -4,7 +4,8 @@ The three lengths have ladders of their own, `attention_rows`, `attention_keys` 
 
 Injections, each to be seen red: a ladder read from another dimension; a chain of ladders that stops at its first link; an
 octave cut in two, or begun under 4 096 (32 768 columns); the split of the columns by 16 removed; the short classes moved;
-a product of another depth or dtype read on the new ladder; a wrapper that keys on other classes than the census."""
+a product of another depth or dtype read on the new ladder; a wrapper that keys on other classes than the census; a class
+named by another length than its largest, so that a launch takes the setting proved in the middle of its class."""
 from __future__ import annotations
 
 import ast
@@ -46,6 +47,35 @@ def test_a_long_attention_has_one_class_an_octave_and_its_tops_were_tops(dim):
     tops = [t for t in B.class_tops(dim, FAR, V) if t > 4096]
     assert tops == [1 << e for e in range(13, 21)]
     assert set(tops) <= set(B.class_tops(STANDS_FOR[dim], FAR, V))
+
+
+#: The square lengths at which the directory's own proofs of the head-64 fp16 flash name another setting than their neighbours.
+OTHER_WINNERS = [*range(21504, 30721, 1024), 43008, 45056]
+
+
+def test_a_long_flash_takes_the_setting_proved_at_the_top_of_its_class(monkeypatch):
+    from nbxtensor.ops import autotune_certified as C
+
+    class Tuner:
+        arg_names, keys = [], ["CACHE_KEY_SEQLEN_Q", "CACHE_KEY_SEQLEN_K", "headdim"]
+
+        def __init__(self):
+            self.cache = {}
+
+    entry = lambda mb: {"config": {"kwargs": {"MB": mb, "NS": 4}, "num_warps": 4, "num_stages": 1}}
+    with tuning.bind_hardware_file(VOLTA):
+        key = lambda n: LK.unit_flash_launches(n, n, 64, F16, F16, F16)[0][1]
+        tail = key(8192)[2:]
+        held = {(t, t) + tail: entry(8) for t in (8192, 16384, 32768, 65536)}
+        held.update({(n, n) + tail: entry(4) for n in OTHER_WINNERS})
+        monkeypatch.setattr(C, "enabled", lambda: True)
+        monkeypatch.setattr(C, "lookup", lambda qual, tuner, k, **kw: held.get(tuple(k)))
+        lengths = sorted({4097, 5120, 8192, 8193, 16384, 16385, 32768, 32769, 65535, 65536, *OTHER_WINNERS})
+        for n in lengths:
+            t, k = Tuner(), key(n)
+            assert k[0] == k[1] == next(top for top in (8192, 16384, 32768, 65536) if top >= n), n
+            assert C.apply(LK.UNIT_FLASH, t, k, memory_gb=16), n
+            assert t.cache[k].kwargs == {"MB": 8, "NS": 4}, n
 
 
 def test_the_columns_of_a_one_deep_product_have_two_classes_an_octave_split_by_16():

@@ -236,7 +236,10 @@ autotune:
     batched_depth:
       - {up_to: 16, step: 1}
       - {up_to: null, per_octave: 4, apart: 16}
-    # one_deep_columns - the columns of a batched product that sums over ONE element, every tensor in fp32 (ONE_DEEP_FIGURES)
+    # one_deep_columns - the columns of a batched product that sums over ONE element, every tensor in fp32. Same
+    # timer, two rounds, on the 16 GB card, 53 column counts from 32 769 up, 8, 16, 32 and 64 rows: the setting of the top
+    # of the octave loses 0.0 % on every one of them. The split by 16 stays: a multiple of 16 takes BLOCK_N 32, another
+    # size 128. Up to 32 768 the rows are those of `batched_columns`.
     one_deep_columns:
       - {up_to: 16, step: 1}
       - {up_to: 1024, per_octave: 4, apart: 16}
