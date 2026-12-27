@@ -583,10 +583,14 @@ class PagedKVCache:
         for i, turn in enumerate(turns):
             if turn is not None:
                 turn.check(self._layer_k_dims[i], f"PagedKVCache.evict, layer {i}")
-        self.holder = None
         if self.pool is not None:
             if self.fence is not None:
                 self.fence.drain(self)
+            # a step inside a granted page moved the length alone: the page tables count its positions from here, or
+            # refuse them while nothing has changed
+            self._reserve(self.length)
+        self.holder = None
+        if self.pool is not None:
             spilled = self.spilled
             if end <= spilled:
                 self.host_spill.evict(start, count)

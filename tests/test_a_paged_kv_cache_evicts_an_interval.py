@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from nbxtensor._impl.ops import attention_wrappers as aw
+from nbxtensor._impl.ops import paged_decode_attn
 from nbxtensor._impl.ops import paged_kv_quant as pq
 from nbxtensor._impl.ops.paged_decode_attn import PAGED_DECODE_SPLIT_ALIGN
 from nbxtensor.backend import frozen_plan as FP
@@ -120,6 +121,32 @@ def _gather_quant(pool, scale, zp, table, positions, heads, out_dtype, kv_quant,
     return _gather(_host(np.ascontiguousarray(x, np.float32)), table, positions, heads, out_dtype)
 
 
+def _next(table, lens):
+    """The slot each sequence's next position has in its last page; the device lengths advance, as in the kernel."""
+    n, rows, page = _memory(lens), _values(table), PT
+    at = np.array([rows[b, m // page] * page + m % page for b, m in enumerate(n)])
+    n += 1
+    return _host(at.astype(np.int32))
+
+
+class _StepAppend:
+    """`paged_kv_append_step_kernel`, launched on a grid as a kernel is."""
+    def __getitem__(self, grid):
+        return self
+
+    def __call__(self, k, v, k_pool, v_pool, table, lens, page_tokens, *strides, **constants):
+        assert page_tokens == PT
+        slots = _next(table, lens)
+        _append(k, k_pool, slots)
+        _append(v, v_pool, slots)
+
+
+def _step_append_quant(k, v, kp, ks, kz, vp, vs, vz, table, lens, page_tokens, kv_quant, k_dim, v_dim, heads):
+    slots = _next(table, lens)
+    _append_quant(k, kp, ks, kz, slots, kv_quant, k_dim)
+    _append_quant(v, vp, vs, vz, slots, kv_quant, v_dim)
+
+
 @pytest.fixture
 def host(monkeypatch):
     """The cache's code on host tensors; answers how a host array becomes its K / V."""
@@ -132,6 +159,13 @@ def host(monkeypatch):
                               (aw, "paged_keys_turn", _turn), (pq, "paged_kv_append_quant", _append_quant),
                               (pq, "paged_kv_gather_quant", _gather_quant)):
         monkeypatch.setattr(owner, name, twin)
+    # a step only appends here: what it attends is read on a card
+    monkeypatch.setattr(_rt, "set_device", lambda t: None)
+    monkeypatch.setattr(paged_decode_attn, "paged_kv_append_step_kernel", _StepAppend())
+    monkeypatch.setattr(pq, "paged_kv_append_step_quant", _step_append_quant)
+    monkeypatch.setattr(PagedKVCache, "_host_partial", lambda *a, **k: None)
+    for owner, name in ((aw, "paged_decode_attention"), (pq, "paged_decode_attention_quant")):
+        monkeypatch.setattr(owner, name, lambda *a, **k: None)
     return _host
 
 
@@ -173,7 +207,9 @@ def _parts(cache, i, which):
             continue
         a = np.moveaxis(_values(t), 2, 1)                                            # [P, tokens, H, ...]
         a = a.reshape((-1,) + a.shape[2:])
-        out.append(np.stack([a[np.asarray(tb.slots(range(n)), dtype=np.int64)] for tb in cache.tables]))
+        at = np.arange(n)            # from the pages alone: a table may not know yet the positions the steps appended
+        out.append(np.stack([a[np.asarray(tb.pages, dtype=np.int64)[at // cache.page_tokens] * cache.page_tokens
+                               + at % cache.page_tokens] for tb in cache.tables]))
     spilled = None
     if cache.spilled:
         assert set(cache.host_spill.held) == {cache.spilled}
@@ -352,6 +388,114 @@ def _spilled_quantized(put, cuts):
                     + 2.0 ** -22 * size).all()
 
 
+# -- after steps: they move the cache's length and may leave its page tables' behind ----------------------------------
+def _page(put):
+    return PT if put is _host else PAGED_DECODE_SPLIT_ALIGN         # a card's attention reads whole tiles of a page
+
+
+def _steps(put, cache, n, rows=1, seed=3):
+    """`n` steps of `rows` random positions over the layers of `_filled`."""
+    rng = np.random.default_rng(seed)
+    for _ in range(n):
+        for i, d in enumerate((16, 8)):
+            qkv = (put(rng.standard_normal((cache.batch, HK, rows, w)).astype(np.float16)) for w in (d, d, 12))
+            (cache.decode if rows == 1 else cache.decode_rows)(i, *qkv, 1.0)
+
+
+# positions prefilled past three pages, steps for a page of P positions, the cache's options
+STEPS = {"one step": (5, lambda P: 1, {}), "to the page's end": (1, lambda P: P - 1, {}),
+         "into the next page": (1, lambda P: P + 4, {}), "within the budget": (1, lambda P: 5, {"decode_budget": 7}),
+         "past the budget": (1, lambda P: P - 1, {"decode_budget": 3})}
+
+
+@pytest.mark.parametrize("cut", ("head", "middle", "last"))
+@pytest.mark.parametrize("filled,steps,options", STEPS.values(), ids=STEPS)
+def test_a_cut_after_decode_steps(bench, filled, steps, options, cut):
+    page = _page(bench)
+    cache = _filled(bench, length=3 * page + filled, page=page, **options)
+    _steps(bench, cache, steps(page))
+    start, count = {"head": (0, 2), "middle": (3, 2 * page + 1), "last": (cache.length - 1, 1)}[cut]
+    _cut_and_check(cache, start, count, _rotary())
+    _steps(bench, cache, 2, seed=4)
+    _cut_and_check(cache, 1, 2, _rotary())
+
+
+@pytest.mark.parametrize("kv_quant", ("int8", "int4_asymmetric"))
+def test_a_cut_after_decode_steps_of_a_quantized_cache(bench, kv_quant):
+    page = _page(bench)
+    cache = _filled(bench, length=3 * page + 1, page=page, kv_quant=kv_quant)
+    _steps(bench, cache, page - 1)
+    _cut_and_check(cache, 0, 2, _rotary())
+
+
+@pytest.mark.parametrize("cut", ("host", "border", "card"))
+def test_a_cut_after_decode_steps_of_a_spilled_cache(bench, cut):
+    """The steps fill the card's last page; the cut is the host's, across its border, or the card's."""
+    page = _page(bench)
+    cache = _spilled(bench, length=5 * page + 5, page=page)
+    _steps(bench, cache, page - 5)
+    assert (cache.length, cache.spilled) == (6 * page, 3 * page)
+    _cut_and_check(cache, {"host": 2, "border": 3 * page - 2, "card": 3 * page + 1}[cut], 5, _rotary())
+    assert cache.spilled == 3 * page - {"host": 5, "border": 2, "card": 0}[cut]
+    _steps(bench, cache, 3, seed=4)
+    _cut_and_check(cache, 1, 2, _rotary())
+
+
+def test_a_cut_after_steps_of_several_rows(card):
+    page = _page(card)
+    cache = _filled(card, length=3 * page + 1, batch=1, page=page, max_decode_rows=4)
+    _steps(card, cache, 5, rows=4)
+    _cut_and_check(cache, 0, 2, _rotary())
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("rows", (1, 3))
+@pytest.mark.parametrize("options", ({}, {"decode_budget": 4}), ids=("no budget", "past the budget"))
+def test_a_cut_after_replayed_steps(host, options, rows):
+    """A replayed step runs its launches and `replay_advance`: no code of the cache sees the positions it appends."""
+    cache = _filled(host, length=25, batch=1, **options)
+    x = np.random.default_rng(5).standard_normal((2, 2, 6, 1, HK, 16)).astype(np.float32)
+    for n in range(0, 6, rows):
+        for i, d in enumerate((16, 8)):
+            for k, v in zip(x[i, 0, n:n + rows], x[i, 1, n:n + rows]):
+                _StepAppend()(host(np.ascontiguousarray(k[..., :d])), host(np.ascontiguousarray(v[..., :12])),
+                              cache.k_pools[i], cache.v_pools[i], cache.block_tables[cache.layer_device[i]],
+                              cache.lens[i], PT)
+        cache.replay_advance(rows)
+    assert cache.length == 31
+    _cut_and_check(cache, 0, 2, _rotary())
+
+
+@pytest.mark.parametrize("length", (9, 11, 26))
+def test_a_cut_after_steps_from_a_truncated_cache(bench, length):
+    page = _page(bench)
+    for cache in (_filled(bench, length=4 * page + 1, page=page), _spilled(bench, length=5 * page + 5, page=page)):
+        cache.truncate(length)                                       # spilled: inside the host's part
+        _steps(bench, cache, 7)
+        _cut_and_check(cache, 3, length, _rotary())
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("spilled", (False, True), ids=("card", "spilled"))
+def test_a_cut_whose_positions_have_no_page_is_refused_before_anything_changes(host, monkeypatch, spilled):
+    """Positions counted past the card's pages, and no host spill to take the oldest ones (or one that is full)."""
+    if spilled:
+        cache = _spilled(host)
+        monkeypatch.setattr(cache.host_spill, "fit", lambda *a: (_ for _ in ()).throw(RuntimeError("no host spill")))
+    else:
+        cache = _filled(host, length=20, batch=1, card_pages=3)
+    cache.skip_positions(9)
+    cache.holder = holder = object()
+
+    def state():
+        return (cache.length, cache.spilled, cache.generation, cache.tables[0].length, list(cache.tables[0].pages),
+                list(cache.host_spill.held) if spilled else None, [_values(t).tobytes() for t in cache._buffers()])
+    before = state()
+    with pytest.raises(RuntimeError, match="no host spill"):
+        cache.evict(0, 2, _rotary())
+    assert state() == before and cache.holder is holder
+
+
 # -- what is refused, and what a cut leaves behind --------------------------------------------------------------------
 @pytest.mark.cardless
 def test_a_wrong_interval_or_rotation_is_an_error_and_changes_nothing(host):
@@ -510,7 +654,7 @@ def test_a_step_recorded_before_the_cuts_replays_the_eager_bytes_after_them(card
     plan.hand_out_outputs(arena)
     replayed.truncate(length)
     try:
-        for cut in (None, (3, 5), (0, 4), None, (page - 4, 7)):
+        for cut in (None, None, None, (0, 1), (3, 5), None, (page - 4, 7)):  # first: steps the tables do not count
             if cut:
                 replayed.evict(*cut, _rotary())
                 eager.evict(*cut, _rotary())
