@@ -44,6 +44,12 @@ class _Buffer:
     def nbytes(self):
         return self.numel() * self._item
 
+    def select(self, dim, index):
+        return _Buffer(self.shape[1:], self._item)
+
+    def numpy(self):
+        return np.ones(self.shape, np.float32)
+
     def data_ptr(self):
         return id(self)                 # a live Python object, no block starts there: the buffer's own bytes count
 
@@ -160,6 +166,19 @@ def test_a_spilled_position_costs_each_layer_its_own_widths():
 
 
 @pytest.mark.cardless
+def test_a_spill_whose_budget_holds_it_at_the_layers_own_widths_is_not_refused(filled, monkeypatch):
+    """The budget is one page of positions, exactly: counted at the widest width for a layer still to come, the first
+    layer's page is refused."""
+    cost = spill_bytes_per_position(len(WIDTHS), HK, WIDTHS, WIDTHS)
+    cache = filled(_cache(card_pages=2, budget=PT * cost))
+    monkeypatch.setattr(DeviceAllocator, "set_device", lambda *a: None)
+    monkeypatch.setattr(cache, "_write_lens", lambda n: None)
+    cache._spill(1)
+    assert cache.spilled == PT and cache.host_spill.held == [PT] * len(WIDTHS)
+    assert cache.host_spill.nbytes() == PT * cost
+
+
+@pytest.mark.cardless
 def test_a_narrower_layer_spills_reads_and_truncates_at_its_own_widths():
     spill = HostSpill(2, HK, 64, 64, 1 << 20)
     rng = np.random.default_rng(3)
@@ -240,8 +259,4 @@ def test_a_spilled_decode_of_layers_of_different_widths_equals_the_card_that_hol
     assert spilled.spilled > 0
     assert spilled.host_spill.position_bytes() == spill_bytes_per_position(len(WIDTHS), HK, WIDTHS, WIDTHS)
     for g, w in zip(got, want, strict=True):
-        assert np.allclose(g, w, rtol=0, atol=2e-3)
-    # a budget for these positions at the layers' own widths: counted at the widest one, the first page is refused
-    tight = _cache(card_pages=1, budget=(spilled.spilled + 4) * spilled.host_spill.position_bytes())
-    for g, w in zip(_run(tight, 4, 50, 100), want, strict=True):
         assert np.allclose(g, w, rtol=0, atol=2e-3)
