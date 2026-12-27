@@ -924,11 +924,13 @@ def conv2d_wrapper(
     set_device(x_c)
     _in_w_key, _out_w_key = _lk.conv2d_width_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, stride_w, pad_w, dil_w, groups,
                                                  x_c.nbx_dtype, w_c.nbx_dtype)
+    _n_key = _lk.conv_patches_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, pad_h, pad_w, groups,
+                                  x_c.nbx_dtype, w_c.nbx_dtype)
     _core._autotune_headroom_guard(conv2d_forward_kernel[grid])(
         x_c, w_c, output,
         N, in_c, in_h, in_w,
         out_c, out_h, out_w,
-        _in_w_key, _out_w_key,
+        _in_w_key, _out_w_key, _n_key,
         *x_c.stride(), *w_c.stride(), *output.stride(),
         kernel_height=kh, kernel_width=kw,
         stride_height=stride_h, stride_width=stride_w,
