@@ -213,6 +213,7 @@ class ExpertSlotStore:
         import triton as _tr
         from nbxtensor._impl.ops.moe_decode_vec import moe_activation_code
         from nbxtensor._impl.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
+        from nbxtensor.backend.launch_grid import block_within
         moe_activation_code(activation)
         if not backend_kernels_read_data_ptr():
             raise RuntimeError(
@@ -236,6 +237,7 @@ class ExpertSlotStore:
         n = [numel(sh) for sh, _d in self._shape]
         bf16 = self._shape[0][1] == DType.bfloat16
         block, warps = self._copy_launch()
+        block = block_within(max(n), block)
         expert_miss_copy_kernel[(top_k, 3, _tr.cdiv(max(n), block))](
             miss, slot_ids, *self._host_tabs, *self._slot_tabs, base, n[0], n[1], n[2], BLOCK=block, W_BF16=bf16,
             num_warps=warps)

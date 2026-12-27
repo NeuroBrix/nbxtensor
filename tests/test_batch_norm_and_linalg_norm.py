@@ -24,6 +24,8 @@ def test_batch_norm_wrapper_restores_4d_and_2d_shape(monkeypatch):
             self.shape = tuple(shape)
             self.ndim = len(self.shape)
             self.device = "cuda:0"
+            self._device = "cuda"
+            self._device_idx = 0
 
         def unsqueeze(self, dim):
             return _FakeTensor(self.shape + (1,))

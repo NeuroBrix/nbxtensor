@@ -44,6 +44,7 @@ from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
 from nbxtensor._impl import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
+from nbxtensor.backend.launch_grid import AXIS_LIMIT, axis_slices
 from nbxtensor.backend import launcher as _launcher, runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging
 
@@ -121,10 +122,26 @@ def _saturating_cast(src_dtype, dst_dtype) -> bool:
             and src_dtype in (DType.float32, DType.float64, DType.bfloat16))
 
 
-def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor') -> None:
+def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor', *, allow_overlap: bool = False) -> None:
     """Copy host tensor `src` into host tensor `dst` (any strides, broadcast, or dtype cast via Tensor.to)."""
     if dst._numel == 0:
         return
+    if not allow_overlap and any(d > 1 and st == 0 for d, st in zip(dst._shape, dst._strides)):
+        raise RuntimeError(
+            "unsupported operation: more than one element of the written-to tensor refers to a single memory location.")
+    if not allow_overlap and src.shares_storage(dst):
+        if (src.data_ptr() == dst.data_ptr() and tuple(src._shape) == tuple(dst._shape)
+                and tuple(src._strides) == tuple(dst._strides) and src._dtype == dst._dtype):
+            return
+        src_esz, dst_esz = dtype_size(src._dtype), dtype_size(dst._dtype)
+        src_lo = src.data_ptr()
+        src_hi = src_lo + (1 + sum((d - 1) * st for d, st in zip(src._shape, src._strides) if d > 0)) * src_esz
+        dst_lo = dst.data_ptr()
+        dst_hi = dst_lo + (1 + sum((d - 1) * st for d, st in zip(dst._shape, dst._strides) if d > 0)) * dst_esz
+        if src_lo < dst_hi and dst_lo < src_hi:
+            raise RuntimeError(
+                "unsupported operation: some elements of the input tensor and the written-to tensor refer to a single "
+                "memory location. Please clone() the tensor before performing the operation.")
     import numpy as np
     if src._dtype != dst._dtype:
         src = src.to(dst._dtype)
@@ -387,6 +404,7 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
         and src._dtype != DType.bool_
         and (ndim == 2 or (ndim == 3 and src._strides[0] >= 0))
         and 0 < src._strides[-2] <= src._strides[-1]
+        and src._shape[-1] <= AXIS_LIMIT * 32        # its tile is 32 columns: past it, the linear kernel below
     ):
         global _TRANSPOSE_2D_KERNEL
         if _TRANSPOSE_2D_KERNEL is None:
@@ -397,11 +415,12 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
         if Z > 0 and M > 0 and N > 0:
             stride_z = 0 if ndim == 2 else src._strides[0]
             _rt.set_device(src)
-            t_grid = ((M + 31) // 32, (N + 31) // 32, Z)
-            _TRANSPOSE_2D_KERNEL[t_grid](
-                src, dst, M, N, stride_z, src._strides[-2], src._strides[-1],
-                BLOCK_M=32, BLOCK_N=32, num_warps=4,
-            )
+            for z, s, d in axis_slices(Z, src, dst):
+                t_grid = ((M + 31) // 32, (N + 31) // 32, z)
+                _TRANSPOSE_2D_KERNEL[t_grid](
+                    s, d, M, N, stride_z, src._strides[-2], src._strides[-1],
+                    BLOCK_M=32, BLOCK_N=32, num_warps=4,
+                )
         return
     n = src._numel
 
@@ -1712,7 +1731,7 @@ class Tensor(_TensorBase):
             _fill_number(dst, value, "element")
         else:
             if dst._device == 'cpu' and value._device == 'cpu':
-                _copy_nd_cpu(value, dst)
+                _copy_nd_cpu(value, dst, allow_overlap=True)
                 return
             # Dtype guard: a complex source is cast first (the nd copy kernel
             # is real-only), so is a source written into a boolean; any other
@@ -1859,74 +1878,94 @@ class Tensor(_TensorBase):
     def copy_(self, src, non_blocking: bool = False) -> 'Tensor':
         if not isinstance(src, Tensor):
             raise TypeError(f"Tensor.copy_ takes a Tensor, not a {type(src).__name__}")
-        else:
-            # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
-            # memcpy across a dtype boundary reinterprets the bits - e.g. an
-            # fp16 source written into an fp32 destination decodes the fp16
-            # bit-pairs as fp32 (≈0), and the byte counts differ (the chatterbox
-            # s3gen prompt-feat copy: fp16 src 50240 B into fp32 dst 100480 B).
-            # Cast to self's dtype first, then contiguous-pack the source so the
-            # flat copy of self._nbytes bytes is well-defined.
-            if src._dtype != self._dtype and _cast_before_a_store(src._dtype, self._dtype):
-                src = src.to(self._dtype)
-            if not (src.is_contiguous() and self.is_contiguous()
-                    and src._dtype == self._dtype
-                    and tuple(src._shape) == tuple(self._shape)) and not self.is_complex():
-                # Strides on either side, a dtype to convert, or a source to
-                # broadcast: one launch, the source read in place.
-                _copy_nd(src, self)
+        if self._device == "cpu" and src._device == "cpu":
+            _copy_nd_cpu(src, self)
+            return self
+        if self._device == "cpu" and src._device != "cpu":
+            _copy_nd_cpu(src.to("cpu"), self)
+            return self
+        if self._device != "cpu" and src._device == "cpu":
+            if self._numel == 0:
                 return self
-            if not src.is_contiguous():
-                src = src.contiguous()
-            if not self.is_contiguous():
-                # Destination is a STRIDED view, e.g. an in-place slice-assignment
-                # `buf[..., :k] = src` that the builder lowers to slice + copy_.
-                # A flat memcpy of self._nbytes would write the source CONTIGUOUSLY
-                # at self.data_ptr(), ignoring the view's strides - scattering the
-                # data to the wrong addresses. (Wan RoPE builds the rotated Q/K via
-                # an empty_like buffer + slice-copy; the flat memcpy left the buffer
-                # garbage → zero self-attn Q/K → washed-out VACE.) Scatter the
-                # contiguous src into self's strided layout via the same dedicated
-                # kernel `__setitem__` and `_fill_constant` use. R33-pure.
-                #
-                # The scatter maps flat src index i -> dst's strided position of
-                # multi-index i, so it requires equal element counts. A broadcast
-                # copy_ (src smaller than dst) into a strided view is unsupported
-                # - surface it loudly rather than silently under-writing. The old
-                # flat memcpy was already broken for that case (it read past src),
-                # so this raises no previously-working path.
-                if src._numel != self._numel:
-                    raise RuntimeError(
-                        "Tensor.copy_ into a strided (non-contiguous) "
-                        "destination requires matching element counts; "
-                        "broadcast copy_ into a strided view is unsupported "
-                        f"(src._numel={src._numel} dst._numel={self._numel}).")
-                if self.is_complex():
-                    # The scatter kernel sees a plain float ptr; reinterpret both
-                    # as a float view with a trailing [2] (re/imag) so each complex
-                    # element's two floats land at the correct strided positions.
-                    # Mirrors _strided_copy's complex handling.
-                    _fdt = (DType.float64 if self._dtype == DType.complex128
-                            else DType.float32)
-                    _src_shape2 = tuple(src._shape) + (2,)
-                    _fsrc = Tensor(
-                        src._data_ptr, _src_shape2, contiguous_strides(_src_shape2),
-                        _fdt, src._device, src._offset * 2,
-                        device_idx=src._device_idx,
-                        base=src._base if src._base is not None else src,
-                        pinned=src._pinned)
-                    _fdst = Tensor(
-                        self._data_ptr, tuple(self._shape) + (2,),
-                        tuple(s * 2 for s in self._strides) + (1,),
-                        _fdt, self._device, self._offset * 2,
-                        device_idx=self._device_idx,
-                        base=self._base if self._base is not None else self,
-                        pinned=self._pinned)
-                    _strided_scatter(_fsrc, _fdst)
-                else:
-                    _strided_scatter(src, self)
+            staged = src.to(self._dtype) if src._dtype != self._dtype else src
+            if tuple(staged._shape) != tuple(self._shape) or not staged.is_contiguous():
+                host_buf = empty(self._shape, self._dtype, "cpu")
+                _copy_nd_cpu(staged, host_buf)
+                staged = host_buf
+            if self.is_contiguous():
+                DeviceAllocator.ensure_launch_device(self._device_idx)
+                DeviceAllocator.memcpy(self.data_ptr(), staged.data_ptr(), self._nbytes, kind=1)
                 return self
-            DeviceAllocator.memcpy(self.data_ptr(), src.data_ptr(), self._nbytes)
+            return self.copy_(staged.to(self.device))
+        if self._device_idx != src._device_idx:
+            src = src.to(self.device)
+        # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
+        # memcpy across a dtype boundary reinterprets the bits - e.g. an
+        # fp16 source written into an fp32 destination decodes the fp16
+        # bit-pairs as fp32 (≈0), and the byte counts differ (the chatterbox
+        # s3gen prompt-feat copy: fp16 src 50240 B into fp32 dst 100480 B).
+        # Cast to self's dtype first, then contiguous-pack the source so the
+        # flat copy of self._nbytes bytes is well-defined.
+        if src._dtype != self._dtype and _cast_before_a_store(src._dtype, self._dtype):
+            src = src.to(self._dtype)
+        if not (src.is_contiguous() and self.is_contiguous()
+                and src._dtype == self._dtype
+                and tuple(src._shape) == tuple(self._shape)) and not self.is_complex():
+            # Strides on either side, a dtype to convert, or a source to
+            # broadcast: one launch, the source read in place.
+            _copy_nd(src, self)
+            return self
+        if not src.is_contiguous():
+            src = src.contiguous()
+        if not self.is_contiguous():
+            # Destination is a STRIDED view, e.g. an in-place slice-assignment
+            # `buf[..., :k] = src` that the builder lowers to slice + copy_.
+            # A flat memcpy of self._nbytes would write the source CONTIGUOUSLY
+            # at self.data_ptr(), ignoring the view's strides - scattering the
+            # data to the wrong addresses. (Wan RoPE builds the rotated Q/K via
+            # an empty_like buffer + slice-copy; the flat memcpy left the buffer
+            # garbage → zero self-attn Q/K → washed-out VACE.) Scatter the
+            # contiguous src into self's strided layout via the same dedicated
+            # kernel `__setitem__` and `_fill_constant` use. R33-pure.
+            #
+            # The scatter maps flat src index i -> dst's strided position of
+            # multi-index i, so it requires equal element counts. A broadcast
+            # copy_ (src smaller than dst) into a strided view is unsupported
+            # - surface it loudly rather than silently under-writing. The old
+            # flat memcpy was already broken for that case (it read past src),
+            # so this raises no previously-working path.
+            if src._numel != self._numel:
+                raise RuntimeError(
+                    "Tensor.copy_ into a strided (non-contiguous) "
+                    "destination requires matching element counts; "
+                    "broadcast copy_ into a strided view is unsupported "
+                    f"(src._numel={src._numel} dst._numel={self._numel}).")
+            if self.is_complex():
+                # The scatter kernel sees a plain float ptr; reinterpret both
+                # as a float view with a trailing [2] (re/imag) so each complex
+                # element's two floats land at the correct strided positions.
+                # Mirrors _strided_copy's complex handling.
+                _fdt = (DType.float64 if self._dtype == DType.complex128
+                        else DType.float32)
+                _src_shape2 = tuple(src._shape) + (2,)
+                _fsrc = Tensor(
+                    src._data_ptr, _src_shape2, contiguous_strides(_src_shape2),
+                    _fdt, src._device, src._offset * 2,
+                    device_idx=src._device_idx,
+                    base=src._base if src._base is not None else src,
+                    pinned=src._pinned)
+                _fdst = Tensor(
+                    self._data_ptr, tuple(self._shape) + (2,),
+                    tuple(s * 2 for s in self._strides) + (1,),
+                    _fdt, self._device, self._offset * 2,
+                    device_idx=self._device_idx,
+                    base=self._base if self._base is not None else self,
+                    pinned=self._pinned)
+                _strided_scatter(_fsrc, _fdst)
+            else:
+                _strided_scatter(src, self)
+            return self
+        DeviceAllocator.memcpy(self.data_ptr(), src.data_ptr(), self._nbytes)
         return self
 
     def item(self):
@@ -2415,6 +2454,9 @@ def _host_cat(tensors: list, dim: int, shape: tuple, dtype: DType) -> 'Tensor':
 def cat(tensors: list, dim: int = 0) -> 'Tensor':
     """The tensors joined along `dim`; dtypes of two kinds meet in the higher one, of one kind in the first's."""
     dim, joined_shape, target_dtype = _joined(tensors, dim)
+    if len({(t._device, 0 if t._device == 'cpu' else t._device_idx) for t in tensors}) > 1:
+        places = sorted({str(t.device) for t in tensors})
+        raise RuntimeError(f"cat: every tensor is expected on one device, got {places}")
     valid = [t for t in tensors if t._numel > 0]
     if not valid:
         return empty(joined_shape, target_dtype, tensors[0]._device)
@@ -2437,9 +2479,9 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     # de-interleave slices x[..., 0::2]) fed directly reads wrong
     # addresses - layout-dependent illegal access at runtime.
     # Contiguous inputs short-circuit at zero cost.
-    tensors = [t.contiguous() for t in tensors]
     if any(t._device == 'cpu' for t in tensors):
         return _host_cat(tensors, dim, joined_shape, target_dtype)
+    tensors = [t.contiguous() for t in tensors]
     # Align devices - all tensors must be on same GPU
     target_dev = tensors[0]._device_idx
     aligned = []

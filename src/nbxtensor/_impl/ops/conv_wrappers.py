@@ -13,6 +13,7 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend import runtime as _rt
+from nbxtensor.backend.launch_grid import axis_slices, block_within, tiles_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -339,7 +340,7 @@ def conv_transpose_wrapper(
 
     output = _nt.empty((N, C_out, OH, OW), device=x_c.device, dtype=out_dtype)
     set_device(x_c)
-    BLOCK = 256
+    BLOCK = block_within(OH * OW, 256)
     grid = (N * C_out, triton.cdiv(OH * OW, BLOCK))
     conv_transpose2d_kernel[grid](
         x_c, w_c, output,
@@ -362,8 +363,8 @@ def _ct2d_imports():
     if _CT2D_IMPORTS is None:
         from nbxtensor.functional.linear import matmul
         from nbxtensor._impl.ops.conv_transpose2d import col2im1d_kernel, col2im2d_kernel
-        from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
-        _CT2D_IMPORTS = (matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile)
+        from nbxtensor._impl.ops.elementwise_launch import ew_launch_within
+        _CT2D_IMPORTS = (matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within)
     return _CT2D_IMPORTS
 
 
@@ -393,7 +394,7 @@ def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1, contract_half=False):
     """A 1-D transposed convolution (groups=1) as a single batched GEMM (`matmul`) + `col2im1d_kernel` (N=1)
     or batched `col2im2d_kernel` (N>1) via `_nbx_launcher.launch` (20-307x faster than the scatter kernel on vocoder upsamplers)."""
-    _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
+    _matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
     x_nbx = x.nbx_dtype
     w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
@@ -421,14 +422,16 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
         set_device(y)
     if N == 1:
+        grid, meta = ew_launch_within(C_out, L_out, meta)
         _nbx_launcher.launch(
-            col2im1d_kernel, ew_grid_of(C_out, per_tile(L_out)),
+            col2im1d_kernel, grid,
             y, output, C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
             TAPS=taps, **meta,
         )
     else:
+        grid, meta = ew_launch_within(N * C_out, L_out, meta)
         _nbx_launcher.launch(
-            col2im2d_kernel, ew_grid_of(N * C_out, per_tile(L_out)),
+            col2im2d_kernel, grid,
             y, output, C_out, 1, K, 1, L_in, L_out, L_out,
             1, stride, 0, padding, 1, dilation, 1, 1, 0, g, s_prime, inv_d,
             TAPS_H=1, TAPS_W=taps, **meta,
@@ -440,7 +443,7 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
 
 def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1, contract_half=False):
     """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
-    _matmul, col2im1d_kernel, col2im2d_kernel, ew_grid_of, per_tile = _ct2d_imports()
+    _matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
     x_nbx = x.nbx_dtype
     w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
@@ -470,15 +473,17 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
         set_device(y)
     if N == 1 and IH == 1 and KH == 1 and sh == 1 and ph == 0 and oph == 0 and dh == 1:
+        grid, meta = ew_launch_within(C_out, OW, meta)
         _nbx_launcher.launch(
-            col2im1d_kernel, ew_grid_of(C_out, per_tile(OW)),
+            col2im1d_kernel, grid,
             y, output, C_out, KW, IW, OW, sw, pw, dw, gw, sw_prime, inv_dw,
             TAPS=taps_w, **meta,
         )
     else:
         gh, sh_prime, inv_dh, taps_h = _col2im_congruence(sh, dh, KH)
+        grid, meta = ew_launch_within(N * C_out, hw_out, meta)
         _nbx_launcher.launch(
-            col2im2d_kernel, ew_grid_of(N * C_out, per_tile(hw_out)),
+            col2im2d_kernel, grid,
             y, output, C_out, KH, KW, IH, IW, OW, hw_out,
             sh, sw, ph, pw, dh, dw, gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
             TAPS_H=taps_h, TAPS_W=taps_w, **meta,
@@ -862,6 +867,12 @@ def conv2d_wrapper(
     if _route == "depthwise":
         if _NBX_CONV2D_TRACE:
             _log.debug(f"[CONV2D] DEPTHWISE path (g={groups})")
+        _axis, _tiles = _ts.depthwise_tiles((in_h, in_w), (out_h, out_w), (kh, kw), (stride_h, stride_w),
+                                            (pad_h, pad_w))
+        if _tiles:                           # an output taller or wider than one grid: tile by tile, as the band route
+            return _conv2d_band_streamed(
+                x_c, w_c, bias, _nt.empty((N, out_c, out_h, out_w), device=x.device, dtype=out_dtype), _axis, _tiles,
+                (stride_h, stride_w), (pad_h, pad_w), (dil_h, dil_w), groups, contract_half)
         return _depthwise_conv2d_dispatch(
             x_c, w_c, bias,
             N, in_c, in_h, in_w, out_h, out_w,
@@ -1014,8 +1025,8 @@ def _depthwise_conv2d_dispatch(
 
 
 def _conv2d_band_streamed(x_c, w_c, bias, output, axis, tiles, stride, padding, dilation, groups, contract_half=False):
-    """`conv2d_wrapper` tile by tile into `output`, the whole result: each of `tiles` (`tiling_sizes.conv2d_tiles`)
-    along `axis` runs through `conv2d_wrapper` on the inputs it reads, at the convolution's own padding, and gives its
+    """`conv2d_wrapper` tile by tile into `output`, the whole result: each of `tiles` (`tiling_sizes.conv2d_tiles`,
+    `depthwise_tiles`) along `axis` runs through `conv2d_wrapper` on the inputs it reads, at the convolution's own padding, and gives its
     outputs past the `skip` leading ones, whose windows met zeros in place of the inputs before the tile. Every output
     kept is computed on the window the uncut convolution reads. One tile's result is held at a time."""
     for o0, o1, i0, i1, skip in tiles:
@@ -1154,10 +1165,8 @@ def avg_pool2d_wrapper(
     # (141% relative error at the first diverging op of the audio
     # drift diff). Contiguous inputs short-circuit at zero cost.
     xc = x.contiguous()
-    grid = (
-        N * C,
-        triton.cdiv(oh, _POOL_BH) * triton.cdiv(ow, _POOL_BW),
-    )
+    bh, bw = tiles_within(oh, _POOL_BH, ow, _POOL_BW)
+    grid = (N * C, triton.cdiv(oh, bh) * triton.cdiv(ow, bw))
     set_device(xc)
     avg_pool2d_forward_kernel[grid](
         xc, output,
@@ -1168,7 +1177,7 @@ def avg_pool2d_wrapper(
         1, 1,  # dilation_h, dilation_w
         count_include_pad,
         0 if divisor_override is None else divisor_override,
-        BLOCK_H=_POOL_BH, BLOCK_W=_POOL_BW,
+        BLOCK_H=bh, BLOCK_W=bw,
         num_warps=4,
     )
     return output
@@ -1274,10 +1283,8 @@ def max_pool2d_wrapper(
     # Contiguous-guard: same fix as avg_pool2d_wrapper - one
     # materialization, ITS strides.
     xc = x.contiguous()
-    grid = (
-        N * C,
-        triton.cdiv(oh, _POOL_BH) * triton.cdiv(ow, _POOL_BW),
-    )
+    bh, bw = tiles_within(oh, _POOL_BH, ow, _POOL_BW)
+    grid = (N * C, triton.cdiv(oh, bh) * triton.cdiv(ow, bw))
     set_device(xc)
     max_pool2d_forward_kernel[grid](
         xc, output, indices,
@@ -1285,7 +1292,7 @@ def max_pool2d_wrapper(
         C, H, W,
         oh, ow,
         kh, kw, sh, sw, ph, pw, dh, dw,
-        BLOCK_H=_POOL_BH, BLOCK_W=_POOL_BW,
+        BLOCK_H=bh, BLOCK_W=bw,
         num_warps=4,
     )
     if return_indices:
@@ -1335,10 +1342,8 @@ def max_pool3d_with_indices_wrapper(
     indices = _nt.empty((N, C, ot, oh, ow), device=x_c.device,
                               dtype=DType.int64)
 
-    grid = (
-        N * C * ot,
-        triton.cdiv(oh, _POOL_BH) * triton.cdiv(ow, _POOL_BW),
-    )
+    bh, bw = tiles_within(oh, _POOL_BH, ow, _POOL_BW)
+    grid = (N * C * ot, triton.cdiv(oh, bh) * triton.cdiv(ow, bw))
     set_device(x_c)
     max_pool3d_forward_kernel[grid](
         x_c, output, indices,
@@ -1346,7 +1351,7 @@ def max_pool3d_with_indices_wrapper(
         C, T, H, W,
         ot, oh, ow,
         kt, kh, kw, st_, sh, sw, pt, ph, pw, dt_, dh, dw,
-        BLOCK_H=_POOL_BH, BLOCK_W=_POOL_BW,
+        BLOCK_H=bh, BLOCK_W=bw,
         num_warps=4,
     )
     return output, indices
@@ -1392,19 +1397,17 @@ def conv_depthwise2d_wrapper(x, weight, bias=None,
     OH = (IH + 2*padding[0] - dilation[0]*(KH-1) - 1) // stride[0] + 1
     OW = (IW + 2*padding[1] - dilation[1]*(KW-1) - 1) // stride[1] + 1
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
-    grid = (
-        triton.cdiv(OW, _core._BILINEAR_BX),
-        triton.cdiv(OH, _core._BILINEAR_BY),
-        N * C,
-    )
-    set_device(x.contiguous())
-    conv_depthwise2d_kernel[grid](
-        x.contiguous(), weight.contiguous(), output,
-        N, C, IH, IW, C, KH, KW, OH, OW,
-        stride[0], stride[1], padding[0], padding[1], dilation[0], dilation[1],
-        1,  # ch_mult
-        BLOCK_X=_core._BILINEAR_BX, BLOCK_Y=_core._BILINEAR_BY,
-        num_warps=4)
+    x, weight = x.contiguous(), weight.contiguous()
+    set_device(x)
+    for n, x_n, out_n in axis_slices(N, x, output, per=C):
+        grid = (triton.cdiv(OW, _core._BILINEAR_BX), triton.cdiv(OH, _core._BILINEAR_BY), n * C)
+        conv_depthwise2d_kernel[grid](
+            x_n, weight, out_n,
+            n, C, IH, IW, C, KH, KW, OH, OW,
+            stride[0], stride[1], padding[0], padding[1], dilation[0], dilation[1],
+            1,  # ch_mult
+            BLOCK_X=_core._BILINEAR_BX, BLOCK_Y=_core._BILINEAR_BY,
+            num_warps=4)
     if bias is not None:
         output = _conv_bias_inplace(output, bias)
     return output
@@ -1438,7 +1441,7 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
     out = _nt.zeros((B, L), dtype=grad_in.nbx_dtype, device=grad_in.device)
     set_device(g2)
     max_overlap = (sz // step) + 2
-    BLOCK = 256
+    BLOCK = block_within(L, 256)
     grid = (B, triton.cdiv(L, BLOCK))
     unfold_backward_1d_kernel[grid](
         g2, out, N_frames, sz, step, L,
@@ -1537,7 +1540,7 @@ def col2im_wrapper(input, output_size, kernel_size, dilation=1, padding=0, strid
     x = _core._ensure_cuda(x)
     out = _nt.empty((N, C, OH, OW), dtype=x.nbx_dtype, device=x.device)
     stride_n, stride_ckk, stride_l = x.stride()
-    BLOCK = 256
+    BLOCK = block_within(OH * OW, 256)
     grid = (N * C, triton.cdiv(OH * OW, BLOCK))
     set_device(x)
     col2im_kernel[grid](
@@ -1605,12 +1608,15 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     out_bytes = N * out_c * out_h * out_w * dtype_size(DType[out_dt])
     route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, DType[out_dt],
                              _tsz.conv2d_band_bytes(), depthwise_enabled=depthwise_enabled)
-    if route == "depthwise":
+    if route == "depthwise" and not _tsz.depthwise_tiles((in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw),
+                                                         (ph, pw))[1]:
         st.alloc("output", out_bytes, returned=True)
         return st.done(2 * N * out_c * out_h * out_w * kh * kw)
     if not out_given:
         st.alloc("output", out_bytes, returned=True)
     axis, tiles = 0, []
+    if route == "depthwise":
+        axis, tiles = _tsz.depthwise_tiles((in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw))
     if route == "band":
         axis, tiles = _tsz.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
                                         dtype_size(DType[out_dt]), _tsz.conv2d_band_bytes())

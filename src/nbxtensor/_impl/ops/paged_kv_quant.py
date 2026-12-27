@@ -28,6 +28,7 @@ from nbxtensor._impl.ops.paged_kv_fp8 import (
     paged_kv_append_step_quant_fp8_kernel,
     paged_kv_gather_quant_fp8_kernel,
 )
+from nbxtensor.backend.launch_grid import axis_spans
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend, set_device
 from nbxtensor.dtype import DType, parse_dtype
 from nbxtensor.tensor import Tensor
@@ -712,24 +713,27 @@ def paged_kv_gather_quant(
     dev = f"{_gpu_backend()}:{pool._device_idx}"
     out = _nt.empty((batch, heads, int(positions), head_dim), dtype=parse_dtype(out_dtype), device=dev)
     set_device(pool)
-    if is_int4:
-        paged_kv_gather_quant_kernel[(batch, heads, int(positions))](
-            pool, scale, zp, block_table, out, page_tokens,
-            pool.stride(0), pool.stride(1), pool.stride(2),
-            scale.stride(0), scale.stride(1), scale.stride(2),
-            block_table.stride(0),
-            out.stride(0), out.stride(1), out.stride(2),
-            GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
-        )
-    else:
-        (paged_kv_gather_quant_fp8_kernel if is_fp8 else paged_kv_gather_quant_int8_kernel)[(batch, heads, int(positions))](
-            pool, scale, block_table, out, page_tokens,
-            pool.stride(0), pool.stride(1), pool.stride(2),
-            scale.stride(0), scale.stride(1), scale.stride(2),
-            block_table.stride(0),
-            out.stride(0), out.stride(1), out.stride(2),
-            GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
-        )
+    for start, span in axis_spans(positions, step=page_tokens):          # whole pages a launch: the table's own columns
+        table, out_s = (block_table, out) if span == int(positions) else (
+            block_table.narrow(1, start // page_tokens, -(-span // page_tokens)), out.narrow(2, start, span))
+        if is_int4:
+            paged_kv_gather_quant_kernel[(batch, heads, span)](
+                pool, scale, zp, table, out_s, page_tokens,
+                pool.stride(0), pool.stride(1), pool.stride(2),
+                scale.stride(0), scale.stride(1), scale.stride(2),
+                block_table.stride(0),
+                out.stride(0), out.stride(1), out.stride(2),
+                GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
+            )
+        else:
+            (paged_kv_gather_quant_fp8_kernel if is_fp8 else paged_kv_gather_quant_int8_kernel)[(batch, heads, span)](
+                pool, scale, table, out_s, page_tokens,
+                pool.stride(0), pool.stride(1), pool.stride(2),
+                scale.stride(0), scale.stride(1), scale.stride(2),
+                block_table.stride(0),
+                out.stride(0), out.stride(1), out.stride(2),
+                GQA_GROUPS=groups, BLOCK_D=block_d, D=head_dim, num_warps=1,
+            )
     return out
 
 

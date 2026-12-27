@@ -218,6 +218,7 @@ def cat(tensors: Sequence, dim: int = 0):
         and 2 <= n <= 4
         and isinstance(ts[0], _NATIVE.NativeTensorBase)
         and "cpu" not in [t._device for t in ts]    # its native copies run between device buffers alone
+        and len({t._device_idx for t in ts}) == 1
         and _DA._interceptor is None
         and _DA._pool_enabled
         and _DA._pool_enabled_init

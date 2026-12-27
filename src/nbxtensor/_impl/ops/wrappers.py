@@ -472,16 +472,6 @@ def _ensure_cuda(t):
     return t
 
 
-def _transfer_to_device(tensor, target_device_idx: int):
-    """Transfer Tensor to a different GPU via cudaMemcpy D2D."""
-    if not hasattr(tensor, '_device_idx') or tensor._device_idx == target_device_idx:
-        return tensor
-    src = tensor.contiguous()
-    dst = _nt.empty(src._shape, src._dtype, f"{_gpu_backend()}:{target_device_idx}")
-    DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
-    return dst
-
-
 def _wider_dtype(a_dtype, b_dtype):
     """The dtype a binary element-wise op computes in: nbxtensor's one rule (`dtype.promotion.binary_result`)."""
     if a_dtype == b_dtype:
@@ -518,6 +508,9 @@ def _prepare_unary(x):
 def _spread_first_operand(a, b):
     """A scalar or 0-d first operand of a non-commutative op, spread to `b`'s shape on `b`'s device at the result
     dtype: the op then runs on two tensors and `a` keeps its place (`2.5 - t` is never computed as `t - 2.5`)."""
+    if isinstance(a, Tensor) and a._device != "cpu":
+        refuse_apart("binary", input=a, other=b)
+    set_device(b)
     dtype = _result_dtype(a, b)
     if isinstance(a, Tensor) and (a._device, getattr(a, "_device_idx", None)) == (
             b._device, getattr(b, "_device_idx", None)):
@@ -564,12 +557,20 @@ def _prepare_binary(a, b, commutative=True):
     def _number_over_0d():
         return not isinstance(a, Tensor) and isinstance(b, Tensor)
 
-    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d()):
+    def _host_0d_over_device():
+        return (
+            isinstance(a, Tensor) and a.ndim == 0 and a._device == "cpu"
+            and isinstance(b, Tensor) and b._device != "cpu"
+        )
+
+    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d() or _host_0d_over_device()):
         a = _spread_first_operand(a, b)
 
-    if _is_scalar(b) and not _number_over_0d():
-        a = a.to(_result_dtype(a, b)).contiguous()
+    if _is_scalar(b) and not _number_over_0d() and not _host_0d_over_device():
+        if isinstance(b, Tensor) and b._device != "cpu":
+            refuse_apart("binary", input=a, other=b)
         set_device(a)
+        a = a.to(_result_dtype(a, b)).contiguous()
         output = _nt.empty_like(a)
         if _dev_scalar(b):
             return a, b, output, a.numel(), None, "dev"
@@ -577,14 +578,17 @@ def _prepare_binary(a, b, commutative=True):
 
     if _is_scalar(a):
         # Swap: tensor goes to `a`, scalar goes to `b`
-        b = b.to(_result_dtype(a, b)).contiguous()
+        if isinstance(a, Tensor) and a._device != "cpu":
+            refuse_apart("binary", input=a, other=b)
         set_device(b)
+        b = b.to(_result_dtype(a, b)).contiguous()
         output = _nt.empty_like(b)
         if _dev_scalar(a):
             return b, a, output, b.numel(), None, "dev"
         return b, _to_scalar(a), output, b.numel(), None, True
 
     # --- Two-tensor path ---
+    refuse_apart("binary", input=a, other=b)
 
     # 1) Align dtypes (upcast to wider)
     common_dtype = _wider_dtype(a._dtype, b._dtype)
@@ -592,10 +596,6 @@ def _prepare_binary(a, b, commutative=True):
         a = a.to(common_dtype)
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
-
-    # 2) Align devices
-    if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
-        b = _transfer_to_device(b, a._device_idx)
 
     # 3) Broadcast shapes
     if a.shape != b.shape:
@@ -622,13 +622,12 @@ def _prepare_binary_strided(a, b):
     the RoPE lesson, 2026-09-07)."""
     if _is_scalar(a) or _is_scalar(b) or not (hasattr(a, "_dtype") and hasattr(b, "_dtype")):
         return None, a, b
+    refuse_apart("binary", input=a, other=b)
     common_dtype = _wider_dtype(a._dtype, b._dtype)
     if a._dtype != common_dtype:
         a = a.to(common_dtype)
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
-    if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
-        b = _transfer_to_device(b, a._device_idx)
     if a.shape == b.shape and a.is_contiguous() and b.is_contiguous():
         return None, a, b
     out_shape = broadcast_shapes(a.shape, b.shape) if a.shape != b.shape else tuple(a.shape)
@@ -685,18 +684,20 @@ def _prepare_comparison(a, b):
     CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`. The swap of a Python scalar `a` keeps the
     meaning of a symmetric comparison only: an ordered one (lt, le, gt, ge) mirrors itself before coming here.
     """
-    if _is_scalar(b) and not isinstance(b, Tensor):
-        a = a.contiguous()
+    if _is_scalar(b) and (not isinstance(b, Tensor) or b._device == "cpu") and isinstance(a, Tensor):
         set_device(a)
+        a = a.contiguous()
         output = _nt.empty(a.shape, DType.bool_, device=a.device)
         return a, _to_scalar(b), output, a.numel(), None, True
 
-    if _is_scalar(a) and not isinstance(a, Tensor):
+    if _is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
         # Swap: tensor goes to `a`, scalar goes to `b`
-        b = b.contiguous()
         set_device(b)
+        b = b.contiguous()
         output = _nt.empty(b.shape, DType.bool_, device=b.device)
         return b, _to_scalar(a), output, b.numel(), None, True
+
+    refuse_apart("comparison", input=a, other=b)
 
     # Align dtypes for comparison (both must be same type for the kernel)
     common_dtype = _wider_dtype(a._dtype, b._dtype)
@@ -704,10 +705,6 @@ def _prepare_comparison(a, b):
         a = a.to(common_dtype)
     if b._dtype != common_dtype:
         b = b.to(common_dtype)
-
-    # Align devices
-    if hasattr(a, '_device_idx') and hasattr(b, '_device_idx') and a._device_idx != b._device_idx:
-        b = _transfer_to_device(b, a._device_idx)
 
     # Broadcast
     if a.shape != b.shape:

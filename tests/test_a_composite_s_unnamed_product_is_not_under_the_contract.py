@@ -107,6 +107,7 @@ def test_the_wrapper_stores_conservative_when_not_told(no_native_bf16, monkeypat
     class _Op:
         def __init__(self, shape, dt):
             self.shape, self.nbx_dtype, self.device = tuple(shape), dt, "cuda:0"
+            self._device, self._device_idx = "cuda", 0
 
         def stride(self, dim=None):                         # row-major: `bmm` asks whether one matrix is spread
             steps = tuple(contiguous_strides(self.shape))

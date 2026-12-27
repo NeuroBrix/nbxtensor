@@ -9,6 +9,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import AXIS_LIMIT, axis_slices
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -240,19 +241,19 @@ def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
     grid32 = grid.to(DType.float32)
 
     BLOCK_C = min(triton.next_power_of_2(max(C, 1)), 256)
-    launch_grid = (out_spatial, triton.cdiv(C, BLOCK_C), N)
     set_device(inp32)
-    grid_sampler_2d_kernel[launch_grid](
-        inp32, grid32, out32,
-        C, H, W, out_spatial,
-        C * H * W, H * W, W, 1,
-        out_spatial * 2, 2, 1,
-        C * out_spatial, out_spatial, 1,
-        MODE=interpolation_mode,
-        PAD_BORDER=padding_mode,
-        ALIGN=1 if align_corners else 0,
-        BLOCK_C=BLOCK_C,
-    )
+    for n, inp_n, grid_n, out_n in axis_slices(N, inp32, grid32, out32):
+        grid_sampler_2d_kernel[(out_spatial, triton.cdiv(C, BLOCK_C), n)](
+            inp_n, grid_n, out_n,
+            C, H, W, out_spatial,
+            C * H * W, H * W, W, 1,
+            out_spatial * 2, 2, 1,
+            C * out_spatial, out_spatial, 1,
+            MODE=interpolation_mode,
+            PAD_BORDER=padding_mode,
+            ALIGN=1 if align_corners else 0,
+            BLOCK_C=BLOCK_C,
+        )
     return out32.to(inp._dtype) if inp._dtype != DType.float32 else out32
 
 
@@ -340,7 +341,8 @@ def upsample_nearest2d_wrapper(
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total_threads = OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
-    grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
+    # a function of the tile; along y the programs share the N * C planes, however many they are
+    grid = ew_grid_of(per_tile(total_threads), min(triton.cdiv(N * C, 4), AXIS_LIMIT))
     set_device(output)
     s_n, s_c, s_h, s_w = x.stride()
     upsample_nearest2d_kernel[grid](
@@ -351,6 +353,22 @@ def upsample_nearest2d_wrapper(
     return output
 
 
+def _by_plane(x, M: int, N: int) -> bool:
+    """Whether triu / tril runs its 2-D kernel, one plane a launch: a matrix, or planes past one grid axis of the batch
+    kernel's tiles."""
+    return x.ndim == 2 or triton.cdiv(M * N, _TRIU_MN_BS) > AXIS_LIMIT
+
+
+def _planes(x, out, size: int):
+    """(x, out) of each M x N plane, `size` elements each, of two contiguous tensors: themselves when they are one."""
+    if x.ndim == 2:
+        yield x, out
+        return
+    flat, flat_out = x.reshape(-1, size), out.reshape(-1, size)
+    for i in range(flat.shape[0]):
+        yield flat.narrow(0, i, 1), flat_out.narrow(0, i, 1)
+
+
 def triu_wrapper(x, diagonal: int = 0) :
     """Upper triangular. Wrapper from FlagGems."""
     x = x.contiguous()
@@ -358,12 +376,13 @@ def triu_wrapper(x, diagonal: int = 0) :
     assert x.ndim >= 2
     M, N = x.shape[-2:]
 
-    if x.ndim == 2:
+    if _by_plane(x, M, N):
         grid = (triton.cdiv(M, _TRIU_MBS),)
         set_device(x)
-        triu_kernel[grid](x, out, M, N, diagonal,
-                          M_BLOCK_SIZE=_TRIU_MBS, N_BLOCK_SIZE=_TRIU_NBS,
-                          num_warps=4)
+        for x_p, out_p in _planes(x, out, M * N):
+            triu_kernel[grid](x_p, out_p, M, N, diagonal,
+                              M_BLOCK_SIZE=_TRIU_MBS, N_BLOCK_SIZE=_TRIU_NBS,
+                              num_warps=4)
     else:
         batch = x.numel() // (M * N)
         B = x.reshape(batch, M * N)
@@ -385,12 +404,13 @@ def tril_wrapper(x, diagonal: int = 0) :
     assert x.ndim >= 2
     M, N = x.shape[-2:]
 
-    if x.ndim == 2:
+    if _by_plane(x, M, N):
         grid = (triton.cdiv(M, _TRIU_MBS),)
         set_device(x)
-        tril_kernel[grid](x, out, M, N, diagonal,
-                          M_BLOCK_SIZE=_TRIU_MBS, N_BLOCK_SIZE=_TRIU_NBS,
-                          num_warps=4)
+        for x_p, out_p in _planes(x, out, M * N):
+            tril_kernel[grid](x_p, out_p, M, N, diagonal,
+                              M_BLOCK_SIZE=_TRIU_MBS, N_BLOCK_SIZE=_TRIU_NBS,
+                              num_warps=4)
     else:
         batch = x.numel() // (M * N)
         B = x.reshape(batch, M * N)
@@ -653,7 +673,8 @@ def upsample_nearest3d_wrapper(
     output = _nt.empty((N, C, OD, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total_threads = OD * OH * OW
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of, per_tile
-    grid = ew_grid_of(per_tile(total_threads), triton.cdiv(N * C, 4))     # a function of the tile
+    # a function of the tile; along y the programs share the N * C planes, however many they are
+    grid = ew_grid_of(per_tile(total_threads), min(triton.cdiv(N * C, 4), AXIS_LIMIT))
     set_device(output)
     upsample_nearest3d_kernel[grid](
         output, x, N, C, OD, OH, OW, ID, IH, IW,
@@ -727,6 +748,7 @@ def repeat_interleave_self_tensor_wrapper(
     If repeats is a scalar tensor, delegates to self_int version.
     Otherwise builds index tensor and uses index_select.
     """
+    _core.refuse_apart("repeat_interleave", input=inp, repeats=repeats)
     if dim is None:
         inp = inp.flatten()
         dim = 0

@@ -9,6 +9,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -227,6 +228,8 @@ def where_wrapper(cond, x=None, y=None) :
         _core.refuse_argument("where", "self", x, "the one-argument form is nonzero(as_tuple=True), which it does not compute")
     if not isinstance(x, Tensor) and not isinstance(y, Tensor):
         _core.refuse_argument("where", "self", x, "one of its two values must be a tensor")
+    _core.refuse_apart("where", condition=cond, input=x if isinstance(x, Tensor) else None,
+                       other=y if isinstance(y, Tensor) else None)
     if not isinstance(x, Tensor):
         x, y = _beside(x, y)
     elif not isinstance(y, Tensor):
@@ -246,6 +249,11 @@ def where_wrapper(cond, x=None, y=None) :
 
 
 def masked_fill(x, mask, value: float) :
+    if isinstance(value, Tensor) and value.ndim == 0 and value._device == "cpu" and x._device != "cpu":
+        _core.refuse_apart("masked_fill", input=x, mask=mask)
+        value = value.item()
+    else:
+        _core.refuse_apart("masked_fill", input=x, mask=mask, value=value if isinstance(value, Tensor) else None)
     # Broadcast mask to match x shape
     if x.shape != mask.shape:
         out_shape = broadcast_shapes(x.shape, mask.shape)
@@ -285,6 +293,7 @@ def embedding(weight, indices, padding_idx=-1, scale_grad_by_freq=False, sparse=
     timestep arrives as fp32, and `weight_ptr + row_idx * N` in a narrower
     integer would wrap on a large table.
     """
+    _core.refuse_apart("embedding", weight=weight, indices=indices)
     if indices._dtype != DType.int64:
         indices = indices.to(DType.int64)
     indices = indices.contiguous()
@@ -321,6 +330,7 @@ def index_select_wrapper(x, dim: int, index) :
     # "pointer<fp16> and float32"). Enforce the integer contract at this single
     # choke point both modes funnel through - symmetric across triton /
     # triton_sequential (R30), and matches torch (index_select needs a Long).
+    _core.refuse_apart("index_select", input=x, index=index)
     if hasattr(index, "is_floating_point") and index.is_floating_point():
         index = index.to(DType.int64)
     # Complex tensors: the kernel copies one real value per element, so it
@@ -385,7 +395,9 @@ def index_select_wrapper(x, dim: int, index) :
         out.fill_(float("nan") if x.is_floating_point() else _mark)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
-    BLOCK_N = min(64, triton.next_power_of_2(index_len))
+    cols = min(64, triton.next_power_of_2(index_len))
+    BLOCK_N = block_within(index_len, cols)
+    BLOCK_M = max(1, BLOCK_M // (BLOCK_N // cols))       # a wider tile keeps its area
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(index_len, BLOCK_N))
     set_device(x)
     index_select_kernel[grid](
@@ -411,6 +423,7 @@ def gather_wrapper(input, dim: int, index, sparse_grad: bool = False) :
     reached through its own strides at the index's coordinates (`scatter_op.collapsed_strides`), so an index smaller
     than the input on a dim other than `dim` (aten's contract) reads exactly its positions. `sparse_grad` shapes a
     gradient, never the values gathered."""
+    _core.refuse_apart("gather", input=input, index=index)
     input = input.contiguous()
     index = index.contiguous()
     dim = dim % input.ndim
@@ -503,6 +516,7 @@ def scatter_wrapper(input, dim: int, index,
     "multiply") is refused by name: `scatter_add` and `scatter_reduce` are the operations that accumulate."""
     if reduce is not None:
         _core.refuse_argument("scatter", "reduce", reduce, "it writes; scatter_add and scatter_reduce accumulate")
+    _core.refuse_apart("scatter", input=input, index=index, src=src if isinstance(src, Tensor) else None)
     input = input.contiguous()
     if not isinstance(src, Tensor):
         import nbxtensor as _nbx_top
@@ -548,6 +562,7 @@ def scatter_wrapper(input, dim: int, index,
 def scatter_add_wrapper(input, dim: int, index,
                         src) :
     """Scatter add: out[outer][index_val][inner] += src[outer][dim][inner]. A boolean says whether any is true."""
+    _core.refuse_apart("scatter_add", input=input, index=index, src=src)
     if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         return scatter_add_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64)).to(input._dtype)
     input = input.contiguous()
@@ -602,6 +617,19 @@ def index_add_wrapper(x, dim: int, index,
     they take a whole `alpha`, as `aten::index_add`; a boolean says whether any is true. `index` holds one position per
     slice of `source` along `dim`, and `source` has x's extents on every other dim: anything else is refused, and so is
     an index of at least one element into a dimension that holds nothing (torch drops it unsaid past one dimension)."""
+    if x.ndim == 0:
+        if dim not in (-1, 0):
+            raise IndexError(f"index_add: dim {dim} of a tensor of 0 dimensions")
+        if index.ndim > 1:
+            raise IndexError(f"index_add: the index is a vector, got the shape {tuple(index.shape)}")
+        if source.ndim != 0:
+            raise RuntimeError(f"index_add along dim 0 of a tensor of shape (): {index.numel()} indices "
+                               f"take a source of shape (), got {tuple(source.shape)}")
+        if index.numel() != 1:
+            raise IndexError(f"index_add: dim 0 of a tensor of 0 dimensions takes 1 index, got {index.numel()}")
+        return index_add_wrapper(x.unsqueeze(0), 0, index.reshape(1), source.unsqueeze(0), alpha).squeeze(0)
+    if not -x.ndim <= dim < x.ndim:
+        raise IndexError(f"index_add: dim {dim} of a tensor of {x.ndim} dimensions")
     dim = dim % x.ndim
     if index.ndim > 1:
         raise IndexError(f"index_add: the index is a vector, got the shape {tuple(index.shape)}")
@@ -611,6 +639,7 @@ def index_add_wrapper(x, dim: int, index,
                            f"take a source of shape {expected}, got {tuple(source.shape)}")
     if x.shape[dim] == 0 and index.numel():
         raise IndexError(f"{INDEX_ADD_OOB}: {index.numel()} indices into dimension {dim}, which holds nothing")
+    _core.refuse_apart("index_add", input=x, index=index, source=source)
     if x._dtype == DType.bool_:
         return index_add_wrapper(x.to(DType.int64), dim, index, source.to(DType.int64), alpha).to(DType.bool_)
     if not x.is_floating_point():
@@ -725,6 +754,7 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
     if boundaries.ndim != 1:
         raise ValueError(f"bucketize: the boundaries must be one sorted vector (1-D); got shape "
                          f"{list(boundaries.shape)}")
+    _core.refuse_apart("bucketize", input=x, boundaries=boundaries)
     xc = x.contiguous()
     bc = boundaries.contiguous()
     n = 1

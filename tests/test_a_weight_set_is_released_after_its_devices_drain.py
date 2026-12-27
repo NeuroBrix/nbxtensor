@@ -68,6 +68,41 @@ def test_the_cards_are_those_of_the_arenas_and_of_every_weight_the_host_s_and_a_
 
 
 @pytest.mark.cardless
+def test_a_quantized_only_weight_set_is_released_and_its_cards_drained(driver):
+    from nbxtensor.weight_quant import QuantizedWeight
+
+    qt_dev = QuantizedTensor(_on(4), _on(4), _on(4), (4, 4))
+    weights = {"q": qt_dev}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 4), ("empty",)]
+
+    driver.clear()
+    qt_host = QuantizedTensor(_on(0, "cpu"), _on(0, "cpu"), _on(0, "cpu"), (4, 4))
+    weights = {"q": qt_host}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == []
+
+    driver.clear()
+    qw_dev = QuantizedWeight(mode="int8", data=_on(2), scale=_on(5), orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_dev}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 2), ("sync", 5), ("empty",)]
+
+    driver.clear()
+    qw_noscale = QuantizedWeight(mode="none", data=_on(3), scale=None, orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_noscale}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 3), ("empty",)]
+
+    driver.clear()
+    qw_host = QuantizedWeight(mode="int8", data=_on(0, "cpu"), scale=_on(0, "cpu"),
+                              orig_shape=(4, 4), orig_dtype=DType.float16)
+    weights = {"w": qw_host}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == []
+
+
+@pytest.mark.cardless
 def test_an_arena_without_its_card_is_an_error_and_not_a_card_skipped(driver):
     class Nameless:
         pass

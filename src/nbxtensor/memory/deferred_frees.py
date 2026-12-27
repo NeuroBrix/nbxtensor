@@ -20,13 +20,20 @@ from nbxtensor.memory.allocator import DeviceAllocator
 
 def cards_of(values: Iterable) -> set:
     """The indices of the cards whose memory `values` hold: a Tensor, a QuantizedTensor or a fused op's proxy answers by
-    its `_device` ("cpu": the host, no card) and `_device_idx`; a list or a tuple by its elements; a value without
-    memory (None, an integer, a chain's sentinel) has none. `DeviceNotNamed` for a value placed on a card without its
-    index, or holding bytes without a placement: skipped, its memory would be freed under a kernel that reads it."""
+    its `_device` ("cpu": the host, no card) and `_device_idx`, and a QuantizedWeight by its `data` and `scale`; a list
+    or a tuple by its elements; a value without memory (None, an integer, a chain's sentinel) has none. `DeviceNotNamed`
+    for a value placed on a card without its index, or holding bytes without a placement: skipped, its memory would be
+    freed under a kernel that reads it."""
+    import sys
+    qw_mod = sys.modules.get("nbxtensor.weight_quant")
+    qw_cls = getattr(qw_mod, "QuantizedWeight", None) if qw_mod is not None else None
     cards = set()
     for value in values:
         if isinstance(value, (list, tuple)):
             cards |= cards_of(value)
+            continue
+        if qw_cls is not None and isinstance(value, qw_cls):
+            cards |= cards_of((value.data, value.scale))
             continue
         placement = getattr(value, "_device", None)
         if placement == "cpu":

@@ -38,6 +38,7 @@ from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import c_compiler as _c_compiler
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend import triton_floor as _triton_floor
+from nbxtensor.backend.launch_grid import AXIS_LIMIT
 from nbxtensor._impl.ops.ew_tile import EwTile, stated_stages
 
 __all__ = [
@@ -347,6 +348,10 @@ class Driver:
     #: dispatch counts groups only and a kernel derives its own index: CUDA's `blockIdx`/`threadIdx` never form it.
     grid_item_bits: Optional[int] = None
 
+    #: The most groups the backend's documentation allows along each grid axis (x, y, z), or None when it states no
+    #: ceiling below the counters above.
+    grid_axis_limits: Optional[Tuple[int, int, int]] = None
+
     def load(self, binary: bytes, name: str, shared: int):  # pragma: no cover - interface
         raise NotImplementedError
 
@@ -545,6 +550,9 @@ class CudaDriver(ModuleDriver):
 
     _inst: Optional["CudaDriver"] = None
     backend = "cuda"
+    # The most blocks of a grid along x, y and z (CUDA Programming Guide, "Compute Capabilities", technical
+    # specification table): the driver answers a wider one CUDA_ERROR_INVALID_VALUE, without a name.
+    grid_axis_limits = (2**31 - 1, AXIS_LIMIT, AXIS_LIMIT)
     CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES = 8
     CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75
     CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76
@@ -606,15 +614,15 @@ class CudaDriver(ModuleDriver):
         self._check(self.lib.cuDriverGetVersion(ctypes.byref(v)), "cuDriverGetVersion")
         return f"{release} api {v.value}"
 
-    def _check(self, ret: int, what: str) -> None:
+    def _check(self, ret: int, what: str, of: str = "") -> None:
         """Raise a driver call's non-zero status by name, as a `faults.DeviceStatusError` carrying the call and the
-        status."""
+        status; `of` says what the call was made for (a launch: its kernel, grid and block)."""
         if ret != 0:
             from nbxtensor.backend.faults import DeviceStatusError
             msg = ctypes.c_char_p()
             self.lib.cuGetErrorString(ret, ctypes.byref(msg))
             raise DeviceStatusError(f"NeuroBrix launcher: {what} failed ({ret}: "
-                                    f"{(msg.value or b'?').decode()})", what, ret)
+                                    f"{(msg.value or b'?').decode()}){of and ': ' + of}", what, ret)
 
     def _ensure_context(self) -> None:
         ctx = ctypes.c_void_p()
@@ -719,7 +727,7 @@ class CudaDriver(ModuleDriver):
         except AttributeError:
             pc_fn = self._param_counts_fn = lambda: self._param_counts
         _CL.refuse(pc_fn, function, params, names, trailing)
-        launch_dims = _CL.dims(grid, block)
+        launch_dims = _CL.dims(grid, block, function)
         if launch_dims is None:
             return
         cache_key = (int(function.value), tuple(k for k, _ in params))
@@ -734,7 +742,8 @@ class CudaDriver(ModuleDriver):
         if mark is not None:
             mark[0].end(mark, _profile.NAMES[int(function.value)])
         if rc != 0:
-            self._check(rc, "cuLaunchKernel")
+            self._check(rc, "cuLaunchKernel",
+                        _CL.described(_CL.name_of(function), launch_dims))
 
     def prepare_launch(self, function, grid, block, shared: int, params, names=None, types=None, trailing=None,
                        **_extra):
@@ -842,11 +851,13 @@ class HipDriver(ModuleDriver):
         self._param_counts: Dict[int, Optional[int]] = {}
         self._arg_buffers: Dict[Tuple[int, tuple], tuple] = {}
 
-    def _check(self, ret: int, what: str) -> None:
+    def _check(self, ret: int, what: str, of: str = "") -> None:
+        """Raise a driver call's non-zero status by name; `of` says what the call was made for (a launch: its kernel,
+        grid and block)."""
         if ret != 0:
             msg = self.lib.hipGetErrorString(ret)
             raise RuntimeError(f"NeuroBrix launcher: {what} failed ({ret}: "
-                               f"{(msg or b'?').decode() if isinstance(msg, bytes) else msg})")
+                               f"{(msg or b'?').decode() if isinstance(msg, bytes) else msg}){of and ': ' + of}")
 
     def _attribute(self, attr: int, ordinal: Optional[int] = None) -> int:
         """Device attribute `attr` (hipDeviceGetAttribute) of the visible device `ordinal` (None: the current one)."""
@@ -933,6 +944,7 @@ class HipDriver(ModuleDriver):
         self._check(self.lib.hipModuleGetFunction(ctypes.byref(function), module, name.encode()),
                     f"hipModuleGetFunction({name})")
         self._param_counts[int(function.value)] = _hsaco_param_count(binary, name)
+        _profile.NAMES[int(function.value)] = name          # said by a launch's failure
         # A module function takes its dynamic LDS at launch up to the device's per-block maximum; there is no opt-in
         # above it (hipFuncSetAttribute takes a host stub, not a module function, and Triton's AMD launcher calls none):
         # past it the config cannot run here, as Triton's own launcher says (OutOfResources, scored inf by an autotune).
@@ -973,7 +985,8 @@ class HipDriver(ModuleDriver):
             cell.value = v
         rc = self.lib.hipModuleLaunchKernel(function, gx, gy, gz, bx, by, bz, shared, stream, arr, None)
         if rc != 0:
-            self._check(rc, "hipModuleLaunchKernel")
+            self._check(rc, "hipModuleLaunchKernel",
+                        _CL.described(_CL.name_of(function), (gx, gy, gz, bx, by, bz)))
 
 
 # ---------------------------------------------------------------------------
@@ -1000,15 +1013,21 @@ def register_driver(driver: Optional[Driver]) -> None:
     _TARGET = None          # the target is the driver's answer
 
 
-def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int]) -> Optional[str]:
+def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int],
+                 axis_limits: Optional[Tuple[int, int, int]] = None) -> Optional[str]:
     """None when `grid` groups of `block` threads fit the dispatch's counters on every axis; else the refusal naming
     the kernel, the axis and the numbers. `count_bits` bounds the group count of an axis and `item_bits` its groups x
     threads (the driver's `grid_count_bits`, `grid_item_bits`). Past either, the dispatch wraps: on Metal a launch of
     2**24 groups of 256 threads ran 0 work-items, and the autotuner timed it fastest and kept it (sum over 16 777 216
-    rows of 8, fp16, 16.3 million rows wrong, M4 Pro 2026-12-22)."""
+    rows of 8, fp16, 16.3 million rows wrong, M4 Pro 2026-12-22). `axis_limits` (the driver's `grid_axis_limits`) is the
+    ceiling its documentation gives each axis: narrower than the counter, it is compared in its place."""
     for axis in range(3):
         groups, threads = int(grid[axis]), int(block[axis])
-        if count_bits is not None and groups >= 1 << count_bits:
+        if axis_limits is not None:
+            if groups > axis_limits[axis]:
+                return (f"kernel {name!r}: grid axis {axis} has {groups} groups (grid {tuple(grid)}, block "
+                        f"{tuple(block)}); this backend allows {axis_limits[axis]} along it")
+        elif count_bits is not None and groups >= 1 << count_bits:
             return (f"kernel {name!r}: grid axis {axis} has {groups} groups; this backend's dispatch counts them in "
                     f"{count_bits} bits")
         if item_bits is not None and groups * threads >= 1 << item_bits:
@@ -1018,8 +1037,11 @@ def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: O
 
 
 def refuse_a_wide_grid(kernel, grid, block, drv: "Driver") -> None:
-    """Raise `LaunchTooWide` when `grid_refusal` refuses the launch on the driver in force (the seam's one check)."""
-    why = grid_refusal(getattr(kernel, "__name__", None) or getattr(kernel, "name", "?"), grid, block, drv.grid_count_bits, drv.grid_item_bits)
+    """Raise `LaunchTooWide` when `grid_refusal` refuses the launch of `kernel` (or of the kernel of that name) on the
+    driver in force (the seam's one check)."""
+    name = kernel if isinstance(kernel, str) else getattr(kernel, "__name__", None) or getattr(kernel, "name", "?")
+    why = grid_refusal(name, grid, block, drv.grid_count_bits, drv.grid_item_bits,
+                       getattr(drv, "grid_axis_limits", None))
     if why is not None:
         from nbxtensor.errors import LaunchTooWide
         raise LaunchTooWide(f"ZERO FALLBACK: {why}; the launch is refused, never wrapped")
@@ -2297,12 +2319,16 @@ def launch(kernel, grid, *args, **kwargs):
                         _OP_PLAN_RECORDER.append((prep, grid, args, packed_sources, native_spec))
                     if native_spec is not None and _profile.SESSION is None:
                         backend_code, fn_h, bx, by, bz, sh, tags, srcs, cvals = native_spec
-                        if backend_code == 0:
-                            _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                        elif backend_code == 1:
-                            _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
-                        else:
-                            _NATIVE.ze_launch(_ze_cmd_list(_stream()), fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, tags, srcs, cvals, args)
+                        try:
+                            if backend_code == 0:
+                                _NATIVE.cuda_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                            elif backend_code == 1:
+                                _NATIVE.hip_launch(fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, _stream(), tags, srcs, cvals, args)
+                            else:
+                                _NATIVE.ze_launch(_ze_cmd_list(_stream()), fn_h, grid[0], grid[1], grid[2], bx, by, bz, sh, tags, srcs, cvals, args)
+                        except RuntimeError as failed:
+                            raise RuntimeError(f"NeuroBrix launcher: {failed}: "
+                                               f"{_CL.described(prep.name, (*grid, *prep.block))}") from failed
                         return None
                     params = [fn(args[idx] if idx >= 0 else val) for fn, idx, val in packed_sources]
                     drv = active_driver()

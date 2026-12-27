@@ -10,6 +10,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name, kind
@@ -375,6 +376,7 @@ def prelu_wrapper(x, weight) :
 def prelu_kernel_wrapper(x, weight) :
     """aten::_prelu_kernel: x where positive, weight * x elsewhere, `weight` spread over x. Its slopes are read where they
     lie when they follow neighbouring axes (one a channel: a run of `inner` elements shares one), spread first otherwise."""
+    _core.refuse_apart("prelu", input=x, weight=weight)
     if weight._dtype != x._dtype:
         raise ValueError(f"ZERO FALLBACK: aten::prelu reads an input and slopes of one type; they are {x.nbx_dtype} and "
                          f"{weight.nbx_dtype}")
@@ -519,6 +521,16 @@ def pow_wrapper(x, exponent) :
     import math
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
+    if x_is_t and e_is_t:
+        if exponent.ndim == 0 and exponent._device == "cpu" and x._device != "cpu":
+            return pow_wrapper(x, exponent.item())
+        if x.ndim == 0 and x._device == "cpu" and exponent._device != "cpu":
+            return pow_wrapper(x.item(), exponent)
+        _core.refuse_apart("pow", input=x, exponent=exponent)
+    elif x_is_t:
+        set_device(x)
+    elif e_is_t:
+        set_device(exponent)
     if e_is_t:
         dtype = _core._result_dtype(x, exponent)
         if dtype == DType.bool_:
@@ -588,6 +600,9 @@ def clamp(x, min_val=None, max_val=None) :
     # bounds through elementwise maximum/minimum (R33-pure); scalar bounds keep
     # the fused kernel. Mixed (one tensor, one scalar) handled per side.
     if isinstance(min_val, Tensor) or isinstance(max_val, Tensor):
+        _m_min = min_val if isinstance(min_val, Tensor) and not (min_val.ndim == 0 and min_val._device == "cpu" and x._device != "cpu") else None
+        _m_max = max_val if isinstance(max_val, Tensor) and not (max_val.ndim == 0 and max_val._device == "cpu" and x._device != "cpu") else None
+        _core.refuse_apart("clamp", input=x, min=_m_min, max=_m_max)
         out = x
         if min_val is not None:
             out = (maximum_wrapper(out, min_val) if isinstance(min_val, Tensor)
@@ -657,11 +672,18 @@ def _int_operands(a, b, dtype):
     result `dtype` (a number placed at it, its low bits kept as torch keeps them), on one device, broadcast and
     contiguous; and the output."""
     import numpy as np
+    if isinstance(a, Tensor) and isinstance(b, Tensor):
+        if a.ndim == 0 and a._device == "cpu" and b._device != "cpu":
+            a = a.item()
+        elif b.ndim == 0 and b._device == "cpu" and a._device != "cpu":
+            b = b.item()
+        else:
+            _core.refuse_apart("integer_op", input=a, other=b)
+    home = a if isinstance(a, Tensor) else b
+    set_device(home)
     a, b = (x if isinstance(x, Tensor) else Tensor.from_numpy(
-        np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)))
+        np.array(_nt._number_for(dtype, x, "operand"), dtype=np.dtype(dtype.name)), device=home.device)
             for x in (a, b))
-    if hasattr(a, "_device_idx") and hasattr(b, "_device_idx") and a._device_idx != b._device_idx:
-        b = _core._transfer_to_device(b, a._device_idx)
     a, b = (x.to(dtype) for x in (a, b))
     shape = broadcast_shapes(a.shape, b.shape)
     a, b = (x.expand(shape).contiguous() if tuple(x.shape) != tuple(shape) else x.contiguous() for x in (a, b))
@@ -745,16 +767,13 @@ def add(a, b, alpha: float = 1.0) :
             and a.ndim >= 1 and b.ndim == 1
             and a.shape[-1] == b.shape[0]
             and a.is_contiguous()):
+        _core.refuse_apart("add", input=a, other=b)
         # Dtype align (mirror _prepare_binary).
         common_dtype = _core._wider_dtype(a._dtype, b._dtype)
         if a._dtype != common_dtype:
             a = a.to(common_dtype)
         if b._dtype != common_dtype:
             b = b.to(common_dtype)
-        # Device align.
-        if (hasattr(a, '_device_idx') and hasattr(b, '_device_idx')
-                and a._device_idx != b._device_idx):
-            b = _core._transfer_to_device(b, a._device_idx)
         n = a.numel()
         feat_dim = b.shape[0]
         output = _nt.empty_like(a)
@@ -823,11 +842,9 @@ def add_inplace_nbx(target, other, alpha: float = 1.0):
     # kernels. Fall back to the standard non-in-place `add` when
     # target is not contiguous (handles strided views correctly via
     # `_prepare_binary` + `expand+contiguous`).
+    _core.refuse_apart("add_", input=target, other=other)
     if not target.is_contiguous():
         return add(target, other, alpha=alpha)
-    if hasattr(target, '_device_idx') and hasattr(other, '_device_idx') \
-            and target._device_idx != other._device_idx:
-        other = _core._transfer_to_device(other, target._device_idx)
     # Dtype alignment. In-place semantics require writing into target's
     # buffer, so target's dtype is the result dtype. If `other` is at a
     # different precision, cast it (the cast allocates a transient sized
@@ -1022,9 +1039,20 @@ def minimum_wrapper(a, b) :
 # COMPARISON WRAPPERS
 # ===========================================================================
 
+def _mirror_ordered_comparison(a, b) -> bool:
+    """True when `a` is a Python or host 0-d scalar and `b` is a tensor on a device: flipping `s <op> t` to `t <rev> s`
+    keeps operand order without recursing when both sides are host 0-d."""
+    return (
+        _core._is_scalar(a)
+        and (not isinstance(a, Tensor) or a._device == "cpu")
+        and isinstance(b, Tensor)
+        and b._device != "cpu"
+    )
+
+
 def gt(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return lt(b, a)   # a Python scalar first keeps its side: `s > t` is `t < s`
+    if _mirror_ordered_comparison(a, b):
+        return lt(b, a)   # a Python or host 0-d scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         gt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1034,8 +1062,8 @@ def gt(a, b) :
 
 
 def ge(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return le(b, a)   # a Python scalar first keeps its side: `s >= t` is `t <= s`
+    if _mirror_ordered_comparison(a, b):
+        return le(b, a)   # a Python or host 0-d scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ge_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1045,8 +1073,8 @@ def ge(a, b) :
 
 
 def lt(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return gt(b, a)   # a Python scalar first keeps its side: `s < t` is `t > s`
+    if _mirror_ordered_comparison(a, b):
+        return gt(b, a)   # a Python or host 0-d scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         lt_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1115,19 +1143,22 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
     - a handful of microseconds on CPU. No torch imports.
     """
     import numpy as np
+    for name, val in (("elements", elements), ("test_elements", test_elements)):
+        if not isinstance(val, Tensor):
+            raise TypeError(f"isin: {name} must be a Tensor, got {type(val).__name__}")
+    if elements._device != test_elements._device or elements._device_idx != test_elements._device_idx:
+        _core.refuse_apart("isin", elements=elements, test_elements=test_elements)
+    if elements._device == "cpu":
+        out_np = np.isin(elements.contiguous().numpy(), test_elements.contiguous().numpy(),
+                         assume_unique=bool(assume_unique), invert=bool(invert))
+        return Tensor.from_numpy(out_np.astype(np.bool_), device="cpu")
+    set_device(elements)
     elements_np = _core._nbx_to_numpy(elements.contiguous())
     test_np = _core._nbx_to_numpy(test_elements.contiguous())
     out_np = np.isin(elements_np, test_np,
                      assume_unique=bool(assume_unique),
                      invert=bool(invert))
-    # isin is a boolean membership predicate - return a true bool_ Tensor so
-    # downstream bool-aware ops recognise it. Staging through uint8 (the earlier
-    # workaround) lost the bool-ness: bitwise_not's `nbx_dtype == bool_` guard
-    # then missed and did a raw byte complement (~0 -> 255) instead of the LOGICAL
-    # NOT, which corrupted the openaudio DualAR attention mask (op #46 of the slow
-    # backbone, first triton-vs-sequential divergence). from_numpy handles |b1
-    # cleanly now (verified empirically), so the uint8 staging is no longer needed.
-    return Tensor.from_numpy(out_np.astype(np.bool_))
+    return Tensor.from_numpy(out_np.astype(np.bool_), device=elements.device)
 
 
 def invoke_silu_and_mul(input_tensor, M, N):
@@ -1396,8 +1427,8 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 # ===========================================================================
 
 def le(a, b) :
-    if _core._is_scalar(a) and not isinstance(a, Tensor) and isinstance(b, Tensor):
-        return ge(b, a)   # a Python scalar first keeps its side: `s <= t` is `t >= s`
+    if _mirror_ordered_comparison(a, b):
+        return ge(b, a)   # a Python or host 0-d scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
         le_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1498,6 +1529,7 @@ def threshold_wrapper(x, threshold: float, value: float) :
 def addcdiv_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * (tensor1 / tensor2)"""
+    _core.refuse_apart("addcdiv", input=input, tensor1=tensor1, tensor2=tensor2)
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
     output = _nt.empty_like(input)
     set_device(input)
@@ -1510,6 +1542,7 @@ def addcdiv_wrapper(input, tensor1,
 def addcmul_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
     """result = input + value * tensor1 * tensor2"""
+    _core.refuse_apart("addcmul", input=input, tensor1=tensor1, tensor2=tensor2)
     input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
     output = _nt.empty_like(input)
     set_device(input)
@@ -1612,6 +1645,11 @@ def logical_not_wrapper(x) :
 
 def lerp_wrapper(input, end, weight) :
     """Linear interpolation: numerically stable two-branch formula."""
+    if isinstance(weight, Tensor) and weight.ndim == 0 and weight._device == "cpu" and input._device != "cpu":
+        _core.refuse_apart("lerp", input=input, end=end)
+        weight = float(weight.item())
+    else:
+        _core.refuse_apart("lerp", input=input, end=end, weight=weight if isinstance(weight, Tensor) else None)
     input, end = input.contiguous(), end.contiguous()
     output = _nt.empty_like(input)
     if isinstance(weight, Tensor):
@@ -1737,6 +1775,12 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
     """aten::bincount on the host (the input is a small 1-D integer tensor). Counts are int64; with `weights`, the sum
     of each bin's weights, in float32 for float32 weights and float64 for any other, as ATen's."""
     import numpy as np
+    if x.ndim != 1:
+        raise RuntimeError("bincount only supports 1-d non-negative integral inputs.")
+    if x.is_floating_point() or x.is_complex() or x.nbx_dtype == DType.bool_:
+        raise NotImplementedError(f"bincount: not implemented for {x.nbx_dtype.name}")
+    if weights is not None and (x._device != weights._device or x._device_idx != weights._device_idx):
+        _core.refuse_apart("bincount", input=x, weights=weights)
     arr = np.asarray(x.contiguous().numpy()).astype(np.int64)
     if weights is None:
         counts = np.bincount(arr, minlength=int(minlength)).astype(np.int64)
@@ -1744,6 +1788,8 @@ def bincount_wrapper(x, weights=None, minlength: int = 0):
         w = np.asarray(weights.contiguous().numpy())
         counts = np.bincount(arr, weights=w, minlength=int(minlength)).astype(
             np.float32 if weights.nbx_dtype == DType.float32 else np.float64)
+    if x._device == "cpu":
+        return Tensor.from_numpy(counts, device="cpu")
     DeviceAllocator.set_device(x._device_idx)
     return Tensor.from_numpy(counts)
 
@@ -1938,6 +1984,7 @@ def addr_wrapper(input, vec1, vec2,
         raise ValueError(f"addr: {tuple(vec1.shape)} by {tuple(vec2.shape)}: the outer product takes two vectors")
     M, N = vec1.shape[0], vec2.shape[0]
     _la._refuse_another_bias("addr", input.shape, (M, N))
+    _core.refuse_apart("addr", input=input, vec1=vec1, vec2=vec2)
     if input._dtype == DType.bool_:
         return addr_wrapper(*(t.to(DType.int64) for t in (input, vec1, vec2)), beta, alpha).to(DType.bool_)
     input, vec1, vec2 = input.contiguous(), vec1.contiguous(), vec2.contiguous()
@@ -1948,7 +1995,9 @@ def addr_wrapper(input, vec1, vec2,
     bias_strides = (0,) * (2 - input.ndim) + tuple(
         input.stride(d) if input.shape[d] > 1 else 0 for d in range(input.ndim))
     BLOCK_M = min(32, triton.next_power_of_2(M))
-    BLOCK_N = min(32, triton.next_power_of_2(N))
+    cols = min(32, triton.next_power_of_2(N))
+    BLOCK_N = block_within(N, cols)
+    BLOCK_M = max(1, BLOCK_M // (BLOCK_N // cols))       # a wider tile keeps its area
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
     set_device(input)
     addr_kernel[grid](
@@ -1968,116 +2017,84 @@ def clamp_min_wrapper(x, min_val) :
     return _flat_unary(x, clamp_min_forward_kernel, None, _core._number(x, min_val))
 
 
-# Bounds for the two-stage top-k, measured on sm_70. See the comment at
-# the chunk-widening loop in topk_wrapper for the numbers behind them.
-_TOPK_MERGE_TILE_TARGET = 2048   # widen chunks to keep the merge tile here
-_TOPK_MERGE_TILE_MAX = 8192      # past this, refuse rather than stall
-_TOPK_CHUNK_MAX = 8192           # stage-1 window still flat at this width
+# Maximum per-chunk width for iterative top-k selection (stage 1 and hierarchical stage 2).
+# Stage 2 merges candidates with the same iterative selection kernel in levels of at most
+# _TOPK_CHUNK_MAX, so compile time stays flat regardless of k or vocabulary width.
+_TOPK_CHUNK_MAX = 8192
 
 
 def topk_wrapper(x, k: int, dim: int = -1,
                  largest: bool = True, sorted: bool = True):
-    """Top-k via 2-stage Triton pipeline. Stage 1: per-chunk top-k. Stage 2: merge via bitonic sort.
-    Triton kernels + Tensor allocation."""
+    """Top-k via iterative-selection Triton kernels (stage 1 per-chunk + hierarchical stage 2 merge)."""
     from nbxtensor._impl.ops.topk import topk_stage1_kernel, topk_stage2_kernel
-    import math as _math
 
     if dim < 0:
         dim = dim + x.ndim
     assert dim == x.ndim - 1, "topk currently supports last dim only"
 
-    if _core._is_whole(x):
-        # whole numbers go through the radix sort, which orders them by their bits: the kernels below compare in fp32
+    topk_n = x.shape[dim]
+    if k < 0 or k > topk_n:
+        raise RuntimeError(f"topk: selected index k={k} out of range for dimension of size {topk_n}")
+
+    out_shape = x.shape[:-1] + (k,)
+    if k == 0 or x.numel() == 0:
+        return (_nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype),
+                _nt.empty(out_shape, device=x.device, dtype=DType.int64))
+
+    if _core._is_whole(x) or k > _TOPK_CHUNK_MAX // 2:
+        # Whole numbers go through radix sort (bitwise exact; topk kernels compare in fp32).
+        # Very large k (> _TOPK_CHUNK_MAX // 2) cannot be shrunk by hierarchical merge chunks
+        # of width _TOPK_CHUNK_MAX (2 * k > _TOPK_CHUNK_MAX) and is faster via O(N) radix sort.
         values, indices = sort_wrapper(x, dim, descending=largest)
         return values.narrow(dim, 0, k).contiguous(), indices.narrow(dim, 0, k).contiguous()
 
-    # The kernels read the input in its own dtype (`_get_finfo_val` has the fp16, bf16 and fp32 limits) and compare
-    # in float32: a float32 input is never narrowed (rounded through float16 it lost its values, past 65504 became
-    # inf, and values float16 cannot tell apart ranked by chance).
     descending = largest
-    topk_n = x.shape[dim]
     batch_size = x.numel() // topk_n
 
-    # Heuristic chunk size
-    if topk_n < 1024:
-        chunk_size = 256
-    else:
-        chunk_size = 1024
+    # Heuristic chunk size for stage 1: keep chunks small for SM parallelism and ensure
+    # chunk_size >= 2 * k when multiple chunks are needed so stage 1 strictly shrinks candidates.
+    chunk_size = 256 if topk_n < 1024 else 1024
     if chunk_size < k:
         chunk_size = triton.next_power_of_2(k)
-
-    # Keep the stage-2 merge tile small.
-    #
-    # Stage 2 sorts next_power_of_2(chunk_num * k) elements inside ONE
-    # Triton program, fully unrolled over log2(tile) bitonic stages, so
-    # its FIRST-COMPILE cost explodes with the tile: measured on sm_70,
-    # 2048 -> 15 s, 4096 -> 48 s, 8192 -> over 150 s, and 16384 did not
-    # finish in the budget. That cost is paid once per (k, N, tile)
-    # triple and then cached, but it lands on the first token of a
-    # request, where minutes of apparent hang is indistinguishable from
-    # a deadlock. Qwen2's 152k vocabulary with top_k=64 sat squarely in
-    # that hole.
-    #
-    # Widening the chunk trades the merge tile for stage-1 work, which
-    # is a k-iteration reduction rather than a sort - measured flat at
-    # 1.1 s up to CHUNK 8192. Partitioning does not change the answer:
-    # the top-k of the per-chunk top-k's IS the global top-k for any
-    # partition. Only the index chosen among exactly-tied values can
-    # move, so this is a FLOATING-class change, not an EXACT one.
-    while (chunk_size < _TOPK_CHUNK_MAX
-           and triton.cdiv(topk_n, chunk_size) * k > _TOPK_MERGE_TILE_TARGET):
-        chunk_size *= 2
+    if topk_n > chunk_size and chunk_size < 2 * k:
+        chunk_size = min(_TOPK_CHUNK_MAX, triton.next_power_of_2(2 * k))
 
     chunk_num = triton.cdiv(topk_n, chunk_size)
 
-    if chunk_num > 1 and chunk_num * k > _TOPK_MERGE_TILE_MAX:
-        raise ValueError(
-            f"topk: k={k} over {topk_n} elements needs a merge tile of "
-            f"{triton.next_power_of_2(chunk_num * k)} even at the widest "
-            f"chunk ({_TOPK_CHUNK_MAX}), past the {_TOPK_MERGE_TILE_MAX} "
-            f"bound where the bitonic merge's first-compile cost runs to "
-            f"minutes. Reduce k, or extend topk with a hierarchical "
-            f"reduction stage.")
-
-    # Stage 1 buffers
+    # Stage 1: per-chunk top-k (iterative selection -> already sorted in requested order).
     s1_vals = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=x.nbx_dtype)
     s1_idxs = _nt.empty(batch_size * chunk_num * k, device=x.device, dtype=DType.int64)
-
-    # Stage 1: per-chunk top-k (iterative argmax → already sorted descending
-    # for largest=True).
     set_device(s1_vals)
     topk_stage1_kernel[batch_size, chunk_num](
         s1_vals, s1_idxs, x.contiguous(),
         k, topk_n, chunk_size, descending)
 
-    out_shape = x.shape[:-1] + (k,)
-
-    # Single-chunk fast path: stage 1 already produces the correct top-k in
-    # sorted order, so stage 2's bitonic merge is redundant. Skipping it also
-    # avoids a kernel bug where the BLOCK=next_pow2(k) padding corrupts the
-    # last entries for power-of-2-misaligned k (e.g. k=6 → BLOCK=8, with
-    # DeepSeek-MoE's 64-expert softmax the 2 pad slots leaked near-zero
-    # garbage into the real top-k, producing negative scores for slots 5–6
-    # and a 28× routed-MoE magnitude collapse). Also saves one kernel launch
-    # for every MoE model whose num_experts ≤ chunk_size.
     if chunk_num == 1:
-        s1_vals = s1_vals.reshape(out_shape)
-        s1_idxs = s1_idxs.reshape(out_shape)
-        return s1_vals, s1_idxs
+        return s1_vals.reshape(out_shape), s1_idxs.reshape(out_shape)
 
-    # Stage 2 buffers
-    s2_vals = _nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype)
-    s2_idxs = _nt.empty(out_shape, device=x.device, dtype=DType.int64)
+    # Stage 2: hierarchical iterative-selection merge carrying true int64 indices.
+    cur_vals, cur_idxs, cur_n = s1_vals, s1_idxs, chunk_num * k
+    merge_chunk = min(_TOPK_CHUNK_MAX, max(2048, triton.next_power_of_2(2 * k)))
+    while True:
+        if cur_n <= merge_chunk:
+            block_size = triton.next_power_of_2(cur_n)
+            out_vals = _nt.empty(out_shape, device=x.device, dtype=x.nbx_dtype)
+            out_idxs = _nt.empty(out_shape, device=x.device, dtype=DType.int64)
+            set_device(out_vals)
+            topk_stage2_kernel[batch_size, 1](
+                out_vals, out_idxs, cur_vals, cur_idxs,
+                k, cur_n, block_size, descending)
+            return out_vals, out_idxs
 
-    # Stage 2: merge chunks via bitonic sort
-    stage2_n = chunk_num * k
-    BLOCK = triton.next_power_of_2(stage2_n)
-    set_device(s2_vals)
-    topk_stage2_kernel[batch_size,](
-        s2_vals, s2_idxs, s1_vals, s1_idxs,
-        dim, k, stage2_n, BLOCK, descending)
-
-    return s2_vals, s2_idxs
+        merge_chunks = triton.cdiv(cur_n, merge_chunk)
+        next_n = merge_chunks * k
+        next_vals = _nt.empty(batch_size * next_n, device=x.device, dtype=x.nbx_dtype)
+        next_idxs = _nt.empty(batch_size * next_n, device=x.device, dtype=DType.int64)
+        set_device(next_vals)
+        topk_stage2_kernel[batch_size, merge_chunks](
+            next_vals, next_idxs, cur_vals, cur_idxs,
+            k, cur_n, merge_chunk, descending)
+        cur_vals, cur_idxs, cur_n = next_vals, next_idxs, next_n
 
 
 def trace_wrapper(x) :
@@ -2306,6 +2323,7 @@ def complex_wrapper(real, imag) :
     Builds the NBX complex64 representation: stack real/imag on a new last dim
     → [..,N,2] → reinterpret as complex64 [..,N] (Tensor.view_as_complex).
     R33-pure (cat + view; no torch)."""
+    _core.refuse_apart("complex", real=real, imag=imag)
     real = _core._ensure_cuda(real)
     imag = _core._ensure_cuda(imag)
     part = DType.float64 if DType.float64 in (real.nbx_dtype, imag.nbx_dtype) else DType.float32

@@ -1032,13 +1032,17 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     x, w = conv_dtypes(x, w)
     out = conv_out_dtype(x, compute, graph, contract_half)
     route = conv2d_route(N, in_c, out_c, out_h, out_w, dh, dw, groups, out, band_bytes, depthwise_enabled)
+    axis, tiles = 0, []
     if route == "depthwise":
+        axis, tiles = _ts.depthwise_tiles((in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw))
+    if route == "depthwise" and not tiles:
         iw_k, ow_k = conv_width_key(in_h, out_h, in_w, out_w, kw, sw, pw, 1)
         return [(DEPTHWISE, (in_c, in_h, iw_k, out_h, ow_k, kh, kw, sh, sw, ph, pw, x == F16,
                              key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
     if route == "band":
         axis, tiles = _ts.conv2d_tiles(N, out_c, (in_h, in_w), (out_h, out_w), (kh, kw), (sh, sw), (ph, pw), (dh, dw),
                                        dtype_size(out), band_bytes)
+    if tiles:
         launches: List[Launch] = []
         for ih, iw in dict.fromkeys((i1 - i0, in_w) if axis == 2 else (in_h, i1 - i0)
                                     for _o0, _o1, i0, i1, _skip in tiles):
@@ -1046,8 +1050,7 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
                                      groups, x, w, compute, band_bytes, depthwise_enabled, unit, graph, contract_half):
                 if l not in launches:
                     launches.append(l)
-        if tiles:
-            return launches
+        return launches
     if matrix_unit_conv_operands(x, w, N * out_h * out_w, out_c // max(1, groups), kh, kw, unit) is not None:  # on the matrix unit: no key
         return []
     iw_k, ow_k = conv2d_width_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, sw, pw, dw, groups, x, w, unit)

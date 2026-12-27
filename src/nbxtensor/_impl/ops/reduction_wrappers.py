@@ -9,6 +9,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import AXIS_LIMIT, axis_spans
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -540,10 +541,13 @@ def argmin_wrapper(x, dim=None, keepdim=False) :
         _amin_bm, _amin_cap, _amin_warps = _argmin_tile()
         BLOCK_N = min(_amin_cap, triton.next_power_of_2(N))
         BLOCK_M = _amin_bm
-        grid = (triton.cdiv(M, BLOCK_M), K)
         set_device(x)
-        argmin_kernel[grid](x, out_index, M, N, K, BLOCK_M, BLOCK_N,
-                            num_warps=_amin_warps)
+        for k0, span in axis_spans(K):
+            # the kernel walks [M, N, K] from its two addresses: moved by k0 with K unchanged, program k reads k0 + k
+            x_k, out_k = (x, out_index) if span == K else (t.reshape(-1).narrow(0, k0, t.numel() - k0)
+                                                           for t in (x, out_index))
+            argmin_kernel[(triton.cdiv(M, BLOCK_M), span)](x_k, out_k, M, N, K, BLOCK_M, BLOCK_N,
+                                                           num_warps=_amin_warps)
         return out_index
 
 
@@ -926,6 +930,7 @@ def scatter_reduce_wrapper(input, dim: int, index,
     A boolean is reduced as the whole numbers 0 and 1."""
     if reduce not in _SCATTER_REDUCE_KERNELS:
         raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, amax, amin are)")
+    _core.refuse_apart("scatter_reduce", input=input, index=index, src=src)
     if input._dtype in (DType.bool_, DType.uint8, DType.int8, DType.int16):   # no atomic under 32 bits
         wide = scatter_reduce_wrapper(input.to(DType.int64), dim, index, src.to(DType.int64), reduce, include_self)
         return wide.to(input._dtype)

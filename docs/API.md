@@ -2102,6 +2102,9 @@ def conv3d_chunk_lengths(frames: int, frame_bytes: int)
     # The distinct lengths, in output frames, of the chunks a chunked conv3d runs
 def conv2d_tiles(N: int, out_c: int, in_hw: Sequence[int], out_hw: Sequence[int], kernel: Sequence[int], stride: Sequence[int], padding: Sequence[int], dilation: Sequence[int], out_bytes: int, band_bytes: int)
     # (axis, tiles) of a convolution whose output is over `band_bytes`: cut in height, or in width when one output row is over it; each tile (o0, o1, i0, i1, skip). (0, []) when no cut makes a smaller tile.
+DEPTHWISE_MIN_TILE: Tuple[int, int]  # (rows, columns) of the smallest tile the depthwise kernel is compiled for
+def depthwise_tiles(in_hw: Sequence[int], out_hw: Sequence[int], kernel: Sequence[int], stride: Sequence[int], padding: Sequence[int])
+    # (axis, tiles) of a depthwise convolution whose output is taller or wider than one launch's grid covers, as conv2d_tiles. (0, []) when one launch covers it.
 def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: int, tile_factor: int)
     # The bands of the op-level tiled conv (real halo)
 def tiled_conv2d_band_bytes(x_shape: Sequence[int], w_shape: Sequence[int], stride, padding, dilation, tile_factor: int, in_bytes: int, out_bytes: int)
@@ -2621,10 +2624,24 @@ def output_tolerance(dtype: str, name: str, label: str) -> float
 
 ```python
 def refuse(param_counts, function, params, names, trailing) -> None   # the live launch's refusals, by name
-def dims(grid, block) -> Optional[tuple]      # (gx, gy, gz, bx, by, bz); None for an empty grid
+def dims(grid, block, function=None) -> Optional[tuple]   # (gx, gy, gz, bx, by, bz); None for an empty grid; LaunchTooWide past CUDA's per-axis ceiling
+def name_of(function) -> str                  # the kernel a loaded function handle runs, "?" when none was noted
+def described(name, launch_dims) -> str       # "kernel 'k', grid (...), block (...)": what a failed launch says
 def cells(kinds) -> (storage, pointer_array)  # one C cell per parameter kind, the array over them
 class BoundCudaLaunch                         # .run(stream): one cuLaunchKernel over its own cells
 def prepare(launch, check, param_counts, function, grid, block, shared, params, trailing) -> Optional[BoundCudaLaunch]
+```
+
+### `nbxtensor.backend.launch_grid`: the per-axis ceiling of a launch grid, and the cuts that keep a shape under it
+
+CUDA launches at most 65535 blocks along grid axes 1 and 2. Under the ceiling each function gives back what it was given.
+
+```python
+AXIS_LIMIT = 65535
+def axis_spans(extent, per=1, step=1) -> Iterator[(start, length)]      # the launches covering `extent` items of `per` blocks, cut at multiples of `step`
+def axis_slices(extent, *tensors, per=1, dim=0) -> Iterator[(length, *tensors)]   # the same, with the tensors narrowed along `dim`
+def block_within(extent, block) -> int        # the tile, doubled until its blocks fit one axis
+def tiles_within(rows, block_rows, cols, block_cols) -> (block_rows, block_cols)   # the same for 2-D tiles numbered along one axis
 ```
 
 ### `nbxtensor.backend.launcher_contract`: the contract a launch driver meets (BACKENDS.md section 1)
@@ -4008,8 +4025,8 @@ def bind_target(compile_target) -> None               # the target stated withou
 def prewarm_compiler() -> None                          # Triton's cache key (triton_key, ~1.3 s) computed in a daemon thread while the caller loads
 def multiprocessor_count() -> Optional[int]
     # The executing device's multiprocessor count (SMs on CUDA, compute units on HIP, GPU cores on Metal), or None
-def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int]) -> Optional[str]
-    # None when `grid` groups of `block` threads fit the dispatch's counters on every axis; else the refusal naming
+def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int], axis_limits=None) -> Optional[str]
+    # None when `grid` groups of `block` threads fit the dispatch's counters and the driver's `axis_limits` on every axis; else the refusal naming
     # the kernel, the axis and the numbers
 def refuse_a_wide_grid(kernel, grid, block, drv: 'Driver') -> None
     # Raise `LaunchTooWide` when `grid_refusal` refuses the launch on the driver in force (the seam's one check)

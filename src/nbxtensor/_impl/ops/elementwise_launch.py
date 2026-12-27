@@ -144,6 +144,18 @@ def ew_grid_of(*axes):
     return grid
 
 
+def ew_launch_within(rows: int, n: int, meta: dict):
+    """(grid, meta) of a launch of `rows` programs along x, each walking `n` items a class tile at a time along y: the
+    class's own (`ew_grid_of`, `meta`) while its tiles fit the axis (`launch_grid.AXIS_LIMIT`), else the class's tile
+    doubled until they do, a plain tile of the launch and no longer the class's."""
+    from nbxtensor.backend.launch_grid import block_within
+    tile = int(meta["BLOCK_SIZE"])
+    block = block_within(n, tile)
+    if block == tile:
+        return ew_grid_of(rows, per_tile(n)), meta
+    return (int(rows), triton.cdiv(int(n), block)), {"BLOCK_SIZE": block, "num_warps": int(meta["num_warps"])}
+
+
 def ew_grid(n_elements: int, meta: dict = None):
     """The 1-D grid of an element-wise launch, as a function of its tile (`ew_grid_of`)."""
     return ew_grid_of(per_tile(n_elements))
