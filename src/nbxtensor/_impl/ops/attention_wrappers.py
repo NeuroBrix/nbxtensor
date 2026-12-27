@@ -486,6 +486,15 @@ def _validate_attn_mask_dtype(dt: DType) -> None:
         )
 
 
+def _entries_held(shape, strides) -> int:
+    """The entries a view holds: a broadcast (stride-0) axis holds one."""
+    held = 1
+    for size, stride in zip(shape, strides):
+        if not (int(size) > 1 and int(stride) == 0):
+            held *= int(size)
+    return held
+
+
 def _compact_mask(attn_mask):
     """`attn_mask` with every broadcast (stride-0) axis narrowed to its one entry: the entries it really holds."""
     for axis, (size, stride) in enumerate(zip(tuple(attn_mask.shape), attn_mask.stride())):
@@ -527,19 +536,26 @@ def _prepare_attn_mask(attn_mask, bias_dtype: DType):
 _FLASH_TILE_ROWS = 128      # the tallest query tile of the flash kernels: a slice of whole tiles keeps each row's tile
 
 
-def _flash_bias_rows(attn_mask, bias_dtype: DType, device_idx) -> int:
+def _bias_slice_rows(shape, strides, bias_dtype: DType, budget_bytes: int) -> int:
     """Query rows a flash launch takes when its boolean [B, H, Tq, Tk] mask is converted by slices, 0 when it is
     converted whole. Sliced where the mask has a row per query and its bias passes the bytes the math route may hold in
-    scores (`tiling_sizes.sdpa_scores_bound`); two slices' biases live at once (the next is made while the last one is
-    still bound), so each takes half of them."""
-    Tq = int(attn_mask.shape[2])
-    if not _mask_has_rows(attn_mask):
+    scores (`tiling_sizes.sdpa_scores_bound` of the device's budget); two slices' biases live at once (the next is made
+    while the last one is still bound), so each takes half of them. The wrapper cuts with it, `flash_attention_cost`
+    prices with it."""
+    Tq = int(shape[2])
+    if Tq <= 1 or int(strides[2]) == 0:
         return 0
-    row_bytes = _compact_mask(attn_mask).numel() // Tq * dtype_size(bias_dtype)
-    bound = _ts.sdpa_scores_bound(_sdpa_math_scores_budget_bytes_for(device_idx), False)
+    row_bytes = _entries_held(shape, strides) // Tq * dtype_size(bias_dtype)
+    bound = _ts.sdpa_scores_bound(budget_bytes, False)
     if Tq * row_bytes <= bound:
         return 0
     return max(bound // 2 // row_bytes // _FLASH_TILE_ROWS, 1) * _FLASH_TILE_ROWS
+
+
+def _flash_bias_rows(attn_mask, bias_dtype: DType, device_idx) -> int:
+    """`_bias_slice_rows` of a mask on the device that runs it."""
+    return _bias_slice_rows(tuple(attn_mask.shape), attn_mask.stride(), bias_dtype,
+                            _sdpa_math_scores_budget_bytes_for(device_idx))
 
 
 def _flash_slices(rows: int, q, bias, *outputs):
@@ -1685,7 +1701,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                           split=_mu_flash[0] == "split", return_lse=return_lse, bias_rows=_bias_rows)
         o, lse = o if return_lse else (o, None)
         if attn_mask is not None:
-            o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
+            o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0, inplace=True)
         return (o, _lse_rows(lse)) if return_lse else o
 
     # The tl.dot flash with its tile CERTIFIED per key (workstream 1, roadmap C3) where the profile declares no hand
@@ -1721,7 +1737,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                     GQA_GROUPS=gqa_groups,
                 )
         if attn_mask is not None:
-            o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
+            o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0, inplace=True)
         return (o, _lse_rows(lse.narrow(2, 0, seqlen_q))) if return_lse else o
 
     # Output allocation. seqlen_q_rounded must align with actual BLOCK_M.
@@ -1811,13 +1827,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                           if _need is not None else "did not compile within the bound")
                        + f" - using {_sel}")
             BLOCK_M, BLOCK_N = _sel
-            # Everything downstream that was derived from the proposed tile.
-            seqlen_q_rounded = math.ceil(seqlen_q / BLOCK_M) * BLOCK_M
-            _dev = f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, "_device_idx") else _gpu_backend()
-            lse = _nt.empty((batch, nheads, seqlen_q_rounded),
-                                  dtype=DType.float32, device=_dev)
-            tmp = _nt.empty((batch, nheads, seqlen_q_rounded),
-                                  dtype=DType.float32, device=_dev)
+            # the log-sum-exp and its scratch stay: rows rounded to the taller tile are whole tiles of its halves
 
     for rows, q_r, bias_r, o_r, lse_r, tmp_r in _flash_slices(_bias_rows, q, bias, o, lse, tmp):
         for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q_r, k, v, bias_r, o_r, lse_r, tmp_r,
@@ -1858,7 +1868,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # zeroed. Behaviour-symmetric (R30) with the math path guard in
     # _math_attention.
     if attn_mask is not None:
-        o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
+        o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0, inplace=True)
     return (o, _lse_rows(lse.narrow(2, 0, seqlen_q))) if return_lse else o
 
 
@@ -1902,11 +1912,7 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
         _validate_attn_mask_dtype(parse_dtype(mask.dtype))
     bool_bias = None
     if mask is not None and not is_causal and mask.dtype == "bool":
-        compact_n = 1
-        for size, stride in zip(mask.shape, mask.strides):
-            if not (int(size) > 1 and int(stride) == 0):
-                compact_n *= int(size)
-        bbytes = compact_n * dtype_size(DType[q.dtype])
+        bbytes = _entries_held(mask.shape, mask.strides) * dtype_size(DType[q.dtype])
         bool_bias = st.alloc("bool mask as additive bias", bbytes)
     facts = dict(native_bf16=native_bf16, force_accum=force_accum, contract_half=contract_half, unit=unit)
     q3 = C.Spec((BH, M, D), contiguous_strides((BH, M, D)), q.dtype)
@@ -1974,11 +1980,8 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
     by_rows = (mask is not None and len(mask.shape) > 1 and int(mask.shape[-2]) > 1
                and int(mask.strides[-2]) != 0)     # `_mask_has_rows`
     if mask is not None and not is_causal and mask.dtype == "bool" and not by_rows:
-        compact_n = 1
-        for size, stride in zip(mask.shape, mask.strides):
-            if not (int(size) > 1 and int(stride) == 0):
-                compact_n *= int(size)
-        bool_bias = st.alloc("bool mask as additive bias", compact_n * dtype_size(DType[q.dtype]))
+        bool_bias = st.alloc("bool mask as additive bias",
+                             _entries_held(mask.shape, mask.strides) * dtype_size(DType[q.dtype]))
         mask_chunk_dtype = q.dtype
     st.alloc("output", B * H * Tq * Dv * dtype_size(DType[q.dtype]), returned=True)
     rows, q0 = [], 0
@@ -2015,3 +2018,113 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
     if bool_bias is not None:
         st.free(bool_bias)
     return st.done(2 * B * H * Tq * int(k.shape[2]) * (D + Dv))
+
+
+def _flash_mask_spec(mask, B: int, H: int, Tq: int, Tk: int):
+    """The mask's `operand.Spec` as the flash route broadcasts it: [B, H, Tq, Tk], stride 0 on every axis it is constant
+    over ([Tq, Tk], [B, Tq, Tk] and [B, H, Tq, Tk] masks)."""
+    from nbxtensor._impl.ops import _cost as C
+    shape, strides = [int(d) for d in mask.shape], [int(d) for d in mask.strides]
+    if len(shape) == 3:
+        shape.insert(1, 1)
+        strides.insert(1, 0)
+    lead = 4 - len(shape)
+    shape, strides = [1] * lead + shape, [0] * lead + strides
+    want = (B, H, Tq, Tk)
+    return C.Spec(want, tuple(0 if d == 1 and w > 1 else t for d, w, t in zip(shape, want, strides)), mask.dtype)
+
+
+def flash_attention_cost(q, k, v, budget_bytes: int, mask=None, is_causal=False, native_bf16=None, force_accum=None,
+                         contract_half: bool = False, unit=None, min_chunk_rows=None, max_chunks=None):
+    """The flash route of `scaled_dot_product_attention_wrapper` on q [B, H, Tq, D], k [B, Hk, Tk, D], v [B, Hk, Tk, D]
+    (`operand.Spec`s at the dtypes the route aligned, q contiguous), on a device whose math attention may hold
+    `budget_bytes` of scores: k and v made dense, the mask's bias, the output, the fp32 log-sum-exp, and its scratch
+    off the matrix unit (`launch_keys.unit_flash`; `unit` as there). The output's masked rows are cleaned in place.
+
+    The bias of a floating mask is the mask itself; of a boolean one, its conversion at q's dtype on the entries it
+    holds, whole up to the bound and two slices of rows past it (`_bias_slice_rows`): a longer mask can cost less than
+    a shorter one that is still converted whole. A key axis that is not unit-stride adds a dense copy. The causal and
+    the zero bias are the wrapper's caches: not this call's. The log-sum-exp's rows are rounded to the tallest tile.
+
+    A head dim the kernel does not run at (`launch_keys.flash_headdim_detour`) pays its three padded operands, the
+    route the padded call takes and the narrowed output; `min_chunk_rows` and `max_chunks` are that route's (the
+    profile's in force when None), as `native_bf16`, `force_accum` and `contract_half` are its products'."""
+    from nbxtensor._impl.ops import _cost as C
+    B, H, Tq, D = (int(d) for d in q.shape)
+    Hk, Tk, Dv = int(k.shape[1]), int(k.shape[2]), int(v.shape[3])
+    if mask is not None:
+        _validate_attn_mask_dtype(parse_dtype(mask.dtype))
+    st = C._Steps()
+    _contiguous = C._contiguous_copy
+    _contiguous(st, k, "k made dense")
+    _contiguous(st, v, "v made dense")
+    flops = 2 * B * H * Tq * Tk * (D + Dv)
+
+    wide = _lk.flash_headdim_detour(D)
+    if wide != D:
+        pad, padded, held = wide - D, [], []
+        for name, x in (("q", q), ("k", k), ("v", v)):
+            zeros = C.Spec.contiguous(tuple(x.shape[:-1]) + (pad,), x.dtype)
+            dense = C.Spec.contiguous(tuple(x.shape[:-1]) + (int(x.shape[-1]) + pad,), x.dtype)
+            z = st.alloc(f"{name}'s zero columns", zeros.nbytes)
+            held.append(st.alloc(f"{name} padded", dense.nbytes))
+            st.free(z)
+            st.moved += 2 * dense.nbytes
+            padded.append(dense)
+        dq, dk, dv = (DType[x.dtype] for x in padded)
+        route, rows = _lk.sdpa_route(
+            B, H, Tq, Tk, wide, Dv + pad, budget_bytes,
+            _sdpa_math_min_chunk_rows() if min_chunk_rows is None else min_chunk_rows,
+            _sdpa_math_max_chunks() if max_chunks is None else max_chunks,
+            unit_flash=_lk.unit_flash_takes(wide, dq, dk, dv, unit))
+        facts = dict(mask=mask, is_causal=is_causal, native_bf16=native_bf16, force_accum=force_accum,
+                     contract_half=contract_half, unit=unit)
+        if route == "math":
+            inner = math_attention_cost(*padded, **facts)
+        elif route == "chunked":
+            inner = chunked_math_attention_cost(*padded, rows, **facts)
+        else:
+            inner = flash_attention_cost(*padded, budget_bytes, **facts)
+        st.nest(inner, "padded call")
+        for i in held:
+            st.free(i)
+        out_bytes = B * H * Tq * Dv * dtype_size(DType[q.dtype])
+        st.alloc("output", out_bytes, returned=True)
+        st.moved += 2 * out_bytes
+        return st.done(flops)
+
+    size = dtype_size(DType[q.dtype])
+    rows, slice_bytes, slice_dense = 0, 0, 0
+    if mask is not None:
+        m = _flash_mask_spec(mask, B, H, Tq, Tk)
+        if m.dtype == "bool":
+            rows = _bias_slice_rows(m.shape, m.strides, DType[q.dtype], budget_bytes)
+            held = _entries_held(m.shape, m.strides) * size
+            keys_broadcast = Tk > 1 and int(m.strides[3]) == 0
+            if rows:
+                slice_bytes, slice_dense = held // Tq, B * H * Tk * size if keys_broadcast else 0
+            else:
+                st.alloc("boolean mask as additive bias", held)
+                if keys_broadcast:
+                    st.alloc("bias made dense", B * H * Tq * Tk * size)
+        elif int(m.strides[3]) != 1:
+            _contiguous(st, m, "bias made dense")
+    st.alloc("output", B * H * Tq * D * size, returned=True)
+    on_unit = _lk.unit_flash(D, DType[q.dtype], DType[k.dtype], DType[v.dtype], unit) is not None
+    lse_bytes = B * H * math.ceil(Tq / _FLASH_TILE_ROWS) * _FLASH_TILE_ROWS * 4
+    st.alloc("log-sum-exp", lse_bytes)
+    if not on_unit:
+        st.alloc("log-sum-exp scratch", lse_bytes)
+    # `_flash_slices`: the next slice's bias is made while the last one is bound
+    part = dense = None
+    for start in range(0, Tq, rows) if rows else ():
+        n = min(rows, Tq - start)
+        new = st.alloc("a slice of the mask as additive bias", n * slice_bytes)
+        st.free(part)
+        part = new
+        if slice_dense:
+            new = st.alloc("a slice of the bias made dense", n * slice_dense)
+            st.free(dense)
+            dense = new
+    st.moved += sum(C.Spec.contiguous(tuple(x.shape), x.dtype).nbytes for x in (q, k, v)) + B * H * Tq * D * size
+    return st.done(flops)

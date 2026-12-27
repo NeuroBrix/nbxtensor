@@ -186,3 +186,61 @@ def test_a_boolean_mask_is_converted_by_slices_with_the_whole_bias_s_bytes(card,
         assert max(asked) < whole_bias
     assert np.array_equal(cut.to("cpu").numpy(), whole.to("cpu").numpy())
     assert np.array_equal(cut_lse.to("cpu").numpy(), whole_lse.to("cpu").numpy())
+
+
+class _Live(AllocatorInterceptor):
+    """The bytes alive among the buffers allocated since it was installed, and the most there were."""
+
+    def __init__(self):
+        self.sizes, self.live, self.peak = {}, 0, 0
+
+    def malloc(self, direct, nbytes, dev_idx, pooled):
+        pointer = direct(nbytes, dev_idx, pooled)
+        self.sizes[pointer] = int(nbytes)
+        self.live += int(nbytes)
+        self.peak = max(self.peak, self.live)
+        return pointer
+
+    def free(self, direct, pointer):
+        self.live -= self.sizes.pop(pointer, 0)
+        return direct(pointer)
+
+
+@pytest.mark.parametrize("kernel", FLASH)
+@pytest.mark.parametrize("bound", ["whole", "sliced"])
+@pytest.mark.parametrize("mask", ["none", "bias", "shared", "each_head", "by_query", "padded_head", "strided_keys"])
+def test_a_flash_attention_holds_the_bytes_it_declares(card, flash, monkeypatch, kernel, bound, mask):
+    from nbxtensor import tuning
+    from nbxtensor._impl.ops._cost import Spec
+    from nbxtensor.ops import launch_keys as LK
+
+    B, H, Tq, Tk, D = 2, 4, 640, 900, 64
+    flash(kernel, DType.float16)
+    if mask == "padded_head":
+        monkeypatch.setattr(LK, "flash_headdim_detour", lambda d: d + 1 if d == D else d)
+        if kernel == "unit" and LK.unit_flash(D + 1, *[DType.float16] * 3) is None:
+            pytest.skip("no matrix unit flash at the padded head dim")
+    rng = np.random.default_rng(9)
+    made = lambda *shape: _card(rng.standard_normal(shape).astype(np.float16))
+    q, k, v = made(B, H, Tq, D), made(B, H, Tk, D), made(B, H, Tk, D)
+    if mask == "strided_keys":
+        k, v = made(B, H, Tk + 50, D).narrow(2, 0, Tk), made(B, H, Tk + 50, D).narrow(2, 0, Tk)
+    m = None
+    if mask == "bias":
+        m = made(1, 1, Tq, Tk)
+    elif mask != "none":
+        shape = {"each_head": (B, H, Tq, Tk), "by_query": (1, 1, Tq, 1)}.get(mask, (1, 1, Tq, Tk))
+        m = _card(rng.random(shape) > 0.3)
+    monkeypatch.setattr(A._ts, "sdpa_scores_bound", lambda *a, **kw: 2 ** 40 if bound == "whole" else 1)
+    call = lambda: A.scaled_dot_product_attention_wrapper(q, k, v, attn_mask=m, k_pre_transposed=False)
+    call()                                                  # its first call reads its settings and fills its caches
+    spec = lambda t: Spec(tuple(t.shape), tuple(t.stride()), t.nbx_dtype.name)
+    declared = tuning.flash_attention_cost(spec(q), spec(k), spec(v), 0, mask=m if m is None else spec(m))
+    watch = _Live()
+    DeviceAllocator.install_interceptor(watch)
+    try:
+        out = call()
+    finally:
+        DeviceAllocator.remove_interceptor(watch)
+    assert out.numel() * 2 == sum(b.nbytes for b in declared.outputs)
+    assert declared.peak_bytes <= watch.peak <= declared.peak_bytes + 4096, watch.sizes    # the one-entry buffers

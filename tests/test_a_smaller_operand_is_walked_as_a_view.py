@@ -6,6 +6,7 @@ import pytest
 from nbxtensor import Tensor
 from nbxtensor._impl.ops import attention_wrappers as A
 from nbxtensor._impl.ops import wrappers as W
+from nbxtensor._impl.ops._cost import Spec
 from nbxtensor.dtype import DType
 
 
@@ -83,3 +84,89 @@ def test_the_slices_cover_every_query_once_and_convert_their_rows_alone(monkeypa
         assert np.array_equal(out_n.numpy(), out.numpy()[:, :, 128 * i:128 * i + n])
     (whole,) = A._flash_slices(0, q, bias, out)
     assert whole[0] == 300 and whole[1] is q and whole[2] is bias and whole[3] is out
+
+
+B, H, TQ, TK, D = 2, 4, 700, 900, 64
+OUT, LSE, BIAS = B * H * TQ * D * 2, B * H * 768 * 4, TQ * TK * 2     # fp16; 700 rows are six tiles of 128
+
+
+@pytest.fixture
+def priced(monkeypatch):
+    """`price(mask, bound=..., unit=..., detour=...)`: the peak `flash_attention_cost` declares for one attention."""
+    from nbxtensor import tuning
+    from nbxtensor.ops import launch_keys as LK
+
+    monkeypatch.setattr(A._ts, "sdpa_scores_bound", lambda budget, wide: budget)
+
+    def price(mask=None, bound=BIAS, unit=False, detour=0, route=("flash", 0), k=None, v=None, **facts):
+        monkeypatch.setattr(LK, "unit_flash", lambda *a: ("native", {}) if unit else None)
+        monkeypatch.setattr(LK, "flash_headdim_detour", lambda d: d + detour if d == D else d)
+        monkeypatch.setattr(LK, "sdpa_route", lambda *a, **kw: route)
+        q = Spec.contiguous((B, H, TQ, D), "float16")
+        keys = Spec.contiguous((B, H, TK, D), "float16")
+        return tuning.flash_attention_cost(q, k or keys, v or keys, bound, mask=mask, **facts)
+    return price
+
+
+def _shared(dtype):
+    return Spec((B, H, TQ, TK), (0, 0, TK, 1), dtype)
+
+
+def test_a_flash_attention_costs_its_output_and_its_log_sum_exp(priced):
+    assert priced(unit=True).peak_bytes == OUT + LSE
+    assert priced().peak_bytes == OUT + 2 * LSE                 # the scratch the matrix unit does without
+    assert [b.nbytes for b in priced().outputs] == [OUT]
+    assert priced(_shared("float16")).peak_bytes == OUT + 2 * LSE
+    strided = Spec((B, H, TK, D), (H * 1000 * D, 1000 * D, D, 1), "float16")
+    copy = B * H * TK * D * 2
+    assert priced(k=strided).peak_bytes == OUT + 2 * LSE + copy
+    assert priced(k=strided, v=strided).peak_bytes == OUT + 2 * LSE + 2 * copy
+
+
+def test_a_boolean_mask_costs_the_bias_its_call_makes(priced):
+    base = OUT + 2 * LSE
+    assert priced(_shared("bool")).peak_bytes == base + BIAS    # its own entries, not the heads that share them
+    assert priced(_shared("bool"), bound=BIAS - 1).peak_bytes == base + 2 * 256 * TK * 2
+    assert priced(_shared("bool"), bound=1).peak_bytes == base + 2 * 128 * TK * 2
+    whole = Spec.contiguous((B, H, TQ, TK), "bool")
+    assert priced(whole, bound=1).peak_bytes == base + 2 * B * H * 128 * TK * 2
+    padding = Spec((B, H, TQ, TK), (TK, 0, 0, 1), "bool")
+    assert priced(padding, bound=1).peak_bytes == base + B * TK * 2
+
+
+@pytest.mark.parametrize("shape,strides", [((TQ, TK), (TK, 1)), ((1, TQ, TK), (TQ * TK, TK, 1)),
+                                           ((1, 1, TQ, TK), (TQ * TK, TQ * TK, TK, 1))])
+def test_a_mask_is_priced_at_the_shape_it_was_given(priced, shape, strides):
+    assert priced(Spec(shape, strides, "bool"), bound=1).peak_bytes == priced(_shared("bool"), bound=1).peak_bytes
+
+
+def test_a_three_axis_mask_holds_an_entry_per_batch_not_per_head(priced):
+    of_batches = Spec.contiguous((B, TQ, TK), "bool")
+    assert priced(of_batches, bound=1).peak_bytes == OUT + 2 * LSE + 2 * B * 128 * TK * 2
+
+
+def test_a_mask_constant_over_the_keys_is_made_dense(priced):
+    base, dense = OUT + 2 * LSE, B * H * TK * 2
+    by_query = lambda dt: Spec((B, H, TQ, TK), (0, 0, 1, 0), dt)
+    assert priced(by_query("float16")).peak_bytes == base + TQ * dense
+    assert priced(by_query("bool")).peak_bytes == base + TQ * 2 + TQ * dense
+    assert priced(by_query("bool"), bound=TQ * 2 - 1).peak_bytes == base + 256 * 2 + 2 * 256 * dense
+
+
+def test_a_padded_head_dim_pays_its_operands_and_its_route(priced):
+    grown = lambda rows: B * H * rows * (D + 1) * 2
+    pads = grown(TQ) + 2 * grown(TK)
+    assert priced(detour=1).peak_bytes == pads + grown(TQ) + 2 * LSE
+    assert [b.nbytes for b in priced(detour=1).outputs] == [OUT]
+    q, k = (Spec.contiguous((B, H, t, D + 1), "float16") for t in (TQ, TK))
+    facts = dict(native_bf16=False, force_accum=False)
+    assert (priced(detour=1, route=("math", 0), **facts).peak_bytes
+            == pads + A.math_attention_cost(q, k, k, **facts).peak_bytes)
+    assert (priced(detour=1, route=("chunked", 128), **facts).peak_bytes
+            == pads + A.chunked_math_attention_cost(q, k, k, 128, **facts).peak_bytes)
+
+
+@pytest.mark.parametrize("dtype", ["int8", "int64", "uint8"])
+def test_an_integer_mask_has_no_price(priced, dtype):
+    with pytest.raises(ValueError, match="bool or floating-point"):
+        priced(_shared(dtype))
