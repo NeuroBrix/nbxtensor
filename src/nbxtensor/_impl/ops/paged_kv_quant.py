@@ -163,7 +163,7 @@ def paged_kv_append_step_quant_kernel(
     for h in range(0, NUM_KV_HEADS):
         k_lo = tl.load(k_new_ptr + pid_b * stride_kb + h * stride_kh + offs * 2, mask=mk, other=0.0).to(tl.float32)
         k_hi = tl.load(k_new_ptr + pid_b * stride_kb + h * stride_kh + offs * 2 + 1, mask=mk, other=0.0).to(tl.float32)
-        # the ranges hold 0: see `_paged_kv_append_int4`
+        # the ranges hold 0: see `paged_kv_append_quant_kernel`
         k_min = tl.minimum(tl.minimum(tl.min(k_lo, 0), tl.min(k_hi, 0)), 0.0)
         k_max = tl.maximum(tl.maximum(tl.max(k_lo, 0), tl.max(k_hi, 0)), 0.0)
         k_s = tl.maximum((k_max - k_min) / 15.0, 1e-8)
