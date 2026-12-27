@@ -55,9 +55,9 @@ class LevelZeroDriver(ModuleDriver):
         self._launch_lock = threading.Lock()             # a kernel's arguments are state of its handle (the spec)
         self._target = None
 
-    def _check(self, rc: int, what: str) -> None:
+    def _check(self, rc: int, what: str, of: str = "") -> None:
         if rc != 0:
-            raise IntelDeviceError(f"NeuroBrix launcher: {what} failed ({result_name(rc)})", what, rc,
+            raise IntelDeviceError(f"NeuroBrix launcher: {what} failed ({result_name(rc)}){of}", what, rc,
                                    device=self.rt.current_device)
 
     def target(self):
@@ -191,4 +191,7 @@ class LevelZeroDriver(ModuleDriver):
                 self._check(self.rt.set_argument(k, len(params), int(shared), None),
                             "zeKernelSetArgumentValue(shared local memory)")
             self._check(self.rt.set_group_size(k, bx, by, bz), "zeKernelSetGroupSize")
-            self._check(self.rt.append_launch(stream, k, gx, gy, gz), "zeCommandListAppendLaunchKernel")
+            rc = self.rt.append_launch(stream, k, gx, gy, gz)
+            if rc != 0:
+                self._check(rc, "zeCommandListAppendLaunchKernel",
+                            f": {info['name']}, grid {(gx, gy, gz)}, block {(bx, by, bz)}")

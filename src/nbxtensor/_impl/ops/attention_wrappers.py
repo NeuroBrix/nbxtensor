@@ -10,6 +10,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import axis_slices
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -1038,17 +1039,18 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
     lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
     set_device(q)
-    grid = lambda META: (triton.cdiv(seqlen_q, 16 * META["MB"]), batch * nheads)
-    flash_attention_m8n8k4_kernel[grid](
-        q, k, v, bias, o, lse, softmax_scale,
-        q.stride(0), q.stride(1), q.stride(2),
-        k.stride(0), k.stride(1), k.stride(2),
-        v.stride(0), v.stride(1), v.stride(2),
-        bias.stride(0), bias.stride(1), bias.stride(-2),
-        o.stride(0), o.stride(1), o.stride(2),
-        nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-        _lk.bucket_of("M", seqlen_q), _lk.bucket_of("N", seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
-        SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
+    for n, q_n, k_n, v_n, bias_n, o_n, lse_n in axis_slices(batch, q, k, v, bias, o, lse, per=nheads):
+        grid = lambda META, _n=n: (triton.cdiv(seqlen_q, 16 * META["MB"]), _n * nheads)
+        flash_attention_m8n8k4_kernel[grid](
+            q_n, k_n, v_n, bias_n, o_n, lse_n, softmax_scale,
+            q.stride(0), q.stride(1), q.stride(2),
+            k.stride(0), k.stride(1), k.stride(2),
+            v.stride(0), v.stride(1), v.stride(2),
+            bias.stride(0), bias.stride(1), bias.stride(-2),
+            o.stride(0), o.stride(1), o.stride(2),
+            nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
+            _lk.bucket_of("M", seqlen_q), _lk.bucket_of("N", seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
+            SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
     return (o, lse.narrow(2, 0, int(q.shape[2]))) if return_lse else o
 
 
@@ -1618,21 +1620,23 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
         lse = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32, device=_dev)
         set_device(q)
-        flash_attention_certified_kernel[lambda META: (triton.cdiv(seqlen_q, META["BLOCK_M"]), batch * nheads)](
-            q, k, v, bias,
-            o, lse, tmp,
-            softmax_scale,
-            q.stride(0), q.stride(1), q.stride(2),
-            k.stride(0), k.stride(1), k.stride(2),
-            v.stride(0), v.stride(1), v.stride(2),
-            bias.stride(0), bias.stride(1), bias.stride(-2),
-            o.stride(0), o.stride(1), o.stride(2),
-            nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-            _bucket_of("M", seqlen_q), _bucket_of("N", seqlen_k),
-            BIAS_TYPE=bias_type,
-            BLOCK_HEADDIM=BLOCK_HEADDIM,
-            GQA_GROUPS=gqa_groups,
-        )
+        for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q, k, v, bias, o, lse, tmp,
+                                                                       per=nheads):
+            flash_attention_certified_kernel[lambda META, _n=n: (triton.cdiv(seqlen_q, META["BLOCK_M"]), _n * nheads)](
+                q_n, k_n, v_n, bias_n,
+                o_n, lse_n, tmp_n,
+                softmax_scale,
+                q.stride(0), q.stride(1), q.stride(2),
+                k.stride(0), k.stride(1), k.stride(2),
+                v.stride(0), v.stride(1), v.stride(2),
+                bias.stride(0), bias.stride(1), bias.stride(-2),
+                o.stride(0), o.stride(1), o.stride(2),
+                nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
+                _bucket_of("M", seqlen_q), _bucket_of("N", seqlen_k),
+                BIAS_TYPE=bias_type,
+                BLOCK_HEADDIM=BLOCK_HEADDIM,
+                GQA_GROUPS=gqa_groups,
+            )
         if attn_mask is not None:
             o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
         return (o, _lse_rows(lse.narrow(2, 0, seqlen_q))) if return_lse else o
@@ -1644,8 +1648,6 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                           device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
     tmp = _nt.empty((batch, nheads, seqlen_q_rounded), dtype=DType.float32,
                           device=f"{_gpu_backend()}:{q._device_idx}" if hasattr(q, '_device_idx') else _gpu_backend())
-
-    grid = (triton.cdiv(seqlen_q, BLOCK_M), batch * nheads)
 
     # Launch meta (num_warps / num_stages). Triton auto-selects when not
     # given; on Volta the auto-pick for a small Q tile under-parallelises the
@@ -1733,27 +1735,28 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                                   dtype=DType.float32, device=_dev)
             tmp = _nt.empty((batch, nheads, seqlen_q_rounded),
                                   dtype=DType.float32, device=_dev)
-            grid = (triton.cdiv(seqlen_q, BLOCK_M), batch * nheads)
 
-    flash_attention_forward_kernel[grid](
-        q, k, v, bias,
-        o, lse, tmp,
-        softmax_scale,
-        q.stride(0), q.stride(1), q.stride(2),
-        k.stride(0), k.stride(1), k.stride(2),
-        v.stride(0), v.stride(1), v.stride(2),
-        bias.stride(0), bias.stride(1), bias.stride(-2),
-        o.stride(0), o.stride(1), o.stride(2),
-        nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-        seqlen_q // 32, seqlen_k // 32,  # cache keys
-        BIAS_TYPE=bias_type,
-        BLOCK_HEADDIM=BLOCK_HEADDIM,
-        BLOCK_M=BLOCK_M,
-        BLOCK_N=BLOCK_N,
-        GQA_GROUPS=gqa_groups,
-        QK_CHUNK=QK_CHUNK,
-        **_flash_launch_meta,
-    )
+    for n, q_n, k_n, v_n, bias_n, o_n, lse_n, tmp_n in axis_slices(batch, q, k, v, bias, o, lse, tmp,
+                                                                   per=nheads):
+        flash_attention_forward_kernel[(triton.cdiv(seqlen_q, BLOCK_M), n * nheads)](
+            q_n, k_n, v_n, bias_n,
+            o_n, lse_n, tmp_n,
+            softmax_scale,
+            q.stride(0), q.stride(1), q.stride(2),
+            k.stride(0), k.stride(1), k.stride(2),
+            v.stride(0), v.stride(1), v.stride(2),
+            bias.stride(0), bias.stride(1), bias.stride(-2),
+            o.stride(0), o.stride(1), o.stride(2),
+            nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
+            seqlen_q // 32, seqlen_k // 32,  # cache keys
+            BIAS_TYPE=bias_type,
+            BLOCK_HEADDIM=BLOCK_HEADDIM,
+            BLOCK_M=BLOCK_M,
+            BLOCK_N=BLOCK_N,
+            GQA_GROUPS=gqa_groups,
+            QK_CHUNK=QK_CHUNK,
+            **_flash_launch_meta,
+        )
     # Fully-masked-row guard at the SDPA-op level - parity with PyTorch's fused
     # SDPA backends (which NeuroBrix compiled mode uses as the numerical oracle).
     # A query row whose every key is masked (an additive attn_mask of -inf on ALL

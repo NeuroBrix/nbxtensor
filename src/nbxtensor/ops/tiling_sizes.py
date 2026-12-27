@@ -25,9 +25,11 @@ from __future__ import annotations
 import math
 from typing import Any, List, Sequence, Tuple
 
+from nbxtensor.backend.launch_grid import AXIS_LIMIT
+
 __all__ = ["PAGED_DECODE_TILE_CANDIDATES", "conv3d_chunk_bytes", "conv2d_band_bytes", "conv3d_need",
            "conv3d_one_shot_peak", "residual_chain_bands", "chunk_frames", "conv3d_chunk_lengths",
-           "conv2d_tiles", "tiled_conv2d_bands", "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
+           "conv2d_tiles", "DEPTHWISE_MIN_TILE", "depthwise_tiles", "tiled_conv2d_bands", "tiled_conv2d_band_bytes", "sdpa_scores_bytes", "sdpa_scores_bound", "sdpa_chunk_rows", "sdpa_chunk_plan",
            "sdpa_device_scores_budget", "sdpa_math_scores_budget", "op_budget_fraction", "op_budget_bytes",
            "conv_band_factor", "upsample_overflows", "rms_norm_overflows", "rms_norm_band_factor",
            "residual_chain_band_factor", "residual_chain_min_base_bytes_fp32", "spatial_halo", "spatial_overlap",
@@ -197,6 +199,26 @@ def conv2d_tiles(N: int, out_c: int, in_hw: Sequence[int], out_hw: Sequence[int]
         tiles = _conv_axis_tiles(in_n, out_n, k, s, p, d, -(-out_n // count))
         if max((i1 - i0 + 2 * p - d * (k - 1) - 1) // s + 1 for _o0, _o1, i0, i1, _skip in tiles) < out_n:
             return 2 + a, tiles
+    return 0, []
+
+
+#: The smallest tile (rows, columns) of the depthwise stencil's settings (`_impl/ops/depthwise_conv2d.py`): the output
+#: one launch covers whatever setting it runs at is this tile times the blocks of a grid axis.
+DEPTHWISE_MIN_TILE = (1, 32)
+
+
+def depthwise_tiles(in_hw: Sequence[int], out_hw: Sequence[int], kernel: Sequence[int], stride: Sequence[int],
+                    padding: Sequence[int]) -> Tuple[int, List[Tuple[int, ...]]]:
+    """(axis, tiles) of a depthwise convolution (dilation 1) whose output is taller or wider than one launch's grid
+    covers at every setting (`launch_grid.AXIS_LIMIT` blocks of `DEPTHWISE_MIN_TILE`): the axis cut (2 the height, 3
+    the width) and its tiles, as `conv2d_tiles`. (0, []) when one launch covers it. Both past it: the height is cut,
+    then the width of each tile, which runs through the same wrapper."""
+    for a in (0, 1):
+        most = AXIS_LIMIT * DEPTHWISE_MIN_TILE[a]
+        in_n, out_n, k, s, p = (int(v[a]) for v in (in_hw, out_hw, kernel, stride, padding))
+        if out_n > most:
+            # a tile's own convolution writes, beside its outputs, those its padding reaches at both ends
+            return 2 + a, _conv_axis_tiles(in_n, out_n, k, s, p, 1, max(1, most - 2 * -(-p // s)))
     return 0, []
 
 

@@ -48,8 +48,7 @@ def test_conv_transpose1d_batched_col2im2d_arg_mapping(monkeypatch):
             lambda x2d, w2d: SimpleNamespace(shape=(x2d.shape[0], w2d.shape[1]), _device_idx=0, device="cpu"),
             "col2im1d",
             "col2im2d",
-            lambda n, t: (n, t),
-            lambda n: 1,
+            lambda rows, n, meta: ((rows, 1), meta),
         ),
     )
     monkeypatch.setattr(cw, "_ew_meta", lambda _n: {"BLOCK_SIZE": 64})

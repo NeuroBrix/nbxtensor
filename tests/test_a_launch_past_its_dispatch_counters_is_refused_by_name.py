@@ -53,6 +53,9 @@ def test_each_driver_declares_the_widths_of_its_dispatch():
         "LevelZeroDriver": (32, None),   # ze_group_count_t, three uint32 group counts
         "TritonExtDriver": (None, 32),   # MTLSize is 64-bit; thread_position_in_grid is a 32-bit uint
     }
+    # the blocks an axis holds below its counter's width: CUDA's Compute Capabilities table, and no other driver's
+    assert launcher.CudaDriver.grid_axis_limits == (2 ** 31 - 1, 65535, 65535)
+    assert [d.grid_axis_limits for d in (launcher.HipDriver, LevelZeroDriver, TritonExtDriver)] == [None] * 3
 
 
 # --- where it is asked

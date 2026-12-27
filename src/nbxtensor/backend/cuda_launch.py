@@ -5,8 +5,11 @@ from __future__ import annotations
 import ctypes
 from typing import Optional, Sequence, Tuple
 
+from nbxtensor.backend import cuda_profile as _profile
+from nbxtensor.backend.launch_grid import AXIS_LIMIT
+
 __all__ = [
-    "refuse", "dims", "cells", "BoundCudaLaunch", "prepare",
+    "refuse", "dims", "name_of", "described", "cells", "BoundCudaLaunch", "prepare",
 ]
 
 
@@ -36,12 +39,28 @@ def refuse(param_counts, function, params, names, trailing) -> None:
                              f"handed out by the allocator - refused, not launched")
 
 
-def dims(grid, block) -> Optional[Tuple[int, ...]]:
+def dims(grid, block, function=None) -> Optional[Tuple[int, ...]]:
     """(gx, gy, gz, bx, by, bz): a caller may give one or two extents (the contract's checker does), CUDA wants three;
-    None for an empty grid (nothing to launch)."""
+    None for an empty grid (nothing to launch). A grid past CUDA's per-axis ceiling raises `LaunchTooWide` naming the
+    kernel of `function` (its handle), before the driver call."""
     gx, gy, gz = (tuple(int(g) for g in grid) + (1, 1, 1))[:3]
     bx, by, bz = (tuple(int(b) for b in block) + (1, 1, 1))[:3]
+    if gy > AXIS_LIMIT or gz > AXIS_LIMIT:
+        from nbxtensor.backend.launcher import CudaDriver, refuse_a_wide_grid
+        refuse_a_wide_grid(name_of(function), (gx, gy, gz), (bx, by, bz), CudaDriver)
     return None if gx * gy * gz <= 0 else (gx, gy, gz, bx, by, bz)
+
+
+def name_of(function) -> str:
+    """The name of the kernel a loaded function handle runs, as its driver's `load` noted it; "?" for none noted. Read
+    by a refusal or a failure alone, never by a launch that goes through."""
+    return _profile.NAMES.get(int(function.value), "?") if function is not None else "?"
+
+
+def described(name: str, launch_dims) -> str:
+    """The launch a failure names: `kernel 'k', grid (gx, gy, gz), block (bx, by, bz)`, the first three of `launch_dims`
+    its grid and the last three its block."""
+    return f"kernel {name!r}, grid {tuple(launch_dims[:3])}, block {tuple(launch_dims[3:6])}"
 
 
 def cells(kinds: Sequence[str]):
@@ -63,7 +82,7 @@ class BoundCudaLaunch:
     def run(self, stream: int) -> None:
         rc = self.launch(self.function, *self.dims, self.shared, stream, self.arr, None)
         if rc != 0:
-            self.check(rc, "cuLaunchKernel")
+            self.check(rc, "cuLaunchKernel", described(name_of(self.function), self.dims))
 
 
 def prepare(launch, check, param_counts, function, grid, block, shared: int, params, trailing):
@@ -71,9 +90,9 @@ def prepare(launch, check, param_counts, function, grid, block, shared: int, par
     name, live) or launch nothing."""
     try:
         refuse(param_counts, function, params, None, trailing)
-    except (RuntimeError, TypeError, ValueError):
+        launch_dims = dims(grid, block, function)
+    except (RuntimeError, TypeError, ValueError):       # `LaunchTooWide` is a RuntimeError
         return None
-    launch_dims = dims(grid, block)
     if launch_dims is None:
         return None
     storage, arr = cells(tuple(kind for kind, _v in params))

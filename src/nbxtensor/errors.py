@@ -100,8 +100,9 @@ class ExtentImpossible(RuntimeError):
 
 class LaunchTooWide(RuntimeError):
     """A launch whose grid does not fit the counters its backend's dispatch carries: a group count, or a work-item
-    position along one axis, past the width of its type (`launcher.grid_refusal`). Refused by name before anything is
-    encoded: the dispatch would wrap the count and run a fraction of the grid, returning a wrong result in silence. The
+    position along one axis, past the width of its type, or more blocks along an axis than the driver launches
+    (`Driver.grid_axis_limits`; both judged by `launcher.grid_refusal`). Refused by name before anything is encoded: the
+    dispatch would wrap the count and run a fraction of the grid, returning a wrong result in silence. The
     autotuner scores such a candidate out of its sweep (`ops.autotune_refusals`), and names the key when every
     candidate is refused."""
 
