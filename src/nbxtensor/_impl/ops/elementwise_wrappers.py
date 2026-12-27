@@ -1038,8 +1038,19 @@ def minimum_wrapper(a, b) :
 # COMPARISON WRAPPERS
 # ===========================================================================
 
+def _mirror_ordered_comparison(a, b) -> bool:
+    """True when `a` is a Python or host 0-d scalar and `b` is a tensor on a device: flipping `s <op> t` to `t <rev> s`
+    keeps operand order without recursing when both sides are host 0-d."""
+    return (
+        _core._is_scalar(a)
+        and (not isinstance(a, Tensor) or a._device == "cpu")
+        and isinstance(b, Tensor)
+        and b._device != "cpu"
+    )
+
+
 def gt(a, b) :
-    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+    if _mirror_ordered_comparison(a, b):
         return lt(b, a)   # a Python or host 0-d scalar first keeps its side: `s > t` is `t < s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
@@ -1050,7 +1061,7 @@ def gt(a, b) :
 
 
 def ge(a, b) :
-    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+    if _mirror_ordered_comparison(a, b):
         return le(b, a)   # a Python or host 0-d scalar first keeps its side: `s >= t` is `t <= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
@@ -1061,7 +1072,7 @@ def ge(a, b) :
 
 
 def lt(a, b) :
-    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+    if _mirror_ordered_comparison(a, b):
         return gt(b, a)   # a Python or host 0-d scalar first keeps its side: `s < t` is `t > s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:
@@ -1131,6 +1142,9 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
     - a handful of microseconds on CPU. No torch imports.
     """
     import numpy as np
+    for name, val in (("elements", elements), ("test_elements", test_elements)):
+        if not isinstance(val, Tensor):
+            raise TypeError(f"isin: {name} must be a Tensor, got {type(val).__name__}")
     if elements._device != test_elements._device or elements._device_idx != test_elements._device_idx:
         _core.refuse_apart("isin", elements=elements, test_elements=test_elements)
     if elements._device == "cpu":
@@ -1412,7 +1426,7 @@ def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
 # ===========================================================================
 
 def le(a, b) :
-    if _core._is_scalar(a) and (not isinstance(a, Tensor) or a._device == "cpu") and isinstance(b, Tensor):
+    if _mirror_ordered_comparison(a, b):
         return ge(b, a)   # a Python or host 0-d scalar first keeps its side: `s <= t` is `t >= s`
     a, b, output, n, dev_ctx, scalar = _core._prepare_comparison(a, b)
     if scalar:

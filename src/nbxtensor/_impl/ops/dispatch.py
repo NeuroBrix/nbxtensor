@@ -272,6 +272,12 @@ def _meta_copy(x, src, non_blocking=False):
 
 def _meta_equal(x, y):
     """aten::equal: True when both have the same shape and the same entries."""
+    from nbxtensor.tensor import Tensor
+    from nbxtensor._impl.ops.wrappers import refuse_apart
+    for name, val in (("input", x), ("other", y)):
+        if not isinstance(val, Tensor):
+            raise TypeError(f"equal: {name} must be a Tensor, got {type(val).__name__}")
+    refuse_apart("equal", input=x, other=y)
     return list(x.shape) == list(y.shape) and (x.numel() == 0 or bool(dispatch("all")(dispatch("eq")(x, y)).item()))
 
 

@@ -547,3 +547,161 @@ def test_bincount_float_and_overlapping_host_copy_match_torch_refusals(two_cards
     x.narrow(0, 0, 2).copy_(x.narrow(0, 2, 2))
     assert np.array_equal(x.numpy(), np.array([2, 3, 2, 3, 4], dtype=np.float32))
     assert not two_cards
+
+
+@pytest.mark.cardless
+def test_ordered_comparisons_host_0d_never_recurse_and_mirror_only_device_b(monkeypatch):
+    """gt/ge/lt/le on host 0-d x host 0-d raise named host refusal (never RecursionError);
+    mirrors lt->gt and ge->le flip only when b is on a device."""
+    from nbxtensor._impl.ops import elementwise_wrappers as EW
+    h0 = Tensor.from_numpy(np.array(2.0, dtype=np.float32), device="cpu")
+    h1 = Tensor.from_numpy(np.array([1.0, 3.0], dtype=np.float32), device="cpu")
+    for op in (nt.gt, nt.ge, nt.lt, nt.le):
+        for a, b in ((h0, h0), (h0, h1), (h1, h0), (2.0, h0), (h0, 2.0)):
+            with pytest.raises(RuntimeError, match="got a tensor of the host, shape"):
+                op(a, b)
+
+    # Mirrors lt(host_0d, dev) -> gt_scalar_kernel and ge(host_0d, dev) -> le_scalar_kernel
+    seen = []
+    class _Stop(Exception):
+        pass
+    def _rec(name):
+        class _K:
+            def __getitem__(self, grid):
+                def _call(*args, **kwargs):
+                    seen.append(name)
+                    raise _Stop(name)
+                return _call
+        return _K()
+    monkeypatch.setattr(EW, "gt_scalar_kernel", _rec("gt_scalar"))
+    monkeypatch.setattr(EW, "le_scalar_kernel", _rec("le_scalar"))
+    monkeypatch.setattr(EW, "lt_scalar_kernel", _rec("lt_scalar"))
+    monkeypatch.setattr(EW, "ge_scalar_kernel", _rec("ge_scalar"))
+    monkeypatch.setattr(EW, "set_device", lambda *a, **k: None)
+    monkeypatch.setattr(EW._core, "set_device", lambda *a, **k: None)
+    monkeypatch.setattr(EW, "_ew_meta", lambda n: {})
+    monkeypatch.setattr(EW._nt, "empty", lambda shape, dtype, device=None: _typed(*shape, device=str(device or "cuda:0"), dtype=dtype))
+    dev = _typed(2, 3, device="cuda:0")
+    for fn, expected in ((nt.lt, "gt_scalar"), (nt.ge, "le_scalar")):
+        seen.clear()
+        with pytest.raises(_Stop):
+            fn(h0, dev)
+        assert seen == [expected], f"{fn.__name__}(host_0d, dev) called {seen}, expected [{expected}]"
+
+
+@pytest.mark.cardless
+def test_two_operand_doors_sweep_0d_nd_host_card_two_cards_both_orders(monkeypatch):
+    """Sweep all two-operand public doors across 0-d/n-d and cpu/cuda:0/cuda:1 in both orders:
+    valid (0-d host, device) pairs are accepted in both orders; all invalid pairs are refused by name;
+    never RecursionError, AttributeError, or an unguarded launch."""
+    import itertools
+    from types import SimpleNamespace
+    from nbxtensor.memory import allocator
+
+    class _ReachedDevice(Exception):
+        pass
+
+    def _stop(tag):
+        def _f(*a, **k):
+            raise _ReachedDevice(tag)
+        return _f
+    D = allocator.DeviceAllocator
+    monkeypatch.setattr(D, "ensure_launch_device", staticmethod(_stop("launch")))
+    for meth in ("malloc", "malloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
+        if hasattr(D, meth):
+            monkeypatch.setattr(D, meth, staticmethod(_stop(meth)))
+    monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
+
+    host_0d_accepting = (
+        "add", "sub", "mul", "div", "floor_divide", "remainder", "pow",
+        "maximum", "minimum", "eq", "ne", "ge", "gt", "le", "lt",
+        "logical_and", "logical_or", "logical_xor", "sub_from",
+        "bitwise_and", "bitwise_or", "bitwise_left_shift", "bitwise_right_shift",
+    )
+    strict_same_device = ("complex", "equal", "isin")
+    all_ops = host_0d_accepting + strict_same_device
+
+    for op_name in all_ops:
+        op = getattr(nt, op_name)
+        dt = DType.int64 if op_name.startswith("bitwise") else _F32
+        for sa, sb in itertools.product(((), (2, 3)), repeat=2):
+            for da, db in (("cpu", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cpu"), ("cuda:0", "cuda:1"), ("cuda:1", "cuda:0")):
+                a = _typed(*sa, device=da, dtype=dt)
+                b = _typed(*sb, device=db, dtype=dt)
+                expect_accept = (
+                    op_name in host_0d_accepting
+                    and ((da == "cpu" and sa == () and db == "cuda:0") or (db == "cpu" and sb == () and da == "cuda:0"))
+                )
+                if expect_accept:
+                    with pytest.raises(_ReachedDevice):
+                        op(a, b)
+                elif op_name == "isin" and da == "cpu" and db == "cpu":
+                    out = op(a, b)
+                    assert out._device == "cpu"
+                else:
+                    with pytest.raises(RuntimeError) as exc:
+                        op(a, b)
+                    msg = str(exc.value)
+                    assert ("one device" in msg or "got a tensor of the host" in msg), f"{op_name}({sa}@{da},{sb}@{db}): {msg}"
+
+    # Python numbers passed to equal / isin: named TypeError, never AttributeError
+    h0 = Tensor.from_numpy(np.array(1, dtype=np.int64), device="cpu")
+    for op, arg0, arg1 in ((nt.equal, "input", "other"), (nt.isin, "elements", "test_elements")):
+        with pytest.raises(TypeError, match=arg0):
+            op(2, h0)
+        with pytest.raises(TypeError, match=arg1):
+            op(h0, 2)
+
+
+@pytest.mark.cardless
+def test_zero_d_and_guard_mutants_killed(monkeypatch):
+    """Targeted tests killing every surviving guard/0-d mutant:
+    _spread_first_operand, _prepare_binary 0-d branches, _prepare_binary_strided,
+    clamp max_val host 0-d, add_inplace, _int_operands b host 0-d, lerp weight host 0-d."""
+    from types import SimpleNamespace
+    from nbxtensor.memory import allocator
+    from nbxtensor.nn import functional as F
+
+    class _ReachedDevice(Exception):
+        pass
+
+    def _stop(tag):
+        def _f(*a, **k):
+            raise _ReachedDevice(tag)
+        return _f
+    D = allocator.DeviceAllocator
+    monkeypatch.setattr(D, "ensure_launch_device", staticmethod(_stop("launch")))
+    for meth in ("malloc", "malloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
+        if hasattr(D, meth):
+            monkeypatch.setattr(D, meth, staticmethod(_stop(meth)))
+    monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
+
+    # 1. _spread_first_operand refuse_apart (non-commutative 0-d on cuda:1 vs n-d on cuda:0)
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.sub(_typed(device="cuda:1"), _typed(2, 3, device="cuda:0"))
+    # 2. _prepare_binary first 0-d device branch (n-d cuda:0 + 0-d cuda:1, n-d cpu + 0-d cuda:0)
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.add(_typed(2, 3, device="cuda:0"), _typed(device="cuda:1"))
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.add(_typed(2, 3, device="cpu"), _typed(device="cuda:0"))
+    # 3. _prepare_binary second 0-d device branch (0-d cuda:1 + n-d cuda:0, 0-d cuda:0 + n-d cpu)
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.add(_typed(device="cuda:1"), _typed(2, 3, device="cuda:0"))
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.add(_typed(device="cuda:0"), _typed(2, 3, device="cpu"))
+    # 4. _prepare_binary_strided refuse_apart (broadcasting non-same-shape tensors on two cards)
+    with pytest.raises(RuntimeError, match="the operands of one call are on one device"):
+        nt.add(_typed(2, 1, device="cuda:0"), _typed(1, 3, device="cuda:1"))
+    # 5. clamp max_val host 0-d accepted (reaches device launch, not refused)
+    with pytest.raises(_ReachedDevice):
+        nt.clamp(_typed(2, 3, device="cuda:0"), max=Tensor.from_numpy(np.array(1.0, dtype=np.float32), device="cpu"))
+    # 6. add_inplace (add_) guard refuses mixed & two-card operands
+    for d0, d1 in (("cuda:0", "cpu"), ("cpu", "cuda:0"), ("cuda:0", "cuda:1")):
+        with pytest.raises(RuntimeError, match="^add_: .*the operands of one call are on one device"):
+            F.add_inplace(_typed(2, 3, device=d0), _typed(2, 3, device=d1))
+    # 7. _int_operands b host 0-d accepted (reaches device launch, not refused by integer_op)
+    with pytest.raises(_ReachedDevice):
+        nt.floor_divide(_typed(2, 3, device="cuda:0", dtype=DType.int64), Tensor.from_numpy(np.array(2, dtype=np.int64), device="cpu"))
+    # 9. lerp weight host 0-d accepted (reaches device alloc/launch, not refused by lerp)
+    with pytest.raises(_ReachedDevice):
+        nt.lerp(_typed(2, 3, device="cuda:0"), _typed(2, 3, device="cuda:0"), Tensor.from_numpy(np.array(0.5, dtype=np.float32), device="cpu"))

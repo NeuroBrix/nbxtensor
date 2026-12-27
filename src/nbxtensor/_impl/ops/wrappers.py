@@ -472,16 +472,6 @@ def _ensure_cuda(t):
     return t
 
 
-def _transfer_to_device(tensor, target_device_idx: int):
-    """Transfer Tensor to a different GPU via cudaMemcpy D2D."""
-    if not hasattr(tensor, '_device_idx') or tensor._device_idx == target_device_idx:
-        return tensor
-    src = tensor.contiguous()
-    dst = _nt.empty(src._shape, src._dtype, f"{_gpu_backend()}:{target_device_idx}")
-    DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
-    return dst
-
-
 def _wider_dtype(a_dtype, b_dtype):
     """The dtype a binary element-wise op computes in: nbxtensor's one rule (`dtype.promotion.binary_result`)."""
     if a_dtype == b_dtype:
@@ -567,10 +557,16 @@ def _prepare_binary(a, b, commutative=True):
     def _number_over_0d():
         return not isinstance(a, Tensor) and isinstance(b, Tensor)
 
-    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d()):
+    def _host_0d_over_device():
+        return (
+            isinstance(a, Tensor) and a.ndim == 0 and a._device == "cpu"
+            and isinstance(b, Tensor) and b._device != "cpu"
+        )
+
+    if not commutative and _is_scalar(a) and (not _is_scalar(b) or _number_over_0d() or _host_0d_over_device()):
         a = _spread_first_operand(a, b)
 
-    if _is_scalar(b) and not _number_over_0d():
+    if _is_scalar(b) and not _number_over_0d() and not _host_0d_over_device():
         if isinstance(b, Tensor) and b._device != "cpu":
             refuse_apart("binary", input=a, other=b)
         set_device(a)
