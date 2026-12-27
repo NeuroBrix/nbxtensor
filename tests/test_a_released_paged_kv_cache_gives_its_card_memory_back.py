@@ -102,6 +102,15 @@ def test_release_counts_every_buffer_of_every_layer_and_leaves_a_new_cache(fille
 
 
 @pytest.mark.cardless
+def test_release_counts_the_block_the_allocator_served_and_not_the_bytes_the_buffer_asked_for(filled, monkeypatch):
+    """The allocator serves whole granules: the first key pool starts a block 4096 bytes larger than itself."""
+    cache = filled(_cache("int8"))
+    keys = cache.k_pools[0]
+    monkeypatch.setitem(DeviceAllocator._cuda_ptr_size, keys.data_ptr(), keys.nbytes() + 4096)
+    assert cache.release() == PAGES * PAGE_BYTES + 4 * len(WIDTHS) + 4 * PAGES + 4096
+
+
+@pytest.mark.cardless
 def test_the_card_is_synchronised_before_a_page_is_freed(filled):
     filled(_cache("int8")).release()
     assert [e[0] for e in filled.events] == ["sync", "free"]
