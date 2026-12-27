@@ -6,8 +6,13 @@ that the shortcut actually fired, and compares the result to torch on the same a
 
 Tolerance rule: no hand-picked threshold. For exact operations (views, moves, comparisons, integer ops), exact equality
 is required. For floating-point arithmetic, the tolerance is measured inside the test as torch's own spread between
-mathematically equivalent calculation orders on the same GPU and dtype (e.g., whole GEMM vs split-K GEMM and reversed-K
-GEMM; direct transcendental vs its mathematically equivalent torch formula).
+mathematically equivalent calculation orders on the same GPU and dtype (e.g., whole vs split-K and reversed-K GEMM;
+direct transcendental vs its mathematically equivalent torch formula). For float32 matrix products where torch's few
+cuBLAS orders underestimate associative rounding across reduction orders, we use the Higham & Mary (2019, Theorem 2.4)
+probabilistic rounding bound `sqrt(K) * eps * |alpha| * (|A| @ |B|) + 2 * eps * (|beta| * |bias| + |ref|)` evaluated in
+fp64 (with `u = eps / 2`, two independent orders differ by `2 * sqrt(K) * u = sqrt(K) * eps`); float16 matrix products
+use torch's multi-order spread directly. For `rsub(x, y, alpha)` (`y - alpha * x`), the deterministic IEEE-754 two-op
+bound `eps * (|alpha * x| + |ref|)` bounds FMA (torch) vs separate mul+sub (nbxtensor).
 
 Shortcuts covered (PR number, shortcut, trigger condition):
 - PR 226: (a) Tensor.view on strided tensors returns a zero-copy view when strides express the shape;
@@ -25,7 +30,9 @@ Shortcuts covered (PR number, shortcut, trigger condition):
 - PR 191: public products (matmul, mm, bmm, addmm, linear, conv2d, scaled_dot_product_attention) store the width their
           caller passes via `contract_half` (fp16 when True, conservative fp32 when False on hardware without native bf16).
 - PR 190: math-route scaled_dot_product_attention (non-power-of-2 head_dim) keeps raw q @ k^T scores conservative (fp32)
-          even when `contract_half=True` is passed, preventing fp16 overflow before scaling.
+          under `native_bf16=False` even when `contract_half=True` is passed, preventing fp16 overflow before scaling.
+          Under `native_bf16=True` (Ampere+, Apple M4 Pro, standalone default), `matmul_out_dtype` still returns fp16 and
+          overflows raw scores to +inf/0 (known defect, card #4091, marked xfail(strict=True) below).
 - PR 196: PagedKVCache (decode, decode_rows, chunk_attention) honours a sliding key `window` and bidirectional `spans`,
           and flash/SDPA attention keeps a finite non-zero row when its first key tile is wholly masked.
 - PR 207: every share of a fused MoE layer served through ExpertSlotStore runs the same grouped kernel as the whole
@@ -118,9 +125,8 @@ def _assert_matches_torch_orders(
     label: str,
     *,
     check_dtype: bool = True,
-    ulp_ops: float = 0.0,
 ):
-    """Compare nbxtensor output to torch refs[0] within torch's multi-order spread (and optional op-count ULP bound)."""
+    """Compare nbxtensor output to torch refs[0] within torch's own max pairwise spread across equivalent orders."""
     got = got_nbx.contiguous().numpy()
     arrs = [r.detach().cpu().numpy() for r in refs]
     r0 = arrs[0]
@@ -140,22 +146,11 @@ def _assert_matches_torch_orders(
         for j in range(i + 1, len(arrs)):
             aj = arrs[j][finite].astype(np.float64)
             spread = max(spread, float(np.max(np.abs(ai - aj))))
-    diff_arr = np.abs(got[finite].astype(np.float64) - r0[finite].astype(np.float64))
-    if ulp_ops > 0.0:
-        eps = float(np.finfo(got.dtype).eps)
-        bound = np.maximum(spread, ulp_ops * eps * np.maximum(np.abs(r0[finite].astype(np.float64)), 1.0))
-        excess = diff_arr - bound
-        worst = int(np.argmax(excess))
-        assert excess[worst] <= 0.0, (
-            f"{label}: |nbxtensor - torch| = {diff_arr[worst]:.6e} exceeds bound {bound[worst]:.6e} "
-            f"(torch spread={spread:.6e}, ulp_ops={ulp_ops}, dtype={got.dtype}, shape={got.shape})"
-        )
-    else:
-        diff = float(np.max(diff_arr))
-        assert diff <= spread, (
-            f"{label}: max |nbxtensor - torch| = {diff:.6e} exceeds torch multi-order spread {spread:.6e} "
-            f"(dtype={got.dtype}, shape={got.shape})"
-        )
+    diff = float(np.max(np.abs(got[finite].astype(np.float64) - r0[finite].astype(np.float64))))
+    assert diff <= spread, (
+        f"{label}: max |nbxtensor - torch| = {diff:.6e} exceeds torch multi-order spread {spread:.6e} "
+        f"(dtype={got.dtype}, shape={got.shape})"
+    )
 
 
 def _assert_matmul_matches_torch(
@@ -169,7 +164,10 @@ def _assert_matmul_matches_torch(
     alpha: float = 1.0,
     beta: float = 1.0,
 ):
-    """Compare a matrix product to torch using Higham's provable element-wise fp64 bound:
+    """Compare a matrix product to torch.
+
+    For float16 outputs, uses torch's own multi-order spread (whole vs reversed-K vs split-K).
+    For float32 outputs, uses Higham & Mary (2019, Theorem 2.4) probabilistic rounding bound evaluated in fp64:
     two independent IEEE-754 reduction orders of length K with unit roundoff u = eps / 2 differ by at most
     2 * sqrt(K) * u * |alpha| * (|A| @ |B|) = sqrt(K) * eps * |alpha| * (|A| @ |B|), plus 2 * eps for bias/store.
     """
@@ -180,6 +178,19 @@ def _assert_matmul_matches_torch(
     assert np.isfinite(got).all() == np.isfinite(r0).all(), (
         f"{label}: finiteness mismatch (nbx finite={np.isfinite(got).all()}, torch finite={np.isfinite(r0).all()})"
     )
+    if got.dtype == np.float16:
+        K = a_torch.shape[-1]
+        rev = torch.arange(K - 1, -1, -1, device=a_torch.device)
+        rev_prod = torch.matmul(a_torch[..., rev], b_torch[..., rev, :])
+        split_prod = _torch_split_k_matmul(a_torch, b_torch)
+        if bias is not None:
+            ref_rev = beta * bias + alpha * rev_prod
+            ref_split = beta * bias + alpha * split_prod
+        else:
+            ref_rev = alpha * rev_prod
+            ref_split = alpha * split_prod
+        _assert_matches_torch_orders(got_nbx, [ref_torch, ref_rev, ref_split], label)
+        return
     a64 = np.abs(a_torch.detach().cpu().numpy().astype(np.float64))
     b64 = np.abs(b_torch.detach().cpu().numpy().astype(np.float64))
     K = a64.shape[-1]
@@ -194,7 +205,7 @@ def _assert_matmul_matches_torch(
     worst = int(np.argmax(excess))
     idx = np.unravel_index(worst, r0.shape)
     assert excess[idx] <= 0.0, (
-        f"{label}: |nbxtensor - torch| = {diff[idx]:.6e} exceeds Higham bound {bound[idx]:.6e} "
+        f"{label}: |nbxtensor - torch| = {diff[idx]:.6e} exceeds Higham & Mary (2019) bound {bound[idx]:.6e} "
         f"(K={K}, dtype={got.dtype}, shape={got.shape}, at={idx})"
     )
 
@@ -402,7 +413,24 @@ def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, n
 
     tx = _on_torch(host).permute(0, 2, 3, 1)
     refs = [torch_fn1(tx), torch_fn2(tx), torch_fn1(tx.double()).to(tx.dtype)]
-    _assert_matches_torch_orders(out, refs, f"pr221_{name}_{np_dtype.__name__}", ulp_ops=8.0 if name == "gelu_tanh" else 0.0)
+    if name == "gelu_tanh":
+        # gelu_tanh(x) = 0.5 * x * (1 + tanh(z)), |d(tanh)/dz| = sech^2(z) <= 1.
+        # Comparing CUDA tanhf (torch) vs exp2-based tanh (Triton) over 4 elementary ops gives
+        # element-wise IEEE-754 error <= max(torch_spread, 4 * eps * |ref|) (no constant floor).
+        got_np = out.contiguous().numpy()
+        r0_np = refs[0].detach().cpu().numpy()
+        assert got_np.shape == r0_np.shape and got_np.dtype == r0_np.dtype
+        spread = max(
+            float(np.max(np.abs(refs[i].detach().cpu().numpy().astype(np.float64)
+                                - refs[j].detach().cpu().numpy().astype(np.float64))))
+            for i in range(len(refs)) for j in range(i + 1, len(refs))
+        )
+        eps = float(np.finfo(got_np.dtype).eps)
+        bound = np.maximum(spread, 4.0 * eps * np.abs(r0_np.astype(np.float64)))
+        diff = np.abs(got_np.astype(np.float64) - r0_np.astype(np.float64))
+        assert np.all(diff <= bound), f"pr221_gelu_tanh_{np_dtype.__name__}: max diff {diff.max():.6e} > bound"
+    else:
+        _assert_matches_torch_orders(out, refs, f"pr221_{name}_{np_dtype.__name__}")
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
@@ -437,16 +465,31 @@ def test_pr221_permuted_reduction_turns_once_and_matches_torch(np_dtype, name, c
     assert len(input_copies) <= 1, f"PR 221 {name}: copied input more than once: {sizes}"
     refs = [fn_t(tx, dim=1), fn_t(torch.flip(tx, dims=[1]), dim=1)]
     if name in ("std", "var"):
-        # Equivalent two-pass and one-pass variance formulas in torch on same GPU and dtype
+        # Equivalent two-pass, one-pass, and Bessel-scaled variance formulas in torch on same GPU and dtype
         mean = tx.mean(dim=1, keepdim=True)
         var_alt = ((tx - mean) ** 2).sum(dim=1) / (tx.shape[1] - 1)
         var_onepass = ((tx ** 2).sum(dim=1) - (tx.sum(dim=1) ** 2) / tx.shape[1]) / (tx.shape[1] - 1)
+        var_bessel = ((tx - mean) ** 2).mean(dim=1) * (tx.shape[1] / (tx.shape[1] - 1))
         refs.append(torch.sqrt(var_alt) if name == "std" else var_alt)
         refs.append(torch.sqrt(var_onepass.clamp(min=0.0)) if name == "std" else var_onepass)
-    _assert_matches_torch_orders(
-        out, refs, f"pr221_{name}_{np_dtype.__name__}",
-        ulp_ops=math.sqrt(tx.shape[1]) if name == "std" else 0.0,
-    )
+        refs.append(torch.sqrt(var_bessel) if name == "std" else var_bessel)
+    if name == "std":
+        # std = sqrt(var) over L elements: Higham & Mary (2019) gives |d(var)| <= sqrt(L) * eps * var,
+        # and |d(sqrt(v))/dv| = 1 / (2 * sqrt(v)), so |d(std)| <= (sqrt(L) / 2 + 1) * eps * |std| (no constant floor).
+        got_np = out.contiguous().numpy()
+        r0_np = refs[0].detach().cpu().numpy()
+        assert got_np.shape == r0_np.shape and got_np.dtype == r0_np.dtype
+        spread = max(
+            float(np.max(np.abs(refs[i].detach().cpu().numpy().astype(np.float64)
+                                - refs[j].detach().cpu().numpy().astype(np.float64))))
+            for i in range(len(refs)) for j in range(i + 1, len(refs))
+        )
+        eps = float(np.finfo(got_np.dtype).eps)
+        bound = np.maximum(spread, (math.sqrt(tx.shape[1]) / 2.0 + 1.0) * eps * np.abs(r0_np.astype(np.float64)))
+        diff = np.abs(got_np.astype(np.float64) - r0_np.astype(np.float64))
+        assert np.all(diff <= bound), f"pr221_std_{np_dtype.__name__}: max diff {diff.max():.6e} > bound"
+    else:
+        _assert_matches_torch_orders(out, refs, f"pr221_{name}_{np_dtype.__name__}")
 
 
 # ===================================================================================================
@@ -665,9 +708,17 @@ def test_pr201_pr205_full_argument_list_vs_short_list_matches_torch(np_dtype):
     full_rsub = resolve_op("rsub")(nx_s, ny_s, 2.5)
     rsub_default = resolve_op("rsub")(nx_s, ny_s, 1.0)
     assert not np.array_equal(full_rsub.numpy(), rsub_default.numpy()), "PR 201 rsub dropped alpha"
-    refs_rsub = [torch.rsub(tx_s, ty_s, alpha=2.5), (ty_s.double() - 2.5 * tx_s.double()).to(tx_s.dtype)]
-    # rsub = y - alpha * x: 2 IEEE ops (FMA in torch vs separate mul+sub in nbxtensor -> at most 2 ULP)
-    _assert_matches_torch_orders(full_rsub, refs_rsub, f"pr201_rsub_{np_dtype.__name__}", ulp_ops=2.0)
+    ref_rsub = torch.rsub(tx_s, ty_s, alpha=2.5)
+    # Deterministic IEEE-754 bound for y - alpha * x: FMA (1 rounding in torch) vs mul + sub (2 roundings in nbxtensor)
+    # satisfies |fl(y - fl(alpha*x)) - fl_fma(y - alpha*x)| <= eps * (|alpha * x| + |y - alpha * x|).
+    got_rsub_np = full_rsub.contiguous().numpy()
+    ref_rsub_np = ref_rsub.detach().cpu().numpy()
+    assert got_rsub_np.shape == ref_rsub_np.shape and got_rsub_np.dtype == ref_rsub_np.dtype
+    eps_r = float(np.finfo(got_rsub_np.dtype).eps)
+    bound_r = eps_r * (np.abs(2.5 * x_s.astype(np.float64)) + np.abs(ref_rsub_np.astype(np.float64)))
+    assert np.all(np.abs(got_rsub_np.astype(np.float64) - ref_rsub_np.astype(np.float64)) <= bound_r), (
+        f"pr201_rsub_{np_dtype.__name__}: exceeds IEEE-754 two-op bound"
+    )
 
     # 4. pad with full args (x, pad, mode='constant', value=None) (PR 201)
     full_pad = resolve_op("pad")(nx_s, [1, 2, 0, 1], "constant", None)
@@ -687,7 +738,8 @@ def test_pr201_pr205_full_argument_list_vs_short_list_matches_torch(np_dtype):
         dims=[-1],
     )
     ref3_rn = (tx_s.float() * torch.rsqrt((tx_s.float() ** 2).mean(dim=-1, keepdim=True) + 1e-5) * tw_rn.float()).to(tx_s.dtype)
-    _assert_matches_torch_orders(full_rn, [ref1_rn, ref2_rn, ref3_rn], f"pr205_rms_norm_{np_dtype.__name__}", ulp_ops=math.sqrt(32))
+    ref4_rn = (tx_s * torch.rsqrt((tx_s.float() ** 2).mean(dim=-1, keepdim=True) + 1e-5).to(tx_s.dtype)) * tw_rn
+    _assert_matches_torch_orders(full_rn, [ref1_rn, ref2_rn, ref3_rn, ref4_rn], f"pr205_rms_norm_{np_dtype.__name__}")
 
     # 6. repeat_interleave with tensor of repeats (PR 205: previously returned input unrepeated)
     rep_np = np.array([2, 1, 3, 1], dtype=np.int64)
@@ -804,9 +856,25 @@ def test_pr191_product_stores_requested_width_and_matches_torch(op_name, contrac
 # PR 190: math attention raw scores stay conservative (fp32) even under contract_half=True
 # ===================================================================================================
 
-@pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
-def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_dtype):
-    """PR 190: _math_attention (head_dim=72, native_bf16=False) keeps raw q @ k^T scores fp32 even with contract_half=True."""
+@pytest.mark.parametrize(
+    "np_dtype, native_bf16",
+    [
+        pytest.param(np.float16, False, id="fp16-no_native_bf16"),
+        pytest.param(np.float32, False, id="fp32-no_native_bf16"),
+        pytest.param(
+            np.float16,
+            True,
+            id="fp16-native_bf16",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="card #4091: matmul_out_dtype returns fp16 under native_bf16=True even with contract_half=False, overflowing raw q@k^T scores to +inf/0",
+            ),
+        ),
+        pytest.param(np.float32, True, id="fp32-native_bf16"),
+    ],
+)
+def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_dtype, native_bf16):
+    """PR 190: _math_attention (head_dim=72) keeps raw q @ k^T scores fp32 under native_bf16=False; under native_bf16=True fp16 overflows (card #4091)."""
     rng = np.random.default_rng(190)
     B, H, T, D = 1, 4, 32, 72
     q_np = (32.0 + rng.standard_normal((B, H, T, D)) * 0.5).astype(np_dtype)
@@ -815,7 +883,7 @@ def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_
     scale = 1.0 / 64.0
     ch = np_dtype == np.float16
 
-    with _with_native_bf16(False):
+    with _with_native_bf16(native_bf16):
         nq, nk, nv = _on_nbx(q_np), _on_nbx(k_np), _on_nbx(v_np)
         NF.scaled_dot_product_attention(nq, nk, nv, scale=scale, contract_half=ch)  # warmup
         with kernel_times() as prof:
@@ -948,13 +1016,16 @@ def test_pr196_masked_first_key_tile_keeps_finite_row_and_matches_torch(np_dtype
     ref_math = torch.matmul(torch.softmax(s, dim=-1), tv.float()).to(tq.dtype)
     s_split = (_torch_split_k_matmul(tq.float(), tk.float().transpose(-2, -1)) * (D ** -0.5)).masked_fill(~tm, float("-inf"))
     ref_split = _torch_split_k_matmul(torch.softmax(s_split, dim=-1), tv.float()).to(tq.dtype)
+    p_lse = torch.exp(s - torch.logsumexp(s, dim=-1, keepdim=True))
+    ref_lse = torch.matmul(p_lse, tv.float()).to(tq.dtype)
     refs = [
         torch.nn.functional.scaled_dot_product_attention(tq, tk, tv, attn_mask=tm),
         torch.nn.functional.scaled_dot_product_attention(tq[..., rev], tk[..., rev], tv, attn_mask=tm),
         ref_math,
         ref_split,
+        ref_lse,
     ]
-    _assert_matches_torch_orders(got, refs, f"pr196_masked_first_tile_{np_dtype.__name__}", ulp_ops=math.sqrt(D))
+    _assert_matches_torch_orders(got, refs, f"pr196_masked_first_tile_{np_dtype.__name__}")
 
 
 # ===================================================================================================
