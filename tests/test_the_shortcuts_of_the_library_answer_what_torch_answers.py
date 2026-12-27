@@ -29,10 +29,9 @@ Shortcuts covered (PR number, shortcut, trigger condition):
           compute the same result as the short list and as torch.
 - PR 191: public products (matmul, mm, bmm, addmm, linear, conv2d, scaled_dot_product_attention) store the width their
           caller passes via `contract_half` (fp16 when True, conservative fp32 when False on hardware without native bf16).
-- PR 190: math-route scaled_dot_product_attention (non-power-of-2 head_dim) keeps raw q @ k^T scores conservative (fp32)
-          under `native_bf16=False` even when `contract_half=True` is passed, preventing fp16 overflow before scaling.
-          Under `native_bf16=True` (Ampere+, Apple M4 Pro, standalone default), `matmul_out_dtype` still returns fp16 and
-          overflows raw scores to +inf/0 (known defect, card #4091, marked xfail(strict=True) below).
+- PR 190: math-route scaled_dot_product_attention (non-power-of-2 head_dim) keeps raw q @ k^T scores of an fp16 attention
+          in fp32 on every hardware, native bf16 or not, even when `contract_half=True` is passed: they are held before
+          the scale, where they pass fp16's range.
 - PR 196: PagedKVCache (decode, decode_rows, chunk_attention) honours a sliding key `window` and bidirectional `spans`,
           and flash/SDPA attention keeps a finite non-zero row when its first key tile is wholly masked.
 - PR 207: every share of a fused MoE layer served through ExpertSlotStore runs the same grouped kernel as the whole
@@ -861,20 +860,12 @@ def test_pr191_product_stores_requested_width_and_matches_torch(op_name, contrac
     [
         pytest.param(np.float16, False, id="fp16-no_native_bf16"),
         pytest.param(np.float32, False, id="fp32-no_native_bf16"),
-        pytest.param(
-            np.float16,
-            True,
-            id="fp16-native_bf16",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="card #4091: matmul_out_dtype returns fp16 under native_bf16=True even with contract_half=False, overflowing raw q@k^T scores to +inf/0",
-            ),
-        ),
+        pytest.param(np.float16, True, id="fp16-native_bf16"),
         pytest.param(np.float32, True, id="fp32-native_bf16"),
     ],
 )
 def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_dtype, native_bf16):
-    """PR 190: _math_attention (head_dim=72) keeps raw q @ k^T scores fp32 under native_bf16=False; under native_bf16=True fp16 overflows (card #4091)."""
+    """PR 190: _math_attention (head_dim=72) holds the raw q @ k^T scores of an fp16 attention in fp32, native bf16 or not."""
     rng = np.random.default_rng(190)
     B, H, T, D = 1, 4, 32, 72
     q_np = (32.0 + rng.standard_normal((B, H, T, D)) * 0.5).astype(np_dtype)
