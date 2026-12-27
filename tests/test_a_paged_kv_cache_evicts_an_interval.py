@@ -428,6 +428,25 @@ def test_a_cut_after_decode_steps_of_a_quantized_cache(bench, kv_quant):
     _cut_and_check(cache, 0, 2, _rotary())
 
 
+@pytest.mark.parametrize("sign", (1, -1), ids=("positive", "negative"))
+@pytest.mark.parametrize("kv_quant", ("int8", "int4_asymmetric"))
+def test_a_row_of_one_sign_is_quantized_within_half_a_step(bench, kv_quant, sign):
+    """Far from 0 the asymmetric range used to leave 0 out: the zero point was held in 0..15 and the row clipped. Both
+    writers, a prefill and a step, for the keys and the values."""
+    page, rng = _page(bench), np.random.default_rng(5)
+    cache = PagedKVCache(1, HK, 16, 12, max_cache_len=2 * page, dtype=F32, page_tokens=page, async_release=False,
+                         kv_quant=kv_quant)
+    k, v = (sign * rng.uniform(4, 6, (2, HK, 6, d)).astype(np.float32) for d in (16, 12))
+    cache.prefill(0, bench(k[:, :, :3].copy()), bench(v[:, :, :3].copy()))
+    for t in range(3, 6):
+        at = slice(t, t + 1)
+        cache.decode(0, bench(k[:, :, at].copy()), bench(k[:, :, at].copy()), bench(v[:, :, at].copy()), 1.0)
+    for which, want in (("k", k), ("v", v)):
+        got, step = _read(cache, 0, which)
+        over = np.abs(got - want) - (step[..., None] / 2 + 2.0 ** -20 * np.abs(want))
+        assert over.max() <= 0, f"{which}: {over.max():.3e} past half a step"
+
+
 @pytest.mark.parametrize("cut", ("host", "border", "card"))
 def test_a_cut_after_decode_steps_of_a_spilled_cache(bench, cut):
     """The steps fill the card's last page; the cut is the host's, across its border, or the card's."""
