@@ -121,7 +121,9 @@ def test_a_choice_and_a_fill_read_their_operands_in_place(card, asked, dtype):
 
 
 def test_an_answer_past_two_to_the_thirty_two_entries_is_whole(card, asked):
-    """70 000 x 70 000 booleans, 4.9 G entries: the rows on both sides of entry 2^32 and the last ones."""
+    """70 000 x 70 000 booleans, 4.9 G entries: the rows on both sides of entries 2^30, 2^31 and 2^32, and the last ones.
+
+    Cut to 32 bits, the count is 605 M: only the rows between that and 2^31 fall outside it."""
     n = 70000
     if DeviceAllocator.free_memory_mb(0) < 6500:
         pytest.skip("the answer alone is 4.9 GB")
@@ -130,8 +132,8 @@ def test_an_answer_past_two_to_the_thirty_two_entries_is_whole(card, asked):
     asked.clear()
     got = E.eq(row, _card(ids[:, None]))
     assert sum(size >= n * n for size in asked) == 1 and max(asked) < n * n * 1.01, asked
-    past = 2 ** 32 // n
-    for start in (0, past - 1, past + 1, n - 3):
+    around = [2 ** power // n + side for power in (30, 31, 32) for side in (-1, 1)]
+    for start in (0, *around, n - 3):
         rows = got.narrow(0, start, 3).contiguous().to("cpu").numpy()
         assert np.array_equal(rows, ids[start:start + 3, None] == ids[None]), start
 
