@@ -573,6 +573,8 @@ def test_ordered_comparisons_host_0d_never_recurse_and_mirror_only_device_b(monk
                     raise _Stop(name)
                 return _call
         return _K()
+    from types import SimpleNamespace
+    monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
     monkeypatch.setattr(EW, "gt_scalar_kernel", _rec("gt_scalar"))
     monkeypatch.setattr(EW, "le_scalar_kernel", _rec("le_scalar"))
     monkeypatch.setattr(EW, "lt_scalar_kernel", _rec("lt_scalar"))
@@ -607,7 +609,7 @@ def test_two_operand_doors_sweep_0d_nd_host_card_two_cards_both_orders(monkeypat
         return _f
     D = allocator.DeviceAllocator
     monkeypatch.setattr(D, "ensure_launch_device", staticmethod(_stop("launch")))
-    for meth in ("malloc", "malloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
+    for meth in ("malloc", "malloc_device", "malloc_direct", "alloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
         if hasattr(D, meth):
             monkeypatch.setattr(D, meth, staticmethod(_stop(meth)))
     monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
@@ -671,7 +673,7 @@ def test_zero_d_and_guard_mutants_killed(monkeypatch):
         return _f
     D = allocator.DeviceAllocator
     monkeypatch.setattr(D, "ensure_launch_device", staticmethod(_stop("launch")))
-    for meth in ("malloc", "malloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
+    for meth in ("malloc", "malloc_device", "malloc_direct", "alloc_device", "allocate", "memcpy", "fill_device_bytes", "_driver_malloc"):
         if hasattr(D, meth):
             monkeypatch.setattr(D, meth, staticmethod(_stop(meth)))
     monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
