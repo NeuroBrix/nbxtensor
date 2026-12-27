@@ -253,7 +253,7 @@ def tiled_conv2d(
     """
     from nbxtensor.tensor import Tensor
     import nbxtensor.tensor as _nt
-    from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
+    from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper
     from nbxtensor._impl.ops.shape_wrappers import constant_pad_nd_wrapper
 
     N, in_c, IH, IW = input_tensor.shape
@@ -290,7 +290,7 @@ def tiled_conv2d(
         del view
 
         conv_band = conv2d_wrapper(
-            in_band, weight, None,
+            in_band, weight, bias,
             stride=(sh_st, sw_st), padding=(0, 0),
             dilation=(dh, dw), groups=groups, contract_half=contract_half,
         )
@@ -304,12 +304,6 @@ def tiled_conv2d(
         avail_after_halo = conv_band.shape[2] - skip
         if avail_after_halo < actual_band_h:
             actual_band_h = avail_after_halo
-        # Bias add inside band - see tiled_upsample_conv2d for rationale
-        # (avoids 8 GiB bias broadcast materialization on Sana 4Kpx).
-        if bias is not None:
-            # In place, as every conv wrapper adds its bias (`_conv_bias_inplace`): an out-of-place add held a
-            # second band beside the first, which Prism's band price does not hold.
-            _conv_bias_inplace(conv_band, bias)
         output[:, :, oh_start:oh_start + actual_band_h, :] = conv_band[:, :, skip:skip + actual_band_h, :]
         # Released before the next band allocates its own: held, the previous band's input and output stood beside
         # the next band's (HAT-S at 2048 px on 16 GB: the second 1 153 MB band of conv::2 found no room, 2026-10-22).
@@ -335,7 +329,7 @@ def tiled_upsample_conv2d(
     import nbxtensor.tensor as _nt
     from nbxtensor._impl.ops.shape_wrappers import upsample_nearest2d_wrapper
     from nbxtensor._impl.ops import wrappers as _core
-    from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper, _conv_bias_inplace
+    from nbxtensor._impl.ops.conv_wrappers import conv2d_wrapper
 
     if transposed:
         _core.refuse_argument("tiled_upsample_conv2d", "transposed", transposed,
@@ -411,7 +405,7 @@ def tiled_upsample_conv2d(
 
         # Conv with padding=(0,0) - halo + image-edge padding already in up_band.
         conv_band = conv2d_wrapper(
-            up_band, weight, None,
+            up_band, weight, bias,
             stride=(sh_st, sw_st), padding=(0, 0),
             dilation=(dh, dw), groups=groups, contract_half=contract_half,
         )
@@ -424,12 +418,6 @@ def tiled_upsample_conv2d(
         avail_after_halo = conv_band.shape[2] - skip
         if avail_after_halo < actual_band_h:
             actual_band_h = avail_after_halo
-        # Bias add inside band - keeps the broadcast bounded to one band's
-        # (N, out_c, actual_band_h, conv_out_w) instead of the full output
-        # (8 GiB broadcast on Sana 4Kpx 4096×4096 fp16). Mathematically
-        # identical (bias is per-channel, applies element-wise on H,W).
-        if bias is not None:
-            _conv_bias_inplace(conv_band, bias)     # in place, as every conv wrapper adds its bias
         output[:, :, oh_start:oh_start + actual_band_h, :] = conv_band[:, :, skip:skip + actual_band_h, :]
         del pre_band, up_band, conv_band           # released before the next band allocates its own
 

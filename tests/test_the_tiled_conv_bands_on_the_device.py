@@ -56,7 +56,7 @@ def test_the_fused_upsample_conv_equals_upsample_then_conv_on_the_device(sh):
 
 
 def test_a_biased_tiled_conv_holds_one_band_beside_its_output():
-    """The band's bias is added IN PLACE (`_conv_bias_inplace`, as every conv wrapper adds it) and a band's buffers
+    """The band's bias is added by the band's own launch, in the kernel's accumulator, and a band's buffers
     are released before the next band allocates: Prism's band price holds the full output and ONE band. HAT-S at
     2048 px on a 16 GB V100 (2026-10-22): the out-of-place bias add and the previous band's buffers stood beside the
     next band, and conv::2's second 1 153 MB band found no room. Injection (seen red, 2026-10-22): the out-of-place

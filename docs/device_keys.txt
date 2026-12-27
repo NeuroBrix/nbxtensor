@@ -55,5 +55,6 @@ memory.warp_size
 metal_backend
 pipelining.max_num_stages
 precision.attention_operands
+precision.attention_weights
 precision.kernels_carry_fp64
 sdpa_thresholds

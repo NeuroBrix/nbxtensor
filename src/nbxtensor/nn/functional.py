@@ -151,8 +151,7 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
         and _alloc.DeviceAllocator._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
         and not _alloc.DeviceAllocator._POOL.ranges
-        and _launcher._BUILD is None
-        and _launcher._RECORDER is None
+        and _launcher.native_replay_allowed()
     ):
         gen = _alloc.DeviceAllocator._device_generation.get(input._device_idx, 0)
         stream, rt = _launcher._fast_op_stream()
@@ -250,8 +249,7 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
         and _alloc.DeviceAllocator._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
         and not _alloc.DeviceAllocator._POOL.ranges
-        and _launcher._BUILD is None
-        and _launcher._RECORDER is None
+        and _launcher.native_replay_allowed()
         and input._contig
         and weight._contig
         and input._device_idx == weight._device_idx
@@ -357,8 +355,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and _alloc.DeviceAllocator._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
         and not _alloc.DeviceAllocator._POOL.ranges
-        and _launcher._BUILD is None
-        and _launcher._RECORDER is None
+        and _launcher.native_replay_allowed()
         and query._contig and key._contig and value._contig
         and query._device_idx == key._device_idx == value._device_idx
         and "cpu" not in (query._device, key._device, value._device)     # refused by name in the op

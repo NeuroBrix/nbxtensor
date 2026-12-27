@@ -136,7 +136,6 @@ def test_the_tile_loop_assembles_the_values_of_the_whole_convolution(monkeypatch
     """Without a card: the loop a cut convolution runs, each tile computed in numpy. It is red when a tile reads other
     inputs than its own, keeps the outputs its padding spoiled, or is written elsewhere than at its place."""
     monkeypatch.setattr(conv_wrappers, "conv2d_wrapper", _host_conv)
-    monkeypatch.setattr(conv_wrappers, "_conv_bias_inplace", lambda out, b: _Host(out.a + b.a[None, :, None, None]))
     monkeypatch.setattr(tiling_sizes, "_value", lambda *path: {("conv2d", "band_budget_divisor"): 2}[path])
     rng = np.random.default_rng(11)
     x = _Host(rng.integers(-9, 10, (2, 4, 61, 9) if axis == 2 else (2, 4, 9, 61)))
@@ -180,19 +179,28 @@ def _ints(rng, shape, high, dtype):
 
 
 def _launch_spy(monkeypatch):
-    """The key values of every `conv2d_forward_kernel` launch, in `LK.conv2d_launches`' order."""
+    """The key values of every `conv2d_forward_kernel` launch, the tuner's and the raw kernel's (the launch with a bias,
+    which takes the tuner's tile), in `LK.conv2d_launches`' order."""
     seen, kernel = [], conv_wrappers.conv2d_forward_kernel
 
     class Spy:
+        def __init__(self, target):
+            self._target = target
+
+        def __getattr__(self, name):
+            value = getattr(self._target, name)
+            return Spy(value) if name == "fn" and self._target is kernel else value
+
         def __getitem__(self, grid):
             def launch(x, w, out, N, in_c, in_h, _iw, out_c, out_h, _ow, iw_key, ow_key, n_key, *a, **k):
                 seen.append((LK.CONV2D, (n_key, in_c, in_h, iw_key, out_c, out_h, ow_key, k["kernel_height"], k["kernel_width"],
                                          k["stride_height"], k["stride_width"], k["padding_height"], k["padding_width"],
                                          k["dilation_height"], k["dilation_width"], k["groups"], k["fp16"],
                                          *(LK.key_dtype_name(t.nbx_dtype) for t in (x, w, out)))))
-                return kernel[grid](x, w, out, N, in_c, in_h, _iw, out_c, out_h, _ow, iw_key, ow_key, n_key, *a, **k)
+                return self._target[grid](x, w, out, N, in_c, in_h, _iw, out_c, out_h, _ow, iw_key, ow_key, n_key,
+                                          *a, **k)
             return launch
-    monkeypatch.setattr(conv_wrappers, "conv2d_forward_kernel", Spy())
+    monkeypatch.setattr(conv_wrappers, "conv2d_forward_kernel", Spy(kernel))
     return seen
 
 

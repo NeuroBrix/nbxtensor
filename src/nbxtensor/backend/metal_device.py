@@ -805,7 +805,7 @@ class MetalRuntime:
 
     def open_kernel_times(self):
         """Open the process's kernel-time session (`nbxtensor.profile.kernel_times`)."""
-        return _profile.open_session(self._device, self._dispatches_per_buffer(), self.flush)
+        return _profile.open_session(self._device, self._dispatches_per_buffer(), self.flush, self._await)
 
     def close_kernel_times(self):
         return _profile.close_session(self.flush)
@@ -1227,6 +1227,8 @@ class MetalRuntime:
         # GPUEndTime is only defined once the buffer has retired.
         _wait_until_completed(buf_a)
         _wait_until_completed(buf_b)
+        if buf_a.error() is not None or buf_b.error() is not None:
+            return _ERR_ALLOC                   # a failed buffer's end time is no time
         delta = (float(buf_b.GPUEndTime()) - float(buf_a.GPUEndTime())) * 1000.0
         _deref(out_ms).value = max(0.0, delta)
         return _OK

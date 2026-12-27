@@ -35,6 +35,7 @@ import weakref
 
 from nbxtensor.backend import cuda_launch as _CL
 from nbxtensor.backend import cuda_profile as _profile
+from nbxtensor.backend import metal_profile as _metal_profile
 from nbxtensor.backend import c_compiler as _c_compiler
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend import triton_floor as _triton_floor
@@ -49,7 +50,8 @@ __all__ = [
     "ScreenedOut", "Unscreened", "screened_out", "adjudicated", "unscreened", "clear_screened", "SCREEN_WINDOWS",
     "screen_windows_of", "configs_agreeing_with_oracle", "set_screen_oracle", "BENCH_FLUSH_CACHE_MULTIPLE",
     "BenchFlushUndeclared", "bench_flush_bytes", "bench_flush_to_allocate", "bench_would_swap",
-    "autotune_shape_key", "screen_configs", "install", "do_bench", "timer", "CandidateOverTimeBudget",
+    "autotune_shape_key", "native_replay_allowed", "screen_configs", "install", "do_bench", "timer",
+    "CandidateOverTimeBudget",
     "CudaCompiledKernel", "driver", "driver_identity",
 ]
 
@@ -1979,6 +1981,14 @@ _BUILD = os.environ.get("NBX_LAUNCH_TRACE")     # a file: one line per launch, "
 # one recorded step and cleared after: the hot path pays one global read and a None test.
 _RECORDER = None
 _OP_PLAN_RECORDER = None
+
+
+def native_replay_allowed() -> bool:
+    """Whether an op may replay its launches from the native core, unseen by Python. Not while something reads each
+    launch by name: a launch trace, a step recorder, or a kernel-time session of either driver (the native core
+    launches without naming the row, which the table would then miss or call "compute")."""
+    return (_BUILD is None and _RECORDER is None and _profile.SESSION is None
+            and _metal_profile.SESSION is None)
 
 
 _IS_METAL_CACHE = None
@@ -3927,7 +3937,7 @@ def _time_ms(fn, n: int) -> float:
     bound = _completion.bound_s()
     start = DeviceAllocator.create_event(timing=True); end = DeviceAllocator.create_event(timing=True)
     try:
-        with DeviceAllocator.hold_stream(0, bound) as hold:
+        with _metal_profile.paused(), DeviceAllocator.hold_stream(0, bound) as hold:
             DeviceAllocator.record_event(start, 0)
             for _i in range(n):
                 fn()

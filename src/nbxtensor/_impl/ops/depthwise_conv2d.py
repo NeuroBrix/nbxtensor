@@ -72,6 +72,7 @@ def depthwise_conv2d_kernel(
     x_n_stride, x_c_stride, x_h_stride, x_w_stride,
     w_c_stride, w_kh_stride, w_kw_stride,
     out_n_stride, out_c_stride, out_h_stride, out_w_stride,
+    bias_ptr,
     kh: tl.constexpr, kw: tl.constexpr,
     stride_h: tl.constexpr, stride_w: tl.constexpr,
     pad_h: tl.constexpr, pad_w: tl.constexpr,
@@ -80,6 +81,7 @@ def depthwise_conv2d_kernel(
     TH: tl.constexpr = 8,
     TW: tl.constexpr = 64,
     WIDE_OFFSETS: tl.constexpr = True,
+    HAS_BIAS: tl.constexpr = False,
 ):
     # 64-bit offsets only where an operand's extent needs them (`WIDE_OFFSETS`, the wrapper's `_conv_offsets_wide`, as
     # conv2d): 32-bit offsets are exact below 2^31, and the 64-bit ones are emulated on Apple's ALUs - under the i64 fix of
@@ -125,6 +127,9 @@ def depthwise_conv2d_kernel(
             # removes the dependence on it rather than relying on it being fixed below us.
             # Gate: tests/unit/kernels/test_depthwise_bf16_padding.py (2026-09-22).
             accum += x_block.to(tl.float32) * w_block.to(tl.float32)[:, None, None]
+
+    if HAS_BIAS:                 # in the fp32 accumulator, before the one store: one rounding (as conv2d)
+        accum += tl.load(bias_ptr + offs_c, mask=c_mask, other=0.0).to(tl.float32)[:, None, None]
 
     out_addr = (out_ptr + pid_n * out_n_stride + offs_c[:, None, None] * out_c_stride
                 + oh[None, :, None] * out_h_stride + ow[None, None, :] * out_w_stride)

@@ -116,6 +116,10 @@ precision:
   # narrowest of the three, the compiled engine's alignment: the half attention stays on the matrix
   # unit (V100, 2026-10-08: 1.16 s/op aligned narrowest vs 22.0 s/op on the scalar flash aligned widest).
   attention_operands: narrowest
+  # The softmaxed weights enter their product with a half V as the fp32 they are computed in, V widened in the
+  # kernel: Apple's GPUs have no half matrix unit to feed, and torch MPS rounds once, at the output (M4 Pro,
+  # 2026-12-27, against fp64: 1.4-1.6 ulp with the weights rounded to fp16 first, 0.25 without, torch's 0.25).
+  attention_weights: single
 # Software-pipelining budget - see nvidia/volta.yml for the schema.
 #
 # validation_status: conservative_pending_first_light. cp.async is a PTX

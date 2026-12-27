@@ -47,8 +47,7 @@ def matmul(input, other, *, contract_half: bool = False, out=None):
         and _alloc.DeviceAllocator._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
         and not _alloc.DeviceAllocator._POOL.ranges
-        and _launcher._BUILD is None
-        and _launcher._RECORDER is None
+        and _launcher.native_replay_allowed()
         and input._contig
         and input.ndim == 2
         and other.ndim == 2

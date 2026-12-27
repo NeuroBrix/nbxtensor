@@ -113,8 +113,8 @@ def test_the_wrapper_hands_the_kernel_the_census_s_count_beside_the_true_one():
         "N", "in_h", "in_w", "out_c", "out_h", "out_w", "kh", "kw", "pad_h", "pad_w", "groups", "x_c.nbx_dtype",
         "w_c.nbx_dtype"]
     (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-               and ast.unparse(n.func).endswith("_autotune_headroom_guard(conv2d_forward_kernel[grid])")]
-    passed = {a.arg: ast.unparse(v) for a, v in zip(kernel.args.args, call.args)}
+               and ast.unparse(n.func) == "_launch_with_bias" and ast.unparse(n.args[0]) == "conv2d_forward_kernel"]
+    passed = {a.arg: ast.unparse(v) for a, v in zip(kernel.args.args, call.args[2].elts)}
     assert (passed["batch_dim"], passed["batch_dim_key"]) == ("N", "_n_key")
     keys = [ast.literal_eval(k.value) for d in kernel.decorator_list if isinstance(d, ast.Call)
             for k in d.keywords if k.arg == "key"]

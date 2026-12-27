@@ -136,8 +136,8 @@ def test_the_wrapper_passes_the_two_widths_in_the_key_s_places_and_the_true_ones
                  if isinstance(n, ast.FunctionDef) and n.name == "conv2d_forward_kernel"]
     tree = ast.parse(inspect.getsource(CW))
     (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-               and ast.unparse(n.func).endswith("_autotune_headroom_guard(conv2d_forward_kernel[grid])")]
-    passed = {a.arg: ast.unparse(v) for a, v in zip(kernel.args.args, call.args)}
+               and ast.unparse(n.func) == "_launch_with_bias" and ast.unparse(n.args[0]) == "conv2d_forward_kernel"]
+    passed = {a.arg: ast.unparse(v) for a, v in zip(kernel.args.args, call.args[2].elts)}
     assert [passed[n] for n in ("in_width", "out_width", "in_width_key", "out_width_key")] == [
         "in_w", "out_w", "_in_w_key", "_out_w_key"]
     (kept,) = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)

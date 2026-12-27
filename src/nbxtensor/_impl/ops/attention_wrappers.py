@@ -682,14 +682,17 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # (2026-10-28). Same kernels, same values.
     del scores
     p = _ew.nan_to_num_wrapper(p, nan=0.0, inplace=True)
-    # Cast back to value dtype for the second bmm
-    if p.nbx_dtype != v_3d.nbx_dtype:
-        p = p.to(v_3d.nbx_dtype)
+    # The weights meet V at `attention_weights_dtype`: V's own dtype, or fp32 where the device declares it (the kernel
+    # widens V, so the output is rounded once).
+    p_dtype = _lk.attention_weights_dtype(p.nbx_dtype, v_3d.nbx_dtype)
+    if p.nbx_dtype != p_dtype:
+        p = p.to(p_dtype)
 
     # out = p @ v: this product IS the attention's output, the value the
     # census observed, so it takes the caller's store width. Strided B: v_3d
     # may be the merged bucketed-cache view (row pitch = buffer capacity).
-    out_3d = _la.bmm(p, v_3d, allow_strided_b=True, contract_half=contract_half)  # [BH, M, D_v]
+    out_3d = _la.bmm(p, v_3d, allow_strided_b=True, contract_half=contract_half,
+                     wide_a=p_dtype != v_3d.nbx_dtype)  # [BH, M, D_v]
     del p
     if out_3d.nbx_dtype != q.nbx_dtype:
         out_3d = out_3d.to(q.nbx_dtype)
@@ -1659,6 +1662,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
         return (o, _lse_rows(lse)) if return_lse else o
 
+    # A half attention on a device that declares its weights "single" keeps the kernel's own fp32 values (the scaled Q,
+    # the weights) unrounded; `launch_keys.attention_weights_dtype` decides, as on the math route.
+    wide_weights = _lk.attention_weights_dtype(DType.float32, v.nbx_dtype) != v.nbx_dtype
+
     # The tl.dot flash with its tile CERTIFIED per key (workstream 1, roadmap C3) where the profile declares no hand
     # table of tiles (`launch_keys.flash_tiles_certified`): the autotuned handle of the same kernel, keyed on the
     # buckets of the query rows and the keys and on the head dim (`launch_keys.flash_launches`, the census's key);
@@ -1688,6 +1695,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                 BIAS_TYPE=bias_type,
                 BLOCK_HEADDIM=BLOCK_HEADDIM,
                 GQA_GROUPS=gqa_groups,
+                WIDE_WEIGHTS=wide_weights,
             )
         if attn_mask is not None:
             o = _ew.nan_to_num_wrapper(o, nan=0.0, posinf=0.0, neginf=0.0)
@@ -1746,7 +1754,8 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             seqlen_q // 32, seqlen_k // 32,
         )
         _probe_kw = dict(BIAS_TYPE=bias_type, BLOCK_HEADDIM=BLOCK_HEADDIM,
-                         GQA_GROUPS=gqa_groups, QK_CHUNK=QK_CHUNK, **_flash_launch_meta)
+                         GQA_GROUPS=gqa_groups, QK_CHUNK=QK_CHUNK, WIDE_WEIGHTS=wide_weights,
+                         **_flash_launch_meta)
 
         # `prepare` binds a JITFunction; the kernel is wrapped in
         # @triton.heuristics, whose only job is to add constexprs. Unwrap to
@@ -1807,6 +1816,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             BLOCK_N=BLOCK_N,
             GQA_GROUPS=gqa_groups,
             QK_CHUNK=QK_CHUNK,
+            WIDE_WEIGHTS=wide_weights,
             **_flash_launch_meta,
         )
     # Fully-masked-row guard at the SDPA-op level - parity with PyTorch's fused
@@ -1837,12 +1847,13 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 # ---------------------------------------------------------------------------
 
 def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None,
-                        contract_half: bool = False, unit=None):
+                        contract_half: bool = False, unit=None, weights=None):
     """`_math_attention` on q [B, H, Tq, D], k [B, Hk, Tk, D], v [B, Hk, Tk, Dv] and an optional additive `mask`
     (`operand.Spec`s; q as the wrapper hands it, contiguous): the scores' product (`bmm_cost`, k walked by its strides),
     the scale (a new buffer, the product dropped), the bias added (a mask broadcast to the grouped scores and made
     dense at the scores' dtype, then the sum; the causal bias is the cached one), the softmax (`_cost.softmax`), the
-    scores dropped, the probabilities cleaned in place, cast to the value's dtype when they differ, the output's
+    scores dropped, the probabilities cleaned in place, cast to `launch_keys.attention_weights_dtype` when they differ
+    (`weights`: a planner's declaration for the device it plans, None the profile in force's), the output's
     product (`bmm_cost`, at the store `contract_half` names, False the conservative one, as the wrapper's argument),
     the probabilities dropped, the output cast to q's dtype when they differ."""
     from nbxtensor._impl.ops import _cost as C
@@ -1910,12 +1921,13 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
     bind("p", p_idx[0])
     drop("scores")
     pdt = sdt
-    if pdt != v.dtype:
-        bind("p", st.alloc("probabilities cast to the value's dtype", BH * M * Tk * dtype_size(DType[v.dtype])))
-        pdt = v.dtype
+    to = _lk.attention_weights_dtype(DType[sdt], DType[v.dtype], weights).name
+    if pdt != to:
+        bind("p", st.alloc("probabilities cast to the value's dtype", BH * M * Tk * dtype_size(DType[to])))
+        pdt = to
     vs = v.strides
     v3 = C.Spec((BH, Tk, Dv), (vs[1], vs[2], vs[3]), v.dtype)
-    o_cost = _lw.bmm_cost(C.Spec.contiguous((BH, M, Tk), pdt), v3, allow_strided_b=True, **facts)
+    o_cost = _lw.bmm_cost(C.Spec.contiguous((BH, M, Tk), pdt), v3, allow_strided_b=True, wide_a=pdt != v.dtype, **facts)
     o_idx = st.nest(o_cost, "output")
     bind("out", o_idx[0])
     drop("p")
@@ -1929,7 +1941,7 @@ def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, f
 
 
 def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=False, native_bf16=None,
-                                force_accum=None, contract_half: bool = False, unit=None):
+                                force_accum=None, contract_half: bool = False, unit=None, weights=None):
     """`_math_attention_chunked`: the whole output at q's dtype, then per chunk of `chunk_rows` query rows (the last
     one shorter) the chunk's query made dense and its math attention (`math_attention_cost`, the chunk's mask rows),
     the chunk's result copied into the output. Python's lifetimes, as the wrapper has them: `q_c` and `o` are rebound,
@@ -1977,7 +1989,7 @@ def chunked_math_attention_cost(q, k, v, chunk_rows: int, mask=None, is_causal=F
         else:
             m = None if mask is None else C.Spec.contiguous(tuple(mask.shape[:-2]) + (c, int(mask.shape[-1])),
                                                             mask_chunk_dtype)
-        outs = st.nest(math_attention_cost(qc, k, v, m, False, native_bf16, force_accum, contract_half, unit),
+        outs = st.nest(math_attention_cost(qc, k, v, m, False, native_bf16, force_accum, contract_half, unit, weights),
                        f"chunk {n} (rows {start}..{start + c})")
         for i in prev_o:
             st.free(i)                               # the previous chunk's result, rebound once this one returned

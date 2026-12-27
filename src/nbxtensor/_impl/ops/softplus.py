@@ -16,6 +16,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import float_dtype
 
 
 @synthetic(flat("n_elements"))
@@ -34,13 +35,8 @@ def softplus_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    if x.dtype == tl.float64:
-        z = x * beta
-        out = tl.where(z > threshold, x, libdevice.log1p(tl.exp(z)) / beta)
-        tl.store(output_ptr + offset, out, mask=mask)
-    else:
-        x_fp = x.to(tl.float32)
-        z = x_fp * beta
-        soft_z = tl.where(z > threshold, z, tl.log(1.0 + tl.exp(z)))
-        result = soft_z / beta
-        tl.store(output_ptr + offset, result, mask=mask)
+    xf = x.to(float_dtype(x.dtype))
+    z = xf * beta
+    # log1p, never log(1 + e): the sum drops the low bits of e as soon as z is negative.
+    out = tl.where(z > threshold, xf, libdevice.log1p(tl.exp(z)) / beta)
+    tl.store(output_ptr + offset, out, mask=mask)
