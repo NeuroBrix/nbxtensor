@@ -19,6 +19,7 @@ import pytest
 
 from nbxtensor._impl.ops import attention_wrappers as aw
 from nbxtensor._impl.ops import paged_kv_quant as pq
+from nbxtensor._impl.ops.paged_decode_attn import PAGED_DECODE_SPLIT_ALIGN
 from nbxtensor.backend import frozen_plan as FP
 from nbxtensor.backend import replay_graph as RG
 from nbxtensor.backend import runtime as _rt
@@ -147,10 +148,10 @@ def bench(request):
 
 
 # -- a cache filled, and read back whole ------------------------------------------------------------------------------
-def _filled(put, length=29, dtype=F16, batch=2, k_dims=(16, 8), v_dim=12, chunk=None, **options):
+def _filled(put, length=29, dtype=F16, batch=2, k_dims=(16, 8), v_dim=12, chunk=None, page=PT, **options):
     """A cache of `length` positions, its layers' keys of the widths `k_dims`, filled `chunk` positions at a time."""
     rng = np.random.default_rng(11)
-    cache = PagedKVCache(len(k_dims), HK, max(k_dims), v_dim, max_cache_len=64, dtype=dtype, page_tokens=PT,
+    cache = PagedKVCache(len(k_dims), HK, max(k_dims), v_dim, max_cache_len=8 * page, dtype=dtype, page_tokens=page,
                          async_release=False, **options)
     kv = [[(rng.standard_normal((batch, HK, length, d)) * 3).astype(np.float32) for d in (kd, v_dim)] for kd in k_dims]
     for a in range(0, length, chunk or length):
@@ -321,10 +322,10 @@ def test_a_sequence_whose_first_positions_are_on_the_host(bench, dtype, kv_quant
             assert np.array_equal(held, _wide(bits) if dtype == BF16 else bits)
 
 
-def _spilled(put, dtype=F16, **options):
-    cache = _filled(put, length=45, batch=1, chunk=PT, dtype=dtype, card_pages=3,
+def _spilled(put, dtype=F16, length=45, page=PT, **options):
+    cache = _filled(put, length=length, batch=1, chunk=page, page=page, dtype=dtype, card_pages=3,
                     host_spill=HostSpill(2, HK, 16, 12, 1 << 30), **options)
-    assert cache.spilled == 24
+    assert cache.spilled == 3 * page
     return cache
 
 
@@ -445,9 +446,14 @@ def _dense(q, k, v, scale):
 @pytest.mark.parametrize("spilled", (False, True), ids=("card", "spilled"))
 def test_the_steps_after_a_cut_attend_as_the_dense_attention_over_what_is_kept(card, spilled):
     """Steps across the next page grants (and spills) after a cut that leaves the host's part off a page's border."""
-    cache = _spilled(card) if spilled else _filled(card, length=45, batch=1)
+    page = PAGED_DECODE_SPLIT_ALIGN  # the attention reads whole tiles of a page
+    cache = (_spilled(card, length=5 * page + 50, page=page) if spilled else
+             _filled(card, length=2 * page - 1, batch=1, page=page))
+    before = cache.spilled
     cache.evict(3, 6, _rotary())
-    cache.evict(15 if spilled else 20, 7, _rotary())
+    cache.evict(before - 9 if spilled else 20, 7, _rotary())                # spilled: across the host's border
+    left, held = cache.length, cache.spilled
+    assert held == (before - 9 if spilled else 0)
     rng = np.random.default_rng(23)
     kept = [[_read(cache, i, w)[0][0].transpose(1, 0, 2) for w in "kv"] for i in range(2)]
     for _ in range(26):
@@ -456,7 +462,8 @@ def test_the_steps_after_a_cut_attend_as_the_dense_attention_over_what_is_kept(c
             out = cache.decode(i, card(q), card(k), card(v), d ** -0.5).numpy()
             kept[i] = [np.concatenate([a, b[0].transpose(1, 0, 2)]) for a, b in zip(kept[i], (k, v))]
             np.testing.assert_allclose(out[0, :, 0], _dense(q[0, :, 0], *kept[i], d ** -0.5), atol=2e-3 * 3)
-    assert cache.length == 32 + 26 and bool(cache.spilled) == spilled
+    assert cache.length == left + 26 and cache.spilled == held + (page if spilled else 0)
+    assert spilled or left // page < cache.length // page, "the steps were granted no page"
 
 
 @pytest.fixture
@@ -479,7 +486,9 @@ def test_a_step_recorded_before_the_cuts_replays_the_eager_bytes_after_them(card
     arena = Arena(9, num_weights=0, num_inputs=6)
     for slot, t in enumerate(inputs):
         arena[slot] = t
-    replayed, eager = (_filled(card, length=45, batch=1, initial_cache_len=64) for _ in range(2))
+    page = PAGED_DECODE_SPLIT_ALIGN
+    length = 2 * page + 22
+    replayed, eager = (_filled(card, length=length, batch=1, page=page, initial_cache_len=4 * page) for _ in range(2))
 
     def step(cache):
         for i, d in enumerate((16, 8)):
@@ -492,16 +501,16 @@ def test_a_step_recorded_before_the_cuts_replays_the_eager_bytes_after_them(card
     own, others, verify = FP.measure(lambda: step(replayed), 0)
     assert FP.room_for(0, own, verify)[0]
     slab, other_slabs = FP.slabs(own, 0, others)
-    replayed.truncate(45)
+    replayed.truncate(length)
     key = replayed.replay_key(0)
     records, failed, broken = FP.record(lambda: step(replayed), slab, other_slabs)
     assert failed is None and broken is None
     plan = FP.FrozenPlan(records, slab, arena.slots, tuple(range(6)), scan_limit=6)
     plan.output_slots = (6, 7)
     plan.hand_out_outputs(arena)
-    replayed.truncate(45)
+    replayed.truncate(length)
     try:
-        for cut in (None, (3, 5), (0, 4), None, (10, 7)):
+        for cut in (None, (3, 5), (0, 4), None, (page - 4, 7)):
             if cut:
                 replayed.evict(*cut, _rotary())
                 eager.evict(*cut, _rotary())
