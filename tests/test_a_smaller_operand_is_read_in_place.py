@@ -234,7 +234,8 @@ def test_a_flash_attention_holds_the_bytes_it_declares(card, flash, monkeypatch,
     monkeypatch.setattr(A._ts, "sdpa_scores_bound", lambda *a, **kw: 2 ** 40 if bound == "whole" else 1)
     call = lambda: A.scaled_dot_product_attention_wrapper(q, k, v, attn_mask=m, k_pre_transposed=False)
     call()                                                  # its first call reads its settings and fills its caches
-    spec = lambda t: Spec(tuple(t.shape), tuple(t.stride()), t.nbx_dtype.name)
+    named = lambda t: "bool" if t.nbx_dtype is DType.bool_ else t.nbx_dtype.name     # as the dtype table spells it
+    spec = lambda t: Spec(tuple(t.shape), tuple(t.stride()), named(t))
     declared = tuning.flash_attention_cost(spec(q), spec(k), spec(v), 0, mask=m if m is None else spec(m))
     watch = _Live()
     DeviceAllocator.install_interceptor(watch)
