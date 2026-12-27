@@ -58,6 +58,15 @@ CASES = {
     "sum of whole numbers": (lambda: nt.sum(e(I, 1100, 64), -1), lambda: LK.row_reduce_launches("sum", 1100, 64, I)),
     "mean": (lambda: nt.mean(e(F, 1100, 64), -1), lambda: LK.row_reduce_launches("mean", 1100, 64, F)),
     "amax": (lambda: nt.amax(e(F, 1100, 64), -1), lambda: LK.row_reduce_launches("amax", 1100, 64, F)),
+    "one deep product": (lambda: LW.bmm(e(F, 2, 32, 1), e(F, 2, 1, 40000)),
+                         lambda: LK.bmm_launches(32, 1, 40000, F, F, BF16)),
+    "one deep product added": (lambda: LW.baddbmm_wrapper(e(F, 2, 32, 40000), e(F, 2, 32, 1), e(F, 2, 1, 40000)),
+                               lambda: LK.baddbmm_launches(32, 1, 40000, F, F, F)),
+    "one deep half product": (lambda: LW.baddbmm_wrapper(e(H, 2, 32, 40000), e(H, 2, 32, 1), e(H, 2, 1, 40000)),
+                              lambda: LK.baddbmm_launches(32, 1, 40000, H, H, H)),
+    "long attention": (lambda: AW.scaled_dot_product_attention_wrapper(e(H, 1, 8, 5000, 64), e(H, 1, 8, 9000, 64),
+                                                                       e(H, 1, 8, 9000, 64)),
+                       lambda: LK.unit_flash_launches(5000, 9000, 64, H, H, H)),
     "paged decode": (decode, lambda: LK.paged_decode_launches(8, 2, 33 * 256, 64, 64, H, H, 256)),
 }
 devices = Path(nt.__file__).parent / "backend" / "devices"
@@ -76,7 +85,9 @@ print("KEYS " + json.dumps(out))
 #: and 1 535).
 KEYS = {"mm": 2304, "addmm": 2304, "bmm": "2560, 1151, 1535", "baddbmm": "2560, 1151, 1535",
         "softmax": 1280, "log softmax": 1280, "softmax of a long row": 1280, "rms_norm": 1280, "layer_norm": 1536, "sum": 1280,
-        "sum of whole numbers": 1280, "mean": 1280, "amax": 1280, "paged decode": 36}
+        "sum of whole numbers": 1280, "mean": 1280, "amax": 1280, "paged decode": 36,
+        "one deep product": "32, 65536, 1", "one deep product added": "32, 65536, 1", "one deep half product": "32, 40448, 1",
+        "long attention": "8192, 16384, 64"}
 
 
 @pytest.fixture(scope="module")

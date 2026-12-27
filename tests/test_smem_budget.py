@@ -238,6 +238,12 @@ _MAY_OMIT.update({
     **{f"autotune.buckets.{dim}": f"the same contract, for one dimension of the batched GEMM: absent, it keys on the "
        f"file's `{of}` ladder, then on its `default`" 
        for dim, of in (("batched_columns", "N"), ("batched_depth", "K"))},
+    "autotune.buckets.one_deep_columns":
+        "the same contract, for the columns of an fp32 batched GEMM of depth 1: absent, they key on the file's "
+        "`batched_columns` ladder, and so on down; declared where the loss of its classes was measured (volta)",
+    **{f"autotune.buckets.{dim}": f"the same contract, for one length of a flash attention: absent, it keys on the file's "
+       f"`{of}` ladder, then on its `default`; declared where the loss of its classes was measured (volta)"
+       for dim, of in (("attention_rows", "M"), ("attention_keys", "N"))},
     "autotune.buckets.splits": "the splits of a paged decode, the same contract: absent, they key on the file's `default`",
     "autotune.buckets.conv_out_width":
         "the output width of a 2-D convolution: absent, it keys exact (ops/autotune_bucket.CONV_OUT_WIDTH); the ladder is "
