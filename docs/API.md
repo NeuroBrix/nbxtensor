@@ -1834,7 +1834,9 @@ def aligned(nbytes: int, alignment: int=ARENA_ALIGNMENT) -> int   # `nbytes` rou
 
 ```python
 def sync_devices_of(tensors) -> None
-    # synchronise every device owning one of them (the current device when none names one), the current one restored
+    # synchronise every card owning one of them, each once, the current one restored; none for a batch of host tensors.
+    # DeviceNotNamed: a value on a card without its index, or holding bytes without a placement
+def cards_of(values) -> set           # the indices of the cards whose memory they hold (a list, a tuple: its elements)
 class Drain(NamedTuple)               # reason ("cliff" | "pressure"), tensors, nbytes
 class DeferredFrees(cliff, count, floor=None, reserve=0, interval=1, one_device=True)
     # add(t); step(at) -> Drain | None (released at the bytes cliff or the count; with the pool off, at `floor` bytes

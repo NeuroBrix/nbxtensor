@@ -14,15 +14,15 @@ import pytest
 from nbxtensor.memory import deferred_frees, memory_pool
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.arena import Arena
-from nbxtensor.tensor import Tensor
+from nbxtensor.quant.quantized_tensor import QuantizedTensor
+from nbxtensor.tensor import DType, Tensor
 
 
 class _Arena:
     freed = []
 
-    def __init__(self, device_idx=None):
-        if device_idx is not None:
-            self.device_idx = device_idx
+    def __init__(self, device_idx=0):
+        self.device_idx = device_idx
 
     def __del__(self):
         _Arena.freed.append(id(self))
@@ -48,9 +48,32 @@ def test_the_library_s_weights_are_released_after_every_device_holding_them_drai
             driver.append(("freed", self.device_idx))
 
     w = Tensor.from_numpy(np.zeros(4, np.float32))
-    weights = {"w": w, "_arenas": {"3": Freed(3), "3#1": _Arena()}}
+    weights = {"w": w, "_arenas": {"3": Freed(3), "3#1": _Arena(3)}}
     assert memory_pool.release_weights(weights) is True and weights == {}
     assert driver == [("sync", d) for d in sorted({3, w._device_idx})] + [("freed", 3), ("empty",)], driver
+
+
+def _on(card, device="cuda"):
+    return Tensor(0x1000, (4,), (1,), DType.float32, device=device, device_idx=card)
+
+
+@pytest.mark.cardless
+def test_the_cards_are_those_of_the_arenas_and_of_every_weight_the_host_s_and_a_quantized_one_included(driver):
+    quantized = QuantizedTensor.__new__(QuantizedTensor)
+    quantized.qweight = _on(4)
+    weights = {"w": _on(1), "host": _on(0, "cpu"), "q": quantized, "_arenas": {"3": _Arena(3)}}
+    assert memory_pool.release_weights(weights) is True and weights == {}
+    assert driver == [("sync", 1), ("sync", 3), ("sync", 4), ("empty",)], "card 0 holds none of them"
+
+
+@pytest.mark.cardless
+def test_an_arena_without_its_card_is_an_error_and_not_a_card_skipped(driver):
+    class Nameless:
+        pass
+
+    with pytest.raises(AttributeError, match="device_idx"):
+        memory_pool.release_weights({"w": _on(1), "_arenas": {"3": Nameless()}})
+    assert driver == []
 
 
 def test_another_library_s_weights_are_left_alone_and_an_empty_arena_set_drains_nothing(driver):

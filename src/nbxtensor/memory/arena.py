@@ -108,10 +108,10 @@ class Arena:
             self._slots[i] = None
 
     def release(self) -> None:
-        """`clear_all` after every device holding one of the slots' tensors synchronised: a slot's last reference
-        dropped frees its memory, which a kernel still queued must not be reading."""
+        """`clear_all` after every device holding a tensor of the slots or of the views synchronised: the last
+        reference dropped frees its memory, which a kernel still queued must not be reading."""
         from nbxtensor.memory.deferred_frees import sync_devices_of
-        sync_devices_of(t for t in self._slots if t is not None)
+        sync_devices_of([t for t in self._slots if t is not None] + list(self.views.values()))
         self.clear_all()
 
     def clear_all(self) -> None:
