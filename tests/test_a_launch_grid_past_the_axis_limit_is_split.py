@@ -59,6 +59,7 @@ def test_a_slice_moves_what_walks_the_axis_and_nothing_else():
     assert f0 is f1 is flat and o0 is o1 is one
     (whole,) = LG.axis_slices(65535, b := _fake((65535, 4)), None)
     assert whole[0] == 65535 and whole[1] is b
+    assert "cuda:0" in repr(a) and "cuda:0" in repr(a1)
 
 
 @pytest.mark.parametrize("extent", [1, 64 * 65535, 64 * 65535 + 1, 64 * 65535 * 4 + 1])
@@ -107,6 +108,15 @@ class _Launches:
         return all(g[1] <= LIMIT and g[2] <= LIMIT and min(g) > 0 for g, _a, _c in self.seen)
 
 
+@pytest.fixture(autouse=True)
+def _cardless_device_name(request, monkeypatch):
+    """Keep fake device tensors printable and `.device` readable without a GPU driver, so a failing assertion in a
+    cardless test fails instead of turning into a NoGpuRuntime skip."""
+    if "needs_device" in request.fixturenames:
+        return
+    monkeypatch.setattr(T._rt, "gpu_backend", lambda: "cuda")
+
+
 @pytest.fixture
 def no_card(monkeypatch):
     """`no_card(module, kernel, tile)`: the kernel of a wrappers' module noted, its allocations fake. The fault word a bounded
@@ -116,12 +126,15 @@ def no_card(monkeypatch):
     monkeypatch.setattr(faults, "_BOUND_ARMED", faults._BOUND_ARMED)
     monkeypatch.setattr(T, "empty", lambda shape, dtype=None, device=None, **_k: _fake(shape, dtype or DType.float32))
     monkeypatch.setattr(T, "zeros", lambda shape, dtype=None, device=None, **_k: _fake(shape, dtype or DType.float32))
+    monkeypatch.setattr(T._rt, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(T._rt, "set_device", lambda *_a: None)
 
     def stand_in(module, kernel, tile=False, home=None):
         m = importlib.import_module(f"nbxtensor._impl.ops.{module}")
         if hasattr(m, "set_device"):
             monkeypatch.setattr(m, "set_device", lambda *_a: None)
+        if hasattr(m, "_gpu_backend"):
+            monkeypatch.setattr(m, "_gpu_backend", lambda: "cuda")
         noted = _Launches()
         if tile:                                    # the certified tile of a count: a sweep on a card
             monkeypatch.setattr(m, "_ew_meta", lambda n: class_meta(ew_bucket(n), 1024, 4))
@@ -390,6 +403,103 @@ def test_a_tall_depthwise_convolution_is_cut_on_the_windows_of_the_whole_one(n, 
         for o, t in itertools.product((o0, o1 - 1), (0, k - 1)):
             whole, here = o * s - p + t, i0 + (skip + o - o0) * s - p + t
             assert here == whole and (i0 <= here < i1 or not 0 <= here < n)
+
+
+@pytest.mark.parametrize("n,k,s,p", [
+    (LIMIT * 32, 3, 1, 1),
+    (LIMIT * 32 + 1, 3, 1, 1),
+    (LIMIT * 32 + 50000, 5, 1, 2),
+    (LIMIT * 64 + 101, 5, 2, 2),
+])
+def test_a_wide_depthwise_convolution_is_cut_on_the_windows_of_the_whole_one(n, k, s, p):
+    from nbxtensor.ops.tiling_sizes import DEPTHWISE_MIN_TILE, depthwise_tiles
+    most = LIMIT * DEPTHWISE_MIN_TILE[1]
+    size = lambda i: (i + 2 * p - k) // s + 1
+    out = size(n)
+    axis, tiles = depthwise_tiles((8, n), (8, out), (1, k), (1, s), (0, p))
+    assert bool(tiles) is (out > most) and axis == (3 if tiles else 0)
+    assert [t[0] for t in tiles] == ([0] + [t[1] for t in tiles[:-1]] if tiles else [])
+    assert not tiles or tiles[-1][1] == out
+    for o0, o1, i0, i1, skip in tiles:
+        assert skip + o1 - o0 <= size(i1 - i0) <= most
+        for o, t in itertools.product((o0, o1 - 1), (0, k - 1)):
+            whole, here = o * s - p + t, i0 + (skip + o - o0) * s - p + t
+            assert here == whole and (i0 <= here < i1 or not 0 <= here < n)
+
+
+@pytest.mark.parametrize("batch,expected_ns", [(LIMIT // 4, [LIMIT // 4]), (LIMIT // 4 + 1, [LIMIT // 4, 1])])
+def test_flash_attention_cuts_its_batch_times_heads_grid(no_card, monkeypatch, batch, expected_ns):
+    nheads, seq, hd = 4, 16, 32
+    tile_unit = {"block_k": 32}
+
+    # 1. m8n8k4 flash path
+    ops, noted = no_card("attention_wrappers", "flash_attention_m8n8k4_kernel", home="flash_attention_m8n8k4")
+    noted.tile = {"MB": 2}
+    monkeypatch.setattr(ops, "_matrix_unit", lambda: {"name": "v100"})
+    monkeypatch.setattr("nbxtensor.dtype.operands.matrix_unit_split_scale", lambda _u: (0, 0))
+    q, k, v = (_fake((batch, nheads, seq, hd), DType.float16) for _ in range(3))
+    bias = _fake((batch, nheads, seq, seq), DType.float16)
+    ops._flash_m8n8k4(q, k, v, bias, 0.125, 1, tile_unit, has_bias=True)
+    assert noted.fit() and [g[1] for g, _a, _c in noted.seen] == [n * nheads for n in expected_ns]
+    step_q = nheads * seq * hd * 2
+    assert [a[0].data_ptr() for _g, a, _c in noted.seen] == [
+        q.data_ptr() + sum(expected_ns[:i]) * step_q for i in range(len(expected_ns))
+    ]
+
+    # 2. certified flash path
+    ops, cert = no_card("attention_wrappers", "flash_attention_certified_kernel", home="flash_attention")
+    cert.tile = {"BLOCK_M": 64}
+    monkeypatch.setattr(ops._lk, "flash_tiles_certified", lambda: True)
+    monkeypatch.setattr(ops._lk, "unit_flash", lambda *_a, **_k: None)
+    monkeypatch.setattr(ops, "flash_route_heads", lambda *_a, **_k: 0)
+    monkeypatch.setattr(ops._ew, "_get_zero_bias", lambda _d, sq, sk, _dt: _fake((sq, sk), DType.float16))
+    ops.scaled_dot_product_attention_wrapper(q, k, v)
+    assert cert.fit() and [g[1] for g, _a, _c in cert.seen] == [n * nheads for n in expected_ns]
+    assert [a[0].data_ptr() for _g, a, _c in cert.seen] == [
+        q.data_ptr() + sum(expected_ns[:i]) * step_q for i in range(len(expected_ns))
+    ]
+
+    # 3. standard flash forward path
+    ops, fwd = no_card("attention_wrappers", "flash_attention_forward_kernel", home="flash_attention")
+    monkeypatch.setattr(ops._lk, "flash_tiles_certified", lambda: False)
+    monkeypatch.setattr(ops._lk, "unit_flash", lambda *_a, **_k: None)
+    monkeypatch.setattr(ops, "flash_route_heads", lambda *_a, **_k: 0)
+    monkeypatch.setattr(ops, "_sdpa_launch_meta", lambda *_a, **_k: {})
+    monkeypatch.setattr(ops._nbx_launcher, "max_shared_memory_per_block", lambda *_a, **_k: None)
+    ops.scaled_dot_product_attention_wrapper(q, k, v)
+    assert fwd.fit() and [g[1] for g, _a, _c in fwd.seen] == [n * nheads for n in expected_ns]
+    assert [a[0].data_ptr() for _g, a, _c in fwd.seen] == [
+        q.data_ptr() + sum(expected_ns[:i]) * step_q for i in range(len(expected_ns))
+    ]
+
+
+def test_gemm_m8n8k4_slices_a_batched_bias_and_keeps_a_broadcast_bias(no_card, monkeypatch):
+    ops, _ = no_card("linalg_wrappers", "baddbmm_kernel")
+    seen = []
+
+    class _RunKernel:
+        def run(self, *args, grid, **kwargs):
+            seen.append((tuple(int(v) for v in grid), args, kwargs))
+
+    monkeypatch.setattr(ops, "_M8N8K4_IMPORTS", (_RunKernel(), lambda *_a: {}, lambda _u: (0, 0)))
+    monkeypatch.setattr(ops, "_matrix_unit", lambda: {"name": "v100"})
+    Z, M, K, N = LIMIT + 1, 3, 5, 2
+    tile = {"block_m": 16, "block_n": 16, "block_k": 16, "warps_m": 1, "warps_n": 1,
+            "group_m": 1, "split_a": False, "split_b": False}
+    a, b, c = _fake((Z, M, K)), _fake((Z, K, N)), _fake((Z, M, N))
+
+    batched_bias = _fake((Z, M, N))
+    ops._gemm_m8n8k4(a, b, batched_bias, c, 1.0, 1.0, False, 0, tile, bias_strides=(M * N, N, 1))
+    assert [g[1] for g, _a, _k in seen] == [LIMIT, 1]
+    assert [args[2].data_ptr() for _g, args, _k in seen] == [
+        batched_bias.data_ptr(), batched_bias.data_ptr() + LIMIT * M * N * 4
+    ]
+
+    seen.clear()
+    row_bias = _fake((N,))
+    ops._gemm_m8n8k4(a, b, row_bias, c, 1.0, 1.0, False, 0, tile, bias_strides=None)
+    assert [g[1] for g, _a, _k in seen] == [LIMIT, 1]
+    assert [args[2].data_ptr() for _g, args, _k in seen] == [row_bias.data_ptr(), row_bias.data_ptr()]
 
 
 # --- the driver refuses, and a failure is named
