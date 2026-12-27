@@ -1737,6 +1737,14 @@ class PagedKVCache
     # the mid-decode spill: card_pages (pages per sequence on the card, 0 unbounded) and host_spill (a HostSpill): past
     # card_pages the oldest written pages move to the host, `spilled` positions held there, the decode adds their partial;
     # one sequence; a prompt past the card's pages, a gather or a tier park of a spilled sequence refused by name
+    release() -> int
+    # the device memory of a cache no request is using, given back at once even while the caller keeps the cache:
+    # the bytes its buffers occupied (keys, values, scales, zero points, lengths, block tables, each layer at its own
+    # widths); 0 and nothing moved when it holds none. The cards are synchronised first; the blocks go to the
+    # allocator's reserve, which the next allocation takes from (`nbxtensor.memory.release_cached` hands it to the
+    # driver), or to the driver when the reserve is off. The generation moves once; the next prefill allocates the cache
+    # as a new one. Refused by name while a session holds it (`KVSession.forget` first). `clear()` ends a request and
+    # keeps the buffers; held_bytes() counts the granted pages only
 def readable_keys(queries, keys, window=None, spans=()) -> np.ndarray
     # [queries, keys] bool, on the host: causal, under a window only the last `window` keys, the positions of one span
     # (first, past_last) reading each other both ways whatever the window
@@ -1766,13 +1774,15 @@ def device_positions(cache, start: int, end: int)
 
 ```python
 def spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim) -> int
-    # host bytes one spilled position costs across every layer (float32 K and V); a server sizes its reach by it
+    # host bytes one spilled position costs across every layer (float32 K and V); a server sizes its reach by it;
+    # k_dim, v_dim: the head width every layer has, or one width per layer
 class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
     # per layer K / V float32 [H_kv, positions, D], written once per spilled page (append(layer, k_pages, v_pages)),
     # grown by doubling up to the budget (refused by name past it: reach(), position_bytes()); partial(layer, q,
     # groups, scale, first=0) -> the attention partial over them from position `first` on (the decode step's one row); blocks(layer, positions) ->
     # (k, v) views of at most `positions` positions each, in order (a prefill chunk hands them back to the card);
-    # truncate(length), clear(), length, nbytes()
+    # truncate(length), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
+    # a narrower layer its own (append does it from its pages), and reach() and position_bytes() count it so
 ```
 
 `nbxtensor.memory.arena`

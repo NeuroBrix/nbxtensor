@@ -11,20 +11,38 @@ leave) bounds it, and a spill past it is refused by name. Grows by doubling up t
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Optional, Sequence, Union
 
 import numpy as np
 
 from nbxtensor._impl.ops.host_decode_partial import host_decode_partial
 
 
-def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: int, v_dim: int) -> int:
-    """Host bytes one spilled position costs across every layer: float32 K and V in the attention's layout."""
-    return 4 * int(kv_heads) * (int(k_dim) + int(v_dim)) * int(num_layers)
+def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: Union[int, Sequence[int]],
+                             v_dim: Union[int, Sequence[int]]) -> int:
+    """Host bytes one spilled position costs across every layer: float32 K and V in the attention's layout. `k_dim` and
+    `v_dim`: the head width every layer has, or one width per layer where layers differ.
+
+    Example::
+
+        spill_bytes_per_position(2, 8, 512, 512)                  # 65536
+        spill_bytes_per_position(2, 8, (256, 512), (256, 512))    # 49152
+    """
+    return 4 * int(kv_heads) * sum(sum(_per_layer(num_layers, d)) for d in (k_dim, v_dim))
+
+
+def _per_layer(num_layers: int, dim: Union[int, Sequence[int]]) -> List[int]:
+    """`dim` as one width per layer; a sequence of another length is refused by name."""
+    if not isinstance(dim, (list, tuple)):
+        return [int(dim)] * int(num_layers)
+    if len(dim) != int(num_layers):
+        raise ValueError(f"spill_bytes_per_position: {len(dim)} widths for {num_layers} layers")
+    return [int(d) for d in dim]
 
 
 class HostSpill:
-    """Holds the oldest spilled positions of a decoding sequence for every layer under a host budget."""
+    """Holds the oldest spilled positions of a decoding sequence for every layer under a host budget. `k_dim`, `v_dim`:
+    the widest head any layer has; a narrower layer is held at its own widths (`fit`)."""
 
     def __init__(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int, budget_bytes):
         self.num_layers, self.kv_heads, self.k_dim, self.v_dim = int(num_layers), int(kv_heads), int(k_dim), int(v_dim)
@@ -32,10 +50,27 @@ class HostSpill:
         self.k: List[Optional[np.ndarray]] = [None] * self.num_layers
         self.v: List[Optional[np.ndarray]] = [None] * self.num_layers
         self.held = [0] * self.num_layers                    # positions each layer holds
+        self._k_dims = [self.k_dim] * self.num_layers        # each layer's own widths (`fit`)
+        self._v_dims = [self.v_dim] * self.num_layers
+
+    def fit(self, layer: int, k_dim: int, v_dim: int) -> None:
+        """Layer `layer`'s keys and values are `k_dim` and `v_dim` wide: `position_bytes` and `reach` count it so.
+        Refused by name: wider than the spill was made for, or another width than the positions the layer holds."""
+        now, new = (self._k_dims[layer], self._v_dims[layer]), (int(k_dim), int(v_dim))
+        if new == now:
+            return
+        if new[0] > self.k_dim or new[1] > self.v_dim:
+            raise RuntimeError(f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the host spill was made for "
+                               f"{(self.k_dim, self.v_dim)}")
+        if self.held[layer]:
+            raise RuntimeError(f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the {self.held[layer]} positions "
+                               f"it holds are {now}")
+        self._k_dims[layer], self._v_dims[layer] = new
+        self.k[layer] = self.v[layer] = None
 
     def position_bytes(self) -> int:
-        """Host bytes one spilled position costs across every layer (float32 K and V)."""
-        return spill_bytes_per_position(self.num_layers, self.kv_heads, self.k_dim, self.v_dim)
+        """Host bytes one spilled position costs across every layer, each at its own widths (float32 K and V)."""
+        return spill_bytes_per_position(self.num_layers, self.kv_heads, self._k_dims, self._v_dims)
 
     @property
     def budget_bytes(self) -> int:
@@ -55,6 +90,7 @@ class HostSpill:
     def append(self, layer: int, k_pages: np.ndarray, v_pages: np.ndarray) -> None:
         """Layer `layer`'s next spilled pages, in position order: [pages, H_kv, page_tokens, D] as the card pool holds
         them (any float dtype) - converted and laid out once here."""
+        self.fit(layer, k_pages.shape[3], v_pages.shape[3])
         n = int(k_pages.shape[0]) * int(k_pages.shape[2])
         end = self.held[layer] + n
         if end > self.reach():
@@ -64,7 +100,7 @@ class HostSpill:
         cap = 0 if self.k[layer] is None else self.k[layer].shape[1]
         if end > cap:
             new_cap = min(max(end, 2 * cap), self.reach())
-            for arrs, d in ((self.k, self.k_dim), (self.v, self.v_dim)):
+            for arrs, d in ((self.k, self._k_dims[layer]), (self.v, self._v_dims[layer])):
                 grown = np.zeros((self.kv_heads, new_cap, d), np.float32)
                 if arrs[layer] is not None:
                     grown[:, :self.held[layer]] = arrs[layer][:, :self.held[layer]]
@@ -79,8 +115,8 @@ class HostSpill:
         """The attention partial of query rows q [H, D] (float32, rounded as the card reads them) over this layer's
         spilled positions from `first` on (acc, m, l); none at or past it: the merge's neutral partial."""
         if self.k[layer] is None:
-            return host_decode_partial(q, np.zeros((self.kv_heads, 0, self.k_dim), np.float32),
-                                       np.zeros((self.kv_heads, 0, self.v_dim), np.float32), 0, groups, scale)
+            return host_decode_partial(q, np.zeros((self.kv_heads, 0, self._k_dims[layer]), np.float32),
+                                       np.zeros((self.kv_heads, 0, self._v_dims[layer]), np.float32), 0, groups, scale)
         a = min(max(int(first), 0), self.held[layer])
         # the scores take, at once, at most what the budget leaves beside the spilled positions themselves
         return host_decode_partial(q, self.k[layer][:, a:], self.v[layer][:, a:], self.held[layer] - a, groups, scale,
