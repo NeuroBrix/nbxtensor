@@ -42,7 +42,7 @@ REFUSES = frozenset("""
     paged_kv_quant.e4m3_encode paged_kv_quant.gather paged_kv_quant.gather_fp8 paged_kv_quant.gather_int8
     paged_kv_quant.split paged_kv_quant.split_fp8 paged_kv_quant.split_int8 paged_kv_quant.store_row_fp8 rand rand.advance_rng_state rand.randn rand.randn_state rand.state rmsnorm.forward
     rmsnorm.residual_fused scaled_softmax softmax.forward softmax.forward_looped std.map std.reduce
-    topk.get_finfo_val topk.stage1 topk.stage2 unfold.backward_1d upsample_bilinear2d upsample_nearest2d
+    topk.stage1 topk.stage2 unfold.backward_1d upsample_bilinear2d upsample_nearest2d
     upsample_nearest3d var.pass1 var.pass2 var.welford vector_norm.l0_norm vector_norm.l1_norm
     vector_norm.l2_norm vector_norm.l2_norm_pass1 vector_norm.l2_norm_pass2 vector_norm.linf_norm
     vector_norm.linf_norm_pass1 vector_norm.linf_norm_pass2 vector_norm.lp_norm weight_norm.first
