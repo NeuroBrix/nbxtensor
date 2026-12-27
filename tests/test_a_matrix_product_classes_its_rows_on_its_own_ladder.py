@@ -172,20 +172,20 @@ def test_each_row_kernel_is_keyed_on_the_ladder_of_its_name():
 
 def test_a_walk_of_lengths_that_steps_past_each_class_end_meets_every_class():
     p = _profile("nvidia/volta")
-    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES)
     for start, stop in ((1, 9000), (1057, 1200), (1056, 1100), (8209, 9000)):
         met, n, steps = set(), start, 0
         while n <= stop:
             met |= {(d, B.bucket_of(d, n, p)) for d in dims}
             n, steps = B.class_end(n, p) + 1, steps + 1
         assert {(d, B.bucket_of(d, n, p)) for d in dims for n in range(start, stop + 1)} == met
-        assert steps <= 64 + (stop - start) // 8 + 2
+        assert steps <= 84 + (stop - start) // 8 + 2                 # the patches' ladder adds 20, all below 256
 
 
-@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS])
+@pytest.mark.parametrize("dim", ["M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES])
 def test_a_class_ends_where_any_one_ladder_ends_it(dim):
     """One ladder by 7, the others by 1 000: a ladder `class_end` forgot would let the length run to 1 000."""
-    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS)
+    dims = ("M", "N", "K", B.GEMM_ROWS, *BATCHED, *VOLTA_ROWS, B.CONV_PATCHES)
     rows = {d: [{"up_to": None, "step": 7 if d == dim else 1000}] for d in dims}
     assert B.class_end(8, {"architecture": "test", "autotune": {"buckets": rows}}) == 14
 
