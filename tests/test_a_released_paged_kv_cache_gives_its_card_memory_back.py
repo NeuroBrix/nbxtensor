@@ -30,7 +30,6 @@ def _cache(quant="none", card_pages=0, max_len=256, budget=1 << 30, widths=WIDTH
 
 class _Buffer:
     """What the cache reads of a device buffer: its shape, its bytes and its address."""
-    device_idx = 0
 
     def __init__(self, shape, itemsize):
         self.shape, self._item = shape, itemsize

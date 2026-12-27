@@ -105,6 +105,16 @@ class FusionUpsampleProxy:
         """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
 
+    @property
+    def _device(self):
+        """The placement of the tensor kept, whose last reference this proxy may be (`deferred_frees.cards_of`); None
+        for another library's tensor."""
+        return getattr(self.pre_input, "_device", None)
+
+    @property
+    def _device_idx(self):
+        return getattr(self.pre_input, "_device_idx", None)
+
     def __repr__(self):
         return (
             f"FusionUpsampleProxy(pre={tuple(self.pre_input.shape)}, "
@@ -164,6 +174,16 @@ class BroadcastClonePyroxy:
     def nbytes(self) -> int:
         """The bytes held, as `Tensor.nbytes()`: a slot's value answers one call, whatever it is."""
         return self._nbytes
+
+    @property
+    def _device(self):
+        """The placement of the tensor kept, whose last reference this proxy may be (`deferred_frees.cards_of`); None
+        for another library's tensor."""
+        return getattr(self.bcast_view, "_device", None)
+
+    @property
+    def _device_idx(self):
+        return getattr(self.bcast_view, "_device_idx", None)
 
     def __repr__(self):
         return (

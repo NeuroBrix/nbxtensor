@@ -56,6 +56,7 @@ def release_weights(weights: dict) -> bool:
     the source of (a loaded consumer keeps its alias and the arenas under it)."""
     import sys
     from nbxtensor.memory import tied
+    from nbxtensor.memory.deferred_frees import cards_of
     from nbxtensor.tensor import Tensor
     for module, release in (("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),
                             ("nbxtensor.memory.pointer_tables", "release_pinned_tables")):
@@ -64,9 +65,9 @@ def release_weights(weights: dict) -> bool:
     arenas = weights.get("_arenas")
     if arenas is None and not any(isinstance(t, Tensor) for t in weights.values()):
         return False
-    ties = tied.before_release(weights)
-    devs = {getattr(a, "device_idx", None) for a in (arenas or {}).values()} - {None}
-    devs |= {t._device_idx for t in weights.values() if isinstance(t, Tensor)}
+    devs = cards_of(weights.values())               # refused by name before the table's ties are touched
+    ties = tied.before_release(weights)             # its record taken out of the arenas: the rest are ComponentArenas
+    devs |= {arena.device_idx for arena in (arenas or {}).values()}
     for d in sorted(devs):
         DeviceAllocator.device_synchronize(d)
     arenas = None                                   # the dict's references are the last: its clear frees them

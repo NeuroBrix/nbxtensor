@@ -14,24 +14,56 @@ from __future__ import annotations
 import weakref
 from typing import Iterable, NamedTuple, Optional
 
+from nbxtensor.errors import DeviceNotNamed
 from nbxtensor.memory.allocator import DeviceAllocator
 
 
+def cards_of(values: Iterable) -> set:
+    """The indices of the cards whose memory `values` hold: a Tensor, a QuantizedTensor or a fused op's proxy answers by
+    its `_device` ("cpu": the host, no card) and `_device_idx`; a list or a tuple by its elements; a value without
+    memory (None, an integer, a chain's sentinel) has none. `DeviceNotNamed` for a value placed on a card without its
+    index, or holding bytes without a placement: skipped, its memory would be freed under a kernel that reads it."""
+    cards = set()
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            cards |= cards_of(value)
+            continue
+        placement = getattr(value, "_device", None)
+        if placement == "cpu":
+            continue
+        if isinstance(placement, str):
+            index = getattr(value, "_device_idx", None)
+            if index is None:
+                raise DeviceNotNamed(f"a {type(value).__name__} is placed on '{placement}' and carries no card index "
+                                     f"(_device_idx): the card to synchronise before its memory is freed is unknown")
+            cards.add(int(index))
+            continue
+        nbytes = getattr(value, "nbytes", None)
+        held = nbytes() if callable(nbytes) else 0
+        if held > 0:
+            raise DeviceNotNamed(f"a {type(value).__name__} holds {held} bytes and names no device (_device): the card "
+                                 f"to synchronise before its memory is freed is unknown")
+    return cards
+
+
 def sync_devices_of(tensors: Iterable) -> None:
-    """Synchronise every device that owns one of `tensors` (the current device when none names one), the current device
-    restored. Freeing a pointer of device N while N's queue still reads it is the multi-card illegal-access class: the
-    current device's synchronisation alone does not cover a batch holding pointers of several cards."""
-    devs = sorted({int(d) for d in (getattr(t, "device_idx", None) for t in tensors) if d is not None})
-    if not devs:
-        DeviceAllocator.sync_device()
+    """Synchronise every card that owns one of `tensors`, each once, the current one restored; none for a batch without
+    a card's memory (`cards_of`). Freeing a pointer of device N while N's queue still reads it is the multi-card
+    illegal-access class: the current device's synchronisation alone does not cover a batch holding pointers of several
+    cards."""
+    cards = sorted(cards_of(tensors))
+    if not cards:
         return
-    prev = DeviceAllocator.get_device()
+    current = previous = DeviceAllocator.get_device()
     try:
-        for d in devs:
-            DeviceAllocator.set_device(d)
+        for card in cards:
+            if card != current:
+                DeviceAllocator.set_device(card)
+                current = card
             DeviceAllocator.sync_device()
     finally:
-        DeviceAllocator.set_device(prev)
+        if current != previous:
+            DeviceAllocator.restore_device(previous)
 
 
 class Drain(NamedTuple):
@@ -117,6 +149,7 @@ class DeferredFrees:
         return freed
 
 __all__ = [
+    "cards_of",
     "sync_devices_of",
     "Drain",
     "DeferredFrees",
