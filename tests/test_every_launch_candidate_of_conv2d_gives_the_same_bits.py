@@ -86,3 +86,27 @@ def test_conv2d_3x3(N_, C, H, W, O, dt):
             ref += np.einsum("nchw,oc->nohw", xp[:, :, i:i + H, j:j + W], wn[:, :, i, j].astype(np.float64))
     err = float(np.abs(out.astype(np.float64) - ref).max())
     assert err <= (2e-2 if dt == np.float16 else 1e-4), f"max |error| vs float64 {err:.3e}"
+
+
+@pytest.mark.parametrize("N_,K,O,dt", [(33, 14, 1536, np.float32), (5908, 16, 1152, np.float32), (257, 14, 1024, np.float16)])
+def test_conv2d_patch_embedding(N_, K, O, dt):
+    """A patch embedding takes the setting of its class's largest count (`launch_keys.conv_patches_key`): the setting it
+    took before and the one it takes now are two of these candidates."""
+    from nbxtensor._impl.ops import conv2d as CV
+    from nbxtensor.ops.launch_keys import conv_patches_key
+    xn, wn = _data(9, dt, N_, 3, K, K), _data(10, dt, O, 3, K, K)
+    x, w = _dev(xn), _dev(wn)
+    y = _empty_like_dtype((N_, O, 1, 1), x)
+    n_key = conv_patches_key(N_, K, K, O, 1, 1, K, K, 0, 0, 1, x.nbx_dtype, w.nbx_dtype)
+
+    def launch(kw, nw, ns):
+        grid = (triton.cdiv(N_, kw["BLOCK_SIZE_BHW"]), triton.cdiv(O, kw["BLOCK_SIZE_OUTF"]), 1)
+        CV.conv2d_forward_kernel.fn[grid](x, w, y, N_, 3, K, K, O, 1, 1, K, 1, n_key, *x.stride(), *w.stride(), *y.stride(),
+                                          kernel_height=K, kernel_width=K, stride_height=K, stride_width=K,
+                                          padding_height=0, padding_width=0, dilation_height=1, dilation_width=1,
+                                          groups=1, fp16=dt == np.float16, WIDE_OFFSETS=False, **kw,
+                                          num_warps=nw, num_stages=ns)
+    out = _every_candidate(CV.conv2d_candidates(CV._CONV2D_AUTOTUNE), launch, lambda: y.numpy())
+    ref = np.einsum("nchw,ochw->no", xn.astype(np.float64), wn.astype(np.float64), optimize=True)
+    err = float(np.abs(out.astype(np.float64)[:, :, 0, 0] - ref).max())
+    assert err <= (2e-2 if dt == np.float16 else 1e-4), f"max |error| vs float64 {err:.3e}"
