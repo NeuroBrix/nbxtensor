@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor.ops.autotune_bucket import (BATCHED_COLUMNS, BATCHED_DEPTH, CONV_OUT_WIDTH, GEMM_ROWS, LAYER_NORM_ROWS,
+from nbxtensor.ops.autotune_bucket import (BATCHED_COLUMNS, BATCHED_DEPTH, CONV_OUT_WIDTH, CONV_PATCHES, GEMM_ROWS, LAYER_NORM_ROWS,
                                            REDUCE_ROWS, RMS_NORM_ROWS, SOFTMAX_ROWS, SPLITS, bucket_of)
 from nbxtensor._impl.ops._causal_conv1d import causal_conv1d_contract
 from nbxtensor.dtype.nbx_dtype import DType
@@ -40,6 +40,7 @@ __all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D
            "flash_headdim_detour", "CONV_WEIGHT_LAYOUTS", "conv_weight_layout", "conv_weight_krsc",
            "krsc_conv_weights", "is_krsc_weight", "unit_flash", "unit_flash_takes", "unit_flash_launches",
            "sdpa_route", "math_attention_launches", "chunked_math_attention_launches", "conv_width_key", "conv2d_width_key",
+           "conv_patches_key",
            "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
            "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
            "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
@@ -931,6 +932,26 @@ def conv2d_width_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w
     return in_w, out_w
 
 
+def conv_patches_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w: int, kh: int, kw: int, pad_h: int,
+                     pad_w: int, groups: int, x: DType, w: DType, unit: Optional[dict] = None) -> int:
+    """The batch in the key of a convolution `conv2d_forward_kernel` runs - the wrapper, the census and the certifier read
+    this one function. A PATCH EMBEDDING - each image of the batch is one patch, which a kernel of its own size turns into
+    one position (no padding, one group, two rows and more) - counts the patches of the request there, one key per image
+    size: they are classed on the profile's `conv_patches` ladder (exact where the profile states none). The key holds a
+    count a launch can have: the largest of the class that the matrix unit does not take (`matrix_unit_conv_operands`), as
+    `conv2d_width_key` does for a width. Any other convolution keeps its batch: only this form was timed."""
+    n = int(n)
+    if int(in_h) < 2 or (int(out_h), int(out_w)) != (1, 1) or (int(kh), int(kw)) != (int(in_h), int(in_w)) \
+            or int(pad_h) or int(pad_w) or int(groups) != 1:
+        return n
+    top = int(bucket_of(CONV_PATCHES, n))
+    for count in range(top, n, -1):
+        if int(bucket_of(CONV_PATCHES, count)) == top and \
+                matrix_unit_conv_operands(x, w, count, int(out_c), kh, kw, unit) is None:
+            return count
+    return n
+
+
 def conv_width_representative(n: int, in_h: int, in_w: int, out_c: int, out_h: int, kw: int, stride_w: int,
                               pad_w: int, dil_w: int, groups: int, x: DType, w: DType, kh: int,
                               unit: Optional[dict] = None) -> Optional[Tuple[int, int]]:
@@ -1030,7 +1051,8 @@ def conv2d_launches(N: int, in_c: int, in_h: int, in_w: int, out_c: int, kh: int
     if matrix_unit_conv_operands(x, w, N * out_h * out_w, out_c // max(1, groups), kh, kw, unit) is not None:  # on the matrix unit: no key
         return []
     iw_k, ow_k = conv2d_width_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, sw, pw, dw, groups, x, w, unit)
-    return [(CONV2D, (N, in_c, in_h, iw_k, out_c, out_h, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
+    n_k = conv_patches_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, ph, pw, groups, x, w, unit)
+    return [(CONV2D, (n_k, in_c, in_h, iw_k, out_c, out_h, ow_k, kh, kw, sh, sw, ph, pw, dh, dw, groups,
                       x == F16, key_dtype_name(x), key_dtype_name(w), key_dtype_name(out)))]
 
 

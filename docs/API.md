@@ -2270,6 +2270,10 @@ def conv2d_width_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w
     # The (input, output) widths in the key of a convolution `conv2d_forward_kernel` runs: the output width classed on the
     # profile's `conv_out_width` ladder (exact where it states none); a width
     # stride or dilation over 1 and a kernel over 3 columns keep their exact extents
+def conv_patches_key(n: int, in_h: int, in_w: int, out_c: int, out_h: int, out_w: int, kh: int, kw: int, pad_h: int, pad_w: int, groups: int, x: DType, w: DType, unit: Optional[dict]=None) -> int
+    # The batch in the key of a convolution: the patches of a patch embedding (each image of the batch is one patch, a kernel
+    # of its own size) classed on the profile's `conv_patches` ladder (exact where it states none), at the largest count
+    # of the class the matrix unit does not take; the exact batch for any other convolution
 def conv_dtypes(x: DType, w: DType)
     # A convolution's operands, narrowed to the narrowest of the pair when they differ.
 def conv_out_hw(in_h, in_w, kh, kw, sh, sw, ph, pw, dh, dw)
@@ -3482,16 +3486,17 @@ BATCHED_COLUMNS: str = "batched_columns"   # of the batched products' columns (b
 BATCHED_DEPTH: str = "batched_depth"       # of the batched products' depth, the extent they sum over
 SPLITS: str = "splits"                     # of the splits a paged decode reads its keys in
 CONV_OUT_WIDTH: str = "conv_out_width"     # of a 2-D convolution's output width; exact where the profile states none
+CONV_PATCHES: str = "conv_patches"         # of the patches a patch embedding reads; exact where the profile states none
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
-    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "batch"),
-    # else exact
+    # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width",
+    # "conv_patches", "batch"), else exact
     # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
     # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
     # answers by its "M" ladder, then "default". BATCHED_COLUMNS "batched_columns", BATCHED_DEPTH "batched_depth": the
     # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". SPLITS
-    # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width": exact without its own ladder,
-    # never "default"
+    # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width" and
+    # CONV_PATCHES "conv_patches": exact without their own ladder, never "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
     # the class `value` falls in on `dim`'s ladder (bucket(value, ladder_for(dim, profile)))
 def class_floor(dim: str, top: int, profile: Optional[Dict[str, Any]] = None) -> int

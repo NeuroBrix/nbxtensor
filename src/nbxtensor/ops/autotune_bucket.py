@@ -29,7 +29,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 __all__ = [
     "Ladder",
     "NO_DEFAULT", "GEMM_ROWS", "SOFTMAX_ROWS", "LAYER_NORM_ROWS", "RMS_NORM_ROWS", "REDUCE_ROWS",
-    "BATCHED_COLUMNS", "BATCHED_DEPTH", "SPLITS", "CONV_OUT_WIDTH",
+    "BATCHED_COLUMNS", "BATCHED_DEPTH", "SPLITS", "CONV_OUT_WIDTH", "CONV_PATCHES",
     "PerOctave", "parse_ladder", "bucket", "ladder_for", "class_floor", "bucket_of", "class_end", "class_tops",
     "clear_ladder_cache",
 ]
@@ -103,6 +103,13 @@ SPLITS = "splits"
 #: never its `default`. A step no one measured on a device would serve a 2-D convolution a setting its width may lose a
 #: third of its speed under.
 CONV_OUT_WIDTH = "conv_out_width"
+
+#: The patches a convolution embeds, one per image of its batch (`launch_keys.conv_patches_key`): the same contract,
+#: the profile's ladder of this name, else EXACT, never its `default`.
+CONV_PATCHES = "conv_patches"
+
+#: The dimensions a profile that states no ladder of their name keys exact.
+_EXACT_UNSTATED = frozenset({CONV_OUT_WIDTH, CONV_PATCHES})
 
 
 def parse_ladder(rows: Any) -> Ladder:
@@ -206,8 +213,8 @@ def clear_ladder_cache() -> None:
 
 
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
-    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "batch"), else
-    exact."""
+    """The profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width", "conv_patches",
+    "batch"), else exact."""
     is_active = profile is None
     if is_active:
         from nbxtensor._impl.ops import _configs
@@ -230,7 +237,7 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder:
             f"no autotune.buckets.{dim} ladder, and {dim!r} never takes the `default` dimension ladder (an element "
             f"count's classes are its launch-overhead and bandwidth regimes, not dimension steps). Add the measured "
             f"ladder, with its source, to its vendor YAML (see nvidia/volta.yml).")
-    if rows is None and dim == CONV_OUT_WIDTH:
+    if rows is None and dim in _EXACT_UNSTATED:
         return _EXACT
     if rows is None:
         rows = spec.get("default") if isinstance(spec, dict) else None
@@ -276,13 +283,17 @@ def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int:
     """The last length such that every one from `length` to it is keyed as `length` is, on EVERY ladder a sequence length
     meets. A census walking a decode takes its next step one past it, and meets every class of every ladder wherever the
     walk starts and stops. Where a ladder sets multiples apart the two classes alternate: a multiple ends at itself, any
-    other size just before the next multiple."""
+    other size just before the next multiple. The patches of an image (`CONV_PATCHES`) are one of these lengths where the
+    profile states their ladder; keyed exact, they would end every class at its first length."""
     length = int(length)
     if length <= 0:
         return length
     ends = []
-    for dim in ("M", "N", "K", *sorted(_STANDS_FOR)):
-        first, last, apart = _span(length, ladder_for(dim, profile))
+    for dim in ("M", "N", "K", *sorted(_STANDS_FOR), CONV_PATCHES):
+        ladder = ladder_for(dim, profile)
+        if dim == CONV_PATCHES and ladder is _EXACT:
+            continue
+        first, last, apart = _span(length, ladder)
         if apart > 1 and first < last:
             last = length if length % apart == 0 else min(last, length // apart * apart + apart - 1)
         ends.append(last)

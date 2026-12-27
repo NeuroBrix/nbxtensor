@@ -332,6 +332,16 @@ autotune:
     conv_out_width:
       - {up_to: 16, step: 1}
       - {up_to: null, per_octave: 16, apart: 16}
+    # The patches a convolution embeds (one output pixel, a kernel the size of the input; `launch_keys.conv_patches_key`): the
+    # number is the kernel's batch and runs with the resolution. Exact to 16, then sixteenths of an octave, 64ths from 4097 to
+    # 16384, the multiples of 16 classed apart. Every candidate timed at every size in two passes, V100-SXM2 2026-12-24 to
+    # 2026-12-27, the loss read as above. Worst loss 2.5 % to 4096; from 4097 to 16384, over the 224 pairs of two embeddings,
+    # 0.8 % at 64 per octave where 32 lose 3.6 % and 16 lose 6.8 %; above 16384, 0.7 % at one class per octave.
+    conv_patches:
+      - {up_to: 16, step: 1}
+      - {up_to: 4096, per_octave: 16, apart: 16}
+      - {up_to: 16384, per_octave: 64, apart: 16}
+      - {up_to: null, per_octave: 16, apart: 16}
 
 memory:
   # The last cache in front of device memory, in bytes; the bench flush is a multiple of it (launcher). NVIDIA Tesla
