@@ -5,7 +5,6 @@ import nbxtensor.tensor as _nt
 import os
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
-from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
@@ -1081,7 +1080,7 @@ def _flash_m8n8k4(q, k, v, bias, softmax_scale, gqa_groups, tile, has_bias, spli
             bias.stride(0), bias.stride(1), bias.stride(-2),
             o.stride(0), o.stride(1), o.stride(2),
             nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-            _lk.bucket_of("M", seqlen_q), _lk.bucket_of("N", seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
+            _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k), DA=DA, DB=DB, GQA_GROUPS=gqa_groups, HAS_BIAS=bool(has_bias),
             SPLIT=bool(split), HI_EXP=hi_exp, LO_SHIFT=lo_shift, KSA=ksa, KSB=ksb)
     return (o, lse.narrow(2, 0, int(q.shape[2]))) if return_lse else o
 
@@ -1664,7 +1663,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                 bias.stride(0), bias.stride(1), bias.stride(-2),
                 o.stride(0), o.stride(1), o.stride(2),
                 nheads, seqlen_q, seqlen_k, seqlen_q_rounded, headdim,
-                _bucket_of("M", seqlen_q), _bucket_of("N", seqlen_k),
+                _lk.bucket_of(_lk.ATTENTION_ROWS, seqlen_q), _lk.bucket_of(_lk.ATTENTION_KEYS, seqlen_k),
                 BIAS_TYPE=bias_type,
                 BLOCK_HEADDIM=BLOCK_HEADDIM,
                 GQA_GROUPS=gqa_groups,

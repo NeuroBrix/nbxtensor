@@ -131,6 +131,13 @@ _CONV_OUT_WIDTH_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 #: `test_a_patch_convolution_classes_its_number_of_patches`; nothing else may move.
 _CONV_PATCHES_CAPABILITIES = frozenset({"7.0", "7.2"})
 
+#: Named, justified difference since main e6ed5c06 (2026-12-27): Volta's device file states the measured ladders of a
+#: flash attention's queries and keys and of the columns of an fp32 batched product of depth 1, which keyed on `M`, `N` and
+#: `batched_columns`. Popped from now's side; the keys they form are held by
+#: `test_a_long_attention_and_a_one_deep_product_class_a_length_by_the_octave`; nothing else may move.
+_LENGTH_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2"})
+_LENGTH_LADDERS = ("attention_rows", "attention_keys", "one_deep_columns")
+
 
 #: Named, justified difference since main d3d1daf (2026-12-24): Volta's one-row convolution widths step by a fraction of
 #: their octave (`autotune.buckets.W`), measured with no width losing more than 3 % (volta.yml). On main's side that one
@@ -190,6 +197,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert _pop(profile, ("autotune", "buckets", "conv_out_width")), capability
     if capability in _CONV_PATCHES_CAPABILITIES:
         assert _pop(profile, ("autotune", "buckets", "conv_patches")), capability
+    if capability in _LENGTH_LADDERS_CAPABILITIES:
+        for dim in _LENGTH_LADDERS:
+            assert _pop(profile, ("autotune", "buckets", dim)), (capability, dim)
     main = then["profile"]
     if capability in _REMOVED_DEQUANT_GEMV_CAPABILITIES:
         main = copy.deepcopy(main)
