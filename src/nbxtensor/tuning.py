@@ -36,6 +36,7 @@ __all__ = [
     "copied_operands",
     "declare_proof_cards",
     "export_ew_proofs",
+    "flash_attention_cost",
     "hardware_file",
     "kernel_qual",
     "launch_key",
@@ -136,6 +137,39 @@ def chunked_math_attention_cost(
         force_accum=force_accum,
         contract_half=contract_half,
         unit=unit,
+    )
+
+
+def flash_attention_cost(
+    q,
+    k,
+    v,
+    budget_bytes: int,
+    mask=None,
+    is_causal: bool = False,
+    native_bf16=None,
+    force_accum=None,
+    contract_half: bool = False,
+    unit=None,
+    min_chunk_rows=None,
+    max_chunks=None,
+):
+    """Estimate memory and compute cost for flash attention on a device whose math attention may hold `budget_bytes` of
+    scores: a boolean mask's additive bias included, whole or by slices of rows as the call converts it."""
+    from nbxtensor._impl.ops.attention_wrappers import flash_attention_cost as _cost
+    return _cost(
+        q,
+        k,
+        v,
+        budget_bytes,
+        mask=mask,
+        is_causal=is_causal,
+        native_bf16=native_bf16,
+        force_accum=force_accum,
+        contract_half=contract_half,
+        unit=unit,
+        min_chunk_rows=min_chunk_rows,
+        max_chunks=max_chunks,
     )
 
 

@@ -21,6 +21,7 @@ def test_tuning_all_symbols_have_docstrings():
 def test_tuning_cost_models_and_oracles_delegate():
     assert callable(tuning.math_attention_cost)
     assert callable(tuning.chunked_math_attention_cost)
+    assert callable(tuning.flash_attention_cost)
     assert callable(tuning.conv3d_cost)
     assert callable(tuning.conv3d_chunked_cost)
     fp64 = tuning.oracles()

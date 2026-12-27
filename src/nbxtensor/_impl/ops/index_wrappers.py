@@ -205,6 +205,7 @@ import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import wrappers as _core
+from nbxtensor._impl.ops.binary_strided import masked_fill_strided_nd_kernel, where_strided_nd_kernel
 import logging
 from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 _log = logging.getLogger(__name__)
@@ -234,17 +235,16 @@ def where_wrapper(cond, x=None, y=None) :
         x, y = _beside(x, y)
     elif not isinstance(y, Tensor):
         y, x = _beside(y, x)
-    # Broadcast all three to same shape
-    if cond.shape != x.shape or x.shape != y.shape:
-        out_shape = broadcast_shapes(cond.shape, x.shape, y.shape)
-        cond = cond.expand(out_shape).contiguous()
-        x = x.expand(out_shape).contiguous()
-        y = y.expand(out_shape).contiguous()
-    else:
-        cond, x, y = cond.contiguous(), x.contiguous(), y.contiguous()
-    output = _nt.empty_like(x)
+    out_shape = tuple(broadcast_shapes(cond.shape, x.shape, y.shape))
+    (cond, x, y), walk = _core._walk((cond, x, y), out_shape)
+    output = _nt.empty(out_shape, x.nbx_dtype, x.device)
+    n = output.numel()
     set_device(cond)
-    where_forward_kernel[_ew._1d_grid(x.numel())](cond, x, y, output, x.numel(), **_ew_meta(x.numel()))
+    if walk is None:
+        where_forward_kernel[_ew._1d_grid(n)](cond, x, y, output, n, **_ew_meta(n))
+    else:
+        shape, strides, ndim = walk
+        where_strided_nd_kernel[_ew._1d_grid(n)](cond, x, y, output, n, shape, *strides, **_ew_meta(n), NDIM=ndim)
     return output
 
 
@@ -254,20 +254,19 @@ def masked_fill(x, mask, value: float) :
         value = value.item()
     else:
         _core.refuse_apart("masked_fill", input=x, mask=mask, value=value if isinstance(value, Tensor) else None)
-    # Broadcast mask to match x shape
-    if x.shape != mask.shape:
-        out_shape = broadcast_shapes(x.shape, mask.shape)
-        x = x.expand(out_shape).contiguous()
-        mask = mask.expand(out_shape).contiguous()
-    else:
-        x, mask = x.contiguous(), mask.contiguous()
+    out_shape = tuple(broadcast_shapes(x.shape, mask.shape))
     if isinstance(value, Tensor):
-        return where_wrapper(mask, value.to(x.nbx_dtype).expand(x.shape).contiguous(), x)
-    output = _nt.empty_like(x)
+        return where_wrapper(mask, value.to(x.nbx_dtype).expand(out_shape), x)
+    (x, mask), walk = _core._walk((x, mask), out_shape)
+    output = _nt.empty(out_shape, x.nbx_dtype, x.device)
+    n = output.numel()
     set_device(x)
-    masked_fill_forward_kernel[_ew._1d_grid(x.numel())](
-    x, mask, output, x.numel(), _core._number(x, value),
-    **_ew_meta(x.numel()))
+    if walk is None:
+        masked_fill_forward_kernel[_ew._1d_grid(n)](x, mask, output, n, _core._number(x, value), **_ew_meta(n))
+    else:
+        shape, strides, ndim = walk
+        masked_fill_strided_nd_kernel[_ew._1d_grid(n)](x, mask, output, n, _core._number(x, value), shape, *strides,
+                                                       **_ew_meta(n), NDIM=ndim)
     return output
 
 

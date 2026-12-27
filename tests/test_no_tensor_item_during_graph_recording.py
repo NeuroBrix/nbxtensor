@@ -87,13 +87,15 @@ class _SpyTensor(Tensor):
 
 
 class _KernelProxy:
+    """Records a launch under `name`; None: under the operation the launch names (`OP`), for the one strided kernel."""
+
     def __init__(self, log_list, name: str):
         self.log_list = log_list
         self.name = name
 
     def __getitem__(self, _grid):
         def _launch(*args, **kwargs):
-            self.log_list.append((self.name, args, kwargs))
+            self.log_list.append((self.name or kwargs["OP"], args, kwargs))
         return _launch
 
 
@@ -151,6 +153,7 @@ def test_elementwise_and_index_ops_with_0d_tensor_never_call_item(monkeypatch):
     monkeypatch.setattr(core._nt, "empty_like", lambda t: _SpyTensor(shape=t.shape, dtype=t.dtype))
     monkeypatch.setattr(core._nt, "empty", lambda shape, dtype=DType.float32, device=None: _SpyTensor(shape=shape, dtype=dtype))
 
+    monkeypatch.setattr(ew, "elements_strided_nd_kernel", _KernelProxy(launches, None))
     monkeypatch.setattr(ew, "maximum_forward_kernel", _KernelProxy(launches, "maximum"))
     monkeypatch.setattr(ew, "minimum_forward_kernel", _KernelProxy(launches, "minimum"))
     monkeypatch.setattr(ew, "bitwise_and_forward_kernel", _KernelProxy(launches, "bitwise_and"))
