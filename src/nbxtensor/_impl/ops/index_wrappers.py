@@ -9,6 +9,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name
@@ -385,7 +386,9 @@ def index_select_wrapper(x, dim: int, index) :
         out.fill_(float("nan") if x.is_floating_point() else _mark)
 
     BLOCK_M = min(64, triton.next_power_of_2(M))
-    BLOCK_N = min(64, triton.next_power_of_2(index_len))
+    cols = min(64, triton.next_power_of_2(index_len))
+    BLOCK_N = block_within(index_len, cols)
+    BLOCK_M = max(1, BLOCK_M // (BLOCK_N // cols))       # a wider tile keeps its area
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(index_len, BLOCK_N))
     set_device(x)
     index_select_kernel[grid](

@@ -10,6 +10,7 @@ from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name, kind
@@ -1948,7 +1949,9 @@ def addr_wrapper(input, vec1, vec2,
     bias_strides = (0,) * (2 - input.ndim) + tuple(
         input.stride(d) if input.shape[d] > 1 else 0 for d in range(input.ndim))
     BLOCK_M = min(32, triton.next_power_of_2(M))
-    BLOCK_N = min(32, triton.next_power_of_2(N))
+    cols = min(32, triton.next_power_of_2(N))
+    BLOCK_N = block_within(N, cols)
+    BLOCK_M = max(1, BLOCK_M // (BLOCK_N // cols))       # a wider tile keeps its area
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
     set_device(input)
     addr_kernel[grid](

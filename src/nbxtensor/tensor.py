@@ -44,6 +44,7 @@ from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
 from nbxtensor._impl import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
+from nbxtensor.backend.launch_grid import AXIS_LIMIT, axis_slices
 from nbxtensor.backend import launcher as _launcher, runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
 import logging
 
@@ -387,6 +388,7 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
         and src._dtype != DType.bool_
         and (ndim == 2 or (ndim == 3 and src._strides[0] >= 0))
         and 0 < src._strides[-2] <= src._strides[-1]
+        and src._shape[-1] <= AXIS_LIMIT * 32        # its tile is 32 columns: past it, the linear kernel below
     ):
         global _TRANSPOSE_2D_KERNEL
         if _TRANSPOSE_2D_KERNEL is None:
@@ -397,11 +399,12 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
         if Z > 0 and M > 0 and N > 0:
             stride_z = 0 if ndim == 2 else src._strides[0]
             _rt.set_device(src)
-            t_grid = ((M + 31) // 32, (N + 31) // 32, Z)
-            _TRANSPOSE_2D_KERNEL[t_grid](
-                src, dst, M, N, stride_z, src._strides[-2], src._strides[-1],
-                BLOCK_M=32, BLOCK_N=32, num_warps=4,
-            )
+            for z, s, d in axis_slices(Z, src, dst):
+                t_grid = ((M + 31) // 32, (N + 31) // 32, z)
+                _TRANSPOSE_2D_KERNEL[t_grid](
+                    s, d, M, N, stride_z, src._strides[-2], src._strides[-1],
+                    BLOCK_M=32, BLOCK_N=32, num_warps=4,
+                )
         return
     n = src._numel
 

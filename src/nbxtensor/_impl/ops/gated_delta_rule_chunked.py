@@ -47,6 +47,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 
+from nbxtensor.backend.launch_grid import axis_slices
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor._impl.ops._configs import fits_thread_registers, nbx_autotune
@@ -478,23 +479,24 @@ def gated_delta_rule_chunked_launch(q, k, v, g, beta, state, out, state_out, ws,
     B, L, Hk, dk = q.shape
     Hv, dv = v.shape[2], v.shape[3]
     groups = Hv // Hk
-    w, u, gc, states = ws["w"], ws["u"], ws["gc"], ws["states"]
     nt = triton.cdiv(L, GATED_DELTA_RULE_CHUNK)
     l2, eps, scale = bool(qk_l2norm), float(eps), float(scale)
-    gated_delta_rule_chunk_prepare_kernel[(nt, B * Hv)](
-        k, v, g, beta, w, u, gc, L, dk, dv, Hv, groups,
-        *k.stride(), *v.stride(), *g.stride(), *beta.stride(), eps,
-        QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK, BC=GATED_DELTA_RULE_SUB_BLOCK)
-    state_in = state_out if state is None else state
-    gated_delta_rule_chunk_state_kernel[lambda META: (triton.cdiv(dv, META['BV']), B * Hv)](
-        k, w, u, gc, states, state_in, state_out, L, dk, dv, Hv, groups,
-        *k.stride(), *state_in.stride(), eps,
-        HAS_STATE=state is not None, QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK,
-        BLOCK_K=max(triton.next_power_of_2(dk), GATED_DELTA_RULE_SUB_BLOCK))
-    gated_delta_rule_chunk_output_kernel[lambda META: (triton.cdiv(dv, META['BV']), nt, B * Hv)](
-        q, k, u, gc, states, out, L, dk, dv, Hv, groups,
-        *q.stride(), *k.stride(), *out.stride(), eps, scale,
-        QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK)
+    for n, q, k, v, g, beta, state, out, state_out, w, u, gc, states in axis_slices(
+            B, q, k, v, g, beta, state, out, state_out, ws["w"], ws["u"], ws["gc"], ws["states"], per=Hv):
+        gated_delta_rule_chunk_prepare_kernel[(nt, n * Hv)](
+            k, v, g, beta, w, u, gc, L, dk, dv, Hv, groups,
+            *k.stride(), *v.stride(), *g.stride(), *beta.stride(), eps,
+            QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK, BC=GATED_DELTA_RULE_SUB_BLOCK)
+        state_in = state_out if state is None else state
+        gated_delta_rule_chunk_state_kernel[lambda META, n=n: (triton.cdiv(dv, META['BV']), n * Hv)](
+            k, w, u, gc, states, state_in, state_out, L, dk, dv, Hv, groups,
+            *k.stride(), *state_in.stride(), eps,
+            HAS_STATE=state is not None, QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK,
+            BLOCK_K=max(triton.next_power_of_2(dk), GATED_DELTA_RULE_SUB_BLOCK))
+        gated_delta_rule_chunk_output_kernel[lambda META, n=n: (triton.cdiv(dv, META['BV']), nt, n * Hv)](
+            q, k, u, gc, states, out, L, dk, dv, Hv, groups,
+            *q.stride(), *k.stride(), *out.stride(), eps, scale,
+            QK_L2NORM=l2, BT=GATED_DELTA_RULE_CHUNK)
 
 
 def gated_delta_rule_chunked_wrapper(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float,
