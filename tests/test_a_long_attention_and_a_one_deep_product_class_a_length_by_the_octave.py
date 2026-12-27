@@ -42,12 +42,12 @@ def test_a_short_length_keeps_the_class_it_had(dim):
     assert B.bucket_of(dim, LAST_SHORT[dim] + 1, V) != B.bucket_of(dim, LAST_SHORT[dim] + 1, before)
 
 
-#: The lengths at which the measured setting of a head-64 flash changes: the ends of the two classes that cut 16 385..32 768.
-BOUNDS = [20480, 30720]
+#: The lengths at which the measured setting of a head-64 flash changes: the ends of the classes that cut two octaves.
+BOUNDS = [20480, 30720, 40960, 45056]
 
 
 @pytest.mark.parametrize("dim", [B.ATTENTION_ROWS, B.ATTENTION_KEYS])
-def test_a_long_attention_has_one_class_an_octave_and_the_two_measured_bounds(dim):
+def test_a_long_attention_has_one_class_an_octave_and_the_measured_bounds(dim):
     tops = [t for t in B.class_tops(dim, FAR, V) if t > 4096]
     assert tops == sorted([1 << e for e in range(13, 21)] + BOUNDS)
     for before, top in zip([4096, *tops], tops):
@@ -56,7 +56,7 @@ def test_a_long_attention_has_one_class_an_octave_and_the_two_measured_bounds(di
 
 
 #: The square lengths at which the head-64 fp16 flash is fastest with four rows a tile, their neighbours with eight.
-OTHER_WINNERS = range(21504, 30721, 1024)
+OTHER_WINNERS = [*range(21504, 30721, 1024), *range(43008, 45057, 2048)]
 
 
 def test_a_long_flash_takes_the_setting_proved_at_the_top_of_its_class(monkeypatch):
@@ -72,16 +72,16 @@ def test_a_long_flash_takes_the_setting_proved_at_the_top_of_its_class(monkeypat
     with tuning.bind_hardware_file(VOLTA):
         key = lambda n: LK.unit_flash_launches(n, n, 64, F16, F16, F16)[0][1]
         tail = key(8192)[2:]
-        tops = (8192, 16384, 20480, 30720, 32768, 65536)
+        tops = (8192, 16384, 20480, 30720, 32768, 40960, 45056, 65536)
         held = {(t, t) + tail: entry(4 if t in OTHER_WINNERS else 8) for t in tops}
         monkeypatch.setattr(C, "enabled", lambda: True)
         monkeypatch.setattr(C, "lookup", lambda qual, tuner, k, **kw: held.get(tuple(k)))
-        lengths = sorted({4097, 5120, 8192, 8193, 16384, 16385, 32768, 20480, 20481, 30720, 30721, 32769, 65535, 65536, *OTHER_WINNERS})
+        lengths = sorted({4097, 5120, 8192, 8193, 16384, 16385, 32768, 20480, 20481, 30720, 30721, 32769, 40960, 40961, 45056, 45057, 65535, 65536, *OTHER_WINNERS})
         for n in lengths:
             t, k = Tuner(), key(n)
             assert k[0] == k[1] == next(top for top in tops if top >= n), n
             assert C.apply(LK.UNIT_FLASH, t, k, memory_gb=16), n
-            assert t.cache[k].kwargs == {"MB": 4 if 20480 < n <= 30720 else 8, "NS": 4}, n
+            assert t.cache[k].kwargs == {"MB": 4 if 20480 < n <= 30720 or 40960 < n <= 45056 else 8, "NS": 4}, n
 
 
 def test_the_columns_of_a_one_deep_product_have_two_classes_an_octave_split_by_16():
@@ -154,7 +154,7 @@ def test_a_walk_of_lengths_meets_each_class_once():
             n = B.class_end(n, alone) + 1
         assert set(met) == {B.bucket_of(dim, n, V) for n in range(30000, (1 << 18) + 1)}, dim
         if dim != B.ONE_DEEP_COLUMNS:
-            assert met == [30720, 32768, 65536, 131072, 262144]
+            assert met == [30720, 32768, 40960, 45056, 65536, 131072, 262144]
 
 
 def _calls(module, ends):

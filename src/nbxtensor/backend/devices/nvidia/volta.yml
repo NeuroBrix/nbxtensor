@@ -250,11 +250,14 @@ autotune:
       - {up_to: null, per_octave: 1, apart: 16}
     # attention_rows, attention_keys - the queries and the keys of a flash attention. Same timer, two passes, on the 16 GB
     # card, 4 608 to 131 072 square and the rectangles of 512; a loss is the lower of the two passes, the setting being
-    # that of the class's top. Head 64 in fp16: eight rows a tile win at every length but 21 504 to 30 720, where four do,
-    # with no mask and with an fp32 one, and the wrong one of the two costs 11 to 30 %; the bounds 20 480 and 30 720 stand on
-    # those flips, and one class from 16 385 to 32 768 would lose 12.4 % and 27.8 %. With them, no mask: 0.0 % on every
-    # length but 43 008 and 45 056 (10.6 and 10.0 %); fp32 mask: 13.0 % at 5 120, 8.1 % at 19 456, 0.9 % at most from
-    # 20 481 to 32 768. Heads 72 and 80: 2.0 % at worst. Up to 4 096 the rows are those of `M` and `N`.
+    # that of the class's top. Head 64 in fp16: with no mask eight rows a tile win at every length but 21 504 to 30 720 and
+    # 43 008 to 45 056, where four do, and the wrong one of the two costs 10 to 30 %; the bounds 20 480, 30 720, 40 960 and
+    # 45 056 stand on those flips. An fp32 mask flips at the same lengths, and past 45 056 it prefers four rows by a little.
+    # Without the bounds one class from 16 385 to 32 768 would lose 12.4 % and 27.8 %, one from 32 769 to 65 536 10.6 % and
+    # 26.9 %. With them, no mask: 0.0 % on every length; fp32 mask, eight rows: 13.0 % at 5 120, 8.1 % at 19 456, 3.8 % at
+    # 47 104, 6.6 % at 49 152, 1.5 % at most on the others measured from 20 480 to 45 056; 65 536 square with that mask does
+    # not fit the card. Heads 72 and 80: 2.0 % at worst.
+    # Up to 4 096 the rows are those of `M` and `N`.
     attention_rows:
       - {up_to: 64, step: 8}
       - {up_to: 256, step: 16}
@@ -264,6 +267,9 @@ autotune:
       - {up_to: 20480, step: 4096}
       - {up_to: 30720, step: 10240}
       - {up_to: 32768, step: 2048}
+      - {up_to: 40960, step: 8192}
+      - {up_to: 45056, step: 4096}
+      - {up_to: 65536, step: 65536}
       - {up_to: null, per_octave: 1}
     attention_keys:
       - {up_to: 64, step: 1}
@@ -274,6 +280,9 @@ autotune:
       - {up_to: 20480, step: 4096}
       - {up_to: 30720, step: 10240}
       - {up_to: 32768, step: 2048}
+      - {up_to: 40960, step: 8192}
+      - {up_to: 45056, step: 4096}
+      - {up_to: 65536, step: 65536}
       - {up_to: null, per_octave: 1}
     # The rows of the norms, the softmax and the row reductions, each kernel its own class width: the widest whose worst loss
     # stays under 3 %. Same timer, card and two rounds as above, 15 row counts from 36 to 32 768 each (one setting timed twice:
