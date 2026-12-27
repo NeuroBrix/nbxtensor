@@ -1,10 +1,15 @@
 """What an element-wise launch and a sliced attention decide before any card: which operands are views, which rows a
 slice takes."""
+import inspect
+import re
+
 import numpy as np
 import pytest
 
 from nbxtensor import Tensor
 from nbxtensor._impl.ops import attention_wrappers as A
+from nbxtensor._impl.ops import binary_strided as B_ND
+from nbxtensor._impl.ops import elementwise_wrappers as E
 from nbxtensor._impl.ops import wrappers as W
 from nbxtensor._impl.ops._cost import Spec
 from nbxtensor.dtype import DType
@@ -41,6 +46,51 @@ def test_a_transposed_operand_of_the_answer_s_shape_is_walked_too(uploads):
     assert read == [(1, 4), (5, 1)]
 
 
+def test_a_rank_the_walk_does_not_take_is_copied(monkeypatch):
+    shape = (2,) * (W._NBX_MAX_NDIM + 1)
+    small = _host((2,) + (1,) * W._NBX_MAX_NDIM)
+    operands, walk = W._walk((small, _host(shape)), shape)
+    assert walk is None and all(tuple(t.shape) == shape and t.is_contiguous() for t in operands)
+    assert np.array_equal(operands[0].numpy(), np.broadcast_to(small.numpy(), shape))
+
+
+INTEGER = {"pow": E.pow_wrapper, "a number to a power": lambda a, b: E.pow_wrapper(3, b),
+           "floor": E.floor_divide_wrapper, "trunc": lambda a, b: E.div(a, b, rounding_mode="trunc"),
+           "left": E.bitwise_left_shift_wrapper, "right": E.bitwise_right_shift_wrapper}
+
+
+@pytest.mark.parametrize("name", INTEGER)
+@pytest.mark.parametrize("shapes", [((4, 5), (4, 5)), ((1, 5), (4, 1))], ids=["flat", "walked"])
+def test_an_integer_call_launches_a_kernel_that_takes_its_arguments(monkeypatch, name, shapes):
+    launched = []
+
+    class Kernel:
+        def __init__(self, real):
+            self.takes = inspect.signature(real.fn)
+
+        def __getitem__(self, grid):
+            return lambda *a, **k: launched.append(self.takes.bind(*a, **k).arguments)
+
+    for module in (W, E):
+        monkeypatch.setattr(module, "set_device", lambda *a, **k: None)
+    monkeypatch.setattr(W, "_nbx_upload_int64", lambda values, card: tuple(values))
+    monkeypatch.setattr(E, "_1d_grid", lambda n: (1,))
+    monkeypatch.setattr(E, "_ew_meta", lambda n: {"BLOCK_SIZE": 1024})
+    for kernel in ("pow_whole_kernel", "int_div_kernel", "bitwise_left_shift_kernel", "bitwise_right_shift_kernel",
+                   "elements_strided_nd_kernel"):
+        monkeypatch.setattr(E, kernel, Kernel(getattr(E, kernel)))
+    INTEGER[name](*(_host(s) for s in shapes))
+    (call,) = launched
+    if shapes[0] != shapes[1]:
+        assert f'OP == "{call["OP"]}":' in inspect.getsource(B_ND.elements_strided_nd_kernel.fn)
+
+
+def test_every_operation_a_launch_names_is_one_the_strided_kernel_has():
+    named = set(re.findall(r'_launch_elements\(\w+, "(\w+)"', inspect.getsource(E)))
+    has = set(re.findall(r'OP == "(\w+)"', inspect.getsource(B_ND.elements_strided_nd_kernel.fn)))
+    assert len(named) > 10 and named <= has
+
+
 def _mask(shape, over=None):
     m = Tensor.from_numpy(np.ones(shape, dtype=bool), device="cpu")
     return m.expand(*over) if over else m
@@ -67,6 +117,16 @@ def test_a_mask_without_a_row_per_query_is_converted_whole(monkeypatch):
     assert A._flash_bias_rows(_mask((1, 1, 1, 512), (2, 4, 1000, 512)), DType.float16, 0) == 0
     assert A._flash_bias_rows(_mask((2, 1, 1, 512)), DType.float16, 0) == 0
     assert not A._mask_has_rows(_mask((512,)))
+    assert not A._mask_has_rows(_mask((1, 1, 1, 512), (2, 4, 1000, 512)))
+    assert A._mask_has_rows(_mask((1000, 512)))
+
+
+def test_a_slice_constant_over_the_keys_is_made_dense(monkeypatch):
+    monkeypatch.setattr(A, "_prepare_attn_mask", lambda part, dt: part)
+    marks = _mask((1, 2, 300, 1), (1, 2, 300, 7))
+    got = [bias for _, _, bias in A._flash_slices(128, _host((1, 2, 300, 4), np.float16), marks)]
+    assert [tuple(b.shape) for b in got] == [(1, 2, n, 7) for n in (128, 128, 44)]
+    assert all(b.stride(-1) == 1 for b in got)
 
 
 def test_the_slices_cover_every_query_once_and_convert_their_rows_alone(monkeypatch):
@@ -98,11 +158,11 @@ def priced(monkeypatch):
 
     monkeypatch.setattr(A._ts, "sdpa_scores_bound", lambda budget, wide: budget)
 
-    def price(mask=None, bound=BIAS, unit=False, detour=0, route=("flash", 0), k=None, v=None, **facts):
+    def price(mask=None, bound=BIAS, unit=False, detour=0, route=("flash", 0), k=None, v=None, rows=TQ, **facts):
         monkeypatch.setattr(LK, "unit_flash", lambda *a: ("native", {}) if unit else None)
         monkeypatch.setattr(LK, "flash_headdim_detour", lambda d: d + detour if d == D else d)
         monkeypatch.setattr(LK, "sdpa_route", lambda *a, **kw: route)
-        q = Spec.contiguous((B, H, TQ, D), "float16")
+        q = Spec.contiguous((B, H, rows, D), "float16")
         keys = Spec.contiguous((B, H, TK, D), "float16")
         return tuning.flash_attention_cost(q, k or keys, v or keys, bound, mask=mask, **facts)
     return price
@@ -132,6 +192,12 @@ def test_a_boolean_mask_costs_the_bias_its_call_makes(priced):
     assert priced(whole, bound=1).peak_bytes == base + 2 * B * H * 128 * TK * 2
     padding = Spec((B, H, TQ, TK), (TK, 0, 0, 1), "bool")
     assert priced(padding, bound=1).peak_bytes == base + B * TK * 2
+
+
+def test_the_last_slice_costs_its_own_rows(priced):
+    mask = Spec((B, H, 200, TK), (0, 0, TK, 1), "bool")         # 128 rows, then 72
+    of_200 = B * H * 200 * D * 2 + 2 * B * H * 256 * 4
+    assert priced(mask, bound=1, rows=200).peak_bytes == of_200 + 200 * TK * 2
 
 
 @pytest.mark.parametrize("shape,strides", [((TQ, TK), (TK, 1)), ((1, TQ, TK), (TQ * TK, TK, 1)),

@@ -207,6 +207,23 @@ def pow_elements_kernel(
     tl.store(output_ptr + offset, libdevice.pow(x, y), mask=mask)
 
 
+@kernel_identity("pow.of_integers")
+@triton.jit
+def _integer_power(x, y):
+    """x ** y in the whole numbers of one dtype: squarings and products, wrapping as the dtype does. A negative power is
+    torch's (`powi`): 1 for a base of 1, 1 or -1 by the power's parity for a base of -1, else 0."""
+    bits: tl.constexpr = x.dtype.primitive_bitwidth
+    power, square, left = tl.zeros_like(x) + 1, x, y
+    for _ in range(bits):                                  # a loop on the card: unrolled, 64 turns compile for minutes
+        power = tl.where((left & 1) != 0, power * square, power)
+        square = square * square
+        left = left >> 1
+    if x.dtype.is_int_signed():
+        inverse = tl.where(x == 1, 1, tl.where(x == -1, tl.where((y & 1) != 0, -1, 1), 0))
+        power = tl.where(y < 0, inverse, power)
+    return power.to(x.dtype)
+
+
 @tile_independent
 @kernel_identity("pow.whole")
 @triton.jit
@@ -214,22 +231,11 @@ def pow_whole_kernel(
     x_ptr, y_ptr, output_ptr,
     n_elements,
     BLOCK_SIZE: tl.constexpr,
-    BITS: tl.constexpr,
 ):
-    """out = x ** y in whole numbers of `BITS` bits, element by element: squarings and products, wrapping as the dtype
-    does. A negative power is torch's (`powi`): 1 for a base of 1, 1 or -1 by the power's parity for a base of -1, else 0."""
+    """out = x ** y in whole numbers, element by element (`_integer_power`)."""
     pid = tl.program_id(0).to(tl.int64)
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offset < n_elements
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    odd = (y & 1) != 0
-    power, square, left = tl.zeros_like(x) + 1, x, y
-    for _ in range(BITS):                                  # a loop on the card: unrolled, 64 turns compile for minutes
-        power = tl.where((left & 1) != 0, power * square, power)
-        square = square * square
-        left = left >> 1
-    if x.dtype.is_int_signed():
-        inverse = tl.where(x == 1, 1, tl.where(x == -1, tl.where(odd, -1, 1), 0))
-        power = tl.where(y < 0, inverse, power)
-    tl.store(output_ptr + offset, power.to(x.dtype), mask=mask)
+    tl.store(output_ptr + offset, _integer_power(x, y), mask=mask)

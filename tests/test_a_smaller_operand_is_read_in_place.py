@@ -62,6 +62,8 @@ def _torch(name, a, b):
     import torch
 
     a, b = torch.from_numpy(a), torch.from_numpy(b)
+    if name == "truncated":
+        return torch.div(a, b, rounding_mode="trunc").numpy()
     return getattr(torch, name)(a, b).numpy()
 
 
@@ -71,10 +73,27 @@ LOGICAL = {"logical_and": E.logical_and_wrapper, "logical_or": E.logical_or_wrap
 NUMERIC = {"maximum": E.maximum_wrapper, "minimum": E.minimum_wrapper, "floor_divide": E.floor_divide_wrapper,
            "remainder": E.remainder_wrapper}
 BITS = {"bitwise_and": E.bitwise_and_wrapper, "bitwise_or": E.bitwise_or_wrapper}
+SHIFTS = {"bitwise_left_shift": E.bitwise_left_shift_wrapper, "bitwise_right_shift": E.bitwise_right_shift_wrapper}
 CASES = ([(n, f, t) for n, f in COMPARE.items() for t in (np.int64, np.int32, np.float16, np.float32)]
          + [(n, f, t) for n, f in LOGICAL.items() for t in (np.bool_, np.int64, np.float32)]
          + [(n, f, t) for n, f in NUMERIC.items() for t in (np.int64, np.int32, np.float32)]
-         + [(n, f, t) for n, f in BITS.items() for t in (np.int64, np.int32, np.bool_)])
+         + [(n, f, t) for n, f in BITS.items() for t in (np.int64, np.int32, np.bool_)]
+         + [(n, f, t) for n, f in SHIFTS.items() for t in (np.int64, np.int32)]
+         + [("truncated", lambda a, b: E.div(a, b, rounding_mode="trunc"), t) for t in (np.int64, np.int32)]
+         + [("pow", E.pow_wrapper, t) for t in (np.int64, np.int8, np.uint8)])      # negative powers in the signed ones
+
+
+def _laid(layout, row, column, whole):
+    """The two operands of a layout as torch reads them, and the first on the card as the call does."""
+    if layout == "row_by_column":
+        a, b = row, column
+    elif layout == "column_by_row":
+        a, b = column, row
+    elif layout == "one_row":
+        a, b = whole, row
+    else:
+        a, b = whole, whole[::-1].copy()
+    return a, b, _card(a.T).transpose(0, 1) if layout == "transposed" else _card(a)
 
 
 @pytest.mark.parametrize("layout", ["row_by_column", "column_by_row", "one_row", "transposed"])
@@ -82,18 +101,10 @@ CASES = ([(n, f, t) for n, f in COMPARE.items() for t in (np.int64, np.int32, np
 def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name, call, dtype, layout):
     row, column = _values(dtype, (1, COLUMNS), 1), _values(dtype, (ROWS, 1), 2)
     whole = _values(dtype, (ROWS, COLUMNS), 3)
-    if layout == "row_by_column":
-        a, b = row, column
-        x, y = _card(a), _card(b)
-    elif layout == "column_by_row":
-        a, b = column, row
-        x, y = _card(a), _card(b)
-    elif layout == "one_row":
-        a, b = whole, row
-        x, y = _card(a), _card(b)
-    else:
-        a, b = whole, whole[::-1].copy()
-        x, y = _card(a.T).transpose(0, 1), _card(b)
+    a, b, x = _laid(layout, row, column, whole)
+    if name in SHIFTS:                                      # an amount is never negative
+        b = np.abs(b)
+    y = _card(b)
     expected = _torch(name, a, b)
     call(x, y)                                              # its first call reads its setting
     asked.clear()
@@ -102,6 +113,20 @@ def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name
     assert sum(n >= ROWS * COLUMNS for n in asked) == 1, asked
     assert max(asked) <= max(answer, expected.nbytes) * 2
     assert np.array_equal(got.to("cpu").numpy(), expected)
+
+
+@pytest.mark.parametrize("layout", ["row_by_column", "column_by_row", "one_row", "transposed"])
+def test_a_double_power_read_in_place_has_the_flat_kernel_s_bytes(card, asked, layout):
+    base = [_values(np.float64, s, i, positive=True) for i, s in enumerate(((1, COLUMNS), (ROWS, 1), (ROWS, COLUMNS)))]
+    a, b, x = _laid(layout, *base)
+    y = _card(b)
+    flat = E.pow_wrapper(*(_card(np.broadcast_to(t, (ROWS, COLUMNS))) for t in (a, b))).to("cpu").numpy()
+    E.pow_wrapper(x, y)
+    asked.clear()
+    got = E.pow_wrapper(x, y)
+    assert sum(n >= ROWS * COLUMNS for n in asked) == 1, asked
+    assert np.array_equal(got.to("cpu").numpy(), flat)
+    assert np.allclose(flat, np.power(a, b), rtol=1e-15, atol=0)
 
 
 @pytest.mark.parametrize("dtype", [np.int64, np.float16, np.float32])

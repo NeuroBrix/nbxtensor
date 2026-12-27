@@ -8,7 +8,7 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
-from nbxtensor.dtype.nbx_dtype import DType, dtype_size
+from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
@@ -549,7 +549,7 @@ def pow_wrapper(x, exponent) :
         if dtype == DType.bool_:
             raise NotImplementedError("pow: a boolean to a boolean power has no kernel; convert one operand first")
         if kind(canonical_name(dtype)) in ("int", "uint"):
-            return _int_elements(x, exponent, dtype, pow_whole_kernel, BITS=8 * dtype_size(dtype))
+            return _int_elements(x, exponent, dtype, pow_whole_kernel, "int_pow")
     if x_is_t and not e_is_t:
         x = x.to(_core._result_dtype(x, exponent)).contiguous()
         output = _nt.empty_like(x)

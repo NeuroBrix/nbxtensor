@@ -22,6 +22,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  (ops/ew_synthetic.py: the recipe of the tile proof)
 from nbxtensor._impl.ops.ew_synthetic import strided_nd  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.pow import _integer_power
 from nbxtensor._impl.ops.remainder import _float_floor_divide, _float_remainder
 from triton.language.extra import libdevice
 
@@ -305,6 +306,8 @@ def elements_strided_nd_kernel(
             out = tl.where((rest != 0) & ((rest < 0) != (y < 0)), rest + y, rest)
         else:
             out = _float_remainder(x, y)
+    elif OP == "int_pow":
+        out = _integer_power(x, y)
     else:
         tl.static_assert(OP == "pow", "elements_strided_nd: no such operation")
         out = libdevice.pow(x, y)
