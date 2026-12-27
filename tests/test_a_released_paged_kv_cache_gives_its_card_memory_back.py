@@ -3,8 +3,8 @@ says how many bytes, even while the caller keeps the cache; the next request fin
 
 What this test would do if the code were wrong: a buffer kept (a scale, a length, a block table), a layer counted at
 layer 0's widths, a page freed before the card has read it, a second release that retires replay plans again, a
-session's positions dropped under it, spilled positions surviving in host memory -> red. The bookkeeping is proved without a card;
-the live memory and the outputs on one."""
+session's positions dropped under it, spilled positions surviving in host memory -> red. The bookkeeping is proved
+without a card; the live memory and the outputs on one."""
 import numpy as np
 import pytest
 
@@ -45,7 +45,7 @@ class _Buffer:
         return self.numel() * self._item
 
     def data_ptr(self):
-        return -id(self)                # no block of the allocator starts there: the buffer's own bytes count
+        return id(self)                 # a live Python object, no block starts there: the buffer's own bytes count
 
 
 @pytest.fixture
@@ -89,8 +89,8 @@ def test_release_counts_every_buffer_of_every_layer_and_leaves_a_new_cache(fille
     assert cache.release() == PAGES * PAGE_BYTES + 4 * len(WIDTHS) + 4 * PAGES
     assert moved == [(cache.uid, 0)] and cache.generation == 1
     same = ("batch", "capacity", "length", "spilled", "pool", "tables", "block_tables", "_table_host",
-            "_published_pages", "layer_device", "lens", "k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps", "_layer_k_dims",
-            "_layer_v_dims")
+            "_published_pages", "layer_device", "lens", "k_pools", "v_pools", "k_scales", "v_scales",
+            "k_zps", "v_zps", "_layer_k_dims", "_layer_v_dims")
     for name in same:
         assert getattr(cache, name) == getattr(fresh, name), name
     assert cache.held_bytes() == 0 and cache.get_cache_len() == 0
@@ -240,4 +240,8 @@ def test_a_spilled_decode_of_layers_of_different_widths_equals_the_card_that_hol
     assert spilled.spilled > 0
     assert spilled.host_spill.position_bytes() == spill_bytes_per_position(len(WIDTHS), HK, WIDTHS, WIDTHS)
     for g, w in zip(got, want, strict=True):
+        assert np.allclose(g, w, rtol=0, atol=2e-3)
+    # a budget for these positions at the layers' own widths: counted at the widest one, the first page is refused
+    tight = _cache(card_pages=1, budget=(spilled.spilled + 4) * spilled.host_spill.position_bytes())
+    for g, w in zip(_run(tight, 4, 50, 100), want, strict=True):
         assert np.allclose(g, w, rtol=0, atol=2e-3)
