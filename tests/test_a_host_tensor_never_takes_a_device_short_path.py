@@ -215,7 +215,7 @@ def test_cat_on_host_matches_torch_and_refuses_mixed_without_a_runtime(two_cards
 
 @pytest.mark.cardless
 @pytest.mark.parametrize("door", [nt.softmax, F.softmax, F.log_softmax], ids=["nt.softmax", "F.softmax", "F.log_softmax"])
-def test_softmax_and_log_softmax_refuse_host_and_match_torch_on_0d_and_empty(no_runtime, door, monkeypatch):
+def test_softmax_and_log_softmax_refuse_host_and_match_torch_on_0d_and_empty(two_cards, door, monkeypatch):
     torch = pytest.importorskip("torch")
     # host contiguous and non-contiguous refused immediately without runtime
     for x in (_host(2, 3), _host(3, 2).transpose(0, 1), _host(), _host(2, 0)):
@@ -227,7 +227,7 @@ def test_softmax_and_log_softmax_refuse_host_and_match_torch_on_0d_and_empty(no_
             torch.softmax(torch.zeros(shape), dim=bad_dim)
         with pytest.raises(IndexError, match=f"dim {bad_dim} of a tensor of {len(shape)} dimensions"):
             door(_host(*shape), dim=bad_dim)
-    assert not no_runtime
+    assert not two_cards
     # 0-d and empty on a device produce torch's scalar (1.0 / 0.0) and empty shape without ZeroDivisionError
     from nbxtensor._impl.ops import attention_wrappers as AW
     monkeypatch.setattr(AW, "set_device", lambda t: None)
