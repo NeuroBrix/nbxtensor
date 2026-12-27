@@ -8,7 +8,7 @@ from nbxtensor._impl.ops import attention_wrappers as A
 from nbxtensor._impl.ops import elementwise_wrappers as E
 from nbxtensor._impl.ops import index_wrappers as I
 from nbxtensor.dtype import DType
-from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.memory.allocator import AllocatorInterceptor, DeviceAllocator
 
 ROWS, COLUMNS = 700, 900
 
@@ -23,13 +23,23 @@ def card():
         pytest.skip("no accelerator on this machine")
 
 
+class _Asked(AllocatorInterceptor):
+    def __init__(self, sizes):
+        self.sizes = sizes
+
+    def malloc(self, direct, nbytes, dev_idx, pooled):
+        self.sizes.append(int(nbytes))
+        return direct(nbytes, dev_idx, pooled)
+
+
 @pytest.fixture
-def asked(monkeypatch):
-    """The bytes of every device allocation a call makes."""
-    sizes, real = [], DeviceAllocator.alloc_device
-    monkeypatch.setattr(DeviceAllocator, "alloc_device",
-                        staticmethod(lambda n, *a, **k: (sizes.append(int(n)), real(n, *a, **k))[1]))
-    return sizes
+def asked():
+    """The bytes of every device allocation a call makes, the pooled ones of the native path included."""
+    sizes = []
+    watch = _Asked(sizes)
+    DeviceAllocator.install_interceptor(watch)
+    yield sizes
+    DeviceAllocator.remove_interceptor(watch)
 
 
 def _card(a):
@@ -89,8 +99,8 @@ def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name
     asked.clear()
     got = call(x, y)
     answer = got.numel() * got.itemsize if hasattr(got, "itemsize") else expected.nbytes
-    assert sum(n >= ROWS * COLUMNS for n in asked) <= 1, asked
-    assert max(asked, default=0) <= max(answer, expected.nbytes) * 2
+    assert sum(n >= ROWS * COLUMNS for n in asked) == 1, asked
+    assert max(asked) <= max(answer, expected.nbytes) * 2
     assert np.array_equal(got.to("cpu").numpy(), expected)
 
 

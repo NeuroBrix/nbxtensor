@@ -585,7 +585,8 @@ def pow_wrapper(x, exponent) :
         return exp(mul(exponent, math.log(float(x))))
     if x_is_t and e_is_t:
         if _core._result_dtype(x, exponent) == DType.float64:
-            x, y, output, n, walk, _sc = _core._prepare_binary(*(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
+            x, y, output, n, walk, _sc = _core._prepare_binary(
+                *(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
             return _launch_elements(pow_elements_kernel, "pow", x, y, output, n, walk)
         # tensor ** tensor = exp(exponent · ln(base))
         return exp(mul(exponent, log_wrapper(x)))
@@ -1560,7 +1561,8 @@ def addcmul_wrapper(input, tensor1,
 # ---------------------------------------------------------------------------
 
 def _spread_second_operand(a, b):
-    """The number or 0-d device tensor `b` read beside each element of the contiguous `a`, in its dtype: ((a, b), walk)."""
+    """The number or 0-d device tensor `b` read beside each element of the contiguous `a`, in its dtype:
+    ((a, b), walk)."""
     return _core._walk((a, b.to(a._dtype) if isinstance(b, _nt.Tensor) else _core._one_entry(b, a, a._dtype)), a.shape)
 
 
