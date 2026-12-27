@@ -6,19 +6,32 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import f32_to_bf16_bits
+from nbxtensor.io import safetensors as sf
 from nbxtensor.dtype.nbx_dtype import DType
-from nbxtensor.io.safetensors import PAGE, convert_into, spans
+from nbxtensor.io.safetensors import convert_into
+
+
+class _Counting:
+    """An executor that counts the parts handed to it."""
+    def __init__(self, pool):
+        self.pool, self.parts = pool, 0
+
+    def submit(self, fn, *args):
+        self.parts += 1
+        return self.pool.submit(fn, *args)
 
 
 @pytest.mark.parametrize("dtype, stored", [(np.float32, DType.float32), (np.float16, DType.float16)])
-def test_the_split_rounding_is_the_one_call(dtype, stored):
-    n = 8 * PAGE + 37                                          # several spans, a ragged tail
+def test_the_split_rounding_is_the_one_call(monkeypatch, dtype, stored):
+    monkeypatch.setattr(sf, "_CONVERT_PART", 1 << 12)
+    n = 8 * 4096 + 37                                          # several spans, a ragged tail
     a = (np.random.default_rng(0).standard_normal(n) * 300).astype(dtype)
     a[[1, n // 2, n - 1]] = [np.nan, np.inf, -np.inf]
     out = np.empty(2 * n, np.uint8)
     with ThreadPoolExecutor(4) as pool:
-        assert len(spans(a.size, a.itemsize, 1, 4)) == 4, "the work must actually be split"
-        got = convert_into(a.tobytes(), stored, DType.bfloat16, out, (4, pool))
+        counted = _Counting(pool)
+        got = convert_into(a.tobytes(), stored, DType.bfloat16, out, (4, counted))
+    assert counted.parts == 4, "the work must actually be split"
     assert got is out
     assert got.tobytes() == f32_to_bf16_bits(a.astype(np.float32)).tobytes()
 

@@ -122,5 +122,5 @@ def test_a_lone_tensor_held_as_stored_is_read_straight_into_its_bytes_on_a_unifi
     lay = ShardLayout(path)
     landed = dict(zip((o for o, _, _ in reader.reads), reader.outs))
     assert landed[lay.entries["big"].begin] == got["big"].data_ptr()
-    assert landed[lay.entries["s"].begin] is None                    # float16 held as float32: converted from a buffer
+    assert landed[lay.entries["s"].begin] != got["s"].data_ptr()     # float16 held as float32: converted from a buffer
     assert np.frombuffer(ctypes.string_at(got["big"].data_ptr(), big.nbytes), np.float32).tolist() == big.tolist()

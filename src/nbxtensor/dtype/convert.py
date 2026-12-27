@@ -23,6 +23,10 @@ _QUIET_NAN = np.uint16(0x7FC0)
 # The elements one step of the rounding works on: its temporaries are one step's, never the operand's size (a 5.1 GB
 # operand took four full-size uint32 temporaries and the reference Apple Silicon host's certifier to its 14 GB guard, 2026-09-28).
 _STEP = 1 << 18
+# The elements narrowed at a time through one index buffer (512 KiB of 64-bit indexes): under the size a C library maps
+# afresh from the system, and in a core's cache. 16K / 64K / 256K elements, 3 MB weights in one load: 0.87 / 0.95 /
+# 0.77 GB/s.
+_LOOKUP_STEP = 1 << 16
 # float16's largest finite value, numpy's own figure of the format (65504)
 _F16_MAX = np.float16(np.finfo(np.float16).max)
 
@@ -98,20 +102,22 @@ def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturat
     array of the same number of elements the result is written into (a caller splitting the work across workers passes
     spans). `saturate`: a value past the float16 range, an infinity included, is held at +-65504 instead, clamped once
     converted, in float16, where 65504 is exact (in bfloat16 the bound rounds to 65536, which converts to an
-    infinity); a NaN stays a NaN. Uses a cached 65 536-entry lookup table in fixed `_STEP` blocks."""
+    infinity); a NaN stays a NaN. Uses a cached 65 536-entry lookup table in blocks of `_LOOKUP_STEP`, through one index
+    buffer: numpy turns 16-bit indexes into 64-bit ones, four times the source in new memory at each call, and here
+    they are written into the buffer instead. The table holds every 16-bit pattern, so no index is outside it:
+    `mode="clip"` changes no value, and numpy then writes into `out` directly where its default mode goes through a
+    buffer of its own."""
     src = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
     dst = np.empty(src.shape, dtype=np.float16) if out is None else out.reshape(-1)
     lut = _bf16_to_f16_table(bool(saturate))
-    aliased = out is not None and np.shares_memory(src, dst)
-    if aliased and src.ctypes.data != dst.ctypes.data:
-        src = src.copy()
-        aliased = False
-    if src.size <= _STEP:
-        np.take(lut, src.copy() if aliased else src, out=dst)
-    else:
-        for i in range(0, src.size, _STEP):
-            chunk = src[i:i + _STEP]
-            np.take(lut, chunk.copy() if aliased else chunk, out=dst[i:i + _STEP])
+    if out is not None and src.ctypes.data != dst.ctypes.data and np.shares_memory(src, dst):
+        src = src.copy()                                  # written elsewhere in its own bytes: a block not read yet
+    index = np.empty(min(src.size, _LOOKUP_STEP), np.intp)
+    for i in range(0, src.size, _LOOKUP_STEP):
+        block = src[i:i + _LOOKUP_STEP]
+        at = index[:block.size]
+        np.copyto(at, block)
+        np.take(lut, at, out=dst[i:i + _LOOKUP_STEP], mode="clip")
     return dst.reshape(np.shape(bits)) if out is None else out
 
 

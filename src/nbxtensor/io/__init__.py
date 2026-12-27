@@ -19,6 +19,7 @@ _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "place_held": "nbxtensor.io.safetensors", "convert_into": "nbxtensor.io.safetensors",
           "read_safetensors": "nbxtensor.io.direct", "ShardLayout": "nbxtensor.io.direct",
           "coalesce": "nbxtensor.io.direct", "read_bound": "nbxtensor.io.direct",
+          "convert_read_bound": "nbxtensor.io.direct",
           "direct_storage_status": "nbxtensor.io.direct"}
 __all__ = list(_NAMES) + ["safetensors"]   # noqa: F822 - a submodule, resolved by __getattr__
 _attach = attach(__name__, _NAMES, globals())

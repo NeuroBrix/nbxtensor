@@ -123,6 +123,54 @@ def test_a_split_read_is_judged_on_rounds_of_reads_the_split_cuts(monkeypatch):
     assert m["settled"] and m["workers"] == 4, m
 
 
+_KB = 1 << 10
+
+
+@pytest.mark.parametrize("nbytes, workers, parts", [
+    (1, 40, 1), (512 * _KB, 40, 1), (1024 * _KB - 1, 40, 1), (1024 * _KB, 40, 2), (3072 * _KB, 40, 6),
+    (3072 * _KB, 4, 4), (64 << 20, 40, 40), (64 << 20, 1, 1)])
+def test_a_read_is_cut_by_its_bytes_not_by_the_workers(tmp_path, nbytes, workers, parts):
+    """A 3 MB weight cut in forty was read at a third of its rate in six: a part holds at least 512 KiB."""
+    from concurrent.futures import ThreadPoolExecutor
+    from nbxtensor.io import safetensors as SF
+    data = np.random.default_rng(1).integers(0, 256, nbytes + 5, dtype=np.uint8)
+    p = tmp_path / "shard.bin"
+    data.tofile(p)
+    cuts = []
+
+    class Counting(ThreadPoolExecutor):
+        def map(self, fn, spans):
+            cuts.extend(spans)
+            return super().map(fn, spans)
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        with Counting(max_workers=workers) as pool:
+            assert np.array_equal(SF.read_bytes(fd, 5, nbytes, (workers, pool)), data[5:])
+    finally:
+        os.close(fd)
+    assert len(cuts) == parts
+
+
+def test_a_width_a_read_is_too_small_for_is_not_judged_on_it(monkeypatch):
+    """A 3 MB read runs on six threads at most: it judges the widths 1, 2 and 4, never 8. The large reads that follow
+    do, and the reader settles on what they measure."""
+    import nbxtensor.io.reader as RD
+    from nbxtensor.io import safetensors as SF
+    clock = _Clock(8)
+    monkeypatch.setattr(RD.time, "perf_counter", clock)
+
+    def fake_read(fd, offset, n, io, out=None):
+        clock.take(2e-4 * io[0] + n / 2e9, io[0])          # latency, then a store that saturates at eight readers
+        return np.empty(n, dtype=np.uint8)
+    monkeypatch.setattr(SF, "read_bytes", fake_read)
+    r = Reader(16)
+    for _ in range(100):
+        r.read_bytes(0, 0, 3 << 20)
+    assert r.width == 8 and sorted(r.measured()["rates"]) == [1, 2, 4] and not r.measured()["settled"]
+    for _ in range(100):
+        r.read_bytes(0, 0, 64 << 20)
+    assert r.measured()["settled"] and r.measured()["workers"] == 8
+
 
 def _shared_store_load(reader, sizes, n, per_read=1.0, total=4.0):
     """`reader.map` over `n` reads on a store whose reads in flight SHARE its bandwidth: each moves at

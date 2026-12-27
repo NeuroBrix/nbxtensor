@@ -17,6 +17,7 @@ import math
 import mmap
 import os
 import struct
+from concurrent.futures import wait
 from typing import Dict, Mapping, NamedTuple, Optional, Sequence, Set, Union
 
 import numpy as np
@@ -194,10 +195,22 @@ def _read_at(fd: int, view: memoryview, offset: int) -> int:
     return int(got.value)
 
 
+#: The fewest bytes one thread reads: under it the threads wait for each other more than they read. 3 MB reads in
+#: 1 / 4 / 8 / 16 / 40 parts, network store: 1.06 / 1.57 / 2.09 / 1.71 / 0.72 GB/s; from the page cache:
+#: 3.67 / 6.11 / 4.90 / 1.83 / 0.88 GB/s.
+_READ_PART = 512 << 10
+
+
+def _read_width(nbytes: int, workers: int) -> int:
+    """The threads a read of `nbytes` uses of `workers`: never more than it has `_READ_PART`, at least one."""
+    return max(1, min(workers, nbytes // _READ_PART))
+
+
 def read_bytes(fd: int, offset: int, nbytes: int, io, out: Optional[np.ndarray] = None) -> np.ndarray:
     """nbytes of the file at offset, read by the loader's workers into one buffer (page-aligned
-    spans; `preadv` may return short, so each span reads until it is full). `out`: a writable contiguous uint8 array
-    of `nbytes` the bytes land in (a page-locked staging slot, a tensor's own host bytes), else a new one."""
+    spans, `_read_width` of them; `preadv` may return short, so each span reads until it is full). `out`: a writable
+    contiguous uint8 array of `nbytes` the bytes land in (a page-locked staging slot, a tensor's own host bytes), else a
+    new one."""
     buf = np.empty(nbytes, dtype=np.uint8) if out is None else out
     if buf.dtype != np.uint8 or buf.nbytes != nbytes or not buf.flags.c_contiguous or not buf.flags.writeable:
         raise ValueError(f"a read of {nbytes} bytes lands in a writable contiguous uint8 array of {nbytes} bytes, not "
@@ -213,22 +226,62 @@ def read_bytes(fd: int, offset: int, nbytes: int, io, out: Optional[np.ndarray] 
                                    f"{b - a} bytes short (file truncated?)")
             a += got
 
-    list(io[1].map(_one, spans(nbytes, 1, PAGE, io[0])))
+    list(io[1].map(_one, spans(nbytes, 1, PAGE, _read_width(nbytes, io[0]))))
     return buf
 
 
+#: The fewest stored bytes a conversion hands one thread. A conversion holds the interpreter's lock between numpy calls:
+#: parts of a few tens of KB make the threads wait for each other. A load of 3 MB bfloat16 weights held as float16, 8
+#: threads, Xeon Gold 80 cores, parts of 512 KiB / 1 / 2 / 3 MiB: 1.95 / 2.05 / 2.37 / 2.31 GB/s.
+_CONVERT_PART = 2 << 20
+#: The most threads that convert at once, whatever the processors: past it the same lock takes the gain back. 3 MB
+#: weights, same machine, 1 / 4 / 8 / 12 / 20 / 40 threads: 1.3 / 4.7 / 7.2 / 6.8 / 5.9 / 2.9 GB/s.
+_CONVERT_THREADS = 8
+
+
+def _convert_together(jobs, io) -> None:
+    """Every `(convert, src, dst)` of `jobs` run as `convert(src[a:b], out=dst[a:b])` over the whole of `src` (1-D
+    arrays of one element count), shared between the workers of `io` by the WORK there is, not by their number: a source
+    of several `_CONVERT_PART` is cut into that many parts, at most one per worker, smaller ones are handed whole,
+    several to one worker until they make a part. What fits one part, or no `io`, runs in the calling thread. Returns
+    once every part has ended, so the caller may reuse or free the buffers, and then raises the first part's error
+    as it is."""
+    workers = 1 if io is None else min(io[0], _CONVERT_THREADS)
+    batches, open_bytes = [], _CONVERT_PART
+    for convert, src, dst in jobs:
+        cut = max(1, min(workers, src.nbytes // _CONVERT_PART))
+        step = max(1, -(-src.size // cut))
+        for a in range(0, src.size, step):
+            if open_bytes >= _CONVERT_PART:
+                batches.append([])
+                open_bytes = 0
+            part = src[a:a + step]
+            batches[-1].append((convert, part, dst[a:a + step]))
+            open_bytes += part.nbytes
+
+    def _run(batch):
+        for convert, src, dst in batch:
+            convert(src, out=dst)
+
+    if workers < 2 or len(batches) < 2:
+        for batch in batches:
+            _run(batch)
+        return
+    running = []
+    try:
+        for batch in batches:
+            running.append(io[1].submit(_run, batch))
+    finally:
+        wait(running)
+    for done in running:
+        done.result()
+
+
 def split_across_workers(src: np.ndarray, out: np.ndarray, convert, io) -> np.ndarray:
-    """`convert(src[a:b], out=flat_out[a:b])` over the loader's worker spans: one conversion of the library run in
-    parallel on a host-held weight - the widening ran on one thread for every host-held bf16 weight (a third of
-    Qwen3-30B-A3B's 447 s load, py-spy 2026-10-27). The split is the loader's; the conversion is nbxtensor's."""
-    flat_src = np.ascontiguousarray(src).reshape(-1)
-    flat = out.reshape(-1)
-
-    def _one(span):
-        a, b = span
-        convert(flat_src[a:b], out=flat[a:b])
-
-    list(io[1].map(_one, spans(flat_src.size, flat_src.itemsize, 1, io[0])))
+    """`convert(src[a:b], out=flat_out[a:b])` over the parts of one host-held weight, in parallel when it holds several
+    parts' worth of bytes, whole in the calling thread otherwise (`_convert_together`). The workers are the caller's;
+    the conversion is nbxtensor's."""
+    _convert_together([(convert, np.ascontiguousarray(src).reshape(-1), out.reshape(-1))], io)
     return out
 
 
@@ -257,19 +310,22 @@ def _converter(stored: DType, held: DType):
     raise ValueError(f"ZERO FALLBACK: no host conversion of a weight stored as {stored!r} to {held!r}")
 
 
-def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray:
-    """The elements stored as `stored` in the bytes `raw` written into `out` (a writable uint8 array of the held
-    bytes: a staging slot, a tensor's own bytes) as `held` - the one host conversion of every loader of the library
-    (`_converter`), split across the loader's workers when `io` is given (`split_across_workers`). Returns `out`."""
+def _conversion(raw, stored: DType, held: DType, out: np.ndarray):
+    """The `(convert, src, dst)` job (`_convert_together`) of `convert_into`'s arguments; another element count than the
+    destination's is refused by name."""
     src, dst = _elements(raw, stored), out.view(np.uint16 if held == DType.bfloat16 else _NUMPY_OF[held])
     if src.size != dst.size:
         raise ValueError(f"weight conversion would overflow: {src.size} {stored!r} elements into {dst.size} "
                          f"{held!r} elements")
-    fn = _converter(stored, held)
-    if io is None:
-        fn(src, out=dst)
-    else:
-        split_across_workers(src, dst, fn, io)
+    return _converter(stored, held), src, dst
+
+
+def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray:
+    """The elements stored as `stored` in the bytes `raw` written into `out` (a writable uint8 array of the held
+    bytes: a staging slot, a tensor's own bytes) as `held` - the one host conversion of every loader of the library
+    (`_converter`), a large weight split across the loader's workers when `io` is given (`_convert_together`). Returns
+    `out`."""
+    _convert_together([_conversion(raw, stored, held, out)], io)
     return out
 
 
@@ -585,10 +641,10 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     The file is never mapped (`io.direct`): the header's ranges are checked first (`direct.ShardLayout`, every refusal
     by name, a dtype the format table lacks among them when a load asks for it), then the tensors are read in runs of
     adjacent byte ranges. A host-held tensor lands in its slice of the page-locked block straight from the read (read
-    into it when alone in its run and held as stored, else converted into it by `convert_into`). A device tensor goes
-    through the card's staging ring, or straight into its bytes on a card that draws on host memory; a tensor kept for
-    the host (`keep`) or laid out channels-innermost (`krsc`) is placed whole from its run's host buffer
-    (`place_in_arena`)."""
+    into it when alone in its run and held as stored, else converted into it, the conversions of one read together). A
+    device tensor goes through the card's staging ring, or straight into its bytes on a card that draws on host
+    memory; a tensor kept for the host (`keep`) or laid out channels-innermost (`krsc`) is placed whole from its run's
+    host buffer (`place_in_arena`)."""
     from nbxtensor.io import direct as _direct
     layout = _direct.ShardLayout(path, header, data_offset)
     keys = [k for k in layout.entries if only is None or k in only]
@@ -602,7 +658,7 @@ def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: We
     staged = [k for k in keys if k not in host_keys and k not in set(whole)]
     fd = _direct._open(layout.path)
     try:
-        ld = _direct._Load(fd, layout, held, bound, reader)
+        ld = _direct._Load(fd, layout, held, bound, reader, chunk_bytes)
         dests = {k: _host_destination(layout.entries[k].shape, held[k], arenas.host) for k in host}
         _direct._into_host_memory(ld, [k for k in host if dests[k].numel()],
                                   lambda k: _host_array(dests[k].data_ptr(), dests[k].nbytes()))
