@@ -2206,6 +2206,8 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, f
     # `mm` (and `mm_epilogue`)
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, bias_row: bool=True)
     # `addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first)
+def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]
+    # The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # `bmm`
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType)
@@ -3517,6 +3519,9 @@ BATCHED_DEPTH: str = "batched_depth"       # of the batched products' depth, the
 SPLITS: str = "splits"                     # of the splits a paged decode reads its keys in
 CONV_OUT_WIDTH: str = "conv_out_width"     # of a 2-D convolution's output width; exact where the profile states none
 CONV_PATCHES: str = "conv_patches"         # of the patches a patch embedding reads; exact where the profile states none
+ONE_DEEP_COLUMNS: str = "one_deep_columns" # of the columns of a batched product of depth 1, every tensor in fp32
+ATTENTION_ROWS: str = "attention_rows"     # of a flash attention's queries
+ATTENTION_KEYS: str = "attention_keys"     # of a flash attention's keys
 def parse_ladder(rows: Any) -> Ladder     # parsed once per distinct row list (every launch's key reads a ladder)
 def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
     # the profile's ladder for `dim` ("M", "N", "gemm_rows", "batched_depth", "splits", "conv_out_width",
@@ -3524,7 +3529,9 @@ def ladder_for(dim: str, profile: Optional[Dict[str, Any]] = None) -> Ladder
     # the rows of one kernel family: GEMM_ROWS "gemm_rows" (matrix products), SOFTMAX_ROWS "softmax_rows", LAYER_NORM_ROWS
     # "layer_norm_rows", RMS_NORM_ROWS "rms_norm_rows", REDUCE_ROWS "reduce_rows" (sum, mean, amax): a profile without one
     # answers by its "M" ladder, then "default". BATCHED_COLUMNS "batched_columns", BATCHED_DEPTH "batched_depth": the
-    # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". SPLITS
+    # two other dimensions of a batched product, else the "N" and "K" ladders, then "default". ONE_DEEP_COLUMNS
+    # "one_deep_columns": else the "batched_columns" ladder, and so on down. ATTENTION_ROWS "attention_rows",
+    # ATTENTION_KEYS "attention_keys": a flash attention's queries and keys, else "M" and "N", then "default". SPLITS
     # "splits": a paged decode's splits, else "default". CONV_OUT_WIDTH "conv_out_width" and
     # CONV_PATCHES "conv_patches": exact without their own ladder, never "default"
 def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int

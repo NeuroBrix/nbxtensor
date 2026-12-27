@@ -4,7 +4,7 @@ from __future__ import annotations
 import nbxtensor.tensor as _nt
 import os
 import triton
-from nbxtensor.ops.autotune_bucket import BATCHED_COLUMNS, BATCHED_DEPTH, GEMM_ROWS, bucket_of as _bucket_of
+from nbxtensor.ops.autotune_bucket import GEMM_ROWS, bucket_of as _bucket_of
 from nbxtensor.ops import launch_keys as _lk
 from nbxtensor.tensor import Tensor
 from nbxtensor.dtype.nbx_dtype import DType, dtype_size
@@ -881,6 +881,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     a, b = _product_operand(a, a_to), _product_operand(b, b_to, row_major=not allow_strided_b)
     c = _nt.empty((B, M, N), device=a.device, dtype=out_dtype)
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, False, promote_b, _core._compute().native_bf16)
+    classes = _lk.batched_product_classes(M, N, K, a.nbx_dtype, b.nbx_dtype, out_dtype, out_dtype)
 
     # Match mm() - sync Triton driver to a's device immediately before launch.
     # _nt.empty(...) above can cudaSetDevice without updating Triton's
@@ -903,7 +904,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
         _core._autotune_headroom_guard(baddbmm_kernel[grid])(
             a_z, b_z, c_z, c_z,
             1.0, 0.0,
-            M, N, K, _bucket_of(GEMM_ROWS, M), _bucket_of(BATCHED_COLUMNS, N), _bucket_of(BATCHED_DEPTH, K),
+            M, N, K, *classes,
             a.stride(0), a.stride(1), a.stride(2),
             b.stride(0), b.stride(1), b.stride(2),
             c.stride(0), c.stride(1), c.stride(2),
@@ -1350,6 +1351,7 @@ def baddbmm_wrapper(
         return output
 
     set_device(batch1)
+    classes = _lk.batched_product_classes(M, N, K, batch1.nbx_dtype, batch2.nbx_dtype, batch1.nbx_dtype, input.nbx_dtype)
     # IEEE_PRECISION=True preserves the kernel's historical
     # `allow_tf32=False` dot semantics for fp32 inputs (ignored by tl.dot
     # for half inputs). HAS_BIAS=True keeps the beta*bias epilogue.
@@ -1364,7 +1366,7 @@ def baddbmm_wrapper(
         _core._autotune_headroom_guard(baddbmm_kernel[grid])(
             b1_z, b2_z, out_z, bias_z,
             alpha, beta,
-            M, N, K, _bucket_of(GEMM_ROWS, M), _bucket_of(BATCHED_COLUMNS, N), _bucket_of(BATCHED_DEPTH, K),
+            M, N, K, *classes,
             batch1.stride(0), batch1.stride(1), batch1.stride(2),
             batch2.stride(0), batch2.stride(1), batch2.stride(2),
             output.stride(0), output.stride(1), output.stride(2),

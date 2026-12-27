@@ -53,6 +53,8 @@ def _unbound(kernel, call):
         if at >= len(names) or not names[at].endswith("_stride"):
             return f"{ast.unparse(arg)} lands on {names[at:at + 1]}"
         operand = names[at].split("_")[0]
+        if at and names[at - 1].endswith("_stride") and names[at - 1].split("_")[0] == operand:
+            return f"{ast.unparse(arg)} starts in the middle of the strides, at {names[at]}"
         while at < len(names) and names[at].endswith("_stride") and names[at].split("_")[0] == operand:
             at += 1
     if at > len(names):
@@ -76,6 +78,7 @@ def test_the_launches_are_found():
 @pytest.mark.parametrize("call,wrong", [
     ("k(x, 1, 2, *x.stride(), size=3)", None),
     ("k(x, 1, *x.stride(), size=3)", "*x.stride() lands on ['n_key']"),
+    ("k(x, 1, 2, 3, *x.stride(), size=3)", "*x.stride() starts in the middle of the strides, at x_col_stride"),
     ("k(x, 1, 2, *x.stride())", "wrong names [], missing ['size']"),
     ("k(x, 1, 2, *x.stride(), size=3, other=1)", "wrong names ['other'], missing []"),
     ("k(x, 1, 2, *x.stride(), size=3, n=1)", "wrong names ['n'], missing []"),
