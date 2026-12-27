@@ -1878,7 +1878,7 @@ def release_weights(weights: dict) -> bool
 def join_weights(held: dict, loaded: dict) -> dict
     # `loaded` with its arenas merged into `held`'s (a second arena on a device under a distinct key), to update `held`
 def break_aliases(tensors, freed) -> int
-    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by its contiguous(); the count.
+    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by a copy in an allocation of its own, contiguous or not; the count.
 class WeightArenas
     # One weight set's memory: reserve(device, nbytes) / reserve_host(nbytes) at the arenas' alignment, allocate() (one
     # ComponentArena per device, one HostPinnedArena), pin_host() once the host weights are written; .devices, .host.

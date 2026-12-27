@@ -108,10 +108,11 @@ def _join_arenas(held: dict, loaded: dict) -> dict:
 
 def break_aliases(tensors, freed) -> int:
     """Before the tensors of `tensors` (a list or a dict) at the keys `freed` are freed, replace every other entry that
-    is a view of one of their allocations (its view chain's root is one of theirs: `Tensor.storage_root`) by its
-    `contiguous()`; returns how many entries were replaced. None entries, non-tensors and tensors that view nothing are
-    left alone. Known limit, kept from the engine's two copies it replaces: a view that is already contiguous is its own
-    `contiguous()`, so it still reads the freed memory."""
+    is a view of one of their allocations (its view chain's root is one of theirs: `Tensor.storage_root`) by a copy in
+    an allocation of its own, whether the view is contiguous or not; returns how many entries were replaced. None
+    entries, non-tensors and tensors that view nothing are left alone. A card's copy is queued on that card, before
+    whatever is written there next; a host copy is pinned as its view was."""
+    from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.tensor import Tensor
     freed = set(freed)
     get = tensors.get if isinstance(tensors, dict) else tensors.__getitem__
@@ -124,7 +125,12 @@ def break_aliases(tensors, freed) -> int:
             continue
         root = t.storage_root()
         if root is not t and id(root) in roots:
-            tensors[key] = t.contiguous()
+            if t.device.kind == "cpu":
+                own = Tensor.empty_host(tuple(t.shape), t.nbx_dtype, pinned=t.is_pinned).copy_(t)
+            else:
+                DeviceAllocator.ensure_launch_device(t.device.index)
+                own = t.clone()
+            tensors[key] = own
             copied += 1
     return copied
 
