@@ -165,6 +165,37 @@ def test_a_spilled_position_costs_each_layer_its_own_widths():
 
 
 @pytest.mark.cardless
+def test_spill_bytes_per_position_accepts_any_int_or_1d_sequence_and_refuses_others_by_name():
+    from collections.abc import Sequence as AbcSequence
+
+    class _Widths(AbcSequence):
+        def __init__(self, items):
+            self._items = tuple(items)
+        def __getitem__(self, i):
+            return self._items[i]
+        def __len__(self):
+            return len(self._items)
+
+    want = spill_bytes_per_position(2, 8, [256, 512], [256, 512])
+    assert spill_bytes_per_position(2, 8, range(256, 768, 256), range(256, 768, 256)) == want
+    assert spill_bytes_per_position(2, 8, np.array([256, 512], dtype=np.int32),
+                                    np.array([256, 512], dtype=np.int64)) == want
+    assert spill_bytes_per_position(2, 8, _Widths([256, 512]), (256, 512)) == want
+    assert spill_bytes_per_position(2, 8, np.int64(512), np.array(512, dtype=np.int32)) == 65536
+
+    for bad_len in (range(3), np.array([256]), np.array([256, 512, 1024]), _Widths([256])):
+        with pytest.raises(ValueError, match="spill_bytes_per_position:.*for 2 layers"):
+            spill_bytes_per_position(2, 8, bad_len, 512)
+
+    with pytest.raises(ValueError, match="spill_bytes_per_position:"):
+        spill_bytes_per_position(2, 8, np.array([[256, 512]]), 512)
+
+    for bad_type in ("256", b"25", True, 256.5, None, {0: 256}, np.array([256.0, 512.0]), [256, True]):
+        with pytest.raises(TypeError, match="spill_bytes_per_position:"):
+            spill_bytes_per_position(2, 8, bad_type, 512)
+
+
+@pytest.mark.cardless
 def test_a_spill_whose_budget_holds_it_at_the_layers_own_widths_is_not_refused(filled, monkeypatch):
     """The budget is one page of positions, exactly: counted at the widest width for a layer still to come, the first
     layer's page is refused."""
