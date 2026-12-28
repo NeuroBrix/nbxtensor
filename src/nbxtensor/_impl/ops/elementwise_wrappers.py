@@ -2231,6 +2231,11 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     return bias
 
 
+def cached_biases() -> list:
+    """The attention biases alive in the caches: a kernel reads them, no caller passes them."""
+    return [*_zero_bias_cache.values(), *_causal_bias_cache.values()]
+
+
 def clear_bias_caches() -> None:
     """Evict the module-global attention bias caches.
 
@@ -2243,12 +2248,14 @@ def clear_bias_caches() -> None:
     (audit #2 F7). This hook is called from the single memory-cleanup
     surface (`MemoryManager.unload_weights`), so eviction rides the same
     phase boundaries as weight unload (encoder→loop→VAE, request teardown).
-    The caches rebuild lazily on next use, so clearing is always safe;
-    within a diffusion loop `unload_weights` is not called per step, so the
-    hot reuse of a single bias table is untouched.
+    The caches rebuild lazily on next use. A recorded launch reads a bias by
+    its address: whoever keeps one holds the bias itself (a frozen plan's
+    `kept`, an op plan's `_OP_PLAN_KEEPALIVE`), and that bias is freed with
+    its last holder, not here. Within a diffusion loop `unload_weights` is not
+    called per step, so the hot reuse of a single bias table is untouched.
 
     R33-pure: clears two Python dicts of Tensors - no torch, no compute.
-    The dropped Tensor refs trigger their finalizers (cudaFree) once the
+    A bias no plan holds is freed by its finalizer (cudaFree) once the
     caller's per-device sync in `unload_weights` has completed.
     """
     _zero_bias_cache.clear()

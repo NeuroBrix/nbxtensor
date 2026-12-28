@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import traceback
+from bisect import bisect_right
 from typing import Dict, List, Optional, Tuple
 
 import nbxtensor.tensor as _nt
@@ -22,6 +23,7 @@ from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.pool import LARGE
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
 from nbxtensor.tensor import Tensor
+from nbxtensor.tuning import reset_run_caches
 
 __all__ = [
     "KERNEL", "MEMCPY", "MEMSET", "SETDEV", "SYNC", "BOUND", "H2D", "STATE", "plan_of", "drop_plan",
@@ -167,14 +169,7 @@ def drop_plan(plans: dict, sig) -> None:
     """Take the plan recorded under `sig` out of `plans` and give back what it holds: its slabs, its device graph."""
     plan = plan_of(plans.pop(sig, None))
     if plan is not None:
-        plan.slab.retire()   # deferred: frees once carved tensors die
-        for _o in (getattr(plan, "other_slabs", None) or {}).values():
-            _o.retire()      # the other cards' slabs (a held expert's card) go with it
-        if plan.graph is not None:
-            try:
-                plan.graph.destroy()
-            finally:
-                plan.graph = None
+        retire(plan)
 
 
 # where `signature` places the registered owners' contributions: two parts follow them (the fp16-safe flag, the
@@ -345,7 +340,7 @@ class FrozenPlan:
     __slots__ = ("records", "slab", "arena_snapshot", "frozen_inputs",
                  "launches", "actions", "output_slots", "scan_limit",
                  "graph", "graph_disabled", "extra_scan", "other_slabs", "_crosses", "scan_slots", "advances",
-                 "_bound", "_replays")
+                 "_bound", "_replays", "kept")
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  slab: SlabAllocator,
@@ -398,6 +393,9 @@ class FrozenPlan:
         self.graph = None
         self.graph_disabled = False
         self._replays = 0
+        # the persistent tensors the launches read by address, outside the slab and the arena (a causal bias): their
+        # caches empty between two requests, the plan replays after that. Given back by `retire`.
+        self.kept = persistent_reads(records)
 
     def replay(self, arena) -> None:
         """Replay the plan over `arena` (an `nbxtensor.memory.arena.Arena`): the rebound inputs copied into the frozen
@@ -729,6 +727,7 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
         DeviceAllocator.return_to_driver(_dev)
     mapped_before = DeviceAllocator.pool_cached_bytes(_dev)
     STATE.open_measurement()
+    reset_run_caches()                       # as `record`: the measured run allocates what the recorded one will
     try:
         run()
     finally:
@@ -772,7 +771,9 @@ def slabs(slab_bytes: int, device_idx, others: Dict[int, int]) -> Tuple[SlabAllo
 
 def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator]):
     """Run `run()` recorded into `slab` (and `others`): (the actions, the exception it raised or None, why the
-    recording broke or None). Nothing of the recording state outlives the call."""
+    recording broke or None). Nothing of the recording state outlives the call. The per-run caches empty first: a table
+    a direct head widened dies with its run, the recording makes its own, in the slab, and the replay rewrites it."""
+    reset_run_caches()
     STATE.recording = True
     arm_launch_recorder(True)
     STATE.records = []
@@ -795,18 +796,45 @@ def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator]):
 
 
 def retire(plan: "FrozenPlan") -> None:
-    """Release a plan's slabs and its captured graph (a plan rejected at its verify)."""
-    plan.slab.retire()
-    for _o in plan.other_slabs.values():
-        _o.retire()
-    if plan.graph is not None:
-        # The verify pass may have captured the replay graph -
-        # release exec/graph/staging/stream with the rejected
-        # plan (gardien 2026-08-17: the drop leaked them).
-        try:
-            plan.graph.destroy()
-        finally:
-            plan.graph = None
+    """Release what a plan holds: its slabs, its captured graph, the persistent tensors it kept."""
+    plan.slab.retire()                       # deferred: frees once carved tensors die
+    for _o in (getattr(plan, "other_slabs", None) or {}).values():
+        _o.retire()                          # the other cards' slabs (a held expert's card) go with it
+    try:
+        if plan.graph is not None:
+            plan.graph.destroy()             # exec, graph, staging and stream (a verify pass may have captured it)
+    finally:
+        plan.graph = None
+        plan.kept = ()                       # after the graph, whose launches read them
+
+
+def persistent_reads(records) -> List[Tensor]:
+    """The persistent tensors (`launcher.persistent_tensors`) the recorded actions address, each allocation once. By the
+    allocation's extent: a launch may be handed an address inside it, and a broadcast view spans fewer bytes than its
+    shape says."""
+    from nbxtensor.backend.launcher import persistent_tensors
+    roots = {int(r.storage_address()): r for r in (t.storage_root() for t in persistent_tensors())}
+    if not roots:
+        return []
+    starts, read = sorted(roots), {}
+    for address in _addresses(records):
+        at = bisect_right(starts, address) - 1
+        if at >= 0 and address < starts[at] + roots[starts[at]].nbytes():
+            read[starts[at]] = roots[starts[at]]
+    return list(read.values())
+
+
+def _addresses(records) -> set:
+    """Every device address the launches and copies of `records` were given. A launch made by Triton's own
+    `CompiledKernel.run` names no kinds: its integers are all looked at."""
+    out = set()
+    for tag, rec in records:
+        if tag == KERNEL:
+            kinds = getattr(rec[0], "kinds", None)
+            out.update(v for i, v in enumerate(rec[5]) if type(v) is int and (kinds is None or kinds[i] == "ptr"))
+        elif tag == MEMCPY:
+            out.update(rec[:2])
+    return out
 
 
 def head_values(t: Tensor, nbytes: int = 64):
