@@ -57,7 +57,7 @@ def test_the_channels_past_the_boundary_are_read():
 
     x = ones((1, C_IN, H, H), dtype="float16", device="cuda")
     x[:, C_PAST:].fill_(2.0)                 # one contiguous tail block: channels 60..63, all past 2^31
-    weight = Tensor.from_numpy(np.full((3, C_IN, 3, 3), 1.0 / (C_IN * 9), dtype=np.float16)).to("cuda")
+    weight = Tensor.from_numpy(np.full((3, C_IN, 3, 3), 1.0 / (C_IN * 9), dtype=np.float16))
 
     y = _nbx_conv_wrappers.conv2d_wrapper(x, weight, None, stride=1, padding=1, dilation=1, groups=1)
     assert tuple(y.shape) == (1, 3, H, H)

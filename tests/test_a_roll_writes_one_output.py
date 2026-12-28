@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(not _has_cuda(), reason="needs a CUDA device")
 @pytest.mark.parametrize("strided", [False, True])
 def test_roll_equals_numpy_roll(shifts, dims, strided):
     a = np.random.default_rng(1).standard_normal((2, 12, 20, 6)).astype(np.float32)
-    x = Tensor.from_numpy(a).to("cuda")
+    x = Tensor.from_numpy(a)
     t = a
     if strided:
         x, t = x.permute(0, 2, 1, 3), np.transpose(t, (0, 2, 1, 3))
@@ -33,7 +33,7 @@ def test_roll_equals_numpy_roll(shifts, dims, strided):
 
 
 def test_a_two_dim_roll_holds_one_output():
-    x = Tensor.from_numpy(np.ones((1, 256, 256, 32), dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ones((1, 256, 256, 32), dtype=np.float32))
     roll_wrapper(x, [-8, -8], [1, 2])
     dev = DA.get_device()
     DA._pool_flush(dev)

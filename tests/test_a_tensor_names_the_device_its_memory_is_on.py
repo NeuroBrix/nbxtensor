@@ -44,3 +44,10 @@ def test_to_device_refuses_what_is_not_a_device_of_this_backend(where, says, mon
     t = _on("cuda", 0, monkeypatch)
     with pytest.raises(DeviceNotNamed, match=says):
         t.to_device(where)
+
+
+def test_a_tensor_prints_the_device_it_is_on(needs_device):
+    """Its text said `device=cuda` on every backend, and no index."""
+    from nbxtensor.backend.runtime import gpu_backend
+    t = Tensor.from_numpy(np.zeros(2, np.float32))
+    assert f"device={t.device}," in repr(t) and str(t.device).startswith(gpu_backend())

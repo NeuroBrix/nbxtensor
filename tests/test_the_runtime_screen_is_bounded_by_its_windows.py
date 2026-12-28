@@ -197,8 +197,8 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     L.clear_screened()
     L.SCREEN_WINDOWS.clear()
     rng = np.random.default_rng(7)
-    x = Tensor.from_numpy(rng.standard_normal((N_, CIN, H_, W_)).astype(np.float32)).to("cuda").to("bfloat16")
-    w = Tensor.from_numpy((rng.standard_normal((COUT, CIN, K_, K_)) * 0.05).astype(np.float32)).to("cuda").to("bfloat16")
+    x = Tensor.from_numpy(rng.standard_normal((N_, CIN, H_, W_)).astype(np.float32)).to("bfloat16")
+    w = Tensor.from_numpy((rng.standard_normal((COUT, CIN, K_, K_)) * 0.05).astype(np.float32)).to("bfloat16")
 
     tracemalloc.start()
     y = _nbx.conv2d(x, w, padding=1)

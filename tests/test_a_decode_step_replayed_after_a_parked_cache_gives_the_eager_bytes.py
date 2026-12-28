@@ -24,7 +24,7 @@ MB = 2**20
 
 
 def _card(array):
-    return Tensor.from_numpy(array.astype(np.float16)).to("cuda:0")
+    return Tensor.from_numpy(array.astype(np.float16))
 
 
 def _bytes(t):

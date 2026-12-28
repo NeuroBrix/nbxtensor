@@ -41,11 +41,11 @@ def test_slots_follow_the_lru_and_hold_the_routed_experts():
     host = [[[pinned(rng.standard_normal(n).astype(np.float16)) for _p in range(3)] for _e in range(E)]
             for _l in range(L)]
     slots = [[_nt.empty((n,), dtype=DType.float16, device=dev) for _p in range(3)] for _s in range(S)]
-    i64 = lambda a: Tensor.from_numpy(np.asarray(a, dtype=np.int64)).to(dev)   # noqa: E731
+    i64 = lambda a: Tensor.from_numpy(np.asarray(a, dtype=np.int64))   # noqa: E731
     host_tabs = [i64([host[l][e][p].data_ptr() for l in range(L) for e in range(E)]) for p in range(3)]
     slot_tabs = [i64([slots[s][p].data_ptr() for s in range(S)]) for p in range(3)]
-    slot_of = Tensor.from_numpy(np.full(L * E, -1, dtype=np.int32)).to(dev)
-    owner = Tensor.from_numpy(np.full(S, -1, dtype=np.int32)).to(dev)
+    slot_of = Tensor.from_numpy(np.full(L * E, -1, dtype=np.int32))
+    owner = Tensor.from_numpy(np.full(S, -1, dtype=np.int32))
     stamp = i64(np.full(S, -1))
     clock = i64([0])
     model_owner, model_stamp, clk = [-1] * S, [-1] * S, 0

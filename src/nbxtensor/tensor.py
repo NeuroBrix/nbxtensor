@@ -42,7 +42,6 @@ from nbxtensor.shape import (
 from nbxtensor.dtype.nbx_dtype import (DType, _COMPLEX_DTYPES, _DTYPE_FROM_STR, _DTYPE_SIZES,  # noqa: F401
                                       _DTYPE_TYPESTR, _FLOATING_DTYPES, _NUMPY_DTYPE_MAP, dtype_size, parse_dtype)
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
-from nbxtensor._impl import to_device_census as _to_census
 from nbxtensor.memory import allocator as _alloc
 from nbxtensor.backend.launch_grid import AXIS_LIMIT, axis_slices
 from nbxtensor.backend import launcher as _launcher, runtime as _rt, capabilities as _caps, faults as _faults  # noqa: F401
@@ -707,10 +706,33 @@ def _device_index(device, door: str) -> int:
     return device
 
 
+def _place_asked(device, t: 'Tensor') -> "Optional[int]":
+    """Where `Tensor.to` is asked to bring `t`: None for the host, else the ordinal of a card of the backend in force.
+    `device` is a `nbxtensor.Device`, its text ("metal:0", "cpu"), an ordinal, or another library's device object (its
+    `type` and `index`). A kind alone ("cuda") is the current card. What names no device, a card of another backend and
+    a card this process does not see are refused by name (`DeviceNotNamed`). The driver is asked only when `t` is not
+    already there."""
+    from nbxtensor.device import Device, DeviceNotNamed
+    door, bare = "Tensor.to", False
+    if not isinstance(device, (Device, int)):
+        kind, index = getattr(device, "type", None), getattr(device, "index", None)
+        text = device if isinstance(device, str) else str(device) if not isinstance(kind, str) \
+            else kind if index is None else f"{kind}:{index}"
+        device, bare = Device.parse(text), ":" not in text
+    if isinstance(device, Device) and device.kind == "cpu":
+        return None
+    card = _device_index(device, door)
+    if bare:
+        return DeviceAllocator.get_device()
+    if (t._device == "cpu" or t._device_idx != card) and card >= DeviceAllocator.device_count():
+        raise DeviceNotNamed(f"{door}({device}): this process sees {DeviceAllocator.device_count()} device(s)")
+    return card
+
+
 def _positional_target(a):
     """What a positional `.to()` argument asks: (the dtype to cast to, or None; True when it names a device). A string is
-    a device ("cuda:0", "cpu") or a dtype name; a tensor asks its own dtype; any other object is read by its text (a
-    device-like object says "cuda", "cpu" or "device")."""
+    a device ("cuda:0", "cpu", "mps") or a dtype name; a tensor asks its own dtype; any other object is read
+    by its text (a device-like object says "cuda", "cuda:1", "cpu" or "device")."""
     if isinstance(a, DType):
         return a, False
     if isinstance(a, Tensor):
@@ -719,10 +741,8 @@ def _positional_target(a):
         import numpy as np
         a = np.dtype(a)
     s = a if isinstance(a, str) else str(a)
-    from nbxtensor.device import Device
-    if isinstance(a, Device):
-        return None, True
-    if any(k in s for k in ('cuda', 'metal', 'hip', 'xpu', 'cpu')) or (not isinstance(a, str) and 'device' in s):
+    from nbxtensor.device import Device, _kinds
+    if ":" in s or s in _kinds() or s in Device._KIND_ALIASES or (not isinstance(a, str) and 'device' in s):
         return None, True
     return parse_dtype(s), False
 
@@ -1000,8 +1020,7 @@ class Tensor(_TensorBase):
         """Load a NumPy array onto a GPU device, or wrap it on `"cpu"` without a GPU runtime (shares contiguous host memory).
 
         `device` ("cpu", an index, or "cuda:N"; anything else is refused by name): the device the array is placed on -
-        it is SELECTED first. Without it the array lands on the CURRENT device, whatever a call before left
-        current; and `.to("cuda:N")` moves nothing afterwards (it answers "already on device" whatever N).
+        it is SELECTED first. Without it the array lands on the CURRENT device, whatever a call before left current.
 
         `dtype` names the NBX dtype the BITS in `arr` already are, for the
         types numpy cannot express - bf16 travels in a uint16 container. It
@@ -1235,7 +1254,7 @@ class Tensor(_TensorBase):
         asynchronous.
         """
         device_idx = _device_index(device, "to_device_async")
-        if self._device == 'cuda' and self._device_idx == device_idx:
+        if self._device != 'cpu' and self._device_idx == device_idx:
             return self
         src = self if self.spans_densely() else self.contiguous()
         DeviceAllocator.set_device(device_idx)
@@ -1243,6 +1262,8 @@ class Tensor(_TensorBase):
         if src._nbytes > 0:
             kind = 1 if src._device == 'cpu' else 3
             stream_handle = int(stream) if stream is not None else 0
+            if kind == 3:                 # nothing orders two cards' queues: the source is finished before the copy is posted
+                _on_card_of(src, DeviceAllocator.sync_device)
             DeviceAllocator.memcpy_async(
                 ptr, src.data_ptr(), src._nbytes,
                 kind=kind, stream=stream_handle)
@@ -1264,7 +1285,7 @@ class Tensor(_TensorBase):
         # when it already is.
         src = self if self.is_contiguous() else self.contiguous()
         if src._nbytes > 0:
-            if src._device == 'cuda':
+            if src._device != 'cpu':
                 _read_bytes(src, dst.data_ptr())
             else:                                  # the host's own bytes, packed again
                 DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=0)
@@ -1311,7 +1332,7 @@ class Tensor(_TensorBase):
             from nbxtensor.backend.device_facts import launch_facts
             fact = launch_facts()["host_reads_device_address"]
             if not fact["value"]:
-                raise HostViewRefused(f"the host cannot read a {self._device} tensor in place ({fact['source']}): "
+                raise HostViewRefused(f"the host cannot read a {self.device} tensor in place ({fact['source']}): "
                                       f"numpy() copies it")
         if not self.is_contiguous():
             raise HostViewRefused(f"a strided tensor (shape {tuple(self._shape)}, strides {tuple(self._strides)}) "
@@ -1331,24 +1352,27 @@ class Tensor(_TensorBase):
         """
         if self._device != 'cpu':
             raise RuntimeError(
-                f"pin_host() called on device={self._device}; pinning only "
+                f"pin_host() called on device={self.device}; pinning only "
                 f"applies to CPU-backed Tensors")
         if self._pinned:
             return self
         return self.to_host(pinned=True)
 
     def to_host_async(self, *, pinned: bool = True, stream=0) -> 'Tensor':
-        """Non-blocking D2H / H2H copy into a CPU Tensor on ``stream``."""
+        """Non-blocking D2H / H2H copy into a CPU Tensor on ``stream``. Without a stream of the caller's the copy joins the
+        default queue of this tensor's card, whichever card is current: after what was launched there."""
         if self._device == 'cpu' and self._pinned == pinned:
             return self
         dst = Tensor.empty_host(self._shape, self._dtype, pinned=pinned)
         src = self if self.is_contiguous() else self.contiguous()
         if src._nbytes > 0:
-            kind = 2 if src._device == 'cuda' else 0
             stream_handle = int(stream) if stream is not None else 0
-            DeviceAllocator.memcpy_async(
-                dst.data_ptr(), src.data_ptr(), src._nbytes,
-                kind=kind, stream=stream_handle)
+            if src._device == 'cpu':
+                DeviceAllocator.memcpy_async(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=0, stream=stream_handle)
+            elif stream_handle == 0:
+                _on_card_of(src, DeviceAllocator.memcpy_async, dst.data_ptr(), src.data_ptr(), src._nbytes, 2, 0)
+            else:
+                DeviceAllocator.memcpy_async(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=2, stream=stream_handle)
         return dst
 
     # ========================================================================
@@ -1793,6 +1817,9 @@ class Tensor(_TensorBase):
             if dst._device == 'cpu':
                 _copy_to_host(value, dst)
                 return
+            if value._device == 'cpu':               # its index says no card: a host value has its own way up
+                dst.copy_(value)
+                return
             # Dtype guard: a complex source is cast first (the nd copy kernel
             # is real-only), so is a source written into a boolean; any other
             # real source is converted on the copy's store.
@@ -1952,7 +1979,7 @@ class Tensor(_TensorBase):
                 DeviceAllocator.ensure_launch_device(self._device_idx)
                 DeviceAllocator.memcpy(self.data_ptr(), staged.data_ptr(), self._nbytes, kind=1)
                 return self
-            return self.copy_(staged.to_device(self._device_idx))      # `to(device)` moves nothing
+            return self.copy_(staged.to_device(self._device_idx))
         if self._device_idx != src._device_idx:
             src = src.to_device(self._device_idx)
         # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
@@ -2046,54 +2073,58 @@ class Tensor(_TensorBase):
     # DTYPE CONVERSION
     # ========================================================================
 
-    def _note_device_naming(self, args, kwargs) -> None:
-        """Hand the devices this `.to()` call names to the census of namings that move nothing
-        (memory/to_device_census.py; asked only when that census is on)."""
-        where = "cpu" if self._device == "cpu" else str(self.device)
-        for given in args[:1] + (("device" in kwargs) and (kwargs["device"],) or ()):
-            _to_census.count_device_naming(where, given, depth=3)
-
     def to(self, *args, **kwargs) -> 'Tensor':
-        if _to_census.PATH:
-            self._note_device_naming(args, kwargs)
+        """This tensor at the device, the dtype or both that are asked, as torch's `to`: `t.to(dtype)`, `t.to(device)`,
+        `t.to(device, dtype)`, `t.to(other)` (its dtype), `t.to(device=..., dtype=...)`. The tensor itself when it is
+        already so, else a copy.
+
+        A device is a `nbxtensor.Device`, its text ("cuda:1", "metal:0", "cpu"; a kind alone is the current card), an
+        ordinal (by keyword), or another library's device object; one this process cannot reach is refused by name
+        (`DeviceNotNamed`), never answered with the tensor left where it was. `device=None` asks for no move.
+
+        With `non_blocking=True` or a `stream` the copy is queued and not waited for (`to_device_async`,
+        `to_host_async`, pinned unless `pinned=False`): the caller orders what follows. Asked for a dtype too, it is done
+        when it returns: the converted copy between the two would not outlive the call."""
         non_blocking = bool(kwargs.get("non_blocking", False))
         stream = kwargs.get("stream", None)
-        explicit_async = non_blocking or (stream is not None)
         target = None
         device_arg = kwargs.get("device", None)
         if args:
-            target, as_it_is = _positional_target(args[0])
-            if as_it_is:
-                device_arg = args[0]
-                if len(args) > 1 and args[1] is not None and not isinstance(args[1], bool):
-                    target, no_dtype = _positional_target(args[1])        # .to(device, dtype): asked beside the device
-                    if no_dtype:
-                        raise TypeError(f"Tensor.to({args[0]!r}, {args[1]!r}): the second is not a dtype")
+            rest = args[1:]
+            if args[0] is not None:
+                target, as_it_is = _positional_target(args[0])
+                if as_it_is:
+                    device_arg = args[0]
+                else:
+                    rest = ()
+            if rest and rest[0] is not None and not isinstance(rest[0], bool):
+                target, no_dtype = _positional_target(rest[0])        # .to(device, dtype): asked beside the device
+                if no_dtype:
+                    raise TypeError(f"Tensor.to({args[0]!r}, {args[1]!r}): the second is not a dtype")
         if kwargs.get('dtype') is not None:
             d = kwargs['dtype']
             target = d if isinstance(d, DType) else parse_dtype(str(d))
-        if explicit_async and device_arg is not None:
-            from nbxtensor.device import Device
-            if isinstance(device_arg, Device):
-                dev_str = str(device_arg)
-            else:
-                dev_str = device_arg if isinstance(device_arg, str) else (
-                    f"{device_arg.type}:{device_arg.index}"
-                    if getattr(device_arg, "type", None) and getattr(device_arg, "index", None) is not None
-                    else getattr(device_arg, "type", str(device_arg))
-                )
-            stream_handle = int(stream) if stream is not None else 0
-            if dev_str == "cpu" or dev_str.startswith("cpu:"):
-                moved = self.to_host_async(pinned=bool(kwargs.get("pinned", True)), stream=stream_handle)
-            elif dev_str.partition(":")[0] in ("cuda", "metal", "hip", "xpu"):
-                _, _, tail = dev_str.partition(":")
-                dev_idx = int(tail) if tail.isdigit() else 0
-                moved = self.to_device_async(dev_idx, stream=stream_handle)
-            else:
-                raise ValueError(f"Tensor.to: {dev_str!r} names no device a copy goes to")
-            if target is not None and target != moved._dtype:
-                return moved.to(target)
-            return moved
+        if device_arg is None:
+            return self._cast(target)
+        card = _place_asked(device_arg, self)
+        if (non_blocking or stream is not None) and target in (None, self._dtype):
+            queue = int(stream) if stream is not None else 0
+            if card is None:
+                return self.to_host_async(pinned=bool(kwargs.get("pinned", True)), stream=queue)
+            return self.to_device_async(card, stream=queue)
+        if card is None:
+            return self._cast(target) if self._device == 'cpu' else self.to_host()._cast(target)
+        src = self._cast(target)
+        if src._device != 'cpu' and src._device_idx == card:
+            return src
+        current = DeviceAllocator.get_device()          # current again on return, as `empty` leaves it
+        try:
+            return src.to_device(card)
+        finally:
+            DeviceAllocator.restore_device(current)
+
+    def _cast(self, target: Optional[DType]) -> 'Tensor':
+        """This tensor at the dtype `target` (None: its own), where it is; itself when it already is."""
         if target is None or target == self._dtype:
             return self
         # Complex tensors must never be downcast to a REAL dtype via .to():
@@ -2124,6 +2155,11 @@ class Tensor(_TensorBase):
             # a complex element is a pair of floats: the pair is cast, the kernel never sees a complex pointer
             part = DType.float64 if target == DType.complex128 else DType.float32
             return self.view_as_real().to(part).view_as_complex()
+        if target in _COMPLEX_DTYPES:
+            # a real element is the pair (itself, 0): a copy kernel would write the reals one after the other
+            pairs = zeros(self._shape + (2,), DType.float64 if target == DType.complex128 else DType.float32, self.device)
+            pairs.select(-1, 0).copy_(self)
+            return pairs.view_as_complex()
         if target == DType.bool_:
             # a boolean says "not zero": a store into its byte would truncate 0.5 and 256 to 0
             from nbxtensor._impl.ops.elementwise_wrappers import ne

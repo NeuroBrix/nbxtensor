@@ -3291,7 +3291,7 @@ names the library does not have today.
 
 | today | where | v1 |
 |---|---|---|
-| `.to(*args, **kwargs)`: a dtype, a device string or a tensor, guessed from `str()` | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
+| `.to(*args, **kwargs)`: a dtype, a device or a tensor; it brings the tensor to the device it names or refuses the name | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
 | `.dtype` returns a `triton.language` dtype | `src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
 | `.device` returns the tensor itself | `src/nbxtensor/tensor.py` `device` | `Device` |
 | `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |

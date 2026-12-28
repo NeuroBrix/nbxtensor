@@ -173,7 +173,7 @@ def host(monkeypatch):
 def card():
     if DeviceAllocator.device_count() == 0:         # only a machine without an accelerator skips
         pytest.skip("no accelerator on this machine")
-    return lambda a: Tensor.from_numpy(a).to(device="cuda:0")
+    return lambda a: Tensor.from_numpy(a)
 
 
 @pytest.fixture(params=[pytest.param("host", marks=pytest.mark.cardless), "card"])
