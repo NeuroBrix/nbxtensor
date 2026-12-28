@@ -81,10 +81,42 @@ def needs_move(t: Tensor, target_dev: int) -> bool:
     return t._device_idx != target_dev
 
 
+def _copy_between_cards(tensor: Tensor, target_dev: int) -> Tensor:
+    """A copy of card tensor `tensor` on ANOTHER card, `target_dev`: the one card-to-card copy of the library, asked by
+    `transfer_tensor` and `Tensor.to_device`. The target card is the current one when it returns.
+
+    The copy is posted on the target card's queue, which is not ordered with the source card's, and the host waits for
+    neither (`DeviceAllocator.memcpy_direct`). Two waits make it right:
+
+    - the source card finishes first, so that the copy never reads values a kernel is still writing;
+    - the target card finishes before the return, so that the source may die at once: its block goes back to the pool of
+      its card, where the next kernel would write over what the copy still reads.
+
+    A view that is not one dense span is laid out contiguous on the source card, made current first: a launch joins the
+    queue of the current card.
+    """
+    source_dev = tensor._device_idx
+    DeviceAllocator.set_device(source_dev)
+    source = tensor if tensor.spans_densely() else tensor.contiguous()
+    ptr = 0
+    if source._nbytes > 0:
+        # Without the grant the driver stages every peer copy through host memory, whatever link the cards have
+        # (measured 2026-09-03: 48 ms against 5.5 ms on a 34 MB stage boundary). Remembered per pair of cards.
+        DeviceAllocator.ensure_peer_access(source_dev, target_dev)
+        DeviceAllocator.sync_device()
+    DeviceAllocator.set_device(target_dev)
+    if source._nbytes > 0:
+        ptr = DeviceAllocator.alloc_device(source._nbytes)
+        DeviceAllocator.memcpy(ptr, source.data_ptr(), source._nbytes, kind=3)
+        DeviceAllocator.sync_device()
+    return Tensor(ptr, source._shape, source._strides, source._dtype, "cuda", owns_data=True, device_idx=target_dev)
+
+
 def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
     """Copy a Tensor to cuda:target_dev, preserving shape/strides/dtype.
 
-    kind=1 (H2D) for a CPU source (zero3), kind=3 (D2D) for a cross-GPU move.
+    kind=1 (H2D) for a CPU source (zero3), kind=3 (D2D) for a cross-GPU move, which `_copy_between_cards` makes: it
+    waits for the source card before the copy and for the target card after it.
 
     Stride handling - dense-window rule (P-TRITON-MLA root fix): the flat
     ``memcpy(tensor._nbytes)`` from ``data_ptr()`` is only meaningful when
@@ -109,40 +141,14 @@ def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
     aten.cat::91, BOTH triton modes - this helper is shared by
     _run_multi_device and the triton_sequential per-op transfer block).
     """
+    if tensor._device != "cpu" and tensor._device_idx != target_dev:
+        return _copy_between_cards(tensor, target_dev)
     if not tensor.spans_densely():
         tensor = tensor.contiguous()
-    src_device = getattr(tensor, "_device", "cuda")
-    kind = 1 if src_device == "cpu" else 3
-    if kind == 3:
-        # D2D read barrier: the memcpy runs on the TARGET device's
-        # legacy stream, which does NOT wait for the SOURCE device's
-        # triton (non-default) stream - reading a tensor a kernel is
-        # still writing violates the "never read a weight still being
-        # copied" contract the zero3 H2D path enforces with events.
-        # Sync the source device before the peer copy (this is the
-        # declared slow path; an event-based overlap is the perf-layer
-        # upgrade). Proven on the Qwen3-Omni audio triton leg:
-        # deterministic error-700 poison at step-2 entry on the
-        # block-scatter placement, gone under CUDA_LAUNCH_BLOCKING,
-        # allocator ledger clean, flow tail fully quiesced - only the
-        # run-entry transfer region remained.
-        _src_idx = getattr(tensor, "_device_idx", None)
-        if _src_idx is not None:
-            # Let the copy use the direct card-to-card link. Without this the
-            # driver stages every peer copy through HOST memory - it never
-            # touches NVLink/xGMI whatever the topology reports. Memoised, so
-            # this is one dict lookup per hand-off after the first.
-            # Measured 2026-09-03: 8.7x on a 34 MB stage boundary
-            # (48 ms -> 5.5 ms), 2.4x at 4 KB.
-            DeviceAllocator.ensure_peer_access(_src_idx, target_dev)
-            _prev = DeviceAllocator.get_device()
-            if _prev != _src_idx:
-                DeviceAllocator.set_device(_src_idx)
-                DeviceAllocator.sync_device()
-                DeviceAllocator.restore_device(_prev)
-            else:
-                DeviceAllocator.sync_device()
+    kind = 1 if tensor._device == "cpu" else 3
     DeviceAllocator.set_device(target_dev)
+    if kind == 3:
+        DeviceAllocator.sync_device()        # a copy on one card waits for what was launched on it
     if tensor._nbytes > 0:
         dst_raw_ptr = DeviceAllocator.alloc_device(tensor._nbytes)
         DeviceAllocator.memcpy(dst_raw_ptr, tensor.data_ptr(),
