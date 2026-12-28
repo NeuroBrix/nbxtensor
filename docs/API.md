@@ -2482,7 +2482,9 @@ class FrozenPlan(records, slab, arena_list, input_slots, scan_limit=None, extra_
     .replay(arena) -> None  # rebound inputs copied in, the actions run (graphs or direct), arena restored, outputs fresh
                             # (the direct replay runs each launch as the driver resolved it once, where it can)
     .crosses_cards() -> bool
-plan_of(state) / drop_plan(plans, sig)    # a plan's resources, and their release (slabs retired, graph destroyed)
+    .kept -> list           # the cached tensors its launches read by address (attention biases, experts' tables)
+plan_of(state) / drop_plan(plans, sig)    # a plan's resources, and their release (slabs retired, graph destroyed,
+                                          # kept tensors let go: `retire(plan)`)
 def heap_copy(t) -> Tensor                # the copy by logical values (views kept in order)
 def copy_into(frozen: Tensor, new: Tensor) -> None   # `new`'s logical values written into `frozen`, in place
 FrozenPlan.hand_out_outputs(arena) -> None   # the plan's outputs handed to the arena as fresh heap copies

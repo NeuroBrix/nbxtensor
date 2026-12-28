@@ -2022,15 +2022,21 @@ def _note_no_plan(key) -> None:
         _OP_NO_PLAN.add(key)
 
 
+def _persistent_tensors() -> list:
+    """Every tensor a launch can read that no caller passes and that a cache may drop while a recording still holds its
+    address: the attention biases and the experts' address tables. (The fault words, the generators' states and the
+    int64 arrays live as long as the runtime.)"""
+    from nbxtensor._impl.ops.elementwise_wrappers import cached_biases
+    from nbxtensor.memory.pointer_tables import _cached_table_tensors
+    return cached_biases() + _cached_table_tensors()
+
+
 def _persistent_aux_tensors() -> dict:
     """{effective device pointer: tensor} of the buffers a kernel reads that outlive its call: the cached zero and causal
-    biases of the flash path. A plan keeps such a pointer as it is and the tensor alive."""
-    from nbxtensor._impl.ops import elementwise_wrappers as _ew
-    out = {}
-    for cache in (_ew._zero_bias_cache, _ew._causal_bias_cache):
-        for t in cache.values():
-            out[int(t._data_ptr) + int(t._offset) * int(t._elem_size)] = t
-    return out
+    biases of the flash path. A plan keeps such a pointer as it is and the tensor alive. Not the experts' tables: an op
+    plan is found by shape, and two layers of one shape have two tables."""
+    from nbxtensor._impl.ops.elementwise_wrappers import cached_biases
+    return {int(t._data_ptr) + int(t._offset) * int(t._elem_size): t for t in cached_biases()}
 
 
 class _ScratchRecorder:
