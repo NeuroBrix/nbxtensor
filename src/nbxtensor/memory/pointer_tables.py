@@ -76,7 +76,7 @@ def _ptr_cache_put(fp: int, tables):
         evicted.release_pins()
 
 
-def cached_table_tensors() -> list:
+def _cached_table_tensors() -> list:
     """The address tables alive in the cache: a kernel reads them, no caller passes them."""
     out = []
     for tables in _ptr_cache.values():

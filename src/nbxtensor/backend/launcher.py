@@ -2022,13 +2022,13 @@ def _note_no_plan(key) -> None:
         _OP_NO_PLAN.add(key)
 
 
-def persistent_tensors() -> list:
+def _persistent_tensors() -> list:
     """Every tensor a launch can read that no caller passes and that a cache may drop while a recording still holds its
     address: the attention biases and the experts' address tables. (The fault words, the generators' states and the
     int64 arrays live as long as the runtime.)"""
     from nbxtensor._impl.ops.elementwise_wrappers import cached_biases
-    from nbxtensor.memory.pointer_tables import cached_table_tensors
-    return cached_biases() + cached_table_tensors()
+    from nbxtensor.memory.pointer_tables import _cached_table_tensors
+    return cached_biases() + _cached_table_tensors()
 
 
 def _persistent_aux_tensors() -> dict:

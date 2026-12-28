@@ -395,7 +395,7 @@ class FrozenPlan:
         self._replays = 0
         # the persistent tensors the launches read by address, outside the slab and the arena (a causal bias): their
         # caches empty between two requests, the plan replays after that. Given back by `retire`.
-        self.kept = persistent_reads(records)
+        self.kept = _persistent_reads(records)
 
     def replay(self, arena) -> None:
         """Replay the plan over `arena` (an `nbxtensor.memory.arena.Arena`): the rebound inputs copied into the frozen
@@ -808,12 +808,12 @@ def retire(plan: "FrozenPlan") -> None:
         plan.kept = ()                       # after the graph, whose launches read them
 
 
-def persistent_reads(records) -> List[Tensor]:
-    """The persistent tensors (`launcher.persistent_tensors`) the recorded actions address, each allocation once. By the
-    allocation's extent: a launch may be handed an address inside it, and a broadcast view spans fewer bytes than its
-    shape says."""
-    from nbxtensor.backend.launcher import persistent_tensors
-    roots = {int(r.storage_address()): r for r in (t.storage_root() for t in persistent_tensors())}
+def _persistent_reads(records) -> List[Tensor]:
+    """The persistent tensors (`launcher._persistent_tensors`) the recorded actions address, each allocation once. By
+    the allocation's extent: a launch may be handed an address inside it, and a broadcast view spans fewer bytes than
+    its shape says."""
+    from nbxtensor.backend.launcher import _persistent_tensors
+    roots = {int(r.storage_address()): r for r in (t.storage_root() for t in _persistent_tensors())}
     if not roots:
         return []
     starts, read = sorted(roots), {}
