@@ -346,6 +346,8 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     and a square key as long as the query is refused."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
     contract_half = bool(contract_half)
+    if k_pre_transposed is not None:
+        k_pre_transposed = bool(k_pre_transposed)
     if not _FAST_INIT:
         _init_fast()
     if (
@@ -368,8 +370,9 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and "cpu" not in (query._device, key._device, value._device)     # refused by name in the op
         and query._dtype == key._dtype == value._dtype
         # the plan key holds the shapes and not the layout: it serves the calls where nothing said and False are one
-        and key._shape[-1:] == query._shape[-1:]
-        and (k_pre_transposed is not None or key._shape[-2:-1] != key._shape[-1:])
+        and len(query._shape) == len(key._shape) == 4
+        and key._shape[-1] == query._shape[-1]
+        and (k_pre_transposed is False or key._shape[-2] != key._shape[-1])
     ):
         causal_i = 1 if is_causal else 0
         scale_bits = 0 if scale is None else struct.unpack("<q", struct.pack("<d", float(scale)))[0]

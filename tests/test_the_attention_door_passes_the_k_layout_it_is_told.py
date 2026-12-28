@@ -55,6 +55,32 @@ def test_a_call_that_does_not_name_the_layout_says_nothing(door):
 
 
 @pytest.mark.cardless
+@pytest.mark.parametrize("dropout", [0.0, 0.5])
+@pytest.mark.parametrize("said", [np.bool_(False), np.bool_(True)])
+def test_a_numpy_boolean_is_the_boolean_it_holds(door, said, dropout):
+    call, told, _, records = door
+    square = (1, 2, 64, 64)
+    call(square, square, k_pre_transposed=said, dropout_p=dropout)
+    assert told[0] is bool(said) and len(records) == (not said and not dropout)
+
+
+@pytest.mark.cardless
+def test_a_key_told_transposed_is_never_planned(door):
+    call, told, native, records = door
+    call((1, 2, 16, 64), (1, 2, 16, 64), k_pre_transposed=True)
+    assert told == [True] and not native.lookups and not records
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("q_shape, k_shape", [((64,), (64,)), ((16, 64), (16, 64)), ((2, 16, 64), (2, 16, 64)),
+                                              ((1, 2, 16, 64), (2, 16, 64))])
+def test_operands_of_another_rank_go_to_the_operation(door, q_shape, k_shape):
+    call, told, native, records = door
+    call(q_shape, k_shape, k_pre_transposed=False)
+    assert told == [False] and not native.lookups and not records
+
+
+@pytest.mark.cardless
 def test_a_square_key_is_planned_only_when_told_false(door):
     call, told, native, records = door
     square = (1, 2, 64, 64)
