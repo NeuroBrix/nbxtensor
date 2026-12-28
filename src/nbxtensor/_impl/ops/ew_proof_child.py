@@ -210,7 +210,14 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
     while start < len(cands):
         with open(os.path.join(where, "cands.json"), "w") as fh:
             json.dump([list(c) for c in cands], fh)
-        rc, err = _child(["run", where, str(start)])
+        try:
+            rc, err = _child(["run", where, str(start)])
+        except ProofCouldNotRun as exc:
+            if getattr(exc, "oom", False):
+                for c in cands[start:]:
+                    results.setdefault(tuple(c), ("oom", str(exc)))
+                break
+            raise
         ended = _read_out(where, start, results, cands)
         if len(results) == len(cands) and rc == 0:
             break
@@ -448,12 +455,13 @@ class _Worker:
 
     def _ask(self, job: dict, timeout: float = None) -> Tuple[int, str]:
         """One sending of `job` to the live worker (started if none is). An idle worker whose card lost its memory
-        margin (`MIN_PROOF_FREE_BYTES + self.room`) is closed and restarted on the freest card with room."""
+        margin (`MIN_PROOF_FREE_BYTES - CONTEXT_BYTES + self.room`, its own context already paid) is closed and
+        restarted on the freest card with room."""
         self.fresh = self.proc is None or self.proc.poll() is not None
         if not self.fresh and self.device[0] >= 0:
             free_map = _card_free_bytes([self.device[0]])
             if free_map is not None and self.device[0] in free_map:
-                if 0 <= free_map[self.device[0]] < MIN_PROOF_FREE_BYTES + self.room:
+                if 0 <= free_map[self.device[0]] < (MIN_PROOF_FREE_BYTES - CONTEXT_BYTES) + self.room:
                     self.kill()
                     self.fresh = True
         if self.fresh:

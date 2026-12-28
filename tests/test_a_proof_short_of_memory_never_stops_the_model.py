@@ -200,6 +200,37 @@ def test_idle_worker_restarts_only_when_its_card_lost_margin(monkeypatch):
     assert rc2 == 0
     assert proc2.killed and restarted == [True]
 
+    # Case 3: room matters (kills margin-without-room mutant): 250 MiB >= (512 - 300) MiB alone, but < 212 + 100 MiB
+    w3 = C._Worker()
+    proc3 = _AliveProc()
+    w3.proc = proc3
+    w3.device = (0, 2048 * MIB)
+    w3.room = 100 * MIB
+    restarted3 = []
+
+    def fake_start3():
+        restarted3.append(True)
+        w3.proc = _AliveProc()
+
+    monkeypatch.setattr(w3, "_start", fake_start3)
+    monkeypatch.setattr(C, "_card_free_bytes", lambda ordinals: {0: 250 * MIB})
+    rc3, _ = w3._ask({"mode": "run"})
+    assert rc3 == 0
+    assert proc3.killed and restarted3 == [True]
+
+    # Case 4: idle worker accounts for its own CONTEXT_BYTES (300 MiB): 350 MiB >= 212 + 100 MiB -> reuse, no thrashing
+    w4 = C._Worker()
+    proc4 = _AliveProc()
+    w4.proc = proc4
+    w4.device = (0, 2048 * MIB)
+    w4.room = 100 * MIB
+    started4 = []
+    monkeypatch.setattr(w4, "_start", lambda: started4.append(True))
+    monkeypatch.setattr(C, "_card_free_bytes", lambda ordinals: {0: 350 * MIB})
+    rc4, _ = w4._ask({"mode": "run"})
+    assert rc4 == 0
+    assert not proc4.killed and not started4
+
 
 # ---------------------------------------------------------------------------
 # Volet B: individual candidate OOM continues loop; partial proof unkept; dissent/faults still refuse
@@ -473,3 +504,182 @@ def test_non_oom_proof_could_not_run_and_unguarded_still_raise_tile_unproven(mon
     with pytest.raises(_errors.TileUnproven, match="ModuleNotFoundError"):
         ew_proof.settle(k, lambda m: (1,), {"BLOCK_SIZE": tile}, [("tile", tile)],
                         {"num_warps": 8, "num_stages": 3}, {"tile": tile})
+def _patch_child_events(monkeypatch, events):
+    """Patch only `C._child` so real `run_candidates` and `_read_out` execute against scripted per-spawn events."""
+    it = iter(events)
+
+    def _fake_child(argv):
+        ev = next(it)
+        if isinstance(ev, BaseException):
+            raise ev
+        lines, rc = ev
+        with open(os.path.join(argv[1], f"out{argv[2]}.jsonl"), "w") as fh:
+            for line in lines:
+                fh.write(json.dumps(line) + "\n")
+        return rc, ""
+
+    monkeypatch.setattr(C, "_child", _fake_child)
+
+
+def test_card_with_room_raises_proof_out_of_memory_and_settle_borrows_end_to_end(monkeypatch, tmp_path):
+    """Real `_Worker._card_with_room` raises `_ProofOutOfMemory` (with `.oom = True`) when free memory is below
+    `MIN_PROOF_FREE_BYTES + room`, and `settle` through real `run_candidates` borrows from the shipped table."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+
+    monkeypatch.setattr(C, "_parked", lambda dev: 0)
+    monkeypatch.setattr(DeviceAllocator, "reclaim_idle", classmethod(lambda cls, dev: 0))
+
+    # Below MIN_PROOF_FREE_BYTES
+    w = C._Worker()
+    w.room = 0
+    monkeypatch.setattr(C, "proof_device", lambda: (0, 200 * MIB))
+    with pytest.raises(C._ProofOutOfMemory) as exc_info:
+        w._card_with_room()
+    assert getattr(exc_info.value, "oom", False) is True
+
+    # Above MIN_PROOF_FREE_BYTES alone, below MIN_PROOF_FREE_BYTES + room (kills margin-without-room mutant)
+    w.room = 100 * MIB
+    monkeypatch.setattr(C, "proof_device", lambda: (0, C.MIN_PROOF_FREE_BYTES + 50 * MIB))
+    with pytest.raises(C._ProofOutOfMemory) as exc_info2:
+        w._card_with_room()
+    assert getattr(exc_info2.value, "oom", False) is True
+
+    # End-to-end: settle -> prove -> real run_candidates -> _child -> real _card_with_room -> borrow
+    shipped = {"v_ship": {"kernel": "other_k", "passed": [[4096, 8, 3]], "refused": None}}
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    monkeypatch.setattr(C, "_child", lambda argv: w._card_with_room())
+    k = _fake_kernel("start_short_kernel")
+    tile = EwTile(4096, 0, "tile")
+    res = ew_proof.settle(k, lambda m: (1,), {"BLOCK_SIZE": tile}, [("tile", tile)],
+                          {"num_warps": 8, "num_stages": 3}, {"tile": tile})
+    assert res is None
+
+
+def test_restart_oom_after_fault_preserves_partial_results_and_never_lends_faulted_tile(monkeypatch, tmp_path):
+    """QA blocker 1: when a tile faults (700) and the worker restart fails with `_ProofOutOfMemory`, all results
+    measured before the restart are preserved and judged: the faulted tile is NEVER lent, and measured disagreement
+    is NEVER forgotten."""
+    shipped = {"v_ship": {"kernel": "other_k", "passed": [list(c) for c in CANDS], "refused": None}}
+
+    # Case A: >= FLOOR ran and agreed, W faulted, restart OOMs -> partial proof succeeds without W
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    monkeypatch.setattr(C, "first_difference", lambda *a: {})
+    w_tile = (2048, 4, 3)
+    f_idx = CANDS.index(w_tile)
+    ev_a = [{"done": i, "digests": ["a"]} for i in range(f_idx)] + [{"start": f_idx}, {"fault": f_idx, "text": "700"}]
+    _patch_child_events(monkeypatch, [(ev_a, C.DEVICE_EXIT), C._ProofOutOfMemory("short")])
+    t_a = EwTile(w_tile[0], 65536, "tile")
+    res_a = ew_proof.settle(_fake_kernel("k_a"), lambda m: (1,), {"B": t_a}, [("B", t_a)],
+                            {"num_warps": w_tile[1], "num_stages": w_tile[2]}, {"tile": t_a, "warps": w_tile[1]})
+    assert res_a is not None
+    got_a = (int(res_a[1]["B"]), res_a[1]["num_warps"], res_a[1]["num_stages"])
+    assert got_a != w_tile, "the tile that faulted before restart OOM must never run the model"
+
+    # Case B: < FLOOR ran, target tile faulted, restart OOMs -> borrow excludes the faulted tile
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    f_tile = CANDS[1]
+    ev_b = [{"done": 0, "digests": ["a"]}, {"start": 1}, {"fault": 1, "text": "700"}]
+    _patch_child_events(monkeypatch, [(ev_b, C.DEVICE_EXIT), C._ProofOutOfMemory("short")])
+    t_b = EwTile(f_tile[0], 65536, "tile")
+    res_b = ew_proof.settle(_fake_kernel("k_b"), lambda m: (1,), {"B": t_b}, [("B", t_b)],
+                            {"num_warps": f_tile[1], "num_stages": f_tile[2]}, {"tile": t_b, "warps": f_tile[1]})
+    assert res_b is not None
+    got_b = (int(res_b[1]["B"]), res_b[1]["num_warps"], res_b[1]["num_stages"])
+    assert got_b != f_tile, "borrow after restart OOM must exclude the tile that faulted"
+
+    # Case C: 13 ran with different digests, 14th faulted, restart OOMs -> TileUnproven (disagreement preserved)
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    ev_c = [{"done": i, "digests": [str(i)]} for i in range(13)] + [{"start": 13}, {"fault": 13, "text": "700"}]
+    _patch_child_events(monkeypatch, [(ev_c, C.DEVICE_EXIT), C._ProofOutOfMemory("short")])
+    t_c = EwTile(w_tile[0], 65536, "tile")
+    with pytest.raises(_errors.TileUnproven, match="no agreeing set"):
+        ew_proof.settle(_fake_kernel("k_c"), lambda m: (1,), {"B": t_c}, [("B", t_c)],
+                        {"num_warps": w_tile[1], "num_stages": w_tile[2]}, {"tile": t_c, "warps": w_tile[1]})
+
+
+def test_two_ran_and_disagree_before_oom_raises_tile_unproven_while_agreement_or_dependent_borrows(
+        monkeypatch, tmp_path):
+    """QA blocker 2: if 2 candidates ran on a tile-independent kernel and disagreed before OOM hit the rest,
+    `settle` MUST refuse with TileUnproven; if they agreed (or the kernel is tile-dependent), borrowing is allowed."""
+    from nbxtensor._impl.ops.ew_tile import tile_dependent
+
+    shipped = {"v_ship": {"kernel": "other_k", "passed": [list(c) for c in CANDS], "refused": None}}
+    w_tile = (2048, 4, 3)
+
+    # 2 ran, disagree, 13 OOM on tile-independent kernel -> refuse
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    ev_dis = [{"done": 0, "digests": ["a"]}, {"done": 1, "digests": ["b"]}] + [
+        {"oom": i, "text": "oom"} for i in range(2, len(CANDS))]
+    _patch_child_events(monkeypatch, [(ev_dis, 0)])
+    t = EwTile(w_tile[0], 65536, "tile")
+    with pytest.raises(_errors.TileUnproven, match="dissent"):
+        ew_proof.settle(_fake_kernel("k_dis"), lambda m: (1,), {"B": t}, [("B", t)],
+                        {"num_warps": w_tile[1], "num_stages": w_tile[2]}, {"tile": t, "warps": w_tile[1]})
+
+    # 2 ran, agree, 13 OOM on tile-independent kernel -> borrow succeeds
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    ev_ok = [{"done": 0, "digests": ["a"]}, {"done": 1, "digests": ["a"]}] + [
+        {"oom": i, "text": "oom"} for i in range(2, len(CANDS))]
+    _patch_child_events(monkeypatch, [(ev_ok, 0)])
+    assert ew_proof.settle(_fake_kernel("k_ok"), lambda m: (1,), {"B": t}, [("B", t)],
+                           {"num_warps": w_tile[1], "num_stages": w_tile[2]}, {"tile": t, "warps": w_tile[1]}) is None
+
+    # 2 ran with different digests, 13 OOM on tile-dependent kernel -> borrow succeeds (proven by fault only)
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    _patch_child_events(monkeypatch, [(ev_dis, 0)])
+    dep_k = _fake_kernel("k_dep")
+    tile_dependent("atomic add")(dep_k)
+    assert ew_proof.settle(dep_k, lambda m: (1,), {"B": t}, [("B", t)],
+                           {"num_warps": w_tile[1], "num_stages": w_tile[2]}, {"tile": t, "warps": w_tile[1]}) is None
+
+
+@pytest.mark.parametrize("ran_digests", [
+    [["a"], ["a"], ["b"]],            # 3 ran (= FLOOR): 2 agree (< FLOOR), 1 dissents
+    [["a"], ["a"], ["b"], ["b"]],     # 4 ran (> FLOOR): 2 vs 2 tie, no majority
+])
+def test_three_or_four_ran_without_agreement_before_oom_never_borrows(monkeypatch, tmp_path, ran_digests):
+    """Kills the floor-widened mutant: >= FLOOR candidates without an agreeing majority ALWAYS raise TileUnproven."""
+    shipped = {"v_ship": {"kernel": "other_k", "passed": [list(c) for c in CANDS], "refused": None}}
+    _setup_table(monkeypatch, tmp_path, shipped=shipped)
+    _patch_synthetic(monkeypatch, tmp_path)
+    ev = [{"done": i, "digests": d} for i, d in enumerate(ran_digests)] + [
+        {"oom": i, "text": "oom"} for i in range(len(ran_digests), len(CANDS))]
+    _patch_child_events(monkeypatch, [(ev, 0)])
+    t = EwTile(2048, 65536, "tile")
+    with pytest.raises(_errors.TileUnproven, match="no agreeing set"):
+        ew_proof.settle(_fake_kernel("k_floor"), lambda m: (1,), {"B": t}, [("B", t)],
+                        {"num_warps": 4, "num_stages": 3}, {"tile": t, "warps": 4})
+
+
+def test_partial_oom_proof_never_empties_class_winner_and_reports_oom_reason(monkeypatch, tmp_path, capsys):
+    """QA dues 1-2: a partial OOM proof whose OOM-skipped tiles are the only tiles passed by another seen variant
+    never empties `class_winner` and never stops the model; `_why_failed` reports the OOM skip explicitly."""
+    only_2048 = [c for c in CANDS if c[0] == 2048]
+    tab = _setup_table(monkeypatch, tmp_path, shipped={
+        "v_other": {"independent": True, "faults": [], "dissent": [], "passed": [list(c) for c in only_2048],
+                    "refused": None, "kernel": "other"},
+    })
+    tab.seen_classes["65536"] = {"v_other"}
+    _patch_synthetic(monkeypatch, tmp_path)
+    ev = [({"oom": i, "text": "cuLaunchKernel status 2"} if c[0] == 2048 else {"done": i, "digests": ["a"]})
+          for i, c in enumerate(CANDS)]
+    _patch_child_events(monkeypatch, [(ev, 0)])
+
+    t = EwTile(2048, 65536, "tile")
+    moved = ew_proof.settle(_fake_kernel("k_partial"), lambda m: (1,), {"B": t}, [("B", t)],
+                            {"num_warps": 4, "num_stages": 3}, {"tile": t, "warps": 4})
+    assert moved is not None
+    got = (int(moved[1]["B"]), moved[1]["num_warps"], moved[1]["num_stages"])
+    assert got[0] != 2048 and got in CANDS
+    # The class's full-proof winner is preserved, not emptied by the partial OOM proof
+    assert tab.class_winner(65536, (2048, 4)) == (2048, 4, 3)
+    err = capsys.readouterr().err
+    assert "skipped, out of GPU memory" in err
+    assert "not among the tiles its record passes" not in err

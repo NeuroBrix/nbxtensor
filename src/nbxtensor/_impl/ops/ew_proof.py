@@ -251,7 +251,7 @@ class _Table:
         tie to the earlier; None when no candidate passes every variant. Read from the ladder and the proofs, never
         timed."""
         sets = [set(map(tuple, r["passed"])) for v in self.seen_classes.get(str(cls), ())
-                if (r := self.record(v)) is not None and not r.get("oom_borrowed")]
+                if (r := self.record(v)) is not None and not r.get("oom_borrowed") and not r.get("oom")]
         if not sets:
             return None
         common = set.intersection(*sets)
@@ -342,17 +342,46 @@ def settle(kernel, grid, bound: Dict[str, Any], specialization, options: Dict[st
                        {"BLOCK_SIZE": best[0], "num_warps": best[1]}, best[2])
     if status == "passed":
         return None
+    if rec.get("oom"):
+        return _retiled_partial(kernel, grid, bound, options, tiles, tab, vid, tile, rec)
     return _moved(kernel, grid, bound, options, tiles, tab, vid, tile)
 
 
 def _why_failed(rec: dict, tile) -> str:
-    """What the variant's record says of `tile`: its fault, its dissent, or the record's own word."""
+    """What the variant's record says of `tile`: its fault, its dissent, its OOM skip, or the record's own word."""
     for f in rec.get("faults", []):
         if tuple(f["tile"]) == tuple(tile):
             return f"faulted: {str(f['fault']).splitlines()[0][:160]}"
     if any(tuple(d["tile"]) == tuple(tile) for d in rec.get("dissent", [])):
         return "its bits differ from the agreeing candidates"
+    for o in rec.get("oom", []):
+        if tuple(o["tile"]) == tuple(tile):
+            return f"skipped, out of GPU memory: {str(o['error']).splitlines()[0][:160]}"
     return rec.get("struck", {}).get(f"{tile[0]}x{tile[1]}", "not among the tiles its record passes")
+
+
+def _retiled_partial(kernel, grid, bound, options, tiles, tab, vid, tile, rec):
+    """A partial OOM proof passed >= FLOOR tiles, not including `tile`: run this launch on the nearest tile this
+    variant proved (preferring one that also passes the class's fully proven variants, if any) without narrowing
+    `class_winner` or overwriting the class's memo."""
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
+    cls = tiles["tile"].ew_class
+    passed = {tuple(t) for t in rec["passed"]}
+    full_sets = [set(map(tuple, r["passed"])) for v in tab.seen_classes.get(str(cls), ())
+                 if (r := tab.record(v)) is not None and not r.get("oom_borrowed") and not r.get("oom")]
+    pool = set.intersection(*full_sets) & passed if full_sets else set()
+    if not pool:
+        pool = passed
+    ladder = class_candidates()
+    winner = (int(tiles["tile"]), int(tiles.get("warps", options.get("num_warps", 0))))
+    at = next((i for i, c in enumerate(ladder) if (c[0], c[1]) == winner), None)
+    passing = [i for i, c in enumerate(ladder) if c in pool]
+    best = ladder[passing[0] if at is None else min(passing, key=lambda i: (abs(i - at), i))]
+    if (cls, vid, tuple(best)) not in _SAID:
+        _SAID.add((cls, vid, tuple(best)))
+        print(move_line(cls, kernel.__name__, vid, tile, best, _why_failed(rec, tile)), file=sys.stderr)
+    return retiled(grid, bound, options, int(tiles["tile"]),
+                   {"BLOCK_SIZE": best[0], "num_warps": best[1]}, best[2])
 
 
 _SAID: set = set()      # (class, tile) of every move this process has said
@@ -445,13 +474,17 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
             rec = judge(independent, measured, results, differ)
             rec["oom"] = [{"tile": list(t), "error": results[t][1]} for t in oom]
             if rec["refused"] is not None:
-                ran_count = sum(1 for c in measured if results[c][0] == "ran")
-                if ran_count < FLOOR and len(rec["faults"]) <= len(cands) - FLOOR:
-                    return _borrow_for_oom(
-                        kernel, options, tiles, vid, guard,
-                        f"only {ran_count} of {len(cands)} candidate(s) ran ({len(oom)} out of GPU memory)",
-                        faults=rec["faults"],
-                    )
+                ran = [c for c in measured if results[c][0] == "ran"]
+                if len(ran) < FLOOR and len(rec["faults"]) <= len(cands) - FLOOR:
+                    if bool(independent) and len({tuple(results[c][1]) for c in ran}) > 1:
+                        rec["refused"] = (f"measured dissent: {len(ran)} non-faulting candidate(s) disagreed "
+                                          f"before OOM")
+                    else:
+                        return _borrow_for_oom(
+                            kernel, options, tiles, vid, guard,
+                            f"only {len(ran)} of {len(cands)} candidate(s) ran ({len(oom)} out of GPU memory)",
+                            faults=rec["faults"],
+                        )
             rec["unkept"] = True
         else:
             rec = judge(independent, cands, results, differ)
@@ -469,10 +502,14 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
                recipe=getattr(ew_synthetic.recipe_of(kernel), "description", "declared"))
     _count(rec["seconds"], nbytes)
     if oom:
-        print(f"[ew-proof] proved {kernel.__name__} partially for this run (variant {stamp_key({'v': vid})}): "
-              f"{len(rec['passed'])} of {len(cands)} tiles pass ({len(oom)} skipped, out of GPU memory; "
-              f"nothing written to disk), {len(rec['faults'])} fault, guard {guard}, {rec['seconds']} s",
-              file=sys.stderr)
+        if rec["refused"]:
+            print(f"[ew-proof] {kernel.__name__}: NOT proven (variant {stamp_key({'v': vid})}): {rec['refused']} "
+                  f"({len(oom)} skipped, out of GPU memory; nothing written to disk)", file=sys.stderr)
+        else:
+            print(f"[ew-proof] proved {kernel.__name__} partially for this run (variant {stamp_key({'v': vid})}): "
+                  f"{len(rec['passed'])} of {len(cands)} tiles pass ({len(oom)} skipped, out of GPU memory; "
+                  f"nothing written to disk), {len(rec['faults'])} fault, guard {guard}, {rec['seconds']} s",
+                  file=sys.stderr)
     else:
         print(f"[ew-proof] proved {kernel.__name__} once on synthetic inputs (variant {stamp_key({'v': vid})}): "
               f"{len(rec['passed'])} of {len(cands)} tiles pass, {len(rec['faults'])} fault, ladder {counts} x "
