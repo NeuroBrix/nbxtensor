@@ -1079,6 +1079,8 @@ class DeviceAllocator:
         if DeviceAllocator._pool_enabled and pooled and DeviceAllocator._POOL.cls(nbytes) == LARGE \
                 and DeviceAllocator._range_vmm(dev) is not None:
             ptr = DeviceAllocator._range_alloc(dev, nbytes)
+            if ptr is None and DeviceAllocator.reclaim_idle(dev) > 0:
+                ptr = DeviceAllocator._range_alloc(dev, nbytes)      # idle memory given back: tried once more
             if ptr is None:
                 raise DeviceAllocator._oom(dev, nbytes, 2, _rt.device_memory())
             return ptr
@@ -1132,16 +1134,14 @@ class DeviceAllocator:
             if freed > 0:
                 ret = DeviceAllocator._driver_malloc(ptr_obj, grown, dev)   # what the pool records, never the request
 
-        # The engine's other cached memory, released the same way: a recorded replay plan's slab between two runs of
-        # its sequence (`triton/replay.release_idle_slabs`), freed through the pool, flushed, retried once.
-        if ret != 0 and DeviceAllocator._idle_reclaimers:
+        # Memory held idle outside the pool, released the same way (a recorded replay plan's slab between two runs of
+        # its sequence, an idle proof worker's context), flushed, retried once under the same limits.
+        if ret != 0:
             DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
-            got = sum(int(r(dev) or 0) for r in list(DeviceAllocator._idle_reclaimers))
-            if got > 0:
+            if DeviceAllocator.reclaim_idle(dev) > 0:
                 if DeviceAllocator._pool_enabled:
                     DeviceAllocator._pool_flush(dev)
-                ret, _p = dm.malloc(grown)           # the runtime's malloc itself, as before (no rung check here)
-                ptr_obj.value = _p or None
+                ret = DeviceAllocator._driver_malloc(ptr_obj, grown, dev)
 
         if ret != 0:
             raise DeviceAllocator._oom(dev, nbytes, ret, dm)
@@ -1480,10 +1480,15 @@ class DeviceAllocator:
 
     @classmethod
     def register_idle_reclaimer(cls, reclaim) -> None:
-        """`reclaim(dev) -> bytes` is called when a malloc on `dev` is refused after the pool's flush, to release memory
-        an application holds idle (a replayer's slabs between runs); registered once."""
+        """`reclaim(dev) -> bytes` is called when an allocation on `dev` is refused after the pool's flush, to release
+        memory held idle (a replayer's slabs between runs, an idle proof worker's context); registered once."""
         if reclaim not in cls._idle_reclaimers:
             cls._idle_reclaimers.append(reclaim)
+
+    @classmethod
+    def reclaim_idle(cls, dev: int) -> int:
+        """Every registered reclaimer asked once for the memory it holds idle on `dev`; the bytes they gave back."""
+        return sum(int(r(dev) or 0) for r in list(cls._idle_reclaimers))
 
     @staticmethod
     def bytes_in_use(device_idx: Optional[int] = None) -> int:

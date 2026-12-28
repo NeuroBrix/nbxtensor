@@ -261,8 +261,8 @@ def close_window(device_idx: int, token: int):
 
 
 def register_idle_reclaimer(reclaim) -> None:
-    """`reclaim(dev) -> bytes` called when a malloc on `dev` is refused after the pool's flush, to release memory the
-    application holds idle; registered once."""
+    """`reclaim(dev) -> bytes` called when an allocation on `dev` is refused after the pool's flush, to release memory
+    held idle outside the pool, the allocation then tried once more; registered once."""
     _allocator().register_idle_reclaimer(reclaim)
 
 

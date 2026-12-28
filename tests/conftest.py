@@ -29,6 +29,14 @@ def without_matrix_unit(monkeypatch):
         monkeypatch.setattr(_m, "_matrix_unit", lambda: {})
 
 
+@pytest.fixture(autouse=True)
+def _reclaimers_of_this_test_alone(monkeypatch):
+    """A proof worker registers itself for the allocator's refusals when it starts: one a test made up is forgotten with
+    the test, never asked for its memory by a later one."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    monkeypatch.setattr(DeviceAllocator, "_idle_reclaimers", list(DeviceAllocator._idle_reclaimers))
+
+
 @pytest.fixture
 def needs_device():
     """Skip on a host without a visible GPU device."""

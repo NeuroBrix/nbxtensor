@@ -27,8 +27,8 @@ The proof (coordinator rulings 23/11/2026 12:5x-13:1x; the synthetic cure, the p
     other end - a refusal of the launcher, an exception before the launch, a signal, a timeout, an unexplained exit -
     means the proof COULD NOT RUN: the variant is refused by name and nothing is written;
   * the candidates run in a CHILD process (`ops/ew_proof_child.py`; one worker serves a burst of proofs, empties
-    its pool back to the driver after each job and EXITS after `ew_proof_child.IDLE_SECONDS` (2 s) without a job, so
-    it holds nothing on the card while the parent runs): an illegal address is sticky and ends the process that
+    its pool back to the driver after each job and EXITS after `ew_proof_child.IDLE_SECONDS` (2 s) without a job, or
+    as soon as an allocation of the parent lacks its room, so it takes nothing the parent needs): an illegal address is sticky and ends the process that
     meets it. A fault ends the worker; it is recorded (kernel,
     variant, tile, the fault's text) and a fresh worker resumes at the next candidate;
   * a candidate PASSES when it does not fault and, for a kernel that declares itself tile-independent
