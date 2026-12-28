@@ -76,6 +76,67 @@ CONTEXT_BYTES = 300 * 1024 * 1024
 MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
 #: the file of a job's directory that says the device bytes the worker holds at once for it (`write_job`)
 _ROOM = "room"
+_CU_LIMIT_STACK_SIZE = 0
+_BASE_STACK_LIMIT: List[Any] = [None]       # [int] once read from the CUDA context in this worker
+
+
+class _ProofOutOfMemory(ProofCouldNotRun):
+    """A `ProofCouldNotRun` caused solely by insufficient device memory (never a host error, timeout or fault)."""
+    oom = True
+
+
+def _cuda_driver_lib():
+    """The CUDA driver library (`libcuda`) in a CUDA worker, or None on any other backend / cardless host."""
+    try:
+        from nbxtensor.backend import runtime as _rt
+        if _rt.gpu_backend() != "cuda":
+            return None
+        from nbxtensor.backend.launcher import CudaDriver
+        return CudaDriver.instance().lib
+    except Exception:
+        return None
+
+
+def _capture_base_stack_limit() -> None:
+    """Read this CUDA context's initial `CU_LIMIT_STACK_SIZE` once, before any kernel launch raises it."""
+    if _BASE_STACK_LIMIT[0] is not None:
+        return
+    lib = _cuda_driver_lib()
+    if lib is None or not hasattr(lib, "cuCtxGetLimit"):
+        return
+    val = ctypes.c_size_t()
+    if lib.cuCtxGetLimit(ctypes.byref(val), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0:
+        _BASE_STACK_LIMIT[0] = int(val.value)
+
+
+def _reset_stack_limit() -> None:
+    """Lower `CU_LIMIT_STACK_SIZE` back to the context base when a candidate raised it, so the CUDA driver
+    immediately returns the per-thread local stack slab before the next candidate launches."""
+    base = _BASE_STACK_LIMIT[0]
+    if base is None:
+        return
+    lib = _cuda_driver_lib()
+    if lib is None or not hasattr(lib, "cuCtxGetLimit") or not hasattr(lib, "cuCtxSetLimit"):
+        return
+    cur = ctypes.c_size_t()
+    if lib.cuCtxGetLimit(ctypes.byref(cur), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0 and int(cur.value) > base:
+        lib.cuCtxSetLimit(ctypes.c_int(_CU_LIMIT_STACK_SIZE), ctypes.c_size_t(base))
+
+
+def _is_device_oom(exc: BaseException) -> bool:
+    """Whether `exc` is a device out-of-memory refusal (CUDA_ERROR_OUT_OF_MEMORY = 2, OutOfDeviceMemory, or VMM
+    status 2), never a sticky kernel fault (700, 714..719)."""
+    from nbxtensor.backend.faults import DeviceStatusError
+    from nbxtensor.errors import OutOfDeviceMemory
+    if isinstance(exc, OutOfDeviceMemory):
+        return True
+    if isinstance(exc, DeviceStatusError):
+        return exc.status == 2
+    if isinstance(exc, RuntimeError):
+        msg = str(exc)
+        if "(status 2)" in msg and ("cuMemCreate" in msg or "cuMemMap" in msg or "guarded buffer" in msg):
+            return True
+    return False
 
 
 class _View:
@@ -149,7 +210,14 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
     while start < len(cands):
         with open(os.path.join(where, "cands.json"), "w") as fh:
             json.dump([list(c) for c in cands], fh)
-        rc, err = _child(["run", where, str(start)])
+        try:
+            rc, err = _child(["run", where, str(start)])
+        except ProofCouldNotRun as exc:
+            if getattr(exc, "oom", False):
+                for c in cands[start:]:
+                    results.setdefault(tuple(c), ("oom", str(exc)))
+                break
+            raise
         ended = _read_out(where, start, results, cands)
         if len(results) == len(cands) and rc == 0:
             break
@@ -386,8 +454,16 @@ class _Worker:
             self._busy.release()
 
     def _ask(self, job: dict, timeout: float = None) -> Tuple[int, str]:
-        """One sending of `job` to the live worker (started if none is)."""
+        """One sending of `job` to the live worker (started if none is). An idle worker whose card lost its memory
+        margin (`MIN_PROOF_FREE_BYTES - CONTEXT_BYTES + self.room`, its own context already paid) is closed and
+        restarted on the freest card with room."""
         self.fresh = self.proc is None or self.proc.poll() is not None
+        if not self.fresh and self.device[0] >= 0:
+            free_map = _card_free_bytes([self.device[0]])
+            if free_map is not None and self.device[0] in free_map:
+                if 0 <= free_map[self.device[0]] < (MIN_PROOF_FREE_BYTES - CONTEXT_BYTES) + self.room:
+                    self.kill()
+                    self.fresh = True
         if self.fresh:
             self._start()
         mark = self.err.tell() if self.err else 0
@@ -470,7 +546,7 @@ class _Worker:
             card, free = proof_device()
         if 0 <= free < need:
             mib = 1024 * 1024
-            raise ProofCouldNotRun(
+            raise _ProofOutOfMemory(
                 f"insufficient free GPU memory on proof card {card} ({free // mib} MiB free, need at least "
                 f"{-(-need // mib)} MiB to spawn an isolated proof worker without OOMing a loaded model: "
                 f"{MIN_PROOF_FREE_BYTES // mib} MiB for the worker and {self.room} bytes for the job)")
@@ -527,6 +603,9 @@ def _read_out(where, start, results, cands):
                 ended = None
             elif "fault" in ev:
                 ended = ("fault", ev["fault"], ev["text"])
+            elif "oom" in ev:
+                results[tuple(cands[ev["oom"]])] = ("oom", ev["text"])
+                ended = None
             elif "unrun" in ev:
                 ended = ("unrun", ev["unrun"], ev["text"])
     return ended
@@ -583,7 +662,15 @@ def _child_run(where: str, start: int) -> None:
             at = i
             out.write(json.dumps({"start": i}) + "\n")
             out.flush()
-            digests = _candidate(where, spec, kernel, blobs, cands[i], i)
+            try:
+                digests = _candidate(where, spec, kernel, blobs, cands[i], i)
+            except BaseException as exc:
+                if _is_device_oom(exc):
+                    _reset_stack_limit()
+                    out.write(json.dumps({"oom": i, "text": f"{type(exc).__name__}: {exc}"[:600]}) + "\n")
+                    out.flush()
+                    continue
+                raise
             out.write(json.dumps({"done": i, "digests": digests}) + "\n")
             out.flush()
     except DeviceFault as fault:
@@ -607,6 +694,7 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
     for li, ln in enumerate(spec["launches"]):
         held = _guarded(spec["guard"], ln["bufs"], blobs[li])
         try:
+            _capture_base_stack_limit()
             kw = _kwargs(ln, held, block)
             _launch_waited(kernel, tuple(ln["grids"][i]), kw, spec, warps, stages)
             _raise_reported(spec["guard"], spec["name"], ln, cand)
@@ -621,6 +709,7 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
         finally:
             for g in held:
                 g.free()
+            _reset_stack_limit()
     return digests
 
 

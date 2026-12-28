@@ -250,8 +250,8 @@ class _Table:
         the class's `winner` (block, warps) on the class's ordered ladder (`elementwise_launch.class_candidates`), a
         tie to the earlier; None when no candidate passes every variant. Read from the ladder and the proofs, never
         timed."""
-        sets = [set(map(tuple, self.record(v)["passed"])) for v in self.seen_classes.get(str(cls), ())
-                if self.record(v) is not None]
+        sets = [set(map(tuple, r["passed"])) for v in self.seen_classes.get(str(cls), ())
+                if (r := self.record(v)) is not None and not r.get("oom_borrowed") and not r.get("oom")]
         if not sets:
             return None
         common = set.intersection(*sets)
@@ -263,6 +263,36 @@ class _Table:
                                f"candidate of the class's ladder {ladder}")
         passing = [i for i, c in enumerate(ladder) if c in common]
         return ladder[min(passing, key=lambda i: (abs(i - at), i))] if passing else None
+
+    def proven_tiles_for_oom(self, cls: Optional[int], kernel_qual: str, exclude=()) -> Tuple[set, str]:
+        """Common tiles of genuinely proven variants at this stamp when a proof cannot run for lack of GPU memory:
+        (1) seen variants of `cls`, (2) same kernel in `kept | shipped`, (3) all variants in `kept | shipped`, else
+        empty (never invents a tile). `exclude` removes any tile already observed faulting on this variant."""
+        excl = set(exclude)
+
+        def _is_proven(r) -> bool:
+            return r is not None and not r.get("refused") and not r.get("oom_borrowed") and bool(r.get("passed"))
+
+        if cls is not None:
+            cls_sets = [set(map(tuple, r["passed"])) for v in self.seen_classes.get(str(cls), ())
+                        if _is_proven(r := self.record(v))]
+            if cls_sets:
+                common = set.intersection(*cls_sets) - excl
+                if common:
+                    return common, f"class {cls} table"
+        merged = {**self.shipped, **self.kept}
+        kern_sets = [set(map(tuple, r["passed"])) for r in merged.values()
+                     if r.get("kernel") == kernel_qual and _is_proven(r)]
+        if kern_sets:
+            common = set.intersection(*kern_sets) - excl
+            if common:
+                return common, f"kernel {kernel_qual} table"
+        all_sets = [set(map(tuple, r["passed"])) for r in merged.values() if _is_proven(r)]
+        if all_sets:
+            common = set.intersection(*all_sets) - excl
+            if common:
+                return common, f"stamp {self.key} table"
+        return set(), ""
 
 
 _TABLE: List[Optional[_Table]] = [None]
@@ -304,19 +334,54 @@ def settle(kernel, grid, bound: Dict[str, Any], specialization, options: Dict[st
         where = "this run's refusal, never written" if rec.get("unkept") else f"kept; stamp {tab.key}"
         raise TileUnproven(f"ZERO FALLBACK: element-wise variant {kernel.__name__} is not proven: {rec['refused']} "
                            f"({where})")
+    if rec.get("oom_borrowed"):
+        best = tuple(rec["borrowed"])
+        if best == tile:
+            return None
+        return retiled(grid, bound, options, int(tiles["tile"]),
+                       {"BLOCK_SIZE": best[0], "num_warps": best[1]}, best[2])
     if status == "passed":
         return None
+    if rec.get("oom"):
+        return _retiled_partial(kernel, grid, bound, options, tiles, tab, vid, tile, rec)
     return _moved(kernel, grid, bound, options, tiles, tab, vid, tile)
 
 
 def _why_failed(rec: dict, tile) -> str:
-    """What the variant's record says of `tile`: its fault, its dissent, or the record's own word."""
+    """What the variant's record says of `tile`: its fault, its dissent, its OOM skip, or the record's own word."""
     for f in rec.get("faults", []):
         if tuple(f["tile"]) == tuple(tile):
             return f"faulted: {str(f['fault']).splitlines()[0][:160]}"
     if any(tuple(d["tile"]) == tuple(tile) for d in rec.get("dissent", [])):
         return "its bits differ from the agreeing candidates"
+    for o in rec.get("oom", []):
+        if tuple(o["tile"]) == tuple(tile):
+            return f"skipped, out of GPU memory: {str(o['error']).splitlines()[0][:160]}"
     return rec.get("struck", {}).get(f"{tile[0]}x{tile[1]}", "not among the tiles its record passes")
+
+
+def _retiled_partial(kernel, grid, bound, options, tiles, tab, vid, tile, rec):
+    """A partial OOM proof passed >= FLOOR tiles, not including `tile`: run this launch on the nearest tile this
+    variant proved (preferring one that also passes the class's fully proven variants, if any) without narrowing
+    `class_winner` or overwriting the class's memo."""
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
+    cls = tiles["tile"].ew_class
+    passed = {tuple(t) for t in rec["passed"]}
+    full_sets = [set(map(tuple, r["passed"])) for v in tab.seen_classes.get(str(cls), ())
+                 if (r := tab.record(v)) is not None and not r.get("oom_borrowed") and not r.get("oom")]
+    pool = set.intersection(*full_sets) & passed if full_sets else set()
+    if not pool:
+        pool = passed
+    ladder = class_candidates()
+    winner = (int(tiles["tile"]), int(tiles.get("warps", options.get("num_warps", 0))))
+    at = next((i for i, c in enumerate(ladder) if (c[0], c[1]) == winner), None)
+    passing = [i for i, c in enumerate(ladder) if c in pool]
+    best = ladder[passing[0] if at is None else min(passing, key=lambda i: (abs(i - at), i))]
+    if (cls, vid, tuple(best)) not in _SAID:
+        _SAID.add((cls, vid, tuple(best)))
+        print(move_line(cls, kernel.__name__, vid, tile, best, _why_failed(rec, tile)), file=sys.stderr)
+    return retiled(grid, bound, options, int(tiles["tile"]),
+                   {"BLOCK_SIZE": best[0], "num_warps": best[1]}, best[2])
 
 
 _SAID: set = set()      # (class, tile) of every move this process has said
@@ -394,14 +459,38 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
         return _unkept(kernel, guard, str(why))
     unseen = canary(guard)
     if unseen:
+        if guard in _CANARY_OOM:
+            return _borrow_for_oom(kernel, options, tiles, vid, guard, unseen)
         return _unkept(kernel, "unguarded", f"unguarded: {unseen}"
                        + (f". {remedy(kernel.__name__, vid)}" if guard in _CANARY_UNRUN else ""))
     where, nbytes = ew_proof_child.write_job(kernel, launches, cands, options, guard)
     independent = declared_independence(kernel)
+    oom: List[tuple] = []
     try:
         results, differ = ew_proof_child.run_candidates(where, cands)
-        rec = judge(independent, cands, results, differ)
+        oom = [c for c in cands if c in results and results[c][0] == "oom"]
+        if oom:
+            measured = [c for c in cands if c not in results or results[c][0] != "oom"]
+            rec = judge(independent, measured, results, differ)
+            rec["oom"] = [{"tile": list(t), "error": results[t][1]} for t in oom]
+            if rec["refused"] is not None:
+                ran = [c for c in measured if results[c][0] == "ran"]
+                if len(ran) < FLOOR and len(rec["faults"]) <= len(cands) - FLOOR:
+                    if bool(independent) and len({tuple(results[c][1]) for c in ran}) > 1:
+                        rec["refused"] = (f"measured dissent: {len(ran)} non-faulting candidate(s) disagreed "
+                                          f"before OOM")
+                    else:
+                        return _borrow_for_oom(
+                            kernel, options, tiles, vid, guard,
+                            f"only {len(ran)} of {len(cands)} candidate(s) ran ({len(oom)} out of GPU memory)",
+                            faults=rec["faults"],
+                        )
+            rec["unkept"] = True
+        else:
+            rec = judge(independent, cands, results, differ)
     except _errors.ProofCouldNotRun as why:
+        if getattr(why, "oom", False):
+            return _borrow_for_oom(kernel, options, tiles, vid, guard, str(why))
         return _unkept(kernel, guard, f"ZERO FALLBACK: the proof of {kernel.__name__} (variant "
                        f"{stamp_key({'v': vid})}) could not run: {why}. {remedy(kernel.__name__, vid)}")
     finally:
@@ -412,11 +501,21 @@ def prove(kernel, specialization, options, tiles, vid) -> dict:
                method=ew_synthetic.METHOD, guard=guard, ladder=counts,
                recipe=getattr(ew_synthetic.recipe_of(kernel), "description", "declared"))
     _count(rec["seconds"], nbytes)
-    print(f"[ew-proof] proved {kernel.__name__} once on synthetic inputs (variant {stamp_key({'v': vid})}): "
-          f"{len(rec['passed'])} of {len(cands)} tiles pass, {len(rec['faults'])} fault, ladder {counts} x "
-          f"{len({ln.layout for ln in launches})} layout(s), guard {guard}, {nbytes} synthetic bytes, {rec['seconds']} s"
-          + ("" if independent else " - proven by fault only (" + ("declares itself tile-dependent"
-             if independent is False else "declares no tile independence") + ")"), file=sys.stderr)
+    if oom:
+        if rec["refused"]:
+            print(f"[ew-proof] {kernel.__name__}: NOT proven (variant {stamp_key({'v': vid})}): {rec['refused']} "
+                  f"({len(oom)} skipped, out of GPU memory; nothing written to disk)", file=sys.stderr)
+        else:
+            print(f"[ew-proof] proved {kernel.__name__} partially for this run (variant {stamp_key({'v': vid})}): "
+                  f"{len(rec['passed'])} of {len(cands)} tiles pass ({len(oom)} skipped, out of GPU memory; "
+                  f"nothing written to disk), {len(rec['faults'])} fault, guard {guard}, {rec['seconds']} s",
+                  file=sys.stderr)
+    else:
+        print(f"[ew-proof] proved {kernel.__name__} once on synthetic inputs (variant {stamp_key({'v': vid})}): "
+              f"{len(rec['passed'])} of {len(cands)} tiles pass, {len(rec['faults'])} fault, ladder {counts} x "
+              f"{len({ln.layout for ln in launches})} layout(s), guard {guard}, {nbytes} synthetic bytes, {rec['seconds']} s"
+              + ("" if independent else " - proven by fault only (" + ("declares itself tile-dependent"
+                 if independent is False else "declares no tile independence") + ")"), file=sys.stderr)
     return rec              # a refused one too: kept, said once, raised by `settle` at every launch
 
 
@@ -469,6 +568,7 @@ def guard_identity() -> Optional[dict]:
 
 _CANARY: Dict[str, str] = {}
 _CANARY_UNRUN: set = set()          # the guards whose canary could not run (its worker found no room, ...)
+_CANARY_OOM: set = set()            # subset of _CANARY_UNRUN caused solely by insufficient GPU memory
 
 
 def canary(guard: str) -> str:
@@ -492,14 +592,21 @@ def canary(guard: str) -> str:
         where, _n = ew_proof_child.write_job(ew_canary_kernel, launches, cand, {}, guard)
         try:
             results, _d = ew_proof_child.run_candidates(where, cand)
+            if results[cand[0]][0] == "oom":
+                raise ew_proof_child._ProofOutOfMemory(f"canary out of memory: {results[cand[0]][1]}")
             seen = results[cand[0]][0] == "fault"
             _CANARY_UNRUN.discard(guard)
+            _CANARY_OOM.discard(guard)
             _CANARY[guard] = "" if seen else ("the canary's overrun one element past its buffer was NOT seen by the "
                                               f"guard ({guard}): it does not guard on this device")
             if seen and identity is not None:
                 table().keep_canary(guard, identity)
         except _errors.ProofCouldNotRun as why:
             _CANARY_UNRUN.add(guard)
+            if getattr(why, "oom", False):
+                _CANARY_OOM.add(guard)
+            else:
+                _CANARY_OOM.discard(guard)
             unrun = f"the guard's canary could not run ({why})"
             print(f"[ew-proof] the guard's canary ({guard}): {unrun}", file=sys.stderr)
             return unrun
@@ -516,6 +623,48 @@ def _unkept(kernel, guard: str, why: str) -> dict:
     print(f"[ew-proof] {kernel.__name__}: NOT proven - {why}", file=sys.stderr)
     return {"independent": None, "faults": [], "dissent": [], "passed": [], "refused": why, "kernel": _name_of(kernel),
             "guard": guard, "unkept": True}
+
+
+def _borrow_for_oom(kernel, options, tiles, vid, guard: str, why: str, faults=()) -> dict:
+    """When a proof could not measure FLOOR candidates solely for lack of GPU memory (zero measured dissent), borrow
+    the nearest tile already proven at this stamp for this run only: never called proven, never written to disk,
+    retried on the next launch. Refuses with `_unkept` when no proven variant exists at this stamp."""
+    from nbxtensor._impl.ops.elementwise_launch import class_candidates
+    tab = table()
+    ew_tile = (tiles or {}).get("tile")
+    cls = getattr(ew_tile, "ew_class", None)
+    faulted = {tuple(f["tile"]) for f in faults}
+    common, source = tab.proven_tiles_for_oom(cls, _name_of(kernel), exclude=faulted)
+    ladder = class_candidates()
+    passing = [i for i, c in enumerate(ladder) if c in common]
+    if not passing:
+        return _unkept(
+            kernel, guard,
+            f"ZERO FALLBACK: the proof of {kernel.__name__} (variant {stamp_key({'v': vid})}) ran out of GPU "
+            f"memory ({why}), and no proven variant exists at stamp {tab.key} to borrow a tile from. "
+            f"{remedy(kernel.__name__, vid)}",
+        )
+    block = int(ew_tile) if ew_tile is not None else None
+    warps = (tiles or {}).get("warps", (options or {}).get("num_warps"))
+    at = (next((i for i, c in enumerate(ladder) if (c[0], c[1]) == (block, int(warps))), None)
+          if block is not None and warps is not None else None)
+    best = ladder[passing[0] if at is None else min(passing, key=lambda i: (abs(i - at), i))]
+    print(f"[ew-proof] {kernel.__name__} (variant {stamp_key({'v': vid})}): NOT proven (out of GPU memory: {why}); "
+          f"borrowing tile {best[0]}x{best[1]} (stages {best[2]}) from {source} for this run only "
+          f"(nothing written to disk; proof will be retried on the next launch)", file=sys.stderr)
+    return {
+        "independent": None,
+        "faults": list(faults),
+        "dissent": [],
+        "passed": [],
+        "borrowed": list(best),
+        "borrowed_from": source,
+        "refused": None,
+        "kernel": _name_of(kernel),
+        "guard": guard,
+        "unkept": True,
+        "oom_borrowed": True,
+    }
 
 
 _RUN = {"variants": 0, "seconds": 0.0, "largest": 0}
