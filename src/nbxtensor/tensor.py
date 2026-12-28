@@ -171,6 +171,33 @@ def _copy_nd_cpu(src: 'Tensor', dst: 'Tensor', *, allow_overlap: bool = False) -
     dst_view[...] = src_bytes.copy() if src_c.shares_storage(dst) else src_bytes
 
 
+def _copy_to_host(src: 'Tensor', dst: 'Tensor') -> None:
+    """Write device tensor `src` into host tensor `dst`: the one rule of `copy_` and `__setitem__`.
+
+    A contiguous destination of the source's shape and dtype is written in place, by one device-to-host copy and with
+    no host buffer (a source that is not contiguous is laid out on its device first). Any other destination - strided,
+    of another dtype, or wider than a source to broadcast - takes the source's own elements on the host once, pinned as
+    the destination is, and `_copy_nd_cpu` places them. A shape that does not broadcast is refused, an empty one too.
+    """
+    src.expand(*dst._shape)                    # refuses a shape that does not broadcast; moves nothing
+    if dst._numel == 0:
+        return
+    if dst.is_contiguous() and src._dtype == dst._dtype and tuple(src._shape) == tuple(dst._shape):
+        src = src if src.is_contiguous() else src.contiguous()
+        DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst._nbytes, kind=2)
+        _faults.check_device_faults()          # the host reads a device result here, as `to_host` does
+        return
+    _copy_nd_cpu(src.to_host(pinned=dst._pinned), dst)
+
+
+def _copy_on_card(src: 'Tensor', dst: 'Tensor') -> None:
+    """Write the bytes of `src` over those of `dst`, both contiguous, of one size and on one card: the one rule of
+    `clone`, `copy_` and `__setitem__`. The copy joins the queue of the card that is current when it is asked: that card
+    is made theirs first, so that it runs after what was launched on them and before what is launched next."""
+    _rt.set_device(dst)
+    DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst._nbytes)
+
+
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     """Copy `src` into `dst` - any strides on either side, `src` broadcast
     to `dst`'s shape, the dtype converted on the store - in ONE launch.
@@ -1733,23 +1760,20 @@ class Tensor(_TensorBase):
             if dst._device == 'cpu' and value._device == 'cpu':
                 _copy_nd_cpu(value, dst, allow_overlap=True)
                 return
+            if dst._device == 'cpu':
+                _copy_to_host(value, dst)
+                return
             # Dtype guard: a complex source is cast first (the nd copy kernel
             # is real-only), so is a source written into a boolean; any other
             # real source is converted on the copy's store.
             if value._dtype != dst._dtype and _cast_before_a_store(value._dtype, dst._dtype):
                 value = value.to(dst._dtype)
-            if dst._device == 'cpu':
-                _copy_nd_cpu(value.to_host(), dst)
-                return
             # Device guard: transfer source to destination device
-            if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
-                src_contig = value.contiguous()
-                tmp = empty(src_contig._shape, src_contig._dtype, dst.device)
-                DeviceAllocator.memcpy(tmp.data_ptr(), src_contig.data_ptr(), src_contig._nbytes, kind=3)
-                value = tmp
+            if value._device_idx != dst._device_idx:
+                value = value.to_device(dst._device_idx)
             if (value.is_contiguous() and dst.is_contiguous()
                     and tuple(value._shape) == tuple(dst._shape)):
-                DeviceAllocator.memcpy(dst.data_ptr(), value.data_ptr(), value._nbytes)
+                _copy_on_card(value, dst)
             elif dst._numel > 0:
                 # One launch reads the source by its strides and writes the
                 # view by its own - no contiguous copy of the source first
@@ -1773,7 +1797,7 @@ class Tensor(_TensorBase):
             _copy_nd_cpu(self, new)
         elif n > 0:
             if self.is_contiguous():
-                DeviceAllocator.memcpy(new._data_ptr, self.data_ptr(), self._nbytes)
+                _copy_on_card(self, new)
             else:
                 _strided_copy(self, new)
         return new
@@ -1876,29 +1900,31 @@ class Tensor(_TensorBase):
                 or self.storage_root().storage_address() == other.storage_root().storage_address())
 
     def copy_(self, src, non_blocking: bool = False) -> 'Tensor':
+        """Write `src` into this tensor in place, broadcast to its shape and converted to its dtype, whichever side
+        each is on (`torch.Tensor.copy_`). Returns self. From a device into a contiguous host tensor of the same shape
+        and dtype - a slice of a pinned buffer - it is one copy, with no buffer in between. The bytes are there when
+        it returns, whatever `non_blocking` says."""
         if not isinstance(src, Tensor):
             raise TypeError(f"Tensor.copy_ takes a Tensor, not a {type(src).__name__}")
         if self._device == "cpu" and src._device == "cpu":
             _copy_nd_cpu(src, self)
             return self
         if self._device == "cpu" and src._device != "cpu":
-            _copy_nd_cpu(src.to("cpu"), self)
+            _copy_to_host(src, self)
             return self
         if self._device != "cpu" and src._device == "cpu":
             if self._numel == 0:
                 return self
             staged = src.to(self._dtype) if src._dtype != self._dtype else src
             if tuple(staged._shape) != tuple(self._shape) or not staged.is_contiguous():
-                host_buf = empty(self._shape, self._dtype, "cpu")
-                _copy_nd_cpu(staged, host_buf)
-                staged = host_buf
+                staged = staged.expand(*self._shape).contiguous()      # one host buffer, pinned as the source is
             if self.is_contiguous():
                 DeviceAllocator.ensure_launch_device(self._device_idx)
                 DeviceAllocator.memcpy(self.data_ptr(), staged.data_ptr(), self._nbytes, kind=1)
                 return self
-            return self.copy_(staged.to(self.device))
+            return self.copy_(staged.to_device(self._device_idx))      # `to(device)` moves nothing
         if self._device_idx != src._device_idx:
-            src = src.to(self.device)
+            src = src.to_device(self._device_idx)
         # PyTorch Tensor.copy_ converts src to self's dtype. A raw byte
         # memcpy across a dtype boundary reinterprets the bits - e.g. an
         # fp16 source written into an fp32 destination decodes the fp16
@@ -1965,7 +1991,7 @@ class Tensor(_TensorBase):
             else:
                 _strided_scatter(src, self)
             return self
-        DeviceAllocator.memcpy(self.data_ptr(), src.data_ptr(), self._nbytes)
+        _copy_on_card(src, self)
         return self
 
     def item(self):
@@ -2482,18 +2508,6 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     if any(t._device == 'cpu' for t in tensors):
         return _host_cat(tensors, dim, joined_shape, target_dtype)
     tensors = [t.contiguous() for t in tensors]
-    # Align devices - all tensors must be on same GPU
-    target_dev = tensors[0]._device_idx
-    aligned = []
-    for t in tensors:
-        if hasattr(t, '_device_idx') and t._device_idx != target_dev:
-            src = t.contiguous()
-            dst = empty(src._shape, src._dtype, tensors[0].device)
-            DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
-            aligned.append(dst)
-        else:
-            aligned.append(t)
-    tensors = aligned
     out_shape = joined_shape
     # Allocate on same device as first input tensor
     DeviceAllocator.set_device(tensors[0]._device_idx)

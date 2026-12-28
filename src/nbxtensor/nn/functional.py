@@ -34,7 +34,8 @@ __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "ba
            "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding",
            "fold", "fused_moe",
            "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
-           "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
+           "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_from_sums",
+           "group_norm_partial_sums", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
            "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "prelu", "relu",
@@ -523,6 +524,18 @@ def gated_delta_rule_scan(
 def group_norm_statistics(x, num_groups: int, eps: float):
     """Compute group normalization mean and reciprocal std (op `group_norm_statistics`)."""
     return _op("group_norm_statistics")(x, num_groups, eps)
+
+
+def group_norm_partial_sums(x_slice, num_groups: int):
+    """Sum, sum of squares and element count of each group over one slice of a group norm's input, for
+    `group_norm_from_sums` (op `group_norm_partial_sums`)."""
+    return _op("group_norm_partial_sums")(x_slice, num_groups)
+
+
+def group_norm_from_sums(sum, sum_sq, count: int, eps: float):
+    """Compute group normalization mean and reciprocal std from the lists of every slice's sums, added with the
+    rounding compensated, and the total count (op `group_norm_from_sums`)."""
+    return _op("group_norm_from_sums")(sum, sum_sq, count, eps)
 
 
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):

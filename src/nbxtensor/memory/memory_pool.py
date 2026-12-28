@@ -108,23 +108,37 @@ def _join_arenas(held: dict, loaded: dict) -> dict:
 
 def break_aliases(tensors, freed) -> int:
     """Before the tensors of `tensors` (a list or a dict) at the keys `freed` are freed, replace every other entry that
-    is a view of one of their allocations (its view chain's root is one of theirs: `Tensor.storage_root`) by its
-    `contiguous()`; returns how many entries were replaced. None entries, non-tensors and tensors that view nothing are
-    left alone. Known limit, kept from the engine's two copies it replaces: a view that is already contiguous is its own
-    `contiguous()`, so it still reads the freed memory."""
+    is a view of one of their allocations by a copy in an allocation of its own, whether the view is contiguous or not;
+    returns how many entries were replaced. A view is known by its chain's root (`Tensor.storage_root`), or, when what
+    a weight keeps alive is no Tensor (the arena or the file it was loaded into), by the address its storage starts at
+    on its device. None entries, non-tensors, tensors that view nothing and a freed tensor held at a second key (that
+    entry keeps it alive) are left alone. A card's copy is queued on that card, before whatever is written there next;
+    a host copy is pinned as its view was."""
     from nbxtensor.tensor import Tensor
     freed = set(freed)
     get = tensors.get if isinstance(tensors, dict) else tensors.__getitem__
-    roots = {id(t.storage_root()) for t in map(get, freed) if isinstance(t, Tensor)}
-    if not roots:
+    going = [t for t in map(get, freed) if isinstance(t, Tensor)]
+    if not going:
         return 0
+
+    def storage(t):
+        """Where the storage of `t` starts: its device and the address there."""
+        return t.device.kind, t.device.index, t.storage_address()
+
+    held = {id(t) for t in going}
+    roots = {id(t.storage_root()) for t in going}
+    starts = {storage(t) for t in going if t.nbytes()}
     copied = 0
     for key, t in list(tensors.items() if isinstance(tensors, dict) else enumerate(tensors)):
-        if key in freed or not isinstance(t, Tensor):
+        if key in freed or not isinstance(t, Tensor) or id(t) in held:
             continue
         root = t.storage_root()
-        if root is not t and id(root) in roots:
-            tensors[key] = t.contiguous()
+        if (root is not t and id(root) in roots) or (t.nbytes() and storage(t) in starts):
+            if t.device.kind == "cpu":
+                own = Tensor.empty_host(tuple(t.shape), t.nbx_dtype, pinned=t.is_pinned).copy_(t)
+            else:
+                own = t.clone()
+            tensors[key] = own
             copied += 1
     return copied
 

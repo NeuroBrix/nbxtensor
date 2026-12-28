@@ -1246,6 +1246,13 @@ def gated_delta_rule(*args, **kwargs)
 def group_norm_statistics(x, num_groups: int, eps: float)
     # (mean, rstd) [N, G] float32 of `x` [N, C, ...] over each group: the first pass of an exact tiled group norm, over
     # the WHOLE input, without its normalised tensor
+def group_norm_partial_sums(x_slice, num_groups: int)
+    # (sum, sum_sq, count) of one slice of the input: sum, sum_sq [N, G] float32, count an int, the elements of a group
+    # in the slice (cut along any axis after the channels); an empty slice adds nothing
+def group_norm_from_sums(sum, sum_sq, count: int, eps: float)
+    # (mean, rstd) from every slice's partial sums: group_norm_statistics without the whole input on the card. sum and
+    # sum_sq are the lists of the slices' tensors, added here with the rounding compensated, or one tensor each; count
+    # is the total. Refuses by name: count <= 0, lists of two lengths, two shapes or two devices, a sum not float32
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd)
     # the second pass: the outputs of a group norm for a slice `x`, given the whole input's statistics
 # nbxtensor.random
@@ -1372,7 +1379,8 @@ contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d, conv_transpose2d
 cross_entropy_loss, cudnn_batch_norm, cumsum, depthwise_conv2d, detach, dim, div, dot, dropout, elu, embedding, empty,
 empty_like, eq, equal, erf, exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, float,
 floor, floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu, grid_sampler_2d,
-group_norm, group_norm_apply, group_norm_statistics, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
+group_norm, group_norm_apply, group_norm_from_sums, group_norm_partial_sums, group_norm_statistics,
+gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
 index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf, isnan, istft,
 item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace, log,
 log10, log2, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt, masked_fill,
@@ -1870,7 +1878,7 @@ def release_weights(weights: dict) -> bool
 def join_weights(held: dict, loaded: dict) -> dict
     # `loaded` with its arenas merged into `held`'s (a second arena on a device under a distinct key), to update `held`
 def break_aliases(tensors, freed) -> int
-    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by its contiguous(); the count.
+    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by a copy in an allocation of its own, contiguous or not; the count.
 class WeightArenas
     # One weight set's memory: reserve(device, nbytes) / reserve_host(nbytes) at the arenas' alignment, allocate() (one
     # ComponentArena per device, one HostPinnedArena), pin_host() once the host weights are written; .devices, .host.
@@ -3047,6 +3055,7 @@ Most of them are also functions of `nbxtensor` (`nbxtensor.reshape(input, shape)
 def contiguous(self) -> Tensor
 def clone(self) -> Tensor
 def copy_(self, src, non_blocking: bool = False) -> Tensor
+    # either side on either device; from a device into a contiguous host slice of its shape and dtype: one copy, no buffer
 def to(self, *args, **kwargs) -> Tensor   # a dtype, a device or both; narrowing to float16 saturates finite values
 def pin_host(self) -> Tensor
 ```
