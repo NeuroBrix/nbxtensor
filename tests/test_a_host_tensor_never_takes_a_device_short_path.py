@@ -65,7 +65,7 @@ def no_runtime(pool, monkeypatch):
 @pytest.fixture
 def two_cards(no_runtime, monkeypatch):
     """The names of a machine of two cards, for the tensors that say they are on one; a launch is still refused."""
-    monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda"))
+    monkeypatch.setattr(sys.modules[Tensor.__module__], "_rt", SimpleNamespace(gpu_backend=lambda: "cuda", _cached_device_idx=lambda: 0))
     return no_runtime
 
 

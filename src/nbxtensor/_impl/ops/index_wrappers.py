@@ -389,7 +389,7 @@ def index_select_wrapper(x, dim: int, index) :
     _sentinel = os.environ.get("NBX_INDEX_SELECT_SENTINEL") == "1"
     _mark = -7777 if x.element_size() > 1 else 119
     if _sentinel and x.element_size() == 1:              # as bytes: a boolean is filled with 0 or 1, no mark at all
-        DeviceAllocator.fill_device_bytes(out.data_ptr(), _mark, out._nbytes)
+        _nt._fill_bytes(out, _mark)
     elif _sentinel:
         out.fill_(float("nan") if x.is_floating_point() else _mark)
 
