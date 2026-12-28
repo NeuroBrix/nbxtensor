@@ -161,8 +161,8 @@ def test_what_is_written_after_a_fill_on_the_second_card_stays(name):
 
 @pytest.mark.parametrize("name", sorted(READS))
 def test_a_read_of_the_second_card_waits_for_the_write_before_it(name):
-    """The queue of card 1 is held with the write in it, card 0 is current: a read put in card 0's queue returns what
-    was there before the write."""
+    """The queue of card 1 is held with the write in it, card 0 is current. On two V100 the driver waits for that write
+    even when the read is asked of card 0: this cell keeps the values right, the order of the calls above is the rule."""
     _two_cards()
     size = 1 if name == "item" else N
     t = Tensor.from_numpy(np.full(size, 0.0, np.float32), device=1)
@@ -184,10 +184,10 @@ def test_the_mark_of_an_index_selection_on_the_second_card_never_covers_its_resu
     monkeypatch.setenv("NBX_INDEX_SELECT_SENTINEL", "1")
     x = Tensor.from_numpy(np.ones((4, 1024), np.uint8), device=1)
     index = Tensor.from_numpy(np.arange(1024, dtype=np.int64), device=1)
-    x.index_select(1, index)
+    nbxtensor.index_select(x, 1, index)
     _finish_both()
     with DeviceAllocator.hold_stream(0, BOUND) as hold:
-        out = x.index_select(1, index)
+        out = nbxtensor.index_select(x, 1, index)
         DeviceAllocator.ensure_launch_device(1)
         DeviceAllocator.sync_device()
         assert not hold.expired, "the hold opened before the selection was done: nothing is proved"
