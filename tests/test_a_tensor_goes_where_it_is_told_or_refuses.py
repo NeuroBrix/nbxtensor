@@ -33,7 +33,9 @@ class Cards:
         doors = {"device_count": lambda: count, "get_device": lambda: self.current, "set_device": self.select,
                  "restore_device": self.select, "ensure_launch_device": self.select, "alloc_device": self.alloc,
                  "memcpy": self.memcpy, "memcpy_async": self.memcpy_async, "free_device": lambda *a, **k: None,
-                 "ensure_peer_access": lambda a, b: None, "sync_device": lambda: self.calls.append(("sync", self.current))}
+                 "ensure_peer_access": lambda a, b: None,
+                 "malloc_host_pinned": self.alloc, "free_host_pinned": lambda *a, **k: None,
+                 "sync_device": lambda: self.calls.append(("sync", self.current))}
         for name, door in doors.items():
             monkeypatch.setattr(DeviceAllocator, name, staticmethod(door))
 
@@ -148,7 +150,7 @@ def test_a_queued_copy_is_on_the_tensor_s_card_and_the_caller_s_stream(cards):
     cards.calls.clear()
     out = t.to("cpu", non_blocking=True)
     assert cards.calls == [("memcpy_async", 2, 1, 0)] and cards.current == 0
-    assert out.is_pinned or out.device.kind == "cpu"
+    assert out.is_pinned and out.device.kind == "cpu"
     cards.calls.clear()
     t.to("cpu", non_blocking=True, stream=77)
     assert cards.calls == [("memcpy_async", 2, 0, 77)]              # the caller's stream says the card
