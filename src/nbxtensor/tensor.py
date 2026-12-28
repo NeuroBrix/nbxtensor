@@ -184,8 +184,7 @@ def _copy_to_host(src: 'Tensor', dst: 'Tensor') -> None:
         return
     if dst.is_contiguous() and src._dtype == dst._dtype and tuple(src._shape) == tuple(dst._shape):
         src = src if src.is_contiguous() else src.contiguous()
-        DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst._nbytes, kind=2)
-        _faults.check_device_faults()          # the host reads a device result here, as `to_host` does
+        _read_bytes(src, dst.data_ptr())
         return
     _copy_nd_cpu(src.to_host(pinned=dst._pinned), dst)
 
@@ -196,6 +195,42 @@ def _copy_on_card(src: 'Tensor', dst: 'Tensor') -> None:
     is made theirs first, so that it runs after what was launched on them and before what is launched next."""
     _rt.set_device(dst)
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst._nbytes)
+
+
+def _on_card_of(t: 'Tensor', act, *args) -> None:
+    """`act(*args)`, a fill or a copy asked of the runtime, on the card of device tensor `t`. Either joins the queue of
+    the card that is current when it is asked, and nothing orders two cards' queues: on another card's, a fill lands
+    after the write that follows it and a read comes before the write it follows. The card that was current is current
+    again on return, as `empty` leaves it: what is allocated next without a device stays where it was."""
+    card = t._device_idx
+    if card == _rt._cached_device_idx():
+        act(*args)
+        return
+    previous = DeviceAllocator.get_device()
+    if previous == card:
+        act(*args)
+        return
+    DeviceAllocator.set_device(card)
+    try:
+        act(*args)
+    finally:
+        DeviceAllocator.restore_device(previous)
+
+
+def _fill_bytes(t: 'Tensor', value: int) -> None:
+    """Every byte of contiguous device tensor `t` set to `value`, in the queue of its card (`_on_card_of`): the one rule
+    of `zeros`, of a fill with 0 and of the mark an index selection leaves. The address alone does not say the card, so
+    the rule is here and not in `DeviceAllocator.fill_device_bytes`."""
+    _on_card_of(t, DeviceAllocator.fill_device_bytes, t.data_ptr(), value, t._nbytes)
+
+
+def _read_bytes(t: 'Tensor', host_address: int) -> None:
+    """The bytes of contiguous device tensor `t` written at `host_address`, after what was launched on its card
+    (`_on_card_of`), and the device faults checked: the one read of `to_host`, `numpy` and `_copy_to_host`."""
+    _on_card_of(t, DeviceAllocator.memcpy, host_address, t.data_ptr(), t._nbytes, 2)
+    # A device result crossing to the host is an observation, and a D2H copy has already flushed. Checking here rather
+    # than only at `sync_device` matters because a decode never calls that: it reads its logits, and this is that read.
+    _faults.check_device_faults()
 
 
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
@@ -608,7 +643,7 @@ def _fill_number(t: 'Tensor', value, taken_as: str = "fill") -> 'Tensor':
     if t._contig and number == 0 and "-" not in repr(number):      # -0.0 is not all zero bytes
         # Bytes zero only over a contiguous span: on a strided view the span from data_ptr() is not the view's
         # elements (it zeroes ones outside the view and misses ones inside), so a view goes to the kernel.
-        DeviceAllocator.fill_device_bytes(t.data_ptr(), 0, t._nbytes)
+        _fill_bytes(t, 0)
         return t
     if t._dtype in _COMPLEX_DTYPES:
         for half, part in zip(_halves(t), (number.real, number.imag)):
@@ -1229,16 +1264,10 @@ class Tensor(_TensorBase):
         # when it already is.
         src = self if self.is_contiguous() else self.contiguous()
         if src._nbytes > 0:
-            # kind: 2 = D2H from GPU, 0 = H2H if we're re-packing CPU.
-            kind = 2 if src._device == 'cuda' else 0
-            DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(),
-                                   src._nbytes, kind=kind)
-            # A device result crossing to the host is an observation, and a
-            # D2H copy has already flushed. Checking here rather than only at
-            # `sync_device` matters because a decode never calls that: it
-            # reads its logits, and this is that read.
-            if kind == 2:
-                _faults.check_device_faults()
+            if src._device == 'cuda':
+                _read_bytes(src, dst.data_ptr())
+            else:                                  # the host's own bytes, packed again
+                DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=0)
         return dst
 
     def numpy(self):
@@ -1259,8 +1288,7 @@ class Tensor(_TensorBase):
             return np.empty(tuple(self._shape), dtype=np.dtype(typestr))
         if f._device != 'cpu':
             out = np.empty(tuple(self._shape), dtype=np.dtype(typestr))
-            DeviceAllocator.memcpy(out.ctypes.data, f.data_ptr(), nbytes, kind=2)
-            _faults.check_device_faults()
+            _read_bytes(f, out.ctypes.data)
             return out
         from nbxtensor.backend.metal_device import host_reads
         host_reads()                                # a kernel may still be writing it (a unified alias)
@@ -2005,7 +2033,7 @@ class Tensor(_TensorBase):
             raw = ctypes.string_at(self.data_ptr(), esz)
         else:
             buf = (ctypes.c_char * esz)()
-            DeviceAllocator.memcpy(ctypes.addressof(buf), self.data_ptr(), esz, kind=2)
+            _on_card_of(self, DeviceAllocator.memcpy, ctypes.addressof(buf), self.data_ptr(), esz, 2)
             raw = buf.raw
         if self._dtype == DType.bfloat16:                    # the high half of a float32
             return struct.unpack('<f', b'\0\0' + raw)[0]
@@ -2378,7 +2406,7 @@ def zeros(shape, dtype=None, device=None) -> 'Tensor':
     if t._device == 'cpu':
         ctypes.memset(t._data_ptr, 0, t._nbytes)
     elif t._nbytes > 0:
-        DeviceAllocator.fill_device_bytes(t._data_ptr, 0, t._nbytes)
+        _fill_bytes(t, 0)
     return t
 
 
