@@ -190,14 +190,6 @@ def _copy_to_host(src: 'Tensor', dst: 'Tensor') -> None:
     _copy_nd_cpu(src.to_host(pinned=dst._pinned), dst)
 
 
-def _copy_on_card(src: 'Tensor', dst: 'Tensor') -> None:
-    """Write the bytes of `src` over those of `dst`, both contiguous, of one size and on one card: the one rule of
-    `clone`, `copy_` and `__setitem__`. The copy joins the queue of the card that is current when it is asked: that card
-    is made theirs first, so that it runs after what was launched on them and before what is launched next."""
-    _rt.set_device(dst)
-    DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), dst._nbytes)
-
-
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     """Copy `src` into `dst` - any strides on either side, `src` broadcast
     to `dst`'s shape, the dtype converted on the store - in ONE launch.
@@ -1769,11 +1761,14 @@ class Tensor(_TensorBase):
             if value._dtype != dst._dtype and _cast_before_a_store(value._dtype, dst._dtype):
                 value = value.to(dst._dtype)
             # Device guard: transfer source to destination device
-            if value._device_idx != dst._device_idx:
-                value = value.to_device(dst._device_idx)
+            if hasattr(value, '_device_idx') and hasattr(dst, '_device_idx') and value._device_idx != dst._device_idx:
+                src_contig = value.contiguous()
+                tmp = empty(src_contig._shape, src_contig._dtype, dst.device)
+                DeviceAllocator.memcpy(tmp.data_ptr(), src_contig.data_ptr(), src_contig._nbytes, kind=3)
+                value = tmp
             if (value.is_contiguous() and dst.is_contiguous()
                     and tuple(value._shape) == tuple(dst._shape)):
-                _copy_on_card(value, dst)
+                DeviceAllocator.memcpy(dst.data_ptr(), value.data_ptr(), value._nbytes)
             elif dst._numel > 0:
                 # One launch reads the source by its strides and writes the
                 # view by its own - no contiguous copy of the source first
@@ -1797,7 +1792,8 @@ class Tensor(_TensorBase):
             _copy_nd_cpu(self, new)
         elif n > 0:
             if self.is_contiguous():
-                _copy_on_card(self, new)
+                _rt.set_device(self)         # queued on this tensor's card, whichever card is current
+                DeviceAllocator.memcpy(new._data_ptr, self.data_ptr(), self._nbytes)
             else:
                 _strided_copy(self, new)
         return new
@@ -1991,7 +1987,7 @@ class Tensor(_TensorBase):
             else:
                 _strided_scatter(src, self)
             return self
-        _copy_on_card(src, self)
+        DeviceAllocator.memcpy(self.data_ptr(), src.data_ptr(), self._nbytes)
         return self
 
     def item(self):
