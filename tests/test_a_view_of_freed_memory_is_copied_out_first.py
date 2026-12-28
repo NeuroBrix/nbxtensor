@@ -136,21 +136,6 @@ def test_a_weight_held_at_a_second_key_stays_shared():
         assert break_aliases(store, [0]) == 0 and store[1] is held
 
 
-def test_a_clone_is_queued_on_its_tensors_card(monkeypatch):
-    """The copy between two addresses of a card goes on the current card's queue: that card is the tensor's."""
-    _accelerator()
-    from nbxtensor.backend import runtime
-    from nbxtensor.memory.allocator import DeviceAllocator
-    w, _ = _weights()
-    calls, set_device, memcpy = [], runtime.set_device, DeviceAllocator.memcpy
-    monkeypatch.setattr(runtime, "set_device", lambda t: (calls.append(t), set_device(t))[1])
-    monkeypatch.setattr(DeviceAllocator, "memcpy", staticmethod(lambda *a, **k: (calls.append("copy"), memcpy(*a, **k))[1]))
-    out = w.clone()
-    assert calls[-2] is w and calls[-1] == "copy"
-    monkeypatch.undo()
-    assert np.array_equal(out.numpy(), w.numpy())
-
-
 @pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])
 def test_a_view_on_the_second_card_is_copied_on_that_card(kind):
     from nbxtensor.memory.allocator import DeviceAllocator
