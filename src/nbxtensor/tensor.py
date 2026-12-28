@@ -2504,18 +2504,6 @@ def cat(tensors: list, dim: int = 0) -> 'Tensor':
     if any(t._device == 'cpu' for t in tensors):
         return _host_cat(tensors, dim, joined_shape, target_dtype)
     tensors = [t.contiguous() for t in tensors]
-    # Align devices - all tensors must be on same GPU
-    target_dev = tensors[0]._device_idx
-    aligned = []
-    for t in tensors:
-        if hasattr(t, '_device_idx') and t._device_idx != target_dev:
-            src = t.contiguous()
-            dst = empty(src._shape, src._dtype, tensors[0].device)
-            DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), src._nbytes, kind=3)
-            aligned.append(dst)
-        else:
-            aligned.append(t)
-    tensors = aligned
     out_shape = joined_shape
     # Allocate on same device as first input tensor
     DeviceAllocator.set_device(tensors[0]._device_idx)
