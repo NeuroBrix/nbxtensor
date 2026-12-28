@@ -1161,7 +1161,8 @@ class Tensor(_TensorBase):
         ("metal:0") or the runtime's ordinal, as the device doors take it (`_device_index`). Returns a new device
         Tensor, or self when it is already there.
 
-        Handles host→device (kind=1 H2D) and device→device (kind=3 D2D).
+        Handles host→device (kind=1 H2D) and device→device: the one copy between two cards
+        (`device_transfer._copy_between_cards`), which reads a finished source and is over when this returns.
         A view whose elements do not tile one dense span (an expand view's
         stride-0 axis, or a narrow on an inner axis - a stacked expert
         slab's gate half) is materialised first: the copy is ONE memcpy of
@@ -1169,15 +1170,16 @@ class Tensor(_TensorBase):
         dense.
         """
         device_idx = _device_index(device, "to_device")
-        if self._device == 'cuda' and self._device_idx == device_idx:
-            return self
+        if self._device != 'cpu':
+            if self._device_idx == device_idx:
+                return self
+            from nbxtensor.memory.device_transfer import _copy_between_cards
+            return _copy_between_cards(self, device_idx)
         src = self if self.spans_densely() else self.contiguous()
         DeviceAllocator.set_device(device_idx)
         ptr = DeviceAllocator.alloc_device(src._nbytes)
         if src._nbytes > 0:
-            # kind: 1 = H2D if source is CPU, 3 = D2D if source is GPU.
-            kind = 1 if src._device == 'cpu' else 3
-            DeviceAllocator.memcpy(ptr, src.data_ptr(), src._nbytes, kind=kind)
+            DeviceAllocator.memcpy(ptr, src.data_ptr(), src._nbytes, kind=1)
         return Tensor(ptr, src._shape, src._strides, src._dtype,
                          'cuda', owns_data=True, device_idx=device_idx)
 
