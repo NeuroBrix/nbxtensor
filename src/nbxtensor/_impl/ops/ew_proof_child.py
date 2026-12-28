@@ -345,8 +345,9 @@ class _Worker:
     variant would put seconds times the variant count into a first launch) and holds NOTHING on the card while the
     parent runs: after every job it returns every block to the driver (`_release_device`), and it exits once no job
     came for IDLE_SECONDS, or as soon as an allocation of the parent lacks its room (`leave`). Started at a job when
-    none is alive (the first proof, after a fault killed it, after its idle exit). Requests and replies are JSON lines on its stdin / a duplicate of its stdout; its own prints go to
-    stderr, kept in a file so a fault's text can be read."""
+    none is alive (the first proof, after a fault killed it, after its idle exit). Requests and replies are JSON lines
+    on its stdin / a duplicate of its stdout; its own prints go to stderr, kept in a file so a fault's text can be
+    read."""
     started = 0                      # children started in this run (the record's measure)
 
     def __init__(self, idle: float = None):
