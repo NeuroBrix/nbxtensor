@@ -1122,16 +1122,18 @@ class Tensor(_TensorBase):
     @staticmethod
     def from_raw(ptr: int, shape: Tuple[int, ...], dtype: DType,
                  device: str = 'cuda', owns_data: bool = False,
-                 device_idx: int = 0, base=None) -> 'Tensor':
+                 device_idx: int = 0, base=None, is_view: bool = False) -> 'Tensor':
         """Wrap an existing raw pointer. For interop at boundaries.
 
         Args:
             base: Reference to the object owning the memory (prevents GC).
                   For torch.Tensor → Tensor conversion, pass the torch.Tensor
                   so it stays alive as long as the Tensor exists.
+            is_view: True when the pointer is a window on another tensor's storage (`Tensor.is_view`); False, the
+                  default, for memory the caller lays a tensor over: a weight in its arena, another library's array.
         """
         return Tensor(ptr, shape, contiguous_strides(shape), dtype, device,
-                         owns_data=owns_data, device_idx=device_idx, base=base)
+                         owns_data=owns_data, device_idx=device_idx, base=base, is_view=is_view)
 
     # ------------------------------------------------------------------
     # CPU form - zero3 weight offload and similar scenarios where
@@ -1954,8 +1956,9 @@ class Tensor(_TensorBase):
         """Whether this tensor is a window a tensor operation opened on another tensor's storage (`view`, `reshape`
         that copies nothing, a slice, `transpose`, `expand`, `view_as_real`...). A tensor that was allocated is none;
         neither is a weight a loader laid over memory its arena or its file owns, nor a second such tensor over the
-        same weight (a tie). A tensor wrapped over another Tensor's memory (`from_raw(..., base=<Tensor>)`) is one."""
-        return self._is_view or isinstance(self._base, Tensor)
+        same weight (a tie), even when that arena is itself a Tensor (a slab of bytes the weights are laid in): what
+        the tensor keeps alive says nothing of it, only what made it does."""
+        return self._is_view
 
     def storage_address(self) -> int:
         """The address the allocation this tensor views starts at (`data_ptr()` less the view's offset)."""

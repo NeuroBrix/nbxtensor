@@ -3001,7 +3001,7 @@ t.memory_layout() -> (address, device kind, device index, dtype, shape, strides)
 t.is_same_memory(other) -> bool   # the very same elements in the same order (two view objects of one layout); not an overlap test
 t.bits() -> Tensor                # the same bytes as the integer of the element width (uint8/int16/int32/int64); bool as itself
 t.same_bits(other) -> bool        # shape, dtype, device and every bit equal, compared on the device (+0.0 != -0.0, NaN == same NaN)
-t.is_view() -> bool               # a window a tensor operation opened on another tensor's storage; an allocated tensor, a loaded weight and a tie are none
+t.is_view() -> bool               # a window a tensor operation opened on another tensor's storage; an allocated tensor, a weight laid in an arena (a Tensor or not) and a tie are none
 t.storage_root() -> Tensor        # the allocation a view reads (its chain's root); a host tensor over numpy is its own root
 t.storage_address() -> int        # the address that allocation starts at (data_ptr() less the view's offset)
 t.shares_storage(other) -> bool   # one start address, or one root of the two view chains
@@ -3018,7 +3018,7 @@ the current device when none is given, float32 when no dtype is. `nbxtensor.inte
 
 ```python
 # nbxtensor.Tensor
-def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: bool = False, device_idx: int = 0, base=None) -> Tensor
+def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: bool = False, device_idx: int = 0, base=None, is_view: bool = False) -> Tensor
     # a Tensor over memory that already exists; `base` keeps its owner alive
 def from_numpy_as(arr, dtype, device=None) -> Tensor
     # `arr`'s VALUES at `dtype`; float64 narrowed to float32 on the host unless dtype is float64 (Metal misreads float64)

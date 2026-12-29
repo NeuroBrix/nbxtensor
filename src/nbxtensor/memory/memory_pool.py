@@ -110,8 +110,9 @@ def break_aliases(tensors, freed) -> int:
     """Before the tensors of `tensors` (a list or a dict) at the keys `freed` are freed, replace every other entry that
     is a view of one of their allocations by a copy in an allocation of its own, whether the view is contiguous or not;
     returns how many entries were replaced. Only a view is ever copied (`Tensor.is_view`): it is one of a freed tensor
-    by its chain's root (`Tensor.storage_root`), or, when what the weight keeps alive is no Tensor (the arena or the
-    file it was loaded into), by the address its storage starts at on its device. None entries, non-tensors, views of
+    by its chain's root (`Tensor.storage_root`), or, for a weight laid in an arena (a slab of bytes, itself a Tensor
+    or not, or the file it was loaded into), by the address its storage starts at on its device: such a weight frees
+    its own bytes, never the arena its neighbours lie in. None entries, non-tensors, views of
     kept tensors and a freed tensor held at a second key (that entry keeps it alive) are left alone; so is a tie, the
     second tensor a loader laid over the same weight: it is no view, and a copy would hold the weight twice. A card's
     copy is queued on that card, before whatever is written there next; a host copy is pinned as its view was."""
@@ -127,7 +128,9 @@ def break_aliases(tensors, freed) -> int:
         return t.device.kind, t.device.index, t.storage_address()
 
     held = {id(t) for t in going}
-    roots = {id(t.storage_root()) for t in going}
+    # the allocation a freed tensor stands for: its own when it is its root, its chain's when it is a view; a weight
+    # laid in a Tensor arena has that arena as its root and stands for its own bytes only (`starts`)
+    roots = {id(t.storage_root()) for t in going if t.is_view() or t.storage_root() is t}
     starts = {storage(t) for t in going if t.nbytes()}
     copied = 0
     for key, t in list(tensors.items() if isinstance(tensors, dict) else enumerate(tensors)):

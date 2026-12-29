@@ -190,8 +190,42 @@ def test_what_an_operation_opens_on_a_tensor_is_a_view_and_what_is_allocated_or_
         for kind, (view_of, _) in VIEWS.items():
             assert view_of(root).is_view(), kind
         assert root.t().t().is_view() and root[1].is_view() and root.unsqueeze(0).squeeze(0).is_view()
-    assert Tensor.from_raw(host.data_ptr(), (3, 4), host.nbx_dtype, "cpu", base=host).is_view()
+    assert Tensor.from_raw(host.data_ptr(), (3, 4), host.nbx_dtype, "cpu", base=host, is_view=True).is_view()
+    assert not Tensor.from_raw(host.data_ptr(), (3, 4), host.nbx_dtype, "cpu", base=host).is_view()   # laid, not opened
     assert not Tensor.empty_host((2, 2), DType.float32).is_view()
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("kind", sorted(VIEWS))
+def test_a_weight_laid_in_an_arena_that_is_a_tensor_frees_its_own_bytes_only(kind):
+    """The experts' arena is one Tensor of bytes and each weight is laid in it at its offset: the arena is the root of
+    every weight and of every view of one. Freeing a weight frees its bytes, not its neighbours'."""
+    view_of, expected_of = VIEWS[kind]
+    values = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    slab = Tensor.empty_host((96,), DType.uint8)
+    laid = [Tensor.from_raw(slab.data_ptr() + 48 * row, (3, 4), DType.float32, "cpu", base=slab) for row in (0, 1, 0)]
+    w0, w1, tie = laid
+    for w, row in ((w0, 0), (w1, 1)):
+        w.copy_(Tensor.from_numpy(values[row], device="cpu"))
+    assert not any(w.is_view() for w in laid) and all(w.storage_root() is slab for w in laid)
+    act, beside = view_of(w0), view_of(w1)
+    assert act.is_view() and beside.is_view() and beside.storage_root() is slab
+    store = {"w0": w0, "w1": w1, "tie": tie, "act": act, "beside": beside}
+    assert break_aliases(store, ["w0"]) == 1
+    assert store["w1"] is w1 and store["tie"] is tie and store["beside"] is beside and store["w0"] is w0
+    assert store["act"] is not act and not store["act"].is_view()
+    w0.copy_(Tensor.from_numpy(np.full((3, 4), -1.0, np.float32), device="cpu"))      # the freed bytes written over
+    assert np.array_equal(store["act"].numpy(), expected_of(values[0]))
+    assert np.array_equal(store["beside"].numpy(), expected_of(values[1]))
+
+
+@pytest.mark.cardless
+def test_the_whole_arena_freed_takes_every_view_in_it():
+    slab = Tensor.from_numpy(np.arange(24, dtype=np.float32), device="cpu")
+    w1 = Tensor.from_raw(slab.data_ptr() + 12 * slab.element_size(), (3, 4), DType.float32, "cpu", base=slab)
+    store = {"slab": slab, "view": slab.reshape(2, 12), "w1": w1, "beside": w1.t()}
+    assert break_aliases(store, ["slab"]) == 2                                         # the views; the laid weight is none
+    assert store["w1"] is w1 and store["view"].storage_root() is store["view"]
 
 
 @pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])
