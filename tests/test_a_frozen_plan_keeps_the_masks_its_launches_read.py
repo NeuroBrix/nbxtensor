@@ -171,7 +171,7 @@ def recording(monkeypatch):
 
 
 def _card(array):
-    return Tensor.from_numpy(array).to("cuda:0")
+    return Tensor.from_numpy(array)
 
 
 def _bytes(t):

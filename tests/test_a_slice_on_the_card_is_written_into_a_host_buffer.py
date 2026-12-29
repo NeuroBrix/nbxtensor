@@ -1,7 +1,7 @@
 """`copy_` and `__setitem__` from a device into host memory: right on any layout, in one copy into the buffer itself.
 
-`Tensor.to(<device>)` moves nothing (a built graph's `aten::to(device)` counts on it), so a copy that asked it to cross
-read a device address from the processor: a fault on a card, on Metal the bytes of a kernel still running."""
+A copy that did not cross read a device address from the processor: a fault on a card, on Metal the bytes of a kernel
+still running."""
 import numpy as np
 import pytest
 

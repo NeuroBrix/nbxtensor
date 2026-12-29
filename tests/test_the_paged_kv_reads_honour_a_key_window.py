@@ -79,7 +79,7 @@ def _gpu():
 
 
 def _dev(a):
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def _attend(q, k, v, positions, window, spans=()):

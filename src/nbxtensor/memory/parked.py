@@ -29,7 +29,7 @@ class ParkedTensor:
     _nbytes = 0
 
     def __init__(self, t: Any):
-        on_device = t._device == "cuda"
+        on_device = t._device != "cpu"
         self._host = t.to_host(pinned=on_device)
         self._device: Optional[int] = getattr(t, "_device_idx", 0) if on_device else None
         self.shape: Tuple[int, ...] = tuple(t.shape)

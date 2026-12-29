@@ -471,7 +471,7 @@ def test_copy_between_host_and_device_uses_h2d_and_d2h_never_d2d(two_cards, monk
     src_row = Tensor.from_numpy(np.arange(3, dtype=np.float32), device="cpu")
     dst_gpu.copy_(src_row)
     assert len(calls) == 1 and calls[0][3] == 1 and calls[0][2] == dst_gpu._nbytes, calls
-    # D2H: cpu <- gpu is one copy into the destination itself (`to("cpu")` moves nothing)
+    # D2H: cpu <- gpu is one copy into the destination itself
     calls.clear()
     dst_cpu = Tensor.from_numpy(np.zeros((2, 3), dtype=np.float32), device="cpu")
     src_gpu = _typed(2, 3, device="cuda:0")

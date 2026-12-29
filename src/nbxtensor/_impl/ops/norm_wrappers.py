@@ -706,7 +706,7 @@ def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
     x = x.contiguous()
     N, C = int(x.shape[0]), int(x.shape[1])
     HW = x.numel() // (N * C)
-    if mean._device != "cuda" or getattr(mean, "_device_idx", None) != getattr(x, "_device_idx", None):
+    if mean._device == "cpu" or getattr(mean, "_device_idx", None) != getattr(x, "_device_idx", None):
         mean, rstd = mean.to_device(x._device_idx), rstd.to_device(x._device_idx)
     y = _nt.empty_like(x)
     set_device(x)

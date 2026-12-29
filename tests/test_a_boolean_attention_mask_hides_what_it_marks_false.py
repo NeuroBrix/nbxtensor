@@ -38,7 +38,7 @@ def _has_gpu() -> bool:
 
 
 def _dev(a: np.ndarray) -> Tensor:
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def _torch_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:

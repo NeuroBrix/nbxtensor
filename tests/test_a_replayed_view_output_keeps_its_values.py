@@ -18,13 +18,13 @@ from nbxtensor.tensor import Tensor
 @pytest.fixture(autouse=True)
 def _card():
     try:
-        Tensor.from_numpy(np.zeros(1, dtype=np.float32)).to("cuda:0")
+        Tensor.from_numpy(np.zeros(1, dtype=np.float32))
     except Exception as e:                      # no card here
         pytest.skip(f"no accelerator: {e}")
 
 
 def _view():
-    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
+    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4))
     v = base.permute(1, 0, 2)                       # [3, 2, 4], not contiguous
     assert not v.is_contiguous()
     return base, v

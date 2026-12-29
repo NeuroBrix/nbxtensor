@@ -459,8 +459,8 @@ def test_tensor_to_non_blocking_with_stream(monkeypatch):
 
     cpu_t = Tensor(0x2000, (8,), (1,), DType.float32, "cpu", owns_data=False, pinned=True)
 
-    # Legacy `.to("cuda:0")` without non_blocking/stream preserves existing no-op contract.
-    assert cpu_t.to("cuda:0") is cpu_t
+    monkeypatch.setattr(DeviceAllocator, "device_count", staticmethod(lambda: 2))
+    monkeypatch.setattr("nbxtensor.backend.runtime.gpu_backend", lambda: "cuda")
 
     # Explicit non_blocking=True + stream dispatches async H2D copy on that stream.
     gpu_t = cpu_t.to("cuda:1", non_blocking=True, stream=s)

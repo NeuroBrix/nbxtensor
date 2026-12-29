@@ -1,7 +1,6 @@
 """`Tensor.from_numpy(arr, device=...)`: an array placed on a NAMED device selects that device first. Without the
-argument it lands on the current device - whatever a call before left current - and `.to("cuda:N")` moves nothing
-afterwards (it answers "already on device" whatever N), so `from_numpy(x).to(device=...)`, written in five places,
-was right only by the luck of the call before it (the reference GPU host reading the contract, 2026-11-10).
+argument it lands on the current device, whatever a call before left current: `from_numpy(x).to(device=...)` places the
+array twice when that is another one (and until `Tensor.to` moved, left it there: five uploads were written so).
 What this would do if the code were wrong: on a plan across two cards, a table or a block uploaded to the other card
 and read as its own - a wrong result with no error."""
 import numpy as np

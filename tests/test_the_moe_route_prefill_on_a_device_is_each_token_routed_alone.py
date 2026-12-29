@@ -41,7 +41,7 @@ def _accelerator():
 
 def _to_device(a, dt):
     from nbxtensor.tensor import Tensor
-    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(device="cuda:0").to(dt)
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to(dt)
 
 
 @pytest.mark.parametrize("dt", DTYPES, ids=["fp32", "fp16", "bf16"])

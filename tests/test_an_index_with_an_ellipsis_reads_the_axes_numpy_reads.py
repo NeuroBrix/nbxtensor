@@ -472,7 +472,7 @@ def test_an_asynchronous_move_to_no_known_device_is_refused(monkeypatch):
     class Elsewhere:
         type, index = "nowhere", 0
     forbid_the_device(monkeypatch)
-    with pytest.raises(ValueError, match="nowhere:0"):
+    with pytest.raises(ValueError, match="nowhere"):
         Tensor.from_numpy(np.ones(3, dtype=np.float32), device="cpu").to(Elsewhere(), non_blocking=True)
 
 

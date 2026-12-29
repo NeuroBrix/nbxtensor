@@ -5,8 +5,7 @@ Tensor transfer, shared by the compiled (TritonSequence) and op-by-op
 Pipeline-parallel placement shards a component's weights across GPUs (block N
 on cuda:i, block N+k on cuda:j). At a stage boundary the activation produced on
 the previous stage's device must be moved to the next stage's device before the
-op runs - `Tensor.to('cuda:N')` is intentionally a no-op (it only casts
-dtype), so the move is a real D2D `memcpy` here. R33-pure (DeviceAllocator +
+op runs: a D2D `memcpy`, here. R33-pure (DeviceAllocator +
 Tensor only; no torch). Extracted from `sequence.py:_transfer_tensor` /
 `_needs_move` so both modes share ONE implementation (R30 parity by
 construction). Model-agnostic.
@@ -26,7 +25,7 @@ disagreed on every non-trivial form of the Prism device string:
   - one naive copy (`int(s.split(":")[1])`) CRASHED with ValueError on any
     compound string.
 
-Canonical semantics here: the primary device is the FIRST CUDA ordinal named
+Canonical semantics here: the primary device is the FIRST device ordinal named, whatever its kind,
 in the string ("fgp:cuda:1,cuda:2" → 1, "cuda:2,cuda:3" → 2), a bare integer
 string is accepted as an ordinal, and anything unparseable (bare "cuda",
 "cpu") resolves to 0 - the behaviour every flow copy converged on for the
@@ -36,24 +35,26 @@ degenerate forms.
 import re
 from typing import List
 
+from nbxtensor.device import Device, _kinds
 from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 
-_CUDA_ORDINAL_RE = re.compile(r"cuda:(\d+)")
+#: an ordinal after any device kind, the makers' other names for one included ("mps", "rocm")
+_ORDINAL_RE = re.compile(rf"\b(?:{'|'.join([k for k in _kinds() if k != 'cpu'] + list(Device._KIND_ALIASES))}):(\d+)")
 
 
 def parse_device_idxs(device) -> List[int]:
-    """All CUDA ordinals named in a device string, in order of appearance.
+    """All device ordinals, of any kind, named in a device string, in order of appearance.
 
-    Handles every Prism device-string form: "cuda:2" → [2],
+    Handles every Prism device-string form: "cuda:2" → [2], "zero3:hip:1" → [1],
     "fgp:cuda:0,cuda:1" → [0, 1], "tp:cuda:2,cuda:3" → [2, 3],
     "cuda" / "cpu" / None → [].
     """
-    return [int(m) for m in _CUDA_ORDINAL_RE.findall(str(device))]
+    return [int(m) for m in _ORDINAL_RE.findall(str(device))]
 
 
 def parse_device_idx(device) -> int:
-    """Primary (FIRST) CUDA ordinal of a Prism device string.
+    """Primary (FIRST) device ordinal of a Prism device string.
 
     "cuda:2" → 2, "fgp:cuda:1,cuda:2" → 1, "cuda:2,cuda:3" → 2, "3" → 3,
     "cuda" / "cpu" / unparseable → 0. Never raises - the flow handlers feed
@@ -70,10 +71,10 @@ def parse_device_idx(device) -> int:
 
 
 def needs_move(t: Tensor, target_dev: int) -> bool:
-    """True iff `t` must be transferred to land on cuda:target_dev.
+    """True iff `t` must be transferred to land on card target_dev.
 
     1. CPU source (zero3 offload) → must H2D (even if `_device_idx` is 0).
-    2. Different CUDA device → must D2D.
+    2. Another card → must D2D.
     3. Already on target → no-op.
     """
     if getattr(t, "_device", "cuda") == "cpu":
@@ -113,7 +114,7 @@ def _copy_between_cards(tensor: Tensor, target_dev: int) -> Tensor:
 
 
 def transfer_tensor(tensor: Tensor, target_dev: int) -> Tensor:
-    """Copy a Tensor to cuda:target_dev, preserving shape/strides/dtype.
+    """Copy a Tensor to card target_dev, preserving shape/strides/dtype.
 
     kind=1 (H2D) for a CPU source (zero3), kind=3 (D2D) for a cross-GPU move, which `_copy_between_cards` makes: it
     waits for the source card before the copy and for the target card after it.

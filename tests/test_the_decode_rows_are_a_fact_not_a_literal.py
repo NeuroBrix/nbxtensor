@@ -75,5 +75,5 @@ def test_the_wrapper_obeys_the_fact(record):
     rng = np.random.default_rng(1963)
     a_np = rng.standard_normal((B, M, K)).astype(np.float16)
     b_np = rng.standard_normal((B, K, N)).astype(np.float16)
-    a, b = (Tensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
+    a, b = (Tensor.from_numpy(x) for x in (a_np, b_np))
     assert W.bmm(a, b).nbx_dtype == F32

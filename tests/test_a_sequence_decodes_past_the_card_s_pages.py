@@ -16,7 +16,7 @@ LAYERS, HK, H, D, PT = 2, 2, 8, 64, 64
 
 
 def _dev(a):
-    return Tensor.from_numpy(a).to(device="cuda:0")
+    return Tensor.from_numpy(a)
 
 
 def _cache(card_pages, budget=1 << 30):
@@ -183,7 +183,7 @@ def test_a_chunk_reads_the_spilled_positions_through_the_card_in_blocks_no_large
 
 
 def test_every_upload_of_a_spilled_chunk_selects_the_query_s_device_first(monkeypatch):
-    """`Tensor.from_numpy` lands on the CURRENT device and `.to("cuda:N")` moves nothing: a spilled chunk's uploads
+    """`Tensor.from_numpy` lands on the CURRENT device: a spilled chunk's uploads
     (its blocks, their masks, its merged result) select the query's device themselves instead of trusting whatever a
     call before them left current (found by the reference GPU host reading the contract, 2026-11-10). What this would do if the code
     were wrong: on a cache whose layers live on two cards, a block uploaded to the other card and read as the query's."""

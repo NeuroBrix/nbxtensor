@@ -250,7 +250,7 @@ def _live():
 
 
 def _dev(a):
-    return Tensor.from_numpy(a).to(device="cuda:0")
+    return Tensor.from_numpy(a)
 
 
 def _run(cache, seed, prompt, steps, widths=WIDTHS):
