@@ -2504,8 +2504,12 @@ DeviceAllocator.register_idle_reclaimer(reclaim) -> None  # reclaim(dev) -> byte
 measure(run, device_idx) -> (slab_bytes, {other card: slab_bytes}, live_peak)   # run() under the watermark counter
 room_for(dev, slab_bytes, verify_bytes) -> (fits, free)   # cached memory given back, then whether both fit
 slabs(slab_bytes, device_idx, others) -> (SlabAllocator, {card: SlabAllocator})  # nothing held on a failure
-record(run, slab, others) -> (actions, exception or None, broken reason or None)  # run() recorded into the slabs
-retire(plan) -> None                         # a rejected plan's slabs and captured graph released
+record(run, slab, others, arena=None, input_slots=()) -> (actions, exception or None, broken reason or None)
+                                             # run() recorded into the slabs; with `arena`, the tensors of `input_slots`
+                                             # replaced by private copies outside the slabs, so that a replay never
+                                             # writes into the caller's own (put back when the recording fails or breaks)
+retire(plan) -> None                         # a rejected plan's slabs, captured graph, frozen inputs and arena view
+                                             # released: it is not replayed again
 head_values(t, nbytes=64) -> numpy float16   # a diagnostic's look at a buffer's first bytes
 values_sha256(t) -> str                      # sha256 of a tensor's shape and logical values (a verify's comparison)
 carved_from(t, slab) -> bool                 # whether t's memory starts inside the slab
