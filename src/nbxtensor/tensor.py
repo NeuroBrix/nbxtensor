@@ -443,13 +443,13 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
             tuple(s * 2 for s in src._strides) + (1,),
             _fdt, src._device, src._offset * 2,
             device_idx=src._device_idx,
-            base=src._base if src._base is not None else src, pinned=src._pinned)
+            base=src._base if src._base is not None else src, is_view=True, pinned=src._pinned)
         _fdst_shape = tuple(dst._shape) + (2,)
         _fdst = Tensor(
             dst._data_ptr, _fdst_shape, contiguous_strides(_fdst_shape),
             _fdt, dst._device, dst._offset * 2,
             device_idx=dst._device_idx,
-            base=dst._base if dst._base is not None else dst, pinned=dst._pinned)
+            base=dst._base if dst._base is not None else dst, is_view=True, pinned=dst._pinned)
         _strided_copy(_fsrc, _fdst)
         return
 
@@ -627,7 +627,7 @@ def _halves(t: 'Tensor') -> list:
     """The real and the imaginary parts of a complex `t`, each a strided view of its memory."""
     part = DType.float64 if t._dtype == DType.complex128 else DType.float32
     return [Tensor(t._data_ptr, t._shape, tuple(s * 2 for s in t._strides), part, t._device, t._offset * 2 + half,
-                   device_idx=t._device_idx, base=t._base if t._base is not None else t, pinned=t._pinned)
+                   device_idx=t._device_idx, base=t._base if t._base is not None else t, is_view=True, pinned=t._pinned)
             for half in (0, 1)]
 
 
@@ -782,7 +782,7 @@ class Tensor(_TensorBase):
     def __init__(self, data_ptr: int, shape: Tuple[int, ...],
                  strides: Tuple[int, ...], dtype: DType,
                  device: str = 'cuda', offset: int = 0, owns_data: bool = False,
-                 device_idx: int = 0, base=None, pinned: bool = False):
+                 device_idx: int = 0, base=None, pinned: bool = False, is_view: bool = False):
         self._data_ptr = data_ptr
         self._shape = tuple(shape)
         self._strides = tuple(strides)
@@ -794,6 +794,9 @@ class Tensor(_TensorBase):
         # read before anything here can raise: a tensor that owns its storage must reach the free in __del__
         self._generation = DeviceAllocator._device_generation.get(device_idx, 0) if owns_data else 0
         self._base = base  # keep parent alive to prevent use-after-free on views
+        # a window a tensor operation opened on another tensor's storage; a tensor a loader laid over an arena's or a
+        # file's memory keeps that owner as `_base` and is no view (`memory_pool.break_aliases` tells a tie from a view)
+        self._is_view = is_view
         self._pinned = pinned
         self._numel = math.prod(shape) if shape else 1
         # C6b: element size cached once - shape/strides/dtype are fixed at
@@ -932,7 +935,7 @@ class Tensor(_TensorBase):
         return Tensor(x._data_ptr, new_shape, contiguous_strides(new_shape),
                          fdt, x._device, x._offset * 2,
                          device_idx=x._device_idx,
-                         base=x._base if x._base is not None else x, pinned=x._pinned)
+                         base=x._base if x._base is not None else x, is_view=True, pinned=x._pinned)
 
     def view_as_complex(self) -> 'Tensor':
         """float [..,N,2] → complex [..,N] (interleaved real/imag).
@@ -956,7 +959,7 @@ class Tensor(_TensorBase):
         return Tensor(x._data_ptr, new_shape, contiguous_strides(new_shape),
                          cdt, x._device, x._offset // 2,
                          device_idx=x._device_idx,
-                         base=x._base if x._base is not None else x, pinned=x._pinned)
+                         base=x._base if x._base is not None else x, is_view=True, pinned=x._pinned)
 
     @property
     def real(self) -> 'Tensor':
@@ -1455,7 +1458,7 @@ class Tensor(_TensorBase):
         return Tensor(self._data_ptr, new_shape, new_strides,
                          self._dtype, self._device, self._offset,
                          device_idx=self._device_idx,
-                         base=self._base if self._base is not None else self,
+                         base=self._base if self._base is not None else self, is_view=True,
                          pinned=self._pinned)
 
     def unsqueeze(self, dim: int) -> 'Tensor':
@@ -1466,7 +1469,7 @@ class Tensor(_TensorBase):
         new_shape.insert(dim, 1)
         new_strides.insert(dim, stride_val)
         return Tensor(self._data_ptr, tuple(new_shape), tuple(new_strides),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def squeeze(self, dim=None) -> 'Tensor':
         if dim is not None:
@@ -1484,7 +1487,7 @@ class Tensor(_TensorBase):
                     s.append(sz)
                     st.append(sr)
         return Tensor(self._data_ptr, tuple(s), tuple(st),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def permute(self, *dims) -> 'Tensor':
         if len(dims) == 1 and isinstance(dims[0], (list, tuple)):
@@ -1492,7 +1495,7 @@ class Tensor(_TensorBase):
         return Tensor(self._data_ptr,
                          tuple(self._shape[d] for d in dims),
                          tuple(self._strides[d] for d in dims),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def transpose(self, dim0: int, dim1: int) -> 'Tensor':
         dim0, dim1 = dim0 % self.ndim, dim1 % self.ndim
@@ -1501,7 +1504,7 @@ class Tensor(_TensorBase):
         s[dim0], s[dim1] = s[dim1], s[dim0]
         st[dim0], st[dim1] = st[dim1], st[dim0]
         return Tensor(self._data_ptr, tuple(s), tuple(st),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def t(self) -> 'Tensor':
         if self.ndim < 2:
@@ -1517,7 +1520,7 @@ class Tensor(_TensorBase):
             shape = tuple(shape[0])
         new_s, new_st = broadcast_strides(self._shape, self._strides, shape)
         return Tensor(self._data_ptr, new_s, new_st,
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def expand_as(self, other) -> 'Tensor':
         return self.expand(*other._shape if isinstance(other, Tensor) else other.shape)
@@ -1552,7 +1555,7 @@ class Tensor(_TensorBase):
         s[dim] = length
         new_off = self._offset + start * self._strides[dim]
         return Tensor(self._data_ptr, tuple(s), self._strides,
-                         self._dtype, self._device, new_off, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, new_off, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def select(self, dim: int, index: int) -> 'Tensor':
         dim = dim % self.ndim
@@ -1578,7 +1581,7 @@ class Tensor(_TensorBase):
         s.pop(dim)
         st.pop(dim)
         return Tensor(self._data_ptr, tuple(s), tuple(st),
-                         self._dtype, self._device, new_off, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, new_off, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1) -> 'Tensor':
         start_dim = start_dim % self.ndim
@@ -1675,12 +1678,12 @@ class Tensor(_TensorBase):
         st[dimension] = self._strides[dimension] * step
         st.append(self._strides[dimension])
         return Tensor(self._data_ptr, tuple(s), tuple(st),
-                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, self._offset, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def as_strided(self, size, stride, storage_offset=None) -> 'Tensor':
         off = storage_offset if storage_offset is not None else self._offset
         return Tensor(self._data_ptr, tuple(size), tuple(stride),
-                         self._dtype, self._device, off, device_idx=self._device_idx, base=self._base if self._base is not None else self, pinned=self._pinned)
+                         self._dtype, self._device, off, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def view_as(self, other) -> 'Tensor':
         s = other._shape if isinstance(other, Tensor) else other.shape
@@ -1703,7 +1706,7 @@ class Tensor(_TensorBase):
             self._data_ptr, self._shape, self._strides,
             self._dtype, self._device, self._offset,
             device_idx=self._device_idx,
-            base=self._base if self._base is not None else self,
+            base=self._base if self._base is not None else self, is_view=True,
             pinned=self._pinned,
         )
 
@@ -1909,7 +1912,7 @@ class Tensor(_TensorBase):
             raise TypeError(f"no integer is {self._elem_size} bytes wide: a {self._dtype.name}'s bits cannot be read")
         return Tensor(self._data_ptr, self._shape, self._strides, _BITS_OF_WIDTH[self._elem_size], self._device,
                          self._offset, device_idx=self._device_idx,
-                         base=self._base if self._base is not None else self)
+                         base=self._base if self._base is not None else self, is_view=True)
 
     def same_bits(self, other: 'Tensor') -> bool:
         """Whether `other` holds the very bits `self` does: same shape, dtype and device, and every element bit for
@@ -1946,6 +1949,13 @@ class Tensor(_TensorBase):
         base that is not a Tensor (the numpy array a host tensor keeps alive) is no device allocation: the tensor
         is its own root."""
         return self._base if isinstance(self._base, Tensor) else self
+
+    def is_view(self) -> bool:
+        """Whether this tensor is a window a tensor operation opened on another tensor's storage (`view`, `reshape`
+        that copies nothing, a slice, `transpose`, `expand`, `view_as_real`...). A tensor that was allocated is none;
+        neither is a weight a loader laid over memory its arena or its file owns, nor a second such tensor over the
+        same weight (a tie). A tensor wrapped over another Tensor's memory (`from_raw(..., base=<Tensor>)`) is one."""
+        return self._is_view or isinstance(self._base, Tensor)
 
     def storage_address(self) -> int:
         """The address the allocation this tensor views starts at (`data_ptr()` less the view's offset)."""
@@ -2035,14 +2045,14 @@ class Tensor(_TensorBase):
                     src._data_ptr, _src_shape2, contiguous_strides(_src_shape2),
                     _fdt, src._device, src._offset * 2,
                     device_idx=src._device_idx,
-                    base=src._base if src._base is not None else src,
+                    base=src._base if src._base is not None else src, is_view=True,
                     pinned=src._pinned)
                 _fdst = Tensor(
                     self._data_ptr, tuple(self._shape) + (2,),
                     tuple(s * 2 for s in self._strides) + (1,),
                     _fdt, self._device, self._offset * 2,
                     device_idx=self._device_idx,
-                    base=self._base if self._base is not None else self,
+                    base=self._base if self._base is not None else self, is_view=True,
                     pinned=self._pinned)
                 _strided_scatter(_fsrc, _fdst)
             else:

@@ -166,14 +166,32 @@ def test_a_tied_weight_on_a_card_is_the_weight_held_again():
 
 
 @pytest.mark.cardless
-def test_a_weight_of_another_shape_at_the_same_address_is_no_tie():
-    """Only a weight equal to the last field is the freed one held again: the same rows read as (4, 3) are a view."""
-    arena = _Arena(Tensor.from_numpy(np.arange(24, dtype=np.float32).reshape(2, 12), device="cpu"))
+@pytest.mark.parametrize("view_of", [lambda w: w.view(3, 4), lambda w: w.reshape(3, 4), lambda w: w[:]])
+def test_a_view_laid_exactly_as_the_weight_is_a_view_and_is_copied(view_of):
+    """Same owner, address, shape, strides and dtype as the freed weight: nothing read off the tensor tells this view
+    from a tie. What made it does: a tensor operation, not the loader."""
+    values = np.arange(24, dtype=np.float32).reshape(2, 12)
+    arena = _Arena(Tensor.from_numpy(values, device="cpu"))
     w = arena.weight(0)
-    other_shape = Tensor(w.data_ptr(), (4, 3), (3, 1), w.nbx_dtype, "cpu", owns_data=False, device_idx=0, base=arena)
-    store = [w, other_shape]
-    assert break_aliases(store, [0]) == 1 and store[1] is not other_shape
-    assert np.array_equal(store[1].numpy(), np.arange(12, dtype=np.float32).reshape(4, 3))
+    act = view_of(w)
+    assert act is not w and act.is_view() and not w.is_view() and act.storage_root() is act
+    assert (act.storage_address(), tuple(act.shape)) == (w.storage_address(), tuple(w.shape))
+    store = [w, act]
+    assert break_aliases(store, [0]) == 1 and store[1] is not act and not store[1].shares_storage(w)
+    assert not store[1].is_view() and np.array_equal(store[1].numpy(), values[0].reshape(3, 4))
+
+
+@pytest.mark.cardless
+def test_what_an_operation_opens_on_a_tensor_is_a_view_and_what_is_allocated_or_loaded_is_none():
+    host = Tensor.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4), device="cpu")
+    loaded = _Arena(Tensor.from_numpy(np.zeros((1, 12), np.float32), device="cpu")).weight(0)
+    for root in (host, loaded):
+        assert not root.is_view()
+        for kind, (view_of, _) in VIEWS.items():
+            assert view_of(root).is_view(), kind
+        assert root.t().t().is_view() and root[1].is_view() and root.unsqueeze(0).squeeze(0).is_view()
+    assert Tensor.from_raw(host.data_ptr(), (3, 4), host.nbx_dtype, "cpu", base=host).is_view()
+    assert not Tensor.empty_host((2, 2), DType.float32).is_view()
 
 
 @pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])

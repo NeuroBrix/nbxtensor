@@ -109,13 +109,12 @@ def _join_arenas(held: dict, loaded: dict) -> dict:
 def break_aliases(tensors, freed) -> int:
     """Before the tensors of `tensors` (a list or a dict) at the keys `freed` are freed, replace every other entry that
     is a view of one of their allocations by a copy in an allocation of its own, whether the view is contiguous or not;
-    returns how many entries were replaced. A view is known by its chain's root (`Tensor.storage_root`), or, when what
-    a weight keeps alive is no Tensor (the arena or the file it was loaded into), by the address its storage starts at
-    on its device. None entries, non-tensors, tensors that view nothing and a freed tensor held at a second key (that
-    entry keeps it alive) are left alone; so is a tied weight, another Tensor object the loader made over the same
-    weight: the same owner, address, shape, strides and dtype, it is that weight held at a second key and no view of
-    it. A card's copy is queued on that card, before whatever is written there next; a host copy is pinned as its view
-    was."""
+    returns how many entries were replaced. Only a view is ever copied (`Tensor.is_view`): it is one of a freed tensor
+    by its chain's root (`Tensor.storage_root`), or, when what the weight keeps alive is no Tensor (the arena or the
+    file it was loaded into), by the address its storage starts at on its device. None entries, non-tensors, views of
+    kept tensors and a freed tensor held at a second key (that entry keeps it alive) are left alone; so is a tie, the
+    second tensor a loader laid over the same weight: it is no view, and a copy would hold the weight twice. A card's
+    copy is queued on that card, before whatever is written there next; a host copy is pinned as its view was."""
     from nbxtensor.tensor import Tensor
     freed = set(freed)
     get = tensors.get if isinstance(tensors, dict) else tensors.__getitem__
@@ -127,22 +126,14 @@ def break_aliases(tensors, freed) -> int:
         """Where the storage of `t` starts: its device and the address there."""
         return t.device.kind, t.device.index, t.storage_address()
 
-    def weight(t):
-        """What a weight whose owner is no Tensor is, to the last field: a second object equal in all of it is a tie."""
-        return id(t._base), storage(t), tuple(t.shape), tuple(t._strides), t._offset, t.nbx_dtype
-
     held = {id(t) for t in going}
-    tied = {weight(t) for t in going if t._base is not None and t.storage_root() is t}
     roots = {id(t.storage_root()) for t in going}
     starts = {storage(t) for t in going if t.nbytes()}
     copied = 0
     for key, t in list(tensors.items() if isinstance(tensors, dict) else enumerate(tensors)):
-        if key in freed or not isinstance(t, Tensor) or id(t) in held:
+        if key in freed or not isinstance(t, Tensor) or id(t) in held or not t.is_view():
             continue
-        root = t.storage_root()
-        if root is t and t._base is not None and weight(t) in tied:
-            continue
-        if (root is not t and id(root) in roots) or (t.nbytes() and storage(t) in starts):
+        if id(t.storage_root()) in roots or (t.nbytes() and storage(t) in starts):
             if t.device.kind == "cpu":
                 own = Tensor.empty_host(tuple(t.shape), t.nbx_dtype, pinned=t.is_pinned).copy_(t)
             else:

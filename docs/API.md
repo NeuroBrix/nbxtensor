@@ -2993,7 +2993,7 @@ Read-only metadata, all of it plain data:
 ```python
 # nbxtensor
 class Tensor(data_ptr: int, shape, strides, dtype: DType, device: str='cuda', offset: int=0, owns_data: bool=False,
-             device_idx: int=0, base=None, pinned: bool=False)   # strides and offset in elements
+             device_idx: int=0, base=None, pinned: bool=False, is_view: bool=False)   # strides and offset in elements; is_view: what a tensor operation opens on another's storage
 t.shape: tuple[int, ...]     t.strides: tuple[int, ...]    t.offset: int        # elements
 t.dtype: DType               t.device: Device              t.itemsize: int
 t.numel: int                 t.nbytes: int                 t.is_contiguous: bool
@@ -3001,6 +3001,7 @@ t.memory_layout() -> (address, device kind, device index, dtype, shape, strides)
 t.is_same_memory(other) -> bool   # the very same elements in the same order (two view objects of one layout); not an overlap test
 t.bits() -> Tensor                # the same bytes as the integer of the element width (uint8/int16/int32/int64); bool as itself
 t.same_bits(other) -> bool        # shape, dtype, device and every bit equal, compared on the device (+0.0 != -0.0, NaN == same NaN)
+t.is_view() -> bool               # a window a tensor operation opened on another tensor's storage; an allocated tensor, a loaded weight and a tie are none
 t.storage_root() -> Tensor        # the allocation a view reads (its chain's root); a host tensor over numpy is its own root
 t.storage_address() -> int        # the address that allocation starts at (data_ptr() less the view's offset)
 t.shares_storage(other) -> bool   # one start address, or one root of the two view chains
