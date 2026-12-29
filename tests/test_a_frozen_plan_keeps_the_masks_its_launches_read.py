@@ -36,8 +36,8 @@ def _tensor(*shape):
 @pytest.fixture
 def caches(monkeypatch):
     """The library's caches, empty and this test's own."""
-    monkeypatch.setattr(ew, "_zero_bias_cache", {})
-    monkeypatch.setattr(ew, "_causal_bias_cache", {})
+    monkeypatch.setattr(ew, "_zero_bias_cache", OrderedDict())
+    monkeypatch.setattr(ew, "_causal_bias_cache", OrderedDict())
     monkeypatch.setattr(PT, "_ptr_cache", OrderedDict())
     return SimpleNamespace(zero=ew._zero_bias_cache, causal=ew._causal_bias_cache, tables=PT._ptr_cache)
 
