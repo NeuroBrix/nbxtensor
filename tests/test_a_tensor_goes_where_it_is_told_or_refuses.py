@@ -198,6 +198,33 @@ def test_a_value_wider_than_the_host_tensor_is_refused(cards, write):
         write(Tensor.empty_host((3, 4), DType.float32), _on(0, _values((2, 4))))
 
 
+@pytest.mark.cardless
+@pytest.mark.parametrize("write", [_copy, _setitem])
+@pytest.mark.parametrize("shape", [(4, 3), (2, 6), (12,), (3, 4, 1)])
+def test_a_card_value_of_a_shape_that_does_not_broadcast_moves_nothing(cards, write, shape):
+    """As many elements as the host tensor has, in another shape: laid out one after the other they would fit, and
+    land in the wrong places. Refused before any door is asked, the host tensor as it was."""
+    src = _on(0, _values(shape))
+    dst = Tensor.empty_host((3, 4), DType.float32)
+    dst.fill_(9.0)
+    cards.calls.clear()
+    with pytest.raises((ValueError, RuntimeError)):
+        write(dst, src)
+    assert cards.calls == [] and (dst.numpy() == 9.0).all()
+
+
+@pytest.mark.cardless
+@pytest.mark.parametrize("target, numpy_type", [(DType.complex64, np.complex64), (DType.complex128, np.complex128)])
+@pytest.mark.parametrize("source", [DType.float32, DType.float16, DType.int32])
+def test_a_real_host_tensor_becomes_complex_with_no_imaginary_part(source, target, numpy_type):
+    """A real element is the pair (itself, 0): the reals laid one after the other would be read two by two."""
+    values = _values()
+    out = Tensor.from_numpy(values, device="cpu").to(source).to(target)
+    assert out.nbx_dtype == target and out.device.kind == "cpu" and tuple(out.shape) == values.shape
+    got = out.numpy()
+    assert got.dtype == numpy_type and np.array_equal(got, values.astype(numpy_type)) and not got.imag.any()
+
+
 @pytest.mark.parametrize("write", [_copy, _setitem])
 def test_a_copy_on_one_card_is_asked_with_that_card_current(cards, write):
     src, dst = _on(1), _on(1, np.zeros((2, 3), np.float32))

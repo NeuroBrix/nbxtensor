@@ -108,8 +108,10 @@ class _Arena:
     def weight(self, row):
         """The block's row `row` as a loader places a weight: its own address, this object as its base."""
         b, n = self.block, self.block.shape[1]
-        return Tensor(b.data_ptr() + row * n * b.element_size(), (3, 4), (4, 1), b.nbx_dtype, "cuda", owns_data=False,
-                      device_idx=b.device.index, base=self)
+        on_host = b.device.kind == "cpu"
+        return Tensor(b.data_ptr() + row * n * b.element_size(), (3, 4), (4, 1), b.nbx_dtype,
+                      "cpu" if on_host else "cuda", owns_data=False, device_idx=0 if on_host else b.device.index,
+                      base=self)
 
 
 @pytest.mark.parametrize("kind", sorted(VIEWS))
@@ -134,6 +136,44 @@ def test_a_weight_held_at_a_second_key_stays_shared():
     for held in (w, _Arena(Tensor.from_numpy(np.zeros((1, 12), np.float32), device=0)).weight(0)):
         store = [held, held]
         assert break_aliases(store, [0]) == 0 and store[1] is held
+
+
+def _a_tied_weight_stays_and_a_view_beside_it_is_copied(place):
+    """A tie is a second Tensor the loader made over one weight: the weight held again. Copying it would spend the
+    weight's memory a second time; the view of the freed weight beside it is still copied out."""
+    values = np.arange(24, dtype=np.float32).reshape(2, 12)
+    arena = _Arena(Tensor.from_numpy(values, device=place))
+    w, tie = arena.weight(0), arena.weight(0)
+    assert tie is not w and tie.storage_address() == w.storage_address() and tie.storage_root() is tie
+    pair = [w, tie]
+    assert break_aliases(pair, [0]) == 0 and pair[1] is tie
+    other, act = arena.weight(1), w.unsqueeze(0)
+    store = {"w": w, "tie": tie, "act": act, "other": other}
+    assert break_aliases(store, ["w"]) == 1
+    assert store["w"] is w and store["tie"] is tie and store["other"] is other
+    assert store["act"] is not act and not store["act"].shares_storage(w)
+    assert np.array_equal(store["act"].numpy(), values[0].reshape(1, 3, 4))
+
+
+@pytest.mark.cardless
+def test_a_tied_weight_on_the_host_is_the_weight_held_again():
+    _a_tied_weight_stays_and_a_view_beside_it_is_copied("cpu")
+
+
+def test_a_tied_weight_on_a_card_is_the_weight_held_again():
+    _accelerator()
+    _a_tied_weight_stays_and_a_view_beside_it_is_copied(0)
+
+
+@pytest.mark.cardless
+def test_a_weight_of_another_shape_at_the_same_address_is_no_tie():
+    """Only a weight equal to the last field is the freed one held again: the same rows read as (4, 3) are a view."""
+    arena = _Arena(Tensor.from_numpy(np.arange(24, dtype=np.float32).reshape(2, 12), device="cpu"))
+    w = arena.weight(0)
+    other_shape = Tensor(w.data_ptr(), (4, 3), (3, 1), w.nbx_dtype, "cpu", owns_data=False, device_idx=0, base=arena)
+    store = [w, other_shape]
+    assert break_aliases(store, [0]) == 1 and store[1] is not other_shape
+    assert np.array_equal(store[1].numpy(), np.arange(12, dtype=np.float32).reshape(4, 3))
 
 
 @pytest.mark.parametrize("kind", ["unsqueeze", "transpose"])
