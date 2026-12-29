@@ -23,6 +23,7 @@ from nbxtensor._impl.ops.paged_decode_attn import (
 )
 from nbxtensor._impl.ops.paged_kv_fp8 import (
     dequantize_fp8_numpy,
+    quantize_fp8_numpy,
     paged_decode_attn_split_quant_fp8_kernel,
     paged_kv_append_quant_fp8_kernel,
     paged_kv_append_step_quant_fp8_kernel,
@@ -733,21 +734,47 @@ def paged_kv_gather_quant(
     return out
 
 
+# the two values an int4 byte holds, the low nibble first
+_NIBBLES = np.stack([np.arange(256) & 15, np.arange(256) >> 4], axis=-1).astype(np.float32)
+
+
+def quantize_pages_numpy(x: np.ndarray, kv_quant: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray | None]":
+    """The host twin of the append kernels, by their own formulas: float values `[..., D]` -> (codes `[..., D stored]`,
+    scales `[...]` float32, zero points `[...]` float32 for `int4_asymmetric`, else None)."""
+    x = np.asarray(x, np.float32)
+    if kv_quant == "int8":
+        scale = np.maximum(np.abs(x).max(axis=-1) / np.float32(127.0), np.float32(1e-8))
+        q = np.floor(x / scale[..., None] + np.float32(0.5))
+        return np.clip(q, -127, 127, out=q).astype(np.int8), scale, None
+    if kv_quant == "fp8":
+        return (*quantize_fp8_numpy(x), None)
+    if kv_quant == "int4_asymmetric":
+        low, high = np.minimum(x.min(axis=-1), np.float32(0)), np.maximum(x.max(axis=-1), np.float32(0))
+        scale = np.maximum((high - low) / np.float32(15.0), np.float32(1e-8))
+        zp = np.clip(np.floor(-low / scale + np.float32(0.5)), 0, 15).astype(np.float32)
+        q = np.floor(x / scale[..., None] + zp[..., None] + np.float32(0.5))
+        q = np.clip(q, 0, 15, out=q).astype(np.uint8)
+        return q[..., 0::2] | (q[..., 1::2] << 4), scale, zp
+    raise ValueError(f"ZERO FALLBACK: unsupported kv_quant {kv_quant!r} in quantize_pages_numpy")
+
+
 def dequantize_pages_numpy(
     pool_np: np.ndarray, scale_np: np.ndarray, zp_np: np.ndarray | None,
     kv_quant: str, out_dtype: DType,
 ) -> np.ndarray:
-    """CPU numpy dequantization for `_spill` moving oldest quantized pages to `HostSpill`."""
+    """The host twin of the gather kernels: codes `[..., D stored]`, scales and zero points `[...]` -> `[..., D]`
+    float16 or float32. What a slice takes beside its result is the codes' own size at most."""
     dt = np.float16 if out_dtype == DType.float16 else np.float32
     if kv_quant == "int8":
-        return (pool_np.astype(np.float32) * scale_np[..., None]).astype(dt)
+        x = pool_np.astype(np.float32)
+        x *= scale_np[..., None]
+        return x.astype(dt, copy=False)
     if kv_quant == "fp8":
         return dequantize_fp8_numpy(pool_np, scale_np, dt)
     if kv_quant == "int4_asymmetric":
-        pk = pool_np.astype(np.int32)
-        lo = (pk & 15).astype(np.float32)
-        hi = ((pk >> 4) & 15).astype(np.float32)
-        unpacked = np.stack([lo, hi], axis=-1).reshape(*pk.shape[:-1], pk.shape[-1] * 2)
-        zp = zp_np[..., None] if zp_np is not None else 0.0
-        return ((unpacked - zp) * scale_np[..., None]).astype(dt)
+        x = _NIBBLES[pool_np].reshape(*pool_np.shape[:-1], pool_np.shape[-1] * 2)
+        if zp_np is not None:
+            x -= zp_np[..., None]
+        x *= scale_np[..., None]
+        return x.astype(dt, copy=False)
     raise ValueError(f"ZERO FALLBACK: unsupported kv_quant {kv_quant!r} in dequantize_pages_numpy")

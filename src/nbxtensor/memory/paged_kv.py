@@ -27,7 +27,7 @@ import numpy as np
 
 from nbxtensor.memory.pages import PagePool, PageTable, block_table as _block_table, key_window
 from nbxtensor.tensor import Tensor
-from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
+from nbxtensor.dtype.convert import bf16_bits_to_f32
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.deferred_frees import sync_devices_of
@@ -75,13 +75,6 @@ class KeyRotation:
         x, y = out[..., x_at].copy(), out[..., y_at].copy()
         out[..., x_at], out[..., y_at] = x * cos - y * sin, y * cos + x * sin
         return out
-
-
-def _rounded(x: np.ndarray, dtype) -> np.ndarray:
-    """Float32 values at the precision of `dtype`, still float32: what a card's pool of that dtype would hold."""
-    if dtype == DType.float16:
-        return x.astype(np.float16).astype(np.float32)
-    return bf16_bits_to_f32(f32_to_bf16_bits(x)) if dtype == DType.bfloat16 else x
 
 
 class PagedKVCache:
@@ -340,7 +333,8 @@ class PagedKVCache:
             self._published_pages = len(self.tables[0].pages)
 
     def _spill(self, pages: int) -> None:
-        """Move each sequence's `pages` oldest pages to the host spill (every layer, converted once there); their ids
+        """Move each sequence's `pages` oldest pages to the host spill (every layer; as they are when it keeps the
+        cache's own format, else widened to its float32); their ids
         are reused for the newest positions (the pools never reallocate: replay addresses stay), the card's positions
         and device lengths shift by the spilled count."""
         if self.host_spill is None:
@@ -348,6 +342,7 @@ class PagedKVCache:
                                f"{self.page_tokens} positions and this cache has no host spill - past the cache's reach")
         if self.batch != 1:
             raise RuntimeError(f"ZERO FALLBACK: the mid-decode spill holds one sequence; this batch has {self.batch}")
+        kept = self.host_spill.holds(self.dtype, self.kv_quant)
         if self.fence is not None:
             self.fence.drain(self)
         table = self.tables[0]
@@ -359,16 +354,16 @@ class PagedKVCache:
             if self.k_pools[i] is None:
                 continue
             DeviceAllocator.set_device(self.layer_device[i])
-            k = np.stack([self.k_pools[i].select(0, p).numpy() for p in moved])
-            v = np.stack([self.v_pools[i].select(0, p).numpy() for p in moved])
+            k, v, ks, vs, kz, vz = (
+                None if pools is None or pools[i] is None else np.stack([pools[i].select(0, p).numpy() for p in moved])
+                for pools in (self.k_pools, self.v_pools, self.k_scales, self.v_scales, self.k_zps, self.v_zps))
+            if kept:
+                self.host_spill.append(i, k, v, k_scales=ks, v_scales=vs, k_zps=kz, v_zps=vz)
+                continue
             if self.kv_quant != "none":
                 from nbxtensor._impl.ops.paged_kv_quant import dequantize_pages_numpy
-                ks_np = np.stack([self.k_scales[i].select(0, p).numpy() for p in moved])
-                vs_np = np.stack([self.v_scales[i].select(0, p).numpy() for p in moved])
-                kz_np = np.stack([self.k_zps[i].select(0, p).numpy() for p in moved]) if self.k_zps[i] is not None else None
-                vz_np = np.stack([self.v_zps[i].select(0, p).numpy() for p in moved]) if self.v_zps[i] is not None else None
-                k = dequantize_pages_numpy(k, ks_np, kz_np, self.kv_quant, self.dtype)
-                v = dequantize_pages_numpy(v, vs_np, vz_np, self.kv_quant, self.dtype)
+                k = dequantize_pages_numpy(k, ks, kz, self.kv_quant, self.dtype)
+                v = dequantize_pages_numpy(v, vs, vz, self.kv_quant, self.dtype)
             elif self.dtype == DType.bfloat16:          # numpy has no such dtype: the bits, widened
                 k, v = (bf16_bits_to_f32(x) for x in (k, v))
             self.host_spill.append(i, k, v)
@@ -610,11 +605,12 @@ class PagedKVCache:
 
     def _turn_spilled(self, layer_idx: int, start: int, turn: KeyRotation, shift: int) -> None:
         """Layer `layer_idx`'s spilled keys from `start` on, turned by `shift` positions where they are."""
-        dtype = self.dtype if self.kv_quant == "none" or self.dtype == DType.float16 else DType.float32
-        keys = self.host_spill.k[layer_idx]
+        # a quantised spill keeps its keys as the card's pool does: turned in float32, then coded again (`_shift_card`)
+        plain = self.host_spill.kv_quant == "none" and (self.kv_quant == "none" or self.dtype == DType.float16)
+        dtype = self.dtype if plain else DType.float32
         for a in range(start, self.spilled, self.page_tokens):
             b = min(a + self.page_tokens, self.spilled)
-            keys[:, a:b] = _rounded(turn.turn(keys[:, a:b], shift), dtype)
+            self.host_spill.turn_keys(layer_idx, a, b, turn, shift, dtype)
 
     def _shift_card(self, layer_idx: int, source: int, target: int, held: int, turn, shift: int) -> None:
         """Layer `layer_idx`'s card positions `[source, held)` to `target` on (`target <= source`), the keys turned by
