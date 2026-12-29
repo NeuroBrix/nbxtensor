@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import nbxtensor.tensor as _nt
 import os
+from collections import OrderedDict
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -2170,11 +2171,29 @@ def bernoulli_wrapper(x, p=None, *, generator=None) :
 # than a tl.load on Volta SIMT (and likely on AMD CDNA), so every call
 # without an explicit mask is routed through tl.load via this shared
 # zero buffer. Cache key = (device_idx, seqlen_q, seqlen_k, dtype). One
-# allocation per distinct shape per device - typically caps at 2-4 keys
-# per inference session. Memory: ~4-16 MB total for typical attention
-# shapes, negligible vs model weights.
-_zero_bias_cache: dict = {}
-_causal_bias_cache: dict = {}
+# allocation per distinct shape per device: a handful of keys for a fixed
+# shape, one per step for a sequence that grows (a voice generated frame by
+# frame), so each cache keeps the _BIAS_CACHE_MAX_ENTRIES most recently used.
+_BIAS_CACHE_MAX_ENTRIES = 32
+_zero_bias_cache: OrderedDict = OrderedDict()
+_causal_bias_cache: OrderedDict = OrderedDict()
+
+
+def _bias_cache_get(cache, key):
+    """The bias of `key`, now the most recently used, or None."""
+    bias = cache.get(key)
+    if bias is not None:
+        cache.move_to_end(key)
+    return bias
+
+
+def _bias_cache_put(cache, key, bias) -> None:
+    """Keep `bias`; the least recently used leave past `_BIAS_CACHE_MAX_ENTRIES`. While a plan records its launches
+    none leaves: it stores addresses, and takes hold of the biases behind them when the recording ends (the next bias
+    kept after it brings the cache back to its bound)."""
+    cache[key] = bias
+    while len(cache) > _BIAS_CACHE_MAX_ENTRIES and _nbx_launcher._RECORDER is None:
+        cache.popitem(last=False)
 
 
 def _get_zero_bias(device_idx, seqlen_q, seqlen_k, dtype):
@@ -2189,14 +2208,14 @@ def _get_zero_bias(device_idx, seqlen_q, seqlen_k, dtype):
     self-attention is 79200×79200 fp32 = 25 GB for a tensor of ZEROS
     (first real trigger of this path at native scale, 2026-07-04)."""
     key = (device_idx, seqlen_q, seqlen_k, dtype)
-    cached = _zero_bias_cache.get(key)
+    cached = _bias_cache_get(_zero_bias_cache, key)
     if cached is not None:
         return cached
     DeviceAllocator.set_device(device_idx)
     row = _nt.zeros((1, seqlen_k), dtype=dtype,
                           device=f"{_gpu_backend()}:{device_idx}")
     bias = row.expand(seqlen_q, seqlen_k)
-    _zero_bias_cache[key] = bias
+    _bias_cache_put(_zero_bias_cache, key, bias)
     return bias
 
 
@@ -2213,7 +2232,7 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     0.937; via memory produces 0.999997.
     """
     key = (device_idx, seqlen_q, seqlen_k, dtype)
-    cached = _causal_bias_cache.get(key)
+    cached = _bias_cache_get(_causal_bias_cache, key)
     if cached is not None:
         return cached
     DeviceAllocator.set_device(device_idx)
@@ -2227,7 +2246,7 @@ def _get_causal_bias(device_idx, seqlen_q, seqlen_k, dtype):
     tril_mask = _shp.tril_wrapper(ones, diagonal=offset)
     inverted = eq(tril_mask, 0.0)
     bias = _idx.masked_fill(base, inverted, float('-inf'))
-    _causal_bias_cache[key] = bias
+    _bias_cache_put(_causal_bias_cache, key, bias)
     return bias
 
 
@@ -2241,11 +2260,10 @@ def clear_bias_caches() -> None:
 
     `_causal_bias_cache` stores MATERIALIZED [Sq, Sk] additive masks keyed
     by (device, Sq, Sk, dtype); `_zero_bias_cache` stores stride-0 broadcast
-    rows. Both persist for the process lifetime otherwise. In a cold CLI run
-    that is negligible (a handful of shapes), but a warm serve that sweeps
-    many sequence lengths accumulates one materialized [Sq, Sk] tensor per
-    distinct length - unbounded growth that the runtime never reclaimed
-    (audit #2 F7). This hook is called from the single memory-cleanup
+    rows. Each keeps its `_BIAS_CACHE_MAX_ENTRIES` most recently used for the
+    process lifetime otherwise: a warm serve that sweeps many sequence lengths
+    still holds that many materialized [Sq, Sk] tensors (audit #2 F7). This
+    hook is called from the single memory-cleanup
     surface (`MemoryManager.unload_weights`), so eviction rides the same
     phase boundaries as weight unload (encoder→loop→VAE, request teardown).
     The caches rebuild lazily on next use. A recorded launch reads a bias by

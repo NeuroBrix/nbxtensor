@@ -1464,6 +1464,8 @@ def _build_native_spec(prep, packed_sources, args, drv):
     const_vals = []
     for (_fn, idx, val), (_name, ty), is_ptr in zip(packed_sources, prep.runtime, prep.is_ptr):
         if is_ptr:
+            if idx < 0 and not isinstance(val, int):
+                return None                  # a pointer that is no argument is an address, never a kept object
             tags.append(0 if (idx >= 0 and hasattr(args[idx], "_data_ptr")) else 1)
         else:
             tag = _NATIVE_TAG_MAP.get(ty)
@@ -2292,6 +2294,8 @@ def launch(kernel, grid, *args, **kwargs):
         try:
             if not kwargs:
                 kw_key = ()
+            elif any(hasattr(v, "_data_ptr") for v in kwargs.values()):
+                kw_key = None                # an entry would keep the tensor: this launch is prepared at every call
             elif len(kwargs) == 1:
                 kw_key = (next(iter(kwargs.items())),)
             else:
@@ -2360,7 +2364,11 @@ def launch(kernel, grid, *args, **kwargs):
     if _EW_PENDING is not None:
         moved = _settle(kernel, grid, bound_args)
         if moved is not None:
-            return launch(kernel, moved[0], **moved[1])
+            # The kernel's parameters go back positional, in their own order: a tensor given by name would be a
+            # constant of the fast entry, kept alive by it and never the next call's.
+            options = dict(moved[1])
+            moved_args = [options.pop(p[0]) for p in _param_table(kernel)]
+            return launch(kernel, moved[0], *moved_args, **options)
     if fast_key is not None:
         fc = fast_cache if fast_cache is not None else _fast_cache(kernel)
         if fc is not None:
