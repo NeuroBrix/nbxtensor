@@ -12,11 +12,17 @@ card part at all.
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
 
 Partial = Tuple[np.ndarray, np.ndarray, np.ndarray]
+Read = Callable[[int, int], Tuple[np.ndarray, np.ndarray]]
+
+# What a thread widens to float32 at once when the positions are kept in a narrower format (`partial_of_slices`): at
+# most this many positions and this many bytes of K and V together, the order of a core's share of the outer cache.
+SLICE_POSITIONS = 2048
+SLICE_BYTES = 4 << 20
 
 
 def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: int, groups: int,
@@ -38,6 +44,30 @@ def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: i
                          f"(float32, [H_kv, positions, D])")
     if not 0 <= n_tokens <= cap:
         raise ValueError(f"host_decode_partial: {n_tokens} positions but the host pages hold {cap}")
+    return _partial(q, kv_heads, d_v, n_tokens, groups, scale, scores_bytes, lambda a, b: (k[:, a:b], v[:, a:b]), None,
+                    "host_decode_partial", lambda n: _probe(n, kv_heads, groups, d, d_v))
+
+
+def partial_of_slices(q: np.ndarray, read: Read, d_v: int, n_tokens: int, groups: int, scale: float,
+                      scores_bytes: Optional[int], kind: str, probe_read: Callable[[int], Read]) -> Partial:
+    """`host_decode_partial` over positions kept in another format than float32: `read(a, b)` gives the float32 (k, v)
+    [H_kv, b - a, D] of positions [a, b), and each thread asks for one slice at a time (`SLICE_POSITIONS`,
+    `SLICE_BYTES`, and its share of `scores_bytes`), so the whole sequence is never widened. `kind` names this work to
+    the pool, whose split is measured on `probe_read(n)`, the same reading of `n` positions."""
+    heads, d = q.shape
+    kv_heads = heads // groups
+    if heads != kv_heads * groups:
+        raise ValueError(f"partial_of_slices: {heads} query heads are not a multiple of {groups} groups")
+    at_once = max(1, min(SLICE_POSITIONS, SLICE_BYTES // (4 * kv_heads * (d + d_v))))
+    return _partial(q, kv_heads, d_v, n_tokens, groups, scale, scores_bytes, read, at_once, kind,
+                    lambda n: _probe(n, kv_heads, groups, d, d_v, probe_read(n), at_once))
+
+
+def _partial(q: np.ndarray, kv_heads: int, d_v: int, n_tokens: int, groups: int, scale: float,
+             scores_bytes: Optional[int], read: Read, at_once: Optional[int], kind: str, probe) -> Partial:
+    """The partial of `n_tokens` positions read by `read`, at most `at_once` at a time in each thread (None: as many as
+    the scores' bound leaves), cut over the pool as `kind`."""
+    heads, d = q.shape
     if n_tokens == 0:
         return (np.zeros((heads, d_v), np.float32), np.full(heads, -np.inf, np.float32), np.zeros(heads, np.float32))
     from nbxtensor.backend.cpu.pool import parallel_for
@@ -45,15 +75,15 @@ def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: i
     # the positions cut over the pool's threads (the application's: NeuroBrix sets them from its hardware profile's
     # compute threads), inline under the threshold measured for this kind of work (backend/cpu/pool.py)
     from nbxtensor.backend.cpu.pool import threads
-    block = None
+    block = at_once
     if scores_bytes is not None:
         block = int(scores_bytes) // (4 * heads * threads())
         if block < 1:
             raise RuntimeError(f"ZERO FALLBACK: the host partial's scores for {heads} query rows need "
                                f"{4 * heads * threads()} bytes a position across {threads()} threads; "
                                f"{scores_bytes} bytes are left in the host budget")
-    run = _piece(qg, k, v, np.float32(scale), block)
-    parts = parallel_for(n_tokens, run, "host_decode_partial", probe=lambda n: _probe(n, kv_heads, groups, d, d_v))
+        block = block if at_once is None else min(block, at_once)
+    parts = parallel_for(n_tokens, _walk(qg, read, np.float32(scale), block), kind, probe=probe)
     acc, m, l = parts[0]
     for a2, m2, l2 in parts[1:]:                                                # fixed order: deterministic
         mn = np.maximum(m, m2)
@@ -63,13 +93,19 @@ def host_decode_partial(q: np.ndarray, k: np.ndarray, v: np.ndarray, n_tokens: i
 
 
 def _piece(qg: np.ndarray, k: np.ndarray, v: np.ndarray, sc, block: Optional[int] = None):
+    """`_walk` over float32 arrays k [H_kv, positions, D], v [H_kv, positions, D_v]."""
+    return _walk(qg, lambda a, b: (k[:, a:b], v[:, a:b]), sc, block)
+
+
+def _walk(qg: np.ndarray, read: Read, sc, block: Optional[int] = None):
     """The partial of positions [a, b) of every head (acc [H_kv, groups, D_v], m, l): one piece of the pool's cut,
     walked in blocks of `block` positions (its scores bounded) merged as it goes, one block when None."""
     def one(a: int, b: int) -> Partial:
-        s = np.matmul(qg, k[:, a:b].transpose(0, 2, 1)) * sc                    # [H_kv, groups, b - a]
+        k, v = read(a, b)
+        s = np.matmul(qg, k.transpose(0, 2, 1)) * sc                    # [H_kv, groups, b - a]
         m = s.max(axis=2)
         p = np.exp(s - m[..., None])
-        return np.matmul(p, v[:, a:b]), m, p.sum(axis=2)
+        return np.matmul(p, v), m, p.sum(axis=2)
 
     def piece(a: int, b: int) -> Partial:
         if block is None or b - a <= block:
@@ -84,11 +120,15 @@ def _piece(qg: np.ndarray, k: np.ndarray, v: np.ndarray, sc, block: Optional[int
     return piece
 
 
-def _probe(n: int, kv_heads: int, groups: int, d: int, d_v: int):
+def _probe(n: int, kv_heads: int, groups: int, d: int, d_v: int, read: Optional[Read] = None,
+           at_once: Optional[int] = None):
     """The SAME work on `n` spilled positions, for the pool's threshold measurement (a cheaper stand-in measured a
     threshold the real work did not have: 4 096 positions split slower on the rack, 2026-11-10)."""
     rng = np.random.default_rng(0)
-    return _piece(rng.standard_normal((kv_heads, groups, d)).astype(np.float32),
+    qg = rng.standard_normal((kv_heads, groups, d)).astype(np.float32)
+    if read is not None:
+        return _walk(qg, read, np.float32(d ** -0.5), at_once)
+    return _piece(qg,
                   rng.standard_normal((kv_heads, n, d)).astype(np.float32),
                   rng.standard_normal((kv_heads, n, d_v)).astype(np.float32), np.float32(d ** -0.5))
 

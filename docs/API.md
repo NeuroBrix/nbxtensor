@@ -1796,16 +1796,26 @@ def device_positions(cache, start: int, end: int)
 `nbxtensor.memory.host_spill` - the positions a decoding sequence spilled from the card's pages to host memory
 
 ```python
-def spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim) -> int
-    # host bytes one spilled position costs across every layer (float32 K and V); a server sizes its reach by it;
-    # k_dim, v_dim: the head width every layer has, or one width per layer
-class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
-    # per layer K / V float32 [H_kv, positions, D], written once per spilled page (append(layer, k_pages, v_pages)),
-    # grown by doubling up to the budget (refused by name past it: reach(), position_bytes()); partial(layer, q,
-    # groups, scale, first=0) -> the attention partial over them from position `first` on (the decode step's one row); blocks(layer, positions) ->
-    # (k, v) views of at most `positions` positions each, in order (a prefill chunk hands them back to the card);
-    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
-    # a narrower layer its own (append does it from its pages), and reach() and position_bytes() count it so
+def spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim, *, dtype=DType.float32, kv_quant="none") -> int
+    # host bytes one spilled position costs across every layer, K and V in the format the spill keeps; a server sizes
+    # its reach by it; k_dim, v_dim: the head width every layer has, or one width per layer.
+    # dtype: float32 (4 bytes a value), float16 or bfloat16 (2); kv_quant in place of it: "int8" or "fp8" (1 byte a
+    # value, a float32 scale a row) or "int4_asymmetric" (half a byte a value, a float32 scale and a float32 zero point
+    # a row; an even head width). Any other name is refused
+class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes, *, dtype=DType.float32, kv_quant="none")
+    # per layer K / V [H_kv, positions, D] kept in that format, written once per spilled page and grown by doubling up
+    # to the budget (refused by name past it: reach(), position_bytes()); a spill in the cache's own dtype and kv_quant
+    # keeps its pages bit for bit, a float32 one widens them, any other pair is refused (holds(dtype, kv_quant)).
+    # append(layer, k_pages, v_pages, *, k_scales=None, v_scales=None, k_zps=None, v_zps=None): float pages, converted,
+    #   or pages already in the format (bfloat16 bits; codes with their scales and zero points)
+    # partial(layer, q, groups, scale, first=0) -> the attention partial over them from position `first` on (the decode
+    #   step's one row); another format than float32 is widened a bounded slice at a time, never whole
+    # blocks(layer, positions, *, stored=False) -> (k, v) float32 of at most `positions` positions each, in order (a
+    #   prefill chunk hands them back to the card); stored: the arrays as kept, (k, v, k_scales, v_scales, k_zps, v_zps)
+    # turn_keys(layer, start, end, turn, shift, round_dtype): those keys turned by `shift` positions where they are
+    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes()
+    # k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives a narrower layer its own (append does it from
+    # its pages), and reach() and position_bytes() count it so
 ```
 
 `nbxtensor.memory.arena`

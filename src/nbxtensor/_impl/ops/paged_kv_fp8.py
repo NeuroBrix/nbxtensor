@@ -11,6 +11,7 @@ them by mode. Fixed launch configuration, no `@triton.autotune`, no `torch`.
 """
 from __future__ import annotations
 
+import numpy as np
 import triton
 import triton.language as tl
 
@@ -253,13 +254,33 @@ def paged_kv_gather_quant_fp8_kernel(
              x.to(out_ptr.dtype.element_ty), mask=m)
 
 
-def dequantize_fp8_numpy(codes, scale, out_dtype):
-    """The host twin of `e4m3_decode` x scale (`_spill` moving oldest pages to the host tier): `codes` uint8
-    `[..., D]`, `scale` `[...]` -> `[..., D]` in `out_dtype` (a numpy dtype)."""
-    import numpy as np
-    b = codes.astype(np.int32)
+def _e4m3_values() -> np.ndarray:
+    """The float32 value of each of the 256 codes: the arithmetic of `e4m3_decode`."""
+    b = np.arange(256, dtype=np.int32)
     e, m = (b >> 3) & 15, b & 7
     v = np.where(e > 0, (((e + 120) << 23) | (m << 20)).astype(np.uint32).view(np.float32),
                  m.astype(np.float32) * np.float32(0.001953125))
-    v = np.where((b & 128) != 0, -v, v).astype(np.float32)
-    return (v * scale[..., None].astype(np.float32)).astype(out_dtype)
+    return np.where((b & 128) != 0, -v, v).astype(np.float32)
+
+
+_E4M3_VALUES = _e4m3_values()
+
+
+def dequantize_fp8_numpy(codes, scale, out_dtype):
+    """The host twin of `e4m3_decode` x scale: `codes` uint8 `[..., D]`, `scale` `[...]` -> `[..., D]` in `out_dtype`
+    (a numpy dtype)."""
+    x = _E4M3_VALUES[codes]
+    x *= scale[..., None].astype(np.float32)
+    return x.astype(out_dtype, copy=False)
+
+
+def quantize_fp8_numpy(x):
+    """The host twin of the append kernel (`e4m3_encode` of x / scale): float32 `[..., D]` -> (codes uint8 `[..., D]`,
+    scales float32 `[...]`)."""
+    scale = np.maximum(np.abs(x).max(axis=-1) / np.float32(FP8_MAX), np.float32(1e-8))
+    a = np.abs(x) / scale[..., None]
+    bits = a.view(np.int32)
+    normal = ((bits + 0x7FFFF + ((bits >> 20) & 1)) >> 20) - 960
+    # np.rint rounds a tie to even, as the kernel's three lines do
+    code = np.where(a < np.float32(0.015625), np.rint(a * np.float32(512.0)).astype(np.int32), normal)
+    return (code | ((x < 0).astype(np.int32) << 7)).astype(np.uint8), scale
