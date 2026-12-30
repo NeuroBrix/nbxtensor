@@ -1682,6 +1682,9 @@ def min_wrapper(x, dim=None, keepdim=False):
     import math
     if isinstance(dim, Tensor):
         return minimum_wrapper(x, dim)
+    if x.numel() == 0:
+        values = _red.reduction_of_nothing("min", x, dim, keepdim, x.nbx_dtype)       # refused when `dim` is None
+        return values, _red.reduction_of_nothing("min", x, dim, keepdim, DType.int64)
     x = x.contiguous()
     if dim is None:
         M = x.numel()
@@ -1728,6 +1731,9 @@ def max_wrapper(x, dim=None, keepdim=False):
     import math
     if isinstance(dim, Tensor):
         return maximum_wrapper(x, dim)
+    if x.numel() == 0:
+        values = _red.reduction_of_nothing("max", x, dim, keepdim, x.nbx_dtype)       # refused when `dim` is None
+        return values, _red.reduction_of_nothing("max", x, dim, keepdim, DType.int64)
     x = x.contiguous()
     if dim is None:
         M = x.numel()

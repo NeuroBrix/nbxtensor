@@ -368,6 +368,9 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     dtype = _core._reduction_dtype("norm", dtype)
     if dtype is not None and x.nbx_dtype != dtype:
         x = x.to(dtype)
+    if x.numel() == 0:
+        root = _red.real_dtype_of(x) if x.is_floating_point() or x.is_complex() else DType.float32
+        return _red.reduction_of_nothing("norm", x, dim, keepdim, root, 0)
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 
 
@@ -509,6 +512,14 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
     if dtype is not None and x.nbx_dtype != dtype:
         x = x.to(dtype)
     _core._refuse_a_boolean("vector_norm", x)
+    if x.numel() == 0:
+        # the largest and the smallest magnitude of nothing do not exist; any other order is a root of an empty sum
+        if float(ord) < 0 or float(ord) == float("inf"):
+            for d in _red.reduced_axes("vector_norm", x, dim):
+                if x.shape[d] == 0:
+                    raise RuntimeError(f"vector_norm(): the norm of order {ord} has no value over dimension {d}, which "
+                                       f"is empty in a tensor of shape {tuple(x.shape)}")
+        return _red.reduction_of_nothing("vector_norm", x, dim, keepdim, _red.real_dtype_of(x), 0)
 
     if dim is None:
         dim_list = list(range(x.ndim))
