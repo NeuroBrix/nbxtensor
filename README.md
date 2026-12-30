@@ -63,8 +63,8 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 logic (tensors, devices, memory, arenas, copies, compute kernels, replay, the tensor side of the experts store) lives in
 nbxtensor, never in the engine. nbxtensor is a library with its own role: it replaces torch, and the engine is one of
 its users, like any other. The engine keeps policy: Prism, model families, flows, the CLI, serving, which expert sits in
-which slot and how many slots Prism grants. Every project of the ecosystem is separate (the engine, nbxtensor,
-NBXGrammar, NBX Code, the container builder, the hub), and a function is filed in the project it belongs to. Engine code
+which slot and how many slots Prism grants. Every project of the ecosystem is separate (NeuroBrix Engine, nbxtensor,
+nbxgrammar, NBX Code, NeuroBrix Studio, Model Hub), and a function is filed in the project it belongs to. Engine code
 that does tensor work is a defect as severe as a wrong answer: its fix ships at once, never held back to be grouped into
 a release. The PyTorch engine computes with torch, its own library; that is not a breach.
 
@@ -111,14 +111,25 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
 
 **Links:** [API reference](https://github.com/NeuroBrix/nbxtensor/blob/main/docs/API.md) ·
 [release notes](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md) ·
-[NeuroBrix](https://github.com/NeuroBrix/neurobrix), the inference engine whose Triton engine is nbxtensor's first
-client; nbxtensor's source lives in its `nbxtensor/` directory and is exported here.
+[Website](https://neurobrix.org) ·
+[Model Hub (65 models)](https://neurobrix.org/models) ·
+[Documentation](https://docs.neurobrix.org) ·
+[`docs/guide/embedding.md`](https://github.com/NeuroBrix/neurobrix/blob/main/docs/guide/embedding.md) ·
+[`docs/reference/flags.md`](https://github.com/NeuroBrix/neurobrix/blob/main/docs/reference/flags.md) ·
+[NeuroBrix Engine](https://github.com/NeuroBrix/neurobrix) ·
+[nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) ·
+[NBX Code](https://github.com/NeuroBrix/nbx-code) ·
+[NeuroBrix Studio](https://github.com/NeuroBrix/neurobrix-studio)
+
+`nbxtensor` is a standalone repository (`NeuroBrix/nbxtensor`). Its primary client is
+[NeuroBrix Engine](https://github.com/NeuroBrix/neurobrix), whose Triton branch runs all 65 certified `.nbx` `v0.2`
+model containers through `nbxtensor`'s public API with zero PyTorch dependency.
 
 ## Status
 
 Every area below is in the library, and every public name is documented in [`docs/API.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/docs/API.md) (the list of
 undocumented names is empty and a test keeps it so). This README documents what is in the library TODAY; every example below is executed by
-`nbxtensor/tests/test_readme.py`, so an example that stops working fails a test. The target API is
+`tests/test_readme.py`, so an example that stops working fails a test. The target API is
 `docs/API.md`.
 
 | area | in the library | what it holds |
@@ -218,8 +229,8 @@ issue](https://github.com/NeuroBrix/nbxtensor/issues) with what your card does -
 
 **Plain data at the edges.** A dtype is named by its table name (`"float16"`, `"bfloat16"` …), a shape is a tuple of
 ints, strides are a tuple of ints counted in ELEMENTS (never bytes), a device is a kind and an index. Nothing in the
-API takes a duck-typed object or keeps state in a module global: the same API is meant to be implemented later by a
-Rust core.
+API takes a duck-typed object or keeps state in a module global, keeping the boundary clean for the native Rust
+micro-core (`_nbxtensor_native`).
 
 **One table.** Every width, safetensors code, launch-key spelling and kind of a dtype is one entry of `dtypes.yml`.
 A name the table does not carry is refused by name; no width is ever guessed.
@@ -319,7 +330,7 @@ assert built_output_is_complex({"output_dtypes": ["complex64"]})   # read from t
 
 Type promotion follows the [Array API standard](https://data-apis.org/array-api/draft/API_specification/type_promotion.html),
 and a Python scalar is weak (it takes the array's dtype), as the standard and NumPy's NEP 50 say. Measured by
-`nbxtensor/tests/test_array_api_promotion.py`: the standard's promotion tables, 120 of 120 pairs of the dtypes the
+`tests/test_array_api_promotion.py`: the standard's promotion tables, 120 of 120 pairs of the dtypes the
 library holds, in both operand orders, and the order-independence of the result over three operands; its scalar rules.
 
 What the standard leaves open, decided once:
@@ -525,13 +536,12 @@ producer's memory alive for the lifetime of the tensor.
 
 Published versions are consecutive, with no alpha or beta label: a publication increments the number, and the fixes
 landed between two publications are grouped under the next one ([`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md)
-says what each version changed). The rewrite of the core in Rust will be **2.0.0**. `nbxtensor.__version__` is the
-installed version.
+says what each version changed). `nbxtensor.__version__` is the installed version.
 
 ## License
 
 Apache 2.0.
 
-© 2025–2026 Hocine Benkelaya. NeuroBrix AI ecosystem released under the Apache License 2.0.
+© 2025–2026 Hocine Benkelaya. NeuroBrix open-source components released under the Apache License 2.0; NeuroBrix Studio under the NeuroBrix Studio Source-Available License 1.0.
 
 Developed by Hocine Benkelaya · Supported and funded by [Neural Network Holding Ltd](https://neuralnetworkholding.com) · Commercial distribution by [WizWorks OÜ](https://wizworks.io).
