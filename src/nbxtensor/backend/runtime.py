@@ -144,9 +144,8 @@ _GPU_BACKENDS = {
         "malloc_host_flags": 0,             # hipHostMalloc(ptr, size, flags): hipHostMallocDefault (hip_runtime_api.h)
         "host_register": "hipHostRegister", "host_unregister": "hipHostUnregister",
         "error_name": "hipGetErrorName",   # const char* hipGetErrorName(hipError_t), as CUDA's
-        # ROCm 4.3+ exposes the same stream-ordered API under hip*
-        # names. Not tested in this pass (investigation was V100-only),
-        # but the symbol mapping is kept for symmetry.
+        # ROCm 4.3+ exposes the same stream-ordered API under hip* names;
+        # the symbol mapping is kept for symmetry.
         "malloc_async": "hipMallocAsync", "free_async": "hipFreeAsync",
         "stream_create": "hipStreamCreate",
         "stream_destroy": "hipStreamDestroy",
