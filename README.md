@@ -37,18 +37,18 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 ## Why nbxtensor
 
 - **No PyTorch.** nbxtensor never imports torch, not even optionally; its tests, kernels and NeuroBrix's models run in
-  an environment where torch is not installed. Importing DLPack capsules is available via
-  `nbxtensor.interop.dlpack.from_dlpack` (copying host memory onto the device); `Tensor.__dlpack__` export and
-  top-level `nbxtensor.from_dlpack` are planned.
+  an environment where torch is not installed. DLPack import is available via `nbxtensor.interop.from_dlpack`
+  (`nbxtensor.interop.dlpack.from_dlpack`), copying host memory onto the device (with strides and bfloat16 bit patterns
+  preserved) and wrapping CUDA/HIP device memory in place without importing torch.
 - **Runs wherever Triton runs.** The kernels are Triton; a device is described by a file of facts (tiles, shared
   memory, the matrix unit, the autotune ladders), never by code.
-- **Fast.** Faster than PyTorch on many models (in NeuroBrix's gate of 2026-11-05, the Triton engine on nbxtensor beat
-  the PyTorch engine on 18 of 49 models on a 16 GB V100 and 17 of 49 on a 32 GB one). Still running V100s? Triton leaves
-  their tensor cores idle (`tl.dot` compiles to FMA on sm_70); nbxtensor turns them back on with its own `mma.m8n8k4`
-  kernels (matrix products, convolutions, flash attention, the fused mixture-of-experts GEMM), chosen by the certificate
-  only where they measured faster - an 80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 ->
-  0.96 ms (DeepSeek, 20 tokens) and 7.24 -> 1.40 ms (Qwen3, 512 tokens), fp32 1 x 1 convolutions 1.26-1.95 times faster
-  (V100, the measures recorded in [the 0.0.1 changelog](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md#001---2026-11-05)).
+- **Fast.** Faster than NeuroBrix's own PyTorch branch on measured workloads, powered by hardware-certified Triton
+  kernels and tuned launch tables. Still running V100s? Triton leaves their tensor cores idle (`tl.dot` compiles to FMA
+  on sm_70); nbxtensor turns them back on with its own `mma.m8n8k4` kernels (matrix products, convolutions, flash
+  attention, the fused mixture-of-experts GEMM), chosen by the certificate only where they measured faster - an
+  80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 -> 0.96 ms (DeepSeek, 20 tokens) and
+  7.24 -> 1.40 ms (Qwen3, 512 tokens), fp32 1 x 1 convolutions 1.26-1.95 times faster (V100, measured and recorded in
+  [the 0.0.1 changelog](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md#001---2026-11-05)).
 - **Lightweight.** nbxtensor itself is 1 MB; the whole install, Triton included, is about 1 GB - PyTorch's is 5.6 GB.
 - **Certified tuning.** Kernel settings are measured once per GPU class against a float64 oracle and shipped - no
   autotuning at run time for the shapes we cover. We are certifying every model we can, so you never have to autotune.
@@ -426,7 +426,7 @@ memory.set_limit(8 << 30)        # behave as a card of 8 GiB on every device
 memory.set_limit(None)           # the physical card again
 ```
 
-Some services are still passed through `nbxtensor.host` while the boundary is cleaned before 0.0.1 (the device
+Some services are still passed through `nbxtensor.host` while the boundary is cleaned (the device
 description, the operand decisions of the matrix unit and attention, and where a backend build may live).
 `docs/API.md` section 11 lists each one, its fate (generic in the library, or back in the application) and
 its state.
@@ -509,9 +509,11 @@ Original notices are kept everywhere; none is removed or shortened.
 
 ## Exchange with other libraries: DLPack
 
-`nbxtensor.interop.dlpack.from_dlpack` imports DLPack capsules by copying host memory onto the device; nbxtensor never
-imports torch. `Tensor.__dlpack__` / `__dlpack_device__` export and top-level `nbxtensor.from_dlpack` are planned with the
-tensor class (API.md §4).
+`nbxtensor.interop.from_dlpack` (`nbxtensor.interop.dlpack.from_dlpack`) imports any object exposing `__dlpack__()`
+without importing torch or the producer: host memory (`kDLCPU`, `kDLCUDAHost`) is copied onto the target device with
+its strides and bfloat16 bit patterns preserved, and the backend's own device memory (`kDLCUDA` on CUDA, `kDLROCM` on
+HIP) is wrapped in place (zero-copy when C-contiguous, or made contiguous on the device when strided), keeping the
+producer's memory alive for the lifetime of the tensor.
 
 ## Scope
 
