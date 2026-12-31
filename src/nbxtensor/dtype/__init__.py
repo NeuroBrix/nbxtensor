@@ -12,7 +12,7 @@ _NAMES = {**{n: "nbxtensor.dtype.nbx_dtype" for n in ("DType", "parse_dtype", "d
           **{n: "nbxtensor.dtype.operands" for n in ("attention_operand_alignment", "attention_weights_precision",
                                                      "contraction_accumulator_dtype",
                                                      "constant_load_dtype", "contraction_accumulator_bytes")},
-          **{n: "nbxtensor.dtype.convert" for n in ("saturate_scalar", "bf16_bits_to_f32")},
+          **{n: "nbxtensor.dtype.convert" for n in ("saturate_scalar", "bf16_bits_to_f32", "bf16_bits_to_f16")},
           **{n: "nbxtensor.dtype.outputs" for n in ("amp_fp32_output_dtype", "built_output_dtype_name",
                                                     "built_output_is_complex")}}
 __all__ = list(_NAMES) + ["policy"]

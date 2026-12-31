@@ -9,6 +9,15 @@ def _every_pattern():
     return np.arange(2 ** 16, dtype=np.uint32).astype(np.uint16)
 
 
+def _numpys_half(bits):
+    """numpy's cast of the widened values; a NaN's bits, which a processor's own cast may set quiet, by the rule."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        half = C.bf16_bits_to_f32(bits).astype(np.float16)
+    nan = (bits & 0x7FFF) > 0x7F80
+    half.view(np.uint16)[nan] = (bits[nan] & 0x8000) | 0x7C00 | (bits[nan] & 0x7F) << 3
+    return half
+
+
 def test_widening_is_exact_and_round_trips():
     bits = _every_pattern()
     f = C.bf16_bits_to_f32(bits)
@@ -32,7 +41,7 @@ def test_every_nan_becomes_torchs_quiet_nan():
 
 def test_narrowing_to_half_is_widening_then_numpys_cast():
     bits = _every_pattern()
-    want = C.bf16_bits_to_f32(bits).astype(np.float16)
+    want = _numpys_half(bits)
     assert np.array_equal(C.bf16_bits_to_f16(bits).view(np.uint16), want.view(np.uint16))
     out = np.empty(bits.size, dtype=np.float16)
     C.bf16_bits_to_f16(bits[:100], out=out[:100])
@@ -59,15 +68,12 @@ def test_the_largest_magnitude_ignores_nan_and_reads_infinity():
 
 
 @pytest.mark.parametrize("saturate", [False, True])
-def test_bf16_to_f16_lut_matches_oracle_all_65536_patterns_and_blocks(saturate):
+def test_bf16_to_f16_matches_oracle_all_65536_patterns_and_blocks(saturate):
     """All 65 536 uint16 patterns match widening->cast(+clip) bit-for-bit, with and without out=, across _STEP blocks."""
     bits = _every_pattern()
-    wide = C.bf16_bits_to_f32(bits)
-    want = np.empty(bits.size, dtype=np.float16)
-    with np.errstate(over="ignore"):
-        np.copyto(want, wide, casting="unsafe")
+    want = _numpys_half(bits)
     if saturate:
-        np.clip(want, -C._F16_MAX, C._F16_MAX, out=want)
+        np.clip(want, np.finfo(np.float16).min, np.finfo(np.float16).max, out=want)
 
     got = C.bf16_bits_to_f16(bits, saturate=saturate)
     assert np.array_equal(got.view(np.uint16), want.view(np.uint16))
@@ -160,3 +166,174 @@ def test_direct_host_conversion_uses_its_own_threads_not_disk_reader_width(monke
     assert seen_widths == [6], f"expected conversion width 6 (its own threads), got {seen_widths}"
     want = C.bf16_bits_to_f16(arr, saturate=True)
     assert np.array_equal(out["w"].numpy().view(np.uint16), want.view(np.uint16))
+
+
+# --- bfloat16 -> float16, the native loop (`native/src/dtype_convert.rs`) -------------------------------------------
+
+def _half_by_rule(saturate):
+    """The float16 bits of every bfloat16 pattern: numpy's float32 -> float16 cast for a number; for a NaN the rule
+    written in integers (sign, all-ones exponent, payload in place), since numpy's own cast of a NaN is the
+    processor's, which may set the quiet bit."""
+    bits = _every_pattern()
+    wide = (bits.astype(np.uint32) << 16).view(np.float32)
+    with np.errstate(all="ignore"):
+        half = wide.astype(np.float16)
+    if saturate:
+        half = np.clip(half, np.finfo(np.float16).min, np.finfo(np.float16).max)
+    nan = np.isnan(wide)
+    want = half.view(np.uint16).copy()
+    want[nan] = (bits[nan] & 0x8000) | 0x7C00 | ((bits[nan] & 0x7F) << 3)
+    return bits, want
+
+
+@pytest.mark.parametrize("saturate", [False, True])
+def test_every_pattern_by_the_public_door_and_by_the_void_carrier(saturate):
+    from nbxtensor import dtype
+    bits, want = _half_by_rule(saturate)
+    assert np.array_equal(dtype.bf16_bits_to_f16(bits, saturate=saturate).view(np.uint16), want)
+    void = dtype.bf16_bits_to_f16(bits.view("<V2").reshape(256, 256), saturate=saturate)
+    assert void.shape == (256, 256) and np.array_equal(void.view(np.uint16).reshape(-1), want)
+
+
+@pytest.mark.parametrize("n", [0, 1, 7, 4097])
+def test_a_narrowing_writes_its_elements_and_none_beside_them(n):
+    bits, want = _half_by_rule(True)
+    memory = np.full(n + 2, 0x1234, np.uint16)
+    out = memory[1:1 + n].view(np.float16)
+    assert C.bf16_bits_to_f16(bits[-n:] if n else bits[:0], out=out, saturate=True) is out
+    assert memory[0] == memory[-1] == 0x1234
+    assert np.array_equal(memory[1:1 + n], want[-n:] if n else want[:0])
+
+
+def test_a_narrowing_reads_and_writes_at_an_odd_address():
+    """A weight's bytes start where its file's header ends: any address."""
+    bits, want = _half_by_rule(True)
+    raw, held = np.zeros(2 * bits.size + 1, np.uint8), np.zeros(2 * bits.size + 1, np.uint8)
+    raw[1:] = bits.view(np.uint8)
+    C.bf16_bits_to_f16(raw[1:].view(np.uint16), out=held[1:].view(np.float16), saturate=True)
+    assert held[1:].tobytes() == want.tobytes()
+
+
+def test_a_strided_source_and_a_strided_destination():
+    bits, want = _half_by_rule(False)
+    assert np.array_equal(C.bf16_bits_to_f16(bits[::-3]).view(np.uint16), want[::-3])
+    memory = np.zeros((bits.size // 256, 512), np.float16)
+    out = memory[:, ::2]
+    assert C.bf16_bits_to_f16(bits, out=out) is out
+    assert np.array_equal(np.ascontiguousarray(out).view(np.uint16).reshape(-1), want) and not memory[:, 1::2].any()
+
+
+def test_a_destination_that_cannot_hold_the_result_is_refused_by_name():
+    bits = np.zeros(8, np.uint16)
+    fixed = np.zeros(8, np.float16)
+    fixed.setflags(write=False)
+    for out in (np.zeros(7, np.float16), np.zeros(9, np.float16), np.zeros(8, np.float32), np.zeros(8, np.uint16),
+                fixed):
+        with pytest.raises(ValueError, match="writable float16 array of 8 elements"):
+            C.bf16_bits_to_f16(bits, out=out)
+
+
+class _BusyPython:
+    """A Python thread that never waits: it gives the interpreter's lock up only when asked, once per switch interval."""
+
+    def __enter__(self):
+        import threading
+        self.stop, up = False, threading.Event()
+
+        def _spin():
+            up.set()
+            while not self.stop:
+                pass
+
+        self.thread = threading.Thread(target=_spin)
+        self.thread.start()
+        up.wait()
+
+    def __exit__(self, *_):
+        self.stop = True
+        self.thread.join()
+
+
+@pytest.fixture
+def slow_lock():
+    """A switch interval of 50 ms: taking the lock back from a busy thread costs that much, so a time counts them."""
+    import sys
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(0.05)
+    yield 0.05
+    sys.setswitchinterval(before)
+
+
+def test_a_narrowing_takes_the_lock_back_once_beside_a_busy_python_thread(slow_lock):
+    """48 MiB beside a busy Python thread. A loop that takes the interpreter's lock back at every block of 65 536
+    elements (numpy's `take`: 384 blocks, two takes each) waits a switch interval each time, 38 s here."""
+    import time
+    bits = np.resize(_every_pattern(), 24 << 20)
+    out = np.zeros(bits.size, np.float16)
+    alone = min(_timed(lambda: C.bf16_bits_to_f16(bits, out=out, saturate=True)) for _ in range(3))
+    with _BusyPython():
+        time.sleep(slow_lock)                    # the lock is the other thread's
+        beside = min(_timed(lambda: C.bf16_bits_to_f16(bits, out=out, saturate=True)) for _ in range(3))
+    # one wait inside the call, and the one its caller may meet between two bytecodes; far under twenty
+    assert beside < 10 * alone + 20 * slow_lock, (alone, beside)
+
+
+def _timed(run):
+    import time
+    start = time.perf_counter()
+    run()
+    return time.perf_counter() - start
+
+
+def test_two_parts_of_one_weight_are_inside_the_conversion_together(monkeypatch):
+    """`convert_into(io=...)` hands a large weight's parts to several threads: each thread's entry in the native loop
+    waits for the other's, so parts converted one after the other never get past it. That the loop itself leaves the
+    lock free is the next test's."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from nbxtensor import DType
+    from nbxtensor.io import convert_into
+    native, both = C.load_native(), threading.Barrier(2)
+
+    class _Together:
+        @staticmethod
+        def bf16_to_f16_host_fast(*args):
+            both.wait(timeout=30)
+            native.bf16_to_f16_host_fast(*args)
+
+    bits = np.resize(_every_pattern(), 4 << 20)
+    out = np.zeros(2 * bits.size, np.uint8)
+    monkeypatch.setattr(C, "load_native", lambda: _Together)
+    with ThreadPoolExecutor(2) as pool:
+        convert_into(bits.tobytes(), DType.bfloat16, DType.float16, out, (2, pool))
+    monkeypatch.undo()
+    assert out.tobytes() == C.bf16_bits_to_f16(bits, saturate=True).tobytes()
+
+
+def test_python_runs_while_a_narrowing_does(slow_lock):
+    """The lock is free during the loop: another thread's Python goes forward inside the one native call. A loop that
+    keeps the lock leaves the counter where it was."""
+    import threading
+    import time
+    bits, up = np.resize(_every_pattern(), 64 << 20), threading.Event()
+    out = np.zeros(bits.size, np.float16)
+    native, turns, stop = C.load_native(), 0, False
+
+    def _count():
+        nonlocal turns
+        up.set()
+        while not stop:
+            turns += 1
+            time.sleep(0)                        # the lock offered at each turn
+
+    thread = threading.Thread(target=_count)
+    thread.start()
+    up.wait()
+    try:
+        before = turns
+        native.bf16_to_f16_host_fast(bits.ctypes.data, out.ctypes.data, bits.size, True)
+        during = turns - before
+    finally:
+        stop = True
+        thread.join()
+    assert during > 10, during
