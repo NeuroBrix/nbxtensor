@@ -104,10 +104,15 @@ class _FakeDriver:
     slices of driver segments; a pointer the driver never issued is refused)."""
     def __init__(self):
         self.next, self.live, self.freed, self.refuse_once = 1 << 32, {}, [], False
+        self.refusals, self.asked = 0, []      # refusals: how many calls in a row the card refuses; asked: every size
 
     def cudaMalloc(self, out, size):
+        self.asked.append(size.value)
         if self.refuse_once:                 # one refusal (cudaErrorMemoryAllocation), as a full card gives
             self.refuse_once = False
+            return 2
+        if self.refusals:
+            self.refusals -= 1
             return 2
         p = self.next
         self.next += size.value + (2 * MiB)
@@ -127,6 +132,8 @@ def _with_driver(monkeypatch):
     drv = _FakeDriver()
     monkeypatch.setattr(_nbx_runtime, "gpu_runtime", lambda: drv)
     monkeypatch.setattr(_nbx_runtime, "backend_table", lambda: {"malloc": "cudaMalloc", "free": "cudaFree"})
+    # the fake driver's ABI is CUDA's: a host with no card (no backend to name) reads it as one, never skips
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DeviceAllocator, "_rung_limit_bytes", {0: None})
     return drv
@@ -289,3 +296,162 @@ def test_a_refused_growth_is_retried_at_the_size_the_pool_records(monkeypatch):
         p = DeviceAllocator.alloc_device(1024)                # small: a 2 MiB segment, refused once, retried
         size_in_driver = drv.live[p]
         assert size_in_driver == DeviceAllocator._POOL.grow_size(1024), (size_in_driver, DeviceAllocator._POOL.grow_size(1024))
+
+
+def _idle_holding(ptrs, then=None):
+    """A reclaimer that holds `ptrs` idle (a replay plan's slab between two runs) and frees them all at the first ask,
+    `then` called after."""
+    held = list(ptrs)
+
+    def reclaim(dev):
+        n = 0
+        while held:
+            p = held.pop()
+            n += DeviceAllocator._cuda_ptr_size[p]
+            DeviceAllocator.free_device(p)
+        if then is not None:
+            then()
+        return n
+    return reclaim
+
+
+class _OnlyReclaimer:
+    """The idle reclaimers replaced by one for the test, the process's own put back after it."""
+
+    def __init__(self, reclaim):
+        self.reclaim = reclaim
+
+    def __enter__(self):
+        self.saved = DeviceAllocator._idle_reclaimers
+        DeviceAllocator._idle_reclaimers = []
+        DeviceAllocator.register_idle_reclaimer(self.reclaim)
+        return self
+
+    def __exit__(self, *a):
+        DeviceAllocator._idle_reclaimers = self.saved
+        return False
+
+
+def test_a_small_block_an_idle_reclaim_frees_in_a_partial_segment_is_served_without_the_driver(monkeypatch):
+    """MiniCPM-o-4_5 duplex triton (2026-12-31, hift_stream): a refused small request, the idle reclaim parks a block of
+    a 2 MiB segment its neighbours still hold; the old path flushed, grew a new small segment and the pool's take
+    preferred the parked block to it, `assert taken == p` raised. The block is now served at once: no new driver
+    segment, its size, device, epoch and trace recorded as for any pool hit."""
+    import nbxtensor.memory.allocator as al
+    with _PoolState():
+        _reinit(None)
+        drv = _with_driver(monkeypatch)
+        dev = 0
+        DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
+        half = 512 * 1024
+        a, b, c = (DeviceAllocator.alloc_device(half) for _ in range(3))   # one 2 MiB segment, c its 1 MiB tail
+        assert drv.asked == [2 * MiB] and {a, b, c} <= set(DeviceAllocator._cuda_ptr_size)
+        DeviceAllocator.free_device(DeviceAllocator.alloc_device(8 * MiB))  # a wholly free segment the first rung flushes
+        sites = []
+        monkeypatch.setattr(al, "_MALLOC_TRACE_FILE", "trace")
+        monkeypatch.setattr(al, "_record_malloc_site", lambda ptr, n, d, pooled=True: sites.append((ptr, n, d)))
+        asked = len(drv.asked)
+        drv.refusals = 2                                   # the first call and the retry after the flush
+
+        def next_epoch():                                  # b handed out again must carry the epoch it is served in
+            monkeypatch.setattr(DeviceAllocator, "_alloc_epoch", DeviceAllocator._alloc_epoch + 1)   # put back after
+        with _OnlyReclaimer(_idle_holding([c, b], then=next_epoch)):   # b and c merge: 1.5 MiB beside the live a
+            got = DeviceAllocator.alloc_device(MiB)        # a smallest fit too small to split: the whole 1.5 MiB served
+        assert got == b, (hex(got), hex(b))
+        assert drv.asked[asked:] == [2 * MiB, 2 * MiB], drv.asked[asked:]   # no third call: no new segment
+        assert drv.freed == [8 * MiB] and set(drv.live) == {a}       # only the small segment a opened
+        assert DeviceAllocator._cuda_ptr_size[b] == 3 * half       # what was served, not what was asked
+        assert DeviceAllocator._cuda_ptr_device[b] == dev
+        assert DeviceAllocator._cuda_ptr_epoch[b] == DeviceAllocator._alloc_epoch
+        assert sites == [(b, 3 * half, dev)]
+
+
+def _two_large_segments_held(drv):
+    """An 8 MiB segment cut in two 4 MiB blocks (`x` live, `y` idle) and a 6 MiB segment `z` idle."""
+    x = DeviceAllocator.alloc_device(8 * MiB)
+    DeviceAllocator.free_device(x)
+    assert DeviceAllocator.alloc_device(4 * MiB) == x
+    y = DeviceAllocator.alloc_device(4 * MiB)
+    assert y == x + 4 * MiB
+    z = DeviceAllocator.alloc_device(6 * MiB)
+    assert drv.asked == [8 * MiB, 6 * MiB]
+    return x, y, z
+
+
+def test_a_large_block_an_idle_reclaim_frees_in_a_partial_segment_is_served_without_the_driver(monkeypatch):
+    """The large class without an expandable range: the reclaim parks `y` (4 MiB, its segment pinned by `x`) and the
+    whole `z`; a 3 MiB request fits `y` under the half rule and is served from it, no driver call, `z` kept parked."""
+    with _PoolState():
+        _reinit(None)
+        drv = _with_driver(monkeypatch)
+        dev = 0
+        DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
+        x, y, z = _two_large_segments_held(drv)
+        drv.refusals = 1
+        with _OnlyReclaimer(_idle_holding([y, z])):
+            got = DeviceAllocator.alloc_device(3 * MiB)
+        assert got == y
+        assert drv.asked == [8 * MiB, 6 * MiB, 3 * MiB] and drv.freed == []
+        assert DeviceAllocator._cuda_ptr_size[y] == 3 * MiB
+        assert DeviceAllocator._POOL.cached[dev] == 1 * MiB + 6 * MiB
+
+
+def test_a_large_request_the_half_rule_keeps_off_the_reclaimed_blocks_grows_a_segment_of_its_own(monkeypatch):
+    """The same reclaim, a 1.5 MiB request: the half rule keeps it off `y` (2.5 MiB would stay pinned) and off `z`, so
+    the wholly free `z` is flushed, the driver gives 1.5 MiB and the pool hands back that very segment."""
+    with _PoolState():
+        _reinit(None)
+        drv = _with_driver(monkeypatch)
+        dev = 0
+        DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
+        x, y, z = _two_large_segments_held(drv)
+        drv.refusals = 1
+        want = 3 * MiB // 2
+        with _OnlyReclaimer(_idle_holding([y, z])):
+            got = DeviceAllocator.alloc_device(want)
+        assert drv.asked == [8 * MiB, 6 * MiB, want, want] and drv.freed == [6 * MiB]
+        assert drv.live[got] == want and got not in (x, y, z)
+        assert DeviceAllocator._cuda_ptr_size[got] == want
+        assert DeviceAllocator._POOL.cached[dev] == 4 * MiB        # y parked, z gone back to the driver
+
+
+def test_an_unpooled_request_after_an_idle_reclaim_still_goes_to_the_driver(monkeypatch):
+    """`pooled=False` (a weight arena) never takes a pool block, after a reclaim neither: the parked `y` stays parked
+    and the driver gives the arena its own allocation."""
+    with _PoolState():
+        _reinit(None)
+        drv = _with_driver(monkeypatch)
+        dev = 0
+        DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
+        x, y, z = _two_large_segments_held(drv)
+        drv.refusals = 1
+        with _OnlyReclaimer(_idle_holding([y, z])):
+            got = DeviceAllocator.alloc_device(4 * MiB, pooled=False)
+        assert got not in (x, y, z) and drv.live[got] == 4 * MiB
+        assert drv.asked == [8 * MiB, 6 * MiB, 4 * MiB, 4 * MiB] and drv.freed == [6 * MiB]
+        assert DeviceAllocator._POOL.cached[dev] == 4 * MiB
+        DeviceAllocator.free_device(got)
+        assert drv.freed == [6 * MiB, 4 * MiB]          # handed straight back to the driver
+
+
+# Card-less range: the driver and the VMM are the expandable-range suite's fakes, the card the imposed rung.
+from test_the_large_class_grows_in_an_expandable_range import card  # noqa: E402,F401  (fixture)
+
+
+@pytest.mark.parametrize("nbytes, pooled", [(MiB // 2, True), (10 * MiB, False)], ids=["small", "unpooled"])
+def test_a_range_block_an_idle_reclaim_frees_gives_its_chunks_back_before_the_driver_is_asked_again(card, nbytes, pooled,
+                                                                                                      monkeypatch):
+    """On a 20 MiB card an idle holder keeps a 20 MiB block of the range: a small request (its own 2 MiB segment) and
+    a weight arena (`pooled=False`) are refused, the reclaim frees the block and its chunks, still mapped, are given
+    back before the driver is asked again. Red before: the free block kept its 10 chunks mapped and the second malloc
+    was refused under the rung."""
+    import nbxtensor.backend.runtime as _nbx_runtime
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "cuda")   # the fakes' ABI, on a host with no card too
+    DeviceAllocator._rung_limit_bytes[0] = 20 * MiB
+    x = DeviceAllocator.alloc_device(20 * MiB)
+    assert DeviceAllocator._POOL.ranges.get(0) and len(card.mapped) == 10
+    with _OnlyReclaimer(_idle_holding([x])):
+        got = DeviceAllocator.alloc_device(nbytes, pooled=pooled)
+    assert got is not None and got != x
+    assert DeviceAllocator._cuda_live_bytes[0] <= 20 * MiB
+    assert len(card.mapped) < 10, "the freed range block kept its chunks mapped"
