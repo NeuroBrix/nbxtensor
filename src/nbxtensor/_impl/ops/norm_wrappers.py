@@ -521,12 +521,7 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
                                        f"is empty in a tensor of shape {tuple(x.shape)}")
         return _red.reduction_of_nothing("vector_norm", x, dim, keepdim, _red.real_dtype_of(x), 0)
 
-    if dim is None:
-        dim_list = list(range(x.ndim))
-    elif isinstance(dim, int):
-        dim_list = [dim % x.ndim]
-    else:
-        dim_list = [d % x.ndim for d in dim]
+    dim_list = _red.reduced_axes("vector_norm", x, dim)
 
     # Compute M (outer), N (reduction), shape manipulation
     shape = list(x.shape)

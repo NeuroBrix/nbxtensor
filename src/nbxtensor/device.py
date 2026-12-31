@@ -306,10 +306,18 @@ def backend_kernels_read_data_ptr() -> bool:
     return bool(_fn())
 
 
-def device_label(index: Optional[int] = None) -> str:
-    """Return a human-readable label for device `index`."""
-    from nbxtensor.backend.runtime import device_label as _device_label
-    return _device_label(index)
+def device_label(index: "Union[int, Device, Tensor, None]" = None) -> str:
+    """How a placement reads in a message, "kind:index" under the backend detected ("metal:0", "cuda:1"): the runtime's
+    ordinal `index`, a `Device`, the device a tensor is on (`backend.runtime.device_label`), or None, the default device
+    (`Device.default`: "cpu:0" on a host with no GPU). An ordinal asks no driver whether the device is there; on a host
+    with no GPU runtime it raises `NoGpuRuntime`, and what names no device is refused with `DeviceNotNamed`."""
+    from nbxtensor.backend import runtime as _runtime
+    from nbxtensor.tensor import Tensor
+    if isinstance(index, Tensor):
+        return _runtime.device_label(index)
+    if index is None:
+        return str(Device.default())
+    return str(index if isinstance(index, Device) else Device(_runtime.gpu_backend(), index))
 
 
 def invalidate_device_cache() -> None:
