@@ -56,8 +56,10 @@ def softmax_forward_kernel(
     log: tl.constexpr,
     BLOCK_SIZE_BATCH: tl.constexpr,
     BLOCK_SIZE_FEAT: tl.constexpr,
+    safe: tl.constexpr = False,
 ):
-    """Softmax forward (or log_softmax if log=True).
+    """Softmax forward (or log_softmax if log=True). `safe` (aten::_safe_softmax): a row whose entries are all -inf
+    gives 0 instead of NaN, every other row the same bits; it is no part of the tuning key.
 
     input: [batch_dim, feat_dim]
     output: [batch_dim, feat_dim]
@@ -80,9 +82,16 @@ def softmax_forward_kernel(
                   other=-float('inf')).to(tl.float32)
 
     # Numerical stability: subtract max
-    inp -= tl.max(inp, axis=1)[:, None]
+    row_max = tl.max(inp, axis=1)[:, None]
+    if safe:
+        # -inf - (-inf) is NaN: a row without a value above -inf is shifted by 0, a NaN beside -inf stays one
+        row_max = tl.where(row_max == -float('inf'), 0.0, row_max)
+    inp -= row_max
     numerator = tl.exp(inp)
     denominator = row_sum_fixed_order(numerator, BLOCK_SIZE_BATCH, BLOCK_SIZE_FEAT)[:, None]
+    if safe:
+        # 0 only for a row all -inf: any other holds exp(0) = 1 or a NaN
+        denominator = tl.where(denominator == 0.0, 1.0, denominator)
 
     if log:
         output = inp - tl.log(denominator)
@@ -121,6 +130,7 @@ def softmax_forward_looped_kernel(
     output_batch_stride, output_feat_stride,
     log: tl.constexpr,
     TILE_FEAT: tl.constexpr,
+    safe: tl.constexpr = False,
 ):
     """Online two-pass softmax for rows too large for one register tile.
 
@@ -138,6 +148,9 @@ def softmax_forward_looped_kernel(
     cannot serve that hidden allocation (D9 warm-daemon incident,
     2026-07-27). Bounded tiles keep the frame register-resident, so the
     launch has no local-memory cost at any feat_dim.
+
+    `safe` (aten::_safe_softmax): a row whose entries are all -inf gives 0
+    instead of NaN; it is no part of the tuning key.
     """
     row = tl.program_id(0).to(tl.int64)
     in_row = input_ptr + row * input_batch_stride
@@ -155,16 +168,22 @@ def softmax_forward_looped_kernel(
         # far is -inf (top-k/top-p masking routinely -inf-fills whole
         # leading tiles of an unsorted vocab row), new_max stays -inf and
         # both exp arguments would be -inf - (-inf) = NaN, poisoning the
-        # running sum for the entire row. Pin alpha to 1 and the shifted
-        # tile to -inf (exp → 0) until the first finite value arrives.
+        # running sum for the entire row. Pin alpha to 1 and keep the tile
+        # itself until the first finite value arrives: all -inf (exp → 0), or
+        # a NaN the maximum passed over, which must reach the sum.
         # Fully -inf rows still yield NaN in pass 2 - parity with the
-        # single-tile kernel, guarded downstream by the samplers.
+        # single-tile kernel, guarded downstream by the samplers - unless
+        # `safe`, which gives them 0.
         seen_only_neginf = new_max == -float('inf')
         alpha = tl.where(seen_only_neginf, 1.0,
                          tl.exp(running_max - new_max))
-        shifted = tl.where(seen_only_neginf, -float('inf'), x - new_max)
+        shifted = tl.where(seen_only_neginf, x, x - new_max)
         running_sum = running_sum * alpha + tl.sum(tl.exp(shifted), axis=0)
         running_max = new_max
+
+    if safe:
+        running_max = tl.where(running_max == -float('inf'), 0.0, running_max)
+        running_sum = tl.where(running_sum == 0.0, 1.0, running_sum)
 
     for start in range(0, feat_dim, TILE_FEAT):
         offs = start + tl.arange(0, TILE_FEAT)

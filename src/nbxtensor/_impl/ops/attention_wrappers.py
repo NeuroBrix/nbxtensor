@@ -229,7 +229,7 @@ _TL_DTYPE = {DType.float16: triton.language.float16, DType.bfloat16: triton.lang
 # single-tile kernel byte-for-byte. Same capped-tile idiom as
 # argmax_wrapper's TILE_N = min(next_power_of_2(N), 4096) (FlagGems).
 _SOFTMAX_MAX_FUSED_FEAT = _lk.SOFTMAX_FUSED_MAX_FEAT     # one value with the census (launch_keys)
-def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool):
+def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool, safe: bool = False):
     """Launch the bounded-tile online softmax - one program per row; its tile and warps the certified configuration
     of this key (chantier 1), the key the derived census forms (`launch_keys.softmax_launches`)."""
     softmax_forward_looped_kernel[(batch_dim,)](
@@ -237,19 +237,26 @@ def _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log: bool):
         feat_dim, _lk.bucket_of(_lk.SOFTMAX_ROWS, batch_dim), _lk.softmax_feat_bucket(feat_dim),
         x_2d.stride(0), x_2d.stride(1),
         output_2d.stride(0), output_2d.stride(1),
-        log=log,
+        log=log, safe=safe,
     )
 
 
 def aten_softmax_wrapper(x, dim: int = -1, dtype=None):
-    """aten::softmax and aten::_safe_softmax: the input is cast to `dtype` first when one is asked. The third argument
+    """aten::softmax: the input is cast to `dtype` first when one is asked. The third argument
     of `aten::_softmax` (`softmax`) is another: each operation's list is read at its own positions."""
     dtype = _core._reduction_dtype("softmax", dtype)
     return softmax(x if dtype is None or x.nbx_dtype == dtype else x.to(dtype), dim)
 
 
-def softmax(x, dim: int = -1, half_to_float: bool = False) :
-    """aten::_softmax over the given dimension; `half_to_float` casts a half input to float32 first."""
+def aten_safe_softmax_wrapper(x, dim: int = -1, dtype=None):
+    """aten::_safe_softmax: `aten::softmax`, but a row whose entries are all -inf gives 0 where softmax gives NaN."""
+    dtype = _core._reduction_dtype("softmax", dtype)
+    return softmax(x if dtype is None or x.nbx_dtype == dtype else x.to(dtype), dim, safe=True)
+
+
+def softmax(x, dim: int = -1, half_to_float: bool = False, *, safe: bool = False) :
+    """aten::_softmax over the given dimension; `half_to_float` casts a half input to float32 first. `safe`: a row
+    whose entries are all -inf gives 0, not NaN (`aten::_safe_softmax`)."""
     if x.ndim == 0:
         if dim not in (-1, 0):
             raise IndexError(f"softmax: dim {dim} of a tensor of 0 dimensions")
@@ -258,7 +265,8 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
         set_device(x)
         if half_to_float:
             x = x.to(DType.float32)
-        return _ew.add(_ew.sub(x, x), 1.0)
+        one = _ew.add(_ew.sub(x, x), 1.0)
+        return _idx.masked_fill(one, _ew.eq(x, -float("inf")), 0.0) if safe else one
     if not -x.ndim <= dim < x.ndim:
         raise IndexError(f"softmax: dim {dim} of a tensor of {x.ndim} dimensions")
     if not x.is_floating_point():
@@ -284,7 +292,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
 
     set_device(x_2d)
     if feat_dim > _SOFTMAX_MAX_FUSED_FEAT:
-        _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log=False)
+        _launch_looped_softmax(x_2d, output_2d, batch_dim, feat_dim, log=False, safe=safe)
     else:
         # rows per program and warps: the certified configuration of this key (workstream 1), the row's bucket from
         # the launcher's own `bucket_of` - the key the derived census forms (`launch_keys.softmax_launches`)
@@ -295,7 +303,7 @@ def softmax(x, dim: int = -1, half_to_float: bool = False) :
             x_2d.stride(0), x_2d.stride(1),
             output_2d.stride(0), output_2d.stride(1),
             grid=grid,
-            log=False,
+            log=False, safe=safe,
         )
     return output_2d if fast_2d else output_2d.view_as(x_perm).movedim(-1, dim)
 

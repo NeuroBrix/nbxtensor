@@ -7,7 +7,8 @@ import builtins
 from nbxtensor.functional._door import _dtype, _op, _refuse
 
 __all__ = ["all", "amax", "any", "argmax", "argmin", "bincount", "cumsum", "equal", "histc", "is_nonzero", "max", "mean",
-           "min", "nonzero", "norm", "numel", "prod", "softmax", "sort", "std", "sum", "trace", "var"]
+           "min", "nonzero", "norm", "numel", "prod", "safe_softmax", "softmax", "sort", "std", "sum", "trace",
+           "var"]
 
 
 def _dims(dim):
@@ -112,6 +113,14 @@ def softmax(input, dim, *, dtype=None):
     if dtype is not None:
         input = input.to(_dtype(dtype))
     return _op("softmax")(input, dim)
+
+
+def safe_softmax(input, dim, *, dtype=None):
+    """`softmax` along `dim`, but 0 where every entry along `dim` is -inf (a fully masked row), which softmax answers
+    with NaN; the input is cast to `dtype` first when given (op `_safe_softmax`)."""
+    if dtype is not None:
+        input = input.to(_dtype(dtype))
+    return _op("_safe_softmax")(input, dim)
 
 
 def sort(input, dim=-1, descending=False, *, stable=False, out=None):
