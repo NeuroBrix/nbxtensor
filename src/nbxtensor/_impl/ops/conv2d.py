@@ -108,6 +108,7 @@ def conv2d_forward_kernel(
     input_batch_stride, input_in_feat_stride, input_height_stride, input_width_stride,
     weight_out_feat_stride, weight_in_feat_stride, weight_height_stride, weight_width_stride,
     output_batch_stride, output_out_feat_stride, output_height_stride, output_width_stride,
+    bias_pointer,
     kernel_height: tl.constexpr, kernel_width: tl.constexpr,
     stride_height: tl.constexpr, stride_width: tl.constexpr,
     padding_height: tl.constexpr, padding_width: tl.constexpr,
@@ -125,6 +126,9 @@ def conv2d_forward_kernel(
     # 16 against 32 and 64, and still did when a 32 or 64 block was cut into 16-wide dots inside one step (the
     # backend's compiler orders the sums of one step its own way); the V100 already agreed, and its bits are main's.
     CONV_INF_SUB: tl.constexpr = 16,
+    # `bias_pointer` (one element per output feature, None without) joins the fp32 accumulator before the store: the
+    # result is rounded once. Added to the stored fp16 map it was rounded twice, 0.71 ulp of mean error for 0.25.
+    HAS_BIAS: tl.constexpr = False,
 ):
     # 64-bit offsets only where an operand's extent needs them (`WIDE_OFFSETS`, chosen by the wrapper from the
     # tensors' extents): 32-bit offsets are exact below 2^31 and the 64-bit ones cost 17 % on Apple's ALUs once the
@@ -211,6 +215,10 @@ def conv2d_forward_kernel(
                     (oh_offset < out_height)[None, :] &
                     (ow_offset < out_width)[None, :])
 
+        if HAS_BIAS:
+            bias = tl.load(bias_pointer + group_pid * out_group_dim + outf_offset, mask=outf_offset < out_group_dim,
+                           other=0.0)
+            accum += bias.to(tl.float32)[:, None]
         tl.store(out_ptr, accum, mask=out_mask)
     else:
         bhw_offset = bhw_pid * BLOCK_SIZE_BHW + tl.arange(0, BLOCK_SIZE_BHW)
@@ -281,6 +289,10 @@ def conv2d_forward_kernel(
                     (oh_offset < out_height)[:, None] &
                     (ow_offset < out_width)[:, None])
 
+        if HAS_BIAS:
+            bias = tl.load(bias_pointer + group_pid * out_group_dim + outf_offset, mask=outf_offset < out_group_dim,
+                           other=0.0)
+            accum += bias.to(tl.float32)[None, :]
         tl.store(out_ptr, accum, mask=out_mask)
 
 
@@ -303,7 +315,7 @@ _bias_inplace_recipe.description = "conv bias in place: flat over n, bias of C e
 @triton.jit
 def conv2d_bias_inplace_kernel(out_ptr, bias_ptr, n, HW, C, BLOCK: tl.constexpr):
     """out[i] += bias[(i // HW) % C], in place, flat over a CONTIGUOUS NCHW
-    output. The conv wrapper's bias epilogue: the out-of-place `add` here
+    output. The transposed convolutions' bias epilogue: the out-of-place `add` here
     allocated a second full-size output per biased convolution - 2450 MB of
     the measured 8008 MB tile peak on real-esrgan-x8 @1024 (malloc trace,
     2026-09-21). Elementwise same-offset read/write, so aliasing the input

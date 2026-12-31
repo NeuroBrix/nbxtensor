@@ -205,7 +205,7 @@ def _run_pinned(x32, w32, blocks=None):
             x, w, out,
             N, IN_C, IN_H, IN_W, OUT_C, OUT_H, OUT_W,
             _in_w_key, _out_w_key, N,
-            *x.stride(), *w.stride(), *out.stride(),
+            *x.stride(), *w.stride(), *out.stride(), None,
             kernel_height=KH, kernel_width=KW,
             stride_height=STRIDE, stride_width=STRIDE,
             padding_height=PAD, padding_width=PAD,

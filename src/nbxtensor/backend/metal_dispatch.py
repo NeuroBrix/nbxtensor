@@ -42,6 +42,12 @@ class Pipeline(NamedTuple):
     name: str
 
     @property
+    def kernel(self) -> str:
+        """The kernel's own name, the one every other backend's kernel-time table prints: Triton's Apple compiler
+        writes a kernel's Metal entry point as `triton_<kernel>` (its `kKernelPrefix`)."""
+        return self.name.removeprefix("triton_")
+
+    @property
     def max_total_threads_per_threadgroup(self) -> int:
         return int(self.pso.maxTotalThreadsPerThreadgroup())
 
@@ -219,7 +225,7 @@ def dispatch(pipe: Pipeline, stream: int, pointers: Sequence[int], scalars: Opti
     if encoder is None:                                 # pragma: no cover
         raise RuntimeError(f"no Metal compute encoder for stream {stream} to launch {pipe.name!r}")
     if _profile.SESSION is not None:
-        _profile.SESSION.name(_cb, pipe.name)        # the launch's row in the kernel-time table
+        _profile.SESSION.name(_cb, pipe.kernel)      # the launch's row in the kernel-time table
     if not exposes and not reads:
         import objc as _objc
         if _launcher._OP_PLAN_RECORDER is not None and not barrier and not trailing:
@@ -302,7 +308,7 @@ class BoundLaunch:
         if encoder is None:                             # pragma: no cover
             raise RuntimeError(f"no Metal compute encoder for stream {stream} to launch {self.pipe.name!r}")
         if _profile.SESSION is not None:
-            _profile.SESSION.name(cb, self.pipe.name)
+            _profile.SESSION.name(cb, self.pipe.kernel)
         encoder.setComputePipelineState_(self.pipe.pso)
         if self.shared:
             encoder.setThreadgroupMemoryLength_atIndex_(self.shared, 0)

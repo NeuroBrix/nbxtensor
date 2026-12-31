@@ -65,7 +65,7 @@ def maker(request, monkeypatch):
     the native copies asked, and those this maker's join along `dim` asks."""
     name, code = request.param
     creation._init_fast()
-    launcher = SimpleNamespace(_BUILD=None, _RECORDER=None, _stream=lambda: 0, _ze_cmd_list=lambda stream: 1,
+    launcher = SimpleNamespace(native_replay_allowed=lambda: True, _stream=lambda: 0, _ze_cmd_list=lambda stream: 1,
                                _fast_op_stream=lambda: (0, None), record_op_plan=lambda *a: a[-1]())
     for attribute, value in (("_IS_METAL_CAT", name == "apple"), ("_CAT_BACKEND_CODE", code), ("_launcher", launcher),
                              ("_CAT_METAL_RT", SimpleNamespace(fast_encoder_ptr=lambda kind: 1))):

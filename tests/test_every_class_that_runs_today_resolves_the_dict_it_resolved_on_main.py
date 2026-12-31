@@ -45,6 +45,10 @@ _ADDED_AUTOTUNE_BUCKETS_CAPABILITIES = frozenset({
 })
 
 
+#: Every device file states the dtype an attention's softmaxed weights meet a half V at: `single` on Apple, where a
+#: second rounding was measured, V's own elsewhere, which those kernels already did.
+_ADDED_ATTENTION_WEIGHTS = ("precision", "attention_weights")
+
 #: Named, justified difference since main 50597afcc7a3 (GitHub issue #34): the same capabilities' device files now
 #: declare the autotune correctness screen's settings, which a Triton launch refuses without ("the hardware profile
 #: declares no `autotune_screen_max_bytes`" on an RTX 4070). The values are volta's, ampere's and hopper's, with their
@@ -192,6 +196,8 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
         assert isinstance(buckets, dict) and set(buckets) == {"elements", "default", "W"}, capability
         for path in _ADDED_SCREEN_KEYS:
             assert _pop(profile, path) is not None, (capability, path)
+    weights = "single" if capability.startswith("apple") else "operand"
+    assert _pop(profile, _ADDED_ATTENTION_WEIGHTS) == weights, capability
     if capability in _ADDED_FP32_DOT_CAPABILITIES:
         assert _pop(profile, ("fp32_dot", "tf32_default")) is True, capability
         assert profile.pop("fp32_dot") == {}, capability

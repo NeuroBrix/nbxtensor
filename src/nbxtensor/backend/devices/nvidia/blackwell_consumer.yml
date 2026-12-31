@@ -46,6 +46,8 @@ precision:
     compiled: true
     triton: true
   attention_operands: narrowest
+  # The softmaxed weights are rounded to V's own dtype before their product, as torch's attention on CUDA does.
+  attention_weights: operand
 
 # NOT MEASURED on this architecture: the values that say so. The flash kernel at a power-of-two head dim >= 128
 # keeps its zero-pad detour; convolution weights stay in the container's own order (KCRS).

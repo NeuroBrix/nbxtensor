@@ -74,6 +74,7 @@ def test_conv2d_3x3(N_, C, H, W, O, dt):
     def launch(kw, nw, ns):
         grid = (triton.cdiv(N_ * H * W, kw["BLOCK_SIZE_BHW"]), triton.cdiv(O, kw["BLOCK_SIZE_OUTF"]), 1)
         CV.conv2d_forward_kernel.fn[grid](x, w, y, N_, C, H, W, O, H, W, iwk, owk, N_, *x.stride(), *w.stride(), *y.stride(),
+                                          None,
                                           kernel_height=3, kernel_width=3, stride_height=1, stride_width=1,
                                           padding_height=1, padding_width=1, dilation_height=1, dilation_width=1,
                                           groups=1, fp16=dt == np.float16, WIDE_OFFSETS=False, **kw,
@@ -102,6 +103,7 @@ def test_conv2d_patch_embedding(N_, K, O, dt):
     def launch(kw, nw, ns):
         grid = (triton.cdiv(N_, kw["BLOCK_SIZE_BHW"]), triton.cdiv(O, kw["BLOCK_SIZE_OUTF"]), 1)
         CV.conv2d_forward_kernel.fn[grid](x, w, y, N_, 3, K, K, O, 1, 1, K, 1, n_key, *x.stride(), *w.stride(), *y.stride(),
+                                          None,
                                           kernel_height=K, kernel_width=K, stride_height=K, stride_width=K,
                                           padding_height=0, padding_width=0, dilation_height=1, dilation_width=1,
                                           groups=1, fp16=dt == np.float16, WIDE_OFFSETS=False, **kw,

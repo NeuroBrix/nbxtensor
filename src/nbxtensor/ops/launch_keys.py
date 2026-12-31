@@ -31,6 +31,7 @@ __all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D
            "FUSED_MOE", "MOE_GATEUP_HALF", "MOE_DOWN_HALF", "MOE_PART_REDUCE", "DECODE_VEC", "PAGED_DECODE",
            "DECODE_REDUCE", "GATED_DELTA_RULE", "GATED_DELTA_RULE_CHUNKED", "MOE_ROUTE", "MOE_ALIGN", "key_dtype_name",
            "declared_decode_rows", "matmul_out_dtype", "ieee_dot", "fp32_dot_takes_tf32", "mm_dtypes", "addmm_dtypes", "bmm_dtypes",
+           "attention_weights_dtype",
            "matrix_unit_operands", "empty_product", "matrix_unit_takes", "matrix_unit_rules", "key_has_a_choice", "gemv_takes", "gemv_rows_max", "GEMV_ROWS_KERNEL_MAX", "gemm_row_representative",
            "matrix_unit_conv_operands", "mv_launches", "addmv_launches", "mm_launches", "addmm_launches",
            "batched_product_classes", "bmm_launches", "baddbmm_launches", "mm_out", "bmm_out", "row_breakpoints", "matmul_route",
@@ -212,17 +213,19 @@ def addmm_dtypes(a: DType, b: DType, bias: DType, native_bf16: bool,
     return a, b, bias, promote_a, promote_b, promote_bias
 
 
-def bmm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool = False):
+def bmm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool = False, wide_a: bool = False):
     """`bmm`'s operand decisions: (a, b at launch, PROMOTE_B). An fp16 activation on hardware
     without native bf16 is widened in memory (bmm has no PROMOTE_A); an fp16 weight under fp32 is
-    widened in the kernel on that hardware; any other mismatch widens both to the widest."""
+    widened in the kernel on that hardware; any other mismatch widens both to the widest. `wide_a`: `a` is the fp32
+    intermediate of a library composite (an attention's weights): a half `b` is widened in the kernel on every
+    hardware."""
     if force_accum and a in _HALF:
         a = F32
     if force_accum and b in _HALF:
         b = F32
     if (not native_bf16) and a == F16:
         a = F32
-    promote_b = (not native_bf16) and a == F32 and b == F16
+    promote_b = a == F32 and (b in _HALF if wide_a else (not native_bf16) and b == F16)
     if a != b and not promote_b:
         w = _widest(a, b)
         a, b = w, w
@@ -418,7 +421,8 @@ def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DTy
 
 
 def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
-                 force_accum: bool = False, contract_half: bool = False, keep_range: bool = False) -> List[Launch]:
+                 force_accum: bool = False, contract_half: bool = False, keep_range: bool = False,
+                 wide_a: bool = False) -> List[Launch]:
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
     passed as the bias pointer), every dim bucketed, the output `bmm_out` (the caller's dtypes); on the matrix unit
     (M > 4, operands taken as they are in memory, before the widening) no key."""
@@ -426,8 +430,8 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
         return []
     if matrix_unit_takes(a, b, M):
         return []
-    out = bmm_out(M, a, b, native_bf16, force_accum, contract_half, keep_range)
-    a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum)
+    out = bmm_out(M, a, b, native_bf16, force_accum, contract_half, keep_range, wide_a)
+    a, b, promote_b = bmm_dtypes(a, b, native_bf16, force_accum, wide_a)
     ieee = ieee_dot(a, b, out, False, promote_b, native_bf16)
     return [(BADDBMM, (*batched_product_classes(M, N, K, a, b, out, out), ieee, promote_b, False, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out), key_dtype_name(out)))]
 
@@ -450,7 +454,7 @@ def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = Fa
 
 
 def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = False, contract_half: bool = False,
-            keep_range: bool = False) -> DType:
+            keep_range: bool = False, wide_a: bool = False) -> DType:
     """The dtype `bmm` stores for these operands, decided from the dtypes its CALLER gave - never from the copies
     `bmm_dtypes` widens for the launch (an fp16 activation widened in memory on hardware without native bf16 is how
     the kernel computes, not what the caller's product is). The caller's product is its operands' dtype, the widest
@@ -459,8 +463,11 @@ def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool = F
 
     `keep_range`: the product is an intermediate of a library composite, read before the factor that brings it back in
     range (an attention's raw scores): an fp16 one is stored fp32 on every hardware, since fp16 ends at 65504. A bf16
-    one keeps its width, its range being fp32's. False, the default, for every product a graph op names."""
-    product = a if a == b else _widest(a, b)
+    one keeps its width, its range being fp32's. False, the default, for every product a graph op names.
+
+    `wide_a`: `a` is a composite's fp32 intermediate standing for a value of b's dtype (an attention's weights, left
+    unrounded): the caller's product is b's."""
+    product = b if wide_a or a == b else _widest(a, b)
     if keep_range and product == F16:
         return F32
     return matmul_out_dtype(product, M, True, native_bf16, force_accum, contract_half)
@@ -873,11 +880,27 @@ def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budge
     return ("flash", 0)
 
 
+def attention_weights_dtype(scores: DType, v: DType, weights: Optional[str] = None) -> DType:
+    """The dtype an attention's softmaxed weights, computed at `scores`' dtype, enter their product with V at: V's own,
+    except fp32 weights and a half V on a device whose `precision.attention_weights` is "single": they stay fp32 and the
+    kernel widens V, so the output is rounded once. `weights`: a declaration already read (a planner's, for the device
+    it plans); the profile in force's when None. Read by the math route, the flash kernel's launch, the keys
+    and the cost."""
+    if scores != F32 or v not in _HALF:
+        return v
+    if weights is None:
+        from nbxtensor._impl.ops._configs import active_vendor_profile
+        from nbxtensor.dtype.operands import attention_weights_precision   # the library's operand rules
+        weights = attention_weights_precision(active_vendor_profile())
+    return F32 if weights == "single" else v
+
+
 def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int,
                             q: DType, k: DType, v: DType, native_bf16: bool,
-                            force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
+                            force_accum: bool = False, contract_half: bool = False,
+                            weights: Optional[str] = None) -> List[Launch]:
     """`_math_attention`: scores = bmm(q as [B*Hk, groups*Tq, D], k^T) - q in its (possibly
-    rounded) dtype, k in its own; then p = softmax(scores) cast to v's dtype and bmm(p, v)."""
+    rounded) dtype, k in its own; then p = softmax(scores) at `attention_weights_dtype` and bmm(p, v)."""
     M = (H // Hk) * Tq
     # the scores are the first product's output (`bmm_out`: the caller's product, q's and k's dtype or the widest of
     # the two, on the matrix unit and off it alike): the route's softmax runs on B * H * Tq rows of Tk columns at that
@@ -885,19 +908,22 @@ def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, D
     # contract and never stored fp16 (the route passes contract_half=False, keep_range=True); the second product, the
     # attention's output, is under the contract.
     scores = bmm_out(M, q, k, native_bf16, force_accum, False, keep_range=True)
+    p = attention_weights_dtype(scores, v, weights)
     return (bmm_launches(M, D, Tk, q, k, native_bf16, force_accum, False, keep_range=True)
             + softmax_launches(B * H * Tq, Tk, False, scores, scores)
-            + bmm_launches(M, Tk, Dv, v, v, native_bf16, force_accum, contract_half))
+            + bmm_launches(M, Tk, Dv, p, v, native_bf16, force_accum, contract_half, wide_a=p != v))
 
 
 def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int,
                                     q: DType, k: DType, v: DType, native_bf16: bool,
-                                    rows: int, force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
+                                    rows: int, force_accum: bool = False, contract_half: bool = False,
+                                    weights: Optional[str] = None) -> List[Launch]:
     """`_math_attention_chunked`: the math route over query-row chunks of `rows`, the last one the
     remainder - each chunk forms its own pair of keys."""
     out: List[Launch] = []
     for c in {min(rows, Tq)} | ({Tq % rows} if Tq % rows else set()):
-        out += math_attention_launches(B, H, Hk, c, Tk, D, Dv, q, k, v, native_bf16, force_accum, contract_half)
+        out += math_attention_launches(
+            B, H, Hk, c, Tk, D, Dv, q, k, v, native_bf16, force_accum, contract_half, weights)
     return out
 
 

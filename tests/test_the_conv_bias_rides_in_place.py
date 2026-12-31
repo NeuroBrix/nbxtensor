@@ -6,10 +6,10 @@ conv wrapper's bias epilogue: `add(output, bias.view(1,-1,1,1))`, an
 out-of-place broadcast born at `_prepare_binary_strided`, 2450 MB beside
 the 2450 MB conv output it was about to replace. The input's last use IS
 that add, the output is the wrapper's own fresh allocation, so the bias now
-rides in place (`_conv_bias_inplace`), and this test holds both halves:
+joins the sum inside the kernel, before its one store, and this test holds both halves:
 
 RED before the fix: two output-sized allocations per biased conv.
-GREEN after: exactly one - and bit-agreement with the out-of-place law.
+GREEN after: exactly one - and agreement with the out-of-place law.
 """
 from __future__ import annotations
 

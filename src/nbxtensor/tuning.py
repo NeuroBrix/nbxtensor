@@ -96,6 +96,7 @@ def math_attention_cost(
     head_dim_ok: bool = True,
     contract_half: bool = False,
     unit=None,
+    weights=None,
 ):
     """Estimate memory and compute cost for unfused math attention."""
     from nbxtensor._impl.ops.attention_wrappers import math_attention_cost as _cost
@@ -109,6 +110,7 @@ def math_attention_cost(
         force_accum=force_accum,
         contract_half=contract_half,
         unit=unit,
+        weights=weights,
     )
 
 
@@ -123,6 +125,7 @@ def chunked_math_attention_cost(
     force_accum=None,
     contract_half: bool = False,
     unit=None,
+    weights=None,
 ):
     """Estimate memory and compute cost for row-chunked math attention."""
     from nbxtensor._impl.ops.attention_wrappers import chunked_math_attention_cost as _cost
@@ -137,6 +140,7 @@ def chunked_math_attention_cost(
         force_accum=force_accum,
         contract_half=contract_half,
         unit=unit,
+        weights=weights,
     )
 
 
@@ -153,6 +157,7 @@ def flash_attention_cost(
     unit=None,
     min_chunk_rows=None,
     max_chunks=None,
+    weights=None,
 ):
     """Estimate memory and compute cost for flash attention on a device whose math attention may hold `budget_bytes` of
     scores: a boolean mask's additive bias included, whole or by slices of rows as the call converts it."""
@@ -170,6 +175,7 @@ def flash_attention_cost(
         unit=unit,
         min_chunk_rows=min_chunk_rows,
         max_chunks=max_chunks,
+        weights=weights,
     )
 
 

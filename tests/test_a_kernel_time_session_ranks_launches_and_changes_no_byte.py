@@ -148,7 +148,7 @@ def test_a_sample_buffer_the_device_refuses_is_refused_by_name():
             return None, "sample count past the device's limit"
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: a timestamp sample buffer of"):
-        metal_profile.Session(_Refusing(runtime()._device), 1 << 20)
+        metal_profile.Session(_Refusing(runtime()._device), 1 << 20, runtime()._await)
 
 
 def test_a_session_longer_than_the_device_s_sample_buffers_reuses_them():

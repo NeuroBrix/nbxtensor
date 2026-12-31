@@ -811,7 +811,7 @@ def _product_operand(x, dtype=None, row_major: bool = True):
 
 
 def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int = 0, contract_half: bool = False,
-        keep_range: bool = False):
+        keep_range: bool = False, wide_a: bool = False):
     """Batched matrix multiplication: C[i] = A[i] @ B[i].
 
     `allow_strided_b` lets the caller hand in a non-contiguous B and have
@@ -856,7 +856,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
         return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
             a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half,
-            keep_range))
+            keep_range, wide_a))
 
     # The matrix unit takes two operands of its operand dtype as they are in memory: the widening below exists
     # because the tl.dot kernel has no PROMOTE_A, and an fp16 value is exact in fp32 with fp16 x fp16 products
@@ -865,7 +865,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     # The store is the caller's product (`launch_keys.bmm_out`), on the unit and off it, decided before any widening:
     # a copy widened for the launch never decides what the caller gets back.
     out_dtype = _lk.bmm_out(a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
-                            contract_half, keep_range)
+                            contract_half, keep_range, wide_a)
     _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
     if _mu_tile is not None:
         a, b = _product_operand(a), _product_operand(b, row_major=not allow_strided_b)
@@ -880,7 +880,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     # native bf16 - bmm has no PROMOTE_A; an fp16 weight under fp32 widened in the kernel there;
     # any other mismatch widened to the widest). The wrapper only casts; the store is `out_dtype` above.
     a_to, b_to, promote_b = _lk.bmm_dtypes(a.nbx_dtype, b.nbx_dtype,
-                                           _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM)
+                                           _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, wide_a)
     B, M, K = a.shape
     N = b.shape[2]
     a, b = _product_operand(a, a_to), _product_operand(b, b_to, row_major=not allow_strided_b)
@@ -1615,7 +1615,7 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
 
 
 def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=None, contract_half: bool = False,
-             unit=None, keep_range: bool = False):
+             unit=None, keep_range: bool = False, wide_a: bool = False):
     """`bmm` on `a` [B, M, K] and `b` [B, K, N] (`operand.Spec`s): on the matrix unit (`launch_keys.matrix_unit_operands`)
     `a` made contiguous and `b` unless the caller lets it be walked by its strides (one of its rows or columns repeated
     by a step of 0 is laid even then), then the output; otherwise the
@@ -1666,10 +1666,10 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
             a = rebind("a", laid(a, a.dtype), "a made contiguous")
         if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
             b = rebind("b", laid(b, b.dtype), "b made contiguous")
-        out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range)
+        out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range, wide_a)
         st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
         return st.done(flops)
-    a_to, b_to, _promote = _lk.bmm_dtypes(ad, bd, native_bf16, force_accum)
+    a_to, b_to, _promote = _lk.bmm_dtypes(ad, bd, native_bf16, force_accum, wide_a)
     if ad != a_to:
         a = rebind("a", laid(a, a_to.name), "a cast")
     if bd != b_to:
@@ -1679,6 +1679,6 @@ def bmm_cost(a, b, allow_strided_b: bool = False, native_bf16=None, force_accum=
     if (not allow_strided_b or _repeats_inside(b.shape, b.strides)) and copied(b):
         b = rebind("b", laid(b, b.dtype), "b made contiguous")
     # the store is the caller's product (`bmm_out`, as the wrapper), never decided from the copies widened above
-    out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range)
+    out = _lk.bmm_out(M, ad, bd, native_bf16, force_accum, contract_half, keep_range, wide_a)
     st.alloc("output", Bz * M * N * dtype_size(out), returned=True)
     return st.done(flops)

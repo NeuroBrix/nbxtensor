@@ -224,8 +224,7 @@ def cat(tensors: Sequence, dim: int = 0):
         and _DA._pool_enabled_init
         and _alloc._MALLOC_TRACE_FILE is None
         and not _DA._POOL.ranges
-        and _launcher._BUILD is None
-        and _launcher._RECORDER is None
+        and _launcher.native_replay_allowed()
     ):
         global _IS_METAL_CAT, _CAT_METAL_RT, _CAT_BACKEND_CODE
         d = int(dim)

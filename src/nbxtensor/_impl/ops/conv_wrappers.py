@@ -169,7 +169,7 @@ from nbxtensor._impl.ops.pixel_shuffle import pixel_shuffle_kernel, pixel_shuffl
 from nbxtensor._impl.ops.pixel_unshuffle import pixel_unshuffle_kernel
 from nbxtensor._impl.ops.upsample_bilinear2d import upsample_bilinear2d_kernel
 from nbxtensor._impl.ops.adaptive_avg_pool2d import adaptive_avg_pool2d_kernel
-from nbxtensor._impl.ops.conv_depthwise2d import conv_depthwise2d_kernel
+from nbxtensor._impl.ops.conv_depthwise2d import conv_depthwise2d_bias_kernel, conv_depthwise2d_kernel
 from nbxtensor._impl.ops.scaled_softmax import scaled_softmax_kernel
 from nbxtensor._impl.ops.vector_norm import (
     l2_norm_kernel,
@@ -677,14 +677,52 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
     return out
 
 
+def _launch_with_bias(kernel, grid, operands, meta, bias):
+    """The tuned launch of `kernel` over `operands`, whose last positional argument is the bias (None without one).
+
+    With a `bias` the same kernel adds it in its fp32 accumulator (`HAS_BIAS`), so the output is rounded once. The tile
+    is the certified one of the key WITHOUT the bias (`certified_config`, as `gemv_rows_wrapper` takes the GEMV's): a
+    bias operand would put its dtype in the key and lose every certificate. A key nothing holds is swept by the plain
+    launch, whose output the biased one then overwrites whole."""
+    from nbxtensor import errors as _errors
+    from nbxtensor._impl.ops._configs import certified_config
+    from nbxtensor.ops.launch_observer import launch_observer
+    tuned = _core._autotune_headroom_guard(kernel[grid])
+    plain = (*operands, None)
+    if bias is None or launch_observer().active():       # a dry run records the key and launches nothing
+        tuned(*plain, **meta)
+        return
+    biased = (*operands, bias.contiguous())
+
+    def swept():
+        tuned(*plain, **meta)
+        cfg = certified_config(kernel, plain, meta)
+        if cfg is None:
+            raise RuntimeError(f"ZERO FALLBACK: {kernel.fn.__name__} left no configuration for its key after its "
+                               f"sweep; the launch with a bias takes that tile and has none to take")
+        return cfg
+
+    def launch(cfg):
+        kernel.fn[grid(cfg.kwargs)](*biased, **meta, HAS_BIAS=True, **cfg.all_kwargs())
+
+    cfg = certified_config(kernel, plain, meta)
+    try:
+        launch(swept() if cfg is None else cfg)
+    except _errors.LaunchTooWide:
+        if cfg is None:
+            raise
+        launch(swept())          # the plain launch throws a kept tile this grid refuses away, or refuses it by name
+
+
 def _conv_bias_inplace(output, bias):
-    """Per-channel conv bias, IN PLACE on the wrapper's own fresh output.
+    """Per-channel bias of a TRANSPOSED convolution, IN PLACE on the wrapper's own fresh output: a second rounding
+    of an fp16 or bf16 map (the 2-D convolutions add theirs in the kernel, `_launch_with_bias`).
 
     Every conv-family wrapper ended with `add(output, bias.view(1,-1,1,1))`
     - an out-of-place broadcast allocating a SECOND full-size map per
     biased convolution. Measured cost: 2450 MB of the 8008 MB tile peak on
     real-esrgan-x8 @1024 (malloc trace, 2026-09-21). The in-place contract
-    holds by construction at all four call sites: `output` is the
+    holds by construction at all three call sites: `output` is the
     wrapper's own fresh contiguous NCHW allocation with no other consumer.
     The bias is cast to the output's dtype (the standard add's wider-dtype
     rule would upcast the full map instead - the very copy this removes).
@@ -937,21 +975,19 @@ def conv2d_wrapper(
                                                  x_c.nbx_dtype, w_c.nbx_dtype)
     _n_key = _lk.conv_patches_key(N, in_h, in_w, out_c, out_h, out_w, kh, kw, pad_h, pad_w, groups,
                                   x_c.nbx_dtype, w_c.nbx_dtype)
-    _core._autotune_headroom_guard(conv2d_forward_kernel[grid])(
+    _launch_with_bias(conv2d_forward_kernel, grid, (
         x_c, w_c, output,
         N, in_c, in_h, in_w,
         out_c, out_h, out_w,
         _in_w_key, _out_w_key, _n_key,
         *x_c.stride(), *w_c.stride(), *output.stride(),
+    ), dict(
         kernel_height=kh, kernel_width=kw,
         stride_height=stride_h, stride_width=stride_w,
         padding_height=pad_h, padding_width=pad_w,
         dilation_height=dil_h, dilation_width=dil_w,
         groups=groups, fp16=fp16, WIDE_OFFSETS=_conv_offsets_wide(x_c, w_c, output),
-    )
-
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
+    ), bias)
 
     return output
 
@@ -992,8 +1028,8 @@ def _depthwise_conv2d_dispatch(
 ):
     """Launch the depthwise stencil kernel. Caller has already verified
     the depthwise signature (groups == in_c == out_c, dilation == 1) and
-    done dtype narrowing; the kernel reads the input through its strides. Bias is added separately so the
-    kernel stays signature-clean."""
+    done dtype narrowing; the kernel reads the input through its strides and adds the bias
+    in its fp32 accumulator."""
     output = _nt.empty((N, C, out_h, out_w), device=x_c.device, dtype=out_dtype)
     x_nbx_dt = x_c.nbx_dtype if hasattr(x_c, 'nbx_dtype') else x_c._dtype
     fp16 = x_nbx_dt == DType.float16
@@ -1005,21 +1041,19 @@ def _depthwise_conv2d_dispatch(
     )
     set_device(x_c)
     _iw_key, _ow_key = _lk.conv_width_key(IH, out_h, IW, out_w, kw, stride_w, pad_w, 1)
-    _core._autotune_headroom_guard(depthwise_conv2d_kernel[grid])(
+    _launch_with_bias(depthwise_conv2d_kernel, grid, (
         x_c, w_c, output,
         N, C,
         IH, IW, out_h, out_w,
         _iw_key, _ow_key,
         *x_c.stride(), *w_c.stride()[:1], *w_c.stride()[2:],
         *output.stride(),
+    ), dict(
         kh=kh, kw=kw,
         stride_h=stride_h, stride_w=stride_w,
         pad_h=pad_h, pad_w=pad_w,
         fp16=fp16, WIDE_OFFSETS=_conv_offsets_wide(x_c, w_c, output),
-    )
-
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
+    ), bias)
 
     return output
 
@@ -1028,15 +1062,13 @@ def _conv2d_band_streamed(x_c, w_c, bias, output, axis, tiles, stride, padding, 
     """`conv2d_wrapper` tile by tile into `output`, the whole result: each of `tiles` (`tiling_sizes.conv2d_tiles`,
     `depthwise_tiles`) along `axis` runs through `conv2d_wrapper` on the inputs it reads, at the convolution's own padding, and gives its
     outputs past the `skip` leading ones, whose windows met zeros in place of the inputs before the tile. Every output
-    kept is computed on the window the uncut convolution reads. One tile's result is held at a time."""
+    kept is computed on the window the uncut convolution reads, its bias added by the tile's own
+    launch. One tile's result is held at a time."""
     for o0, o1, i0, i1, skip in tiles:
-        # the bias is added once, to the whole output
-        part = conv2d_wrapper(x_c.narrow(axis, i0, i1 - i0), w_c, None, stride=stride, padding=padding,
+        part = conv2d_wrapper(x_c.narrow(axis, i0, i1 - i0), w_c, bias, stride=stride, padding=padding,
                               dilation=dilation, groups=groups, contract_half=contract_half)
         output.narrow(axis, o0, o1 - o0).copy_(part.narrow(axis, skip, o1 - o0))
         del part
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
     return output
 
 
@@ -1398,18 +1430,19 @@ def conv_depthwise2d_wrapper(x, weight, bias=None,
     OW = (IW + 2*padding[1] - dilation[1]*(KW-1) - 1) // stride[1] + 1
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     x, weight = x.contiguous(), weight.contiguous()
+    bias = None if bias is None else bias.contiguous()
     set_device(x)
     for n, x_n, out_n in axis_slices(N, x, output, per=C):
         grid = (triton.cdiv(OW, _core._BILINEAR_BX), triton.cdiv(OH, _core._BILINEAR_BY), n * C)
-        conv_depthwise2d_kernel[grid](
-            x_n, weight, out_n,
+        kernel, operands = ((conv_depthwise2d_kernel, (x_n, weight, out_n)) if bias is None else
+                            (conv_depthwise2d_bias_kernel, (x_n, weight, bias, out_n)))
+        kernel[grid](
+            *operands,
             n, C, IH, IW, C, KH, KW, OH, OW,
             stride[0], stride[1], padding[0], padding[1], dilation[0], dilation[1],
             1,  # ch_mult
             BLOCK_X=_core._BILINEAR_BX, BLOCK_Y=_core._BILINEAR_BY,
             num_warps=4)
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
     return output
 
 
@@ -1579,7 +1612,7 @@ def conv2d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out
     read it where it lies (`_reads_strided`), a weight not stored KRSC made contiguous, then the route - depthwise (its
     output), band (the whole output, one tile's conv beside it), or the plain launch: its output (none when the caller
     hands `out_given`), and on the matrix unit, for a caller's view, a dense result copied into it. The bias is added in
-    place. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype` of the
+    the kernel. `out_dtype`: the dtype the wrapper writes; when None, the wrapper's own store (`_conv_out_dtype` of the
     input's dtype under the store width `contract_half` the caller passes the wrapper, False the conservative one).
     `unit`: the matrix unit to judge by (a planner's), the profile in force's when None."""
     from nbxtensor._impl.ops import _cost as C

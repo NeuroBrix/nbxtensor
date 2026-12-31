@@ -11,6 +11,7 @@ from nbxtensor.dtype import itemsize as _itemsize
 
 __all__ = ["contraction_accumulator_dtype", "contraction_accumulator_bytes", "matrix_unit_representation",
            "matrix_unit_flash_representation", "ATTENTION_OPERAND_ALIGNMENTS", "attention_operand_alignment",
+           "ATTENTION_WEIGHTS", "attention_weights_precision",
            "attention_operand_dtypes", "matrix_unit_split_scale", "constant_load_dtype"]
 
 
@@ -100,6 +101,25 @@ def attention_operand_alignment(profile: dict) -> str:
         raise ValueError(f"hardware profile {profile.get('architecture')!r}: "
                          f"precision.attention_operands is {v!r}, not one of "
                          f"{ATTENTION_OPERAND_ALIGNMENTS}")
+    return v
+
+
+#: What an attention's softmaxed weights are at when they meet a half V: "single", the fp32 they are computed in (V is
+#: widened in the kernel, the product rounded once, at its store), or "operand", rounded to V's dtype first.
+ATTENTION_WEIGHTS = ("single", "operand")
+
+
+def attention_weights_precision(profile: dict) -> str:
+    """The device's declared `precision.attention_weights` (one of ATTENTION_WEIGHTS). A device file that declares
+    none is refused by name; with no device file in force (`{}`) it is the library's generic entry's
+    (`device_files.unbound`)."""
+    if not profile:
+        from nbxtensor.backend import device_files
+        profile = device_files.unbound()
+    v = (profile.get("precision") or {}).get("attention_weights")
+    if v not in ATTENTION_WEIGHTS:
+        raise ValueError(f"hardware profile {profile.get('architecture')!r}: precision.attention_weights is {v!r}, "
+                         f"not one of {ATTENTION_WEIGHTS}")
     return v
 
 

@@ -19,3 +19,7 @@ memory:
   # (triton.runtime.driver get_empty_cache_for_benchmark); 128 MiB keeps the generic flush at that size.
   # Uncertified for any device.
   last_level_cache_bytes: 134217728
+precision:
+  # the dtype an attention's softmaxed weights enter their product with a half V at; source: V's own, the rounding
+  # torch's attention does on CUDA. Uncertified for any device.
+  attention_weights: operand

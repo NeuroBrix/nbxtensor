@@ -20,6 +20,7 @@ def test_engine_needed_public_doors_present_and_documented():
         "set_compute_dtype",
         "get_compute_dtype",
         "attention_operand_alignment",
+        "attention_weights_precision",
         "contraction_accumulator_dtype",
         "saturate_scalar",
         "bf16_bits_to_f32",

@@ -72,6 +72,8 @@ precision:
   # narrowest of the three, the compiled engine's alignment: the half attention stays on the matrix
   # unit (V100, 2026-10-08: 1.16 s/op aligned narrowest vs 22.0 s/op on the scalar flash aligned widest).
   attention_operands: narrowest
+  # The softmaxed weights are rounded to V's own dtype before their product, as torch's attention on CUDA does.
+  attention_weights: operand
   # Whether each engine branch's OWN kernels compute float64 / complex128 elements, read with
   # supports_fp64 (both must hold) -- a CAPABILITY: `compiled` is ATen's, which carries both wherever
   # the device does; `triton` is the NeuroBrix Triton kernels' (cuda/hip lower double; Metal's

@@ -1610,8 +1610,7 @@ class Tensor(_TensorBase):
             and DeviceAllocator._pool_enabled_init
             and _alloc._MALLOC_TRACE_FILE is None
             and not DeviceAllocator._POOL.ranges
-            and _launcher._BUILD is None
-            and _launcher._RECORDER is None
+            and _launcher.native_replay_allowed()
         ):
             gen = DeviceAllocator._device_generation.get(self._device_idx, 0)
             stream, rt = _launcher._fast_op_stream()

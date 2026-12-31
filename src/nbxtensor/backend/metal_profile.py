@@ -12,10 +12,13 @@ A command buffer gets one sample buffer of 2 x `dispatches_per_buffer` samples (
 session's close). The device keeps few sample buffers alive at once (an M4 Pro: 32, measured 2026-11-13), so the
 first session takes the ones the device grants, as the process's pool (every later session reuses it: the device
 does not give them back when a session ends); when every one is held by a buffer not yet
-retired, the session waits for its oldest timed buffer and reuses its samples - a wait of the profiling mode only.
+retired, the session waits for its oldest timed buffer and reuses its samples - a wait of the profiling mode only,
+through the runtime's one wait (`metal_device._await`: it opens a held stream and raises a failed buffer by name).
+A sweep times its candidates with the session `paused`: a held stream fills more buffers than there are samples.
 """
 from __future__ import annotations
 
+import contextlib
 import struct
 import time
 from typing import Dict, List, Optional, Tuple
@@ -23,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 from nbxtensor.profile import KernelTimes
 
 __all__ = [
-    "SESSION", "POOL_ASK", "Session", "open_session", "close_session",
+    "SESSION", "POOL_ASK", "Session", "open_session", "close_session", "paused",
 ]
 
 #: the open session, or None: the one flag the stream reads (`metal_device.encoder_for`, `_await`)
@@ -39,7 +42,7 @@ _ERROR_VALUE = 0xFFFFFFFFFFFFFFFF
 class Session:
     """One profile of a Metal device: a timestamp taken at each encoder's two ends, read back as GPU time per kernel."""
 
-    def __init__(self, device, per_buffer: int) -> None:
+    def __init__(self, device, per_buffer: int, wait) -> None:
         import Metal
         if not device.supportsCounterSampling_(Metal.MTLCounterSamplingPointAtStageBoundary):
             raise RuntimeError(f"ZERO FALLBACK: {device.name()} samples no counter at an encoder's boundary: no "
@@ -48,6 +51,7 @@ class Session:
         if not sets:
             raise RuntimeError(f"ZERO FALLBACK: {device.name()} has no timestamp counter set")
         self.device, self.counters, self.per_buffer = device, sets[0], int(per_buffer)
+        self.wait = wait                                    # the runtime's wait for one buffer (`metal_device._await`)
         self.table = KernelTimes()
         self.free = list(_pool(self))
         self.inflight: Dict[int, Tuple[object, object, List[Optional[str]]]] = {}   # id(buffer) -> (buffer, samples, names)
@@ -78,7 +82,7 @@ class Session:
         if held is None:
             if not self.free:                               # every sample buffer held: the oldest timed buffer first
                 oldest = next(iter(self.inflight.values()))[0]
-                oldest.waitUntilCompleted()
+                self.wait(oldest)
                 self.retired(oldest)
             held = self.inflight[id(command_buffer)] = (command_buffer, self.free.pop(), [])
         return held
@@ -129,7 +133,7 @@ class Session:
 
     def close(self) -> KernelTimes:
         for command_buffer, _s, _n in list(self.inflight.values()):
-            command_buffer.waitUntilCompleted()
+            self.wait(command_buffer)
             self.retired(command_buffer)
         cpu1, gpu1 = self.device.sampleTimestamps_gpuTimestamp_(None, None)
         ns_per_tick = (cpu1 - self.cpu0) / (gpu1 - self.gpu0) if gpu1 != self.gpu0 else 1.0
@@ -149,14 +153,15 @@ def _pool(session: "Session") -> list:
     return _POOL[session.per_buffer]
 
 
-def open_session(device, per_buffer: int, flush) -> KernelTimes:
+def open_session(device, per_buffer: int, flush, wait) -> KernelTimes:
     """Open the process's one session on `device`: `flush()` commits and waits for the work encoded before it, so
-    every launch inside is timed alone. Refused by name when one is open."""
+    every launch inside is timed alone; `wait(buffer)` waits for a committed buffer. Refused by name
+    when one is open."""
     global SESSION
     if SESSION is not None:
         raise RuntimeError("ZERO FALLBACK: a kernel-time session is already open in this process")
     flush()
-    SESSION = Session(device, per_buffer)
+    SESSION = Session(device, per_buffer, wait)
     return SESSION.table
 
 
@@ -171,3 +176,15 @@ def close_session(flush) -> KernelTimes:
         return session.close()
     finally:
         SESSION = None
+
+
+@contextlib.contextmanager
+def paused():
+    """No launch sampled inside: a sweep's timed launches are the tuner's, not the run's, and are timed as they are
+    served (many to an encoder). The session, if one is open, goes on afterwards."""
+    global SESSION
+    session, SESSION = SESSION, None
+    try:
+        yield
+    finally:
+        SESSION = session

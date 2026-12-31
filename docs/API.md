@@ -990,6 +990,7 @@ def set_compute_dtype(dt) -> None
 def get_compute_dtype() -> "str"
     # Return the active compute dtype policy name.
 def attention_operand_alignment(profile: dict)
+def attention_weights_precision(profile: dict)
     # How the profile aligns attention operands of different dtypes (`precision.attention_operands`); none is refused.
 def contraction_accumulator_dtype(dtype: str)
     # The dtype the partial results of a split contraction are summed in: float32 for a half, else `dtype` itself.
@@ -1141,11 +1142,11 @@ interop.host_bytes(t); interop.copy_to_address(t, address)   # host bytes; a cop
 #### `nbxtensor.tuning`
 
 ```python
-def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, head_dim_ok=True, contract_half: bool=False, unit=None)
+def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, head_dim_ok=True, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for unfused math attention.
-def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None)
+def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for row-chunked math attention.
-def flash_attention_cost(q, k, v, budget_bytes, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, min_chunk_rows=None, max_chunks=None)
+def flash_attention_cost(q, k, v, budget_bytes, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, min_chunk_rows=None, max_chunks=None, weights=None)
     # Estimate memory and compute cost for flash attention, a boolean mask's bias included, whole or by slices of rows.
 def conv3d_cost(x, w, stride=1, padding=0, dilation=1, groups=1, bias=False, out_dtype=None, unit=None, contract_half: bool=False)
     # Estimate workspace and output cost for a 3D convolution.
@@ -1511,6 +1512,8 @@ def matrix_unit_representation(dtype: str, unit: dict) -> Optional[str]         
 def matrix_unit_flash_representation(q: str, k: str, v: str, unit: dict) -> Optional[str]
 ATTENTION_OPERAND_ALIGNMENTS = ("narrowest", "widest")
 def attention_operand_alignment(profile: dict) -> str       # a device's precision.attention_operands, refused if absent
+ATTENTION_WEIGHTS = ("single", "operand")
+def attention_weights_precision(profile: dict) -> str       # a device's precision.attention_weights, refused if absent
 def attention_operand_dtypes(q, k, v, alignment, q_round=None) -> tuple   # (q, k, v, q_round) the attention runs at
 def matrix_unit_split_scale(unit: dict) -> tuple            # (hi_exp, lo_shift) of the split representation
 def constant_load_dtype(built: str, compute: str, stores_fp64: bool) -> str   # the dtype a graph constant is bound in
@@ -2210,7 +2213,7 @@ def mm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool=False)
     # `mm`'s operand decisions
 def addmm_dtypes(a: DType, b: DType, bias: DType, native_bf16: bool, force_accum: bool=False)
     # `addmm`'s operand decisions
-def bmm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool=False)
+def bmm_dtypes(a: DType, b: DType, native_bf16: bool, force_accum: bool=False, wide_a: bool=False)
     # `bmm`'s operand decisions
 def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict]=None)
     # (rep_a, rep_b)
@@ -2234,13 +2237,13 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, nati
     # `addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first)
 def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]
     # The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on
-def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False)
+def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False, wide_a: bool=False)
     # `bmm`
 def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType)
     # `baddbmm_wrapper`
 def mm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # The dtype `mm` stores for these operands (its launch or its per-row GEMV alike).
-def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False)
+def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, keep_range: bool=False, wide_a: bool=False)
     # The dtype `bmm` stores for these operands
 def row_breakpoints(lo: int, hi: int)
     # The row counts M in (lo, hi] at which a GEMM's launch CLASS changes on the bound profile
@@ -2304,9 +2307,10 @@ def unit_flash_launches(Tq: int, Tk: int, D: int, q: DType, k: DType, v: DType, 
     # The flash on the profile's matrix unit (`unit_flash`, ops/flash_attention_m8n8k4.py)
 def sdpa_route(batch: int, nheads: int, Tq: int, Tk: int, D: int, Dv: int, budget_bytes: int, min_chunk_rows: int, max_chunks: int, force_math: bool=False, unit_flash: bool=False)
     # The attention route
-def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
+def attention_weights_dtype(scores: DType, v: DType, weights: Optional[str]=None)
+def math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, weights: Optional[str]=None)
     # `_math_attention`
-def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, rows: int, force_accum: bool=False, contract_half: bool=False)
+def chunked_math_attention_launches(B: int, H: int, Hk: int, Tq: int, Tk: int, D: int, Dv: int, q: DType, k: DType, v: DType, native_bf16: bool, rows: int, force_accum: bool=False, contract_half: bool=False, weights: Optional[str]=None)
     # `_math_attention_chunked`
 def conv_width_key(in_h: int, out_h: int, in_w: int, out_w: int, kw: int, stride_w: int, pad_w: int, dil_w: int)
     # The width a depthwise or a one-row convolution's key carries
@@ -2784,11 +2788,12 @@ class KernelTimes
 ```python
 SESSION                       # the open session or None: the one flag the stream reads
 POOL_ASK                      # the sample buffers a first session asks the device for (it keeps what is granted)
-class Session(device, per_buffer)
+class Session(device, per_buffer, wait)   # wait(command_buffer): the runtime's own wait, which submits what that buffer waits on
     # open_encoder(command_buffer, kind, index, label): a launch's own encoder, sampled at 2 x index and 2 x index + 1;
     # retired(command_buffer): its samples read into the table; close() -> KernelTimes; granted_pool()
-def open_session(device, per_buffer, flush) -> KernelTimes
+def open_session(device, per_buffer, flush, wait) -> KernelTimes
 def close_session(flush) -> KernelTimes
+def paused()                  # a context manager: no launch inside it is sampled (a tuning sweep's timed launches)
 ```
 
 `MetalRuntime.open_kernel_times()`, `close_kernel_times()`; `encoder_for(stream, kind, label=None)` names the launch.
@@ -3382,6 +3387,7 @@ shrinking only.
 | `imposed_rung_mb` | a memory ceiling imposed on the allocator | (a) setting, optional | `nbxtensor.memory.set_limit(bytes)` - a limit the user MAY impose (default: none, the device's own budget); the engine sets its rung through it (`core.prism.memory_budget.apply_imposed_rung`, at start when `NBX_PRISM_BUDGET_MB` is set) | **landed** (reference GPU host, 0fb617eb); the service goes, the library reads no NeuroBrix variable |
 | `deferred_drain_policy_of` | when deferred frees go back | (b) engine | the deferred dead-tensor queue is the engine's Triton hot loop (`triton.sequence`), not the library's: no library code read the policy but its own reader, which only the engine called - no setter is needed; the engine reads its vendor file itself (`core.prism.memory_budget.deferred_drain_policy`, refused by name with no profile declared, where the library's reader returned 2 GB in silence) | **landed** (reference GPU host); the service and `ops.elementwise_wrappers.deferred_drain_policy` go |
 | `attention_operand_dtypes`, `attention_operand_alignment` | the dtypes and alignment an attention's operands run at | (a) default + explicit arguments | default: the operands' common dtype by `dtype.promotion.binary_result`, the device's own alignment; the engine's DtypeEngine passes its decision as the op's arguments | Mac (dtype zone) with the reference GPU host (attention wrappers) |
+| `attention_weights_precision` | whether an attention's softmaxed weights meet a half V at fp32 (`single`) or rounded to V's dtype (`operand`) | (b) the device file's `precision.attention_weights` | no device file in force: the library's generic entry's |
 | `matrix_unit_representation`, `matrix_unit_flash_representation`, `matrix_unit_split_scale` | how the matrix unit carries a GEMM's or an attention's operands | (a) default + explicit arguments | default from the device file's matrix-unit section and the dtype table; the DtypeEngine's choice passed as arguments | Mac (dtype) with the reference GPU host (linalg, attention wrappers) |
 | `canonical_aten` | an op name's canonical ATen spelling | (b) engine | the library's ops have their own names; the container graph's spelling is the engine's dispatch (`neurobrix.kernels.classification.kernel_for`; `ops.dispatch.dispatch` maps the library's own names only) | **landed** (reference GPU host, 504de8d5); the service goes |
 | `memory_class_gb`, `memory_class_from_profile_id` | the memory a certified entry is served for | (a) fact + (b) engine | the library's certified store keys entries by its OWN device's memory: `backend.device_facts.memory_gb(mb)` (the one rounding), `device_memory_gb(idx)` (declared, else the driver's total, read once), `declare_device_memory(idx, bytes)` for an application (a census shadow, a plan's profile - NeuroBrix: `triton.dtype.declare_hardware_profile`); store functions renamed `proof_memory_gb`, `entry_for_memory_gb`, `executing_memory_gb`, `covered_memory_gbs`, keyword `memory_gb=`; the profile-NAME parse stays in the engine (no committed proof needs it: 76 133 of 76 133 carry their device record) | **landed** (reference GPU host); both services go |
@@ -4070,6 +4076,8 @@ def arch() -> int                                     # the target's arch as an 
 def arch_name(compile_target=None) -> str             # what device files key on: the capability or arch string, Intel's dict["arch"]
 def bind_target(compile_target) -> None               # the target stated without a driver (a derivation that launches nothing)
 def prewarm_compiler() -> None                          # Triton's cache key (triton_key, ~1.3 s) computed in a daemon thread while the caller loads
+def native_replay_allowed() -> bool
+    # False while something reads each launch by name (a launch trace, a step recorder, a kernel-time session)
 def multiprocessor_count() -> Optional[int]
     # The executing device's multiprocessor count (SMs on CUDA, compute units on HIP, GPU cores on Metal), or None
 def grid_refusal(name: str, grid, block, count_bits: Optional[int], item_bits: Optional[int], axis_limits=None) -> Optional[str]

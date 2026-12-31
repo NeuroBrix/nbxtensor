@@ -62,6 +62,9 @@ def flash_attention_forward_kernel(
     BLOCK_N: tl.constexpr,
     GQA_GROUPS: tl.constexpr,
     QK_CHUNK: tl.constexpr = 0,
+    # the scaled Q and the weights stay fp32 and K and V are widened to meet them (a device whose
+    # `precision.attention_weights` is "single"): a half attention is rounded once, at its store
+    WIDE_WEIGHTS: tl.constexpr = False,
 ):
     start_m = tl.program_id(0).to(tl.int64)
     off_hb = tl.program_id(1).to(tl.int64)
@@ -140,7 +143,10 @@ def flash_attention_forward_kernel(
         # mis-applies the fused op, so it declines rather than emit silently
         # wrong scores - and names this form as the supported one. It is also
         # what the reference FlashAttention does.
-        q = (q * softmax_scale).to(q.dtype)
+        if WIDE_WEIGHTS:
+            q = q.to(tl.float32) * softmax_scale
+        else:
+            q = (q * softmax_scale).to(q.dtype)
 
     # Loop over K, V blocks. Causal masking is applied via the bias
     # tensor (memory-loaded), not via an internal IS_CAUSAL constexpr -
@@ -167,7 +173,10 @@ def flash_attention_forward_kernel(
 
             # QK^T
             qk = tl.zeros([BLOCK_M, BLOCK_N], dtype=tl.float32)
-            qk += tl.dot(q, tl.trans(k))
+            if WIDE_WEIGHTS:
+                qk += tl.dot(q, tl.trans(k.to(tl.float32)))
+            else:
+                qk += tl.dot(q, tl.trans(k))
         else:
             qk = tl.zeros([BLOCK_M, BLOCK_N], dtype=tl.float32)
             for d0 in tl.static_range(0, BLOCK_HEADDIM, QK_CHUNK):
@@ -175,12 +184,18 @@ def flash_attention_forward_kernel(
                 q_c = tl.load((Q + off_b * stride_qb + off_h * stride_qh + offs_m[:, None] * stride_qm)
                               + offs_dc[None, :],
                               mask=(offs_m[:, None] < seqlen_q) & (offs_dc[None, :] < headdim), other=0.0)
-                q_c = (q_c * softmax_scale).to(q_c.dtype)      # the same per-element scale as the held Q
+                if WIDE_WEIGHTS:                               # the same per-element scale as the held Q
+                    q_c = q_c.to(tl.float32) * softmax_scale
+                else:
+                    q_c = (q_c * softmax_scale).to(q_c.dtype)
                 k_c = tl.load((K + off_b * stride_kb + off_h_kv * stride_kh
                                + (start_n + offs_n)[:, None] * stride_kn) + offs_dc[None, :],
                               mask=((start_n + offs_n)[:, None] < seqlen_k) & (offs_dc[None, :] < headdim),
                               other=0.0)
-                qk += tl.dot(q_c, tl.trans(k_c))
+                if WIDE_WEIGHTS:
+                    qk += tl.dot(q_c, tl.trans(k_c.to(tl.float32)))
+                else:
+                    qk += tl.dot(q_c, tl.trans(k_c))
 
         if not EVEN_N:
             qk += tl.where((start_n + offs_n)[None, :] < seqlen_k, 0, float("-inf"))
@@ -247,8 +262,11 @@ def flash_attention_forward_kernel(
             else:
                 v = tl.load(v_ptrs + start_n * stride_vn,
                             mask=((start_n + offs_n)[:, None] < seqlen_k) & (offs_d[None, :] < headdim), other=0.0)
-        p = p.to(v.dtype)
-        acc_o += tl.dot(p, v)
+        if WIDE_WEIGHTS:
+            acc_o += tl.dot(p, v.to(tl.float32))
+        else:
+            p = p.to(v.dtype)
+            acc_o += tl.dot(p, v)
 
         # Update statistics
         m_i = m_ij
