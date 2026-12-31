@@ -3,6 +3,22 @@
 name: wheels
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner target (hosted first, or self-hosted fallback label)"
+        required: false
+        default: "hosted"
+        type: choice
+        options:
+          - hosted
+          - nbx-linux
+          - nbx-macos
+          - nbx-windows
+      dry_run:
+        description: "Tag-less dry run (verify toolchain and provenance without building)"
+        required: false
+        default: false
+        type: boolean
   push:
     tags: ["v*"]
     branches: [main]
@@ -12,11 +28,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.runner || 'hosted' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   wheels:
     name: ${{ matrix.os }} ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.runner == 'hosted' || inputs.runner == ''
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -67,6 +84,7 @@ jobs:
           name: wheel-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.whl
   sdist:
+    if: github.event_name != 'workflow_dispatch' || inputs.runner == 'hosted' || inputs.runner == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -78,3 +96,73 @@ jobs:
         with:
           name: sdist
           path: dist/*.tar.gz
+  wheels-fallback:
+    name: fallback (${{ inputs.runner }})
+    if: >-
+      github.repository_owner == 'NeuroBrix' && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))
+      && github.event_name == 'workflow_dispatch' && inputs.runner != 'hosted' && inputs.runner != ''
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Record build machine provenance
+        shell: bash
+        run: |
+          mkdir -p dist
+          python3 - <<'PY'
+          import json, os, platform, datetime
+          rec = {
+              "runner_name": os.environ.get("RUNNER_NAME", ""),
+              "runner_os": os.environ.get("RUNNER_OS", platform.system()),
+              "runner_arch": os.environ.get("RUNNER_ARCH", platform.machine()),
+              "runner_label": os.environ.get("INPUT_RUNNER", ""),
+              "github_sha": os.environ.get("GITHUB_SHA", ""),
+              "github_ref": os.environ.get("GITHUB_REF", ""),
+              "github_run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "dry_run": os.environ.get("INPUT_DRY_RUN", "false") == "true",
+              "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("dist/build-provenance.json", "w", encoding="utf-8") as f:
+              json.dump(rec, f, indent=2, sort_keys=True)
+          print(json.dumps(rec, indent=2, sort_keys=True))
+          PY
+        env:
+          INPUT_RUNNER: ${{ inputs.runner }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+      - name: Dry-run toolchain check
+        if: inputs.dry_run
+        shell: bash
+        run: |
+          uname -a
+          python3 --version
+          rustc --version
+          cargo --version
+      - name: Build and verify wheel on fallback runner
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv-ci
+          source .venv-ci/bin/activate
+          python -m pip install --disable-pip-version-check --upgrade pip maturin numpy pyyaml
+          export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/build --remap-path-prefix=${HOME}=/builder --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+          if [ "$(uname -s)" = "Darwin" ]; then
+            export MACOSX_DEPLOYMENT_TARGET="11.0"
+          fi
+          cargo test --manifest-path native/Cargo.toml --release
+          maturin build --release --out dist -i "$(which python)"
+          python -m pip install --disable-pip-version-check --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          python - "$GITHUB_WORKSPACE" <<'PY'
+          import pathlib, sys
+          from nbxtensor._native_loader import load_native, native_source_fingerprint
+          carried, source = load_native().SOURCE_FINGERPRINT, native_source_fingerprint(pathlib.Path(sys.argv[1], "native"))
+          print("module", carried, "source", source)
+          sys.exit(carried != source)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: wheel-fallback-${{ inputs.runner }}
+          path: |
+            dist/*.whl
+            dist/build-provenance.json
