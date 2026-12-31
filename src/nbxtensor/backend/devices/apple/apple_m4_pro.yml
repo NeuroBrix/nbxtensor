@@ -279,15 +279,19 @@ autotune:
     # either list. Every coarser ladder tried loses: an eighth of an octave 4 to 14 widths (8.2 % at worst), a quarter
     # 5 to 14 (11.7 %), steps of 64 to 512 then 2 to 18 (17.6 %), steps of 128 to 1 024 9 to 18 (22.6 %); a sixteenth
     # above 1 024 loses 4 widths (6.1 %). Neighbouring widths do not share a setting here, so the steps stay; these
-    # kernels last 0.08 to 0.7 ms, below the 2 ms of a verdict: the ladder is kept, never widened on them. Above 8 192
-    # the rows are not yet measured.
+    # kernels last 0.08 to 0.7 ms, below the 2 ms of a verdict: the ladder is kept, never widened on them.
+    # Below 64 and above 8 192, measured 2026-12-31, same rounds: 512 to 512 channels, 5 taps, at 70 widths of 1 to 128,
+    # and 128 to 128 channels, 7 taps, at 33 widths of 8 192 to 73 728. Under 64 every setting lasts 0.13 to 0.15 ms,
+    # where one measurement differs from the next by 51 % on this chip (`loss_tolerance` of the engine's profile) and the
+    # same width read twice by up to 17.6 %: steps of 8 lose 4 and 7 widths of 70, 13.4 % at worst, steps of 4 and a
+    # quarter of an octave as many or more, so no step is lost beyond what a width loses to itself; 8 classes in place of
+    # 64. Above 8 192 (0.5 to 4 ms) steps of 8 192 to 65 536 lose what the rows they replace lose, one width at 63 488
+    # one way of the two (11.6 %) and none the other way; half an octave loses 7.
     W:
-      - {up_to: 64, step: 1}
+      - {up_to: 64, step: 8}
       - {up_to: 256, step: 16}
       - {up_to: 1024, step: 32}
       - {up_to: 8192, step: 128}
-      - {up_to: 16384, step: 2048}
-      - {up_to: 32768, step: 4096}
       - {up_to: 65536, step: 8192}
       - {up_to: 131072, step: 16384}
       - {up_to: 262144, step: 32768}
@@ -307,6 +311,61 @@ autotune:
     conv_out_width:
       - {up_to: 512, step: 1}
       - {up_to: null, per_octave: 16, apart: 16}
+
+    # The patches a convolution embeds (`launch_keys.conv_patches_key`): 3 to 768 channels, patches of 16, fp32, measured
+    # 2026-12-31 at 76 counts of 1 to 512, same rounds. Every setting lasts 0.21 to 0.25 ms, below the 2 ms of a verdict;
+    # the same count read twice differs by up to 17.8 %. Exact to 8, steps of 8 to 64, then an eighth of an octave lose 2
+    # counts each way, 5.5 % at worst (27 classes of the 76 counts, 39 from 1 to 512); a quarter of an octave 2 to 3,
+    # half an octave 4 to 7 (26.6 %).
+    conv_patches:
+      - {up_to: 8, step: 1}
+      - {up_to: 64, step: 8}
+      - {up_to: null, per_octave: 8}
+    # The query rows and the keys of a flash attention: head 64, 8 x 16 heads, fp32, rows = keys at 88 lengths of 1 to
+    # 512, measured 2026-12-31, same rounds. Three settings run on this chip and one is the fastest at every length, by 14
+    # to 65 %: no ladder tried loses a length, the rows of `gemm_rows` among them (24 classes in place of 84); half an
+    # octave loses none either. To 512 the rows of `gemm_rows`, every top a top of `default`; above 512, not measured
+    # here, the rows of `default` itself.
+    attention_rows:
+      - {up_to: 4, step: 1}
+      - {up_to: 64, step: 8}
+      - {up_to: 512, per_octave: 4}
+      - {up_to: 1024, step: 32}
+      - {up_to: 8192, step: 128}
+      - {up_to: 16384, step: 512}
+      - {up_to: 32768, step: 1024}
+      - {up_to: 65536, step: 2048}
+      - {up_to: 131072, step: 16384}
+      - {up_to: 262144, step: 32768}
+      - {up_to: 524288, step: 65536}
+      - {up_to: 1048576, step: 131072}
+      - {up_to: 2097152, step: 262144}
+      - {up_to: null, per_octave: 4}
+    attention_keys:
+      - {up_to: 4, step: 1}
+      - {up_to: 64, step: 8}
+      - {up_to: 512, per_octave: 4}
+      - {up_to: 1024, step: 32}
+      - {up_to: 8192, step: 128}
+      - {up_to: 16384, step: 512}
+      - {up_to: 32768, step: 1024}
+      - {up_to: 65536, step: 2048}
+      - {up_to: 131072, step: 16384}
+      - {up_to: 262144, step: 32768}
+      - {up_to: 524288, step: 65536}
+      - {up_to: 1048576, step: 131072}
+      - {up_to: 2097152, step: 262144}
+      - {up_to: null, per_octave: 4}
+    # The columns of an fp32 batched product of depth 1 (`launch_keys.batched_product_classes`), a waveform: M x K = 64 x 1
+    # at 43 counts of 4 096 to 262 144, measured 2026-12-31, same rounds, 0.01 to 0.5 ms. Half an octave above 4 096 loses
+    # 2 columns one way (8.0 %, the 253 952 the rows of `batched_columns` lose too) and none the other; an octave 26.1 %
+    # at 6 144. 13 classes of the 43 counts in place of 23.
+    one_deep_columns:
+      - {up_to: 16, step: 1}
+      - {up_to: 4096, per_octave: 8, apart: 16}
+      - {up_to: null, per_octave: 2, apart: 16}
+    # `M` is not stated: its readers (the depth of a matrix-vector product, the programs of a group norm, the pairs of a
+    # MoE) were not measured on this chip and keep `default`, exact under 64.
 
 autotune_screen_rtol:
   float16: 2.0e-2
