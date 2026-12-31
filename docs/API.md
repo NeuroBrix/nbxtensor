@@ -1274,7 +1274,11 @@ def matrix_unit(*args, **kwargs)
     # `{}` when it declares none; a unit, dtype or tile the library has no kernel for refused by name (ValueError).
     # `vendor_profile`: a profile to read (a planner's, for another device); None: the profile in force
 # nbxtensor.device (batch 3)
-set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device_cache
+set_fp64_support, backend_kernels_read_data_ptr, invalidate_device_cache
+def device_label(index=None) -> str
+    # "kind:index" under the backend detected ("metal:0", "cuda:1"), for a message: of the runtime's ordinal `index`, a
+    # `Device`, the device a tensor is on, or None, the default device ("cpu:0" on a host with no GPU). An ordinal with
+    # no GPU runtime raises `NoGpuRuntime`; what names no device is refused with `DeviceNotNamed`
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
@@ -1464,6 +1468,8 @@ def finfo(dtype) -> FInfo                                    # `dtype.itemsize.f
 # nbxtensor.linalg (`nbxtensor/linalg.py`)
 def norm(x, ord=None, dim=None, keepdim=False, dtype=None) -> Tensor   # op `linalg_norm`
 def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> Tensor   # op `linalg_vector_norm`
+    # `dim`: an int, a sequence of them, or None; an empty sequence is every axis, as None is. An axis out of range is
+    # an IndexError, an axis named twice a RuntimeError, as torch's
 ```
 
 ## 2. `nbxtensor.dtype`: the one table

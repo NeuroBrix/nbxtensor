@@ -280,18 +280,19 @@ def _argmax_tile() -> tuple:
 
 def reduced_axes(op, x, dim, empty_list_is_every_axis=True):
     """The axes `dim` names (None, an int or a sequence of ints) as distinct positions in [0, x.ndim), in the order
-    given. An empty sequence is every axis, as `aten` reads it, except for `all` and `any`: no axis there."""
+    given. An empty sequence is every axis, as `aten` reads it, except for `all` and `any`: no axis there. A tensor of
+    no axis takes 0 and -1, as `aten` does, and has none to reduce."""
     if dim is None or (isinstance(dim, (list, tuple)) and not dim and empty_list_is_every_axis):
         return list(range(x.ndim))
-    axes = []
+    axes, span = [], max(x.ndim, 1)
     for d in dim if isinstance(dim, (list, tuple)) else (dim,):
-        if not -x.ndim <= d < x.ndim:
-            raise IndexError(f"{op}(): Dimension out of range (expected to be in range of [{-x.ndim}, {x.ndim - 1}], "
+        if not -span <= d < span:
+            raise IndexError(f"{op}(): Dimension out of range (expected to be in range of [{-span}, {span - 1}], "
                              f"but got {d})")
-        if d % x.ndim in axes:
-            raise RuntimeError(f"{op}(): dim {d % x.ndim} appears multiple times in the list of dims")
-        axes.append(d % x.ndim)
-    return axes
+        if d % span in axes:
+            raise RuntimeError(f"{op}(): dim {d % span} appears multiple times in the list of dims")
+        axes.append(d % span)
+    return axes if x.ndim else []
 
 
 def reduction_of_nothing(op, x, dim, keepdim, dtype, identity=None, *, empty_list_is_every_axis=True):
