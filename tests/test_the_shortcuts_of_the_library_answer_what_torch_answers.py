@@ -232,7 +232,11 @@ def _attention_product_kernels(heads: int, tq: int, tk: int, d: int, np_dtype, f
     """The kernels an attention of these sizes multiplies with on this device, read where the library decides them (its
     route, its matrix unit), under the names a kernel-time table gives them."""
     dt, name = NBX_DTYPES[np_dtype], {np.float16: "fp16", np.float32: "fp32"}[np_dtype]
-    if not forced_math and flash_route_heads(tq, tk, d, name, name, name) <= heads:
+    try:
+        flash = not forced_math and flash_route_heads(tq, tk, d, name, name, name) <= heads
+    except ValueError:  # no head count takes the flash at these lengths under this device's budget: the math route
+        flash = False
+    if flash:
         kernel = declared_kernel(launch_keys.UNIT_FLASH if launch_keys.unit_flash_takes(d, dt, dt, dt)
                                  else launch_keys.FLASH)
     elif launch_keys.matrix_unit_takes(dt, dt, tq):
@@ -1088,6 +1092,10 @@ def test_pr196_masked_first_key_tile_keeps_finite_row_and_matches_torch(np_dtype
     p = torch.softmax(exact_s, dim=-1)
     exact = (p @ _fp64(tv)).numpy()
     sums = (D + Tk) * float(np.finfo(np.float32).eps) * (p @ _fp64(tv).abs()).numpy()
+    if launch_keys.attention_weights_dtype(DType.float32, DType.float16) == DType.float16:
+        # the device rounds the weights to V's half before p.V (`precision.attention_weights: operand`): half an fp16
+        # step of each weight, carried by |v|.
+        sums = sums + 0.5 * float(np.finfo(np.float16).eps) * (p @ _fp64(tv).abs()).numpy()
     half_step = 0.5 * np.spacing(np.abs(exact).astype(np.float16)).astype(np.float64)
     off = np.abs(got.contiguous().numpy().astype(np.float64) - exact)
     worst = (off / (half_step + sums)).max()
