@@ -388,3 +388,50 @@ def test_on_the_card_host_tensors_are_placed_with_their_exact_values(stored, tar
 def _host_tensor_2d(bits, dtype, pinned):
     return (Tensor.from_numpy(bits, dtype if dtype == BF16 else None, device="cpu").pin_host() if pinned else
             Tensor.from_numpy(bits, dtype if dtype == BF16 else None, device="cpu"))
+
+
+@pytest.mark.parametrize("held", [F16, BF16])       # a card without native bf16 holds a bf16 weight at f16; one with it
+def test_on_the_card_host_tensors_place_what_a_disk_load_of_the_same_file_places(held, tmp_path):
+    """The same `.safetensors` file loaded by the disk door (`load_into_arenas`) and read on the host then placed by
+    `place_host_tensors`: the device bytes and values are the same, a bf16 weight past the half range included."""
+    if DA.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
+        pytest.skip("no accelerator on this machine")
+    import json
+    import struct
+    from nbxtensor import memory as M
+    from nbxtensor.io.reader import Reader
+    dev = DA.get_device()
+    rng = np.random.default_rng(4270)
+    bf = f32_to_bf16_bits((rng.standard_normal(3000) * 9e4).astype(np.float32)).reshape(60, 50)
+    arrays = {"a.bf16": ("BF16", bf), "b.f32": ("F32", rng.standard_normal((6, 70)).astype(np.float32)),
+              "c.f16": ("F16", rng.standard_normal((5, 7)).astype(np.float16)),
+              "d.conv": ("BF16", f32_to_bf16_bits(rng.standard_normal(48).astype(np.float32)).reshape(4, 3, 2, 2))}
+    hdr, blob = {}, b""
+    for k, (code, arr) in arrays.items():
+        hdr[k] = {"dtype": code, "shape": list(arr.shape), "data_offsets": [len(blob), len(blob) + arr.nbytes]}
+        blob += arr.tobytes()
+    text = json.dumps(hdr).encode()
+    path = tmp_path / "w.safetensors"
+    path.write_bytes(struct.pack("<Q", len(text)) + text + blob)
+    rule = {BF16: held, F32: F16}                   # the caller's held dtype per stored dtype, the rest as stored
+    stored = {"BF16": BF16, "F32": F32, "F16": F16}
+    targets = {k: rule.get(stored[c], stored[c]) for k, (c, _) in arrays.items()}
+    m = M.weight_arenas()
+    m.reserve(dev, 1 << 16)
+    m.allocate()
+    reader = Reader(2)
+    disk = sf.load_into_arenas(str(path), hdr, 8 + len(text), reader=reader, arenas=m,
+                               held_dtype=lambda s: rule.get(s, s), devices={}, default_device=dev,
+                               chunk_bytes=4096, slots=2, krsc={"d.conv"})
+    reader.close()
+    data = np.fromfile(path, np.uint8)[8 + len(text):]          # the same file read on the host
+    host = {k: Tensor.from_numpy(data[h["data_offsets"][0]:h["data_offsets"][1]].view(arrays[k][1].dtype)
+                                 .reshape(arrays[k][1].shape), stored[h["dtype"]], device="cpu")
+            for k, h in hdr.items()}
+    out = place_host_tensors(host, dev, targets, krsc={"d.conv"})
+    DA.sync_device()
+    for k in arrays:
+        assert out[k].nbx_dtype == disk[k].nbx_dtype == targets[k], k
+        assert tuple(out[k].shape) == tuple(disk[k].shape) and tuple(out[k].stride()) == tuple(disk[k].stride()), k
+        assert _device_bytes(out[k]) == _device_bytes(disk[k]), k
+        assert out[k].numpy().tobytes() == disk[k].numpy().tobytes(), k
