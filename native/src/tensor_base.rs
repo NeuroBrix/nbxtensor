@@ -55,6 +55,11 @@ pub struct NativeTensorBase {
     pub _base: Py<PyAny>,
     #[pyo3(get, set)]
     pub _pinned: bool,
+    /// Whether this tensor is a view: a window a tensor operation opened on another tensor's storage. A tensor that
+    /// was allocated, or that a loader laid over memory an arena or a file owns, is none, whatever its `_base` keeps
+    /// alive.
+    #[pyo3(get, set)]
+    pub _is_view: bool,
     #[pyo3(get, set)]
     pub _numel: i64,
     #[pyo3(get, set)]
@@ -130,6 +135,7 @@ impl NativeTensorBase {
             _generation: 0,
             _base: py.None(),
             _pinned: false,
+            _is_view: false,
             _numel: 0,
             _elem_size: 0,
             _nbytes: 0,
@@ -229,6 +235,7 @@ pub fn spawn_fast_tensor<'py>(
         b._generation = gen;
         b._base = py.None();
         b._pinned = false;
+        b._is_view = false;
         b._numel = numel;
         b._elem_size = elem_size;
         b._nbytes = nbytes;

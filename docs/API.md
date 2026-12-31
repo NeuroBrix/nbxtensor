@@ -674,8 +674,8 @@ def relu(input, inplace=False)
     # max(input, 0), element-wise (op `relu`).
 def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None)
     # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
-def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, k_pre_transposed: bool=False, *, contract_half: bool=False)
-    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused).
+def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, k_pre_transposed: bool | None=None, *, contract_half: bool=False)
+    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
 def selu(input, inplace=False)
     # The scaled exponential linear unit, torch's constants (op `selu`).
 def sigmoid(input)
@@ -1247,6 +1247,13 @@ def gated_delta_rule(*args, **kwargs)
 def group_norm_statistics(x, num_groups: int, eps: float)
     # (mean, rstd) [N, G] float32 of `x` [N, C, ...] over each group: the first pass of an exact tiled group norm, over
     # the WHOLE input, without its normalised tensor
+def group_norm_partial_sums(x_slice, num_groups: int)
+    # (sum, sum_sq, count) of one slice of the input: sum, sum_sq [N, G] float32, count an int, the elements of a group
+    # in the slice (cut along any axis after the channels); an empty slice adds nothing
+def group_norm_from_sums(sum, sum_sq, count: int, eps: float)
+    # (mean, rstd) from every slice's partial sums: group_norm_statistics without the whole input on the card. sum and
+    # sum_sq are the lists of the slices' tensors, added here with the rounding compensated, or one tensor each; count
+    # is the total. Refuses by name: count <= 0, lists of two lengths, two shapes or two devices, a sum not float32
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd)
     # the second pass: the outputs of a group norm for a slice `x`, given the whole input's statistics
 # nbxtensor.random
@@ -1268,12 +1275,16 @@ def matrix_unit(*args, **kwargs)
     # `{}` when it declares none; a unit, dtype or tile the library has no kernel for refused by name (ValueError).
     # `vendor_profile`: a profile to read (a planner's, for another device); None: the profile in force
 # nbxtensor.device (batch 3)
-set_fp64_support, backend_kernels_read_data_ptr, device_label, invalidate_device_cache
+set_fp64_support, backend_kernels_read_data_ptr, invalidate_device_cache
+def device_label(index=None) -> str
+    # "kind:index" under the backend detected ("metal:0", "cuda:1"), for a message: of the runtime's ordinal `index`, a
+    # `Device`, the device a tensor is on, or None, the default device ("cpu:0" on a host with no GPU). An ordinal with
+    # no GPU runtime raises `NoGpuRuntime`; what names no device is refused with `DeviceNotNamed`
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held, convert_into
-read_safetensors, ShardLayout, coalesce, read_bound, direct_storage_status
+read_safetensors, ShardLayout, coalesce, read_bound, convert_read_bound, direct_storage_status
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
 def export_ew_proofs(kept_path, shipped_path) -> str   # merge kept ew proofs into a shipped table; TileUnproven on a disagreeing variant; CLI python -m nbxtensor.tuning export-ew-proofs
@@ -1373,7 +1384,8 @@ contiguous, conv1d, conv2d, conv_depthwise2d, conv_transpose1d, conv_transpose2d
 cross_entropy_loss, cudnn_batch_norm, cumsum, depthwise_conv2d, detach, dim, div, dot, dropout, elu, embedding, empty,
 empty_like, eq, equal, erf, exp, exp2, expand, expand_as, fft_irfft, fft_rfft, fill, fill_, flatten, flip, float,
 floor, floor_divide, fold, full, full_like, fused_moe, gated_delta_rule, gather, ge, gelu, glu, grid_sampler_2d,
-group_norm, group_norm_apply, group_norm_statistics, gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
+group_norm, group_norm_apply, group_norm_from_sums, group_norm_partial_sums, group_norm_statistics,
+gt, half, hardsigmoid, hardswish, im2col, imag, index, index_add,
 index_put, index_put_, index_select, int, interpolate, is_contiguous, is_nonzero, isfinite, isin, isinf, isnan, istft,
 item, layer_norm, le, leaky_relu, lerp, lift_fresh, linalg_norm, linalg_vector_norm, linear, linspace, log,
 log10, log2, log_sigmoid, log_softmax, logical_and, logical_not, logical_or, logical_xor, long, lstm, lt, masked_fill,
@@ -1457,6 +1469,8 @@ def finfo(dtype) -> FInfo                                    # `dtype.itemsize.f
 # nbxtensor.linalg (`nbxtensor/linalg.py`)
 def norm(x, ord=None, dim=None, keepdim=False, dtype=None) -> Tensor   # op `linalg_norm`
 def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> Tensor   # op `linalg_vector_norm`
+    # `dim`: an int, a sequence of them, or None; an empty sequence is every axis, as None is. An axis out of range is
+    # an IndexError, an axis named twice a RuntimeError, as torch's
 ```
 
 ## 2. `nbxtensor.dtype`: the one table
@@ -1791,16 +1805,26 @@ def device_positions(cache, start: int, end: int)
 `nbxtensor.memory.host_spill` - the positions a decoding sequence spilled from the card's pages to host memory
 
 ```python
-def spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim) -> int
-    # host bytes one spilled position costs across every layer (float32 K and V); a server sizes its reach by it;
-    # k_dim, v_dim: the head width every layer has, or one width per layer
-class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes)
-    # per layer K / V float32 [H_kv, positions, D], written once per spilled page (append(layer, k_pages, v_pages)),
-    # grown by doubling up to the budget (refused by name past it: reach(), position_bytes()); partial(layer, q,
-    # groups, scale, first=0) -> the attention partial over them from position `first` on (the decode step's one row); blocks(layer, positions) ->
-    # (k, v) views of at most `positions` positions each, in order (a prefill chunk hands them back to the card);
-    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes(); k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives
-    # a narrower layer its own (append does it from its pages), and reach() and position_bytes() count it so
+def spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim, *, dtype=DType.float32, kv_quant="none") -> int
+    # host bytes one spilled position costs across every layer, K and V in the format the spill keeps; a server sizes
+    # its reach by it; k_dim, v_dim: the head width every layer has, or one width per layer.
+    # dtype: float32 (4 bytes a value), float16 or bfloat16 (2); kv_quant in place of it: "int8" or "fp8" (1 byte a
+    # value, a float32 scale a row) or "int4_asymmetric" (half a byte a value, a float32 scale and a float32 zero point
+    # a row; an even head width). Any other name is refused
+class HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes, *, dtype=DType.float32, kv_quant="none")
+    # per layer K / V [H_kv, positions, D] kept in that format, written once per spilled page and grown by doubling up
+    # to the budget (refused by name past it: reach(), position_bytes()); a spill in the cache's own dtype and kv_quant
+    # keeps its pages bit for bit, a float32 one widens them, any other pair is refused (holds(dtype, kv_quant)).
+    # append(layer, k_pages, v_pages, *, k_scales=None, v_scales=None, k_zps=None, v_zps=None): float pages, converted,
+    #   or pages already in the format (bfloat16 bits; codes with their scales and zero points)
+    # partial(layer, q, groups, scale, first=0) -> the attention partial over them from position `first` on (the decode
+    #   step's one row); another format than float32 is widened a bounded slice at a time, never whole
+    # blocks(layer, positions, *, stored=False) -> (k, v) float32 of at most `positions` positions each, in order (a
+    #   prefill chunk hands them back to the card); stored: the arrays as kept, (k, v, k_scales, v_scales, k_zps, v_zps)
+    # turn_keys(layer, start, end, turn, shift, round_dtype): those keys turned by `shift` positions where they are
+    # truncate(length), evict(start, count) (the later positions move down, not turned), clear(), length, nbytes()
+    # k_dim, v_dim are the widest layer's: fit(layer, k_dim, v_dim) gives a narrower layer its own (append does it from
+    # its pages), and reach() and position_bytes() count it so
 ```
 
 `nbxtensor.memory.arena`
@@ -1873,7 +1897,7 @@ def release_weights(weights: dict) -> bool
 def join_weights(held: dict, loaded: dict) -> dict
     # `loaded` with its arenas merged into `held`'s (a second arena on a device under a distinct key), to update `held`
 def break_aliases(tensors, freed) -> int
-    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by its contiguous(); the count.
+    # Before the entries of `tensors` (list or dict) at `freed` are freed: every other entry viewing one of their allocations replaced by a copy in an allocation of its own, contiguous or not; the count.
 class WeightArenas
     # One weight set's memory: reserve(device, nbytes) / reserve_host(nbytes) at the arenas' alignment, allocate() (one
     # ComponentArena per device, one HostPinnedArena), pin_host() once the host weights are written; .devices, .host.
@@ -2478,7 +2502,9 @@ class FrozenPlan(records, slab, arena_list, input_slots, scan_limit=None, extra_
     .replay(arena) -> None  # rebound inputs copied in, the actions run (graphs or direct), arena restored, outputs fresh
                             # (the direct replay runs each launch as the driver resolved it once, where it can)
     .crosses_cards() -> bool
-plan_of(state) / drop_plan(plans, sig)    # a plan's resources, and their release (slabs retired, graph destroyed)
+    .kept -> list           # the cached tensors its launches read by address (attention biases, experts' tables)
+plan_of(state) / drop_plan(plans, sig)    # a plan's resources, and their release (slabs retired, graph destroyed,
+                                          # kept tensors let go: `retire(plan)`)
 def heap_copy(t) -> Tensor                # the copy by logical values (views kept in order)
 def copy_into(frozen: Tensor, new: Tensor) -> None   # `new`'s logical values written into `frozen`, in place
 FrozenPlan.hand_out_outputs(arena) -> None   # the plan's outputs handed to the arena as fresh heap copies
@@ -2488,8 +2514,12 @@ DeviceAllocator.register_idle_reclaimer(reclaim) -> None  # reclaim(dev) -> byte
 measure(run, device_idx) -> (slab_bytes, {other card: slab_bytes}, live_peak)   # run() under the watermark counter
 room_for(dev, slab_bytes, verify_bytes) -> (fits, free)   # cached memory given back, then whether both fit
 slabs(slab_bytes, device_idx, others) -> (SlabAllocator, {card: SlabAllocator})  # nothing held on a failure
-record(run, slab, others) -> (actions, exception or None, broken reason or None)  # run() recorded into the slabs
-retire(plan) -> None                         # a rejected plan's slabs and captured graph released
+record(run, slab, others, arena=None, input_slots=()) -> (actions, exception or None, broken reason or None)
+                                             # run() recorded into the slabs; with `arena`, the tensors of `input_slots`
+                                             # replaced by private copies outside the slabs, so that a replay never
+                                             # writes into the caller's own (put back when the recording fails or breaks)
+retire(plan) -> None                         # a rejected plan's slabs, captured graph, frozen inputs and arena view
+                                             # released: it is not replayed again
 head_values(t, nbytes=64) -> numpy float16   # a diagnostic's look at a buffer's first bytes
 values_sha256(t) -> str                      # sha256 of a tensor's shape and logical values (a verify's comparison)
 carved_from(t, slab) -> bool                 # whether t's memory starts inside the slab
@@ -2806,7 +2836,8 @@ class Reader(ceiling: int, start: Optional[int] = None)
     def io(self)                                    # (width, executor) for safetensors.read_bytes / convert_into /
                                                     # split_across_workers
     def read_bytes(self, fd: int, offset: int, nbytes: int, out=None)   # nbytes of the file at offset, read across
-                                                    # the width, timed; into `out` (a uint8 array of nbytes) when given
+                                                    # the width, timed; into `out` (uint8, nbytes) when given; a
+                                                    # read too small for the width runs narrower, and judges no width
     def map(self, fn, items, nbytes) -> Iterator   # fn(item) for every item, `width` in flight, results as they complete
     def close(self) -> None                         # the read threads ended; the reader's maker owns its life
     def measured(self) -> Dict[str, object]         # the width settled on, or, unsettled, what the loads measured
@@ -2858,12 +2889,15 @@ def coalesce(layout, keys, max_run: int, gap: int = MERGE_GAP) -> List[Run]
     # runs of adjacent tensors (at most `gap` = 64 KiB apart) within `max_run` bytes, in file order
 def read_bound(largest: int, chunk_bytes: int) -> int
     # chunk_bytes, never above the largest tensor read, rounded up to READ_ALIGN (4096)
+def convert_read_bound(bound: int, chunk_bytes: int, converted: int) -> int
+    # the bytes read at a time for tensors converted into host memory, the size of the one buffer they pass through:
+    # `bound` (read_bound), raised to 24 MiB, never above chunk_bytes nor above `converted`, the bytes the load converts
 def direct_storage_status(path) -> DirectStorageStatus(available, used, reason)
     # whether GPUDirect Storage (cuFile) could read `path` into device memory, and the named reason when not; the
     # reader has no cuFile read path (`used` is False), a staged load logs the reason once per file system type
 ```
 
-### `nbxtensor.io.safetensors`: the host conversions of a loaded weight, split across the loader's workers
+### `nbxtensor.io.safetensors`: the host conversions of a loaded weight, shared between the loader's workers
 
 ```python
 PAGE: int   # the host's memory page (`mmap.PAGESIZE`): what the split of a file read is aligned to
@@ -2875,15 +2909,17 @@ def mapped_view(mapping, offset: int, shape: tuple, sf_dtype: str) -> Tensor
 def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray
     # the elements stored as `stored` in `raw` written into `out` (uint8, the held bytes) as `held`: the one host
     # conversion of every loader (bfloat16 -> float16 saturating at +-65504, a float -> bfloat16 to nearest even,
-    # numpy's cast otherwise; another pair refused by name), split across the workers when `io` is given
+    # numpy's cast otherwise; another pair refused by name), a large weight split across the workers when `io` is given
 def read_bytes(fd: int, offset: int, nbytes: int, io, out=None) -> np.ndarray
     # nbytes of the file at offset, read by the loader's workers into one buffer, or into `out` (a writable
-    # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short)
+    # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short),
+    # across the workers, never more of them than it has 512 KiB
 def spans(n: int, unit: int, align: int, workers: int)
     # [start, end) element spans of an n-element run, one per worker, each a multiple of `align`; a run under one page
     # per worker stays whole
 def split_across_workers(src: np.ndarray, out: np.ndarray, convert, io) -> np.ndarray
-    # `convert(src[a:b], out=flat_out[a:b])` over the workers' spans: one conversion of the library, in parallel
+    # `convert(src[a:b], out=flat_out[a:b])` over the parts of one weight, in parallel when it holds several parts'
+    # worth of bytes (2 MiB each, at most 8 threads), whole in the calling thread otherwise
 def host_weight_layout(arr: np.ndarray, krsc: bool)
     # the host array to copy to the device and the element strides of the logical tensor over it
 def load_to_pinned_host(raw: bytes, shape: tuple, source_dtype: DType, target_dtype: DType, io,
@@ -2988,7 +3024,7 @@ Read-only metadata, all of it plain data:
 ```python
 # nbxtensor
 class Tensor(data_ptr: int, shape, strides, dtype: DType, device: str='cuda', offset: int=0, owns_data: bool=False,
-             device_idx: int=0, base=None, pinned: bool=False)   # strides and offset in elements
+             device_idx: int=0, base=None, pinned: bool=False, is_view: bool=False)   # strides and offset in elements; is_view: what a tensor operation opens on another's storage
 t.shape: tuple[int, ...]     t.strides: tuple[int, ...]    t.offset: int        # elements
 t.dtype: DType               t.device: Device              t.itemsize: int
 t.numel: int                 t.nbytes: int                 t.is_contiguous: bool
@@ -2996,6 +3032,7 @@ t.memory_layout() -> (address, device kind, device index, dtype, shape, strides)
 t.is_same_memory(other) -> bool   # the very same elements in the same order (two view objects of one layout); not an overlap test
 t.bits() -> Tensor                # the same bytes as the integer of the element width (uint8/int16/int32/int64); bool as itself
 t.same_bits(other) -> bool        # shape, dtype, device and every bit equal, compared on the device (+0.0 != -0.0, NaN == same NaN)
+t.is_view() -> bool               # a window a tensor operation opened on another tensor's storage; an allocated tensor, a weight laid in an arena (a Tensor or not) and a tie are none
 t.storage_root() -> Tensor        # the allocation a view reads (its chain's root); a host tensor over numpy is its own root
 t.storage_address() -> int        # the address that allocation starts at (data_ptr() less the view's offset)
 t.shares_storage(other) -> bool   # one start address, or one root of the two view chains
@@ -3012,7 +3049,7 @@ the current device when none is given, float32 when no dtype is. `nbxtensor.inte
 
 ```python
 # nbxtensor.Tensor
-def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: bool = False, device_idx: int = 0, base=None) -> Tensor
+def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: bool = False, device_idx: int = 0, base=None, is_view: bool = False) -> Tensor
     # a Tensor over memory that already exists; `base` keeps its owner alive
 def from_numpy_as(arr, dtype, device=None) -> Tensor
     # `arr`'s VALUES at `dtype`; float64 narrowed to float32 on the host unless dtype is float64 (Metal misreads float64)
@@ -3052,6 +3089,7 @@ Most of them are also functions of `nbxtensor` (`nbxtensor.reshape(input, shape)
 def contiguous(self) -> Tensor
 def clone(self) -> Tensor
 def copy_(self, src, non_blocking: bool = False) -> Tensor
+    # either side on either device; from a device into a contiguous host slice of its shape and dtype: one copy, no buffer
 def to(self, *args, **kwargs) -> Tensor   # a dtype, a device or both; narrowing to float16 saturates finite values
 def pin_host(self) -> Tensor
 ```
@@ -3285,7 +3323,7 @@ names the library does not have today.
 
 | today | where | v1 |
 |---|---|---|
-| `.to(*args, **kwargs)`: a dtype, a device string or a tensor, guessed from `str()` | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
+| `.to(*args, **kwargs)`: a dtype, a device or a tensor; it brings the tensor to the device it names or refuses the name | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
 | `.dtype` returns a `triton.language` dtype | `src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
 | `.device` returns the tensor itself | `src/nbxtensor/tensor.py` `device` | `Device` |
 | `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |

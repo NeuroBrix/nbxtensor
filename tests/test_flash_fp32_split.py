@@ -184,7 +184,7 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
         W._lk.unit_flash = lambda *a, **kw: None
 
     def nb(x):
-        t = Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+        t = Tensor.from_numpy(np.ascontiguousarray(x))
         return t.to(dtype) if dtype is not None else t
     try:
         kw = {"attn_mask": nb(mask)} if mask is not None else {}

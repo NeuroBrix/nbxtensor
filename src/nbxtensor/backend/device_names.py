@@ -22,8 +22,9 @@ def arch_string(model: Optional[str]) -> str:
 
 
 #: the prefixes of a device name that name an accelerator, as a placement writes them: cuda (NVIDIA), hip (AMD), xpu
-#: (Intel), mps (Apple), tt (Tenstorrent), musa, npu. "cpu" names the host.
-ACCELERATOR_PREFIXES = frozenset({"cuda", "hip", "xpu", "mps", "tt", "musa", "npu"})
+#: (Intel), mps (Apple), tt (Tenstorrent), musa, npu; and metal, as a tensor's own `device` writes it. "cpu" names the
+#: host.
+ACCELERATOR_PREFIXES = frozenset({"cuda", "hip", "xpu", "mps", "metal", "tt", "musa", "npu"})
 
 
 def accelerator_index(device) -> Optional[int]:
@@ -37,7 +38,7 @@ def accelerator_index(device) -> Optional[int]:
 
 def to_named_device(tensor, device):
     """`tensor` (a Tensor or a QuantizedTensor) on the device `device` names: "cpu" -> `to_host()`, an accelerator
-    -> `to_device(ordinal)` (the move every backend dispatches: a Tensor on Metal reports "cuda" too). A name that is
+    -> `to_device(ordinal)` (the move every backend dispatches). A name that is
     neither moves nothing."""
     if str(device).partition(":")[0] == "cpu":
         return tensor.to_host()

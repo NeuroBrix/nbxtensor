@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-# a CUDA target is assembled by ptxas, which a Mac cannot run: there the kernel is compiled for the Mac's own target
+# a CUDA target is assembled by ptxas, which a Mac cannot run: there the kernel is compiled for macOS's own target
 TARGET = ("from nbxtensor.backend.compile_pool import compile_target\nTARGET = compile_target()\n"
           if sys.platform == "darwin" else "TARGET = ('cuda', 70, 32)\n")
 

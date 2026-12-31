@@ -179,13 +179,12 @@ def _assert_close_and_log(name, got, exp, rtol, atol):
 
 @pytest.mark.skipif(not _has_cuda(), reason="CUDA device required")
 def test_conv_transpose2d_and_fold_on_device():
-    device = "cuda"
 
     # 1. conv_transpose2d standard fp32
     g = _TORCH214_GOLDENS["ct2d_std"]
-    x = nt.from_numpy(np.array(g["x"], dtype=np.float32).reshape(2, 3, 4, 5)).to(device)
-    w = nt.from_numpy(np.array(g["w"], dtype=np.float32).reshape(3, 4, 3, 3)).to(device)
-    b = nt.from_numpy(np.array(g["b"], dtype=np.float32).reshape(4)).to(device)
+    x = nt.from_numpy(np.array(g["x"], dtype=np.float32).reshape(2, 3, 4, 5))
+    w = nt.from_numpy(np.array(g["w"], dtype=np.float32).reshape(3, 4, 3, 3))
+    b = nt.from_numpy(np.array(g["b"], dtype=np.float32).reshape(4))
     y = nF.conv_transpose2d(x, w, b)
     _assert_close_and_log(
         "ct2d_std",
@@ -197,9 +196,9 @@ def test_conv_transpose2d_and_fold_on_device():
 
     # 2. conv_transpose2d complex (groups=2, stride=2, padding=1, output_padding=1, dilation=2) + bias
     g2 = _TORCH214_GOLDENS["ct2d_complex"]
-    x2 = nt.from_numpy(np.array(g2["x"], dtype=np.float32).reshape(2, 4, 3, 4)).to(device)
-    w2 = nt.from_numpy(np.array(g2["w"], dtype=np.float32).reshape(4, 3, 2, 3)).to(device)
-    b2 = nt.from_numpy(np.array(g2["b"], dtype=np.float32).reshape(6)).to(device)
+    x2 = nt.from_numpy(np.array(g2["x"], dtype=np.float32).reshape(2, 4, 3, 4))
+    w2 = nt.from_numpy(np.array(g2["w"], dtype=np.float32).reshape(4, 3, 2, 3))
+    b2 = nt.from_numpy(np.array(g2["b"], dtype=np.float32).reshape(6))
     y2 = nF.conv_transpose2d(
         x2, w2, b2, stride=2, padding=1, output_padding=1, groups=2, dilation=2
     )
@@ -213,9 +212,9 @@ def test_conv_transpose2d_and_fold_on_device():
 
     # 3. conv_transpose2d fp16
     g16 = _TORCH214_GOLDENS["ct2d_fp16"]
-    x16 = nt.from_numpy(np.array(g16["x"], dtype=np.float16).reshape(2, 3, 4, 5)).to(device)
-    w16 = nt.from_numpy(np.array(g16["w"], dtype=np.float16).reshape(3, 4, 3, 3)).to(device)
-    b16 = nt.from_numpy(np.array(g16["b"], dtype=np.float16).reshape(4)).to(device)
+    x16 = nt.from_numpy(np.array(g16["x"], dtype=np.float16).reshape(2, 3, 4, 5))
+    w16 = nt.from_numpy(np.array(g16["w"], dtype=np.float16).reshape(3, 4, 3, 3))
+    b16 = nt.from_numpy(np.array(g16["b"], dtype=np.float16).reshape(4))
     y16 = nF.conv_transpose2d(x16, w16, b16, stride=2, padding=1, output_padding=1)
     _assert_close_and_log(
         "ct2d_fp16",
@@ -227,9 +226,9 @@ def test_conv_transpose2d_and_fold_on_device():
 
     # 4. conv_transpose2d bf16
     gbf = _TORCH214_GOLDENS["ct2d_bf16"]
-    xbf = nt.from_numpy(np.array(gbf["x"], dtype=np.float32).reshape(2, 3, 4, 5)).to(device).to("bfloat16")
-    wbf = nt.from_numpy(np.array(gbf["w"], dtype=np.float32).reshape(3, 4, 3, 3)).to(device).to("bfloat16")
-    bbf = nt.from_numpy(np.array(gbf["b"], dtype=np.float32).reshape(4)).to(device).to("bfloat16")
+    xbf = nt.from_numpy(np.array(gbf["x"], dtype=np.float32).reshape(2, 3, 4, 5)).to("bfloat16")
+    wbf = nt.from_numpy(np.array(gbf["w"], dtype=np.float32).reshape(3, 4, 3, 3)).to("bfloat16")
+    bbf = nt.from_numpy(np.array(gbf["b"], dtype=np.float32).reshape(4)).to("bfloat16")
     ybf = nF.conv_transpose2d(xbf, wbf, bbf, stride=2, padding=1, output_padding=1)
     _assert_close_and_log(
         "ct2d_bf16",
@@ -243,13 +242,13 @@ def test_conv_transpose2d_and_fold_on_device():
     gf3 = _TORCH214_GOLDENS["fold_3d"]
     fx3_np = np.array(gf3["x"], dtype=np.float32).reshape(2, 12, 12)
     exp3 = np.array(gf3["y"], dtype=np.float32).reshape(gf3["y_shape"])
-    fx3 = nt.from_numpy(fx3_np).to(device)
+    fx3 = nt.from_numpy(fx3_np)
     fy3 = nF.fold(fx3, output_size=(4, 5), kernel_size=(2, 2))
     _assert_close_and_log("fold_3d", fy3.numpy(), exp3, rtol=1e-5, atol=1e-5)
 
     # 6. fold 2D unbatched strided/padded/dilated
     gf2 = _TORCH214_GOLDENS["fold_2d_strided"]
-    fx2 = nt.from_numpy(np.array(gf2["x"], dtype=np.float32).reshape(12, 16)).to(device)
+    fx2 = nt.from_numpy(np.array(gf2["x"], dtype=np.float32).reshape(12, 16))
     fy2 = nF.fold(fx2, output_size=(7, 8), kernel_size=(2, 3), dilation=(2, 1), padding=(1, 1), stride=(2, 2))
     _assert_close_and_log(
         "fold_2d_strided",
@@ -260,7 +259,7 @@ def test_conv_transpose2d_and_fold_on_device():
     )
 
     # 7. fold 3D non-contiguous strided input
-    fx3_nc = nt.from_numpy(np.ascontiguousarray(fx3_np.transpose(0, 2, 1))).to(device).permute(0, 2, 1)
+    fx3_nc = nt.from_numpy(np.ascontiguousarray(fx3_np.transpose(0, 2, 1))).permute(0, 2, 1)
     assert not fx3_nc.is_contiguous()
     fy3_nc = nF.fold(fx3_nc, output_size=(4, 5), kernel_size=(2, 2))
     _assert_close_and_log("fold_3d_non_contig", fy3_nc.numpy(), exp3, rtol=1e-5, atol=1e-5)
@@ -268,7 +267,7 @@ def test_conv_transpose2d_and_fold_on_device():
     # 8. fold(unfold(x)) == x identity when blocks partition image without overlap
     rng = np.random.default_rng(7)
     img_np = rng.standard_normal((2, 3, 6, 8)).astype(np.float32)
-    img = nt.from_numpy(img_np).to(device)
+    img = nt.from_numpy(img_np)
     cols = nF.unfold(img, kernel_size=(2, 2), stride=(2, 2))
     reconstructed = nF.fold(cols, output_size=(6, 8), kernel_size=(2, 2), stride=(2, 2))
     _assert_close_and_log("fold_unfold_identity", reconstructed.numpy(), img_np, rtol=1e-5, atol=1e-5)
@@ -448,9 +447,9 @@ def test_conv_transpose2d_gemm_on_device_matches_float64_oracle(
 
     nbx_dt = getattr(nt.DType, dtype_name)
     src_dt = np.float16 if dtype_name == "float16" else np.float32
-    x = nt.from_numpy(x_np.astype(src_dt)).to("cuda").to(nbx_dt)
-    w = nt.from_numpy(w_np.astype(src_dt)).to("cuda").to(nbx_dt)
-    b = nt.from_numpy(b_np.astype(src_dt)).to("cuda").to(nbx_dt)
+    x = nt.from_numpy(x_np.astype(src_dt)).to(nbx_dt)
+    w = nt.from_numpy(w_np.astype(src_dt)).to(nbx_dt)
+    b = nt.from_numpy(b_np.astype(src_dt)).to(nbx_dt)
 
     y = nF.conv_transpose2d(
         x, w, b,

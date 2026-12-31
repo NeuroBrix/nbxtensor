@@ -133,13 +133,15 @@ _CONV_OUT_WIDTH_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 #: Named, justified difference since main e6ed5c06 (2026-12-27): Volta's device file states the measured ladder of the
 #: patches a convolution embeds, which keyed exact before. Popped from now's side; the keys it forms are held by
 #: `test_a_patch_convolution_classes_its_number_of_patches`; nothing else may move.
-_CONV_PATCHES_CAPABILITIES = frozenset({"7.0", "7.2"})
+#: Since 2026-12-31 the M4 Pro's device file states its own measured ladder too (apple_m4_pro.yml).
+_CONV_PATCHES_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 
 #: Named, justified difference since main e6ed5c06 (2026-12-27): Volta's device file states the measured ladders of a
 #: flash attention's queries and keys and of the columns of an fp32 batched product of depth 1, which keyed on `M`, `N` and
 #: `batched_columns`. Popped from now's side; the keys they form are held by
 #: `test_a_long_attention_and_a_one_deep_product_class_a_length_by_the_octave`; nothing else may move.
-_LENGTH_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2"})
+#: Since 2026-12-31 the M4 Pro's device file states its own three, measured on that chip (apple_m4_pro.yml).
+_LENGTH_LADDERS_CAPABILITIES = frozenset({"7.0", "7.2", "apple-m4-pro"})
 _LENGTH_LADDERS = ("attention_rows", "attention_keys", "one_deep_columns")
 
 
@@ -150,6 +152,12 @@ _LENGTH_LADDERS = ("attention_rows", "attention_keys", "one_deep_columns")
 _WIDTH_LADDER_CAPABILITIES = frozenset({"7.0", "7.2"})
 _WIDTH_LADDER = [{"up_to": 4, "step": 1}, {"up_to": 256, "per_octave": 4}, {"up_to": 8192, "per_octave": 8},
                  {"up_to": None, "per_octave": 4}]
+
+#: Named, justified difference since 2026-12-31: the M4 Pro's output widths under 64 step by 8 and those of 8 193 to
+#: 65 536 by 8 192, measured on that chip (apple_m4_pro.yml); held by
+#: `test_the_m4_pro_classes_an_audio_length_on_its_measured_ladders`; nothing else may move.
+_M4_PRO_WIDTH_LADDER_CAPABILITIES = frozenset({"apple-m4-pro"})
+_M4_PRO_WIDTH_ROWS = {"under_64": {"up_to": 64, "step": 8}, "above_8192": [{"up_to": 65536, "step": 8192}]}
 
 
 def _open_rows_per_octave(profile):
@@ -220,4 +228,9 @@ def test_the_capability_resolves_the_dict_it_resolved_on_main(capability):
     _open_rows_per_octave(main)
     if capability in _WIDTH_LADDER_CAPABILITIES:
         main["autotune"]["buckets"]["W"] = _WIDTH_LADDER
+    if capability in _M4_PRO_WIDTH_LADDER_CAPABILITIES:
+        rows = main["autotune"]["buckets"]["W"]
+        kept = [r for r in rows if r.get("up_to") is None or not 8192 < r["up_to"] <= 65536]
+        main["autotune"]["buckets"]["W"] = ([_M4_PRO_WIDTH_ROWS["under_64"]] + kept[1:4] + _M4_PRO_WIDTH_ROWS["above_8192"]
+                                            + kept[4:])
     assert profile == main, capability

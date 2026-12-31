@@ -34,7 +34,8 @@ __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "ba
            "conv1d", "conv2d", "conv3d", "conv3d_chunked", "conv_transpose1d", "conv_transpose2d", "dropout", "elu", "embedding",
            "fold", "fused_moe",
            "gated_delta_rule", "gated_delta_rule_dtypes", "gated_delta_rule_scan", "gated_delta_rule_shapes",
-           "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_statistics",
+           "gelu", "glu", "group_norm", "group_norm_apply", "group_norm_from_sums",
+           "group_norm_partial_sums", "group_norm_statistics",
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
            "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "prelu", "relu",
@@ -332,14 +333,19 @@ def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
 # --- attention and losses ------------------------------------------------------------------------------------------
 
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
-                                 enable_gqa=False, k_pre_transposed: bool = False, *, contract_half: bool = False):
+                                 enable_gqa=False, k_pre_transposed: bool | None = None, *,
+                                 contract_half: bool = False):
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
     `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask`:
     optional additive floating-point bias, or a boolean mask where True attends and False hides (converted to 0 / -inf
     like torch; integer masks are refused). `contract_half`: the output product's store width the caller decided
-    (False: conservative; the raw scores always are)."""
+    (False: conservative; the raw scores always are). `k_pre_transposed`: the layout of `key` the caller states, True for
+    (..., head size, keys), False for (..., keys, head size); None says nothing, the layout is then read from the shapes
+    and a square key as long as the query is refused."""
     _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
     contract_half = bool(contract_half)
+    if k_pre_transposed is not None:
+        k_pre_transposed = bool(k_pre_transposed)
     if not _FAST_INIT:
         _init_fast()
     if (
@@ -360,6 +366,10 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and query._device_idx == key._device_idx == value._device_idx
         and "cpu" not in (query._device, key._device, value._device)     # refused by name in the op
         and query._dtype == key._dtype == value._dtype
+        # the plan key holds the shapes and not the layout: it serves the calls where nothing said and False are one
+        and len(query._shape) == len(key._shape) == 4
+        and key._shape[-1] == query._shape[-1]
+        and (k_pre_transposed is False or key._shape[-2] != key._shape[-1])
     ):
         causal_i = 1 if is_causal else 0
         scale_bits = 0 if scale is None else struct.unpack("<q", struct.pack("<d", float(scale)))[0]
@@ -385,15 +395,11 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
             4, query._device_idx, int(query._dtype), shape_extra,
             [query, key, value],
             lambda: _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
+                                                        k_pre_transposed=k_pre_transposed,
                                                         contract_half=contract_half),
         )
-    if k_pre_transposed:
-        return _op("scaled_dot_product_attention")(
-            query, key, value, attn_mask, dropout_p, is_causal, scale, k_pre_transposed=True,
-            contract_half=contract_half,
-        )
     return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
-                                               contract_half=contract_half)
+                                               k_pre_transposed=k_pre_transposed, contract_half=contract_half)
 
 
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None):
@@ -520,6 +526,18 @@ def gated_delta_rule_scan(
 def group_norm_statistics(x, num_groups: int, eps: float):
     """Compute group normalization mean and reciprocal std (op `group_norm_statistics`)."""
     return _op("group_norm_statistics")(x, num_groups, eps)
+
+
+def group_norm_partial_sums(x_slice, num_groups: int):
+    """Sum, sum of squares and element count of each group over one slice of a group norm's input, for
+    `group_norm_from_sums` (op `group_norm_partial_sums`)."""
+    return _op("group_norm_partial_sums")(x_slice, num_groups)
+
+
+def group_norm_from_sums(sum, sum_sq, count: int, eps: float):
+    """Compute group normalization mean and reciprocal std from the lists of every slice's sums, added with the
+    rounding compensated, and the total count (op `group_norm_from_sums`)."""
+    return _op("group_norm_from_sums")(sum, sum_sq, count, eps)
 
 
 def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):

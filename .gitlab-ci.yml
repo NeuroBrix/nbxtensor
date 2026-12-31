@@ -1,0 +1,171 @@
+stages:
+  - dry-run
+  - build
+  - release
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+dry-run-linux:
+  stage: dry-run
+  tags:
+    - nbx-linux
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"
+  script:
+    - mkdir -p dist
+    - uname -a
+    - python3 --version
+    - rustc --version
+    - cargo --version
+    - |
+      python3 - <<'PY'
+      import json, os, platform, datetime
+      rec = {
+          "platform": "gitlab",
+          "runner_description": os.environ.get("CI_RUNNER_DESCRIPTION", ""),
+          "runner_tags": os.environ.get("CI_RUNNER_TAGS", ""),
+          "os": platform.system(),
+          "arch": platform.machine(),
+          "commit_sha": os.environ.get("CI_COMMIT_SHA", ""),
+          "pipeline_id": os.environ.get("CI_PIPELINE_ID", ""),
+          "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+      }
+      with open("dist/build-provenance-linux.json", "w", encoding="utf-8") as f:
+          json.dump(rec, f, indent=2, sort_keys=True)
+      print(json.dumps(rec, indent=2, sort_keys=True))
+      PY
+  artifacts:
+    paths:
+      - dist/build-provenance-linux.json
+
+dry-run-macos:
+  stage: dry-run
+  tags:
+    - nbx-macos
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"
+  script:
+    - source ~/.zprofile 2>/dev/null || true
+    - mkdir -p dist
+    - uname -a
+    - python3 --version
+    - rustc --version
+    - cargo --version
+    - |
+      python3 - <<'PY'
+      import json, os, platform, datetime
+      rec = {
+          "platform": "gitlab",
+          "runner_description": os.environ.get("CI_RUNNER_DESCRIPTION", ""),
+          "runner_tags": os.environ.get("CI_RUNNER_TAGS", ""),
+          "os": platform.system(),
+          "arch": platform.machine(),
+          "commit_sha": os.environ.get("CI_COMMIT_SHA", ""),
+          "pipeline_id": os.environ.get("CI_PIPELINE_ID", ""),
+          "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+      }
+      with open("dist/build-provenance-macos.json", "w", encoding="utf-8") as f:
+          json.dump(rec, f, indent=2, sort_keys=True)
+      print(json.dumps(rec, indent=2, sort_keys=True))
+      PY
+  artifacts:
+    paths:
+      - dist/build-provenance-macos.json
+
+wheel-linux:
+  stage: build
+  tags:
+    - nbx-linux
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web" && $BUILD_WHEELS == "true"
+  script:
+    - python3 -m venv .venv-gl
+    - source .venv-gl/bin/activate
+    - python -m pip install --upgrade pip maturin numpy pyyaml
+    - export RUSTFLAGS="--remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
+    - cargo test --manifest-path native/Cargo.toml --release
+    - maturin build --release --out dist -i "$(which python)"
+    - maturin sdist --out dist
+    - rm -rf .venv-gl
+  artifacts:
+    paths:
+      - dist/*.whl
+      - dist/*.tar.gz
+
+wheel-macos-arm64:
+  stage: build
+  tags:
+    - nbx-macos
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web" && $BUILD_WHEELS == "true"
+  script:
+    - source ~/.zprofile 2>/dev/null || true
+    - python3 -m venv .venv-gl
+    - source .venv-gl/bin/activate
+    - python -m pip install --upgrade pip maturin numpy pyyaml
+    - export MACOSX_DEPLOYMENT_TARGET="11.0"
+    - PY_LIBDIR="$(python -c 'import sys, pathlib; print(pathlib.Path(sys.base_prefix) / "lib")')"
+    - export DYLD_LIBRARY_PATH="${PY_LIBDIR}:${DYLD_LIBRARY_PATH:-}"
+    - export RUSTFLAGS="-L ${PY_LIBDIR} --remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
+    - cargo test --manifest-path native/Cargo.toml --release
+    - export RUSTFLAGS="--remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
+    - maturin build --release --out dist -i "$(which python)"
+    - python -m pip install --no-deps dist/*.whl
+    - |
+      (cd "${TMPDIR:-/tmp}" && python - "$CI_PROJECT_DIR" <<'PY'
+      import pathlib, sys
+      from nbxtensor._native_loader import load_native, native_source_fingerprint
+      carried, source = load_native().SOURCE_FINGERPRINT, native_source_fingerprint(pathlib.Path(sys.argv[1], "native"))
+      print("module", carried, "source", source)
+      sys.exit(carried != source)
+      PY
+      )
+    - rm -rf .venv-gl
+  artifacts:
+    paths:
+      - dist/*.whl
+
+release:
+  stage: release
+  tags:
+    - nbx-linux
+  needs:
+    - job: wheel-linux
+      artifacts: true
+    - job: wheel-macos-arm64
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      python3 - <<'PY'
+      import json, os, pathlib, urllib.parse, urllib.request
+      api = os.environ["CI_API_V4_URL"]
+      pid = os.environ["CI_PROJECT_ID"]
+      tag = os.environ["CI_COMMIT_TAG"]
+      ver = tag.lstrip("v")
+      tok = os.environ["CI_JOB_TOKEN"]
+      links = []
+      for f in sorted(pathlib.Path("dist").glob("*")):
+          if not f.is_file():
+              continue
+          url = f"{api}/projects/{pid}/packages/generic/nbxtensor/{ver}/{urllib.parse.quote(f.name)}"
+          req = urllib.request.Request(url, data=f.read_bytes(), method="PUT", headers={"JOB-TOKEN": tok})
+          with urllib.request.urlopen(req, timeout=120) as r:
+              assert r.status in (200, 201), r.status
+          links.append({"name": f.name, "url": url, "direct_asset_path": f"/{f.name}", "link_type": "package"})
+      payload = json.dumps({"name": f"nbxtensor {tag}", "tag_name": tag, "assets": {"links": links}}).encode()
+      req = urllib.request.Request(
+          f"{api}/projects/{pid}/releases",
+          data=payload,
+          method="POST",
+          headers={"JOB-TOKEN": tok, "Content-Type": "application/json"},
+      )
+      with urllib.request.urlopen(req, timeout=60) as r:
+          print("Release created:", r.status)
+      PY

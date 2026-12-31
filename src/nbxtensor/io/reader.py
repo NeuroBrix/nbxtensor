@@ -12,7 +12,7 @@ Two shapes of load use it:
 * `map(fn, items, nbytes)`: whole pieces (a shard file each) read by `fn` in parallel, `width` in flight; a width is
   judged on one round (as many pieces completed as the width), its rate the bytes they hold over the round's seconds.
 * `read_bytes(fd, offset, n)` and `io`: one tensor's bytes split into page-aligned spans across `width` threads
-  (`safetensors.read_bytes`), and the same split for the host conversions (`safetensors.convert_into`); a width is judged
+  (`safetensors.read_bytes`), and the threads a host conversion shares (`safetensors.convert_into`); a width is judged
   on a round of as many reads as the width, each large enough for the split at the ceiling (a smaller tensor is its
   latency, not the width's rate, and only counts).
 
@@ -117,7 +117,8 @@ class Reader:
         """`nbytes` of the file at `offset`, read across the current width (`safetensors.read_bytes`), timed, into
         `out` when given (a writable contiguous uint8 array of `nbytes`: a staging slot, a tensor's own bytes). A width
         is judged on a round of reads, as `map` judges it: as many reads as the width, each one the library's split
-        would cut at the ceiling (`safetensors.spans`: at least a page per read at the most this reader may use) - a
+        would cut at the ceiling (`safetensors.spans`: at least a page per read at the most this reader may use) and
+        that did run at the width (`safetensors._read_width`: a read too small for it runs on fewer threads) - a
         smaller read is its latency, not the width's rate, and only counts (the first smoke on Kokoro-82M judged
         width 1 on a 4 KB norm at 0.001 GB/s, 2026-11-19)."""
         from nbxtensor.io import safetensors as _sf
@@ -125,7 +126,8 @@ class Reader:
         t0 = time.perf_counter()
         buf = _sf.read_bytes(fd, offset, nbytes, (width, self._pool), out)
         dt = time.perf_counter() - t0
-        eligible = len(_sf.spans(nbytes, 1, _sf.PAGE, self.ceiling)) == self.ceiling or self.ceiling == 1
+        eligible = _sf._read_width(nbytes, width) == width and (
+            len(_sf.spans(nbytes, 1, _sf.PAGE, self.ceiling)) == self.ceiling or self.ceiling == 1)
         with self._lock:
             self.bytes += nbytes
             self.seconds += dt

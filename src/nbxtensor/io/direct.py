@@ -15,26 +15,32 @@ whole for as long as a view of it lives. Here:
 * `read_bound(largest, chunk_bytes)`: the bound of one load, the caller's `chunk_bytes`, never above the largest tensor
   read, rounded up to `READ_ALIGN` (which every dtype's width divides, so a cut at a multiple of the bound holds whole
   elements).
+* `convert_read_bound(bound, chunk_bytes, converted)`: the bytes read at a time for the tensors converted on the host
+  into host-addressable memory: `bound`, raised to `_CONVERT_READ` (never above `chunk_bytes`, nor above the bytes the
+  load converts), so that one read of small tensors holds work for every conversion thread.
 
 Where the bytes go (`read_safetensors`; `safetensors.load_into_arenas` runs the same three paths into its arenas):
 
 * the host: a tensor held in its stored dtype is a view of its run's buffer; a tensor held in another dtype is
-  converted on the host (`safetensors.convert_into`) into bytes of its own. The two groups are read in runs apart, so a
+  converted on the host into bytes of its own. The two groups are read in runs apart, so a
   converted tensor's raw bytes are never kept by a view, other than as a gap of at most `MERGE_GAP` bytes between two
-  kept tensors.
+  kept tensors. The converted ones pass through one read buffer of the load's (`convert_read_bound`).
 * a card with memory of its own (CUDA, HIP): a ring of `slots` page-locked staging slots of the bound's size (`_Ring`).
   A chunk is read straight into a slot and uploaded by non-blocking copies; the slot is handed out again only once the
   event recorded after its copies has completed, so the read of chunk k+1 overlaps the upload of chunk k. A tensor held
   as stored, or in a dtype of the same width the device converts (bfloat16 held as float16), is uploaded as stored and,
   for the latter, converted ON THE DEVICE in its own bytes (`safetensors.half_in_place`, saturating). A tensor held in
-  a dtype the host converts (another width, or float16 held as bfloat16) is read into a host buffer and converted
-  straight into the slot, its chunk cut so the held bytes fit one slot. A tensor larger than the bound is cut at
-  multiples of the bound (over the widening's ratio) from its own start. Nothing points into the ring once the load
-  returns.
+  a dtype the host converts (another width, or float16 held as bfloat16) is read into a host buffer; a chunk's tensors
+  are converted side by side into one slot, the chunk cut so their held bytes fit it, then uploaded. A tensor larger
+  than the bound is cut at multiples of the bound (over the widening's ratio) from its own start. Nothing points into
+  the ring once the load returns.
 * a card that draws on the host's memory (unified memory: the device fact `host_shares_memory_with_device`, Metal): no
   ring and no staging. A tensor alone in its run and held as stored is read straight into its device bytes; the others
-  are read into a host buffer, at most the bound at a time, and copied or converted on the host into their device
-  bytes.
+  are read into one host buffer, at most the bound (`convert_read_bound` for the converted ones) at a time, and copied
+  or converted on the host into their device bytes.
+
+The host conversions of one read run together (`safetensors._convert_together`): a small tensor is converted whole by
+one thread, only a large one is cut.
 
 The bfloat16 to float16 narrowing saturates on every path: a value past float16's range is held at +-65504, clamped
 once converted, in float16, where the bound is exact; a NaN stays a NaN (`dtype.convert.bf16_bits_to_f16`, and the
@@ -49,6 +55,7 @@ Torch-free; numpy and the library's allocator only.
 from __future__ import annotations
 
 import ctypes
+import itertools
 import json
 import logging
 import math
@@ -67,7 +74,8 @@ from nbxtensor.errors import ReadRefused
 from nbxtensor.shape import contiguous_strides
 from nbxtensor.tensor import Tensor
 
-__all__ = ["MERGE_GAP", "READ_ALIGN", "Entry", "ShardLayout", "Run", "coalesce", "read_bound", "read_safetensors",
+__all__ = ["MERGE_GAP", "READ_ALIGN", "Entry", "ShardLayout", "Run", "coalesce", "read_bound",
+           "convert_read_bound", "read_safetensors",
            "DirectStorageStatus", "direct_storage_status"]
 
 _log = logging.getLogger(__name__)
@@ -93,6 +101,22 @@ def read_bound(largest: int, chunk_bytes: int) -> int:
     largest tensor the load reads), rounded up to a multiple of `READ_ALIGN`. It caps a run and a staging slot."""
     _positive(chunk_bytes, "a direct read size")
     n = max(1, min(chunk_bytes, largest))
+    return -(-n // READ_ALIGN) * READ_ALIGN
+
+
+#: The bytes read at a time for tensors converted into host memory. Under it a read of small tensors holds too little
+#: work for the threads that convert. 3 MB bfloat16 weights to float16, 8 threads, Xeon Gold 80 cores, 3 / 12 / 24 /
+#: 64 MiB read at a time: 0.85 / 1.77 / 2.08 / 1.95 GB/s for the whole load.
+_CONVERT_READ = 24 << 20
+
+
+def convert_read_bound(bound: int, chunk_bytes: int, converted: int) -> int:
+    """The bytes a load reads at a time for the tensors it converts on the host into host-addressable memory: `bound`
+    (`read_bound`), raised to `_CONVERT_READ` but never above `chunk_bytes` nor above `converted` (the stored bytes the
+    load converts so), rounded up to a multiple of `READ_ALIGN`. It is the size of the one buffer they are read into:
+    what a memory plan prices."""
+    _positive(chunk_bytes, "a direct read size")
+    n = max(bound, min(chunk_bytes, converted, _CONVERT_READ))
     return -(-n // READ_ALIGN) * READ_ALIGN
 
 
@@ -376,12 +400,14 @@ class _Ring:
 
 @dataclass
 class _Load:
-    """One file's load: its open descriptor and layout, the held dtype of each key, the bound and the reader."""
+    """One file's load: its open descriptor and layout, the held dtype of each key, the bound, the reader and the
+    caller's read size."""
     fd: int
     layout: ShardLayout
     held: Dict[str, DType]
     bound: int
     reader: object
+    chunk_bytes: int
 
     def stored(self, k: str) -> DType:
         return self.layout.dtype_of(k)
@@ -400,19 +426,49 @@ def _held_nbytes(ld: _Load, k: str) -> int:
     return math.prod(ld.layout.entries[k].shape) * dtype_size(ld.held[k])
 
 
-def _step(ld: _Load, keys: List[str]) -> int:
-    """The stored bytes read at a time for `keys` converted on the host: the bound over the largest widening among
-    them, so a chunk's held bytes fit one slot of the bound. The bound is a multiple of READ_ALIGN and a widening at
+def _step(ld: _Load, keys: List[str], bound: int) -> int:
+    """The stored bytes read at a time for `keys` converted on the host: `bound` over the largest widening among
+    them, so a chunk's held bytes fit one slot of it. The bound is a multiple of READ_ALIGN and a widening at
     most 8, so the step is a multiple of every dtype's width: a cut at it from a tensor's start holds whole elements."""
     widen = max((max(1, dtype_size(ld.held[k]) // dtype_size(ld.stored(k))) for k in keys), default=1)
-    return ld.bound // widen
+    return bound // widen
+
+
+def _reads(ld: _Load, keys: List[str], step: int):
+    """`(run, lo, hi)` of each read of `keys`: their runs, a lone tensor larger than `step` cut at it."""
+    for run in coalesce(ld.layout, keys, step):
+        for lo in range(run.begin, run.end, step):
+            yield run, lo, min(lo + step, run.end)
+
+
+def _host_reads(ld: _Load, keys: List[str], step: int):
+    """`(run, lo, hi, bytes)` of each read of `keys` into ONE host buffer of the largest: the bytes are the next read's
+    once the caller asks for it. A new buffer per read is new pages from the system each time, which costs more than
+    the conversion."""
+    reads = list(_reads(ld, keys, step))
+    buf = np.empty(max((hi - lo for _, lo, hi in reads), default=0), np.uint8)
+    for run, lo, hi in reads:
+        yield run, lo, hi, ld.read(lo, hi, buf[:hi - lo])
+
+
+def _chunk(ld: _Load, keys: List[str], lo: int, hi: int) -> List[Tuple[str, int, int, int, int]]:
+    """`(key, a, b, o, o_end)` of each of `keys` with bytes in the chunk [lo, hi) of the file: its stored bytes [a, b)
+    there (absolute in the file) and the bytes [o, o_end) of the held tensor they become."""
+    out = []
+    for k in keys:
+        e = ld.layout.entries[k]
+        a, b = max(e.begin, lo), min(e.end, hi)
+        if a < b:
+            out.append((k, a, b, _held_offset(ld, k, a), _held_offset(ld, k, b)))
+    return out
 
 
 def _convert_workers() -> int:
-    """CPU threads offered to this process for host weight conversions (never the disk reader's I/O width)."""
-    if hasattr(os, "sched_getaffinity"):
-        return max(1, len(os.sched_getaffinity(0)))
-    return max(1, os.cpu_count() or 1)
+    """The threads of a load's host conversions: the processors offered to this process, never more than the library
+    measured to gain (`safetensors._CONVERT_THREADS`), and never the disk reader's I/O width."""
+    from nbxtensor.io.safetensors import _CONVERT_THREADS
+    offered = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    return max(1, min(offered, _CONVERT_THREADS))
 
 
 @contextlib.contextmanager
@@ -428,28 +484,25 @@ def _convert_pool(needed: bool):
 
 def _into_host_memory(ld: _Load, keys: List[str], dest: Callable[[str], np.ndarray]) -> None:
     """Every key's held bytes written into `dest(key)` (a writable uint8 array of its held size, in host-addressable
-    memory): a tensor alone in its run and held as stored is read straight into it; the others are read into a host
-    buffer at most the bound at a time and copied or converted from it."""
-    from nbxtensor.io.safetensors import convert_into
-    step = _step(ld, keys)
-    needs_conv = any(ld.held[k] != ld.stored(k) for k in keys)
-    with _convert_pool(needs_conv) as conv_io:
-        for run in coalesce(ld.layout, keys, step):
-            if len(run.keys) == 1 and ld.held[run.keys[0]] == ld.stored(run.keys[0]):
-                ld.read(run.begin, run.end, dest(run.keys[0]))
-                continue
-            for lo in range(run.begin, run.end, step):          # one chunk, or a lone tensor cut at the step
-                hi = min(lo + step, run.end)
-                buf = ld.read(lo, hi)
-                for k in run.keys:
-                    e = ld.layout.entries[k]
-                    a, b = max(e.begin, lo), min(e.end, hi)
-                    if a < b:
-                        out = dest(k)
-                        o = _held_offset(ld, k, a)
-                        o_end = _held_offset(ld, k, b)
-                        convert_into(buf[a - lo:b - lo], ld.stored(k), ld.held[k], out[o:o_end], conv_io)
-                del buf
+    memory): a tensor alone in its run and held as stored is read straight into it; the others are read into one host
+    buffer and copied or converted from it, one read's conversions together. The two groups are read in runs apart:
+    the kept ones at most the bound at a time, the converted ones at most `convert_read_bound`."""
+    from nbxtensor.io.safetensors import _conversion, _convert_together
+    kept = [k for k in keys if ld.held[k] == ld.stored(k)]
+    converted = [k for k in keys if ld.held[k] != ld.stored(k)]
+    shared = []
+    for run in coalesce(ld.layout, kept, ld.bound):
+        if len(run.keys) == 1:
+            ld.read(run.begin, run.end, dest(run.keys[0]))
+        else:
+            shared += run.keys
+    total = sum(ld.layout.entries[k].nbytes for k in converted)
+    step = _step(ld, converted, convert_read_bound(ld.bound, ld.chunk_bytes, total))
+    with _convert_pool(bool(converted)) as conv_io:
+        for group, size, io in ((shared, ld.bound, None), (converted, step, conv_io)):
+            for run, lo, hi, buf in _host_reads(ld, group, size):
+                _convert_together([_conversion(buf[a - lo:b - lo], ld.stored(k), ld.held[k], dest(k)[o:o_end])
+                                   for k, a, b, o, o_end in _chunk(ld, run.keys, lo, hi)], io)
 
 
 def _host_views(ld: _Load, keys: List[str]) -> Dict[str, Tensor]:
@@ -485,45 +538,40 @@ def _host_views(ld: _Load, keys: List[str]) -> Dict[str, Tensor]:
 def _staged(ld: _Load, keys: List[str], card, slots: int, dest: Callable[[str], int]) -> None:
     """A card with memory of its own: every key's held bytes landed at device address `dest(key)` through the ring
     (see the module's text). The ring is closed (every copy completed) before this returns."""
-    from nbxtensor.io.safetensors import convert_into
+    from nbxtensor.io.safetensors import _conversion, _convert_together
     as_stored = [k for k in keys if ld.held[k] == ld.stored(k) or (ld.stored(k), ld.held[k]) in _ON_DEVICE]
     on_host = [k for k in keys if k not in set(as_stored)]
     ring = _Ring(card, slots, ld.bound)
     try:
-        for run in coalesce(ld.layout, as_stored, ld.bound):
-            for lo in range(run.begin, run.end, ld.bound):         # one chunk, or a lone tensor cut at the bound
-                hi = min(lo + ld.bound, run.end)
+        for run, lo, hi in _reads(ld, as_stored, ld.bound):
+            i = ring.take()
+            try:                    # the event after the slot's copies is recorded even when a call raises
+                ld.read(lo, hi, ring.view(i, hi - lo))
+                for k in run.keys:
+                    e = ld.layout.entries[k]
+                    a, b = max(e.begin, lo), min(e.end, hi)
+                    if a < b:
+                        dst = dest(k) + (a - e.begin)
+                        card.upload(dst, ring.ptrs[i] + (a - lo), b - a)
+                        if ld.held[k] != e.dtype:
+                            card.half_in_place(dst, (b - a) // dtype_size(e.dtype))
+            finally:
+                ring.release(i)
+        with _convert_pool(bool(on_host)) as conv_io:
+            for run, lo, hi, buf in _host_reads(ld, on_host, _step(ld, on_host, ld.bound)):
+                # the widest held dtype first: every tensor then starts on an element of its own dtype in the slot
+                chunk = sorted(_chunk(ld, run.keys, lo, hi), key=lambda c: -dtype_size(ld.held[c[0]]))
+                ends = list(itertools.accumulate(o_end - o for *_, o, o_end in chunk))
                 i = ring.take()
-                try:                    # the event after the slot's copies is recorded even when a call raises
-                    ld.read(lo, hi, ring.view(i, hi - lo))
-                    for k in run.keys:
-                        e = ld.layout.entries[k]
-                        a, b = max(e.begin, lo), min(e.end, hi)
-                        if a < b:
-                            dst = dest(k) + (a - e.begin)
-                            card.upload(dst, ring.ptrs[i] + (a - lo), b - a)
-                            if ld.held[k] != e.dtype:
-                                card.half_in_place(dst, (b - a) // dtype_size(e.dtype))
+                try:
+                    slot = ring.view(i, ends[-1])
+                    _convert_together([_conversion(buf[a - lo:b - lo], ld.stored(k), ld.held[k],
+                                                   slot[end - (o_end - o):end])
+                                       for (k, a, b, o, o_end), end in zip(chunk, ends)], conv_io)
+                    for (k, _, _, o, o_end), end in zip(chunk, ends):
+                        card.upload(dest(k) + o, ring.ptrs[i] + end - (o_end - o), o_end - o)
                 finally:
                     ring.release(i)
-        step = _step(ld, on_host)
-        with _convert_pool(bool(on_host)) as conv_io:
-            for run in coalesce(ld.layout, on_host, step):
-                for lo in range(run.begin, run.end, step):
-                    hi = min(lo + step, run.end)
-                    buf = ld.read(lo, hi)
-                    for k in run.keys:
-                        e = ld.layout.entries[k]
-                        a, b = max(e.begin, lo), min(e.end, hi)
-                        if a < b:
-                            o, o_end = _held_offset(ld, k, a), _held_offset(ld, k, b)
-                            i = ring.take()
-                            try:
-                                convert_into(buf[a - lo:b - lo], e.dtype, ld.held[k], ring.view(i, o_end - o), conv_io)
-                                card.upload(dest(k) + o, ring.ptrs[i], o_end - o)
-                            finally:
-                                ring.release(i)
-                    del buf
     finally:
         ring.close()
 
@@ -572,11 +620,11 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: Union[s
     order, read without mapping the file (see the module's text for the three paths).
 
     `device`: "cpu", or a card ("cuda:N", "hip:N", "metal:N", a `Device`, an ordinal). `reader`: the process's weight
-    reader (`io.reader.Reader`; host conversions split across the CPU cores offered to the process). `chunk_bytes`: the read size, which
-    caps a run and a staging slot (`read_bound`); `slots`: the staging ring's depth; both integers >= 1, the caller's
-    (the library holds no default), refused by name otherwise. `hold_as(stored DType)`: the DType a tensor is held in
-    (None: as stored); a pair the library cannot convert is refused by name. A card tensor owns its device bytes; a
-    host tensor held as stored is a view of its run's read buffer."""
+    reader (`io.reader.Reader`; host conversions have threads of their own, `_convert_workers`). `chunk_bytes`: the read
+    size, which caps a run and a staging slot (`read_bound`); `slots`: the staging ring's depth; both integers >= 1, the
+    caller's (the library holds no default), refused by name otherwise. `hold_as(stored DType)`: the DType a tensor
+    is held in (None: as stored); a pair the library cannot convert is refused by name. A card tensor owns its
+    device bytes; a host tensor held as stored is a view of its run's read buffer."""
     from nbxtensor.device import Device
     path = os.fspath(path)
     _positive(slots, "a staging ring")
@@ -589,7 +637,7 @@ def read_safetensors(path, keys: Optional[Iterable[str]] = None, device: Union[s
         Device("cuda", device) if isinstance(device, int) and not isinstance(device, bool) else Device.parse(device))
     fd = _open(path)
     try:
-        ld = _Load(fd, layout, held, bound, reader)
+        ld = _Load(fd, layout, held, bound, reader, chunk_bytes)
         if dev.kind == "cpu":
             out = _host_views(ld, wanted)
         else:

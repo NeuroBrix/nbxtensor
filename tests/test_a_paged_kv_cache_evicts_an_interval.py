@@ -26,7 +26,7 @@ from nbxtensor.backend import replay_graph as RG
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.memory import kv_host_pages
-from nbxtensor.memory import paged_kv as PK
+from nbxtensor.memory import host_spill as HS, paged_kv as PK
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.arena import Arena
 from nbxtensor.memory.host_spill import HostSpill
@@ -173,7 +173,7 @@ def host(monkeypatch):
 def card():
     if DeviceAllocator.device_count() == 0:         # only a machine without an accelerator skips
         pytest.skip("no accelerator on this machine")
-    return lambda a: Tensor.from_numpy(a).to(device="cuda:0")
+    return lambda a: Tensor.from_numpy(a)
 
 
 @pytest.fixture(params=[pytest.param("host", marks=pytest.mark.cardless), "card"])
@@ -592,7 +592,7 @@ def test_the_host_rounds_a_turned_key_as_the_dtype_does(dtype):
     ties = _wide(np.arange(0x3F80, 0x3F90, dtype=np.uint16)) + np.float32(2.0 ** -8)
     x = np.concatenate([x, ties, -ties, np.zeros(1, np.float32)])
     want = _stored(x, dtype)
-    assert PK._rounded(x, dtype).tobytes() == (_wide(want) if dtype == BF16 else want.astype(np.float32)).tobytes()
+    assert HS._rounded(x, dtype).tobytes() == (_wide(want) if dtype == BF16 else want.astype(np.float32)).tobytes()
 
 
 # -- the attention of the next steps, eager and replayed --------------------------------------------------------------

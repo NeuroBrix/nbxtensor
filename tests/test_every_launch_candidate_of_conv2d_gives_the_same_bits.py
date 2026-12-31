@@ -27,7 +27,7 @@ def _accelerator():
 
 def _dev(a):
     from nbxtensor.tensor import Tensor
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def _data(seed, dtype, *shape):

@@ -1466,6 +1466,8 @@ def _build_native_spec(prep, packed_sources, args, drv):
     const_vals = []
     for (_fn, idx, val), (_name, ty), is_ptr in zip(packed_sources, prep.runtime, prep.is_ptr):
         if is_ptr:
+            if idx < 0 and not isinstance(val, int):
+                return None                  # a pointer that is no argument is an address, never a kept object
             tags.append(0 if (idx >= 0 and hasattr(args[idx], "_data_ptr")) else 1)
         else:
             tag = _NATIVE_TAG_MAP.get(ty)
@@ -2032,15 +2034,21 @@ def _note_no_plan(key) -> None:
         _OP_NO_PLAN.add(key)
 
 
+def _persistent_tensors() -> list:
+    """Every tensor a launch can read that no caller passes and that a cache may drop while a recording still holds its
+    address: the attention biases and the experts' address tables. (The fault words, the generators' states and the
+    int64 arrays live as long as the runtime.)"""
+    from nbxtensor._impl.ops.elementwise_wrappers import cached_biases
+    from nbxtensor.memory.pointer_tables import _cached_table_tensors
+    return cached_biases() + _cached_table_tensors()
+
+
 def _persistent_aux_tensors() -> dict:
     """{effective device pointer: tensor} of the buffers a kernel reads that outlive its call: the cached zero and causal
-    biases of the flash path. A plan keeps such a pointer as it is and the tensor alive."""
-    from nbxtensor._impl.ops import elementwise_wrappers as _ew
-    out = {}
-    for cache in (_ew._zero_bias_cache, _ew._causal_bias_cache):
-        for t in cache.values():
-            out[int(t._data_ptr) + int(t._offset) * int(t._elem_size)] = t
-    return out
+    biases of the flash path. A plan keeps such a pointer as it is and the tensor alive. Not the experts' tables: an op
+    plan is found by shape, and two layers of one shape have two tables."""
+    from nbxtensor._impl.ops.elementwise_wrappers import cached_biases
+    return {int(t._data_ptr) + int(t._offset) * int(t._elem_size): t for t in cached_biases()}
 
 
 class _ScratchRecorder:
@@ -2296,6 +2304,8 @@ def launch(kernel, grid, *args, **kwargs):
         try:
             if not kwargs:
                 kw_key = ()
+            elif any(hasattr(v, "_data_ptr") for v in kwargs.values()):
+                kw_key = None                # an entry would keep the tensor: this launch is prepared at every call
             elif len(kwargs) == 1:
                 kw_key = (next(iter(kwargs.items())),)
             else:
@@ -2364,7 +2374,11 @@ def launch(kernel, grid, *args, **kwargs):
     if _EW_PENDING is not None:
         moved = _settle(kernel, grid, bound_args)
         if moved is not None:
-            return launch(kernel, moved[0], **moved[1])
+            # The kernel's parameters go back positional, in their own order: a tensor given by name would be a
+            # constant of the fast entry, kept alive by it and never the next call's.
+            options = dict(moved[1])
+            moved_args = [options.pop(p[0]) for p in _param_table(kernel)]
+            return launch(kernel, moved[0], *moved_args, **options)
     if fast_key is not None:
         fc = fast_cache if fast_cache is not None else _fast_cache(kernel)
         if fc is not None:

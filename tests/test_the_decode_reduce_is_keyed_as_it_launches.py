@@ -48,7 +48,7 @@ def _capture(monkeypatch):
 
 def _t(shape, dt):
     from nbxtensor.tensor import Tensor
-    x = Tensor.from_numpy((np.random.default_rng(0).standard_normal(shape) * 0.1).astype(np.float32)).to("cuda")
+    x = Tensor.from_numpy((np.random.default_rng(0).standard_normal(shape) * 0.1).astype(np.float32))
     return x if dt == _dtypes()[2] else x.to(dt)
 
 
@@ -80,8 +80,8 @@ def test_the_paged_decode_reduce_is_its_key(monkeypatch, Tk, q_name):
     pages = -(-Tk // pt)
     seen = _capture(monkeypatch)
     q, kp, vp = _t((1, H, 1, D), q_dt), _t((pages, Hk, pt, D), f16), _t((pages, Hk, pt, D), f16)
-    bt = Tensor.from_numpy(np.arange(pages, dtype=np.int32).reshape(1, pages)).to("cuda")
-    lens = Tensor.from_numpy(np.array([Tk], dtype=np.int32)).to("cuda")
+    bt = Tensor.from_numpy(np.arange(pages, dtype=np.int32).reshape(1, pages))
+    lens = Tensor.from_numpy(np.array([Tk], dtype=np.int32))
     with pytest.raises(_Launched):
         AW.paged_decode_attention(q, kp, vp, bt, lens, 0.125, Tk, q_round=f16)
     want = LK.paged_decode_launches(H, Hk, Tk, D, D, q_dt, f16, pt)

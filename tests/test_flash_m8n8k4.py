@@ -80,7 +80,7 @@ def test_m8n8k4_flash_matches_fp64(B, H, Hk, Tq, Tk, D, mask, monkeypatch):
     k = (rng.standard_normal((B, Hk, Tk, D)) * 0.5).astype(np.float16)
     v = (rng.standard_normal((B, Hk, Tk, D)) * 0.5).astype(np.float16)
     bias = np.zeros((B, H, Tq, Tk))
-    nb = lambda a: Tensor.from_numpy(a).to("cuda:0")
+    nb = lambda a: Tensor.from_numpy(a)
     kw = {}
     if mask == "causal":
         bias = np.where(np.tril(np.ones((Tq, Tk), bool)), 0.0, -np.inf)[None, None].repeat(B, 0).repeat(H, 1)
@@ -117,7 +117,7 @@ def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(m
     rng = np.random.default_rng(5)
     B, H, T, D = 1, 2, 1024, 96
     q, k, v = ((rng.standard_normal((B, H, T, D)) * 0.5).astype(np.float16) for _ in range(3))
-    nb = lambda x: Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    nb = lambda x: Tensor.from_numpy(np.ascontiguousarray(x))
     from nbxtensor.backend import launcher as _launcher
 
     def run():

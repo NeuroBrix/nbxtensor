@@ -246,7 +246,7 @@ def test_an_fp16_attention_whose_raw_scores_pass_fp16_answers_the_exact_attentio
     assert raw.max() > np.finfo(np.float16).max
     p = np.exp(raw * scale - (raw * scale).max(-1, keepdims=True))
     want = (p / p.sum(-1, keepdims=True)) @ v.astype(np.float64)
-    dq, dk, dv = (Tensor.from_numpy(np.ascontiguousarray(x)).to(device="cuda:0") for x in (q, k, v))
+    dq, dk, dv = (Tensor.from_numpy(np.ascontiguousarray(x)) for x in (q, k, v))
     if route == "math":
         out = A._math_attention(dq, dk, dv, scale=scale)
     elif route == "chunked":

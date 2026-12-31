@@ -43,7 +43,7 @@ def asked():
 
 
 def _card(a):
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def _values(dtype, shape, seed, positive=False):

@@ -102,7 +102,10 @@ def test_a_profile_without_the_ladders_keys_down_the_chain_of_the_general_ones()
         assert of(dim, default=4, M=5, N=5, **{dim: 11}) == 11
 
 
-@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p != VOLTA), ids=lambda p: p.stem)
+M4_PRO = DEVICES / "apple" / "apple_m4_pro.yml"                         # states the three ladders it measured on its own chip
+
+
+@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p not in (VOLTA, M4_PRO)), ids=lambda p: p.stem)
 def test_no_other_profile_changes_a_class(path):
     p = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert not set(STANDS_FOR) & set(((p.get("autotune") or {}).get("buckets") or {}))

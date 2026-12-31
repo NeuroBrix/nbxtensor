@@ -92,7 +92,10 @@ def test_the_unit_that_takes_the_top_leaves_the_largest_count_below(monkeypatch)
         assert _census(2064)[0] == 2144 and _census(2144)[0] == 2144       # 2160 and 2176 are taken
 
 
-@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p != VOLTA), ids=lambda p: p.stem)
+M4_PRO = DEVICES / "apple" / "apple_m4_pro.yml"                         # states its own, measured on its chip (2026-12-31)
+
+
+@pytest.mark.parametrize("path", sorted(p for p in DEVICES.rglob("*.yml") if p not in (VOLTA, M4_PRO)), ids=lambda p: p.stem)
 def test_a_profile_that_states_no_ladder_keeps_every_count_and_its_walk_of_lengths(path):
     profile = yaml.safe_load(path.read_text())
     counts = (17, 513, 2049, 4097, 20000)

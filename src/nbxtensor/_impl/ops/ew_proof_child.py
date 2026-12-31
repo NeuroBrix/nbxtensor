@@ -28,7 +28,10 @@ proof's context on the full card when the run declares the spare one.
 
 The worker holds nothing on the card while the parent runs: after each job it waits for the device and empties its
 pool back to the driver, and it EXITS once no job came for IDLE_SECONDS (the idle bound, 2 s); the parent's next
-job starts a fresh one.
+job starts a fresh one. Before those 2 s are out it still has its context there: a parent whose allocation is refused
+meanwhile closes it (`_Worker.leave`, asked by the allocator as an idle reclaimer), waits for its end and tries once
+more. And before each start the parent gives its own parked memory back to the driver (`_Worker._card_with_room`): a
+proof is never refused for room the parent holds and does not use.
 
     python -m nbxtensor._impl.ops.ew_proof_child serve [idle seconds]
 """
@@ -65,10 +68,75 @@ IDLE_EXIT = 75
 DEVICE_EXIT = 76
 #: the exit code of a worker whose job could not run (any other exception): the proof could not run, never a fault
 UNRUN_EXIT = 77
-#: Minimum free device memory (bytes) required before spawning an isolated proof worker so a second CUDA context
-#: (~300 MiB) plus guarded synthetic buffers never OOMs a card already holding a loaded model.
+#: a worker's device context, about (a V100's); what closing an idle worker is said to give back (`_Worker.leave`)
+CONTEXT_BYTES = 300 * 1024 * 1024
+#: The room (bytes) a worker needs on the card beside its job's buffers: its context (`CONTEXT_BYTES`), its modules
+#: and the guards' granules. With the job's bytes it is what a start is REFUSED under; it never decides whether the
+#: parent gives its parked memory back.
 MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
+#: the file of a job's directory that says the device bytes the worker holds at once for it (`write_job`)
+_ROOM = "room"
+_CU_LIMIT_STACK_SIZE = 0
+_BASE_STACK_LIMIT: List[Any] = [None]       # [int] once read from the CUDA context in this worker
 
+
+class _ProofOutOfMemory(ProofCouldNotRun):
+    """A `ProofCouldNotRun` caused solely by insufficient device memory (never a host error, timeout or fault)."""
+    oom = True
+
+
+def _cuda_driver_lib():
+    """The CUDA driver library (`libcuda`) in a CUDA worker, or None on any other backend / cardless host."""
+    try:
+        from nbxtensor.backend import runtime as _rt
+        if _rt.gpu_backend() != "cuda":
+            return None
+        from nbxtensor.backend.launcher import CudaDriver
+        return CudaDriver.instance().lib
+    except Exception:
+        return None
+
+
+def _capture_base_stack_limit() -> None:
+    """Read this CUDA context's initial `CU_LIMIT_STACK_SIZE` once, before any kernel launch raises it."""
+    if _BASE_STACK_LIMIT[0] is not None:
+        return
+    lib = _cuda_driver_lib()
+    if lib is None or not hasattr(lib, "cuCtxGetLimit"):
+        return
+    val = ctypes.c_size_t()
+    if lib.cuCtxGetLimit(ctypes.byref(val), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0:
+        _BASE_STACK_LIMIT[0] = int(val.value)
+
+
+def _reset_stack_limit() -> None:
+    """Lower `CU_LIMIT_STACK_SIZE` back to the context base when a candidate raised it, so the CUDA driver
+    immediately returns the per-thread local stack slab before the next candidate launches."""
+    base = _BASE_STACK_LIMIT[0]
+    if base is None:
+        return
+    lib = _cuda_driver_lib()
+    if lib is None or not hasattr(lib, "cuCtxGetLimit") or not hasattr(lib, "cuCtxSetLimit"):
+        return
+    cur = ctypes.c_size_t()
+    if lib.cuCtxGetLimit(ctypes.byref(cur), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0 and int(cur.value) > base:
+        lib.cuCtxSetLimit(ctypes.c_int(_CU_LIMIT_STACK_SIZE), ctypes.c_size_t(base))
+
+
+def _is_device_oom(exc: BaseException) -> bool:
+    """Whether `exc` is a device out-of-memory refusal (CUDA_ERROR_OUT_OF_MEMORY = 2, OutOfDeviceMemory, or VMM
+    status 2), never a sticky kernel fault (700, 714..719)."""
+    from nbxtensor.backend.faults import DeviceStatusError
+    from nbxtensor.errors import OutOfDeviceMemory
+    if isinstance(exc, OutOfDeviceMemory):
+        return True
+    if isinstance(exc, DeviceStatusError):
+        return exc.status == 2
+    if isinstance(exc, RuntimeError):
+        msg = str(exc)
+        if "(status 2)" in msg and ("cuMemCreate" in msg or "cuMemMap" in msg or "guarded buffer" in msg):
+            return True
+    return False
 
 
 class _View:
@@ -97,20 +165,23 @@ class _View:
 def write_job(kernel, launches, cands, options: Dict[str, Any], guard: str) -> Tuple[str, int]:
     """(job directory, synthetic bytes): the variant's synthetic launches (`ew_synthetic.synthesise`) written for
     the worker - each buffer as its description (type, elements, alignment, fill, seed), each scalar and constexpr
-    as its value, each launch's grid evaluated at every candidate tile - with the guard the worker must build."""
+    as its value, each launch's grid evaluated at every candidate tile - with the guard the worker must build. The
+    directory also says the room the job takes on the card (`_ROOM`): its largest launch's buffers, the worker holding
+    one launch at a time."""
     from nbxtensor._impl.ops.elementwise_launch import ew_grid_of
     from nbxtensor._impl.ops.ew_synthetic import Buf
     from nbxtensor._impl.ops.ew_tile import EwTile
-    jobs, total = [], 0
+    jobs, total, room = [], 0, 0
     for ln in launches:
-        params, bufs = {}, []
+        params, bufs, held = {}, [], 0
         for name, v in ln.args.items():
             if isinstance(v, Buf):
                 params[name] = ("buf", len(bufs))
                 bufs.append((v.ty, v.elements, v.elem, v.aligned, v.fill, v.seed))
-                total += v.nbytes
+                held += v.nbytes
             else:
                 params[name] = ("val", v)
+        total, room = total + held, max(room, held)
         grid = ew_grid_of(*ln.axes)
         grids = [list(int(g) for g in grid({"_": EwTile(c[0], 0, "tile")})) for c in cands]
         jobs.append({"params": params, "bufs": bufs, "grids": grids, "count": ln.count, "layout": ln.layout})
@@ -119,6 +190,8 @@ def write_job(kernel, launches, cands, options: Dict[str, Any], guard: str) -> T
     where = tempfile.mkdtemp(prefix="nbx_ew_proof_")
     with open(os.path.join(where, "spec.pkl"), "wb") as fh:
         pickle.dump(spec, fh)
+    with open(os.path.join(where, _ROOM), "w") as fh:
+        fh.write(str(room))
     return where, total
 
 
@@ -129,13 +202,22 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
     """{tile: ('fault', text) | ('ran', digests)} over every candidate, and the differ of two digest tuples. A
     candidate is a FAULT only when its worker recorded a device fault (`DeviceFault`, exit DEVICE_EXIT); any other end
     of a worker on a candidate - an exception it recorded as not run, a signal, a timeout, an exit with nothing
-    recorded - raises ProofCouldNotRun naming it: no verdict on the tile."""
+    recorded - raises ProofCouldNotRun naming it: no verdict on the tile. One exception is asked again, once: a job
+    that could not run in a worker already alive while this process holds parked memory on its card - the parent ran
+    since that worker started, and the fresh one starts with that memory given back."""
     results: Dict[tuple, tuple] = {}
     start = 0
     while start < len(cands):
         with open(os.path.join(where, "cands.json"), "w") as fh:
             json.dump([list(c) for c in cands], fh)
-        rc, err = _child(["run", where, str(start)])
+        try:
+            rc, err = _child(["run", where, str(start)])
+        except ProofCouldNotRun as exc:
+            if getattr(exc, "oom", False):
+                for c in cands[start:]:
+                    results.setdefault(tuple(c), ("oom", str(exc)))
+                break
+            raise
         ended = _read_out(where, start, results, cands)
         if len(results) == len(cands) and rc == 0:
             break
@@ -143,6 +225,10 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
             at = ended[1]
             results[tuple(cands[at])] = ("fault", ended[2])
             start = at + 1
+            continue
+        if ended is not None and ended[0] == "unrun" and rc == UNRUN_EXIT and not _WORKER.fresh \
+                and _parked(_WORKER.device[0]) > 0:
+            start = ended[1]                     # that worker is dead: the next is fresh, so this happens once
             continue
         why = (ended[2] if ended is not None and ended[0] == "unrun" else
                ("timed out" if rc == TIMED_OUT else f"signal {-rc}" if rc < 0 else f"exit {rc}")
@@ -279,6 +365,12 @@ def proof_device() -> Tuple[int, int]:
     return best, free[best]
 
 
+def _parked(dev: int) -> int:
+    """The device bytes this process holds on card `dev` and does not use (its pool's free blocks)."""
+    from nbxtensor.memory import pool_cached_bytes
+    return int(pool_cached_bytes(dev))
+
+
 def worker_env(ordinal: int, base: Dict[str, str] = None) -> Dict[str, str]:
     """The environment of a worker on the visible card `ordinal`: the backend's visibility variable (its table's
     `visible_env`; the innermost one its runtime reads, `install_help.visible_env_read`, else the last the backend
@@ -320,9 +412,10 @@ class _Worker:
     """ONE child process that serves a burst of proofs (coordinator 23/11: a process and a device context per
     variant would put seconds times the variant count into a first launch) and holds NOTHING on the card while the
     parent runs: after every job it returns every block to the driver (`_release_device`), and it exits once no job
-    came for IDLE_SECONDS. Started at a job when none is alive (the first proof, after a fault killed it, after its
-    idle exit). Requests and replies are JSON lines on its stdin / a duplicate of its stdout; its own prints go to
-    stderr, kept in a file so a fault's text can be read."""
+    came for IDLE_SECONDS, or as soon as an allocation of the parent lacks its room (`leave`). Started at a job when
+    none is alive (the first proof, after a fault killed it, after its idle exit). Requests and replies are JSON lines
+    on its stdin / a duplicate of its stdout; its own prints go to stderr, kept in a file so a fault's text can be
+    read."""
     started = 0                      # children started in this run (the record's measure)
 
     def __init__(self, idle: float = None):
@@ -331,18 +424,47 @@ class _Worker:
         self.err = None
         self.idle = IDLE_SECONDS if idle is None else float(idle)
         self.device: Tuple[int, int] = (-1, -1)      # (visible ordinal, free bytes at the choice) of the live worker
+        self.room = 0                                # the device bytes the job being sent holds at once
+        self.fresh = True                            # the last job was sent to a worker started for it
+        self._busy = threading.Lock()                # held while a job is in flight: `leave` never closes a worker then
 
     def ask(self, job: dict, timeout: float = None) -> Tuple[int, str]:
         """(0, '') when the job finished; (exit code, its stderr since the job began) when the child died on it. A
         worker that had ended on its idle bound when the job reached it read nothing: a fresh one is asked."""
-        code, text = self._ask(job, timeout)
-        if code == IDLE_EXIT:
+        with self._busy:
+            self.room = int(job.get("room", 0))
             code, text = self._ask(job, timeout)
-        return code, text
+            if code == IDLE_EXIT:
+                code, text = self._ask(job, timeout)
+            return code, text
+
+    def leave(self, dev: int) -> int:
+        """The idle worker closed and its end waited for, because the parent's allocation on card `dev` was refused
+        (`memory.register_idle_reclaimer`): the bytes given back, about (its context). 0, and nothing done, when no
+        worker was on that card, or while a job is in flight. One that ended by itself since the refusal counts: its
+        room came back after the driver said no."""
+        if not self._busy.acquire(blocking=False):
+            return 0
+        try:
+            if self.proc is None or self.device[0] != int(dev):
+                return 0
+            self.kill()
+            return CONTEXT_BYTES
+        finally:
+            self._busy.release()
 
     def _ask(self, job: dict, timeout: float = None) -> Tuple[int, str]:
-        """One sending of `job` to the live worker (started if none is)."""
-        if self.proc is None or self.proc.poll() is not None:
+        """One sending of `job` to the live worker (started if none is). An idle worker whose card lost its memory
+        margin (`MIN_PROOF_FREE_BYTES - CONTEXT_BYTES + self.room`, its own context already paid) is closed and
+        restarted on the freest card with room."""
+        self.fresh = self.proc is None or self.proc.poll() is not None
+        if not self.fresh and self.device[0] >= 0:
+            free_map = _card_free_bytes([self.device[0]])
+            if free_map is not None and self.device[0] in free_map:
+                if 0 <= free_map[self.device[0]] < (MIN_PROOF_FREE_BYTES - CONTEXT_BYTES) + self.room:
+                    self.kill()
+                    self.fresh = True
+        if self.fresh:
             self._start()
         mark = self.err.tell() if self.err else 0
         try:
@@ -405,28 +527,43 @@ class _Worker:
             self.err.close()
             self.err = None
 
+    def _card_with_room(self) -> Tuple[int, int]:
+        """The card of the next worker (`proof_device`: ordinal, free bytes or -1 unread) once this process has given
+        back what it keeps parked there, whatever the card's free memory: that room is not used, and a kernel's launch
+        may need more than its buffers (its stack). A card still short of the worker's room and the job's is asked for
+        the application's idle memory (`DeviceAllocator.reclaim_idle`), then refused by name with the bytes."""
+        from nbxtensor.memory import return_to_driver
+        from nbxtensor.memory.allocator import DeviceAllocator
+        need = MIN_PROOF_FREE_BYTES + self.room
+        given: set = set()
+        card, free = proof_device()
+        while card not in given and _parked(card) > 0:      # the give-back may make another card the freest
+            given.add(card)
+            return_to_driver(card)
+            card, free = proof_device()
+        if 0 <= free < need and DeviceAllocator.reclaim_idle(card) > 0:
+            return_to_driver(card)
+            card, free = proof_device()
+        if 0 <= free < need:
+            mib = 1024 * 1024
+            raise _ProofOutOfMemory(
+                f"insufficient free GPU memory on proof card {card} ({free // mib} MiB free, need at least "
+                f"{-(-need // mib)} MiB to spawn an isolated proof worker without OOMing a loaded model: "
+                f"{MIN_PROOF_FREE_BYTES // mib} MiB for the worker and {self.room} bytes for the job)")
+        return card, free
+
     def _start(self):
-        """Start the worker process on the freest of the run's declared cards of the launch's stamp (`proof_device`,
-        carried by its environment: `worker_env`), its stderr kept in a temporary file. A worker that ended is
-        reaped first (`_reap`)."""
+        """Start the worker process on the freest of the run's declared cards of the launch's stamp, this process's
+        parked memory given back there first (`_card_with_room`; the card carried by its environment: `worker_env`),
+        its stderr kept in a temporary file. A worker that ended is reaped first (`_reap`). From then on a refused
+        allocation of this process may close it between two jobs (`leave`)."""
         self._reap()
         self.err = tempfile.TemporaryFile("w+")
         from nbxtensor.memory.metal import SHADER_VALIDATION
-        self.device = proof_device()
-        if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
-            # what this process keeps parked on the card is room it does not use: given back to the driver before the
-            # worker is refused (a run that filled the card holds its freed blocks in its pool)
-            from nbxtensor.memory import return_to_driver
-            return_to_driver(self.device[0])
-            self.device = proof_device()
-        if 0 <= self.device[1] < MIN_PROOF_FREE_BYTES:
-            free_mib = self.device[1] // (1024 * 1024)
-            need_mib = MIN_PROOF_FREE_BYTES // (1024 * 1024)
-            raise ProofCouldNotRun(
-                f"insufficient free GPU memory on proof card {self.device[0]} "
-                f"({free_mib} MiB free, need at least {need_mib} MiB to spawn an isolated proof worker without OOMing a loaded model)"
-            )
+        self.device = self._card_with_room()
+        from nbxtensor.memory import register_idle_reclaimer
         from nbxtensor.memory.allocator import DeviceAllocator
+        register_idle_reclaimer(self.leave)
         env = worker_env(self.device[0]) if DeviceAllocator.device_count() > 1 else dict(os.environ)    # one: as is
         env["CUDA_LAUNCH_BLOCKING"] = "1"
         if _metal():
@@ -441,8 +578,11 @@ _WORKER = _Worker()
 
 
 def _child(argv) -> Tuple[int, str]:
-    """One job for the run's worker: ['run', spec dir, first candidate]."""
-    return _WORKER.ask({"mode": argv[0], "where": argv[1], "start": int(argv[2]) if len(argv) > 2 else 0})
+    """One job for the run's worker: ['run', spec dir, first candidate], with the room it takes on the card."""
+    with open(os.path.join(argv[1], _ROOM)) as fh:
+        room = int(fh.read())
+    return _WORKER.ask({"mode": argv[0], "where": argv[1], "start": int(argv[2]) if len(argv) > 2 else 0,
+                        "room": room})
 
 
 def _read_out(where, start, results, cands):
@@ -463,6 +603,9 @@ def _read_out(where, start, results, cands):
                 ended = None
             elif "fault" in ev:
                 ended = ("fault", ev["fault"], ev["text"])
+            elif "oom" in ev:
+                results[tuple(cands[ev["oom"]])] = ("oom", ev["text"])
+                ended = None
             elif "unrun" in ev:
                 ended = ("unrun", ev["unrun"], ev["text"])
     return ended
@@ -519,7 +662,15 @@ def _child_run(where: str, start: int) -> None:
             at = i
             out.write(json.dumps({"start": i}) + "\n")
             out.flush()
-            digests = _candidate(where, spec, kernel, blobs, cands[i], i)
+            try:
+                digests = _candidate(where, spec, kernel, blobs, cands[i], i)
+            except BaseException as exc:
+                if _is_device_oom(exc):
+                    _reset_stack_limit()
+                    out.write(json.dumps({"oom": i, "text": f"{type(exc).__name__}: {exc}"[:600]}) + "\n")
+                    out.flush()
+                    continue
+                raise
             out.write(json.dumps({"done": i, "digests": digests}) + "\n")
             out.flush()
     except DeviceFault as fault:
@@ -543,6 +694,7 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
     for li, ln in enumerate(spec["launches"]):
         held = _guarded(spec["guard"], ln["bufs"], blobs[li])
         try:
+            _capture_base_stack_limit()
             kw = _kwargs(ln, held, block)
             _launch_waited(kernel, tuple(ln["grids"][i]), kw, spec, warps, stages)
             _raise_reported(spec["guard"], spec["name"], ln, cand)
@@ -557,6 +709,7 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
         finally:
             for g in held:
                 g.free()
+            _reset_stack_limit()
     return digests
 
 
