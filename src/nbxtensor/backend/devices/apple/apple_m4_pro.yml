@@ -233,6 +233,10 @@ autotune:
     # quarter of an octave below 4 096 columns loses 9.9 and 11.3 % at 640 x 288 x 512 and 46 % at 32 x 704 x 64. In one
     # class with the multiples of 16 a size off 16 loses far more, on the steps of `default` too: 54 % at 640 rows,
     # 162 % at 64 x 1; hence `apart`. The class of the multiples of 16 is a top of `default`: a proof made there serves.
+    # Measured again 2026-12-31, same rounds: 96 columns of 136 to 8 192 at M x K = 512 x 192 and 41 depths of 16 to 512
+    # at M x N = 512 x 4 224. These rows lose 4 to 5 columns (10.5 % at worst, kernels of 0.02 to 0.3 ms) and 1 to 2
+    # depths (3.8 %); a quarter of an octave below 4 096 columns loses 14 to 15 (13.9 %), an octave apart 18, half an
+    # octave of depth 1 to 3 (5.8 %), an octave of depth 17 to 18 (37 %). No row is widened on them.
     batched_columns:
       - {up_to: 16, step: 1}
       - {up_to: 4096, per_octave: 8, apart: 16}
@@ -268,8 +272,15 @@ autotune:
     # samples, a mel spectrogram's frames) is the request's length, unbounded by any
     # resolution - chatterbox's vocoder reaches 444 721 samples for 18 s of speech. Above the
     # GEMM ladder it steps by a quarter-octave (≤ 25 % of the value), so a census meets every
-    # class of a speech length in ~100 runs instead of ~1 000; the loss of that step is owed a
-    # measurement on both classes (bucket_loss.py) before the ladder is called final.
+    # class of a speech length in ~100 runs instead of ~1 000. Measured on this chip 2026-12-31 to 8 192, fp32, the
+    # rounds of `batched_columns` (two passes, the second in the reverse order, one choosing and the other judging, a
+    # width lost past 3 % beyond what the passes differ by): one-row convolutions of 3 taps, 512 to 512 channels at 41
+    # widths of 64 to 1 024 and 256 to 256 at 64 widths of 1 024 to 8 192. These rows lose at most one width, 4.2 %, of
+    # either list. Every coarser ladder tried loses: an eighth of an octave 4 to 14 widths (8.2 % at worst), a quarter
+    # 5 to 14 (11.7 %), steps of 64 to 512 then 2 to 18 (17.6 %), steps of 128 to 1 024 9 to 18 (22.6 %); a sixteenth
+    # above 1 024 loses 4 widths (6.1 %). Neighbouring widths do not share a setting here, so the steps stay; these
+    # kernels last 0.08 to 0.7 ms, below the 2 ms of a verdict: the ladder is kept, never widened on them. Above 8 192
+    # the rows are not yet measured.
     W:
       - {up_to: 64, step: 1}
       - {up_to: 256, step: 16}
