@@ -11,8 +11,8 @@ dry-run-linux:
   tags:
     - nbx-linux
   rules:
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_TAG == null
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"
   script:
     - mkdir -p dist
     - uname -a
@@ -45,8 +45,8 @@ dry-run-macos:
   tags:
     - nbx-macos
   rules:
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_TAG == null
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"
   script:
     - source ~/.zprofile 2>/dev/null || true
     - mkdir -p dist
@@ -103,7 +103,6 @@ wheel-macos-arm64:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
     - if: $CI_PIPELINE_SOURCE == "web" && $BUILD_WHEELS == "true"
-    - if: $CI_COMMIT_BRANCH == "ci/self-hosted-fallback"
   script:
     - source ~/.zprofile 2>/dev/null || true
     - python3 -m venv .venv-gl
