@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-31
+
+Grouped maintenance and public-API release delivering direct host-tensor placement, native host bfloat16 conversion, Metal numerical parity fixes, and clean public API documentation.
+
+### Added
+- **Direct host-tensor placement (`nbxtensor.io.place_host_tensors`) and unified `parse_dtype` normalization**: preloaded host `Tensor` maps can be placed directly into `WeightArenas` without an intermediate host copy (including optional channels-innermost layout conversion and pooled host conversion via `io=(workers, executor)`). `place_held`, `held_form`, `place_in_arena`, and `place_host_tensors` normalize every dtype spelling emitted by the library through `parse_dtype` and refuse unsupported or unknown types by name.
+- **Host conversion workspace pricing (`nbxtensor.io.convert_workspace_bytes`)**: public door returning the exact temporary host workspace in bytes required by `convert_into` for a given dtype pair, byte size, and worker count.
+- **Public `_safe_softmax` doors**: exposed `aten::_safe_softmax` through the public functional and operation dispatch surface.
+- **Complete Apple M4 Pro tuning profile ladders (`apple_m4_pro.yml`)**: expanded measured dimension ladders (`W`, `M`, `attention_rows`/`attention_keys`, `one_deep_columns`, `conv_patches`) for audio and long-sequence shapes.
+
+### Fixed
+- **Exact `aten::_safe_softmax` on all-`-inf` masked rows**: rows masked entirely to `-inf` now return `0` instead of `NaN`, matching PyTorch semantics.
+- **`linalg.vector_norm` over empty `dim=()` and canonical `device_label`**: `linalg.vector_norm` reduces over all axes when `dim=()`, and `device_label` formats `"kind:index"` consistently under the detected backend.
+- **Metal numerical parity and session timing**: added device-profile `precision.attention_weights` (`single` vs `operand`), preserved unrounded scaled `Q` in flash attention, fused convolution bias addition before single rounding in `conv2d` and depthwise `conv2d`, improved negative-input `softplus` precision via `log1p(exp(x))`, paused kernel-time sessions during cold tuning sweeps, and recorded kernel names for replayed launches.
+- **Idle-reclaimed block reuse in `SegmentPool`**: blocks freed by idle reclaim are served before requesting new allocations from the device driver.
+
+### Performance
+- **Native Rust host `bfloat16` to `float16` conversion (`convert_bf16_to_fp16_into`)**: single native loop releasing the GIL once per call (`py.allow_threads`) with no intermediate temporary buffer.
+- **Byte-balanced parallel host narrow conversion (`convert_read_bound`)**: distributes host weight conversions across workers by byte volume, eliminating small-tensor thread oversubscription on high-core hosts, and reuses step buffers in `f32_to_bf16_bits`.
+
+### Documentation
+- Cleaned internal historical notes from `docs/API.md` and aligned `README.md` for public API documentation publishing.
+
 ## [0.2.1] - 2026-12-30
 
 ### Added
