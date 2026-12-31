@@ -1279,7 +1279,7 @@ is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held, convert_into
-read_safetensors, ShardLayout, coalesce, read_bound, direct_storage_status
+read_safetensors, ShardLayout, coalesce, read_bound, convert_read_bound, direct_storage_status
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
 def export_ew_proofs(kept_path, shipped_path) -> str   # merge kept ew proofs into a shipped table; TileUnproven on a disagreeing variant; CLI python -m nbxtensor.tuning export-ew-proofs
@@ -2825,7 +2825,8 @@ class Reader(ceiling: int, start: Optional[int] = None)
     def io(self)                                    # (width, executor) for safetensors.read_bytes / convert_into /
                                                     # split_across_workers
     def read_bytes(self, fd: int, offset: int, nbytes: int, out=None)   # nbytes of the file at offset, read across
-                                                    # the width, timed; into `out` (a uint8 array of nbytes) when given
+                                                    # the width, timed; into `out` (uint8, nbytes) when given; a
+                                                    # read too small for the width runs narrower, and judges no width
     def map(self, fn, items, nbytes) -> Iterator   # fn(item) for every item, `width` in flight, results as they complete
     def close(self) -> None                         # the read threads ended; the reader's maker owns its life
     def measured(self) -> Dict[str, object]         # the width settled on, or, unsettled, what the loads measured
@@ -2877,12 +2878,15 @@ def coalesce(layout, keys, max_run: int, gap: int = MERGE_GAP) -> List[Run]
     # runs of adjacent tensors (at most `gap` = 64 KiB apart) within `max_run` bytes, in file order
 def read_bound(largest: int, chunk_bytes: int) -> int
     # chunk_bytes, never above the largest tensor read, rounded up to READ_ALIGN (4096)
+def convert_read_bound(bound: int, chunk_bytes: int, converted: int) -> int
+    # the bytes read at a time for tensors converted into host memory, the size of the one buffer they pass through:
+    # `bound` (read_bound), raised to 24 MiB, never above chunk_bytes nor above `converted`, the bytes the load converts
 def direct_storage_status(path) -> DirectStorageStatus(available, used, reason)
     # whether GPUDirect Storage (cuFile) could read `path` into device memory, and the named reason when not; the
     # reader has no cuFile read path (`used` is False), a staged load logs the reason once per file system type
 ```
 
-### `nbxtensor.io.safetensors`: the host conversions of a loaded weight, split across the loader's workers
+### `nbxtensor.io.safetensors`: the host conversions of a loaded weight, shared between the loader's workers
 
 ```python
 PAGE: int   # the host's memory page (`mmap.PAGESIZE`): what the split of a file read is aligned to
@@ -2894,15 +2898,17 @@ def mapped_view(mapping, offset: int, shape: tuple, sf_dtype: str) -> Tensor
 def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> np.ndarray
     # the elements stored as `stored` in `raw` written into `out` (uint8, the held bytes) as `held`: the one host
     # conversion of every loader (bfloat16 -> float16 saturating at +-65504, a float -> bfloat16 to nearest even,
-    # numpy's cast otherwise; another pair refused by name), split across the workers when `io` is given
+    # numpy's cast otherwise; another pair refused by name), a large weight split across the workers when `io` is given
 def read_bytes(fd: int, offset: int, nbytes: int, io, out=None) -> np.ndarray
     # nbytes of the file at offset, read by the loader's workers into one buffer, or into `out` (a writable
-    # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short)
+    # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short),
+    # across the workers, never more of them than it has 512 KiB
 def spans(n: int, unit: int, align: int, workers: int)
     # [start, end) element spans of an n-element run, one per worker, each a multiple of `align`; a run under one page
     # per worker stays whole
 def split_across_workers(src: np.ndarray, out: np.ndarray, convert, io) -> np.ndarray
-    # `convert(src[a:b], out=flat_out[a:b])` over the workers' spans: one conversion of the library, in parallel
+    # `convert(src[a:b], out=flat_out[a:b])` over the parts of one weight, in parallel when it holds several parts'
+    # worth of bytes (2 MiB each, at most 8 threads), whole in the calling thread otherwise
 def host_weight_layout(arr: np.ndarray, krsc: bool)
     # the host array to copy to the device and the element strides of the logical tensor over it
 def load_to_pinned_host(raw: bytes, shape: tuple, source_dtype: DType, target_dtype: DType, io,

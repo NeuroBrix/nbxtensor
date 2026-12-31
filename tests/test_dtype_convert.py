@@ -126,21 +126,21 @@ def test_bf16_abs_max_peak_memory_is_bounded_by_one_step():
     assert peak <= 2 * C._STEP + (64 << 10), f"peak {peak} exceeds one uint16 _STEP buffer ({2 * C._STEP})"
 
 
-def test_direct_host_conversion_uses_process_cores_not_disk_reader_width(monkeypatch, tmp_path):
-    """io.direct host conversion uses the cores offered to the process, never the disk reader's width."""
+def test_direct_host_conversion_uses_its_own_threads_not_disk_reader_width(monkeypatch, tmp_path):
+    """io.direct host conversion uses the threads offered to the conversions, never the disk reader's width."""
     import json, struct
     from nbxtensor import DType
     from nbxtensor.io import Reader, direct, read_safetensors
     from nbxtensor.io import safetensors as sf
 
     seen_widths = []
-    real_convert = sf.convert_into
+    real_convert = sf._convert_together
 
-    def spy_convert(raw, stored, held, out, io=None):
+    def spy_convert(jobs, io):
         seen_widths.append(None if io is None else io[0])
-        return real_convert(raw, stored, held, out, io)
+        return real_convert(jobs, io)
 
-    monkeypatch.setattr(sf, "convert_into", spy_convert)
+    monkeypatch.setattr(sf, "_convert_together", spy_convert)
     monkeypatch.setattr(direct, "_convert_workers", lambda: 6)
 
     arr = C.f32_to_bf16_bits(np.linspace(-2.0, 2.0, 1024, dtype=np.float32))
@@ -149,7 +149,7 @@ def test_direct_host_conversion_uses_process_cores_not_disk_reader_width(monkeyp
     p = tmp_path / "m.safetensors"
     p.write_bytes(struct.pack("<Q", len(header)) + header + raw)
 
-    # Disk reader has width=1 (ceiling=1), yet host conversion must get width=6 (process cores).
+    # Disk reader has width=1 (ceiling=1), yet host conversion must get width=6 (its own threads).
     reader = Reader(ceiling=1)
     try:
         assert reader.width == 1
@@ -157,6 +157,6 @@ def test_direct_host_conversion_uses_process_cores_not_disk_reader_width(monkeyp
                                hold_as=lambda dt: DType.float16)
     finally:
         reader.close()
-    assert seen_widths == [6], f"expected conversion width 6 (process cores), got {seen_widths}"
+    assert seen_widths == [6], f"expected conversion width 6 (its own threads), got {seen_widths}"
     want = C.bf16_bits_to_f16(arr, saturate=True)
     assert np.array_equal(out["w"].numpy().view(np.uint16), want.view(np.uint16))
