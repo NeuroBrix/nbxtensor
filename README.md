@@ -386,6 +386,37 @@ assert DType.bfloat16.value == 1                        # values are frozen: new
 assert dtype_size(DType.complex64) == 8                 # read from the one table, never written twice
 assert parse_dtype("torch.float16") is DType.float16    # a torch spelling, read as text
 assert parse_dtype("half") is DType.float16             # an alias the table carries
+assert parse_dtype("BF16") is DType.bfloat16            # a safetensors header code
+```
+
+Host tensors (read from an SSD, held in RAM, page-locked or not) go on a card with no host copy: the library reads
+each tensor's own memory in place and places the bytes a disk load of them places, at the dtype asked for.
+
+<!-- needs-gpu -->
+```python
+import numpy as np
+from nbxtensor import Tensor
+from nbxtensor.io import place_host_tensors
+
+host = {"w": Tensor.from_numpy(np.arange(32, dtype=np.float16).reshape(4, 8), device="cpu")}
+placed = place_host_tensors(host, 0, {"w": "F32"})      # {key: device tensor, '_arenas': the arenas to keep alive}
+assert (placed["w"].numpy() == np.arange(32, dtype=np.float32).reshape(4, 8)).all()
+```
+
+A host tensor is read at its library dtype (`Tensor.nbx_dtype`), and a dtype the stored format has no code for is
+refused by name before any card is touched:
+
+```python
+import numpy as np
+from nbxtensor import Tensor
+from nbxtensor.io import place_host_tensors
+
+z = {"z": Tensor.from_numpy(np.ones(4, np.complex64), device="cpu")}
+try:
+    place_host_tensors(z, 0, {"z": "F32"})
+    raise AssertionError("a complex64 host tensor was placed")
+except ValueError as refusal:
+    assert "'z'" in str(refusal) and "complex64" in str(refusal)
 ```
 
 ## What the library reads by itself, and what you may set

@@ -35,3 +35,48 @@ def test_the_derived_tables_are_the_hand_written_ones():
 def test_parse_reads_names_and_torch_spellings():
     assert N.parse_dtype("torch.bfloat16") is D.bfloat16
     assert N.parse_dtype("half") is D.float16 and N.parse_dtype(D.int8) is D.int8
+
+
+def test_parse_reads_the_safetensors_codes_the_table_carries():
+    import yaml
+    from pathlib import Path
+    table = yaml.safe_load((Path(N.__file__).parent / "dtypes.yml").read_text())
+    codes = {e["safetensors"] for e in table["dtypes"].values() if "safetensors" in e}
+    assert {"F16", "BF16", "F32", "F64", "I8", "I16", "I32", "I64", "U8", "BOOL"} <= set(codes)
+    members = {e["safetensors"] for name, e in table["dtypes"].items()
+               if "safetensors" in e and name in N._DTYPE_FROM_STR}
+    for code in members:            # a code of a format dtype the enum does not carry (float8) stays unknown
+        assert N.parse_dtype(code) is N.parse_dtype(next(n for n, e in table["dtypes"].items()
+                                                         if e.get("safetensors") == code))
+    assert all(N.parse_dtype(m.name) is m for m in D)       # the member names parse back (bool_)
+    assert N.parse_dtype("BF16") is D.bfloat16 and N.parse_dtype("BOOL") is D.bool_
+    assert N.parse_dtype("I64") is D.int64 and N.parse_dtype("F16") is D.float16
+
+
+def test_parse_reads_numpy_dtypes_and_types():
+    import numpy as np
+    for np_type, member in [(np.float16, D.float16), (np.float32, D.float32), (np.int64, D.int64),
+                            (np.uint8, D.uint8), (np.bool_, D.bool_), (np.complex64, D.complex64)]:
+        assert N.parse_dtype(np_type) is member and N.parse_dtype(np.dtype(np_type)) is member
+
+
+def test_parse_reads_triton_dtypes():
+    import triton.language as tl
+    assert N.parse_dtype(tl.bfloat16) is D.bfloat16 and N.parse_dtype(tl.float16) is D.float16
+    assert N.parse_dtype(tl.float32) is D.float32 and N.parse_dtype(tl.int1) is D.bool_
+
+
+def test_parse_refuses_by_name_and_stays_a_key_error():
+    import numpy as np
+    import pytest
+    with pytest.raises(TypeError, match="got None") as e:
+        N.parse_dtype(None)
+    assert isinstance(e.value, KeyError)
+    with pytest.raises(ValueError, match="V2") as e:
+        N.parse_dtype(np.dtype("V2"))
+    assert isinstance(e.value, KeyError)
+    with pytest.raises(ValueError, match=r"unknown dtype 'Q9' \(str\)") as e:
+        N.parse_dtype("Q9")
+    assert isinstance(e.value, KeyError) and str(e.value).startswith("parse_dtype:")   # the message is not quoted
+    with pytest.raises(KeyError):
+        N.parse_dtype(object())

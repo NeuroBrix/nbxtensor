@@ -451,6 +451,7 @@
   "StoredConstant",
   "archived_storage",
   "constant_array",
+  "place_host_tensors",
   "read_safetensors",
   "read_stored_constants"
  ],

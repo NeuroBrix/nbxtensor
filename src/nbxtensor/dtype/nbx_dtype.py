@@ -1,7 +1,8 @@
 """DType and its tables: the dtype enum Tensor carries (its values frozen: new members are appended, never
 renumbered), and the tables derived from the ONE dtype table (`dtypes.yml`): byte sizes, the spellings it parses (a
-table name, a launch-key spelling, an alias such as torch's `half`; a `torch.` prefix read as text), the numpy names
-and the array-interface type strings, the floating and complex kinds."""
+table name, a launch-key spelling, an alias such as torch's `half`, a safetensors header code such as `BF16`; a
+`torch.` prefix read as text), the numpy names and the array-interface type strings, the floating and complex
+kinds."""
 from __future__ import annotations
 
 
@@ -43,8 +44,13 @@ def _derive():
     for m in DType:
         e = entries[_table_name(m)]
         sizes[m] = int(e["bits"]) // 8
-        for spelling in [_table_name(m), *(e.get("autotune_keys") or ()), *(e.get("aliases") or ())]:
-            names[spelling] = m
+        safetensors = [e["safetensors"]] if "safetensors" in e else []
+        # the member's own name too (`DType.bool_.name`, the table's `bool`): a name the library writes parses back
+        for spelling in [_table_name(m), m.name, *(e.get("autotune_keys") or ()), *(e.get("aliases") or ()),
+                         *safetensors]:
+            if names.setdefault(spelling, m) is not m:
+                raise ValueError(f"dtypes.yml: the spelling {spelling!r} names both {names[spelling].name} "
+                                 f"and {m.name}")
         if "numpy" in e:
             numpy_names[e["numpy"]] = m
         typestr[m] = e["typestr"]
@@ -64,13 +70,34 @@ def dtype_size(dtype: DType) -> int:
     return _DTYPE_SIZES[dtype]
 
 
+class _UnknownDType(ValueError, KeyError):
+    """A value no dtype spelling names: a ValueError, and a KeyError for the callers that caught the table's miss."""
+    __str__ = BaseException.__str__     # KeyError's own would print the message quoted
+
+
+class _NoDType(TypeError, KeyError):
+    """None where a dtype is wanted: a TypeError, and a KeyError for the callers that caught the table's miss."""
+    __str__ = BaseException.__str__
+
+
 def parse_dtype(d) -> DType:
-    """Parse dtype from string or DType."""
+    """The DType `d` names: a DType as it is; a numpy dtype or scalar type (``np.dtype("float16")``, ``np.float16``)
+    by its numpy name; anything else by its text (``str(d)``, a ``torch.`` prefix dropped), any spelling of the dtype
+    table: a table name (``"bfloat16"``), a launch-key spelling (``"bf16"``, which is also the text of the kernel
+    language's own dtype objects), an alias (``"half"``) or a safetensors header code (``"BF16"``). None is refused
+    (TypeError) and a value no spelling names is refused by name, its text and its type (ValueError); both are also
+    KeyError, the table miss callers caught before."""
     if isinstance(d, DType):
         return d
-    if isinstance(d, str):
-        s = d.replace('torch.', '')
-        return _DTYPE_FROM_STR[s]
-    # Unknown type - try string conversion
-    s = str(d).replace('torch.', '')
+    if d is None:
+        raise _NoDType("parse_dtype: expected a dtype, got None")
+    import numpy as np
+    if isinstance(d, np.dtype) or (isinstance(d, type) and issubclass(d, np.generic)):
+        name = np.dtype(d).name
+        if name not in _NUMPY_DTYPE_MAP:
+            raise _UnknownDType(f"parse_dtype: the numpy dtype {np.dtype(d).str!r} ({name}) is no library dtype")
+        return _NUMPY_DTYPE_MAP[name]
+    s = (d if isinstance(d, str) else str(d)).replace('torch.', '')
+    if s not in _DTYPE_FROM_STR:
+        raise _UnknownDType(f"parse_dtype: unknown dtype {d!r} ({type(d).__qualname__})")
     return _DTYPE_FROM_STR[s]
