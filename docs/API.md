@@ -1,21 +1,13 @@
-# nbxtensor: public API, version 1 (proposal)
+# nbxtensor public API reference
 
-Written by the reference Apple Silicon host agent on 28/10/2026 for the maintainer's review (order of 21:00, point 3a), on branch
-`nbxtensor` 76a18217. It fixes the names DESIGN.md §4 leaves open. Every entry is drawn from code that
-exists today, cited `file:line` on that commit, and judged against two rules:
+This document is the public API reference for `nbxtensor`.
 
-- **Rule 10, a documented public API.** An exported name is API. Anything not listed here stays `_private`.
-  Each export ships with its docstring and its test, and the README's examples run as tests.
-- **Rule 11, an API a Rust core can implement.** Only plain data crosses the boundary: dtypes, shapes,
-  strides, device ids, byte counts, and op descriptions given as data. No duck-typed inputs, no
-  overloaded positional arguments, no dynamic attributes, and no state hidden in module globals. A
-  v2 Rust core (PyO3) must be able to sit behind the same Python names without a behaviour change.
-
-Section 9 lists what today's code does that this API does not keep, and why.
-
-A reference `nbx_tensor.py:N` (or `kernels/nbx_tensor.py:N`) names the engine file every item came from before the
-move (one file until M1, 2026-10-28): its provenance, not where it lives now - the module each section documents
-is where it lives.
+- **Complete and tested surface.** Every exported public name is listed here with its exact signature,
+  module path, and behavior. Anything not exported stays `_private`. The test suite checks that every
+  exported symbol has a matching entry here and that README examples run as tests.
+- **Plain data at the boundaries.** Only plain data crosses API boundaries: dtypes, shapes, strides,
+  device identifiers, byte counts, and operation descriptions given as data. No duck-typed inputs,
+  no hidden module-global state, and no dependency on PyTorch.
 
 ## 0. The public face: torch's names
 
@@ -1276,24 +1268,24 @@ KV_STAGE_BYTES, kv_stage_bytes
 VALID_KV_QUANT_MODES: tuple   # what `kv_quant` may be: "none", "int8", "int4_asymmetric", "fp8"
 arena_layout, tensor_nbytes, keys_seq_major, one_head_per_group, held_ids, chunk_rows
 host_memory_state, oom_advice
-# nbxtensor.tuning (batch 3)
+# nbxtensor.tuning
 arch_fingerprint, launch_keys, tiling_sizes, certified, OperandSpec
 def matrix_unit(*args, **kwargs)
     # (vendor_profile=None) -> dict: the profile's `matrix_unit` (shape, operand and accumulator dtypes, measured tiles),
     # `{}` when it declares none; a unit, dtype or tile the library has no kernel for refused by name (ValueError).
     # `vendor_profile`: a profile to read (a planner's, for another device); None: the profile in force
-# nbxtensor.device (batch 3)
+# nbxtensor.device
 set_fp64_support, backend_kernels_read_data_ptr, invalidate_device_cache
 def device_label(index=None) -> str
     # "kind:index" under the backend detected ("metal:0", "cuda:1"), for a message: of the runtime's ordinal `index`, a
     # `Device`, the device a tensor is on, or None, the default device ("cpu:0" on a host with no GPU). An ordinal with
     # no GPU runtime raises `NoGpuRuntime`; what names no device is refused with `DeviceNotNamed`
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
-# nbxtensor.io (batch 3)
+# nbxtensor.io
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
 load_to_pinned_host, held_form, place_in_arena, place_held, place_host_tensors, convert_into, convert_workspace_bytes
 read_safetensors, ShardLayout, coalesce, read_bound, convert_read_bound, direct_storage_status
-# nbxtensor.tuning (batch 4)
+# nbxtensor.tuning
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
 def export_ew_proofs(kept_path, shipped_path) -> str   # merge kept ew proofs into a shipped table; TileUnproven on a disagreeing variant; CLI python -m nbxtensor.tuning export-ew-proofs
 def autotuners() -> "Dict[str, Any]"                                 # Return {kernel_qual: Autotuner} for every registered autotuned kernel loaded.
@@ -1303,7 +1295,7 @@ def bind_hardware_file(file_or_dict, *, exact: bool = True)           # Context 
 def without_matrix_unit() -> "Iterator[None]"                           # Context manager temporarily suppressing the active matrix unit.
 class SdpaMathBudget(NamedTuple)                                      # Chunked math-attention budget: (scores_budget_bytes, min_chunk_rows, max_chunks).
 def sdpa_math_budget(device_idx: Optional[int] = None) -> "SdpaMathBudget"  # Return the SDPA math-attention budget for device_idx (or current device).
-# nbxtensor.nn.functional (batch 4)
+# nbxtensor.nn.functional
 def tile_starts(extent: int, tile: int, stride: int) -> list
     # every tile's start along one axis: 0, stride, ... while a whole tile fits, then one flush with the far edge
 def tile_window(*args, **kwargs)
@@ -1319,15 +1311,15 @@ def band_streamed_chain(*args, **kwargs)     # a residual chain run in bands ove
 def gated_delta_rule_shapes(q, k, v, g, beta, state=None) -> "tuple"  # Validate and return (B, L, Hk, Hv, dk, dv) for the serial scan.
 def gated_delta_rule_dtypes(q, k, v, g, beta, state, compute_dtype)  # Validate and return the resolved compute DType for the serial scan.
 def gated_delta_rule_scan(q, k, v, g, beta, state=None, *, qk_l2norm: bool, eps: float, scale: float, compute_dtype)  # Run the serial gated-delta-rule scan directly and return (o, state_out).
-# nbxtensor.device (batch 4)
+# nbxtensor.device
 install_help, cpu_backend, metal_backend, backend_floor, level_zero, device_names
 process_memory, device_measure, install_metal, runtime
-# nbxtensor.memory (batch 4)
+# nbxtensor.memory
 shadow_launch, spill_bytes_per_position, kv_host_tier, KVSession, block_upload, pool_simulate
 chunk_rule, paged_kv
-# nbxtensor.dtype (batch 4)
+# nbxtensor.dtype
 constant_load_dtype, contraction_accumulator_bytes, policy
-# nbxtensor.io (batch 4)
+# nbxtensor.io
 safetensors
 # nbxtensor
 kernel_names, shape, device
@@ -1431,21 +1423,21 @@ Device("metal", 0) == Device.parse("metal:0")            # True
 
 ## 1. Plain data at the edges
 
-| concept | Python v1 | Rust v2 | today |
-|---|---|---|---|
-| dtype | `nbxtensor.DType`, an `IntEnum` whose values never change | `#[repr(u8)] enum DType` | `DType` (kernels/nbx_tensor.py:174) |
-| shape | `tuple[int, ...]` | `&[i64]` | tuples everywhere |
-| strides | `tuple[int, ...]`, in **elements** | `&[i64]` | `_strides` slot (nbx_tensor.py:3227) |
-| device | `nbxtensor.Device(kind: str, index: int)`, frozen; kind is `"cuda"`, `"hip"`, `"metal"`, `"xpu"` or `"cpu"` | `struct Device { kind: DeviceKind, index: u32 }` | strings `"cuda:0"`, plus `.device` returning the tensor itself (nbx_tensor.py:3338) |
-| bytes, offsets | `int` | `u64` / `i64` | ints |
-| pointer | `int` (device address) | `u64` | `data_ptr()` |
-| stream, event | `int` handles | `u64` | `DeviceAllocator.create_stream / create_event` |
-| op description | `dict` of plain values (op name, attribute names to ints, floats, bools, tuples, DType) | `struct OpDesc` | graph.json `attributes`, resolved by the engine |
+| concept | representation |
+|---|---|
+| dtype | `nbxtensor.DType`, an `IntEnum` whose values never change |
+| shape | `tuple[int, ...]` |
+| strides | `tuple[int, ...]`, in **elements** |
+| device | `nbxtensor.Device(kind: str, index: int)`, frozen; kind is `"cuda"`, `"hip"`, `"metal"`, `"xpu"` or `"cpu"` |
+| bytes, offsets | `int` |
+| pointer | `int` (device address) |
+| stream, event | `int` handles |
+| op description | `dict` of plain values (op name, attribute names to ints, floats, bools, tuples, DType) |
 
-The library never reads a NeuroBrix profile, a family file or a model name (rule 3). Device facts reach
+The library never reads an application profile, a family file or a model name. Device facts reach
 it as plain values: a `Capabilities` record, a matrix-unit description `dict`.
 
-### `nbxtensor`: the functional names of the separation's second lot (`nbxtensor/functional/creation.py`), each one call of the op map
+### `nbxtensor`: creation and functional entry points (`nbxtensor/functional/creation.py`), each one call of the op map
 
 Re-exported at the top level and resolved at first use (`import nbxtensor` opens no runtime). Arguments are torch's
 where torch has the function; `device` is a `Device`, its text ("metal:0") or the runtime's ordinal (None: the
@@ -1483,9 +1475,7 @@ def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> Tensor   # op `linalg_ve
 
 ## 2. `nbxtensor.dtype`: the one table
 
-The dense entries of `config/dtypes.yml` move into the library as its data file. Its two readers,
-`triton/itemsize.py` and the `_DTYPE_SIZES` dict in kernels/nbx_tensor.py:192, become one module.
-Both engine branches read this module; the engine keeps no reader of its own (its PyTorch-branch mirror left 2026-10-29).
+The dense entries of `dtypes.yml` live in the library as its single dtype table.
 
 `DType` is an entry of `nbxtensor.dtype` above, its values frozen.
 
@@ -1498,7 +1488,7 @@ engine's AMP op sets.
 
 **Host conversions** between bfloat16 patterns and float32 or float16 are one module, `nbxtensor.dtype.convert` (below).
 
-### `nbxtensor.dtype.promotion`: the Array API's promotion (DESIGN rule 13)
+### `nbxtensor.dtype.promotion`: Array API promotion rules
 
 ```python
 def binary_result(a: str, b: str) -> str            # two arrays' dtypes -> the dtype they compute in
@@ -1511,7 +1501,7 @@ def zero_dim_result(dtype: str, zero_dim: str) -> str
     # otherwise
 ```
 
-### `nbxtensor.dtype.operands`: the kernels' operand decisions (DESIGN rule 12)
+### `nbxtensor.dtype.operands`: kernel operand decisions
 
 ```python
 def contraction_accumulator_dtype(dtype: str) -> str        # a contraction's partials: float32 for a half dtype
@@ -1527,7 +1517,7 @@ def matrix_unit_split_scale(unit: dict) -> tuple            # (hi_exp, lo_shift)
 def constant_load_dtype(built: str, compute: str, stores_fp64: bool) -> str   # the dtype a graph constant is bound in
 ```
 
-### `nbxtensor.dtype.outputs`: an op's output dtype (DESIGN rule 12)
+### `nbxtensor.dtype.outputs`: operation output dtypes
 
 ```python
 COMPLEX_DTYPE_NAMES = frozenset({"complex32", "complex64", "complex128", "chalf", "cfloat", "cdouble"})
@@ -2199,7 +2189,7 @@ def value_stats(t) -> dict
     # shape, dtype, is_complex, head10 (first row), last_pos10 (last position's row, None below rank 2),
     # l2_norm (float64 accumulation), batch_norms (per batch item when the batch is 2 or 3)
 def last_position_row(t) -> np.ndarray | None
-    # the whole last position's row: index -1 along axis 1 at rank >= 3 (batch 0), along axis 0 at rank 2
+    # the whole last position's row: index -1 along axis 1 at rank >= 3 (batch index 0), along axis 0 at rank 2
 def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
     # hashlib.new(algorithm, bytes, **params).hexdigest() over the elements in row-major order, the first nbytes
 def values_at(t, positions) -> list[float]
@@ -3004,9 +2994,9 @@ def read_stored_constants(path, keys=None) -> dict[str, StoredConstant]
     # `keys` (all when None): each its raw bytes (a view into that one buffer), stored dtype and shape
 ```
 
-`io = (workers, executor)` is the application's pool (DESIGN rule 14: its size is the profile's).
+`io = (workers, executor)` is the application's thread pool.
 
-### `nbxtensor.dtype.policy`: precision by policy (DESIGN rule 12)
+### `nbxtensor.dtype.policy`: precision by policy
 
 ```python
 @dataclass(frozen=True)
@@ -3040,18 +3030,17 @@ def shipped_decode_rows_full_precision() -> int
 
 ## 3. `nbxtensor.shape`: pure functions on integers
 
-Each one is the code that runs today, moved and exported unchanged. Each is a pure function from ints to
-ints, so a Rust port is mechanical.
+Pure functions operating on integer shapes and strides.
 
 ```python
-def numel(shape) -> int                                   # Tensor.numel; replaces triton/expert_store.py:42 and core/prism/work.py:56
-def contiguous_strides(shape) -> tuple[int, ...]          # nbx_tensor.py:3161 _contiguous_strides
-def is_contiguous(shape, strides) -> bool                 # nbx_tensor.py:3140 _is_dense_row_major (extent-1 dims carry any stride)
-def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> tuple[int, ...] | None   # kernels/dispatch.py:156 _view_strides (ATen computeStride)
-def broadcast_shapes(*shapes) -> tuple[int, ...]          # nbx_tensor.py:3170 _broadcast_shapes; refuses by name
+def numel(shape) -> int                                   # total number of elements in shape
+def contiguous_strides(shape) -> tuple[int, ...]          # row-major contiguous strides in elements
+def is_contiguous(shape, strides) -> bool                 # True when dense row-major (extent-1 dims carry any stride)
+def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> tuple[int, ...] | None   # reshaped view strides (ATen computeStride)
+def broadcast_shapes(*shapes) -> tuple[int, ...]          # broadcast output shape; refuses incompatible shapes by name
 def broadcast_strides(shape, strides, target) -> tuple[int, ...]        # the rule `expand` applies, as a function
 def slice_bounds(start: int | None, stop: int | None, size: int, step: Optional[int]=None) -> tuple[int, int]   # both bounds clamped to the axis; another step is refused
-def max_linear_offset(shape, strides) -> int              # nbx_tensor.py:2976
+def max_linear_offset(shape, strides) -> int              # maximum linear element offset reached by shape and strides
 ```
 
 ## 4. `nbxtensor.Tensor`
@@ -3074,8 +3063,8 @@ t.storage_root() -> Tensor        # the allocation a view reads (its chain's roo
 t.storage_address() -> int        # the address that allocation starts at (data_ptr() less the view's offset)
 t.shares_storage(other) -> bool   # one start address, or one root of the two view chains
 t.saturated(dtype) -> Tensor      # a one-element f32/f64 tensor beyond a half dtype's finite range: a new one holding the clamped value; else itself
-t.data_ptr() -> int          t.__cuda_array_interface__    # kept (nbx_tensor.py:3514)
-t.__dlpack__(stream=None)    t.__dlpack_device__()         # new: the only exchange protocol (rule 6)
+t.data_ptr() -> int          t.__cuda_array_interface__    # raw device pointer and CUDA array interface
+t.__dlpack__(stream=None)    t.__dlpack_device__()         # DLPack exchange protocol
 ```
 
 `t.dtype` returns the `triton.language` dtype, because the Triton JIT reads `arg.dtype` to specialize a kernel;
@@ -3176,7 +3165,7 @@ def frozen_plan()   # Return the frozen device-plan replay module
 def install_launcher(*args, **kwargs)   # Install the active backend kernel launcher hooks
 ```
 
-**A device with no driver asked (2026-11-13).** Two doors serve an application that derives what a run would launch
+**Querying a device without opening a driver.** Two doors serve an application that derives what a run would launch
 without running it. `nbxtensor.inspect.enable_shadow_devices(device_count)` turns the process into a shadow: allocations hand out addresses that
 address nothing, no kernel launches, a value read answers a benign value (a value born on the host answers its own).
 After it, `count()` answers `device_count` and `current()` answers the device `select` named last. It is refused with
@@ -3193,16 +3182,13 @@ No device is a fact, a refusal is an error: `count()` is 0 only on a host with n
 included (`mem_info`, and `nbxtensor.memory`'s `free_memory_mb`, `device_free_bytes`, `device_total_bytes`: a device
 the process does not see, a refused selection or read, a failed restore of the current device).
 
-`set_backend_has_fp64` and `declare_backend_capability` (nbx_tensor.py:420,519) mutate module globals
-today. In v1 the record is built once, when the backend is detected. A device's fp64 is a fact the
-backend states (Metal: none). It is not something the engine sets afterwards.
+The capability record is built once when the backend is detected. A device's fp64 support is a fact reported by the backend (for example, none on Metal).
 
 **Metal note for `mem_info`.** `total` is `recommendedMaxWorkingSetSize` and `used` is the allocator's own
-live count. `MTLDevice.currentAllocatedSize` is cumulative and cannot be read as live
-(kernels/metal_device.py:381). The docstring must state this, so that no caller reads `total - free` as
-the runtime's footprint.
+live count. `MTLDevice.currentAllocatedSize` is cumulative and cannot be read as live, so callers should
+not read `total - free` as the runtime's footprint.
 
-### `nbxtensor.backend.cpu.pool`: every core (DESIGN rule 13)
+### `nbxtensor.backend.cpu.pool`: CPU worker pool
 
 ```python
 def measured_threads() -> int                     # Apple silicon: performance cores; else physical cores allowed
@@ -3233,8 +3219,7 @@ def blas_threads_of_this_thread() -> Optional[int]   # 1 single-threaded, a coun
 
 ## 6. `nbxtensor.memory`
 
-The allocator becomes one interface with one instance per device, not a class holding process-wide
-dicts (`DeviceAllocator._cuda_live_bytes`, `_cuda_peak_bytes`, `_pool_free`, nbx_tensor.py:1040-2600).
+The allocator provides one interface with one instance per device.
 
 The surface is the functions of `nbxtensor.memory` (its entries above): `stats`, `reset_peak`, `release_cached`,
 `set_limit`, `copy_async`. A refused allocation raises `nbxtensor.errors.OutOfDeviceMemory`.
@@ -3353,87 +3338,8 @@ deviation or a running sum over float64 elements is computed in float64, the num
 compute in fp32: launched over float64 elements they raise `Fp64Refused` and name the kernel, where they stored an fp32
 result as float64.
 
-## 9. What v1 does not keep (rule 11), from today's code
+## 9. Additional public modules
 
-The last column is the design, not an address: `astype`, `to_device`, `to_numpy`, `Capabilities` and `Allocator` are
-names the library does not have today.
-
-| today | where | v1 |
-|---|---|---|
-| `.to(*args, **kwargs)`: a dtype, a device or a tensor; it brings the tensor to the device it names or refuses the name | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
-| `.dtype` returns a `triton.language` dtype | `src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
-| `.device` returns the tensor itself | `src/nbxtensor/tensor.py` `device` | `Device` |
-| `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped; numpy dtypes and safetensors codes read by the table | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |
-| `canonical_name` accepts a torch dtype by its `__module__` | `src/nbxtensor/dtype/itemsize.py` `canonical_name` | the engine's mirror keeps it; the library takes `DType` or `str` |
-| `empty(shape, dtype=None, device='cuda')`: float32 and the current device by default | `src/nbxtensor/tensor.py` `empty` | dtype and device required |
-| capability dicts mutated by `set_backend_has_fp64` / `declare_backend_capability` | `src/nbxtensor/backend/capabilities.py` | frozen `Capabilities` |
-| allocator state in class-level dicts | `src/nbxtensor/memory/allocator.py` `DeviceAllocator` | `Allocator` per device |
-| device fault channel in module globals (`_FAULT_MESSAGES`, `_FAULT_BUFFERS`) | `src/nbxtensor/backend/faults.py` | a field of the device runtime object |
-| current device cached in `threading.local` | `src/nbxtensor/backend/runtime.py` | explicit `Device` everywhere |
-| `numpy_staging_dtype(dt)` falls back to float32 for any dtype it does not list | gone (it was triton/dtype.py) | done: `to_numpy` / `from_numpy` own the host mapping and refuse by name |
-| torch hand-off (`nbx_to_torch`, `nbx_dtype_to_torch`, `set_torch_device`, `torch_device_str`) | the engine: `src/neurobrix/kernels/torch_interop.py` | stays in the engine until DLPack replaces it (rule 6) |
-| torch-style conveniences (`float()`, `half()`, `long()`, `type_as`, `new_zeros`, `item`, `size()`, `dim()`) | Tensor | engine compatibility only, not exported; they disappear with their callers |
-| arithmetic dunders (`__add__`, `__mul__` …) launching kernels | Tensor | `nbxtensor.ops`; the dunders stay as sugar calling the op |
-
-## 10. Open points
-
-1. **The enum and the table disagree (still, 2026-11-02).** The table carries `uint16`, `uint32`, `uint64`, `float8_e4m3fn`,
-   `float8_e5m2` and `tfloat32`, which the enum lacks. This proposal appends the storage dtypes to the enum.
-   `tfloat32` is a compute format with no storage of its own, so it is not a `DType`.
-2. **Policy mixed with mechanism in triton/dtype.py - done.** The AMP op sets and `TritonDtypeEngine` stay in the
-   engine (rule 3); `contraction_accumulator_dtype` and `matrix_unit_representation` are in `nbxtensor.dtype.operands`,
-   `saturate_scalar` in `nbxtensor.dtype.convert`.
-3. **Dependency on the launcher (still open, 2026-11-02).** The `.dtype` change (section 4) needs the launcher to stop
-   reading the Triton dtype off the argument (`backend/launcher.py` reads `arg.dtype` to bind and to key).
-4. **Two device questions answered through a fallback - done (2026-11-13).** `DeviceAllocator.device_count`
-   answered 0 for any failure of the runtime, and `most_free_device` / `visible_device_memory` skipped a device whose
-   query failed and did not raise a failed restore. They now raise `DeviceQueryFailed`
-   (nbxtensor/tests/test_a_device_question_the_runtime_refuses_is_raised_by_name.py).
-
-## 11. The boundary: every host service is generic in the library or goes back to the engine (Hocine Benkelaya 29/10 16:28)
-
-nbxtensor is the alternative to torch, and only that: the published library holds nothing of NeuroBrix. M1 passed
-every fact the library did not hold yet through `nbxtensor.host`: the application provided a service by name and the
-library refused a missing one by name. That was right for the move. A library published that way does nothing alone.
-
-Each service now takes one of two fates:
-
-- **(a) GENERIC, in the library.** Either a fact nbxtensor measures on the device itself (capabilities, the
-  allocator's envelope, rates), or an optional setting whose default comes from a measurement (an autotune store at
-  the user's standard cache location, a memory limit the user MAY impose). A setting is plain data set through the
-  public API (rule 11), never a callback into the application.
-- **(b) BACK IN THE ENGINE**, when it is NeuroBrix's own (NeuroBrix profiles and vendor files, rungs, the
-  certification census, the classification of container graphs). The engine applies it by calling the public API; the
-  library no longer knows it.
-
-**Exit criterion.** `nbxtensor.host` disappears, or keeps only documented optional hooks; the README examples pass in
-an environment where NeuroBrix is NOT installed, on CUDA and on Metal; a guard
-(`tests/unit/nbxtensor_boundary/test_the_public_api_names_nothing_of_neurobrix.py`) refuses a NeuroBrix name
-(vendor file, rung, census, NeuroBrix profile, memory class) in the public API, its list of today's offenders
-shrinking only.
-
-| service today | what it answers | fate | the library after | state, owner |
-|---|---|---|---|---|
-| `memory_state` | the host's free memory | (a) fact, measured | `nbxtensor.backend.host_memory` reads the operating system | **landed** (Mac, be3acf2b); the service goes |
-| `host_shares_memory_with_device` | unified memory | (a) fact, measured | `backend.device_facts`: Metal `hasUnifiedMemory`, CUDA `cudaDevAttrIntegrated`, Level Zero `ZE_DEVICE_PROPERTY_FLAG_INTEGRATED` | **landed** (Mac); the service goes |
-| `profile_triton_has_fp64` | the device computes float64 | (a) fact | `backend.device_facts.kernels_carry_fp64()` - the backend's answer, no profile argument | **landed** (fact: Mac; the last reader, `ops.wrappers.set_hardware_profile`: reference GPU host) - the service is gone; an application that states the capability otherwise declares it with `backend.capabilities.set_backend_has_fp64` (NeuroBrix: `triton.dtype.declare_hardware_profile`, from its vendor files) |
-| `certified_dir` | where proven kernel settings live | (a) setting, default measured | default: the user's cache (`$XDG_CACHE_HOME`/`~/.cache` `/nbxtensor/certified/`), filled by the autotune; `nbxtensor.ops.autotune_settings.set_store(path)` for another | default **landed** (Mac); the setter replaces the service (Mac) |
-| `tiling_policy` | the split sizes the tiling rules read | (a) setting, default | the library's table (`ops/tiling.yml`); `nbxtensor.ops.tiling_policy.set_tiling(dict)` to replace values | table **landed** (Mac); the setter replaces the service (Mac) |
-| `vendor_config`, `vendor_param` | the kernel-relevant device description (tiles, shared memory, registers, warp size, matrix unit, dispatch limits, identification) | (a) fact, per device | `nbxtensor.backend.device_files`: the library's device files `backend/devices/<vendor>/<name>.yml` hold every key the census lists (`nbxtensor/docs/device_keys.txt`: static ast, string literals, a recorded run); a device is found and described with no application | **landed**: `nbxtensor.backend.device_files.describe` / `param` read the library's device files directly; `vendor_config`, `vendor_param`, and `vendors_dir` services are removed |
-| `device_arch_string` | the key a device file is found by | (a) fact | `backend.device_names.arch_string` | **landed** (Mac, M2) |
-| `imposed_rung_mb` | a memory ceiling imposed on the allocator | (a) setting, optional | `nbxtensor.memory.set_limit(bytes)` - a limit the user MAY impose (default: none, the device's own budget); the engine sets its rung through it (`core.prism.memory_budget.apply_imposed_rung`, at start when `NBX_PRISM_BUDGET_MB` is set) | **landed** (reference GPU host, 0fb617eb); the service goes, the library reads no NeuroBrix variable |
-| `deferred_drain_policy_of` | when deferred frees go back | (b) engine | the deferred dead-tensor queue is the engine's Triton hot loop (`triton.sequence`), not the library's: no library code read the policy but its own reader, which only the engine called - no setter is needed; the engine reads its vendor file itself (`core.prism.memory_budget.deferred_drain_policy`, refused by name with no profile declared, where the library's reader returned 2 GB in silence) | **landed** (reference GPU host); the service and `ops.elementwise_wrappers.deferred_drain_policy` go |
-| `attention_operand_dtypes`, `attention_operand_alignment` | the dtypes and alignment an attention's operands run at | (a) default + explicit arguments | default: the operands' common dtype by `dtype.promotion.binary_result`, the device's own alignment; the engine's DtypeEngine passes its decision as the op's arguments | Mac (dtype zone) with the reference GPU host (attention wrappers) |
-| `attention_weights_precision` | whether an attention's softmaxed weights meet a half V at fp32 (`single`) or rounded to V's dtype (`operand`) | (b) the device file's `precision.attention_weights` | no device file in force: the library's generic entry's |
-| `matrix_unit_representation`, `matrix_unit_flash_representation`, `matrix_unit_split_scale` | how the matrix unit carries a GEMM's or an attention's operands | (a) default + explicit arguments | default from the device file's matrix-unit section and the dtype table; the DtypeEngine's choice passed as arguments | Mac (dtype) with the reference GPU host (linalg, attention wrappers) |
-| `canonical_aten` | an op name's canonical ATen spelling | (b) engine | the library's ops have their own names; the container graph's spelling is the engine's dispatch (`neurobrix.kernels.classification.kernel_for`; `ops.dispatch.dispatch` maps the library's own names only) | **landed** (reference GPU host, 504de8d5); the service goes |
-| `memory_class_gb`, `memory_class_from_profile_id` | the memory a certified entry is served for | (a) fact + (b) engine | the library's certified store keys entries by its OWN device's memory: `backend.device_facts.memory_gb(mb)` (the one rounding), `device_memory_gb(idx)` (declared, else the driver's total, read once), `declare_device_memory(idx, bytes)` for an application (a census shadow, a plan's profile - NeuroBrix: `triton.dtype.declare_hardware_profile`); store functions renamed `proof_memory_gb`, `entry_for_memory_gb`, `executing_memory_gb`, `covered_memory_gbs`, keyword `memory_gb=`; the profile-NAME parse stays in the engine (no committed proof needs it: 76 133 of 76 133 carry their device record) | **landed** (reference GPU host); both services go |
-| `census`, `census_table` | the certification census | (b) engine, through two documented optional hooks | `ops.launch_observer.set_launch_observer(obs)` - a dry run: while `obs.active()`, an autotuned kernel launches nothing, hands its key to `obs.record(tuned, key)` and calls `obs.shadow_run`, and a count read back from the device is taken from the op's contract; `ops.autotune_settings.set_miss_explainer(fn)` - an application's account of a key a confirmation run misses, appended to `KeyNotCertified`. NeuroBrix installs its census as both (`kernels/census.py`, `kernels/census_table.census_row`, moved out of the library) | **landed** (reference GPU host); both services go |
-| `installation_refusals` | NeuroBrix's workshop rule on where a backend build may live | (b) engine | none | Mac (its one reader is the Metal backend selection) |
-
-A service still refused in the environment without NeuroBrix names its row here.
-
-## 12. The rest of the public surface, module by module (dtype, shape, random, host, backends)
 
 Every public name of these modules, with its signature and what it answers (the first line of its docstring);
 the guard `tests/test_every_exported_name_is_documented.py` keeps this complete.
@@ -3627,8 +3533,8 @@ def class_end(length: int, profile: Optional[Dict[str, Any]] = None) -> int
 NO_DEFAULT: frozenset
     # Dimensions that are NOT a tensor dimension and never take the profile's `default` ladder: an element-wise
     # launch's element count is classed by the launch-overhead and bandwidth regimes (four classes on volta and
-    # apple_m4_pro), and answered by the dimension ladder it became 27 868 classes on apple_m4_pro (the reference
-    # Apple Silicon host's census, 2026-10-24 12:26) - five days of certification for one launch tile
+    # apple_m4_pro), preventing the dimension ladder from expanding into tens of thousands of redundant
+    # launch classes
 class PerOctave   # The step of a GEOMETRIC row: `n` classes an octave (`per_octave: n` in a profile)
     # `apart` (`apart: m`, 1 by default: nothing) splits each of these classes in two, each named by its largest size:
     # the multiples of m, which a tile divides, and the other sizes, whose last tile is masked
