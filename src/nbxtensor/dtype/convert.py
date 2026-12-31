@@ -47,23 +47,44 @@ def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndar
     the rounding `torch.Tensor.to(torch.bfloat16)` applies and the device cast applies. `+0x7FFF` alone rounds an
     exact half down; `((u >> 16) & 1)` adds the one that makes it ties-to-even. Values past the bfloat16 maximum
     become infinities; every NaN becomes the quiet NaN 0x7FC0. Streamed in fixed steps: the peak is the output plus
-    one step."""
+    one step: one `uint32` and one `bool` buffer of `min(size, _STEP)` elements, made once and reused by every step
+    (`_f32_to_bf16_workspace`)."""
     a = np.ascontiguousarray(a, dtype=np.float32)
     flat = a.reshape(-1)
     u = flat.view(np.uint32)
     bits = np.empty(flat.shape, dtype=np.uint16) if out is None else out.reshape(-1)
+    width = min(flat.size, _STEP)
+    t_buf, nan_buf = np.empty(width, np.uint32), np.empty(width, np.bool_)
     for i in range(0, flat.size, _STEP):
         uc = u[i:i + _STEP]
-        t = np.right_shift(uc, np.uint32(16))
+        t, nan = t_buf[:uc.size], nan_buf[:uc.size]
+        np.right_shift(uc, np.uint32(16), out=t)
         np.bitwise_and(t, np.uint32(1), out=t)
         np.add(t, np.uint32(0x7FFF), out=t)
         np.add(t, uc, out=t)
         np.right_shift(t, np.uint32(16), out=t)
-        bits[i:i + _STEP] = t
-        nan = np.isnan(flat[i:i + _STEP])
+        np.copyto(bits[i:i + _STEP], t, casting="unsafe")
+        np.isnan(flat[i:i + _STEP], out=nan)
         if nan.any():
-            bits[i:i + _STEP][nan] = _QUIET_NAN
+            np.copyto(bits[i:i + _STEP], _QUIET_NAN, where=nan)
     return bits.reshape(a.shape) if out is None else out
+
+
+def _f32_to_bf16_workspace(elements: int) -> int:
+    """The temporary bytes `f32_to_bf16_bits` holds over `elements` float32 values: its two step buffers (`uint32` and
+    `bool`, `min(elements, _STEP)` each), the output and the operand not counted."""
+    width = min(max(0, int(elements)), _STEP)
+    return width * (np.dtype(np.uint32).itemsize + np.dtype(np.bool_).itemsize)
+
+
+def _bf16_to_f16_workspace(elements: int) -> int:
+    """The temporary bytes `bf16_bits_to_f16` holds over `elements` patterns (source and output apart): its index
+    buffer of `min(elements, _LOOKUP_STEP)` `intp`, the cached lookup table not counted (`_BF16_TO_F16_TABLE_BYTES`)."""
+    return min(max(0, int(elements)), _LOOKUP_STEP) * np.dtype(np.intp).itemsize
+
+
+#: The bytes of one cached bfloat16 -> float16 lookup table (`_bf16_to_f16_table`): 65 536 float16 entries.
+_BF16_TO_F16_TABLE_BYTES = (1 << 16) * np.dtype(np.float16).itemsize
 
 
 def _widen(bits: np.ndarray) -> np.ndarray:

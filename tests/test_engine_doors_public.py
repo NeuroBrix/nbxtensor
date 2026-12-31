@@ -107,7 +107,7 @@ def test_engine_needed_public_doors_present_and_documented():
         assert inspect.getdoc(getattr(M, name))
 
     for name in ("ShardMaps", "can_drop_pages", "SF_DTYPE_INFO", "mapped_view", "fp16_range_scan",
-                 "load_to_pinned_host", "held_form", "place_in_arena", "place_held"):
+                 "load_to_pinned_host", "held_form", "place_in_arena", "place_held", "convert_workspace_bytes"):
         assert name in IO.__all__
         assert inspect.getdoc(getattr(IO, name))
 
