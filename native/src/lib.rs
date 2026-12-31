@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hocine Benkelaya - NeuroBrix / nbxtensor (Apache-2.0)
 
 pub mod backends;
+pub mod dtype_convert;
 pub mod metal_native;
 pub mod op_cache;
 pub mod pool;
@@ -17,6 +18,7 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tensor_base::register_free_callbacks, m)?)?;
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty, m)?)?;
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty_like, m)?)?;
+    m.add_function(wrap_pyfunction!(dtype_convert::bf16_to_f16_host_fast, m)?)?;
     m.add_function(wrap_pyfunction!(backends::cuda_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::hip_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::ze_launch, m)?)?;

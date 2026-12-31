@@ -10,10 +10,11 @@ splits a large array across workers calls them on each span with `out=`.
 """
 from __future__ import annotations
 
-import functools
 from typing import Optional
 
 import numpy as np
+
+from nbxtensor._native_loader import load_native
 
 __all__ = ["f32_to_bf16_bits", "bf16_bits_to_f32", "bf16_bits_to_f16", "bf16_bits", "bf16_abs_max", "saturate_scalar"]
 
@@ -23,12 +24,6 @@ _QUIET_NAN = np.uint16(0x7FC0)
 # The elements one step of the rounding works on: its temporaries are one step's, never the operand's size (a 5.1 GB
 # operand took four full-size uint32 temporaries and the reference Apple Silicon host's certifier to its 14 GB guard, 2026-09-28).
 _STEP = 1 << 18
-# The elements narrowed at a time through one index buffer (512 KiB of 64-bit indexes): under the size a C library maps
-# afresh from the system, and in a core's cache. 16K / 64K / 256K elements, 3 MB weights in one load: 0.87 / 0.95 /
-# 0.77 GB/s.
-_LOOKUP_STEP = 1 << 16
-# float16's largest finite value, numpy's own figure of the format (65504)
-_F16_MAX = np.float16(np.finfo(np.float16).max)
 
 
 def bf16_bits(a: np.ndarray) -> np.ndarray:
@@ -77,16 +72,6 @@ def _f32_to_bf16_workspace(elements: int) -> int:
     return width * (np.dtype(np.uint32).itemsize + np.dtype(np.bool_).itemsize)
 
 
-def _bf16_to_f16_workspace(elements: int) -> int:
-    """The temporary bytes `bf16_bits_to_f16` holds over `elements` patterns (source and output apart): its index
-    buffer of `min(elements, _LOOKUP_STEP)` `intp`, the cached lookup table not counted (`_BF16_TO_F16_TABLE_BYTES`)."""
-    return min(max(0, int(elements)), _LOOKUP_STEP) * np.dtype(np.intp).itemsize
-
-
-#: The bytes of one cached bfloat16 -> float16 lookup table (`_bf16_to_f16_table`): 65 536 float16 entries.
-_BF16_TO_F16_TABLE_BYTES = (1 << 16) * np.dtype(np.float16).itemsize
-
-
 def _widen(bits: np.ndarray) -> np.ndarray:
     """The float32 values of contiguous `uint16` bfloat16 patterns, shifted in place in the one `uint32` copy:
     `(b.astype(np.uint32) << 16)` holds a second temporary of the same size on interpreters where numpy cannot
@@ -103,43 +88,30 @@ def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray:
     return _widen(b).reshape(b.shape)
 
 
-@functools.lru_cache(maxsize=2)
-def _bf16_to_f16_table(saturate: bool) -> np.ndarray:
-    """65 536-entry uint16 -> float16 lookup table (128 KiB), built once per `saturate` value from the exact
-    float32 -> float16 rule (with float16 saturation at +-65504 when `saturate` is True, NaNs preserved)."""
-    wide = _widen(np.arange(1 << 16, dtype=np.uint16))
-    table = np.empty(1 << 16, dtype=np.float16)
-    with np.errstate(over="ignore"):
-        np.copyto(table, wide, casting="unsafe")
-    if saturate:
-        np.clip(table, -_F16_MAX, _F16_MAX, out=table)
-    table.setflags(write=False)
-    return table
-
-
 def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturate: bool = False) -> np.ndarray:
-    """bfloat16 patterns narrowed to float16, bit-for-bit identical to widening to float32 then numpy's
-    float32 -> float16 cast (round to nearest even; past the float16 range: infinity). `out`, when given, is a float16
-    array of the same number of elements the result is written into (a caller splitting the work across workers passes
-    spans). `saturate`: a value past the float16 range, an infinity included, is held at +-65504 instead, clamped once
-    converted, in float16, where 65504 is exact (in bfloat16 the bound rounds to 65536, which converts to an
-    infinity); a NaN stays a NaN. Uses a cached 65 536-entry lookup table in blocks of `_LOOKUP_STEP`, through one index
-    buffer: numpy turns 16-bit indexes into 64-bit ones, four times the source in new memory at each call, and here
-    they are written into the buffer instead. The table holds every 16-bit pattern, so no index is outside it:
-    `mode="clip"` changes no value, and numpy then writes into `out` directly where its default mode goes through a
-    buffer of its own."""
-    src = np.ascontiguousarray(bf16_bits(bits)).reshape(-1)
-    dst = np.empty(src.shape, dtype=np.float16) if out is None else out.reshape(-1)
-    lut = _bf16_to_f16_table(bool(saturate))
-    if out is not None and src.ctypes.data != dst.ctypes.data and np.shares_memory(src, dst):
-        src = src.copy()                                  # written elsewhere in its own bytes: a block not read yet
-    index = np.empty(min(src.size, _LOOKUP_STEP), np.intp)
-    for i in range(0, src.size, _LOOKUP_STEP):
-        block = src[i:i + _LOOKUP_STEP]
-        at = index[:block.size]
-        np.copyto(at, block)
-        np.take(lut, at, out=dst[i:i + _LOOKUP_STEP], mode="clip")
-    return dst.reshape(np.shape(bits)) if out is None else out
+    """bfloat16 patterns (`uint16`, or the 2-byte void carrier) narrowed to float16 by the IEEE 754 rule: round to
+    nearest even; past the float16 range: infinity; a NaN stays a NaN, its sign and payload bits kept. `saturate`: a
+    value past the float16 range, an infinity included, is held at +-65504 instead, clamped once converted, in float16,
+    where 65504 is exact (in bfloat16 the bound rounds to 65536, which converts to an infinity).
+
+    `out`, when given, is a writable float16 array of the same number of elements the result is written into and
+    returned (a caller splitting the work across workers passes spans); it may share its bytes with `bits`, in place or
+    shifted. The loop is the native module's (`native/src/dtype_convert.rs`): the interpreter's lock is released once
+    for the whole call, so workers convert side by side and beside a busy Python thread, and nothing is allocated for
+    arrays that are contiguous (a strided `bits` or `out` goes through one contiguous copy)."""
+    src = np.ascontiguousarray(bf16_bits(bits))
+    if out is None:
+        dst = np.empty(np.shape(bits), dtype=np.float16)
+    else:
+        if out.dtype != np.float16 or not out.flags.writeable or out.size != src.size:
+            raise ValueError(f"bf16_bits_to_f16: out must be a writable float16 array of {src.size} elements, not "
+                             f"{out.size} of {out.dtype}{'' if out.flags.writeable else ', read-only'}")
+        dst = out if out.flags.c_contiguous else np.empty(out.shape, dtype=np.float16)
+    load_native().bf16_to_f16_host_fast(src.ctypes.data, dst.ctypes.data, src.size, bool(saturate))
+    if out is None or dst is out:
+        return dst
+    np.copyto(out, dst)
+    return out
 
 
 # Unsigned magnitude bit mask and infinity pattern in IEEE-754 bfloat16:

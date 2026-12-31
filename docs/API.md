@@ -1002,6 +1002,8 @@ def saturate_scalar(value: "float", dtype)
     # Saturate a Python scalar to the finite range of `dtype`.
 def bf16_bits_to_f32(bits)
     # Decode uint16 bfloat16 bit patterns to float32 NumPy values.
+def bf16_bits_to_f16(bits, out=None, saturate=False)
+    # Narrow uint16 bfloat16 bit patterns to float16, into `out` when given; `saturate` holds what is past +-65504 there.
 def amp_fp32_output_dtype(compute_dtype: str, graph_dtype: Optional[str], safe: bool, narrowed: bool, built: Optional[str]=None)
     # The output dtype of an op computed in float32 inside a half forward (`dtype.outputs`).
 def built_output_dtype_name(record: Optional[Dict[str, Any]])
@@ -2916,7 +2918,7 @@ def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> n
     # numpy's cast otherwise; another pair refused by name), a large weight split across the workers when `io` is given
 def convert_workspace_bytes(stored, held, nbytes: int, *, workers: Optional[int] = None) -> int
     # the temporary host bytes `convert_into` holds, to the byte, while it converts `nbytes` stored as `stored` into
-    # `held` (source and destination apart): bfloat16 -> float16 its 128 KiB table and each part's index buffer,
+    # `held` (source and destination apart): bfloat16 -> float16 0 (a native loop),
     # bfloat16 -> float32 4 bytes an element, a float -> bfloat16 the float32 copy of a source that is not float32
     # and each part's two rounding step buffers, numpy's cast 0. The parts are the ones `convert_into` cuts for
     # `workers` threads (at most 8, all held at once); None takes the loader's own count, one part on one core.
@@ -3937,8 +3939,10 @@ def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray]=None) -> np.ndarra
     # float32 values narrowed to bfloat16, returned as their `uint16` patterns: round to nearest, ties to even - the
     # rounding `torch.Tensor.to(torch.bfloat16)` applies and the device cast applies
 def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray]=None, saturate: bool=False) -> np.ndarray
-    # bfloat16 patterns narrowed to float16, exactly as widening to float32 then numpy's float32 -> float16 cast
-    # (round to nearest even; past the float16 range: infinity)
+    # bfloat16 patterns narrowed to float16 (round to nearest even; past the float16 range: infinity, or +-65504 with
+    # `saturate`; a NaN keeps its sign and payload bits), into `out` when given: a writable float16 array of as many
+    # elements, which may share its bytes with `bits`. One native loop, the interpreter's lock released once per call,
+    # no temporary for contiguous arrays
 ```
 
 ### `nbxtensor.dtype.itemsize`

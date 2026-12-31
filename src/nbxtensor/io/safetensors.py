@@ -27,7 +27,7 @@ from nbxtensor.dtype.nbx_dtype import DType, parse_dtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.itemsize import FP16_MAX, itemsize
 from nbxtensor.dtype.convert import (bf16_abs_max, bf16_bits_to_f16, bf16_bits_to_f32, f32_to_bf16_bits,
-                                     _BF16_TO_F16_TABLE_BYTES, _bf16_to_f16_workspace, _f32_to_bf16_workspace)
+                                     _f32_to_bf16_workspace)
 from nbxtensor.shape import contiguous_strides, numel
 from nbxtensor.memory.memory_pool import ComponentArena, HostPinnedArena, WeightArenas
 
@@ -231,8 +231,8 @@ def read_bytes(fd: int, offset: int, nbytes: int, io, out: Optional[np.ndarray] 
     return buf
 
 
-#: The fewest stored bytes a conversion hands one thread. A conversion holds the interpreter's lock between numpy calls:
-#: parts of a few tens of KB make the threads wait for each other. A load of 3 MB bfloat16 weights held as float16, 8
+#: The fewest stored bytes a conversion hands one thread. A numpy conversion holds the interpreter's lock between its
+#: calls: parts of a few tens of KB make the threads wait for each other. A load of 3 MB bfloat16 weights held as float16, 8
 #: threads, Xeon Gold 80 cores, parts of 512 KiB / 1 / 2 / 3 MiB: 1.95 / 2.05 / 2.37 / 2.31 GB/s.
 _CONVERT_PART = 2 << 20
 #: The most threads that convert at once, whatever the processors: past it the same lock takes the gain back. 3 MB
@@ -320,12 +320,10 @@ def _converter(stored: DType, held: DType):
 
 def _part_workspace(stored: DType, held: DType, elements: int) -> int:
     """The temporary host bytes one part of `elements` elements holds while `_converter(stored, held)` converts it
-    (source and destination apart): bfloat16 -> float16 its index buffer, bfloat16 -> float32 the widened `uint32` copy,
-    a float -> bfloat16 the float32 copy of a source that is not float32 and the rounding's two step buffers; numpy's
-    cast holds none."""
+    (source and destination apart): bfloat16 -> float32 the widened `uint32` copy, a float -> bfloat16 the float32 copy
+    of a source that is not float32 and the rounding's two step buffers; bfloat16 -> float16 (native) and numpy's cast
+    hold none."""
     bf16 = DType.bfloat16
-    if stored == bf16 and held == DType.float16:
-        return _bf16_to_f16_workspace(elements)
     if stored == bf16 and held == DType.float32:
         return elements * np.dtype(np.uint32).itemsize
     if held == bf16:
@@ -350,7 +348,7 @@ def _dtype_named(dtype, role: str) -> DType:
 def convert_workspace_bytes(stored, held, nbytes: int, *, workers: Optional[int] = None) -> int:
     """The host bytes `convert_into` holds, beyond the source and the destination, to convert one weight of `nbytes`
     stored bytes from `stored` to `held` (DType members or canonical names): every part's own temporaries at once, as
-    `_convert_together` runs them side by side, and the 128 KiB bfloat16 -> float16 lookup table (cached once made).
+    `_convert_together` runs them side by side. bfloat16 -> float16 holds none.
     `workers`: the threads the conversion is given (`io[0]`); None, the loader's own (`io.direct._convert_workers`),
     one when a single core leaves the loader no pool. 0 for no byte or a weight held as stored. A pair `convert_into`
     refuses, a negative size or one that is not whole elements of `stored` is refused by name (ValueError)."""
@@ -377,10 +375,7 @@ def convert_workspace_bytes(stored, held, nbytes: int, *, workers: Optional[int]
     size = nbytes // width
     step = _part_elements(size, nbytes, threads)
     parts = [min(step, size - a) for a in range(0, size, step)]
-    total = sum(_part_workspace(stored, held, n) for n in parts)
-    if stored == DType.bfloat16 and held == DType.float16:
-        total += _BF16_TO_F16_TABLE_BYTES
-    return total
+    return sum(_part_workspace(stored, held, n) for n in parts)
 
 
 def _conversion(raw, stored: DType, held: DType, out: np.ndarray):

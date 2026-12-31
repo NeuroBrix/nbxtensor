@@ -420,6 +420,7 @@
   "FInfo",
   "DType",
   "Policy",
+  "bf16_bits_to_f16",
   "binary_result",
   "canonical_name",
   "compute",
