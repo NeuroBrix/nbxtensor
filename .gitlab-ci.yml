@@ -110,18 +110,22 @@ wheel-macos-arm64:
     - source .venv-gl/bin/activate
     - python -m pip install --upgrade pip maturin numpy pyyaml
     - export MACOSX_DEPLOYMENT_TARGET="11.0"
-    - export RUSTFLAGS="--remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
+    - PY_LIBDIR="$(python -c 'import sys, pathlib; print(pathlib.Path(sys.base_prefix) / "lib")')"
+    - export DYLD_LIBRARY_PATH="${PY_LIBDIR}:${DYLD_LIBRARY_PATH:-}"
+    - export RUSTFLAGS="-L ${PY_LIBDIR} --remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
     - cargo test --manifest-path native/Cargo.toml --release
+    - export RUSTFLAGS="--remap-path-prefix=${CI_PROJECT_DIR}=/build --remap-path-prefix=${HOME}=/builder"
     - maturin build --release --out dist -i "$(which python)"
     - python -m pip install --no-deps dist/*.whl
     - |
-      python - "$CI_PROJECT_DIR" <<'PY'
+      (cd "${TMPDIR:-/tmp}" && python - "$CI_PROJECT_DIR" <<'PY'
       import pathlib, sys
       from nbxtensor._native_loader import load_native, native_source_fingerprint
       carried, source = load_native().SOURCE_FINGERPRINT, native_source_fingerprint(pathlib.Path(sys.argv[1], "native"))
       print("module", carried, "source", source)
       sys.exit(carried != source)
       PY
+      )
     - rm -rf .venv-gl
   artifacts:
     paths:
