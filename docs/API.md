@@ -937,7 +937,9 @@ class DType(IntEnum)
     int8 = 4; int16 = 5; int32 = 6; int64 = 7; uint8 = 8; bool_ = 9
     complex64 = 10; complex128 = 11
 def parse_dtype(d) -> "DType"
-    # Parse dtype from string or DType.
+    # The library dtype `d` names: a DType, a Triton dtype, a numpy dtype or type (np.float16), a safetensors header
+    # code ("BF16", "F16", "I64", "BOOL"), a table name or alias ("float16", "half", "torch.bfloat16").
+    # None raises TypeError, an unknown spelling ValueError (both also KeyError, for callers that catch that).
 def dtype_size(dtype: "DType") -> "int"
     # The bytes one element of `dtype` takes (the dtype table's width).
 def finfo(dtype: "Any") -> "FInfo"
@@ -1289,7 +1291,7 @@ def device_label(index=None) -> str
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
-load_to_pinned_host, held_form, place_in_arena, place_held, convert_into, convert_workspace_bytes
+load_to_pinned_host, held_form, place_in_arena, place_held, place_host_tensors, convert_into, convert_workspace_bytes
 read_safetensors, ShardLayout, coalesce, read_bound, convert_read_bound, direct_storage_status
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
@@ -2941,7 +2943,21 @@ def load_to_pinned_host(raw: bytes, shape: tuple, source_dtype: DType, target_dt
     # safetensors raw bytes decoded into a pinned-host Tensor
 def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: DType, krsc: bool,
                    arena: ComponentArena, target_dev: int, io) -> Tensor
-    # one safetensors tensor's raw bytes placed in a component's device arena at its target dtype
+    # one safetensors tensor's raw bytes placed in a component's device arena at its target dtype; both dtypes
+    # take any spelling parse_dtype reads (DType, a Triton dtype, "BF16", np.float16); 0 bytes take no arena room
+def place_host_tensors(tensors: Mapping[str, Tensor], device_idx: int, targets: Mapping[str, Any],
+                       krsc: Optional[Set[str]] = None, io=None) -> Dict[str, Tensor]
+    # host tensors (page-locked or pageable, read from an SSD or held in RAM) placed on a device with no host copy:
+    # each tensor's own memory is read in place (a strided one read once in its row-major order) and placed by
+    # place_in_arena at its target dtype in one weight arena; the same bytes a disk load of those tensors places.
+    # `io` (workers, pool) splits a large host conversion across the application's pool, as the disk load does.
+    # Call it when an application holds weights as host Tensors and wants them on a card. Returns
+    # {key: device Tensor, '_arenas': {device: arena}}; keep the arenas alive while the tensors are used.
+    # A value that is not a host Tensor, a key with no target or a dtype with no safetensors code is refused by name.
+    #   from nbxtensor import Tensor
+    #   from nbxtensor.io import place_host_tensors
+    #   host = {"w": Tensor.from_numpy(np.ones((4, 8), np.float16), device="cpu")}
+    #   placed = place_host_tensors(host, 0, {"w": "BF16"})     # placed["w"]: a (4, 8) bfloat16 tensor on device 0
 def load_into_arenas(path, header: dict, data_offset: int, *, reader, arenas: WeightArenas, held_dtype,
                      devices: Mapping[str, int], default_device: int, chunk_bytes: int, slots: int,
                      host_keys=frozenset(), only=None, krsc=None, keep=None, weights=None) -> Dict[str, Tensor]
@@ -3340,7 +3356,7 @@ names the library does not have today.
 | `.to(*args, **kwargs)`: a dtype, a device or a tensor; it brings the tensor to the device it names or refuses the name | `src/nbxtensor/tensor.py` `to` | `astype`, `to_device` |
 | `.dtype` returns a `triton.language` dtype | `src/nbxtensor/tensor.py` `dtype` | `DType`; Triton dtype derived inside the launcher |
 | `.device` returns the tensor itself | `src/nbxtensor/tensor.py` `device` | `Device` |
-| `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |
+| `parse_dtype(d)` takes any object through `str(d)`, `"torch."` stripped; numpy dtypes and safetensors codes read by the table | `src/nbxtensor/dtype/nbx_dtype.py` `parse_dtype` | `dtype(name: str)`; torch spellings normalised at the engine's graph boundary |
 | `canonical_name` accepts a torch dtype by its `__module__` | `src/nbxtensor/dtype/itemsize.py` `canonical_name` | the engine's mirror keeps it; the library takes `DType` or `str` |
 | `empty(shape, dtype=None, device='cuda')`: float32 and the current device by default | `src/nbxtensor/tensor.py` `empty` | dtype and device required |
 | capability dicts mutated by `set_backend_has_fp64` / `declare_backend_capability` | `src/nbxtensor/backend/capabilities.py` | frozen `Capabilities` |
