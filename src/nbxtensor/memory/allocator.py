@@ -1154,6 +1154,9 @@ class DeviceAllocator:
                         return ptr
                 if DeviceAllocator._pool_enabled:
                     DeviceAllocator._pool_flush(dev)
+                    if DeviceAllocator._POOL.ranges.get(dev):
+                        # a large block it freed in the range keeps its chunks mapped: given back, what the growth needs
+                        DeviceAllocator._range_reclaim(dev, need=grown)
                 ret = DeviceAllocator._driver_malloc(ptr_obj, grown, dev)
 
         if ret != 0:

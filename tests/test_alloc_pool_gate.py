@@ -132,6 +132,8 @@ def _with_driver(monkeypatch):
     drv = _FakeDriver()
     monkeypatch.setattr(_nbx_runtime, "gpu_runtime", lambda: drv)
     monkeypatch.setattr(_nbx_runtime, "backend_table", lambda: {"malloc": "cudaMalloc", "free": "cudaFree"})
+    # the fake driver's ABI is CUDA's: a host with no card (no backend to name) reads it as one, never skips
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(DeviceAllocator, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DeviceAllocator, "_rung_limit_bytes", {0: None})
     return drv
@@ -430,3 +432,26 @@ def test_an_unpooled_request_after_an_idle_reclaim_still_goes_to_the_driver(monk
         assert DeviceAllocator._POOL.cached[dev] == 4 * MiB
         DeviceAllocator.free_device(got)
         assert drv.freed == [6 * MiB, 4 * MiB]          # handed straight back to the driver
+
+
+# Card-less range: the driver and the VMM are the expandable-range suite's fakes, the card the imposed rung.
+from test_the_large_class_grows_in_an_expandable_range import card  # noqa: E402,F401  (fixture)
+
+
+@pytest.mark.parametrize("nbytes, pooled", [(MiB // 2, True), (10 * MiB, False)], ids=["small", "unpooled"])
+def test_a_range_block_an_idle_reclaim_frees_gives_its_chunks_back_before_the_driver_is_asked_again(card, nbytes, pooled,
+                                                                                                      monkeypatch):
+    """On a 20 MiB card an idle holder keeps a 20 MiB block of the range: a small request (its own 2 MiB segment) and
+    a weight arena (`pooled=False`) are refused, the reclaim frees the block and its chunks, still mapped, are given
+    back before the driver is asked again. Red before: the free block kept its 10 chunks mapped and the second malloc
+    was refused under the rung."""
+    import nbxtensor.backend.runtime as _nbx_runtime
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "cuda")   # the fakes' ABI, on a host with no card too
+    DeviceAllocator._rung_limit_bytes[0] = 20 * MiB
+    x = DeviceAllocator.alloc_device(20 * MiB)
+    assert DeviceAllocator._POOL.ranges.get(0) and len(card.mapped) == 10
+    with _OnlyReclaimer(_idle_holding([x])):
+        got = DeviceAllocator.alloc_device(nbytes, pooled=pooled)
+    assert got is not None and got != x
+    assert DeviceAllocator._cuda_live_bytes[0] <= 20 * MiB
+    assert len(card.mapped) < 10, "the freed range block kept its chunks mapped"
