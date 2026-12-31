@@ -2951,6 +2951,13 @@ def place_host_tensors(tensors: Mapping[str, Tensor], device_idx: int, targets: 
     # each tensor's own memory is read in place (a strided one read once in its row-major order) and placed by
     # place_in_arena at its target dtype in one weight arena; the same bytes a disk load of those tensors places.
     # `io` (workers, pool) splits a large host conversion across the application's pool, as the disk load does.
+    # Details: the bytes are read through Tensor.bits().host_view() (a numpy view of the tensor's own memory, no
+    # copy when contiguous); the stored dtype is the tensor's Tensor.nbx_dtype, never its kernel dtype Tensor.dtype
+    # (a complex64 tensor's kernel dtype is float32); a target takes any spelling parse_dtype reads (a DType, its
+    # name or table name, an alias, a safetensors code such as "BF16", a numpy dtype or type, a Triton dtype); a
+    # bf16 tensor placed at f16 is copied as bf16 and widened on the card (half_in_place), any other change of dtype
+    # is converted on the host; a key in `krsc` is laid out channels-innermost (host_weight_layout); a 0-element
+    # tensor takes no arena room.
     # Call it when an application holds weights as host Tensors and wants them on a card. Returns
     # {key: device Tensor, '_arenas': {device: arena}}; keep the arenas alive while the tensors are used.
     # A value that is not a host Tensor, a key with no target or a dtype with no safetensors code is refused by name.

@@ -403,6 +403,22 @@ placed = place_host_tensors(host, 0, {"w": "F32"})      # {key: device tensor, '
 assert (placed["w"].numpy() == np.arange(32, dtype=np.float32).reshape(4, 8)).all()
 ```
 
+A host tensor is read at its library dtype (`Tensor.nbx_dtype`), and a dtype the stored format has no code for is
+refused by name before any card is touched:
+
+```python
+import numpy as np
+from nbxtensor import Tensor
+from nbxtensor.io import place_host_tensors
+
+z = {"z": Tensor.from_numpy(np.ones(4, np.complex64), device="cpu")}
+try:
+    place_host_tensors(z, 0, {"z": "F32"})
+    raise AssertionError("a complex64 host tensor was placed")
+except ValueError as refusal:
+    assert "'z'" in str(refusal) and "complex64" in str(refusal)
+```
+
 ## What the library reads by itself, and what you may set
 
 The library measures the facts of the machine it runs on and has a default for every setting, so `import nbxtensor`
