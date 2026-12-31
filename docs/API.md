@@ -1283,7 +1283,7 @@ def device_label(index=None) -> str
 is_apple_silicon, cpu_backend_installed, prewarm_compiler, device_facts, device_files
 # nbxtensor.io (batch 3)
 ShardMaps, advise_no_cache, can_drop_pages, SF_DTYPE_INFO, mapped_view, fp16_range_scan
-load_to_pinned_host, held_form, place_in_arena, place_held, convert_into
+load_to_pinned_host, held_form, place_in_arena, place_held, convert_into, convert_workspace_bytes
 read_safetensors, ShardLayout, coalesce, read_bound, convert_read_bound, direct_storage_status
 # nbxtensor.tuning (batch 4)
 autotune_bucket, autotune_cache, autotune_harness, autotune_settings, launch_observer, declare_proof_cards, export_ew_proofs, kernel_qual
@@ -2910,6 +2910,14 @@ def convert_into(raw, stored: DType, held: DType, out: np.ndarray, io=None) -> n
     # the elements stored as `stored` in `raw` written into `out` (uint8, the held bytes) as `held`: the one host
     # conversion of every loader (bfloat16 -> float16 saturating at +-65504, a float -> bfloat16 to nearest even,
     # numpy's cast otherwise; another pair refused by name), a large weight split across the workers when `io` is given
+def convert_workspace_bytes(stored, held, nbytes: int, *, workers: Optional[int] = None) -> int
+    # the temporary host bytes `convert_into` holds, to the byte, while it converts `nbytes` stored as `stored` into
+    # `held` (source and destination apart): bfloat16 -> float16 its 128 KiB table and each part's index buffer,
+    # bfloat16 -> float32 4 bytes an element, a float -> bfloat16 the float32 copy of a source that is not float32
+    # and each part's two rounding step buffers, numpy's cast 0. The parts are the ones `convert_into` cuts for
+    # `workers` threads (at most 8, all held at once); None takes the loader's own count, one part on one core.
+    # stored == held or nbytes == 0 cost 0; dtypes by DType or name; a refused pair, a size that is not whole
+    # elements, a negative size or thread count is refused by name (ValueError)
 def read_bytes(fd: int, offset: int, nbytes: int, io, out=None) -> np.ndarray
     # nbytes of the file at offset, read by the loader's workers into one buffer, or into `out` (a writable
     # contiguous uint8 array of nbytes) when given (page-aligned spans, each read until full: preadv may return short),

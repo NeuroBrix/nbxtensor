@@ -330,3 +330,161 @@ def test_a_narrowing_into_a_shifted_part_of_its_own_bytes_reads_each_pattern_bef
     want = bf16_bits_to_f16(src.copy()).tobytes()
     bf16_bits_to_f16(src, out=dst)
     assert dst.tobytes() == want
+
+
+# --- the price of a conversion's temporaries (`nbxtensor.io.convert_workspace_bytes`) -----------------------------
+
+from nbxtensor import io as IO                                       # noqa: E402
+from nbxtensor.dtype.itemsize import itemsize                        # noqa: E402
+
+_PAIRS = [(DType.bfloat16, DType.float16), (DType.bfloat16, DType.float32), (DType.float16, DType.bfloat16),
+          (DType.float32, DType.bfloat16), (DType.float64, DType.bfloat16), (DType.float32, DType.float16),
+          (DType.float16, DType.float32), (DType.float64, DType.float32), (DType.int32, DType.int64),
+          (DType.int64, DType.int32), (DType.int8, DType.float32)]
+_TABLE = (1 << 16) * 2
+#: what tracemalloc counts beside numpy's buffers in one call (frames, views, the `range`): measured 0.8 to 3.2 KB
+_PY_SLACK = 8 << 10
+
+
+def _raw(stored, n):
+    return np.random.default_rng(3).integers(0, 256, n * itemsize(stored), dtype=np.uint8)
+
+
+def _peak(stored, held, n, io=None):
+    import tracemalloc
+    raw, out = _raw(stored, n), np.empty(n * itemsize(held), np.uint8)
+    with np.errstate(all="ignore"):
+        sf.convert_into(raw[:itemsize(stored)], stored, held, out[:itemsize(held)])     # numpy's casts set up once
+        tracemalloc.start()
+        try:
+            sf.convert_into(raw, stored, held, out, io)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+
+@pytest.mark.parametrize("n", [1, 1000, 300_000, (3 << 20) + 7])
+@pytest.mark.parametrize("stored,held", _PAIRS)
+def test_the_price_of_a_conversion_is_the_bytes_it_holds_in_one_thread(stored, held, n):
+    """One thread: the door's figure is what tracemalloc sees the conversion hold, to the Python bookkeeping (the
+    bfloat16 -> float16 table is counted by the door, already made here)."""
+    want = IO.convert_workspace_bytes(stored, held, n * itemsize(stored), workers=1)
+    table = _TABLE if (stored, held) == (DType.bfloat16, DType.float16) else 0
+    peak = _peak(stored, held, n)
+    assert want - table <= peak <= want - table + _PY_SLACK, (want, table, peak)
+
+
+def test_the_price_of_each_pair_by_its_rule():
+    """The figures of the card, pair by pair, for 1000 elements in one part."""
+    n, intp = 1000, np.dtype(np.intp).itemsize
+    price = lambda s, h: IO.convert_workspace_bytes(s, h, n * itemsize(s), workers=1)   # noqa: E731
+    assert price(DType.bfloat16, DType.float16) == _TABLE + n * intp
+    assert price(DType.bfloat16, DType.float32) == 4 * n
+    assert price(DType.float32, DType.bfloat16) == 5 * n
+    assert price(DType.float16, DType.bfloat16) == price(DType.float64, DType.bfloat16) == 4 * n + 5 * n
+    for s, h in [(DType.float32, DType.float16), (DType.int32, DType.int64), (DType.int8, DType.float32)]:
+        assert price(s, h) == 0
+    big = 1 << 20                                                     # past one step: the step buffers stay one step
+    assert IO.convert_workspace_bytes(DType.float32, DType.bfloat16, 4 * big, workers=1) == 5 * (1 << 18)
+    assert IO.convert_workspace_bytes(DType.bfloat16, DType.float16, 2 * big, workers=1) == _TABLE + (1 << 16) * intp
+
+
+def test_no_byte_and_a_weight_held_as_stored_cost_nothing():
+    for s, h in _PAIRS:
+        assert IO.convert_workspace_bytes(s, h, 0) == 0
+    assert IO.convert_workspace_bytes(DType.bfloat16, DType.bfloat16, 1 << 30) == 0
+    assert IO.convert_workspace_bytes("bool", "bool", 64) == 0
+
+
+def test_names_are_the_dtypes_they_name():
+    assert (IO.convert_workspace_bytes("bfloat16", "float16", 4096, workers=1)
+            == IO.convert_workspace_bytes(DType.bfloat16, DType.float16, 4096, workers=1))
+
+
+@pytest.mark.parametrize("args", [
+    (DType.bfloat16, DType.int8, 64), (DType.int8, DType.bfloat16, 64), (DType.bool_, DType.bfloat16, 64),
+    (DType.bfloat16, DType.float16, -2), (DType.bfloat16, DType.float16, 3), (DType.float32, DType.bfloat16, 6),
+    ("no-such-dtype", DType.float16, 4), (DType.bfloat16, 7, 4), (DType.bfloat16, DType.float16, 4.0),
+])
+def test_what_the_conversion_refuses_the_price_refuses_by_name(args):
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        IO.convert_workspace_bytes(*args, workers=1)
+
+
+@pytest.mark.parametrize("workers", [0, -1, True, 2.0])
+def test_a_thread_count_that_is_none_is_refused(workers):
+    with pytest.raises(ValueError, match="workers"):
+        IO.convert_workspace_bytes(DType.bfloat16, DType.float16, 4096, workers=workers)
+
+
+def test_a_small_weight_is_one_part_whatever_the_threads():
+    nbytes = (2 << 20) * 2 - 2                                        # under two parts: one part, in the calling thread
+    one = IO.convert_workspace_bytes(DType.bfloat16, DType.float32, nbytes, workers=1)
+    assert one == 2 * nbytes
+    for w in (2, 8, 80):
+        assert IO.convert_workspace_bytes(DType.bfloat16, DType.float32, nbytes, workers=w) == one
+
+
+def _parts_handed_out(stored, held, nbytes, workers):
+    """The stored bytes of each part `convert_into` really hands its workers (the loader's executor, counted)."""
+    raw, out = _raw(stored, nbytes // itemsize(stored)), np.empty(nbytes // itemsize(stored) * itemsize(held), np.uint8)
+    with ThreadPoolExecutor(workers) as pool, np.errstate(all="ignore"):
+        counted = _Counting(pool)
+        sf.convert_into(raw, stored, held, out, (workers, counted))
+    return counted.parts
+
+
+@pytest.mark.parametrize("workers,parts", [(2, 2), (3, 3), (8, 8), (80, 8)])
+@pytest.mark.parametrize("stored,held", [(DType.bfloat16, DType.float16), (DType.bfloat16, DType.float32),
+                                         (DType.float16, DType.bfloat16), (DType.float32, DType.bfloat16)])
+def test_a_large_weight_costs_every_part_at_once_never_more_than_eight(stored, held, workers, parts):
+    """24 MiB: as many parts as threads, at most 8, all held at once; the parts priced are the parts handed out."""
+    nbytes = 24 << 20
+    handed = _parts_handed_out(stored, held, nbytes, workers)
+    assert len(handed) == parts
+    one = lambda b: IO.convert_workspace_bytes(stored, held, b, workers=1)              # noqa: E731
+    table = _TABLE if (stored, held) == (DType.bfloat16, DType.float16) else 0
+    want = sum(one(b) - table for b in handed) + table
+    assert IO.convert_workspace_bytes(stored, held, nbytes, workers=workers) == want
+    if (stored, held) == (DType.bfloat16, DType.float32):
+        assert want == one(nbytes)       # a whole float32 per element: cutting changes nothing
+    else:
+        assert want > one(nbytes)        # each part holds its own step's buffers at the same time
+
+
+def test_the_threaded_peak_never_passes_the_price():
+    """8 threads over 24 MiB bfloat16 -> float32: what tracemalloc sees is at most the price (all parts at once), and
+    more than one part's."""
+    stored, held, nbytes = DType.bfloat16, DType.float32, 24 << 20
+    want = IO.convert_workspace_bytes(stored, held, nbytes, workers=8)
+    with ThreadPoolExecutor(8) as pool:
+        peak = _peak(stored, held, nbytes // 2, (8, pool))
+    assert want // 8 < peak <= want + 8 * _PY_SLACK, (want, peak)
+
+
+def test_one_core_is_one_part_as_the_loader_runs_it(monkeypatch):
+    """None: the loader's own threads (`direct._convert_workers`); one core leaves it no pool, so one part."""
+    monkeypatch.setattr(direct, "_convert_workers", lambda: 1)
+    with direct._convert_pool(True) as io:
+        assert io is None
+    nbytes, pair = 24 << 20, (DType.bfloat16, DType.float16)      # a pair whose price depends on the parts
+    one_core = IO.convert_workspace_bytes(*pair, nbytes)
+    assert one_core == IO.convert_workspace_bytes(*pair, nbytes, workers=1)
+    assert _parts_handed_out(*pair, nbytes, 1) == []                # nothing handed out: one part, in the caller
+    monkeypatch.setattr(direct, "_convert_workers", lambda: 8)
+    eight = IO.convert_workspace_bytes(*pair, nbytes)
+    assert eight == IO.convert_workspace_bytes(*pair, nbytes, workers=8) > one_core
+
+
+def test_the_rounding_to_bfloat16_reuses_its_step_buffers_and_keeps_every_nan_quiet():
+    from nbxtensor.dtype import convert
+    n = 2 * convert._STEP + 5
+    a = np.random.default_rng(5).standard_normal(n).astype(np.float32)
+    a[[0, convert._STEP - 1, convert._STEP, n - 1]] = np.nan
+    a[3] = -np.nan
+    u = a.view(np.uint32).astype(np.uint64)
+    want = (((u + 0x7FFF + ((u >> 16) & 1)) >> 16) & 0xFFFF).astype(np.uint16)
+    want[np.isnan(a)] = 0x7FC0
+    assert convert.f32_to_bf16_bits(a).tobytes() == want.tobytes()
+    out = np.full(n, 1, np.uint16)
+    assert convert.f32_to_bf16_bits(a, out=out) is out and out.tobytes() == want.tobytes()
