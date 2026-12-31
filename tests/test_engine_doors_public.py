@@ -35,7 +35,8 @@ def test_engine_needed_public_doors_present_and_documented():
         assert name in T.__all__
         assert inspect.getdoc(getattr(T, name))
 
-    for name in ("pool_hidden", "gated_delta_rule", "group_norm_statistics", "group_norm_apply"):
+    for name in ("pool_hidden", "gated_delta_rule", "group_norm_statistics", "group_norm_partial_sums",
+                 "group_norm_from_sums", "group_norm_apply"):
         assert name in nn.functional.__all__
         assert inspect.getdoc(getattr(nn.functional, name))
 

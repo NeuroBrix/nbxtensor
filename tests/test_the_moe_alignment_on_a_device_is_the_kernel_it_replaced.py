@@ -61,7 +61,7 @@ def _new(ids, bs, E):
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.tensor import Tensor
-    out = moe_align_block_size(Tensor.from_numpy(ids).to(device="cuda:0"), bs, E, 0)
+    out = moe_align_block_size(Tensor.from_numpy(ids), bs, E, 0)
     DeviceAllocator.sync_device()
     return [np.asarray(t.numpy()).ravel() for t in out]
 
@@ -76,7 +76,7 @@ def _old(ids, bs, E):
     max_total, max_blocks = B.sizes(n, bs, E)
     e = lambda size: _nt.empty((size,), dtype=DType.int64, device="cuda:0")  # noqa: E731
     sids, eids, npad = e(max_total), e(max_blocks), e(1)
-    B.launch_before(Tensor.from_numpy(ids).to(device="cuda:0"), e(E), e(E), npad, sids, eids, n, max_total, bs,
+    B.launch_before(Tensor.from_numpy(ids), e(E), e(E), npad, sids, eids, n, max_total, bs,
                     BE, E, nb)
     DeviceAllocator.sync_device()
     return [np.asarray(t.numpy()).ravel() for t in (sids, eids, npad)]
@@ -102,7 +102,7 @@ def _ms(n, E=128, bs=16, reps=5):
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor._impl.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.tensor import Tensor
-    ids = Tensor.from_numpy(np.random.default_rng(n).integers(0, E, size=n).astype(np.int64)).to(device="cuda:0")
+    ids = Tensor.from_numpy(np.random.default_rng(n).integers(0, E, size=n).astype(np.int64))
     moe_align_block_size(ids, bs, E, 0)
     DeviceAllocator.sync_device()
     best = float("inf")

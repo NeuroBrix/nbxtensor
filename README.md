@@ -37,18 +37,18 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 ## Why nbxtensor
 
 - **No PyTorch.** nbxtensor never imports torch, not even optionally; its tests, kernels and NeuroBrix's models run in
-  an environment where torch is not installed. Importing DLPack capsules is available via
-  `nbxtensor.interop.dlpack.from_dlpack` (copying host memory onto the device); `Tensor.__dlpack__` export and
-  top-level `nbxtensor.from_dlpack` are planned.
+  an environment where torch is not installed. DLPack import is available via `nbxtensor.interop.from_dlpack`
+  (`nbxtensor.interop.dlpack.from_dlpack`), copying host memory onto the device (with strides and bfloat16 bit patterns
+  preserved) and wrapping CUDA/HIP device memory in place without importing torch.
 - **Runs wherever Triton runs.** The kernels are Triton; a device is described by a file of facts (tiles, shared
   memory, the matrix unit, the autotune ladders), never by code.
-- **Fast.** Faster than PyTorch on many models (in NeuroBrix's gate of 2026-11-05, the Triton engine on nbxtensor beat
-  the PyTorch engine on 18 of 49 models on a 16 GB V100 and 17 of 49 on a 32 GB one). Still running V100s? Triton leaves
-  their tensor cores idle (`tl.dot` compiles to FMA on sm_70); nbxtensor turns them back on with its own `mma.m8n8k4`
-  kernels (matrix products, convolutions, flash attention, the fused mixture-of-experts GEMM), chosen by the certificate
-  only where they measured faster - an 80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 ->
-  0.96 ms (DeepSeek, 20 tokens) and 7.24 -> 1.40 ms (Qwen3, 512 tokens), fp32 1 x 1 convolutions 1.26-1.95 times faster
-  (V100, the measures recorded in [the 0.0.1 changelog](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md#001---2026-11-05)).
+- **Fast.** Faster than NeuroBrix's own PyTorch branch on measured workloads, powered by hardware-certified Triton
+  kernels and tuned launch tables. Still running V100s? Triton leaves their tensor cores idle (`tl.dot` compiles to FMA
+  on sm_70); nbxtensor turns them back on with its own `mma.m8n8k4` kernels (matrix products, convolutions, flash
+  attention, the fused mixture-of-experts GEMM), chosen by the certificate only where they measured faster - an
+  80 x 4096 x 4096 fp16 product 0.404 -> 0.191 ms, the fused MoE prefill 2.49 -> 0.96 ms (DeepSeek, 20 tokens) and
+  7.24 -> 1.40 ms (Qwen3, 512 tokens), fp32 1 x 1 convolutions 1.26-1.95 times faster (V100, measured and recorded in
+  [the 0.0.1 changelog](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md#001---2026-11-05)).
 - **Lightweight.** nbxtensor itself is 1 MB; the whole install, Triton included, is about 1 GB - PyTorch's is 5.6 GB.
 - **Certified tuning.** Kernel settings are measured once per GPU class against a float64 oracle and shipped - no
   autotuning at run time for the shapes we cover. We are certifying every model we can, so you never have to autotune.
@@ -63,8 +63,8 @@ assert c.shape == (256, 128) and np.allclose(c.numpy().astype(np.float32), ref, 
 logic (tensors, devices, memory, arenas, copies, compute kernels, replay, the tensor side of the experts store) lives in
 nbxtensor, never in the engine. nbxtensor is a library with its own role: it replaces torch, and the engine is one of
 its users, like any other. The engine keeps policy: Prism, model families, flows, the CLI, serving, which expert sits in
-which slot and how many slots Prism grants. Every project of the ecosystem is separate (the engine, nbxtensor,
-NBXGrammar, NBX Code, the container builder, the hub), and a function is filed in the project it belongs to. Engine code
+which slot and how many slots Prism grants. Every project of the ecosystem is separate (NeuroBrix Engine, nbxtensor,
+nbxgrammar, NBX Code, NeuroBrix Studio, Model Hub), and a function is filed in the project it belongs to. Engine code
 that does tensor work is a defect as severe as a wrong answer: its fix ships at once, never held back to be grouped into
 a release. The PyTorch engine computes with torch, its own library; that is not a breach.
 
@@ -111,14 +111,25 @@ the keys (`pip install neurobrix`), with these commands (run as written on a cle
 
 **Links:** [API reference](https://github.com/NeuroBrix/nbxtensor/blob/main/docs/API.md) ·
 [release notes](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md) ·
-[NeuroBrix](https://github.com/NeuroBrix/neurobrix), the inference engine whose Triton engine is nbxtensor's first
-client; nbxtensor's source lives in its `nbxtensor/` directory and is exported here.
+[Website](https://neurobrix.org) ·
+[Model Hub (65 models)](https://neurobrix.org/models) ·
+[Documentation](https://docs.neurobrix.org) ·
+[`docs/guide/embedding.md`](https://github.com/NeuroBrix/neurobrix/blob/main/docs/guide/embedding.md) ·
+[`docs/reference/flags.md`](https://github.com/NeuroBrix/neurobrix/blob/main/docs/reference/flags.md) ·
+[NeuroBrix Engine](https://github.com/NeuroBrix/neurobrix) ·
+[nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) ·
+[NBX Code](https://github.com/NeuroBrix/nbx-code) ·
+[NeuroBrix Studio](https://github.com/NeuroBrix/neurobrix-studio)
+
+`nbxtensor` is a standalone repository (`NeuroBrix/nbxtensor`). Its primary client is
+[NeuroBrix Engine](https://github.com/NeuroBrix/neurobrix), whose Triton branch runs all 65 certified `.nbx` `v0.2`
+model containers through `nbxtensor`'s public API with zero PyTorch dependency.
 
 ## Status
 
 Every area below is in the library, and every public name is documented in [`docs/API.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/docs/API.md) (the list of
 undocumented names is empty and a test keeps it so). This README documents what is in the library TODAY; every example below is executed by
-`nbxtensor/tests/test_readme.py`, so an example that stops working fails a test. The target API is
+`tests/test_readme.py`, so an example that stops working fails a test. The target API is
 `docs/API.md`.
 
 | area | in the library | what it holds |
@@ -218,8 +229,8 @@ issue](https://github.com/NeuroBrix/nbxtensor/issues) with what your card does -
 
 **Plain data at the edges.** A dtype is named by its table name (`"float16"`, `"bfloat16"` …), a shape is a tuple of
 ints, strides are a tuple of ints counted in ELEMENTS (never bytes), a device is a kind and an index. Nothing in the
-API takes a duck-typed object or keeps state in a module global: the same API is meant to be implemented later by a
-Rust core.
+API takes a duck-typed object or keeps state in a module global, keeping the boundary clean for the native Rust
+micro-core (`_nbxtensor_native`).
 
 **One table.** Every width, safetensors code, launch-key spelling and kind of a dtype is one entry of `dtypes.yml`.
 A name the table does not carry is refused by name; no width is ever guessed.
@@ -319,7 +330,7 @@ assert built_output_is_complex({"output_dtypes": ["complex64"]})   # read from t
 
 Type promotion follows the [Array API standard](https://data-apis.org/array-api/draft/API_specification/type_promotion.html),
 and a Python scalar is weak (it takes the array's dtype), as the standard and NumPy's NEP 50 say. Measured by
-`nbxtensor/tests/test_array_api_promotion.py`: the standard's promotion tables, 120 of 120 pairs of the dtypes the
+`tests/test_array_api_promotion.py`: the standard's promotion tables, 120 of 120 pairs of the dtypes the
 library holds, in both operand orders, and the order-independence of the result over three operands; its scalar rules.
 
 What the standard leaves open, decided once:
@@ -426,7 +437,7 @@ memory.set_limit(8 << 30)        # behave as a card of 8 GiB on every device
 memory.set_limit(None)           # the physical card again
 ```
 
-Some services are still passed through `nbxtensor.host` while the boundary is cleaned before 0.0.1 (the device
+Some services are still passed through `nbxtensor.host` while the boundary is cleaned (the device
 description, the operand decisions of the matrix unit and attention, and where a backend build may live).
 `docs/API.md` section 11 lists each one, its fate (generic in the library, or back in the application) and
 its state.
@@ -509,9 +520,11 @@ Original notices are kept everywhere; none is removed or shortened.
 
 ## Exchange with other libraries: DLPack
 
-`nbxtensor.interop.dlpack.from_dlpack` imports DLPack capsules by copying host memory onto the device; nbxtensor never
-imports torch. `Tensor.__dlpack__` / `__dlpack_device__` export and top-level `nbxtensor.from_dlpack` are planned with the
-tensor class (API.md §4).
+`nbxtensor.interop.from_dlpack` (`nbxtensor.interop.dlpack.from_dlpack`) imports any object exposing `__dlpack__()`
+without importing torch or the producer: host memory (`kDLCPU`, `kDLCUDAHost`) is copied onto the target device with
+its strides and bfloat16 bit patterns preserved, and the backend's own device memory (`kDLCUDA` on CUDA, `kDLROCM` on
+HIP) is wrapped in place (zero-copy when C-contiguous, or made contiguous on the device when strided), keeping the
+producer's memory alive for the lifetime of the tensor.
 
 ## Scope
 
@@ -523,13 +536,12 @@ tensor class (API.md §4).
 
 Published versions are consecutive, with no alpha or beta label: a publication increments the number, and the fixes
 landed between two publications are grouped under the next one ([`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md)
-says what each version changed). The rewrite of the core in Rust will be **2.0.0**. `nbxtensor.__version__` is the
-installed version.
+says what each version changed). `nbxtensor.__version__` is the installed version.
 
 ## License
 
 Apache 2.0.
 
-© 2025–2026 Hocine Benkelaya. nbxtensor (part of the NeuroBrix AI ecosystem) released under the Apache License 2.0.
+© 2025–2026 Hocine Benkelaya. NeuroBrix open-source components released under the Apache License 2.0; NeuroBrix Studio under the NeuroBrix Studio Source-Available License 1.0.
 
 Developed by Hocine Benkelaya · Supported and funded by [Neural Network Holding Ltd](https://neuralnetworkholding.com) · Commercial distribution by [WizWorks OÜ](https://wizworks.io).

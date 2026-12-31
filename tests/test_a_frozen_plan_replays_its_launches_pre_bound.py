@@ -70,7 +70,7 @@ def test_a_bound_replay_computes_on_the_live_contents_and_looks_nothing_up(monke
     from nbxtensor.backend.metal_device import runtime
     rng = np.random.default_rng(0)
     a0, b0 = rng.standard_normal(4096).astype(np.float32), rng.standard_normal(4096).astype(np.float32)
-    a, b = Tensor.from_numpy(a0).to("cuda:0"), Tensor.from_numpy(b0).to("cuda:0")
+    a, b = Tensor.from_numpy(a0), Tensor.from_numpy(b0)
     out = {}
     records, _slab = _record(lambda: out.setdefault("d", EW.mul(EW.add(a, b), a)))
     actions = [FP._bound(t, r) for t, r in records]

@@ -2,6 +2,7 @@
 """A tensor's `device` is a `nbxtensor.Device`: the card its memory is on, by the backend in force and the
 allocator's index, or the host. It used to return the tensor itself, whose `index` was 0 on every card. Each act has
 one name: the old movers and readers are gone, and `to_device` refuses what is not a device of this backend."""
+import numpy as np
 import pytest
 
 from nbxtensor.device import Device
@@ -44,3 +45,10 @@ def test_to_device_refuses_what_is_not_a_device_of_this_backend(where, says, mon
     t = _on("cuda", 0, monkeypatch)
     with pytest.raises(DeviceNotNamed, match=says):
         t.to_device(where)
+
+
+def test_a_tensor_prints_the_device_it_is_on(needs_device):
+    """Its text said `device=cuda` on every backend, and no index."""
+    from nbxtensor.backend.runtime import gpu_backend
+    t = Tensor.from_numpy(np.zeros(2, np.float32))
+    assert f"device={t.device}," in repr(t) and str(t.device).startswith(gpu_backend())

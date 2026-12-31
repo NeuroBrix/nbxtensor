@@ -76,6 +76,17 @@ def _ptr_cache_put(fp: int, tables):
         evicted.release_pins()
 
 
+def _cached_table_tensors() -> list:
+    """The address tables alive in the cache: a kernel reads them, no caller passes them."""
+    out = []
+    for tables in _ptr_cache.values():
+        for by_device in (tables.gate_ptrs, tables.up_ptrs, tables.down_ptrs):
+            out.extend(by_device.values())
+        for by_device in tables.q_tables.values():
+            out.extend(t for scales, qmins, *_strides in by_device.values() for t in (scales, qmins))
+    return out
+
+
 def release_pinned_tables() -> int:
     """Drop every cached table that PINS (Metal), releasing its pins; returns how many. Called at the unload
     boundary (`MemoryManager.unload_weights`), after the devices were synchronised.

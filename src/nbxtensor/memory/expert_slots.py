@@ -372,7 +372,7 @@ class ExpertSlotStore:
         for s in src:
             DA.bind_mapped(s.data_ptr(), s.nbytes())
             dev.append(Tensor.from_raw(s.data_ptr(), tuple(s.shape), s.nbx_dtype, "cuda", owns_data=False,
-                                          device_idx=self.device_idx, base=s))
+                                          device_idx=self.device_idx, base=s, is_view=True))
         return tuple(dev)
 
     def _evict_bound(self, keep) -> None:

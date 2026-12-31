@@ -1262,12 +1262,15 @@ def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
     set_device(mat)
     from nbxtensor._impl.ops._configs import certified_config
     from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel, gemv_rows_kernel
+    from nbxtensor.ops.launch_observer import launch_observer
     probe = (mat, vecs[0], out[0], N, K, _bucket_of("N", N), _bucket_of("K", K),
              mat.stride(0), mat.stride(1), vecs.stride(1), out.stride(1))
     cfg = certified_config(gemv_vec_kernel, probe, {})
     if cfg is None:
         mv_wrapper(mat, vecs[0], out=out[0], contract_half=contract_half)    # the GEMV sweeps its key (row 0, as at one row) and keeps it
         cfg = certified_config(gemv_vec_kernel, probe, {})
+        if cfg is None and launch_observer().active():
+            cfg = gemv_vec_kernel.configs[0]    # an observed run sweeps nothing: its key is recorded, any tile stands for the launch it does not make
         if cfg is None:
             raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={N}, K={K}) after its sweep; "
                                f"the rows kernel takes the GEMV's tile and has none to take")

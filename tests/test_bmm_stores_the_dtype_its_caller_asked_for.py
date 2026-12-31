@@ -61,7 +61,7 @@ def test_the_wrapper_stores_the_caller_half(no_native_bf16_under_the_contract):
     rng = np.random.default_rng(1963)
     a_np = rng.standard_normal((B, M, K)).astype(np.float16)
     b_np = rng.standard_normal((B, K, N)).astype(np.float16)
-    a, b = (Tensor.from_numpy(x).to(device="cuda:0") for x in (a_np, b_np))
+    a, b = (Tensor.from_numpy(x) for x in (a_np, b_np))
     c = W.bmm(a, b, contract_half=True)
     assert c.nbx_dtype == F16, c.nbx_dtype
     ref = np.matmul(a_np.astype(np.float64), b_np.astype(np.float64))

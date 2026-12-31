@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 import os
 import traceback
+from bisect import bisect_right
+from contextlib import contextmanager
 from typing import Dict, List, Optional, Tuple
 
 import nbxtensor.tensor as _nt
@@ -22,6 +24,7 @@ from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.pool import LARGE
 from nbxtensor.memory.slab import SlabAllocator, SlabInterceptor
 from nbxtensor.tensor import Tensor
+from nbxtensor.tuning import reset_run_caches
 
 __all__ = [
     "KERNEL", "MEMCPY", "MEMSET", "SETDEV", "SYNC", "BOUND", "H2D", "STATE", "plan_of", "drop_plan",
@@ -167,14 +170,7 @@ def drop_plan(plans: dict, sig) -> None:
     """Take the plan recorded under `sig` out of `plans` and give back what it holds: its slabs, its device graph."""
     plan = plan_of(plans.pop(sig, None))
     if plan is not None:
-        plan.slab.retire()   # deferred: frees once carved tensors die
-        for _o in (getattr(plan, "other_slabs", None) or {}).values():
-            _o.retire()      # the other cards' slabs (a held expert's card) go with it
-        if plan.graph is not None:
-            try:
-                plan.graph.destroy()
-            finally:
-                plan.graph = None
+        retire(plan)
 
 
 # where `signature` places the registered owners' contributions: two parts follow them (the fp16-safe flag, the
@@ -345,7 +341,7 @@ class FrozenPlan:
     __slots__ = ("records", "slab", "arena_snapshot", "frozen_inputs",
                  "launches", "actions", "output_slots", "scan_limit",
                  "graph", "graph_disabled", "extra_scan", "other_slabs", "_crosses", "scan_slots", "advances",
-                 "_bound", "_replays")
+                 "_bound", "_replays", "kept")
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  slab: SlabAllocator,
@@ -398,6 +394,9 @@ class FrozenPlan:
         self.graph = None
         self.graph_disabled = False
         self._replays = 0
+        # the persistent tensors the launches read by address, outside the slab and the arena (a causal bias): their
+        # caches empty between two requests, the plan replays after that. Given back by `retire`.
+        self.kept = _persistent_reads(records)
 
     def replay(self, arena) -> None:
         """Replay the plan over `arena` (an `nbxtensor.memory.arena.Arena`): the rebound inputs copied into the frozen
@@ -468,8 +467,8 @@ class FrozenPlan:
                     f"ZERO FALLBACK: replay boundary slot {slot}: {tuple(new.shape)}/{new.nbx_dtype} vs frozen "
                     f"{tuple(frozen.shape)}/{frozen.nbx_dtype} - the bucket signature should have caught this")
             _scan_copied += 1
-            DeviceAllocator.set_device(frozen._device_idx)
-            copy_into(frozen, new)
+            with _on_card_of(frozen):
+                copy_into(frozen, new)
         return _scan_copied
 
     def _dump_small_inputs(self, _scan_copied: int) -> None:
@@ -679,24 +678,47 @@ def _run_action(tag, rec) -> None:
 
 
 
+@contextmanager
+def _on_card_of(t: Tensor):
+    """The block's allocations, copies and launches on the card of `t`, the card that was current made so again after
+    it, for the runtime and for the launcher. A host tensor asks nothing of a driver."""
+    if t._device == "cpu":
+        yield
+        return
+    previous = DeviceAllocator.get_device()
+    if previous != t._device_idx:
+        DeviceAllocator.set_device(t._device_idx)
+        DeviceAllocator.ensure_launch_device(t._device_idx)
+    try:
+        yield
+    finally:
+        if DeviceAllocator.get_device() != previous:
+            DeviceAllocator.restore_device(previous)          # never a card this process had not selected
+            DeviceAllocator.ensure_launch_device(DeviceAllocator.get_device())
+
+
 def heap_copy(t: Tensor) -> Tensor:
     """A fresh heap tensor holding `t`'s LOGICAL values, contiguous. A graph output can be a view (a permute, a
     transpose): copying its storage bytes into a contiguous tensor of its shape scrambled it - Allegro-TI2V's encoder
     ends on a permute to frames-first, and every replayed tile of the I2V conditioning came back in the wrong order,
-    the video a mosaic of tiles (2026-11-04)."""
-    if t.is_contiguous():
-        fresh = _nt.empty_like(t)
-        DeviceAllocator.memcpy(fresh.data_ptr(), t.data_ptr(), t.nbytes(), 3)
-        return fresh
-    return t.contiguous()                          # a strided copy kernel: the values in their logical order
+    the video a mosaic of tiles (2026-11-04). On the device of `t`, its card's queue; the current card is unchanged."""
+    if t._device == "cpu":
+        return t.contiguous().clone()              # host memory: never an address handed to a device copy
+    with _on_card_of(t):
+        if t.is_contiguous():
+            fresh = _nt.empty_like(t)
+            DeviceAllocator.memcpy(fresh.data_ptr(), t.data_ptr(), t.nbytes(), 3)
+            return fresh
+        return t.contiguous()                      # a strided copy kernel: the values in their logical order
 
 
 def copy_into(frozen: Tensor, new: Tensor) -> None:
     """`new`'s values into the recorded `frozen` buffer, whatever either's layout (a view on either side is copied
-    element by element, the recorded layout kept)."""
+    element by element, the recorded layout kept) and wherever either lives (the host, another card: `copy_`)."""
     if new.is_same_memory(frozen):
         return        # another view object of the recorded elements (a weight's view rebuilt after a request's bind)
-    if new.is_contiguous() and frozen.is_contiguous():
+    if ("cpu" not in (new._device, frozen._device) and new._device_idx == frozen._device_idx
+            and new.is_contiguous() and frozen.is_contiguous()):
         DeviceAllocator.memcpy(frozen.data_ptr(), new.data_ptr(), frozen.nbytes(), 3)
     else:
         frozen.copy_(new)
@@ -729,6 +751,7 @@ def measure(run, device_idx) -> Tuple[int, Dict[int, int], int]:
         DeviceAllocator.return_to_driver(_dev)
     mapped_before = DeviceAllocator.pool_cached_bytes(_dev)
     STATE.open_measurement()
+    reset_run_caches()                       # as `record`: the measured run allocates what the recorded one will
     try:
         run()
     finally:
@@ -770,9 +793,27 @@ def slabs(slab_bytes: int, device_idx, others: Dict[int, int]) -> Tuple[SlabAllo
         raise
 
 
-def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator]):
+def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator], arena=None, input_slots: Tuple[int, ...] = ()):
     """Run `run()` recorded into `slab` (and `others`): (the actions, the exception it raised or None, why the
-    recording broke or None). Nothing of the recording state outlives the call."""
+    recording broke or None). Nothing of the recording state outlives the call. The per-run caches empty first: a table
+    a direct head widened dies with its run, the recording makes its own, in the slab, and the replay rewrites it.
+
+    With `arena` (an `nbxtensor.memory.arena.Arena`) and `input_slots`, the slots `run()` reads and is given (its
+    inputs, a segment's boundary): each holds a private copy, outside the slab, while `run()` is recorded, and still
+    holds it on return, a slot `run()` emptied included. The replay writes each step's values into the recorded
+    buffers: without the copy they are the caller's own (a row of a buffer it keeps was overwritten by every later
+    step), and a view kept that whole buffer alive as long as the plan. What `run()` writes into an input goes to the
+    copy. A recording that fails or breaks, or a copy that fails, leaves the caller's tensors in the arena."""
+    originals: Dict[int, Tensor] = {}
+    staged: Dict[int, Tensor] = {}
+    try:
+        if arena is not None:
+            _stage(arena, input_slots, originals, staged)
+    except BaseException as e:  # noqa: BLE001 - as a failure of `run()`: said, nothing recorded
+        _put(arena, originals)
+        staged.clear()
+        return [], e, None
+    reset_run_caches()
     STATE.recording = True
     arm_launch_recorder(True)
     STATE.records = []
@@ -791,22 +832,72 @@ def record(run, slab: SlabAllocator, others: Dict[int, SlabAllocator]):
         STATE.slabs = {}
         records = STATE.records
         STATE.records = []
+    if failed is not None or STATE.broken is not None:
+        _put(arena, originals)
+        staged.clear()                       # `failed` holds this frame by its traceback
+    else:
+        _put(arena, staged)
     return records, failed, STATE.broken
 
 
+def _stage(arena, slots, originals: Dict[int, Tensor], staged: Dict[int, Tensor]) -> None:
+    """A private copy of the tensor of each of `slots` put in its place, both noted by slot as they are made."""
+    for slot in slots:
+        t = arena[slot]
+        if slot in staged or not isinstance(t, Tensor):
+            continue
+        originals[slot] = t
+        arena[slot] = staged[slot] = heap_copy(t)
+
+
+def _put(arena, tensors: Dict[int, Tensor]) -> None:
+    for slot, t in tensors.items():
+        arena[slot] = t
+
+
 def retire(plan: "FrozenPlan") -> None:
-    """Release a plan's slabs and its captured graph (a plan rejected at its verify)."""
-    plan.slab.retire()
-    for _o in plan.other_slabs.values():
-        _o.retire()
-    if plan.graph is not None:
-        # The verify pass may have captured the replay graph -
-        # release exec/graph/staging/stream with the rejected
-        # plan (gardien 2026-08-17: the drop leaked them).
-        try:
-            plan.graph.destroy()
-        finally:
-            plan.graph = None
+    """Release what a plan holds: its slabs, its captured graph, the persistent tensors it kept, its frozen inputs and
+    the arena view it restored. A retired plan is not replayed."""
+    plan.slab.retire()                       # deferred: frees once carved tensors die
+    for _o in (getattr(plan, "other_slabs", None) or {}).values():
+        _o.retire()                          # the other cards' slabs (a held expert's card) go with it
+    try:
+        if plan.graph is not None:
+            plan.graph.destroy()             # exec, graph, staging and stream (a verify pass may have captured it)
+    finally:
+        plan.graph = None
+        plan.kept = ()                       # after the graph, whose launches read them
+        plan.arena_snapshot.clear()
+        plan.frozen_inputs.clear()
+
+
+def _persistent_reads(records) -> List[Tensor]:
+    """The persistent tensors (`launcher._persistent_tensors`) the recorded actions address, each allocation once. By
+    the allocation's extent: a launch may be handed an address inside it, and a broadcast view spans fewer bytes than
+    its shape says."""
+    from nbxtensor.backend.launcher import _persistent_tensors
+    roots = {int(r.storage_address()): r for r in (t.storage_root() for t in _persistent_tensors())}
+    if not roots:
+        return []
+    starts, read = sorted(roots), {}
+    for address in _addresses(records):
+        at = bisect_right(starts, address) - 1
+        if at >= 0 and address < starts[at] + roots[starts[at]].nbytes():
+            read[starts[at]] = roots[starts[at]]
+    return list(read.values())
+
+
+def _addresses(records) -> set:
+    """Every device address the launches and copies of `records` were given. A launch made by Triton's own
+    `CompiledKernel.run` names no kinds: its integers are all looked at."""
+    out = set()
+    for tag, rec in records:
+        if tag == KERNEL:
+            kinds = getattr(rec[0], "kinds", None)
+            out.update(v for i, v in enumerate(rec[5]) if type(v) is int and (kinds is None or kinds[i] == "ptr"))
+        elif tag == MEMCPY:
+            out.update(rec[:2])
+    return out
 
 
 def head_values(t: Tensor, nbytes: int = 64):

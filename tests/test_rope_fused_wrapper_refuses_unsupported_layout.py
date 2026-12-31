@@ -34,7 +34,7 @@ def _has_gpu() -> bool:
 
 
 def _dev(arr: np.ndarray) -> Tensor:
-    return Tensor.from_numpy(np.ascontiguousarray(arr)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _chain(x: Tensor, cos_4d: Tensor, sin_4d: Tensor) -> Tensor:

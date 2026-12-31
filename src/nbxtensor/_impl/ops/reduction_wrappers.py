@@ -278,6 +278,51 @@ def _argmax_tile() -> tuple:
 # REDUCTION WRAPPERS
 # ===========================================================================
 
+def reduced_axes(op, x, dim, empty_list_is_every_axis=True):
+    """The axes `dim` names (None, an int or a sequence of ints) as distinct positions in [0, x.ndim), in the order
+    given. An empty sequence is every axis, as `aten` reads it, except for `all` and `any`: no axis there."""
+    if dim is None or (isinstance(dim, (list, tuple)) and not dim and empty_list_is_every_axis):
+        return list(range(x.ndim))
+    axes = []
+    for d in dim if isinstance(dim, (list, tuple)) else (dim,):
+        if not -x.ndim <= d < x.ndim:
+            raise IndexError(f"{op}(): Dimension out of range (expected to be in range of [{-x.ndim}, {x.ndim - 1}], "
+                             f"but got {d})")
+        if d % x.ndim in axes:
+            raise RuntimeError(f"{op}(): dim {d % x.ndim} appears multiple times in the list of dims")
+        axes.append(d % x.ndim)
+    return axes
+
+
+def reduction_of_nothing(op, x, dim, keepdim, dtype, identity=None, *, empty_list_is_every_axis=True):
+    """The answer in `dtype` of the reduction `op` over a tensor `x` that holds no entry, on `x`'s device or the host.
+
+    No entry is read, so no reduction kernel is launched and no row length is divided by. Where an axis of size zero is
+    reduced each answer is the reduction of nothing: `identity`, or a refusal by name when `op` has none (`identity`
+    None: a largest entry, its index). Where only axes that hold something are reduced, the answer is itself empty."""
+    axes = reduced_axes(op, x, dim, empty_list_is_every_axis)
+    of_nothing = [d for d in axes if x.shape[d] == 0]
+    if identity is None and of_nothing:
+        if dim is None or isinstance(dim, (list, tuple)) and not dim:
+            raise (IndexError if op.startswith("arg") else RuntimeError)(
+                f"{op}(): Expected reduction dim to be specified for input.numel() == 0, a tensor of shape "
+                f"{tuple(x.shape)}: nothing has no {op}")
+        raise IndexError(f"{op}(): Expected reduction dim {of_nothing[0]} to have non-zero size.")
+    shape = [1 if d in axes else size for d, size in enumerate(x.shape) if keepdim or d not in axes]
+    out = _nt.empty(shape, dtype=dtype, device=x.device)
+    if out.numel() == 0:
+        return out
+    if identity != identity and not (out.is_floating_point() or out.is_complex()):
+        raise RuntimeError(f"{op}(): the {op} of nothing is not a number, which {dtype.name} does not hold; cast the "
+                           f"tensor to a floating dtype first")
+    return out.fill_(complex(identity, identity) if identity != identity and out.is_complex() else identity)
+
+
+def real_dtype_of(x):
+    """The dtype of a magnitude of `x`'s entries: `x`'s own, or the real half of a complex one."""
+    return {DType.complex64: DType.float32, DType.complex128: DType.float64}.get(x.nbx_dtype, x.nbx_dtype)
+
+
 def _reduce_over_dims(single_fn, x, dims, keepdim, **kw):
     """Reduce ``x`` over MULTIPLE dims via one single-dim reduction.
 
@@ -316,6 +361,8 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     if dtype is not None and x._dtype != dtype:
         x = x.to(dtype)
     _core._refuse_a_boolean("mean", x)
+    if x.numel() == 0:
+        return reduction_of_nothing("mean", x, dim, keepdim, x.nbx_dtype, float("nan"))
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(mean_wrapper, x, dim, keepdim)
     if dim is None:
@@ -355,6 +402,14 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     return output.to(x.nbx_dtype).view(shape)
 
 
+def _accumulated_dtype(x, asked=None):
+    """The dtype a sum or a product of `x` answers in: the one `asked`, else `x`'s own, whole numbers and booleans in
+    int64."""
+    if asked is not None:
+        return asked
+    return x.nbx_dtype if x.is_floating_point() or x.is_complex() else DType.int64
+
+
 def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
     """Sum reduction.
 
@@ -370,6 +425,8 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
     a single dim / 1-elem list keeps the fast path below unchanged.
     """
     dtype = _core._reduction_dtype("sum", dtype)
+    if x.numel() == 0:
+        return reduction_of_nothing("sum", x, dim, keepdim, _accumulated_dtype(x, dtype), 0)
     if dtype is not None and x._dtype != dtype:
         x = x.to(dtype)
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
@@ -425,6 +482,8 @@ def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
 
 def amax_wrapper(x, dim=None, keepdim=False) :
     """Max reduction (one dim, a 1-elem list, or an arbitrary list of dims)."""
+    if x.numel() == 0:
+        return reduction_of_nothing("amax", x, dim, keepdim, x.nbx_dtype)
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
         return _reduce_over_dims(amax_wrapper, x, dim, keepdim)
     if dim is None:
@@ -465,6 +524,8 @@ def amax_wrapper(x, dim=None, keepdim=False) :
 
 def argmax_wrapper(x, dim=None, keepdim=False) :
     """Argmax reduction. Wrapper from FlagGems."""
+    if x.numel() == 0:
+        return reduction_of_nothing("argmax", x, dim, keepdim, DType.int64)
     import math
     if dim is None:
         M = x.numel()
@@ -504,6 +565,8 @@ def argmax_wrapper(x, dim=None, keepdim=False) :
 
 def argmin_wrapper(x, dim=None, keepdim=False) :
     """Argmin reduction. Wrapper from FlagGems (adapted from argmax)."""
+    if x.numel() == 0:
+        return reduction_of_nothing("argmin", x, dim, keepdim, DType.int64)
     import math
     if dim is None:
         M = x.numel()
@@ -621,6 +684,8 @@ def all_wrapper(x, dim=None, keepdim=False) :
     """Test if all elements are non-zero. Two-pass global reduction."""
     if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
         return all_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
+    if x.numel() == 0:
+        return reduction_of_nothing("all", x, dim, keepdim, DType.bool_, True, empty_list_is_every_axis=False)
     import math
     if dim is None:
         x = x.contiguous()
@@ -659,6 +724,8 @@ def any_wrapper(x, dim=None, keepdim=False) :
     """Test if any element is non-zero. Two-pass global reduction."""
     if x._dtype == DType.uint8:                      # aten's one exception: over uint8 the answer is uint8
         return any_wrapper(x.to(DType.bool_), dim, keepdim).to(DType.uint8)
+    if x.numel() == 0:
+        return reduction_of_nothing("any", x, dim, keepdim, DType.bool_, False, empty_list_is_every_axis=False)
     import math
     if dim is None:
         x = x.contiguous()
@@ -702,6 +769,8 @@ def prod_wrapper(x, dim=None, keepdim=False, dtype=None) :
     whole numbers multiply in int64, as `aten::sum`'s."""
     import math
     dtype = _core._reduction_dtype("prod", dtype)
+    if x.numel() == 0:
+        return reduction_of_nothing("prod", x, dim, keepdim, _accumulated_dtype(x, dtype), 1)
     if dtype is None and not x.is_floating_point():
         dtype = DType.int64
     x = x if dtype is None or x.nbx_dtype == dtype else x.to(dtype)
@@ -759,6 +828,8 @@ def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     import math
     _core._refuse_a_boolean("std", x)
     dim, correction = _spread_over(dim, correction)
+    if x.numel() == 0:
+        return reduction_of_nothing("std", x, dim, keepdim, real_dtype_of(x), float("nan"))
     if dim is None:
         x = x.contiguous()
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
@@ -814,6 +885,8 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
     import math
     _core._refuse_a_boolean("var", x)
     dim, correction = _spread_over(dim, correction)
+    if x.numel() == 0:
+        return reduction_of_nothing("var", x, dim, keepdim, real_dtype_of(x), float("nan"))
     if dim is None:
         x = x.contiguous()
     if isinstance(dim, (list, tuple)) and len(dim) > 1:

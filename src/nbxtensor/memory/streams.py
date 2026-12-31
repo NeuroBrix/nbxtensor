@@ -220,9 +220,9 @@ def copy_async(
     dst_dev = getattr(dst, "_device", "cuda")
     if src_dev == "cpu" and dst_dev == "cpu":
         kind = 0  # H2H
-    elif src_dev == "cpu" and dst_dev == "cuda":
+    elif src_dev == "cpu":
         kind = 1  # H2D
-    elif src_dev == "cuda" and dst_dev == "cpu":
+    elif dst_dev == "cpu":
         kind = 2  # D2H
     else:
         kind = 3  # D2D
