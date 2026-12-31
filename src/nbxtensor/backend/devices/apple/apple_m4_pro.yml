@@ -285,8 +285,8 @@ autotune:
     # where one measurement differs from the next by 51 % on this chip (`loss_tolerance` of the engine's profile) and the
     # same width read twice by up to 17.6 %: steps of 8 lose 4 and 7 widths of 70, 13.4 % at worst, steps of 4 and a
     # quarter of an octave as many or more, so no step is lost beyond what a width loses to itself; 8 classes in place of
-    # 64. Above 8 192 (0.5 to 4 ms) steps of 8 192 to 65 536 lose what the rows they replace lose, one width at 63 488
-    # one way of the two (11.6 %) and none the other way; half an octave loses 7.
+    # 64. Above 8 192 (0.5 to 4 ms) steps of 8 192 to 65 536 lose what the rows they replace lose, three widths
+    # one way of the two (59 392, 61 440 and 63 488, up to 11.6 %) and none the other way; half an octave loses 7.
     W:
       - {up_to: 64, step: 8}
       - {up_to: 256, step: 16}
