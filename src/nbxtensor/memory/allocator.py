@@ -1036,6 +1036,23 @@ class DeviceAllocator:
         return i.malloc(DeviceAllocator.malloc_direct, nbytes, dev_idx, pooled)
 
     @staticmethod
+    def _pool_take(dev: int, nbytes: int) -> Optional[int]:
+        """A block of `nbytes` taken from the pool's free blocks on `dev` and recorded as held; None when none fits."""
+        ptr = DeviceAllocator._POOL.take(dev, nbytes)
+        if ptr is None:
+            return None
+        # alloc size: an exact-size hit reuses nbytes; a smallest fit recorded the bigger size in the pool's alloc_size.
+        actual = DeviceAllocator._POOL.alloc_size.get(ptr, nbytes)
+        DeviceAllocator._cuda_ptr_size[ptr] = actual
+        DeviceAllocator._cuda_ptr_device[ptr] = dev      # its segment's range stays registered
+        DeviceAllocator._cuda_ptr_epoch[ptr] = DeviceAllocator._alloc_epoch
+        if _MALLOC_TRACE_FILE is not None:
+            _record_malloc_site(ptr, actual, dev)
+        # No live-byte change: a pool block stays counted live for the lifetime of its segment (still allocated from
+        # the driver's point of view). Peak unchanged.
+        return ptr
+
+    @staticmethod
     def malloc_direct(nbytes: int, dev_idx: Optional[int] = None, pooled: bool = True) -> int:
         """Allocate GPU memory.
 
@@ -1087,19 +1104,8 @@ class DeviceAllocator:
 
         # Pool fast path
         if DeviceAllocator._pool_enabled and pooled:
-            ptr = DeviceAllocator._POOL.take(dev, nbytes)
+            ptr = DeviceAllocator._pool_take(dev, nbytes)
             if ptr is not None:
-                # alloc size: exact-size hit reuses nbytes; smallest-fit
-                # populated the pool's alloc_size with the bigger size.
-                actual = DeviceAllocator._POOL.alloc_size.get(ptr, nbytes)
-                DeviceAllocator._cuda_ptr_size[ptr] = actual
-                DeviceAllocator._cuda_ptr_device[ptr] = dev      # its segment's range stays registered
-                DeviceAllocator._cuda_ptr_epoch[ptr] = DeviceAllocator._alloc_epoch
-                if _MALLOC_TRACE_FILE is not None:
-                    _record_malloc_site(ptr, actual, dev)
-                # No live-byte change: pool blocks stay counted as live
-                # for the lifetime of the segment (pool == still allocated
-                # from the driver's POV). Peak unchanged.
                 return ptr
 
         # The device grows by what the pool asks for the request (`grow_size`: a small segment for a small request,
@@ -1136,9 +1142,16 @@ class DeviceAllocator:
 
         # Memory held idle outside the pool, released the same way (a recorded replay plan's slab between two runs of
         # its sequence, an idle proof worker's context), flushed, retried once under the same limits.
+        # What they free lands in the pool, and a block of a segment still partly in use survives the flush: one that
+        # fits is served at once - asking the driver for a new segment would leave the pool's take preferring that
+        # block to the new one (MiniCPM-o-4_5 duplex triton, 2026-12-31: `taken == p` failed in hift_stream).
         if ret != 0:
             DeviceAllocator.clear_last_error()   # a refused call must not poison the next one
             if DeviceAllocator.reclaim_idle(dev) > 0:
+                if DeviceAllocator._pool_enabled and pooled:
+                    ptr = DeviceAllocator._pool_take(dev, nbytes)
+                    if ptr is not None:
+                        return ptr
                 if DeviceAllocator._pool_enabled:
                     DeviceAllocator._pool_flush(dev)
                 ret = DeviceAllocator._driver_malloc(ptr_obj, grown, dev)
