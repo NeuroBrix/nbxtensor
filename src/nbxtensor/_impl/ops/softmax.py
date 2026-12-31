@@ -168,17 +168,16 @@ def softmax_forward_looped_kernel(
         # far is -inf (top-k/top-p masking routinely -inf-fills whole
         # leading tiles of an unsorted vocab row), new_max stays -inf and
         # both exp arguments would be -inf - (-inf) = NaN, poisoning the
-        # running sum for the entire row. Pin alpha to 1 and the shifted
-        # tile to -inf (exp → 0) until the first finite value arrives.
+        # running sum for the entire row. Pin alpha to 1 and keep the tile
+        # itself until the first finite value arrives: all -inf (exp → 0), or
+        # a NaN the maximum passed over, which must reach the sum.
         # Fully -inf rows still yield NaN in pass 2 - parity with the
         # single-tile kernel, guarded downstream by the samplers - unless
         # `safe`, which gives them 0.
         seen_only_neginf = new_max == -float('inf')
         alpha = tl.where(seen_only_neginf, 1.0,
                          tl.exp(running_max - new_max))
-        # `safe` keeps x itself there: all -inf, or a NaN the maximum passed
-        # over, which must reach the sum.
-        shifted = tl.where(seen_only_neginf, x if safe else -float('inf'), x - new_max)
+        shifted = tl.where(seen_only_neginf, x, x - new_max)
         running_sum = running_sum * alpha + tl.sum(tl.exp(shifted), axis=0)
         running_max = new_max
 

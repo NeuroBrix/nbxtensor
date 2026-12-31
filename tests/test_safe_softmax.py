@@ -84,16 +84,21 @@ def test_a_nan_or_a_positive_infinity_still_gives_nan(needs_device, dt):
     assert np.isnan(got[4]).all()
 
 
+@pytest.mark.parametrize("name", ["safe_softmax", "softmax", "log_softmax"])
 @pytest.mark.parametrize("feat", [16385, 32000])
 @pytest.mark.parametrize("at", [0, 5000, -1])
 @pytest.mark.parametrize("rest", ["masked", "finite after"])
-def test_a_nan_in_a_long_row_reaches_every_entry(needs_device, feat, at, rest):
-    a = np.full((2, feat), -INF, np.float32)
+def test_a_nan_in_a_long_row_reaches_every_entry(needs_device, name, feat, at, rest):
+    """A tile whose other entries are all -inf hides its NaN from the maximum: the row is NaN all the same, for each of
+    the three functions of the looped kernel, and the finite row beside it is not."""
+    a = np.full((3, feat), -INF, np.float32)
     if rest == "finite after":
         a[0, feat // 2:] = 1.0
     a[0, at] = NAN
-    got = _n(nbx.safe_softmax(_t(a), -1))
-    assert np.isnan(got[0]).all() and (got[1] == 0.0).all()
+    a[1, feat // 2:] = 1.0
+    got = _n(getattr(F, name)(_t(a), -1))
+    assert np.isnan(got[0]).all() and not np.isnan(got[1]).any()
+    assert (got[2] == 0.0).all() if name == "safe_softmax" else np.isnan(got[2]).all()
 
 
 @pytest.mark.parametrize("shape,dim", [((6, 8), 0), ((6, 8), 1), ((3, 7, 5), 0), ((3, 7, 5), 1), ((3, 7, 5), -1),
