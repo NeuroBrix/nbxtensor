@@ -824,7 +824,7 @@ def _build_op_map() -> Dict[str, Callable]:
         # --- Softmax ---
         "softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
         "_softmax": _nbx_attention_wrappers.softmax,
-        "_safe_softmax": _nbx_attention_wrappers.aten_softmax_wrapper,
+        "_safe_softmax": _nbx_attention_wrappers.aten_safe_softmax_wrapper,
         "log_softmax": _nbx_attention_wrappers.aten_log_softmax_wrapper,
         "_log_softmax": _nbx_attention_wrappers.log_softmax,
 

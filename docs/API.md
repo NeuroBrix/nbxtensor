@@ -276,6 +276,8 @@ def numel(input) -> "int"
     # The number of entries of `input` (op `numel`).
 def prod(input, dim=None, keepdim=False, *, dtype=None)
     # The product of `input`'s entries along one `dim`, or of all of them, the input cast to `dtype` first when given (op `prod`).
+def safe_softmax(input, dim, *, dtype=None)
+    # `softmax` along `dim`, but 0 where every entry along `dim` is -inf (a fully masked row), which softmax answers with NaN; the input is cast to `dtype` first when given (op `_safe_softmax`).
 def softmax(input, dim, *, dtype=None)
     # exp(input) / sum(exp(input)) along `dim`; the input is cast to `dtype` first when given, as torch's (op `softmax`).
 def sort(input, dim=-1, descending=False, *, stable=False, out=None)
@@ -674,6 +676,8 @@ def relu(input, inplace=False)
     # max(input, 0), element-wise (op `relu`).
 def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None)
     # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
+def safe_softmax(input, dim=None, _stacklevel=3, dtype=None)
+    # `softmax` along `dim`, but 0 where every entry along `dim` is -inf (a fully masked row), which softmax answers with NaN; the input is cast to `dtype` first when given (op `_safe_softmax`); `dim` is required.
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, k_pre_transposed: bool | None=None, *, contract_half: bool=False)
     # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
 def selu(input, inplace=False)

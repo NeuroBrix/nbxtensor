@@ -39,8 +39,8 @@ __all__ = ["adaptive_avg_pool2d", "add_inplace", "avg_pool1d", "avg_pool2d", "ba
            "interpolate", "l2_normalize", "layer_norm", "leaky_relu", "linear", "log_softmax", "lstm",
            "make_upsample_proxy_interceptor", "max_pool2d", "max_pool3d", "mish", "mse_loss", "nll_loss",
            "normalize", "pad", "pair", "pixel_shuffle", "pixel_unshuffle", "pool_hidden", "prelu", "relu",
-           "resolve_chain_weights", "rms_norm", "scaled_dot_product_attention", "selu", "sigmoid", "silu",
-           "softmax", "softplus", "tanh", "threshold", "tile_starts", "tile_window", "tiled_conv2d",
+           "resolve_chain_weights", "rms_norm", "safe_softmax", "scaled_dot_product_attention", "selu",
+           "sigmoid", "silu", "softmax", "softplus", "tanh", "threshold", "tile_starts", "tile_window", "tiled_conv2d",
            "tiled_upsample_conv2d", "unfold"]
 
 _REDUCTION = {"none": 0, "mean": 1, "sum": 2}
@@ -167,6 +167,16 @@ def softmax(input, dim=None, _stacklevel=3, dtype=None):
             [input], lambda: _op("softmax")(input, dim),
         )
     return _op("softmax")(input, dim)
+
+
+def safe_softmax(input, dim=None, _stacklevel=3, dtype=None):
+    """`softmax` along `dim`, but 0 where every entry along `dim` is -inf (a fully masked row), which softmax answers
+    with NaN; the input is cast to `dtype` first when given (op `_safe_softmax`); `dim` is required."""
+    if dim is None:
+        raise TypeError("nbxtensor.nn.functional.safe_softmax: name the dim")
+    if dtype is not None:
+        input = input.to(_dtype(dtype))
+    return _op("_safe_softmax")(input, dim)
 
 
 def log_softmax(input, dim=None, _stacklevel=3, dtype=None):
