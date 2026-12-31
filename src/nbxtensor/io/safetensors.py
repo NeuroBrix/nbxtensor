@@ -632,7 +632,11 @@ def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: 
     `arena` on `target_dev` at `target_dtype` - channels-innermost when `krsc` (`host_weight_layout`) - and the Tensor
     over the arena's sub-allocation. bfloat16 held as float16 is copied as stored and narrowed on the device in its own
     bytes (`half_in_place`); any other dtype change is the host conversion (`convert_into`). The current device is the
-    caller's to set."""
+    caller's to set. A stored or target dtype that is not a safetensors `DType` (`_require_safetensors_dtype`), or a
+    numpy dtype that is not the stored dtype's own (`_require_numpy_of`), is refused by name before any byte is read."""
+    nbx_dtype = _require_safetensors_dtype(nbx_dtype, where="place_in_arena", role="stored dtype")
+    target_dtype = _require_safetensors_dtype(target_dtype, where="place_in_arena", role="target dtype")
+    _require_numpy_of(np_dtype, nbx_dtype, where="place_in_arena")
     on_device = nbx_dtype == DType.bfloat16 and target_dtype == DType.float16
     if nbx_dtype == target_dtype or on_device:
         arr = np.frombuffer(raw, dtype=np.uint16 if nbx_dtype == DType.bfloat16 else np_dtype)
@@ -651,13 +655,45 @@ def place_in_arena(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: 
 _NUMPY_OF = {nbx: np_dtype for np_dtype, nbx, _ in SF_DTYPE_INFO.values()}
 
 
+def _require_safetensors_dtype(dt, *, where: str, role: str, key: Optional[str] = None) -> DType:
+    """`dt` when it is a `DType` safetensors stores (a key of `_NUMPY_OF`; bfloat16 is one, its numpy dtype is none),
+    else refused by name: the function, the weight's key when given, the role of the dtype, the value and its type. A
+    dtype of another library (a Triton or numpy dtype, a string, None) never reaches a placement, where it would read
+    the bytes at the wrong width (numpy's default float64 for a missing numpy dtype)."""
+    at = f" for weight {key!r}" if key is not None else ""
+    if not isinstance(dt, DType):
+        raise TypeError(f"{where}: {role}{at} is {dt!r} of type {type(dt).__qualname__}, not an nbxtensor.DType "
+                        f"(read Tensor.nbx_dtype, never Tensor.dtype)")
+    if dt not in _NUMPY_OF:
+        raise ValueError(f"{where}: {role}{at} is {dt!r} of type {type(dt).__qualname__}, a DType safetensors does "
+                         f"not store (stored: {sorted(d.name for d in _NUMPY_OF)})")
+    return dt
+
+
+def _require_numpy_of(np_dtype, nbx_dtype: DType, *, where: str) -> None:
+    """`np_dtype` must be the numpy dtype the stored `nbx_dtype` is read through (`_NUMPY_OF`): none for bfloat16, read
+    as its bits, and numpy's own for every other stored dtype; any other is refused by name, never read at its width."""
+    own = _NUMPY_OF[nbx_dtype]
+    try:
+        same = np_dtype is None if own is None else (np_dtype is not None and np.dtype(np_dtype) == np.dtype(own))
+    except TypeError:
+        same = False
+    if not same:
+        raise TypeError(f"{where}: numpy dtype {np_dtype!r} of type {type(np_dtype).__qualname__} is not the one the "
+                        f"stored dtype {nbx_dtype!r} is read through ({own!r})")
+
+
 def held_form(raw, shape: tuple, nbx_dtype: DType, np_dtype, target_dtype: DType, io):
     """A weight's stored bytes in the form a streamed piece held in host RAM keeps them: (bytes, dtype, numpy dtype)
     that `place_in_arena` places to the very bytes it places from the stored ones. The host conversions are the
     placement's own, made once here (`convert_into`: fp32 -> half, fp32 or fp16 -> bfloat16), so the held
     bytes are the bytes the device receives; bfloat16 under a float16 compute stays as stored (the placement widens it
     on the device, `half_in_place`), and a weight stored in its compute dtype stays as read. The host holds what the
-    plan priced (the compute dtype's bytes) and the device gets the disk path's bytes."""
+    plan priced (the compute dtype's bytes) and the device gets the disk path's bytes. A stored or target dtype that is
+    not a safetensors `DType`, or a numpy dtype that is not the stored dtype's own, is refused by name."""
+    nbx_dtype = _require_safetensors_dtype(nbx_dtype, where="held_form", role="stored dtype")
+    target_dtype = _require_safetensors_dtype(target_dtype, where="held_form", role="target dtype")
+    _require_numpy_of(np_dtype, nbx_dtype, where="held_form")
     if nbx_dtype == target_dtype or nbx_dtype == DType.bfloat16:
         return raw, nbx_dtype, np_dtype
     held = convert_into(raw, nbx_dtype, target_dtype, np.empty(numel(shape) * itemsize(target_dtype), np.uint8), io)
@@ -669,19 +705,23 @@ def place_held(held: Dict[str, tuple], device_idx: int, targets: Mapping[str, DT
     """A streamed piece held in host RAM (`held`: {key: (bytes, shape, dtype)}, each in its `held_form`) placed on
     `device_idx` as its disk load places it, with no container read: one weight arena sized at each weight's target
     dtype (`targets`: {key: dtype}, the application's rule for the dtype a weight takes in memory), each weight by
-    `place_in_arena`, channels-innermost when its key is in `krsc`. A held weight with no target is refused by name.
+    `place_in_arena`, channels-innermost when its key is in `krsc`. A held weight with no target, or a held or target
+    dtype that is not a safetensors `DType`, is refused by name before any arena is reserved.
     The current device is the caller's to set; the arenas are returned under `_arenas`, the loader's own key."""
     missing = [key for key in held if key not in targets]
     if missing:
         raise RuntimeError(f"place_held: no target dtype for held weight(s) {missing[:4]!r} "
                            f"({len(missing)} of {len(held)}): the application names each weight's target")
+    for key, (raw, shape, nbx_dtype) in held.items():
+        _require_safetensors_dtype(nbx_dtype, where="place_held", role="held dtype", key=key)
+        _require_safetensors_dtype(targets[key], where="place_held", role="target dtype", key=key)
     memory = WeightArenas()
     for key, (raw, shape, nbx_dtype) in held.items():
         memory.reserve(device_idx, numel(shape) * itemsize(targets[key]))
     memory.allocate()
     weights: Dict[str, Tensor] = {}
     for key, (raw, shape, nbx_dtype) in held.items():
-        weights[key] = place_in_arena(raw, shape, nbx_dtype, _NUMPY_OF.get(nbx_dtype), targets[key],
+        weights[key] = place_in_arena(raw, shape, nbx_dtype, _NUMPY_OF[nbx_dtype], targets[key],
                                       bool(krsc) and key in krsc, memory.devices[device_idx], device_idx, None)
     weights['_arenas'] = memory.devices  # type: ignore
     return weights

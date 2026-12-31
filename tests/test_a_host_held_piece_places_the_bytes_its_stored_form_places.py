@@ -166,3 +166,98 @@ def test_on_the_card_a_held_piece_places_what_its_stored_bytes_place(stored, com
     DA.sync_device()
     assert _device_bytes(out["w"]) == _device_bytes(disk)
     assert out["w"].dtype == disk.dtype and tuple(out["w"].stride()) == tuple(disk.stride())
+
+
+def _foreign_dtypes():
+    """Dtypes that are not an nbxtensor `DType`: Triton's (what `Tensor.dtype` gives a Triton caller, the bug of
+    2026-12-31), numpy's, a safetensors code, None, and the plain int a `DType` compares equal to."""
+    bad = [np.dtype("float16"), "BF16", None, int(BF16)]
+    try:
+        import triton.language as tl
+    except ImportError:             # a machine without Triton still proves the others
+        return bad
+    return [tl.bfloat16, tl.float16, tl.float32] + bad
+
+
+FOREIGN = _foreign_dtypes()
+ROLES = ["stored", "target"]
+
+
+def _refusal(where, role, bad, key=None):
+    """The words a refusal names: the function, the role, the weight's key when it has one, the value and its type."""
+    return (where, role, f"'{key}'" if key else where, repr(bad), type(bad).__qualname__)
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("bad", FOREIGN, ids=repr)
+def test_a_placement_refuses_a_dtype_that_is_not_a_dtype_by_name(bad, role, io, host_device):
+    """`place_in_arena` with a foreign stored or target dtype is refused before a byte is copied (it would have read
+    the bytes through numpy's float64 default)."""
+    raw = _stored(F16)
+    stored, target = (bad, F16) if role == "stored" else (F16, bad)
+    with pytest.raises(TypeError) as err:
+        sf.place_in_arena(raw, SHAPE, stored, np.float16, target, False, host_device, 0, io)
+    for word in _refusal("place_in_arena", f"{role} dtype", bad):
+        assert word in str(err.value)
+    assert host_device.mem == {}
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("bad", FOREIGN, ids=repr)
+def test_a_held_form_refuses_a_dtype_that_is_not_a_dtype_by_name(bad, role, io, host_device):
+    raw = _stored(F32)
+    stored, target = (bad, F16) if role == "stored" else (F32, bad)
+    with pytest.raises(TypeError) as err:
+        sf.held_form(raw, SHAPE, stored, np.float32, target, io)
+    for word in _refusal("held_form", f"{role} dtype", bad):
+        assert word in str(err.value)
+
+
+@pytest.mark.parametrize("role", ["held", "target"])
+@pytest.mark.parametrize("bad", FOREIGN, ids=repr)
+def test_a_held_piece_refuses_a_dtype_that_is_not_a_dtype_by_its_key(bad, role, io, host_device):
+    """`place_held` names the weight and refuses before any arena is reserved; a good weight before it changes
+    nothing."""
+    raw = _stored(F16)
+    held = {"good": (raw, SHAPE, F16), "w": (raw, SHAPE, bad if role == "held" else F16)}
+    targets = {"good": F16, "w": F16 if role == "held" else bad}
+    _HostArenas.last = None
+    with pytest.raises(TypeError) as err:
+        sf.place_held(held, 0, targets, None)
+    for word in _refusal("place_held", f"{role} dtype", bad, key="w"):
+        assert word in str(err.value)
+    assert _HostArenas.last is None and host_device.mem == {}
+
+
+@pytest.mark.parametrize("call", ["place_in_arena", "held_form", "place_held"])
+def test_a_dtype_safetensors_does_not_store_is_refused_by_name(call, io, host_device):
+    raw = _stored(F16)
+    with pytest.raises(ValueError, match="complex64"):
+        if call == "place_in_arena":
+            sf.place_in_arena(raw, SHAPE, F16, np.float16, DType.complex64, False, host_device, 0, io)
+        elif call == "held_form":
+            sf.held_form(raw, SHAPE, F16, np.float16, DType.complex64, io)
+        else:
+            sf.place_held({"w": (raw, SHAPE, DType.complex64)}, 0, {"w": F16}, None)
+
+
+@pytest.mark.parametrize("call", ["place_in_arena", "held_form"])
+@pytest.mark.parametrize("stored,np_dtype", [(F16, None), (F16, np.float32), (BF16, np.uint16), (F32, "BF16")])
+def test_a_numpy_dtype_that_is_not_the_stored_dtype_s_own_is_refused(call, stored, np_dtype, io, host_device):
+    """None is bfloat16's numpy dtype only: a float16 weight read through none was read as float64."""
+    raw = _stored(stored)
+    with pytest.raises(TypeError, match="numpy dtype"):
+        if call == "place_in_arena":
+            sf.place_in_arena(raw, SHAPE, stored, np_dtype, stored, False, host_device, 0, io)
+        else:
+            sf.held_form(raw, SHAPE, stored, np_dtype, stored, io)
+    assert host_device.mem == {}
+
+
+def test_an_int64_and_an_empty_held_weight_are_placed_as_stored(io, host_device):
+    """The other stored dtypes and a 0-element weight pass the guard and land their bytes."""
+    ids = np.arange(5, dtype=np.int64) * 7
+    held = {"ids": (ids.view(np.uint8), (5,), DType.int64), "none": (np.empty(0, np.uint8), (0,), F16)}
+    out = sf.place_held(held, 0, {"ids": DType.int64, "none": F16}, None)
+    assert host_device.mem[out["ids"].data_ptr()] == ids.tobytes()
+    assert out["ids"].nbx_dtype == DType.int64 and tuple(out["none"].shape) == (0,)
