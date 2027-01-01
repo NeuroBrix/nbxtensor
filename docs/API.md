@@ -2513,7 +2513,8 @@ class FrozenPlan(records, slab, arena_list, input_slots, scan_limit=None, extra_
     .replay(arena) -> None  # rebound inputs copied in, the actions run (graphs or direct), arena restored, outputs fresh
                             # (the direct replay runs each launch as the driver resolved it once, where it can).
                             # RuntimeError, nothing copied nor run, when the context of one of its cards was given back
-                            # since it was recorded: its launches name that context's addresses; record it again
+                            # since it was recorded (the card and both generations are named): its launches name that
+                            # context's addresses; record it again
     .generations -> dict    # {card: `DeviceAllocator.generation` when the plan was made}, what `replay` checks
     .crosses_cards() -> bool
     .kept -> list           # the cached tensors its launches read by address (attention biases, experts' tables)

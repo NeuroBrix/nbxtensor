@@ -414,9 +414,10 @@ class FrozenPlan:
         for slab in (self.slab, *self.other_slabs.values()):
             if isinstance(slab, SlabAllocator):
                 cards[slab.device] = slab.generation
-        gone = sorted(dev for dev, gen in cards.items() if DeviceAllocator.generation(dev) != gen)
+        gone = [f"{dev} (recorded at generation {gen}, now at {DeviceAllocator.generation(dev)})"
+                for dev, gen in sorted(cards.items()) if DeviceAllocator.generation(dev) != gen]
         if gone:
-            raise RuntimeError(f"FrozenPlan.replay: the context of device(s) {', '.join(map(str, gone))} was given back "
+            raise RuntimeError(f"FrozenPlan.replay: the context of device(s) {', '.join(gone)} was given back "
                                f"after this plan was recorded; its launches name addresses of that context. Retire the "
                                f"plan and record the step again")
 

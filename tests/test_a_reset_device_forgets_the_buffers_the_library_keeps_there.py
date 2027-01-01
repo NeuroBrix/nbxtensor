@@ -116,10 +116,12 @@ def test_a_plan_of_a_card_given_back_refuses_to_replay_before_it_copies_anything
     monkeypatch.setattr(FrozenPlan, "hand_out_outputs", lambda self, arena: None)
     plan = FrozenPlan([(SETDEV, (0,)), (SETDEV, (1,))], SimpleNamespace(device=0), [], ())
     plan.graph_disabled = True
+    recorded = DA.generation(retired)
     DA.retire_device(retired)
     arena = SimpleNamespace(restore_from=lambda snapshot: None)
     if refused:
-        with pytest.raises(RuntimeError, match=rf"FrozenPlan.replay: the context of device\(s\) {retired} was given"):
+        with pytest.raises(RuntimeError, match=rf"FrozenPlan.replay: the context of device\(s\) {retired} "
+                           rf"\(recorded at generation {recorded}, now at {DA.generation(retired)}\) was given back"):
             plan.replay(arena)
         assert scanned == []
     else:
@@ -137,7 +139,7 @@ def test_a_plan_whose_slab_died_refuses_though_no_record_names_its_card(kept, mo
     plan.other_slabs = {1: slab}
     plan._refuse_a_dead_context()
     DA.retire_device(1)
-    with pytest.raises(RuntimeError, match=r"device\(s\) 1 was given back"):
+    with pytest.raises(RuntimeError, match=r"device\(s\) 1 \(recorded at generation \d+, now at \d+\) was given back"):
         plan._refuse_a_dead_context()
 
 
