@@ -16,7 +16,6 @@ where an axis of one element needs none (red).
 
 Without torch (the interpreter's buffers; the library never imports it) the interpreter's part skips by name."""
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _library_path import child_env
 from _matrix_product_cases import CASES, W, case, numbers
 from nbxtensor._impl.ops import _cost as C
 from nbxtensor.tensor import Tensor
@@ -34,9 +34,8 @@ HERE = Path(__file__).resolve().parent
 @pytest.fixture(scope="module")
 def interpreted():
     pytest.importorskip("torch", reason="Triton's interpreter reads torch CPU buffers")
-    path = os.pathsep.join([str(HERE.parent / "src"), str(HERE), os.environ.get("PYTHONPATH", "")])
     child = subprocess.run([sys.executable, str(HERE / "_matrix_product_interpreter_run.py")], capture_output=True,
-                           text=True, timeout=900, env=dict(os.environ, TRITON_INTERPRET="1", PYTHONPATH=path))
+                           text=True, timeout=900, env=child_env(HERE, TRITON_INTERPRET="1"))
     assert child.returncode == 0, child.stderr[-3000:]
     rows = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("{")]
     return {row["name"]: row for row in rows}

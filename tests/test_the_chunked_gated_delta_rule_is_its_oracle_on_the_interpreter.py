@@ -18,15 +18,15 @@ Needs torch (the interpreter's buffers): without it the test skips by name. What
 solve or its decay wrong, a ragged last chunk read or written past L, the state not carried from chunk to chunk or
 from a call to the next, a value head reading the wrong key head, an output stored at the wrong dtype - red."""
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _library_path import child_env
+
 HERE = Path(__file__).resolve().parent
-SRC = HERE.parent / "src"
 OUT_F32, STATE = 1e-6, 1e-6
 ROUNDING = {"float32": 0.0, "float16": 2.0 ** -11}
 
@@ -56,8 +56,7 @@ def results():
         import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
     except ImportError:
         pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
-    env = dict(os.environ, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join([str(SRC), str(HERE), os.environ.get("PYTHONPATH", "")]))
+    env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     run = subprocess.run([sys.executable, str(HERE / "_chunked_interpreter_run.py"), json.dumps(list(CASES.values()))],
                          env=env, capture_output=True, text=True, timeout=1800)
     assert run.returncode == 0, f"the interpreter run failed:\n{run.stderr[-3000:]}"

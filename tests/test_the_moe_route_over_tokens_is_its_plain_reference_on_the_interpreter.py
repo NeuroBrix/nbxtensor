@@ -30,7 +30,6 @@ prefill computing a row differently, a gate, a bias, a group score, a fill, a no
 pair, a tie not resolved lower id first, k = E dropping an expert - red."""
 import json
 import math
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -38,12 +37,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _library_path import child_env
 from _moe_route_compare import compare, plain_route
 from _moe_route_draw import draw
 from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 
 HERE = Path(__file__).resolve().parent
-SRC = HERE.parent / "src"
 WEIGHTS, CHOICE = 1e-6, 1e-6
 E, H = 32, 100
 
@@ -101,8 +100,7 @@ def results():
         import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
     except ImportError:
         pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
-    env = dict(os.environ, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join([str(SRC), str(HERE), os.environ.get("PYTHONPATH", "")]))
+    env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     run = subprocess.run([sys.executable, str(HERE / "_moe_route_interpreter_run.py"), json.dumps(list(CASES.values()))],
                          env=env, capture_output=True, text=True, timeout=1800)
     assert run.returncode == 0, f"the interpreter run failed:\n{run.stderr[-3000:]}"

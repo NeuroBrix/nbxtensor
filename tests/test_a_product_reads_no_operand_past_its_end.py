@@ -6,7 +6,6 @@ ATen takes, gives ATen's values for them, and refuses the others by name before 
 launched, an empty product included."""
 import itertools
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -17,6 +16,7 @@ import pytest
 
 pytest.importorskip("triton")
 
+from _library_path import child_env  # noqa: E402
 from _no_device import fake_tensor, forbid_the_device  # noqa: E402
 from _product_shape_cases import SHAPE_CASES, shape_case  # noqa: E402
 from nbxtensor._impl.ops import elementwise_wrappers as E  # noqa: E402
@@ -211,10 +211,9 @@ def _packed(a, weight):
 @pytest.fixture(scope="module")
 def interpreted():
     pytest.importorskip("torch", reason="Triton's interpreter reads torch CPU buffers")
-    path = os.pathsep.join([str(HERE.parent / "src"), str(HERE), os.environ.get("PYTHONPATH", "")])
     child = subprocess.run([sys.executable, str(HERE / "_matrix_product_interpreter_run.py"), "shapes"],
                            capture_output=True, text=True, timeout=900,
-                           env=dict(os.environ, TRITON_INTERPRET="1", PYTHONPATH=path))
+                           env=child_env(HERE, TRITON_INTERPRET="1"))
     assert child.returncode == 0, child.stderr[-3000:]
     return {row["name"]: row for row in map(json.loads, filter(lambda x: x.startswith("{"), child.stdout.splitlines()))}
 
