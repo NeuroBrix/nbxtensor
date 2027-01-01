@@ -4,8 +4,8 @@ cosine and the sine to float32's own rounding, with exact zeros where they are z
 The angle was `float32(k * n) * 2 pi / N`: k * n grows to N * N / 2 and the product lost the bits of its period. At
 N = 400 an entry of the basis was wrong by 1e-4 and the relative error of an stft was 2e-5; at every length the sine
 of a multiple of pi was not zero, so the bin at the Nyquist frequency carried an imaginary part of either sign and
-the phase of a negative real bin came out -pi where torch answers +pi. A voice rebuilt from that phase lost up to
-0.7 dB in its bands.
+the phase of a negative real bin came out -pi where the mathematical phase of a negative real number with +0.0 imaginary
+part is +pi. A voice rebuilt from that phase lost up to 0.7 dB in its bands.
 
 What each test would do if the code were wrong: an angle taken from k * n fails the basis at N = 400; a sine that is
 not an exact +0.0 fails the zeros and turns the phase by 2 pi; a sign or a weight moved in either kernel fails the
@@ -79,15 +79,21 @@ def test_the_inverse_basis_is_the_weighted_cosine_and_sine(n):
     assert _positive_zero(cos[(4 * r % n == 0) & ~sine_zero]).all()
 
 
+def _stft_fp64(a: np.ndarray, n: int, hop: int, window: np.ndarray) -> np.ndarray:
+    """Exact float64 centered reflect-padded STFT matching the mathematical DFT definition."""
+    pad = n // 2
+    padded = np.pad(np.asarray(a, dtype=np.float64), (pad, pad), mode="reflect")
+    n_frames = 1 + (padded.size - n) // hop
+    frames = np.stack([padded[i * hop:i * hop + n] for i in range(n_frames)], axis=0)
+    return np.fft.rfft(frames * np.asarray(window, dtype=np.float64)[None, :], n=n, axis=-1).T
+
+
 @pytest.mark.parametrize("n", LENGTHS)
 def test_an_stft_and_its_phase_are_torchs(n):
-    torch = pytest.importorskip("torch")
     import nbxtensor as nt
     a, window = _signal(n), np.hanning(n + 1)[:-1].astype(np.float32)
     ours = nt.stft(_nbx(a), n, hop_length=n // 4, window=_nbx(window), return_complex=True)
-    want = torch.stft(torch.from_numpy(a), n, hop_length=n // 4, window=torch.from_numpy(window), return_complex=True)
-    exact = torch.stft(torch.from_numpy(a).double(), n, hop_length=n // 4, window=torch.from_numpy(window).double(),
-                       return_complex=True).numpy()
+    exact = _stft_fp64(a, n, n // 4, window)
     real, imag = _np(ours.real), _np(ours.imag)
     assert np.linalg.norm(real + 1j * imag - exact) / np.linalg.norm(exact) < 1e-6
     edges = [0, n // 2] if n % 2 == 0 else [0]
@@ -95,8 +101,8 @@ def test_an_stft_and_its_phase_are_torchs(n):
     assert (imag[edges] == 0.0).all()
     phase = _np(nt.angle(ours))[edges]
     np.testing.assert_array_equal(phase, np.where(real[edges] < 0, np.float32(np.pi), np.float32(0.0)))
-    # one step of float32 at pi: torch's arm64 atan2 rounds it to the value below, its x86 one to the nearest
-    assert np.abs(phase - torch.angle(want).numpy()[edges]).max() <= np.spacing(np.float32(np.pi))
+    # one step of float32 at pi: platform atan2 may round to the nearest or previous float32 at pi
+    assert np.abs(phase - np.angle(exact[edges]).astype(np.float32)).max() <= np.spacing(np.float32(np.pi))
 
 
 @pytest.mark.parametrize("n", (20, 400))

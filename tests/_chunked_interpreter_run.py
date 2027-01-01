@@ -22,76 +22,13 @@ def _main():
     import numpy as np
 
     from _delta_rule_draw import draw
+    from _interp_buffer import _InterpBuffer
     from nbxtensor._impl.ops import gated_delta_rule_chunked as C
     from nbxtensor.ops.oracles import fp64 as O
 
     KERNELS = ("gated_delta_rule_chunk_prepare_kernel", "gated_delta_rule_chunk_state_kernel",
                "gated_delta_rule_chunk_output_kernel")
     NUMPY = {"float32": np.float32, "float16": np.float16}
-
-
-    class _InterpStorage:
-        def __init__(self, arr):
-            self._arr = arr
-
-        def data_ptr(self):
-            return self._arr.ctypes.data
-
-        def cpu(self):
-            return self
-
-        def copy_(self, other):
-            if other._arr is not self._arr:
-                np.copyto(self._arr, other._arr)
-
-
-    class _InterpBuffer:
-        """Contiguous NumPy host buffer exposing the minimal protocol Triton's CPU interpreter expects."""
-
-        def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None):
-            self._arr = np.ascontiguousarray(arr)
-            self._dtype_name = dtype_name or str(self._arr.dtype)
-            self._offset = offset
-            self._shape = tuple(self._arr.shape) if shape is None else tuple(shape)
-            self._strides = tuple(s // self._arr.itemsize for s in self._arr.strides) if strides is None else tuple(strides)
-            self._storage = _InterpStorage(self._arr)
-
-        @property
-        def dtype(self):
-            return self._dtype_name
-
-        @property
-        def shape(self):
-            return self._shape
-
-        def size(self, dim=None):
-            return self._shape if dim is None else self._shape[dim]
-
-        def stride(self, dim=None):
-            return self._strides if dim is None else self._strides[dim]
-
-        def storage_offset(self):
-            return self._offset
-
-        def data_ptr(self):
-            return self._arr.ctypes.data + self._offset * self._arr.itemsize
-
-        def untyped_storage(self):
-            return self._storage
-
-        def new_empty(self, *_a, **_k):
-            return _InterpBuffer(self._arr, self._dtype_name)
-
-        def set_(self, storage, offset, size, stride):
-            self._arr = storage._arr
-            self._storage = storage
-            self._offset = offset
-            self._shape = tuple(size)
-            self._strides = tuple(stride)
-            return self
-
-        def numpy(self):
-            return self._arr
 
 
     class Pinned:
