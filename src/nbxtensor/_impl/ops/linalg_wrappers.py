@@ -307,9 +307,9 @@ def _bias_alone(bias, beta, shape, dtype, epilogue_code: int = 0):
     (float64 for a float64 bias) and rounded once to `dtype`, then the epilogue."""
     if 0 in shape:
         return _nt.empty(shape, device=bias.device, dtype=dtype)
+    c = _nt.empty(shape, device=bias.device, dtype=dtype)
     wide = bias.nbx_dtype if bias.nbx_dtype == DType.float64 else DType.float32
     weighted = _ew.mul(bias if bias.nbx_dtype == wide else bias.to(wide), beta)
-    c = _nt.empty(shape, device=bias.device, dtype=dtype)
     return _apply_matmul_epilogue(c.copy_(weighted), epilogue_code)
 
 
