@@ -24,9 +24,10 @@ near-tie. WEIGHTS 1e-6 is 2.6 times the worst (room for the tile order of the ot
 choice values' bound of the device test's host emulation, gives the near-tie band (two of them). The device bounds are the device test's
 (`test_one_token_of_the_moe_route_on_a_device_is_its_oracle`); its prefill case is the same byte-equality on a card.
 
-What it catches: a row read at the wrong batch or token stride, a row written to another row's slot, the token step
-and the prefill computing a row differently, a gate, a bias, a group score, a fill, a normalisation or a scale wrong
-for any pair, a tie not resolved lower id first, k = E dropping an expert - red."""
+What it
+catches: a row read at the wrong batch or token stride, a row written to another row's slot, the token step and the
+prefill computing a row differently, a gate, a bias, a group score, a fill, a normalisation or a scale wrong for any
+pair, a tie not resolved lower id first, k = E dropping an expert - red."""
 import json
 import math
 import subprocess
@@ -43,27 +44,25 @@ from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 
 HERE = Path(__file__).resolve().parent
 WEIGHTS, CHOICE = 1e-6, 1e-6
+E, H = 32, 100
 
-GATES = {
-    "softmax": ("softmax", None, None, 1.0),
-    "softmax-renorm": ("softmax", None, 1e-20, 1.0),
-    "sigmoid": ("sigmoid", None, 1e-20, 2.5),
-    "sigmoid-bias": ("sigmoid", 0.0, 1e-20, 2.5),
-}
+GATES = {"softmax": ("softmax", None), "softmax-bias": ("softmax", 0.0),
+         "sigmoid": ("sigmoid", None), "sigmoid-bias": ("sigmoid", 0.0)}
 SELECTIONS = {
-    "topk": (1, 1, "top2_sum", -math.inf),
-    "grouped-top2-ninf": (4, 2, "top2_sum", -math.inf),
-    "grouped-max-zero": (4, 2, "max", 0.0),
+    "topk": dict(top_k=4, n_group=1, topk_group=1, group_score="top2_sum", fill=-math.inf, renorm_eps=1e-20,
+                 scale=2.5),
+    "grouped-top2-inf": dict(top_k=4, n_group=4, topk_group=2, group_score="top2_sum", fill=-math.inf,
+                             renorm_eps=1e-20, scale=1.8),
+    "grouped-max-zero": dict(top_k=6, n_group=8, topk_group=3, group_score="max", fill=0.0, renorm_eps=None,
+                             scale=1.0),
 }
 SHAPES = {"T1": (None, 1), "T2": (None, 2), "T23": (None, 23), "B2T23": (2, 23)}
 
 
-def _case(dtype, B, T, gate, sel, cfg, seed, zero_rows=(), e=16, h=100, top_k=4, bias_mean=None):
-    score_fn, bias, renorm_eps, scale = GATES[gate]
-    n_group, topk_group, group_score, fill = SELECTIONS[sel]
-    attrs = dict(score_fn=score_fn, top_k=top_k, n_group=n_group, topk_group=topk_group, group_score=group_score,
-                 fill=fill, renorm_eps=renorm_eps, scale=scale)
-    return dict(B=B, T=T, E=e, H=h, dtype=dtype, cfg=cfg, seed=seed, zero_rows=list(zero_rows),
+def _case(dtype, B, T, gate, sel, cfg, seed, e=E, zero_rows=(), bias_mean=None, **over):
+    score_fn, bias = GATES[gate]
+    attrs = dict(SELECTIONS[sel], score_fn=score_fn, **over)
+    return dict(E=e, H=H, B=B, T=T, dtype=dtype, seed=seed, cfg=cfg, zero_rows=list(zero_rows),
                 bias_mean=bias if bias_mean is None else bias_mean, attrs=attrs)
 
 

@@ -200,6 +200,7 @@ def test_a_quotient_by_zero_or_infinity(scalar):
     x = _t([1.0, -1.0, 0.0, math.inf])
     d = lambda v: v if scalar else _t([v] * 4)
     _is(nt.floor_divide(x, d(0.0)), [math.inf, -math.inf, math.nan, math.inf], DType.float32)
+    _is(nt.floor_divide(x, d(math.inf)), [0.0, -1.0, 0.0, math.nan], DType.float32)
     assert all(math.isnan(v) for v in nt.remainder(x, d(0.0)).numpy().tolist())
     _is(nt.floor_divide(1e5, _t([3.0], "float16")), [math.nan], DType.float16)
 
