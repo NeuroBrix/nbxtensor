@@ -1175,9 +1175,9 @@ class Tensor(_TensorBase):
         elem = dtype_size(nbx_dt)
         nbytes = numel * elem
 
-        if nbytes == 0:
+        if nbytes == 0:             # nothing to allocate; pinned as asked, so `pin_host` of it is itself
             return Tensor(0, shape, contiguous_strides(shape), nbx_dt,
-                             'cpu', device_idx=0)
+                             'cpu', device_idx=0, pinned=pinned)
 
         if pinned:
             ptr = DeviceAllocator.malloc_host_pinned(nbytes)
@@ -2027,7 +2027,8 @@ class Tensor(_TensorBase):
     def item(self):
         """The one element as a Python number (float, int, bool or complex by the dtype), read from the device or the
         host."""
-        assert self._numel == 1, f"item() requires 1 element, got {self._numel}"
+        if self._numel != 1:
+            raise ValueError(f"Tensor.item() reads one element, the tensor holds {self._numel} (shape {self._shape})")
         esz = dtype_size(self._dtype)
         if self._device == 'cpu':
             raw = ctypes.string_at(self.data_ptr(), esz)
