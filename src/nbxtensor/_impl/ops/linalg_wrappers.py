@@ -25,6 +25,10 @@ from nbxtensor._impl.ops.matrix_units import matrix_unit as _matrix_unit
 from nbxtensor._impl.ops.operand_layout import a_few_rows_copy as _a_few_rows_copy, repeats_inside as _repeats_inside
 from nbxtensor._impl.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
 from nbxtensor._impl.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
+from nbxtensor._impl.ops._configs import certified_config
+from nbxtensor._impl.ops.gemv_vec import gemv_rows_kernel, gemv_vec_kernel
+from nbxtensor.ops.launch_observer import launch_observer
+from nbxtensor.quant.quantized_tensor import QuantizedTensor
 from nbxtensor.backend import launcher as _nbx_launcher
 from nbxtensor.backend.launcher import install as _install_launcher
 from nbxtensor._impl.ops.relu import relu_forward_kernel
@@ -462,17 +466,17 @@ def _mm_quantized(a, qt, _epilogue: int = 0, contract_half: bool = False):
 _MM_UNIT_TILE_CACHE: dict[tuple, object] = {}
 
 
-def _gemm_unit_tile(a, b, M: int, N: int):
-    """The matrix unit's tile for this GEMM, with how it carries each operand (`split_a` / `split_b`: the
-    DtypeEngine's representation, `launch_keys.matrix_unit_operands`), else None. Two native operands take a
-    `matrix_unit.mm` row (their products are exact in the fp32 accumulator, as on the tl.dot path); a split one
-    takes a `matrix_unit.fp32_split.mm` row (its three terms hold three accumulators)."""
+def _gemm_unit_tile(a: DType, b: DType, M: int, N: int):
+    """The matrix unit's tile for a GEMM of these two operand dtypes, with how it carries each operand
+    (`split_a` / `split_b`: the DtypeEngine's representation, `launch_keys.matrix_unit_operands`), else None. Two
+    native operands take a `matrix_unit.mm` row (their products are exact in the fp32 accumulator, as on the tl.dot
+    path); a split one takes a `matrix_unit.fp32_split.mm` row (its three terms hold three accumulators)."""
     mu = _matrix_unit()
-    key = (a.nbx_dtype, b.nbx_dtype, M, N)
+    key = (a, b, M, N)
     cached = _MM_UNIT_TILE_CACHE.get(key)
     if cached is not None and cached[0] is mu:
         return cached[1]
-    reps = _lk.matrix_unit_operands(a.nbx_dtype, b.nbx_dtype, M)   # the census keys with the same function
+    reps = _lk.matrix_unit_operands(a, b, M)   # the census keys with the same function
     if reps is None:
         _MM_UNIT_TILE_CACHE[key] = (mu, None)
         return None
@@ -635,7 +639,6 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
 
     `out_dtype` (`aten::mm.dtype`): see `_in_out_dtype`.
     """
-    from nbxtensor.quant.quantized_tensor import QuantizedTensor
     quantized = isinstance(b, QuantizedTensor)
     if not quantized:                                  # `_mm_quantized` checks its own, in the packed layout
         _refuse_another_contraction("mm", a.shape, b.shape)
@@ -760,6 +763,15 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     # adaptively per (M, N, K, IEEE_PRECISION, PROMOTE_B). Grid uses
     # META lambda so autotune-selected blocks drive the launch shape.
     set_device(a)
+    _launch_gemm(a, b, c, _bucket_of(GEMM_ROWS, M), _gemm_unit_tile(a.nbx_dtype, b.nbx_dtype, M, N),
+                 IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=_epilogue)
+    return c
+
+
+def _launch_gemm(a, b, c, m_bucket, unit_tile, **kwargs) -> None:
+    """`c` = `a` @ `b` on the matrix unit (`unit_tile`, `_gemm_unit_tile`) or on `matmul_kernel`, its operands laid as
+    the kernels take them (`_product_operand`) and `kwargs` the kernel's constants (`mm`)."""
+    (M, K), N = a.shape, b.shape[1]
     # ROW BANDING above 2^31 OUTPUT ELEMENTS. A launch whose C holds more than 2^31 elements
     # writes nothing past row `2**31 // N` on the Metal backend: the offsets are promoted to
     # int64 in the kernel (matmul.py:257) and CUDA is exact, but the Metal lowering does not
@@ -774,22 +786,72 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
         bands = [(r, min(r + per, M)) for r in range(0, M, per)]
-    m_bucket = _bucket_of(GEMM_ROWS, M)
-    _mu_tile = _gemm_unit_tile(a, b, M, N)
     for r0, r1 in bands:
         rows = r1 - r0
         a_b = a[r0:r1] if len(bands) > 1 else a
         c_b = c[r0:r1] if len(bands) > 1 else c
         args = (a_b, b, c_b, rows, N, K, m_bucket, a_b.stride(0), a_b.stride(1), b.stride(0), b.stride(1),
                 c_b.stride(0), c_b.stride(1))
-        kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=_epilogue)
-        tile = _gemm_route(matmul_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype)
+        tile = _gemm_route(matmul_kernel, args, kwargs, unit_tile, rows, N, K, c_dtype=c_b.nbx_dtype)
         if tile is not None:
-            _gemm_m8n8k4(a_b, b, None, c_b, 1.0, 0.0, False, _epilogue, tile)
+            _gemm_m8n8k4(a_b, b, None, c_b, 1.0, 0.0, False, kwargs["EPILOGUE"], tile)
             continue
         grid = (lambda META, _m=rows: (triton.cdiv(_m, META['BLOCK_M']) * triton.cdiv(N, META['BLOCK_N']),))
         _core._autotune_headroom_guard(matmul_kernel[grid])(*args, **kwargs)
-    return c
+
+
+def prepare_recurrent_mm(w_hh_t, B: int, act_dtype, device):
+    """The product a recurrence repeats at each step, `h` [B, K] by one weight [K, N]: returns `step(h)`, which gives
+    the values, the dtype and the launches of `mm(h, w_hh_t)`. What no step changes is decided here once: the dtypes
+    (`act_dtype` is the one of `h`), the weight's layout, the buckets, the route. Every step writes the SAME output,
+    read before the next step is asked for. The store is always the conservative one (`contract_half` False)."""
+    K, N = w_hh_t.shape
+    native_bf16 = _core._compute().native_bf16
+    a_to, b_to, promote_a, promote_b = _lk.mm_dtypes(act_dtype, w_hh_t.nbx_dtype, native_bf16, NBX_FORCE_FP32_ACCUM)
+    w = w_hh_t if w_hh_t.nbx_dtype == b_to else w_hh_t.to(b_to)
+    rows = _lk.gemv_takes(a_to, b_to, B)
+    out_dtype = _lk.matmul_out_dtype(a_to, B, promote_a and not rows, native_bf16, NBX_FORCE_FP32_ACCUM,
+                                     contract_half=False)
+    hh = _nt.empty((B, N), device=device, dtype=out_dtype)
+    set_device(hh)
+    launch = _recurrent_gemv(w, hh) if rows else _recurrent_gemm(
+        w, hh, _gemm_unit_tile(a_to, b_to, B, N), PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=0,
+        IEEE_PRECISION=_lk.ieee_dot(a_to, b_to, out_dtype, promote_a, promote_b, native_bf16))
+
+    def step(h):
+        launch(h if h.nbx_dtype == a_to else h.to(a_to))
+        return hh
+    return step
+
+
+def _recurrent_gemm(w, hh, unit_tile, **kwargs):
+    """`prepare_recurrent_mm`'s launch on the GEMM route."""
+    w, m_bucket = _product_operand(w, row_major=False), _bucket_of(GEMM_ROWS, hh.shape[0])
+    return lambda h: _launch_gemm(_product_operand(h), w, hh, m_bucket, unit_tile, **kwargs)
+
+
+def _recurrent_gemv(w, hh):
+    """`prepare_recurrent_mm`'s launch on the GEMV route, 1 to 8 rows (`_gemv_rows`)."""
+    bt = w.t()
+    if bt.stride(1) != 1:
+        bt = bt.contiguous()            # justified: the kernel's rows must be K-contiguous
+    (N, K), B = bt.shape, hh.shape[0]
+    buckets = _bucket_of("N", N), _bucket_of("K", K)
+    row_out = _matmul_out_dtype(bt)
+    out = hh if row_out == hh.nbx_dtype else _nt.empty((B, N), device=hh.device, dtype=row_out)
+    first, cfg = out[0], None
+
+    def launch(h):
+        nonlocal cfg
+        h = h.contiguous()
+        if B == 1:
+            _launch_gemv(bt, h[0], first, *buckets)
+        else:
+            cfg = cfg or _gemv_rows_config(bt, h[0], first, *buckets)
+            _launch_gemv_rows(bt, h, out, cfg)
+        if out is not hh:
+            hh.copy_(out)
+    return launch
 
 
 def _product_operand(x, dtype=None, row_major: bool = True):
@@ -866,7 +928,7 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
     # a copy widened for the launch never decides what the caller gets back.
     out_dtype = _lk.bmm_out(a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM,
                             contract_half, keep_range, wide_a)
-    _mu_tile = _gemm_unit_tile(a, b, a.shape[1], b.shape[2])
+    _mu_tile = _gemm_unit_tile(a.nbx_dtype, b.nbx_dtype, a.shape[1], b.shape[2])
     if _mu_tile is not None:
         a, b = _product_operand(a), _product_operand(b, row_major=not allow_strided_b)
         c = _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=out_dtype)
@@ -1100,7 +1162,7 @@ def addmm(bias, a, b, out_dtype=None, *,
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
         bands = [(r, min(r + per, M)) for r in range(0, M, per)]
     m_bucket = _bucket_of(GEMM_ROWS, M)
-    _mu_tile = _gemm_unit_tile(a, b, M, N)
+    _mu_tile = _gemm_unit_tile(a.nbx_dtype, b.nbx_dtype, M, N)
     for r0, r1 in bands:
         rows = r1 - r0
         a_b = a[r0:r1] if len(bands) > 1 else a
@@ -1260,20 +1322,30 @@ def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
     if vecs.stride(1) != 1:
         vecs = vecs.contiguous()        # justified: the activation rows are read K-contiguous
     set_device(mat)
-    from nbxtensor._impl.ops._configs import certified_config
-    from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel, gemv_rows_kernel
-    from nbxtensor.ops.launch_observer import launch_observer
-    probe = (mat, vecs[0], out[0], N, K, _bucket_of("N", N), _bucket_of("K", K),
-             mat.stride(0), mat.stride(1), vecs.stride(1), out.stride(1))
+    cfg = _gemv_rows_config(mat, vecs[0], out[0], _bucket_of("N", N), _bucket_of("K", K))
+    _launch_gemv_rows(mat, vecs, out, cfg)
+
+
+def _gemv_rows_config(mat, vec, out, n_bucket, k_bucket):
+    """The certified tile of the GEMV's key for `gemv_rows_kernel` (`gemv_rows_wrapper`); `vec` and `out` are the first
+    row's, which the GEMV launches when the key has no tile yet."""
+    probe = (mat, vec, out, *mat.shape, n_bucket, k_bucket,
+             mat.stride(0), mat.stride(1), vec.stride(0), out.stride(0))
     cfg = certified_config(gemv_vec_kernel, probe, {})
     if cfg is None:
-        mv_wrapper(mat, vecs[0], out=out[0], contract_half=contract_half)    # the GEMV sweeps its key (row 0, as at one row) and keeps it
+        _launch_gemv(mat, vec, out, n_bucket, k_bucket)    # the GEMV sweeps its key (row 0, as at one row) and keeps it
         cfg = certified_config(gemv_vec_kernel, probe, {})
         if cfg is None and launch_observer().active():
             cfg = gemv_vec_kernel.configs[0]    # an observed run sweeps nothing: its key is recorded, any tile stands for the launch it does not make
         if cfg is None:
-            raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={N}, K={K}) after its sweep; "
-                               f"the rows kernel takes the GEMV's tile and has none to take")
+            raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={mat.shape[0]}, K={mat.shape[1]}) "
+                               f"after its sweep; the rows kernel takes the GEMV's tile and has none to take")
+    return cfg
+
+
+def _launch_gemv_rows(mat, vecs, out, cfg) -> None:
+    """One launch of `gemv_rows_kernel` at the GEMV's tile `cfg`, its operands laid out (`gemv_rows_wrapper`)."""
+    N, K = mat.shape
     block_n = int(cfg.kwargs["BLOCK_N"])
     gemv_rows_kernel[(triton.cdiv(N, block_n),)](
         mat, vecs, out,
@@ -1281,8 +1353,20 @@ def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
         mat.stride(0), mat.stride(1),
         vecs.stride(0),
         out.stride(0), out.stride(1),
-        ROWS=M, BLOCK_N=block_n, BLOCK_K=int(cfg.kwargs["BLOCK_K"]),
+        ROWS=vecs.shape[0], BLOCK_N=block_n, BLOCK_K=int(cfg.kwargs["BLOCK_K"]),
         num_warps=int(cfg.num_warps), num_stages=int(cfg.num_stages),
+    )
+
+
+def _launch_gemv(mat, vec, out, n_bucket, k_bucket) -> None:
+    """One launch of the GEMV kernel, its operands laid out (`mv_wrapper`)."""
+    N, K = mat.shape
+    gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
+        mat, vec, out,
+        N, K, n_bucket, k_bucket,
+        mat.stride(0), mat.stride(1),
+        vec.stride(0),
+        out.stride(0),
     )
 
 
@@ -1315,14 +1399,7 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
     if out is None:
         out = _nt.empty(N, device=mat.device, dtype=store)
     set_device(mat)
-    from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel
-    gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
-        mat, vec, out,
-        N, K, _bucket_of("N", N), _bucket_of("K", K),
-        mat.stride(0), mat.stride(1),
-        vec.stride(0),
-        out.stride(0),
-    )
+    _launch_gemv(mat, vec, out, _bucket_of("N", N), _bucket_of("K", K))
     return out
 
 
@@ -1352,7 +1429,7 @@ def baddbmm_wrapper(
     bias_batch_stride, bias_m_stride, bias_n_stride = (0,) * (3 - input.ndim) + tuple(
         input.stride(d) if input.shape[d] > 1 else 0 for d in range(input.ndim))
 
-    _mu_tile = _gemm_unit_tile(batch1, batch2, M, N)
+    _mu_tile = _gemm_unit_tile(batch1.nbx_dtype, batch2.nbx_dtype, M, N)
     if _mu_tile is not None:           # the matrix unit (same epilogue: alpha * acc + beta * bias, cast to output)
         _gemm_m8n8k4(batch1, batch2, input, output, alpha, beta, False, 0, _mu_tile,
                      bias_strides=(bias_batch_stride, bias_m_stride, bias_n_stride))

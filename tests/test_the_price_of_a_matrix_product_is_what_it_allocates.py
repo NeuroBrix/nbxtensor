@@ -14,7 +14,7 @@ import types
 import numpy as np
 import pytest
 
-from nbxtensor._impl.ops import _configs, _cost as C, gemv_vec, linalg_wrappers as W
+from nbxtensor._impl.ops import _cost as C, linalg_wrappers as W
 from nbxtensor._impl.ops.operand_layout import copied_operands
 from nbxtensor.tensor import Tensor
 
@@ -109,9 +109,9 @@ def made_on_the_host(monkeypatch):
     for kernel in ("matmul_kernel", "addmm_kernel", "addmv_kernel"):
         monkeypatch.setattr(W, kernel, _Unlaunched())
     for kernel in ("gemv_vec_kernel", "gemv_rows_kernel"):
-        monkeypatch.setattr(gemv_vec, kernel, _Unlaunched())
+        monkeypatch.setattr(W, kernel, _Unlaunched())
     tile = types.SimpleNamespace(kwargs={"BLOCK_N": 8, "BLOCK_K": 8}, num_warps=1, num_stages=1)
-    monkeypatch.setattr(_configs, "certified_config", lambda *_a: tile)
+    monkeypatch.setattr(W, "certified_config", lambda *_a: tile)
     monkeypatch.setattr(W, "set_device", lambda *_a: None)
     monkeypatch.setattr(W, "_gemm_unit_tile", lambda *_a: None)
     monkeypatch.setattr(W, "_gemm_route", lambda *_a, **_k: None)

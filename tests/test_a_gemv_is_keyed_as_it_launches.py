@@ -32,8 +32,8 @@ def _capture(monkeypatch, tuner):
     """Read the key `tuner`'s launch forms. Two or more rows ask `certified_config` for the GEMV's tile first and launch
     the rows kernel when the directory holds it, so the GEMV's own launch (the one judged here) is never reached for a
     key a card certified. The question is answered "none" so the launch reached is the GEMV's, whatever the machine holds."""
-    from nbxtensor._impl.ops import _configs
-    monkeypatch.setattr(_configs, "certified_config", lambda *args, **kwargs: None)
+    from nbxtensor._impl.ops import linalg_wrappers
+    monkeypatch.setattr(linalg_wrappers, "certified_config", lambda *args, **kwargs: None)
     seen = []
 
     def run(*args, **kwargs):

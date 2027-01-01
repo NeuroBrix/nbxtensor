@@ -2392,7 +2392,8 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
     graph's ops, and an LSTM is ONE graph op whose internal products it never saw - their state is carried through T
     steps, and fp16 stores there drift the recurrence (Kokoro-82M's predictor, 2026-10-26: the speech became gibberish
     with fp16 stores, correct with them off inside this function only). Its products are called without
-    `contract_half`: the conservative store (fused gate+state step, pre-allocated output).
+    `contract_half`: the conservative store (fused gate+state step, pre-allocated output), which the repeated product
+    (`prepare_recurrent_mm`) has no argument to lift.
     """
     B = x.shape[0]
     T = x.shape[1]
@@ -2407,6 +2408,9 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
     out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.nbx_dtype)
     if T == 0:
         return out, h, c
+    _core.refuse_apart("lstm", w_hh=w_hh_t, h=h)
+    if tuple(h.shape) != (B, H):
+        raise ValueError(f"lstm: the initial state h is {tuple(h.shape)}, the input asks for ({B}, {H})")
     # Two ping-pong buffer pairs keep the caller's h0/c0 untouched at step 0
     # and prevent input/output aliasing between consecutive timesteps.
     h_bufs = (_nt.empty((B, H), device=Wx.device, dtype=Wx.nbx_dtype),
@@ -2417,8 +2421,12 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
     BLOCK_H = 256
     grid = (B, triton.cdiv(H, BLOCK_H))
     step_range = range(T - 1, -1, -1) if reverse else range(T)
+    # the caller's h may be narrower than the state the steps store: the first product is then one of its own dtype
+    step_mm = first_mm = _la.prepare_recurrent_mm(w_hh_t, B, h.nbx_dtype, Wx.device)
+    if T > 1 and h.nbx_dtype != Wx.nbx_dtype:
+        step_mm = _la.prepare_recurrent_mm(w_hh_t, B, Wx.nbx_dtype, Wx.device)
     for idx, t in enumerate(step_range):
-        hh = _la.matmul_wrapper(h_curr, w_hh_t)
+        hh = step_mm(h_curr) if idx else first_mm(h_curr)
         wx_t = Wx.select(1, t)
         out_t = out.select(1, t)
         h_next = h_bufs[idx & 1]

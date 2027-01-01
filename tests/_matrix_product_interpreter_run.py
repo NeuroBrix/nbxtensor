@@ -80,13 +80,13 @@ def _on_the_interpreter():
 
 def _by_shape():
     """One JSON line per case of `_product_shape_cases`: the values, or the refusal."""
-    from nbxtensor._impl.ops import _configs, elementwise_wrappers, gemv_vec
+    from nbxtensor._impl.ops import elementwise_wrappers
     elementwise_wrappers.addr_kernel = Pinned(elementwise_wrappers.addr_kernel)
     elementwise_wrappers.set_device, elementwise_wrappers._nt, elementwise_wrappers._core = W.set_device, W._nt, W._core
     W.addmv_kernel = Pinned(W.addmv_kernel)
-    gemv_vec.gemv_vec_kernel = Pinned(gemv_vec.gemv_vec_kernel)
-    gemv_vec.gemv_rows_kernel = Pinned(gemv_vec.gemv_rows_kernel)
-    _configs.certified_config = lambda kernel, _args, _kwargs: kernel.configs[0]
+    W.gemv_vec_kernel = Pinned(W.gemv_vec_kernel)
+    W.gemv_rows_kernel = Pinned(W.gemv_rows_kernel)
+    W.certified_config = lambda kernel, _args, _kwargs: kernel.configs[0]
     for name in ("dot_kernel_small", "dot_kernel_partial", "dot_kernel_reduce"):
         setattr(W, name, Pinned(getattr(W, name)))
     for name in SHAPE_CASES:
