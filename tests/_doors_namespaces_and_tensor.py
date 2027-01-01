@@ -3825,7 +3825,7 @@ def _chunked_math_attention_cost(_device):
 
 def _flash_attention_cost(_device):
     q = _spec((2, 4, 16, 64))
-    for unit, peak in (({}, 24576), (_UNIT, 20480)):                      # the matrix unit needs no scratch of log-sum-exp
+    for unit, peak in (({}, 24576), ({**_UNIT, **_FLASH}, 20480)):                      # the matrix unit needs no scratch of log-sum-exp
         cost = tuning.flash_attention_cost(q, q, q, 0, unit=unit)
         assert [b.nbytes for b in cost.outputs] == [16384]
         assert cost.flops == tuning.math_attention_cost(q, q, q).flops and cost.peak_bytes == peak
