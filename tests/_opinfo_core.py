@@ -1,0 +1,207 @@
+"""One record per public door of the library: what it is called, which types it takes, the inputs it is tried on and
+the value each must give. The five tables (`_opinfo_*.py`, one per family) hold the records, one runner
+(`test_public_api_opinfo.py`) executes them, one audit (`tools/public_api_test_audit.py`) reads what is missing.
+
+THE FOUR REGIMES (elements of the largest array a sample passes)
+----------------------------------------------------------------
+petit   1 to 64: odd and unaligned sizes, 0-D and 1-D scalars, the masked tail of a tile.
+moyen   1 024 to 65 536: several warps, more than four rows of tiles.
+grand   1 048 576 to 16 777 216 (4 to 64 MiB of 4-byte values): the runner gives the pool back after each.
+vide    0: `(0,)`, `(2, 0, 4)`.
+
+WRITING A RECORD
+----------------
+- `OpInfo`: a door that computes on tensors. `sample_builder(regime, dtype)` returns at least one `OpSample` per regime.
+  A regime is left out only in `na_reasons`, with the mathematical reason; an input the door refuses is a sample with
+  `expected_error`, not a regime left out.
+- `OpSample`: NumPy alone. Every array reaches the door as a tensor of the card, also inside a list or a tuple; `AsDtype`
+  carries the values of a type NumPy has not (bfloat16). The reference is a value, or a function of the sample's own
+  arguments, computed in float64. An integer or boolean result is compared exactly, any other by `rtol` and `atol`.
+  The type of the result is checked too: a float64 reference stands for the sample's own `dtype` when that is a float
+  (complex128 when it is a complex), any other reference has the very type the door must return.
+- `DoorInfo`: a door that computes no tensor (a record, an exception, a setting, a memory counter). `check_fn(device)`
+  asserts what `docs/API.md` says of it; `device` is 0, or None on a host without one.
+- `aliases`: the other public names of the same door, each executed too.
+
+A door is named by its public path alone. Nothing here, nor in a table, reads a name that is not public
+(`scripts/check_engine_imports.py` is run on these files).
+"""
+from __future__ import annotations
+
+import functools
+import importlib
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+REGIMES = ("petit", "moyen", "grand", "vide")
+REGIME_ELEMENTS = {"petit": (1, 64), "moyen": (1_024, 65_536), "grand": (1_048_576, 16_777_216), "vide": (0, 0)}
+
+# family -> the module that holds its table (`TABLE`, a tuple of records)
+FAMILY_TABLES = {"pointwise": "_opinfo_pointwise",
+                 "reductions_shapes_indexing": "_opinfo_reductions_shapes_indexing",
+                 "linalg_conv_signal": "_opinfo_linalg_conv_signal",
+                 "nn_functional": "_opinfo_nn_functional",
+                 "namespaces_and_tensor": "_opinfo_namespaces_and_tensor"}
+
+Refusal = Union[type, Tuple[type, str]]         # the exception's class, or the class and a pattern its text matches
+
+
+@dataclass(frozen=True)
+class AsDtype:
+    """An array given to the door as `dtype`, a type NumPy has not ("bfloat16")."""
+    values: np.ndarray
+    dtype: str
+
+
+@dataclass(frozen=True)
+class OpSample:
+    args_np: Tuple[Any, ...]
+    kwargs_np: Mapping[str, Any] = field(default_factory=dict)
+    reference_fn_or_value: Any = None
+    expected_error: Optional[Refusal] = None
+    rtol: float = 0.0
+    atol: float = 0.0
+    elements: Optional[int] = None              # the size of a sample that passes no array (`zeros(shape)`)
+
+
+@dataclass(frozen=True)
+class OpInfo:
+    namespace: str
+    name: str
+    dtypes: Tuple[str, ...]
+    sample_builder: Callable[[str, str], Sequence[OpSample]]
+    aliases: Tuple[Tuple[str, str], ...] = ()
+    na_reasons: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DoorInfo:
+    namespace: str
+    name: str
+    check_fn: Callable[[Optional[int]], None]
+    aliases: Tuple[Tuple[str, str], ...] = ()
+    requires_device: bool = False
+
+
+Info = Union[OpInfo, DoorInfo]
+
+
+def door_path(namespace: str, name: str) -> str:
+    """The public path of a door: `("nbxtensor", "Tensor.sum")` and `("nbxtensor.Tensor", "sum")` are one door."""
+    return f"{namespace}.{name}"
+
+
+def resolve(path: str) -> Any:
+    """The object a public path names. A property comes back as the property; AttributeError when there is none."""
+    parts = path.split(".")
+    for cut in range(len(parts) - 1, 0, -1):
+        module = ".".join(parts[:cut])
+        try:
+            found = importlib.import_module(module)
+        except ModuleNotFoundError as exc:
+            if exc.name is None or not (module == exc.name or module.startswith(exc.name + ".")):
+                raise
+            continue
+        for part in parts[cut:]:
+            found = getattr(found, part)
+        return found
+    raise AttributeError(f"{path}: no module of that name")
+
+
+def door_function(path: str) -> Callable:
+    """What a sample calls: the door itself, or the read of a property on the tensor it is given."""
+    found = resolve(path)
+    if isinstance(found, property):
+        attribute = path.rpartition(".")[2]
+        return lambda tensor: getattr(tensor, attribute)
+    return found
+
+
+def register(infos: Sequence[Info]) -> Tuple[Info, ...]:
+    """`infos` as they are, or ValueError naming the door two records (or a record and an alias) both claim."""
+    owner: Dict[str, str] = {}
+    for info in infos:
+        primary = door_path(info.namespace, info.name)
+        for path in (primary, *(door_path(*alias) for alias in info.aliases)):
+            if path in owner:
+                raise ValueError(f"{path} is declared twice: by {owner[path]} and by {primary}")
+            owner[path] = primary
+    return tuple(infos)
+
+
+def all_registered_doors() -> Tuple[Info, ...]:
+    """Every record of the five tables, no door twice."""
+    return register([info for table in FAMILY_TABLES.values() for info in importlib.import_module(table).TABLE])
+
+
+# ---- what each record is executed as -------------------------------------------------------------------------------
+
+def sample_id(info: OpInfo, regime: str, dtype: str, index: int) -> str:
+    return f"{info.namespace}.{info.name}::{regime}::{dtype}::{index}"
+
+
+def alias_id(info: Info, alias: Tuple[str, str]) -> str:
+    return f"{alias[0]}.{alias[1]}::alias_of::{info.namespace}.{info.name}"
+
+
+def contract_id(info: DoorInfo) -> str:
+    return f"{info.namespace}.{info.name}::contract"
+
+
+def regimes_of(info: OpInfo) -> Tuple[str, ...]:
+    return tuple(r for r in REGIMES if r not in info.na_reasons)
+
+
+def expected_ids(info: Info) -> Dict[str, List[str]]:
+    """Every test the runner makes of `info`, by what it proves: a regime, `contract`, or `alias <path>`."""
+    if isinstance(info, DoorInfo):
+        found = {"contract": [contract_id(info)]}
+    else:
+        found = {regime: [sample_id(info, regime, dtype, i) for dtype in info.dtypes
+                          for i in range(len(info.sample_builder(regime, dtype)))] for regime in regimes_of(info)}
+    for alias in info.aliases:
+        found[f"alias {door_path(*alias)}"] = [alias_id(info, alias)]
+    return found
+
+
+# ---- inputs --------------------------------------------------------------------------------------------------------
+
+@functools.lru_cache(maxsize=1)
+def _uniform() -> np.ndarray:
+    """A prime count of values in [0, 1): repeated under a larger shape, no row of it meets itself."""
+    return np.random.default_rng(4302).random(1_048_573)
+
+
+def values(shape: Sequence[int], dtype: str, low: float = -3.0, high: float = 3.0, start: int = 0) -> np.ndarray:
+    """Reproducible values of `shape` in [low, high): a slice of one random array from `start` (another `start`, another
+    operand). Integers are the floor of them, a boolean is their upper half; "bfloat16" gives float32 values, to wrap
+    in `AsDtype`."""
+    count = int(np.prod(shape, dtype=np.int64))
+    flat = np.take(_uniform(), np.arange(start, start + count), mode="wrap")
+    if dtype == "bool":
+        return (flat >= 0.5).reshape(shape)
+    scaled = low + (high - low) * flat
+    kind = np.dtype("float32" if dtype == "bfloat16" else dtype)
+    return (np.floor(scaled) if kind.kind in "iu" else scaled).astype(kind).reshape(shape)
+
+
+def arrays_in(value: Any) -> List[np.ndarray]:
+    """Every array of a sample's argument, lists, tuples and mappings opened."""
+    if isinstance(value, AsDtype):
+        return [value.values]
+    if isinstance(value, np.ndarray):
+        return [value]
+    if isinstance(value, Mapping):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        return [a for v in value for a in arrays_in(v)]
+    return []
+
+
+def elements_of(sample: OpSample) -> List[int]:
+    """The sizes of the arrays a sample passes, or the one size it states."""
+    if sample.elements is not None:
+        return [sample.elements]
+    return [a.size for a in arrays_in((sample.args_np, sample.kwargs_np))]
