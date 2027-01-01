@@ -17,10 +17,12 @@ Order (each step the library's own path, then the driver's):
      frees every allocation, module, stream and event of the process on the device, the runtime's included;
   3. only once the driver has answered the reset with success, the library forgets the device: the allocator retires
      every address it issued there, so a tensor dropped later frees nothing and the pool never hands a dead address
-     out (`DeviceAllocator.retire_device`); the launcher drops the modules it loaded there and its compiled-kernel
+     out (`DeviceAllocator.retire_device`), and with them the buffers the library keeps there from one launch to the
+     next (`_drop_tables_on`); the launcher drops the modules it loaded there and its compiled-kernel
      handles (`ModuleDriver.forget_device`, `launcher.reset_caches`). A refused reset leaves the context alive and
      every table of the library as it was ("refused"): the device stays usable, minus the caches step 1 gave back.
-A context the process never opened is left alone ("nothing_held", step 1-3 skipped).
+A context the process never opened is left alone ("nothing_held", step 1-3 skipped). Where no context can be given back
+(Metal, a backend without a reset) step 1 is done on a device the process sees, and every table and live tensor stays.
 
 After a release (the contract of reuse): the device may be used again, which opens a new context, as a first use does.
 The release is never refused because tensors are still alive (whoever asks for it cannot know that the collector ran):
@@ -30,13 +32,18 @@ allocation of the old context is a named no-op (`DeviceAllocator.free_device`) -
 handed the same address to a new allocation, which that free never releases, parks or uncounts. The device's live
 bytes count exactly what the new context holds.
 
-Backends: CUDA and HIP reset the context (the backend table's `context_reset`); Metal and a host without a GPU runtime
-hold no per-process device context, "nothing_held"; a backend whose table states no reset is "refused", naming it.
+Backends: CUDA and HIP reset the context (the backend table's `context_reset`); Metal holds no
+per-process device context, "nothing_held" after step 1; a backend whose table states no reset is "refused", naming it,
+after step 1; a host without a GPU runtime holds nothing at all, "nothing_held".
+
+`release_operation_caches(device)` is the lighter door, between two requests of a process that goes on: the context
+stays, only what operations rebuild at their next call goes back (`nbxtensor.memory.release_operation_caches`).
 Torch-free.
 """
 from __future__ import annotations
 
 import ctypes
+from typing import Optional
 
 from nbxtensor.backend import runtime as _rt
 
@@ -84,6 +91,82 @@ def _give_back_the_caches(device: int) -> None:
     release_host_pinned()
 
 
+#: what the library keeps on a device from one launch to the next, by the module that holds it and the function that
+#: forgets one device's: kept across a reset, the next launch would bind an address of the dead context
+_TABLES_BY_DEVICE = (
+    ("nbxtensor.backend.faults", "drop_device_fault_buffer"),                # the status word of a bounded kernel
+    ("nbxtensor.tensor", "_drop_int64_arrays"),                              # the shapes and strides of a strided kernel
+    ("nbxtensor.random.device_rng", "drop_device_state"),                    # the random state
+    ("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),       # the attention masks
+    ("nbxtensor._impl.ops.elementwise_wrappers", "_drop_rope_tables"),       # the widened rotary tables
+    ("nbxtensor.memory.pointer_tables", "_drop_tables_on"),                  # the experts' address tables
+    ("nbxtensor.backend.launcher", "drop_device_buffers"),                   # the bench scratch, the op plans' masks
+)
+
+#: the part of them an operation rebuilds at its next call, given back while the context lives
+#: (`release_operation_caches`): a table a live frozen plan reads through its pins stays
+_OPERATION_RELEASES = (
+    ("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),
+    ("nbxtensor._impl.ops.elementwise_wrappers", "_drop_rope_tables"),
+    ("nbxtensor.memory.pointer_tables", "_release_tables_on"),
+)
+
+
+def _give_back_the_caches_if_seen(device: int) -> None:
+    """Step 1 alone, where no context can be given back: the library's tables and the live tensors stay valid. A device
+    the process does not see is left alone."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    try:
+        seen = DeviceAllocator.device_count()
+    except RuntimeError:                 # the answer to the caller is the backend's, not this count's
+        return
+    if 0 <= device < seen:
+        _give_back_the_caches(device)
+
+
+def _drop_tables_on(device: Optional[int] = None) -> None:
+    """Forget every buffer the library keeps on `device` between launches, the other devices' kept (None: every
+    device's); no driver call. The one place for it: `DeviceAllocator.retire_device` calls it, so a released context and
+    a retired device both pass here, and so does `metal_device.reset_runtime_for_tests`, whose runtime held them all. A
+    module never loaded holds nothing."""
+    _forget(_TABLES_BY_DEVICE, device)
+
+
+def _forget(tables: tuple, device: Optional[int]) -> None:
+    import sys
+    for module, forget in tables:
+        loaded = sys.modules.get(module)
+        if loaded is not None:
+            getattr(loaded, forget)(device)
+
+
+def release_operation_caches(device: Optional[int] = None) -> int:
+    """`nbxtensor.memory.release_operation_caches` on an ordinal (None: every card this process holds memory on)."""
+    import sys
+    from nbxtensor.memory.allocator import DeviceAllocator
+    launcher = sys.modules.get("nbxtensor.backend.launcher")
+    if launcher is not None and launcher._RECORDER is not None:
+        raise RuntimeError("memory.release_operation_caches: a frozen plan is being recorded, its launches read these "
+                           "caches by address; call it before the recording or after it")
+    if device is None:                   # a card never used is not opened to be told it holds nothing
+        devices = sorted(d for d, live in DeviceAllocator._cuda_live_bytes.items() if live > 0)
+    else:
+        devices = [int(device)]
+    before = {}
+    for dev in devices:                  # every card waited for before a table goes: an error leaves all of them whole
+        before[dev] = DeviceAllocator.bytes_in_use(dev)
+        if before[dev] > 0:
+            DeviceAllocator.device_synchronize(dev)
+    for dev in devices:
+        _forget(_OPERATION_RELEASES, dev)
+    if launcher is not None:             # the replayed launches of single operations hold the masks they point into
+        launcher.drop_op_plans()
+    for dev in devices:
+        if before[dev] > 0:
+            DeviceAllocator.return_to_driver(dev)
+    return sum(max(0, before[dev] - DeviceAllocator.bytes_in_use(dev)) for dev in devices)
+
+
 def _forget_the_device(device: int) -> None:
     """Step 3 of the module's order, after a reset the driver answered with success: the library's tables of `device`
     (addresses, slabs, modules, kernel handles) dropped; no driver call, everything they named is gone with the
@@ -114,11 +197,13 @@ def release_device_context(device: int) -> ContextRelease:
     except _rt.NoGpuRuntime:
         return ContextRelease(NOTHING_HELD, "none", device, reason="no device backend in this process")
     if backend == "metal":
+        _give_back_the_caches_if_seen(device)
         return ContextRelease(NOTHING_HELD, backend, device,
                               reason="the Apple GPU holds no per-process device context to give back")
     table = _rt.backend_table()
     calls = table.get("context_reset")
     if not calls:
+        _give_back_the_caches_if_seen(device)
         return ContextRelease(REFUSED, backend, device,
                               reason=f"the {backend} backend states no call that resets a device's context")
     from nbxtensor.memory.allocator import DeviceAllocator
@@ -160,4 +245,5 @@ __all__ = [
     "REFUSED",
     "ContextRelease",
     "release_device_context",
+    "release_operation_caches",
 ]

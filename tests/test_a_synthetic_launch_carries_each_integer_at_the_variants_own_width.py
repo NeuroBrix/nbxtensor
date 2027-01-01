@@ -298,7 +298,7 @@ def test_every_class_tiled_kernel_reproduces_every_width_of_its_integers_or_is_r
     assert seen > 500
     assert failures == [], "\n".join(failures)
     assert sorted(refused) == WIDE_REFUSED, sorted(refused)
-    doc = (ROOT.parents[1] / "tools" / "ew_wide_scalars.md").read_text()
+    doc = (pathlib.Path(__file__).resolve().parents[1] / "tools" / "ew_wide_scalars.md").read_text()
     assert all(f"`{n}`" in doc for n in WIDE_REFUSED)
 
 

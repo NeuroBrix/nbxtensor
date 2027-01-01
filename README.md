@@ -468,6 +468,32 @@ memory.set_limit(8 << 30)        # behave as a card of 8 GiB on every device
 memory.set_limit(None)           # the physical card again
 ```
 
+Between two requests, `release_operation_caches` gives the driver what the operations keep for their next call (the
+attention masks of a long prompt, the rotary and expert tables) with the pool's free blocks. The caller's tensors, the
+frozen plans and the random state stay, and the next call builds its mask again, with the same bytes:
+
+```python
+from nbxtensor import memory
+
+freed = memory.release_operation_caches(0)      # bytes given back; no argument: every card in use
+```
+
+A device's memory can be given back whole and the device used again in the same process:
+`nbxtensor.memory.device_context.release_device_context(0)` resets the device's context and forgets what the library kept
+there between launches (status words, shape tables, the random state, attention masks, pointer tables), the other
+devices' left alone; a frozen plan recorded before it refuses to replay. Where no context can be given back (Metal), the
+pool's free blocks go back and everything alive stays. An application that resets a context by its own means calls the
+one-device doors instead, among them `nbxtensor.backend.faults.drop_device_fault_buffer(0)` and
+`nbxtensor.random.device_rng.drop_device_state(0)`:
+
+```python
+from nbxtensor.backend import faults
+from nbxtensor.random import device_rng
+
+faults.drop_device_fault_buffer(0)      # the next bounded kernel there allocates a fresh status word
+device_rng.drop_device_state(0)         # the next draw there starts from a new state
+```
+
 Some services are still passed through `nbxtensor.host` while the boundary is cleaned (the device
 description, the operand decisions of the matrix unit and attention, and where a backend build may live).
 `docs/API.md` section 11 lists each one, its fate (generic in the library, or back in the application) and

@@ -199,6 +199,30 @@ def _spec(shape, strides):
     return OperandSpec(shape, strides, "float16")
 
 
+@pytest.mark.parametrize("name, beside", [("aten::where", [_spec((), ()), _spec((), ())]), ("aten::masked_fill", [_spec((), ())]),
+                                          ("aten::where", [None, _spec((4, 8), (8, 1))]), ("aten::masked_fill", [None])])
+def test_a_choice_by_a_mask_reads_every_operand_by_its_strides(name, beside):
+    """Beside a tensor of no axis or a number too: it is spread by a view, and the operand that is cut is not laid out."""
+    turned = _spec((4, 8), (1, 4))
+    assert copied_operands(name, [turned, turned, *beside]) == ()
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+@pytest.mark.parametrize("op, operands", [("aten::where", lambda x, mask: (mask, x, _on(np.array(2.0, np.float16)))),
+                                          ("aten::where", lambda x, mask: (mask, _on(np.array(2.0, np.float16)), x)),
+                                          ("aten::masked_fill", lambda x, mask: (x, mask, _on(np.array(2.0, np.float16))))])
+def test_a_choice_by_a_mask_beside_a_tensor_of_no_axis_takes_its_result_alone(counted_allocations, op, operands):
+    from nbxtensor._impl.ops.dispatch import dispatch
+    args = operands(_laid(B, "turned"), _on(np.tri(40, 48, dtype=bool)[None].repeat(3, 0)))
+    for _ in range(2):                                             # a process's first launch allocates once beside
+        sizes = counted_allocations()
+        out = dispatch(op)(*args)
+    assert sum(n for n in sizes if n >= 256) - int(np.prod(B)) * 2 < 256, sizes
+    chosen = [a.numpy() for a in args]
+    want = np.where(*chosen) if op == "aten::where" else np.where(chosen[1], chosen[2], chosen[0])
+    np.testing.assert_array_equal(out.numpy(), want)
+
+
 def test_an_operand_in_one_run_is_never_named_and_an_unknown_operation_copies():
     dense, turned = _spec((4, 8), (8, 1)), _spec((4, 8), (1, 4))
     assert copied_operands("aten::softmax", [dense, None]) == ()

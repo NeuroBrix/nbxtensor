@@ -13,12 +13,11 @@ triton raises an unexpected import error (e.g., broken triton-windows install).
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 
-import pytest
+
+from _library_path import child_env
 
 MiB = 1024 * 1024
 
@@ -122,7 +121,7 @@ assert callable(chunk_rule.vmm_chunk_bytes)
 assert HostPages is not None
 print("NO_TRITON_OK")
 """
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+    env = child_env()
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "NO_TRITON_OK" in proc.stdout
@@ -145,7 +144,7 @@ assert triton is None
 assert HostPages is not None
 print("BROKEN_TRITON_OK")
 """
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+    env = child_env()
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "BROKEN_TRITON_OK" in proc.stdout

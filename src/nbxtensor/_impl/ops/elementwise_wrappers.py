@@ -2261,8 +2261,9 @@ def cached_biases() -> list:
     return [*_zero_bias_cache.values(), *_causal_bias_cache.values()]
 
 
-def clear_bias_caches() -> None:
-    """Evict the module-global attention bias caches.
+def clear_bias_caches(device_idx=None) -> None:
+    """Evict the module-global attention bias caches: every entry, or those of the one device `device_idx` (its
+    context was given back to the driver, `DeviceAllocator.retire_device`).
 
     `_causal_bias_cache` stores MATERIALIZED [Sq, Sk] additive masks keyed
     by (device, Sq, Sk, dtype); `_zero_bias_cache` stores stride-0 broadcast
@@ -2282,8 +2283,17 @@ def clear_bias_caches() -> None:
     A bias no plan holds is freed by its finalizer (cudaFree) once the
     caller's per-device sync in `unload_weights` has completed.
     """
-    _zero_bias_cache.clear()
-    _causal_bias_cache.clear()
+    for cache in (_zero_bias_cache, _causal_bias_cache):
+        for key in [k for k in cache if device_idx is None or k[0] == int(device_idx)]:
+            del cache[key]
+
+
+def _drop_rope_tables(device_idx=None) -> None:
+    """Forget the widened rotary tables of the one device `device_idx`, or all of them: each entry holds the caller's
+    table and its wide copy, found by an address that a next context may hand to another tensor."""
+    for key in [k for k, pair in _ROPE_TABLES.items()
+                if device_idx is None or any(t._device_idx == int(device_idx) for t in pair)]:
+        del _ROPE_TABLES[key]
 
 
 def _is_power_of_2(n: int) -> bool:

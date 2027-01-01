@@ -10,6 +10,7 @@ import pytest
 
 import nbxtensor
 from nbxtensor import memory
+from nbxtensor._impl import kernel_identity
 from nbxtensor._impl.ops import conv_wrappers
 from nbxtensor.dtype import policy
 from nbxtensor.memory.allocator import DeviceAllocator
@@ -186,6 +187,7 @@ def _launch_spy(monkeypatch):
     class Spy:
         def __init__(self, target):
             self._target = target
+            self.__kernel_name__ = kernel_identity.name_of(target)
 
         def __getattr__(self, name):
             value = getattr(self._target, name)

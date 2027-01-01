@@ -851,6 +851,19 @@ def stats(device=None) -> AllocatorStats
 def return_to_driver(dev: int) -> None
     # After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks
     # and the pool's free blocks).
+def release_operation_caches(device=None) -> int
+    # Between two requests: what the operations keep on `device` (a `Device` or the runtime's ordinal; None: every card
+    # this process holds memory on) from one call to the next, given back to the driver with the pool's free blocks;
+    # the bytes the driver got back. It waits for the card's kernels, forgets the attention masks (a causal mask of
+    # 32768 tokens in float16 is 2 GiB), the widened rotary tables and the experts' address tables, then
+    # `return_to_driver`. Call it after a long request, before work that needs the memory; not between two tokens.
+    # Kept: the context, the caller's tensors, every `FrozenPlan` with the masks and tables it reads (`retire(plan)`
+    # gives them back), the shape and stride arrays, the fault word, the random state (a seed given before still
+    # holds), the pinned host memory. The next call that needs a mask builds it again, with the same bytes; the
+    # launches replayed for single operations point into the masks, so they are dropped on every card and recorded
+    # again, no kernel compiled again. A "cpu" `Device` is refused (`DeviceNotNamed`) naming `release_host_pinned`; a
+    # call while a frozen plan is being recorded is a `RuntimeError`, nothing forgotten:
+    # `freed = memory.release_operation_caches(0)`
 def open_window(device_idx: int) -> int
     # Start watching what this process holds from the driver on `device_idx`; a token for `close_window`.
 def window_start(token: int) -> Optional[int]
@@ -2498,11 +2511,16 @@ KERNEL, MEMCPY, MEMSET, SETDEV, SYNC, H2D   # the action tags
 BOUND                       # a KERNEL action the driver resolved once (`prepare_launch`): the direct replay's, never recorded
 class FrozenPlan(records, slab, arena_list, input_slots, scan_limit=None, extra_scan=(), scan_slots=None)
     .replay(arena) -> None  # rebound inputs copied in, the actions run (graphs or direct), arena restored, outputs fresh
-                            # (the direct replay runs each launch as the driver resolved it once, where it can)
+                            # (the direct replay runs each launch as the driver resolved it once, where it can).
+                            # RuntimeError, nothing copied nor run, when the context of one of its cards was given back
+                            # since it was recorded: its launches name that context's addresses; record it again
+    .generations -> dict    # {card: `DeviceAllocator.generation` when the plan was made}, what `replay` checks
     .crosses_cards() -> bool
     .kept -> list           # the cached tensors its launches read by address (attention biases, experts' tables)
 plan_of(state) / drop_plan(plans, sig)    # a plan's resources, and their release (slabs retired, graph destroyed,
                                           # kept tensors let go: `retire(plan)`)
+def kept_by_live_plans() -> set           # the `id` of every tensor in the `.kept` of a plan not yet retired: what a
+                                          # cache release leaves alone: `id(mask) in frozen_plan.kept_by_live_plans()`
 def heap_copy(t) -> Tensor                # the copy by logical values (views kept in order)
 def copy_into(frozen: Tensor, new: Tensor) -> None   # `new`'s logical values written into `frozen`, in place
 FrozenPlan.hand_out_outputs(arena) -> None   # the plan's outputs handed to the arena as fresh heap copies
@@ -3747,6 +3765,12 @@ def check_device_faults() -> None   # Raise if any kernel reported a broken cont
 def device_fault_buffer(device_idx: int) -> 'Tensor'   # This device's zeroed one-word status buffer.
 def device_fault_code(message: str, *, armed: bool=None) -> int   # The code a kernel should be compiled with: its own where the backend
 def device_fault_code_cached(message: str) -> int   # `device_fault_code` memoised per message - it runs at every launch of
+def drop_device_fault_buffer(device_idx: Optional[int]) -> None
+    # Drop one device's status word (None: every device's), the other devices' kept: that device's context was given back to the driver and the
+    # word's address died with it. Called for the caller by `DeviceAllocator.retire_device` (so by
+    # `release_device_context`); whoever resets a device's context by another way calls it once the reset succeeded. No
+    # driver call; the next `device_fault_buffer(device_idx)` allocates a fresh zeroed word, and a device that holds
+    # none is left as it is: `faults.drop_device_fault_buffer(0)`
 def drop_device_fault_buffers() -> None   # Drop every device's status word: the runtime that allocated them is
 def fault_channel(message: str, spare: 'Tensor') -> tuple   # `(pointer_argument, FAULT_CODE)` for a kernel that carries the channel.
 def register_device_fault(message: str) -> int   # Reserve a fault code for `message`. Called at import by the kernel
@@ -3928,6 +3952,11 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
 def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool   # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
+def drop_device_state(device_idx: Optional[int]) -> None
+    # Drop the state of one device (None: of every device), the other devices' kept: that device's context was given back to the driver and the
+    # state's address died with it. Called by `DeviceAllocator.retire_device` (so by `release_device_context`). No driver
+    # call; the next draw there starts from a new state, on a seed of its own unless `manual_seed` gives one first:
+    # `device_rng.drop_device_state(0)`
 def drop_device_states() -> None
     # Drop every device's state: the runtime that allocated them is being dropped
     # (`metal_device.reset_runtime_for_tests`)
@@ -4032,6 +4061,10 @@ def refuse_a_wide_grid(kernel, grid, block, drv: 'Driver') -> None
     # Raise `LaunchTooWide` when `grid_refusal` refuses the launch on the driver in force (the seam's one check)
 def option_default(kernel, name: str) -> int
     # The warps or stages the backend compiles when the launch names none (its own option defaults)
+def drop_device_buffers(device_idx: Optional[int] = None) -> None
+    # What the launcher keeps in one device's memory (None: every device's) forgotten, its context being gone: the bench
+    # flush scratch, and the op plans. Called by `DeviceAllocator.retire_device`. No compiled kernel is touched:
+    # `launcher.drop_device_buffers(0)`
 def drop_op_plans() -> None
     # Drop every native op plan with what goes with them: the buffers they keep alive and the memo of calls that gave
     # no plan
@@ -4447,6 +4480,17 @@ def vmm_chunk_bytes(device: int, card_bytes: int) -> Optional[int]
 
 ### `nbxtensor.memory.device_context`: give back to the driver everything this process holds on one device
 
+Which door gives memory back, from the lightest to the whole device:
+
+| Door | When to call it | What remains | What it costs |
+|---|---|---|---|
+| `memory.release_cached(device)`, `memory.return_to_driver(dev)` | another process, or an allocation of another size, needs the free memory the pool keeps parked; `return_to_driver` gives the expandable range's free chunks too | every tensor, every cache of the library | the next allocations ask the driver again |
+| `memory.release_operation_caches(device)` | between two requests, after a long one: its attention masks are no longer wanted | the context, the caller's tensors, the frozen plans and what they read, the shape arrays, the fault word, the random state | a wait for the card's kernels; the next call builds its mask again and records its launches again |
+| `memory.release_weights(table)` | a model is unloaded | the context, the other tables, the caches of the operations | the weights are loaded again at the next use |
+| `device_context.release_device_context(index)` | the process is done with the device, and does not exit at once | nothing on that device: every tensor there is dead, a frozen plan recorded before refuses to replay. Where no context can be given back (Metal, a backend without a reset): every live tensor and every table, only the free blocks and the pinned host buffers go | a new context, every kernel loaded again, the weights loaded again, the plans recorded again |
+
+Page-locked host memory has its own door, `memory.release_host_pinned()`: the cached buffers no one holds.
+
 ```python
 RELEASED: str = 'released'   # the device's context was given back to the driver by this call
 NOTHING_HELD: str = 'nothing_held'   # this process holds no context on the device: nothing to give back
@@ -4454,7 +4498,13 @@ REFUSED: str = 'refused'             # the device's context was not given back, 
 class ContextRelease   # What one `release_device_context` did
 def release_device_context(device: int) -> ContextRelease
     # Give back to the driver everything this process holds on `device` (module docstring): a named `ContextRelease`,
-    # never an exception on a backend's or a driver's answer
+    # never an exception on a backend's or a driver's answer. Released: the device's generation moves on, and every
+    # buffer the library kept there is forgotten (the fault word, the shape and stride arrays, the random state, the
+    # attention masks, the rotary tables, the experts' address tables), the other devices' kept. Metal ("nothing_held")
+    # and a backend without a reset ("refused"): the pool's free blocks and the cached pinned host buffers go back, on
+    # a device the process sees; the tables and the live tensors stay valid
+def release_operation_caches(device: Optional[int] = None) -> int
+    # `nbxtensor.memory.release_operation_caches` on an ordinal: call it there
 ```
 
 ### `nbxtensor.memory.gathered_pin`: A held piece gathered into one host block and page-locked by one call

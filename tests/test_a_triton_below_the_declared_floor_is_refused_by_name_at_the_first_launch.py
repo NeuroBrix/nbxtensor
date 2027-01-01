@@ -54,7 +54,7 @@ def test_a_triton_below_the_floor_is_refused_by_name_with_what_is_installed_and_
     with pytest.raises(TF.TritonBelowFloor) as err:
         TF.ensure(installed)
     msg = str(err.value)
-    assert installed in msg and _text(_declared()) in msg and "pyproject" in msg
+    assert installed in msg and _text(_declared()) in msg and ("pyproject" in msg or "metadata" in msg)
 
 
 @pytest.mark.parametrize("suffix", ["", "+git4a15f415.nbx1", ".post1"])

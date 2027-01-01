@@ -24,12 +24,12 @@ from __future__ import annotations
 
 import ctypes
 import inspect
-import os
 import subprocess
 import sys
-from pathlib import Path
 
 import numpy as np
+
+from _library_path import child_env
 
 try:
     import pytest
@@ -58,8 +58,6 @@ import nbxtensor as _nbx
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
-
-_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 
 _NP = {
     DType.float32: (np.float32, 4),
@@ -298,7 +296,7 @@ for dt in (torch.float32, torch.float16, torch.bfloat16):
 
 print("INTERPRETER_OK")
 """
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1", PYTHONPATH=_SRC_DIR)
+    env = child_env(CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1")
     res = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert res.returncode == 0, f"interpreter failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert "INTERPRETER_OK" in res.stdout

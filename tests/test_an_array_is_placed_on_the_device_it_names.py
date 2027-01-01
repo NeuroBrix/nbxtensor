@@ -93,7 +93,10 @@ def test_no_upload_in_the_library_is_written_as_from_numpy_then_to_a_device():
     repo = Path(__file__).resolve().parents[1]
     src = repo / "src" / "nbxtensor"
     files = sorted(src.rglob("*.py"))
-    assert files and Path(nbxtensor.__file__).resolve().parent == src.resolve(), (src, nbxtensor.__file__)
+    assert files, src
+    imported = Path(nbxtensor.__file__).resolve()
+    if not {"site-packages", "dist-packages"} & set(imported.parts):          # an installed wheel is another copy
+        assert imported.parent == src.resolve(), (src, imported)
     bad = []
     for f in files:
         bad += [f"{f.relative_to(repo)}:{n}" for n in _moved_after_upload(ast.parse(f.read_text()))]

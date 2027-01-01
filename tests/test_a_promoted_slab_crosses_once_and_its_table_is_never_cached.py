@@ -11,12 +11,12 @@ subprocess (the fake addresses must never reach the real allocator's free).
 """
 from __future__ import annotations
 
-import nbxtensor.tensor as _nt
-import os
 import subprocess
 import sys
 
 import pytest
+
+from _library_path import child_env
 
 pytest.importorskip("triton")
 
@@ -80,9 +80,7 @@ print("TABLES OK"); sys.stdout.flush(); os._exit(0)
 
 
 def test_a_promoted_slab_crosses_once_and_its_table_is_never_cached():
-    env = dict(os.environ)
-    env.update({"CUDA_VISIBLE_DEVICES": "",
-                "PYTHONPATH": os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")})
+    env = child_env(CUDA_VISIBLE_DEVICES="")
     r = subprocess.run([sys.executable, "-c", _SCRIPT], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, (r.stdout[-1500:], r.stderr[-2500:])
     for line in ("PROMOTED OK", "TABLES OK"):

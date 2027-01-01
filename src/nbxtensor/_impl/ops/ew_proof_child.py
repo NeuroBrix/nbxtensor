@@ -207,6 +207,7 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
     since that worker started, and the fresh one starts with that memory given back."""
     results: Dict[tuple, tuple] = {}
     start = 0
+    retried_parked = False
     while start < len(cands):
         with open(os.path.join(where, "cands.json"), "w") as fh:
             json.dump([list(c) for c in cands], fh)
@@ -226,9 +227,10 @@ def run_candidates(where: str, cands) -> Tuple[Dict[tuple, tuple], Any]:
             results[tuple(cands[at])] = ("fault", ended[2])
             start = at + 1
             continue
-        if ended is not None and ended[0] == "unrun" and rc == UNRUN_EXIT and not _WORKER.fresh \
-                and _parked(_WORKER.device[0]) > 0:
-            start = ended[1]                     # that worker is dead: the next is fresh, so this happens once
+        if ended is not None and ended[0] == "unrun" and rc == UNRUN_EXIT and not retried_parked \
+                and not _WORKER.fresh and _parked(_WORKER.device[0]) > 0:
+            retried_parked = True                # said here: whoever runs the jobs need not start a fresh worker
+            start = ended[1]
             continue
         why = (ended[2] if ended is not None and ended[0] == "unrun" else
                ("timed out" if rc == TIMED_OUT else f"signal {-rc}" if rc < 0 else f"exit {rc}")

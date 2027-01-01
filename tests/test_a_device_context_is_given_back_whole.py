@@ -109,7 +109,8 @@ def test_no_backend_and_metal_hold_nothing_and_never_raise(monkeypatch):
     monkeypatch.setattr(_rt, "gpu_backend", none)
     assert dc.release_device_context(0).status == dc.NOTHING_HELD
     monkeypatch.setattr(_rt, "gpu_backend", lambda: "metal")
-    monkeypatch.setattr(dc, "_give_back_the_caches", lambda dev: pytest.fail("Metal holds no context"))
+    monkeypatch.setattr(DA, "device_count", staticmethod(lambda: 1))
+    monkeypatch.setattr(dc, "_give_back_the_caches", lambda dev: None)
     got = dc.release_device_context(0)
     assert got.status == dc.NOTHING_HELD and got.backend == "metal"
 
@@ -117,8 +118,29 @@ def test_no_backend_and_metal_hold_nothing_and_never_raise(monkeypatch):
 def test_a_backend_without_a_reset_is_refused_by_name(monkeypatch):
     monkeypatch.setattr(_rt, "gpu_backend", lambda: "xpu")
     monkeypatch.setattr(_rt, "backend_table", lambda: {})
+    monkeypatch.setattr(DA, "device_count", staticmethod(lambda: 1))
+    monkeypatch.setattr(dc, "_give_back_the_caches", lambda dev: None)
     got = dc.release_device_context(0)
     assert got.status == dc.REFUSED and "xpu" in got.reason
+
+
+@pytest.mark.parametrize("backend, status", [("metal", dc.NOTHING_HELD), ("xpu", dc.REFUSED)])
+def test_where_no_context_is_given_back_the_caches_are_and_the_tables_stay(monkeypatch, backend, status):
+    given = []
+    monkeypatch.setattr(_rt, "gpu_backend", lambda: backend)
+    monkeypatch.setattr(_rt, "backend_table", lambda: {})
+    monkeypatch.setattr(dc, "_give_back_the_caches", given.append)
+    monkeypatch.setattr(dc, "_forget_the_device", lambda dev: pytest.fail("the context lives: its tables stay"))
+    monkeypatch.setattr(DA, "device_count", staticmethod(lambda: 2))
+    assert dc.release_device_context(1).status == status and given == [1]
+    for unseen in (-1, 2):
+        assert dc.release_device_context(unseen).status == status
+    assert given == [1], "a device the process does not see is left alone"
+
+    def refused():
+        raise RuntimeError("the driver refused the count")
+    monkeypatch.setattr(DA, "device_count", staticmethod(refused))
+    assert dc.release_device_context(0).status == status and given == [1]
 
 
 def test_the_library_gives_its_caches_back_then_forgets_the_device_and_its_modules(monkeypatch):

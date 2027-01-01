@@ -204,6 +204,28 @@ def release_cached(device=None) -> int:
     return _allocator().release_cached(_ordinal(device, "memory.release_cached", "memory.release_host_pinned()"))
 
 
+def release_operation_caches(device=None) -> int:
+    """Between two requests: what the operations keep on `device` (`Device` or ordinal; None: every card this process
+    holds memory on) from one call to the next, given back to the driver with the pool's free blocks; returns the bytes
+    the driver got back.
+
+    Waits for the card's kernels, forgets the attention masks (a causal mask of 32768 tokens in float16 is 2 GiB), the
+    widened rotary tables and the experts' address tables, then `return_to_driver`. The next call that needs one builds
+    it again, with the same bytes. The launches replayed for single operations point into the masks: they are dropped
+    on every card and recorded again at their next call, no kernel compiled again.
+
+    Kept: the context, the caller's tensors, every `FrozenPlan` and the masks or tables it reads (`retire` gives them
+    back), the shape and stride arrays, the fault word, the random state, the pinned host memory. A "cpu" device is
+    refused naming `release_host_pinned`; a call while a frozen plan is being recorded is refused (`RuntimeError`),
+    nothing forgotten."""
+    from nbxtensor.memory import device_context
+    if device is None:
+        return device_context.release_operation_caches()
+    from nbxtensor.device import _ordinal
+    return device_context.release_operation_caches(
+        _ordinal(device, "memory.release_operation_caches", "memory.release_host_pinned()"))
+
+
 def reset_for_test() -> None:
     """Reset allocator pool state between unit tests without touching private allocator attributes."""
     _allocator().reset_for_test()
@@ -279,6 +301,7 @@ __all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer
            "reset_bytes_peak", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
            "device_total_bytes", "free_memory_mb", "driver_bytes_peak", "host_pinned_allocated",
            "release_host_pinned", "host_pinned_pool_stats", "host_pinned_pool", "release_cached",
+           "release_operation_caches",
            "reset_for_test", "PagedKVCache", "KeyRotation", "AllocatorStats", "stats", "return_to_driver", "open_window",
            "window_start", "close_window", "register_idle_reclaimer", "weight_arenas", "HostPinnedPool",
            "Event", "Stream", "copy_async", "PeakSampler", "SlotStore", "slot_store", "end_store_request",

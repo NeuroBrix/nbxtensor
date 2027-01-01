@@ -588,7 +588,8 @@ class DeviceAllocator:
         segments, free blocks and expandable ranges; the records of the pointers owners still hold are dropped, so that
         a new context handing the same address out again owns its records whole. An owner's later free with its dead
         generation is a no-op (`free_device`); one without a generation finds the address among the retired ones and is a
-        no-op too, never a driver call. Returns the bytes the device still held live, now counted 0."""
+        no-op too, never a driver call. The library's own tables of device buffers on `dev` are emptied with it
+        (`device_context._drop_tables_on`). Returns the bytes the device still held live, now counted 0."""
         gen = cls._device_generation.get(dev, 0)
         cls._device_generation[dev] = gen + 1
         ranges = cls._POOL.ranges.get(dev) or []
@@ -607,6 +608,8 @@ class DeviceAllocator:
         cls._VMM.pop(dev, None)
         held = cls._cuda_live_bytes.get(dev, 0)
         cls._cuda_live_bytes[dev] = 0
+        from nbxtensor.memory.device_context import _drop_tables_on
+        _drop_tables_on(dev)                      # once the generation moved: what they held frees as a no-op
         return held
 
     @classmethod

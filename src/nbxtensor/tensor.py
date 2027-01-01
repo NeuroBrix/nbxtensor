@@ -109,8 +109,16 @@ def _cast_before_a_store(src: DType, dst: DType) -> bool:
 # Shape/stride metadata buffers, keyed by (values, device). Never
 # evicted - a frozen replay plan records raw device pointers inside its
 # recorded kernel launches, so a freed buffer would leave the plan
-# pointing at reclaimed memory. See _upload_int64_array.
+# pointing at reclaimed memory. See _upload_int64_array. Dropped only with
+# the device's context (_drop_int64_arrays), when the memory is gone anyway.
 _INT64_ARRAY_CACHE: dict = {}
+
+
+def _drop_int64_arrays(device_idx: Optional[int] = None) -> None:
+    """Forget the shape/stride buffers of one device (None: of every device): its context was given back, or the
+    runtime that allocated them is being dropped, and their addresses died with it."""
+    for key in [k for k in _INT64_ARRAY_CACHE if device_idx is None or k[1] == int(device_idx)]:
+        del _INT64_ARRAY_CACHE[key]
 
 
 def _saturating_cast(src_dtype, dst_dtype) -> bool:

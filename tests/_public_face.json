@@ -378,6 +378,7 @@
   "PagedKVCache",
   "release_cached",
   "release_host_pinned",
+  "release_operation_caches",
   "end_store_request",
   "free_memory_mb",
   "gather_and_pin",
