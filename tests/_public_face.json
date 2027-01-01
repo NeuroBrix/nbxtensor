@@ -403,6 +403,7 @@
   "release_store",
   "release_weights",
   "reset_bytes_peak",
+  "set_allocator_limit",
   "set_limit",
   "slot_store",
   "stats",

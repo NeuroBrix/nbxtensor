@@ -758,6 +758,9 @@ def set_limit(nbytes, device=None) -> None
     # Hold this process to a card of `nbytes` bytes on `device` (an ordinal; None: every device), or lift the
     # limit (`nbytes` None): the allocator refuses what such a card refuses and its pool parks a fraction of the
     # limit (`DeviceAllocator.set_limit`).
+def set_allocator_limit(nbytes, device=None) -> None
+    # Bound the bytes the allocator itself holds from the driver on `device` (an ordinal; None: every device), the
+    # runtime's context outside, or lift that bound (`nbytes` None).
 def release_weights(weights: dict) -> bool
     # A loaded weight set released after its devices drain (`memory_pool.release_weights`): True when it was the
     # library's, False and untouched otherwise.
@@ -903,6 +906,7 @@ class StackedSlabPromotion(fetch, device_idx: int)
 import nbxtensor as nt
 from nbxtensor import memory
 memory.set_limit(8 << 30)                                   # this process holds at most 8 GiB of the device
+memory.set_allocator_limit(6 << 30, device=0)               # its allocator at most 6 GiB of device 0, context outside
 x = nt.zeros(1 << 20)
 memory.bytes_in_use(), memory.bytes_peak(), memory.reset_bytes_peak()
 memory.pool_enabled(), memory.pool_cached_bytes(), memory.pool_stats(), memory.blocks_in_use()
@@ -3248,7 +3252,34 @@ def blas_threads_of_this_thread() -> Optional[int]   # 1 single-threaded, a coun
 The allocator provides one interface with one instance per device.
 
 The surface is the functions of `nbxtensor.memory` (its entries above): `stats`, `reset_peak`, `release_cached`,
-`set_limit`, `copy_async`. A refused allocation raises `nbxtensor.errors.OutOfDeviceMemory`.
+`set_limit`, `set_allocator_limit`, `copy_async`. A refused allocation raises `nbxtensor.errors.OutOfDeviceMemory`.
+
+Two doors bound the memory, for two questions:
+
+| door | the bytes given are | the runtime's context | call it when |
+|---|---|---|---|
+| `set_limit(nbytes, device=None)` | the size of a card | inside: subtracted from `nbytes` | the process must fit, whole, a card of that size |
+| `set_allocator_limit(nbytes, device=None)` | what the allocator may hold: live blocks, pooled segments, mapped chunks | outside: never subtracted, and no context is opened to read it | the application already counted the context, and gives the allocator its share |
+
+Both take a byte count of 0 or more, or `None` to lift the bound of that door alone (a negative count raises `ValueError`);
+a device's own setting wins over the one for every device (`device=None`). With both set on a device the tighter governs.
+Past the bound the allocator gives its free memory back to the driver, tries again, then raises `OutOfDeviceMemory`, whose
+message names the door that refused; the pool parks a fraction of the tighter of the two. Under `set_limit` the context
+is this process's own, as the driver accounts for it: another process on the card does not shrink the limit. Where the
+driver gives no account per process, it is read from the whole device, and the log says so once.
+
+```python
+import nbxtensor as nt
+from nbxtensor import memory
+from nbxtensor.errors import OutOfDeviceMemory
+
+memory.set_allocator_limit(6 << 30, device=0)               # the allocator's share of device 0
+try:
+    x = nt.zeros(8 << 30)
+except OutOfDeviceMemory as refused:
+    print(refused)                                          # ... (memory.set_allocator_limit)
+memory.set_allocator_limit(None, device=0)                  # lifted; a `set_limit` in force stays
+```
 
 ```python
 # nbxtensor.memory
