@@ -1,4 +1,4 @@
-"""The doors of the other namespaces and the methods of `Tensor` and `Device` (`_opinfo_core.py` says how a record is
+"""The doors of the other namespaces and the methods of `Tensor` and `Device` (`_door_core.py` says how a record is
 written)."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import nbxtensor as nt
 from nbxtensor import dtype, memory
 from nbxtensor.errors import OutOfDeviceMemory
 
-from _opinfo_core import DoorInfo
+from _door_core import DoorInfo
 
 _MIB = 1 << 20
 
@@ -63,7 +63,7 @@ def _compute(device):
 
 
 TABLE = (
-    DoorInfo("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
-    DoorInfo("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
-    DoorInfo("nbxtensor.dtype", "Compute", _compute),
+    DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
+    DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
+    DoorInfo.contract("nbxtensor.dtype", "Compute", _compute),
 )

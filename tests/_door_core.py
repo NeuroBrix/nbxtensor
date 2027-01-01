@@ -1,6 +1,6 @@
 """One record per public door of the library: what it is called, which types it takes, the inputs it is tried on and
-the value each must give. The five tables (`_opinfo_*.py`, one per family) hold the records, one runner
-(`test_public_api_opinfo.py`) executes them, one audit (`tools/public_api_test_audit.py`) reads what is missing.
+the value each must give. The five tables (`_doors_*.py`, one per family) hold the records, one runner
+(`test_public_doors.py`) executes them, one audit (`tools/public_api_test_audit.py`) reads what is missing.
 
 THE FOUR REGIMES (elements of the largest array a sample passes)
 ----------------------------------------------------------------
@@ -11,27 +11,29 @@ vide    0: `(0,)`, `(2, 0, 4)`.
 
 WRITING A RECORD
 ----------------
-- `OpInfo`: a door that computes on tensors. `sample_builder(regime, dtype)` returns at least one `OpSample` per regime.
-  A regime is left out only in `na_reasons`, with the mathematical reason; an input the door refuses is a sample with
-  `expected_error`, not a regime left out.
-- `OpSample`: NumPy alone. Every array reaches the door as a tensor of the card, also inside a list or a tuple; `AsDtype`
-  carries the values of a type NumPy has not (bfloat16). The reference is a value, or a function of the sample's own
-  arguments, computed in float64. An integer or boolean result is compared exactly, any other by `rtol` and `atol`.
+- `DoorInfo.tensor`: a door that computes on tensors. `sample_builder(regime, dtype)` returns at least one `DoorSample`
+  per regime. A regime is left out only in `na_reasons`, with the mathematical reason; an input the door refuses is a
+  sample with `expected_error`, not a regime left out.
+- `DoorSample`: NumPy alone. Every array reaches the door as a tensor of the card, also inside a list or a tuple;
+  `AsDtype` carries the values of a type NumPy has not (bfloat16). The reference is a value, or a function of the
+  sample's own arguments, computed in float64. An integer or boolean result is compared exactly, any other by
+  `rtol` and `atol`.
   The type of the result is checked too: a float64 reference stands for the sample's own `dtype` when that is a float
   (complex128 when it is a complex), any other reference has the very type the door must return.
-- `DoorInfo`: a door that computes no tensor (a record, an exception, a setting, a memory counter). `check_fn(device)`
-  asserts what `docs/API.md` says of it; `device` is 0, or None on a host without one.
+- `DoorInfo.contract`: a door that computes no tensor (a record, an exception, a setting, a memory counter).
+  `check_fn(device)` asserts what `docs/API.md` says of it; `device` is 0, or None on a host without one.
 - `aliases`: the other public names of the same door, each executed too.
 
 A door is named by its public path alone. Nothing here, nor in a table, reads a name that is not public
-(`scripts/check_engine_imports.py` is run on these files).
+(`scripts/check_engine_imports.py` is run on these files), nor names another tensor library: a reference is NumPy or a
+written formula.
 """
 from __future__ import annotations
 
 import functools
 import importlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -39,11 +41,11 @@ REGIMES = ("petit", "moyen", "grand", "vide")
 REGIME_ELEMENTS = {"petit": (1, 64), "moyen": (1_024, 65_536), "grand": (1_048_576, 16_777_216), "vide": (0, 0)}
 
 # family -> the module that holds its table (`TABLE`, a tuple of records)
-FAMILY_TABLES = {"pointwise": "_opinfo_pointwise",
-                 "reductions_shapes_indexing": "_opinfo_reductions_shapes_indexing",
-                 "linalg_conv_signal": "_opinfo_linalg_conv_signal",
-                 "nn_functional": "_opinfo_nn_functional",
-                 "namespaces_and_tensor": "_opinfo_namespaces_and_tensor"}
+FAMILY_TABLES = {"pointwise": "_doors_pointwise",
+                 "reductions_shapes_indexing": "_doors_reductions_shapes_indexing",
+                 "linalg_conv_signal": "_doors_linalg_conv_signal",
+                 "nn_functional": "_doors_nn_functional",
+                 "namespaces_and_tensor": "_doors_namespaces_and_tensor"}
 
 Refusal = Union[type, Tuple[type, str]]         # the exception's class, or the class and a pattern its text matches
 
@@ -56,7 +58,7 @@ class AsDtype:
 
 
 @dataclass(frozen=True)
-class OpSample:
+class DoorSample:
     args_np: Tuple[Any, ...]
     kwargs_np: Mapping[str, Any] = field(default_factory=dict)
     reference_fn_or_value: Any = None
@@ -67,25 +69,41 @@ class OpSample:
 
 
 @dataclass(frozen=True)
-class OpInfo:
-    namespace: str
-    name: str
-    dtypes: Tuple[str, ...]
-    sample_builder: Callable[[str, str], Sequence[OpSample]]
-    aliases: Tuple[Tuple[str, str], ...] = ()
-    na_reasons: Mapping[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class DoorInfo:
+    """One public door. Written by `DoorInfo.tensor(...)` or `DoorInfo.contract(...)`, which take the fields of their
+    kind and no other."""
     namespace: str
     name: str
-    check_fn: Callable[[Optional[int]], None]
+    kind: Literal["tensor", "contract"]
     aliases: Tuple[Tuple[str, str], ...] = ()
+    # kind "tensor"
+    dtypes: Tuple[str, ...] = ()
+    sample_builder: Optional[Callable[[str, str], Sequence[DoorSample]]] = None
+    na_reasons: Mapping[str, str] = field(default_factory=dict)
+    # kind "contract"
     requires_device: bool = False
+    check_fn: Optional[Callable[[Optional[int]], None]] = None
 
+    def __post_init__(self):
+        due, other = {"tensor": (self.sample_builder, self.check_fn),
+                      "contract": (self.check_fn, self.sample_builder)}.get(self.kind, (None, None))
+        if due is None or other is not None:
+            raise ValueError(f"{self.namespace}.{self.name}: a {self.kind!r} door is a tensor one with a "
+                             "`sample_builder`, or a contract one with a `check_fn`")
 
-Info = Union[OpInfo, DoorInfo]
+    @classmethod
+    def tensor(cls, namespace: str, name: str, *, dtypes: Sequence[str],
+               sample_builder: Callable[[str, str], Sequence[DoorSample]], aliases: Sequence[Tuple[str, str]] = (),
+               na_reasons: Optional[Mapping[str, str]] = None) -> DoorInfo:
+        """A door that computes on tensors."""
+        return cls(namespace, name, "tensor", tuple(aliases), dtypes=tuple(dtypes), sample_builder=sample_builder,
+                   na_reasons=dict(na_reasons or {}))
+
+    @classmethod
+    def contract(cls, namespace: str, name: str, check_fn: Callable[[Optional[int]], None], *,
+                 aliases: Sequence[Tuple[str, str]] = (), requires_device: bool = False) -> DoorInfo:
+        """A door that computes no tensor."""
+        return cls(namespace, name, "contract", tuple(aliases), requires_device=requires_device, check_fn=check_fn)
 
 
 def door_path(namespace: str, name: str) -> str:
@@ -119,7 +137,7 @@ def door_function(path: str) -> Callable:
     return found
 
 
-def register(infos: Sequence[Info]) -> Tuple[Info, ...]:
+def register(infos: Sequence[DoorInfo]) -> Tuple[DoorInfo, ...]:
     """`infos` as they are, or ValueError naming the door two records (or a record and an alias) both claim."""
     owner: Dict[str, str] = {}
     for info in infos:
@@ -131,18 +149,18 @@ def register(infos: Sequence[Info]) -> Tuple[Info, ...]:
     return tuple(infos)
 
 
-def all_registered_doors() -> Tuple[Info, ...]:
+def all_registered_doors() -> Tuple[DoorInfo, ...]:
     """Every record of the five tables, no door twice."""
     return register([info for table in FAMILY_TABLES.values() for info in importlib.import_module(table).TABLE])
 
 
 # ---- what each record is executed as -------------------------------------------------------------------------------
 
-def sample_id(info: OpInfo, regime: str, dtype: str, index: int) -> str:
+def sample_id(info: DoorInfo, regime: str, dtype: str, index: int) -> str:
     return f"{info.namespace}.{info.name}::{regime}::{dtype}::{index}"
 
 
-def alias_id(info: Info, alias: Tuple[str, str]) -> str:
+def alias_id(info: DoorInfo, alias: Tuple[str, str]) -> str:
     return f"{alias[0]}.{alias[1]}::alias_of::{info.namespace}.{info.name}"
 
 
@@ -150,13 +168,13 @@ def contract_id(info: DoorInfo) -> str:
     return f"{info.namespace}.{info.name}::contract"
 
 
-def regimes_of(info: OpInfo) -> Tuple[str, ...]:
+def regimes_of(info: DoorInfo) -> Tuple[str, ...]:
     return tuple(r for r in REGIMES if r not in info.na_reasons)
 
 
-def expected_ids(info: Info) -> Dict[str, List[str]]:
+def expected_ids(info: DoorInfo) -> Dict[str, List[str]]:
     """Every test the runner makes of `info`, by what it proves: a regime, `contract`, or `alias <path>`."""
-    if isinstance(info, DoorInfo):
+    if info.kind == "contract":
         found = {"contract": [contract_id(info)]}
     else:
         found = {regime: [sample_id(info, regime, dtype, i) for dtype in info.dtypes
@@ -200,7 +218,7 @@ def arrays_in(value: Any) -> List[np.ndarray]:
     return []
 
 
-def elements_of(sample: OpSample) -> List[int]:
+def elements_of(sample: DoorSample) -> List[int]:
     """The sizes of the arrays a sample passes, or the one size it states."""
     if sample.elements is not None:
         return [sample.elements]

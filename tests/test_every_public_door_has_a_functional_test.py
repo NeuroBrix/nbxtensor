@@ -1,8 +1,8 @@
 """The records of the public doors are valid, and the audit names what a door is missing.
 
 `tools/public_api_test_audit.py` is the check; here it reads this tree, then trees and reports with one fault each: a
-door without a record, a regime left out without a reason, a table that calls inside the library, a cell skipped on one
-backend, a cell absent from the other. No card is used.
+door without a record, a regime left out without a reason, a table that calls inside the library, a table that names
+another tensor library, a cell skipped on one backend, a cell absent from the other. No card is used.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-import _opinfo_core as core
+import _door_core as core
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("public_api_test_audit", ROOT / "tools" / "public_api_test_audit.py")
@@ -30,7 +30,7 @@ def _pilot():
 
 
 def _junit(folder: Path, backend: str, infos, drop: str = "", skip: str = "", ran_on: str = "") -> Path:
-    """The report a run of `infos` on `backend` writes, without the cells holding `drop`, those holding `skip` skipped."""
+    """The report a run of `infos` on `backend` writes, without the cells holding `drop`, those with `skip` skipped."""
     suite = ET.Element("testsuite")
     for cell in dict.fromkeys(c for i in infos for ids in core.expected_ids(i).values() for c in ids):
         if drop and drop in cell:
@@ -92,10 +92,32 @@ def test_a_regime_left_out_without_a_reason_is_refused(regime):
     ("from nbxtensor._impl.ops import matmul\n", "_impl"),
     ("import nbxtensor as nt\nDATA = nt.Tensor._data\n", "_data")])
 def test_a_table_that_calls_inside_the_library_is_refused(tmp_path, source, named):
-    table = tmp_path / "_opinfo_pointwise.py"
+    table = tmp_path / "_doors_pointwise.py"
     table.write_text(source, encoding="utf-8")
     gaps, _ = audit.audit(ROOT, files=[table])
     assert any(named in g and table.name in g for g in gaps), gaps
+
+
+@pytest.mark.parametrize("line", ["import {0}\n", "from {0}.nn import functional\n", "# as Py{1} does\n",
+                                  'NOTE = "the {2} result"\n', "def against_{0}(x):\n    return x\n"])
+def test_a_table_that_names_another_tensor_library_is_refused(tmp_path, line):
+    word, table = audit.FOREIGN, tmp_path / "_doors_pointwise.py"
+    table.write_text("VALUE = 1\n" + line.format(word, word.capitalize(), word.upper()), encoding="utf-8")
+    gaps, _ = audit.audit(ROOT, files=[table])
+    assert any(g.startswith(f"foreign library: {table.name}:2:") for g in gaps), gaps
+
+
+def test_the_word_is_the_one_and_every_file_of_the_tables_is_read():
+    assert [ord(c) for c in audit.FOREIGN] == [116, 111, 114, 99, 104]
+    names = {f.name for f in audit.door_files(ROOT)}
+    assert names == {"_door_core.py", "test_public_doors.py", *(f"{m}.py" for m in core.FAMILY_TABLES.values())}
+
+
+@pytest.mark.parametrize("fields", [{"kind": "tensor"}, {"kind": "contract"}, {"kind": "other", "check_fn": print},
+                                    {"kind": "contract", "check_fn": print, "sample_builder": print}])
+def test_a_record_of_no_kind_or_of_two_is_refused(fields):
+    with pytest.raises(ValueError, match="nbxtensor.selu"):
+        core.DoorInfo("nbxtensor", "selu", **fields)
 
 
 def test_a_regime_skipped_on_metal_is_refused(tmp_path):

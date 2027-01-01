@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Every public door of the library against the tests that execute it: which door has no record, which regime no proof.
 
-    public_api_test_audit.py                                      the records are valid and call public names alone
+    public_api_test_audit.py                                      the records are valid, call public names alone
+                                                                  and name no other tensor library
     public_api_test_audit.py --report-gaps [--json]               the same, and the exact count of what is left
     public_api_test_audit.py --junit-cuda a.xml --junit-metal b.xml
                                                                   the same, and every registered door passed on both
@@ -12,9 +13,9 @@ Exit 0 when what was asked holds, 1 with one line per gap, 2 on a wrong command.
 
 A door is a public path: every name of the `__all__` of the public namespaces (`SPACES`) and of
 `tests/_public_face.json`, and every public method, property and field of `Tensor` and of `Device`. Several paths of one
-object are one door and its aliases. The records are the tables of `tests/_opinfo_*.py` (`tests/_opinfo_core.py` says how
-one is written), executed by `tests/test_public_api_opinfo.py`, whose JUnit reports are read here:
-`NBX_CARD_TEST=1 pytest --junitxml=metal.xml tests/test_public_api_opinfo.py`.
+object are one door and its aliases. The records are the tables of `tests/_doors_*.py` (`tests/_door_core.py` says how
+one is written), executed by `tests/test_public_doors.py`, whose JUnit reports are read here:
+`NBX_CARD_TEST=1 pytest --junitxml=metal.xml tests/test_public_doors.py`.
 """
 from __future__ import annotations
 
@@ -31,7 +32,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNNER = "test_public_api_opinfo"
+RUNNER = "test_public_doors"
+FOREIGN = "tor" + "ch"              # the library no file of the tables names; in two pieces, this file does not either
 MIN_REASON = 15                     # a regime is left out for a reason, not for a word
 
 SPACES = ("nbxtensor", "nbxtensor.functional", "nbxtensor.nn.functional", "nbxtensor.linalg", "nbxtensor.memory",
@@ -59,11 +61,11 @@ Door = Tuple[str, str]
 
 
 def _core(root: Path):
-    """`_opinfo_core`, and the library it describes, of this tree."""
+    """`_door_core`, and the library it describes, of this tree."""
     for folder in (root / "tests", root / "src"):
         if str(folder) not in sys.path:
             sys.path.insert(0, str(folder))
-    return importlib.import_module("_opinfo_core")
+    return importlib.import_module("_door_core")
 
 
 # ---- the doors -----------------------------------------------------------------------------------------------------
@@ -126,10 +128,10 @@ def grouped(doors: Mapping[Door, Any]) -> List[List[Door]]:
 
 # ---- the records ---------------------------------------------------------------------------------------------------
 
-def opinfo_files(root: Path = ROOT) -> List[Path]:
-    """The files the import rule is run on: the core, the tables and the runner."""
+def door_files(root: Path = ROOT) -> List[Path]:
+    """The files both guards are run on: the core, the tables and the runner."""
     tests = Path(root) / "tests"
-    return [*sorted(tests.glob("_opinfo_*.py")), tests / f"{RUNNER}.py"]
+    return [tests / "_door_core.py", *sorted(tests.glob("_doors_*.py")), tests / f"{RUNNER}.py"]
 
 
 def import_problems(files: Iterable[Path], root: Path = ROOT) -> List[str]:
@@ -148,6 +150,14 @@ def import_problems(files: Iterable[Path], root: Path = ROOT) -> List[str]:
             ("private", "missing_all", "missing_attr", "missing_doc", "unresolved") for use in report[kind]]
 
 
+def foreign_problems(files: Iterable[Path]) -> List[str]:
+    """Every line of `files` that holds `FOREIGN`, in any case: code, text, comment, or the file's own name."""
+    problems = [f"foreign library: {file.name} is named after it" for file in files if FOREIGN in file.name.lower()]
+    return problems + [f"foreign library: {file.name}:{number}: {line.strip()}" for file in files
+                       for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1)
+                       if FOREIGN in line.lower()]
+
+
 def record_problems(infos: Sequence[Any], doors: Mapping[Door, Any], root: Path = ROOT) -> List[str]:
     """What is wrong with the records themselves, one line each, naming the door and the regime."""
     core = _core(Path(root))
@@ -157,7 +167,7 @@ def record_problems(infos: Sequence[Any], doors: Mapping[Door, Any], root: Path 
         path = core.door_path(info.namespace, info.name)
         problems += [f"{core.door_path(*d)} is no public door (declared by {path})"
                      for d in ((info.namespace, info.name), *info.aliases) if core.door_path(*d) not in known]
-        if isinstance(info, core.DoorInfo):
+        if info.kind == "contract":
             continue
         if not info.dtypes:
             problems.append(f"{path} declares no dtype")
@@ -186,8 +196,8 @@ def record_problems(infos: Sequence[Any], doors: Mapping[Door, Any], root: Path 
 
 
 def _sample_problems(core, regime: str, sample: Any) -> List[str]:
-    if not isinstance(sample, core.OpSample):
-        return [f"{type(sample).__name__} is no OpSample"]
+    if not isinstance(sample, core.DoorSample):
+        return [f"{type(sample).__name__} is no DoorSample"]
     problems = []
     if (sample.reference_fn_or_value is None) == (sample.expected_error is None):
         problems.append("either a reference or an expected error is due")
@@ -216,7 +226,7 @@ def coverage(infos: Sequence[Any], doors: Mapping[Door, Any], root: Path = ROOT)
         recorded = next((p for p in paths if p in primary), None)
         main = recorded or paths[0]
         door = group[paths.index(main)]
-        operation = (isinstance(primary[recorded], core.OpInfo) if recorded else computes_tensors(door, doors[door]))
+        operation = (primary[recorded].kind == "tensor" if recorded else computes_tensors(door, doors[door]))
         row = families[family_of(door, doors[door])]
         row["entries"] += len(group)
         row["doors"] += 1
@@ -299,9 +309,10 @@ def audit(root: Path = ROOT, infos: Optional[Sequence[Any]] = None, files: Optio
     core = _core(root)
     junit = {k: v for k, v in (junit or {}).items() if v}
     doors = discover_all_public_doors(root)
-    gaps = import_problems(opinfo_files(root) if files is None else files, root)
+    files = door_files(root) if files is None else list(files)
+    gaps = foreign_problems(files) + import_problems(files, root)
     if infos is None:
-        if gaps:                    # a table that calls inside the library is not executed
+        if gaps:                    # a table that fails a guard is not executed
             return gaps, {}
         infos = core.all_registered_doors()
     gaps += record_problems(infos, doors, root)

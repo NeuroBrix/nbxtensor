@@ -1,9 +1,9 @@
-"""The doors of `nbxtensor.nn.functional` (`_opinfo_core.py` says how a record is written)."""
+"""The doors of `nbxtensor.nn.functional` (`_door_core.py` says how a record is written)."""
 from __future__ import annotations
 
 import numpy as np
 
-from _opinfo_core import AsDtype, OpInfo, OpSample, values
+from _door_core import AsDtype, DoorInfo, DoorSample, values
 
 _ALPHA, _SCALE = 1.6732632423543772, 1.0507009873554805
 
@@ -22,7 +22,7 @@ def _selu(regime, dtype):
         x = values(shape, dtype, -6, 6)
         if dtype == "bfloat16":                 # its own values: the low half of each float32 cleared
             x = AsDtype(np.asarray(x.view(np.uint32) & 0xFFFF0000, np.uint32).view(np.float32), dtype)
-        samples.append(OpSample((x,), reference_fn_or_value=_selu_reference, rtol=rtol, atol=atol))
+        samples.append(DoorSample((x,), reference_fn_or_value=_selu_reference, rtol=rtol, atol=atol))
     return samples
 
 
@@ -37,15 +37,15 @@ def _mse_loss(regime, dtype):
              "grand": [((1_048_579,), "mean"), ((1_027, 1_031), "none")],
              "vide": [((0,), "none"), ((2, 0, 4), "none")]}[regime]
     rtol, atol = {"float16": (4e-3, 1e-6), "float32": (2e-5, 1e-6)}[dtype]
-    samples = [OpSample((values(s, dtype), values(s, dtype, start=77)), {"reduction": r}, _squared_difference,
+    samples = [DoorSample((values(s, dtype), values(s, dtype, start=77)), {"reduction": r}, _squared_difference,
                         rtol=rtol, atol=atol) for s, r in cases]
     if regime == "petit":       # a weighted mean is refused by the argument's name, never computed without it
         x = values((7,), dtype)
-        samples.append(OpSample((x, x), {"weight": x}, expected_error=(NotImplementedError, "weight")))
+        samples.append(DoorSample((x, x), {"weight": x}, expected_error=(NotImplementedError, "weight")))
     return samples
 
 
 TABLE = (
-    OpInfo("nbxtensor.nn.functional", "selu", dtypes=("bfloat16", "float16", "float32"), sample_builder=_selu),
-    OpInfo("nbxtensor.nn.functional", "mse_loss", dtypes=("float16", "float32"), sample_builder=_mse_loss),
+    DoorInfo.tensor("nbxtensor.nn.functional", "selu", dtypes=("bfloat16", "float16", "float32"), sample_builder=_selu),
+    DoorInfo.tensor("nbxtensor.nn.functional", "mse_loss", dtypes=("float16", "float32"), sample_builder=_mse_loss),
 )

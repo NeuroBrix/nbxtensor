@@ -1,9 +1,9 @@
-"""The doors of linear algebra, convolution and signal (`_opinfo_core.py` says how a record is written)."""
+"""The doors of linear algebra, convolution and signal (`_door_core.py` says how a record is written)."""
 from __future__ import annotations
 
 import numpy as np
 
-from _opinfo_core import OpInfo, OpSample, values
+from _door_core import DoorInfo, DoorSample, values
 
 
 def _norm(x, ord=2.0, dim=None, keepdim=False):
@@ -23,13 +23,13 @@ def _vector_norm(regime, dtype):
              "vide": [((0,), {}), ((2, 0, 4), {"dim": 1, "keepdim": True}), ((2, 0, 4), {"dim": 2, "ord": np.inf})],
              }[regime]
     rtol = {"float16": 2e-3, "float32": 1e-5}[dtype]
-    samples = [OpSample((values(s, dtype),), k, _norm, rtol=rtol) for s, k in cases]
+    samples = [DoorSample((values(s, dtype),), k, _norm, rtol=rtol) for s, k in cases]
     if regime == "vide":        # a maximum over nothing has no value
-        samples.append(OpSample((values((2, 0, 4), dtype),), {"ord": np.inf, "dim": 1},
+        samples.append(DoorSample((values((2, 0, 4), dtype),), {"ord": np.inf, "dim": 1},
                                 expected_error=(RuntimeError, "no value over dimension")))
     return samples
 
 
 TABLE = (
-    OpInfo("nbxtensor.linalg", "vector_norm", dtypes=("float16", "float32"), sample_builder=_vector_norm),
+    DoorInfo.tensor("nbxtensor.linalg", "vector_norm", dtypes=("float16", "float32"), sample_builder=_vector_norm),
 )

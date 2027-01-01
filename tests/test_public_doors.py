@@ -1,7 +1,7 @@
 """Every record of the public door tables, executed through the public path it names: each sample against its NumPy
 reference, each alias on a small sample, each door without a tensor against what `docs/API.md` says of it.
 
-The cells and their names are `_opinfo_core.py`'s; `tools/public_api_test_audit.py` reads them in the JUnit report of a
+The cells and their names are `_door_core.py`'s; `tools/public_api_test_audit.py` reads them in the JUnit report of a
 CUDA run and of a Metal run. `NBX_CARD_TEST=1` is such a run: a host without a device fails there, it never skips.
 """
 from __future__ import annotations
@@ -17,15 +17,15 @@ import nbxtensor as nt
 from nbxtensor import device, memory
 from nbxtensor.errors import DeviceQueryFailed, NoGpuRuntime
 
-from _opinfo_core import (AsDtype, DoorInfo, OpInfo, alias_id, all_registered_doors, contract_id, door_function,
-                          door_path, regimes_of, resolve, sample_id)
+from _door_core import (AsDtype, alias_id, all_registered_doors, contract_id, door_function, door_path, regimes_of,
+                        resolve, sample_id)
 
 INFOS = all_registered_doors()
-OPS = [i for i in INFOS if isinstance(i, OpInfo)]
+OPS = [i for i in INFOS if i.kind == "tensor"]
 CELLS = [(info, regime, dtype, index) for info in OPS for regime in regimes_of(info) for dtype in info.dtypes
          for index in range(len(info.sample_builder(regime, dtype)))]
 ALIASES = [(info, alias) for info in INFOS for alias in info.aliases]
-CONTRACTS = [i for i in INFOS if isinstance(i, DoorInfo)]
+CONTRACTS = [i for i in INFOS if i.kind == "contract"]
 
 
 @pytest.fixture
@@ -119,7 +119,7 @@ def test_a_door_gives_the_reference(info, regime, dtype, index, ordinal):
 @pytest.mark.parametrize("info, alias", ALIASES, ids=[alias_id(*a) for a in ALIASES])
 def test_an_alias_is_the_door(info, alias, ordinal):
     path = door_path(*alias)
-    if isinstance(info, DoorInfo):
+    if info.kind == "contract":
         assert resolve(path) is resolve(door_path(info.namespace, info.name))
         return
     regime = "petit" if "petit" in regimes_of(info) else regimes_of(info)[0]
