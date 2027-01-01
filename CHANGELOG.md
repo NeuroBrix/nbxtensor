@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.2] - 2026-12-31
+## [0.2.2] - 2027-01-01
 
 Grouped maintenance and public-API release delivering direct host-tensor placement, native host bfloat16 conversion, Metal numerical parity fixes, and clean public API documentation.
 
@@ -16,16 +16,21 @@ Grouped maintenance and public-API release delivering direct host-tensor placeme
 - **Host conversion workspace pricing (`nbxtensor.io.convert_workspace_bytes`)**: public door returning the exact temporary host workspace in bytes required by `convert_into` for a given dtype pair, byte size, and worker count.
 - **Public `_safe_softmax` doors**: exposed `aten::_safe_softmax` through the public functional and operation dispatch surface.
 - **Complete Apple M4 Pro tuning profile ladders (`apple_m4_pro.yml`)**: expanded measured dimension ladders (`W`, `M`, `attention_rows`/`attention_keys`, `one_deep_columns`, `conv_patches`) for audio and long-sequence shapes.
+- **Public operation-cache release and sweep-isolation doors**: exposed `nbxtensor.memory.release_operation_caches`, `nbxtensor.backend.frozen_plan.recording_suspended`, `nbxtensor.backend.launcher.drop_bench_flush`, `nbxtensor.memory.slab.unmeasured`, and `AllocatorInterceptor.unmeasured`.
 
 ### Fixed
 - **Exact `aten::_safe_softmax` on all-`-inf` masked rows**: rows masked entirely to `-inf` now return `0` instead of `NaN`, matching PyTorch semantics.
 - **`linalg.vector_norm` over empty `dim=()` and canonical `device_label`**: `linalg.vector_norm` reduces over all axes when `dim=()`, and `device_label` formats `"kind:index"` consistently under the detected backend.
 - **Metal numerical parity and session timing**: added device-profile `precision.attention_weights` (`single` vs `operand`), preserved unrounded scaled `Q` in flash attention, fused convolution bias addition before single rounding in `conv2d` and depthwise `conv2d`, improved negative-input `softplus` precision via `log1p(exp(x))`, paused kernel-time sessions during cold tuning sweeps, and recorded kernel names for replayed launches.
 - **Idle-reclaimed block reuse in `SegmentPool`**: blocks freed by idle reclaim are served before requesting new allocations from the device driver.
+- **Complete device-context teardown and replay-plan generation checks**: resetting a device context clears fault buffers and operation-held caches, and replaying a plan recorded before a context reset refuses cleanly naming both generations; `where` and `masked_fill` also dispatch strided layouts accurately (`_BY_STRIDES_BESIDE_ANYTHING`).
+- **Tuning cache read-back and cold-sweep isolation**: `seed_late` reads back tuning entries recorded at profile-capped or certified `num_stages` depths without re-sweeping in subsequent processes, and runtime cold sweeps suspend active plan recording, restore declared mutated inputs, and release benchmark scratch buffers without inflating caller memory watermarks.
+- **Bit-level IEEE `float32` subnormal rounding and remainders, and strict `float64` launch validation**: `floor`, `ceil`, `trunc`, `round`, `fmod`, `remainder`, and `floor_divide` decide `float32` subnormals on their bits on GPUs that flush subnormals in arithmetic or comparisons; kernel launches over `float64` operands are refused by name on backends without `float64` compute while pure byte-copy operations and complex indexed writes preserve all bits; matrix-vector `gemv` kernels resolve via module binding.
 
 ### Performance
 - **Native Rust host `bfloat16` to `float16` conversion (`convert_bf16_to_fp16_into`)**: single native loop releasing the GIL once per call (`py.allow_threads`) with no intermediate temporary buffer.
 - **Byte-balanced parallel host narrow conversion (`convert_read_bound`)**: distributes host weight conversions across workers by byte volume, eliminating small-tensor thread oversubscription on high-core hosts, and reuses step buffers in `f32_to_bf16_bits`.
+- **Native `MT19937` Box-Muller FMA seeded normal draws and recurrence hoisting**: seeded `randn` / `randn_like` draws execute in native code with bit-exact parity, and `_lstm_run_direction` hoists repeated projection preparation outside the per-step Python loop.
 
 ### Documentation
 - Cleaned internal historical notes from `docs/API.md` and aligned `README.md` for public API documentation publishing.
