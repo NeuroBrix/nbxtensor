@@ -166,4 +166,4 @@ def equal(input, other) -> bool:
 
 def is_nonzero(input) -> bool:
     """Whether a one-entry tensor's entry is non-zero; refused for any other size (op `is_nonzero`)."""
-    return builtins.bool(_op("is_nonzero")(input))
+    return builtins.bool(_op("is_nonzero")(input).item())
