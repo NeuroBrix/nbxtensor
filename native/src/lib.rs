@@ -3,6 +3,7 @@
 pub mod backends;
 pub mod dtype_convert;
 pub mod metal_native;
+pub mod mt19937_native;
 pub mod op_cache;
 pub mod pool;
 pub mod tensor_base;
@@ -19,6 +20,9 @@ fn _nbxtensor_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty, m)?)?;
     m.add_function(wrap_pyfunction!(tensor_base::fast_empty_like, m)?)?;
     m.add_function(wrap_pyfunction!(dtype_convert::bf16_to_f16_host_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(mt19937_native::mt19937_words, m)?)?;
+    m.add_function(wrap_pyfunction!(mt19937_native::mt19937_uniform_f32, m)?)?;
+    m.add_function(wrap_pyfunction!(mt19937_native::mt19937_normal_f32, m)?)?;
     m.add_function(wrap_pyfunction!(backends::cuda_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::hip_launch, m)?)?;
     m.add_function(wrap_pyfunction!(backends::ze_launch, m)?)?;

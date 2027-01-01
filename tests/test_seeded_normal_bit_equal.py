@@ -20,7 +20,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import _seeded_normal_numpy_reference as REF
 import nbxtensor
+from nbxtensor.dtype.convert import f32_to_bf16_bits
 
 GOLD = json.loads((Path(__file__).parent / "_seeded_normal_x86_goldens.json").read_text())
 
@@ -141,3 +143,29 @@ def test_generator_and_rng_stream_sequential_bit_equal(dtype_name):
 def test_mt_randn_refuses_unsupported_dtype():
     with pytest.raises(ValueError, match="unsupported dtype"):
         nbxtensor.random.mt_randn(42, (4,), dtype="int32")
+
+
+@pytest.mark.parametrize("seed", [0, 7, (1 << 32) - 1])
+@pytest.mark.parametrize("n", [640_000, 640_005])
+def test_a_long_draw_is_the_numpy_reference_bit_for_bit(seed, n):
+    """Over a thousand turns of the generator's state, in whole blocks and with a partial last one."""
+    for dtype_name, narrow in (("float32", lambda x: x), ("float16", lambda x: x.astype(np.float16)),
+                               ("bfloat16", f32_to_bf16_bits)):
+        got = nbxtensor.random.mt_randn(seed, (n,), dtype=dtype_name)
+        want = narrow(REF.normals(seed, n, upfront=dtype_name == "float32"))
+        assert np.array_equal(_words(got, dtype_name), _words(want, dtype_name)), dtype_name
+
+
+def test_draws_of_every_kind_follow_each_other_in_one_stream():
+    """The state a native draw leaves is the one the next draw starts from, whatever reads it: words, uniforms, normals."""
+    source = np.random.RandomState(9)._bit_generator
+    mt = nbxtensor.random.mt19937.MT19937(9)
+    for count in (1, 622, 1, 1, 0, 1248, 5):            # ends of a state crossed one word at a time, then whole
+        assert np.array_equal(mt.words(count), source.random_raw(count).astype(np.uint32)), count
+    low = source.random_raw(700) & np.uint64((1 << 24) - 1)
+    assert np.array_equal(mt.uniform_f32(700), (low.astype(np.float64) / (1 << 24)).astype(np.float32))
+    mt.randn(33)                                         # 33 uniforms, then the 16 of the last block
+    source.random_raw(33 + 16)
+    mt.randn(33, "float16")                              # two blocks of 16, then the last
+    source.random_raw(32 + 16)
+    assert np.array_equal(mt.words(3), source.random_raw(3).astype(np.uint32))

@@ -255,7 +255,7 @@ def test_an_observed_run_records_the_gemv_key_of_three_rows_and_goes_on(rows, ob
 def test_outside_an_observed_run_rows_without_a_tile_are_refused(rows, monkeypatch, request, installed):
     if installed:
         request.getfixturevalue("observer").on = False
-    monkeypatch.setattr(lw, "mv_wrapper", lambda *a, **k: None)          # a sweep that leaves nothing under its key
+    monkeypatch.setattr(lw, "_launch_gemv", lambda *a, **k: None)        # a sweep that leaves nothing under its key
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: the GEMV left no configuration"):
         lw.gemv_rows_wrapper(*rows.args)
     assert rows.launched == []
