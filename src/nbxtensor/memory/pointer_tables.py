@@ -6,6 +6,7 @@ M2). Torch-free.
 from __future__ import annotations
 
 from collections import defaultdict, OrderedDict
+from itertools import islice
 from typing import Optional
 
 import numpy as np
@@ -32,10 +33,10 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 # expert data_ptrs detects any change to the arena layout.
 #
 # Bounded by _PTR_CACHE_MAXSIZE entries - eviction is LRU (OrderedDict
-# move_to_end on hit, popitem(last=False) on overflow). The cap keeps
-# memory flat when running many blocks across devices during
-# pipelining; 256 entries × 3 int64 tables × few hundred experts is
-# still sub-megabyte.
+# move_to_end on hit, the oldest dropped on overflow, save a pinning table a
+# live frozen plan reads). The cap keeps memory flat when running many blocks
+# across devices during pipelining; 256 entries × 3 int64 tables × few hundred
+# experts is still sub-megabyte.
 _PTR_CACHE_MAXSIZE = 256
 _ptr_cache: "OrderedDict[int, PtrTables]" = OrderedDict()
 
@@ -69,12 +70,32 @@ def _ptr_cache_get(fp: int):
 
 
 def _ptr_cache_put(fp: int, tables):
-    """Insert + evict the oldest entry if we're over the cap."""
+    """Insert, then evict the oldest entries past the cap - never the one just inserted (its caller launches with it),
+    nor a pinning one a live frozen plan reads (`_held_by_a_plan`): the cache stays over its cap until the plan goes."""
     _ptr_cache[fp] = tables
     _ptr_cache.move_to_end(fp)
-    while len(_ptr_cache) > _PTR_CACHE_MAXSIZE:
-        _fp, evicted = _ptr_cache.popitem(last=False)
-        evicted.release_pins()
+    over = len(_ptr_cache) - _PTR_CACHE_MAXSIZE
+    if over <= 0:
+        return
+    read = _read_by_live_plans()
+    unread = (old for old, entry in _ptr_cache.items() if old != fp and not _held_by_a_plan(entry, read))
+    for old in list(islice(unread, over)):
+        _ptr_cache.pop(old).release_pins()
+
+
+def _read_by_live_plans() -> set:
+    """The `id` of every allocation the live frozen plans keep (`frozen_plan.kept_by_live_plans`); none where no plan
+    was ever made."""
+    import sys
+    plans = sys.modules.get("nbxtensor.backend.frozen_plan")
+    return plans.kept_by_live_plans() if plans is not None else set()
+
+
+def _held_by_a_plan(tables: "PtrTables", read: set) -> bool:
+    """Whether an entry pins its experts (Metal) and a live frozen plan reads it (`read`: `_read_by_live_plans`). The
+    plan keeps the table's memory, not its pins, and replays by the experts' addresses: releasing the pins unmaps
+    them under it."""
+    return bool(tables.pins) and any(id(t.storage_root()) in read for t in _table_tensors(tables))
 
 
 def _cached_table_tensors() -> list:
@@ -124,13 +145,11 @@ def _drop_tables_on(device_idx: Optional[int] = None) -> None:
 
 def _release_tables_on(device_idx: int) -> None:
     """`_drop_tables_on` for a device whose context LIVES (`memory.release_operation_caches`): an entry that pins its
-    experts (Metal) and that a live frozen plan reads stays cached. The plan keeps the table's memory, not its pins, and
-    replays by the experts' addresses; the unload boundary (`release_pinned_tables`) still ends them."""
-    import sys
-    plans = sys.modules.get("nbxtensor.backend.frozen_plan")
-    read = plans.kept_by_live_plans() if plans is not None else set()
+    experts (Metal) and that a live frozen plan reads stays cached (`_held_by_a_plan`); the unload boundary
+    (`release_pinned_tables`) still ends them."""
+    read = _read_by_live_plans()
     for fp in [fp for fp, tables in _ptr_cache.items() if int(device_idx) in _tables_on(tables)]:
-        if _ptr_cache[fp].pins and any(id(t.storage_root()) in read for t in _table_tensors(_ptr_cache[fp])):
+        if _held_by_a_plan(_ptr_cache[fp], read):
             continue
         _ptr_cache.pop(fp).release_pins()
 

@@ -433,7 +433,7 @@ works with no application around it:
   (`nbxtensor.ops.tiling_policy.set_tiling`, default: the library's `ops/tiling.yml`), the directory of proven kernel
   settings (`nbxtensor.ops.autotune_settings.set_store`, a path or a callable returning one, default: your cache, `~/.cache/nbxtensor/certified/`,
   filled by the autotune at first use), the memory limit a process holds to (`nbxtensor.memory.set_limit`, default:
-  the physical card). `None` restores a default.
+  the physical card) and the bound on what its allocator holds (`nbxtensor.memory.set_allocator_limit`, default: none). `None` restores a default.
 
 ```python
 from pathlib import Path
@@ -459,13 +459,17 @@ tiling_policy.set_tiling(None)                              # back to the librar
 
 A memory limit is a setting, not a service: `nbxtensor.memory.set_limit` holds the process to a card of that many
 bytes (the allocator refuses what such a card refuses, and its pool parks a fraction of the limit); absent, the
-physical card is the limit.
+physical card is the limit. The runtime's own context counts in that card. `nbxtensor.memory.set_allocator_limit` bounds
+the allocator alone, the context outside: what it holds from the driver, live and pooled, stays within the bytes given.
+With both set, the tighter governs; `None` lifts the one it is passed to.
 
 ```python
 from nbxtensor import memory
 
 memory.set_limit(8 << 30)        # behave as a card of 8 GiB on every device
 memory.set_limit(None)           # the physical card again
+memory.set_allocator_limit(6 << 30, device=0)   # the allocator holds at most 6 GiB of device 0, context not counted
+memory.set_allocator_limit(None, device=0)      # no bound of its own again
 ```
 
 Between two requests, `release_operation_caches` gives the driver what the operations keep for their next call (the

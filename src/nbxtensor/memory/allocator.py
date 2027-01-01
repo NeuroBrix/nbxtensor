@@ -20,6 +20,9 @@ from nbxtensor.memory.pool import (SegmentPool, LARGE, range_add, range_extend, 
 import logging
 _log = logging.getLogger(__name__)
 
+#: the bound of `set_limit`, as a refused allocation names it
+_LIMIT_DOOR = "memory.set_limit less the runtime's context"
+
 
 
 # ============================================================================
@@ -300,6 +303,13 @@ class DeviceAllocator:
     # The memory limit an application imposes (`set_limit`): device -> the bytes of the card this process holds to, the
     # key None for every device; absent, the physical card. Generic: the library knows no rung, no plan, no variable.
     _limit_bytes: Dict[Optional[int], Optional[int]] = {}
+    # The bytes an application lets the allocator itself hold from the driver (`set_allocator_limit`), the runtime's
+    # context outside: same keys as `_limit_bytes`. Both set on a device, the tighter bound governs.
+    _allocator_limit_bytes: Dict[Optional[int], Optional[int]] = {}
+    # device -> the door whose bound `_rung_limit_bytes` holds, as the refusal names it (`_oom`)
+    _rung_limit_door: Dict[int, str] = {}
+    # the devices whose context was read from the whole device, no account of this process's own given (said once each)
+    _context_unattributed: set = set()
     #: device -> {token: the most held from the driver since the window opened} (`open_window`)
     _windows: Dict[int, Dict[int, int]] = {}
     _window_starts: Dict[int, int] = {}              # token -> held when it opened
@@ -563,9 +573,10 @@ class DeviceAllocator:
             # plan was sized for: the pool parks a fraction of IT, as it would on a card of that size - measured
             # 2026-10-27, mochi-1-preview triton at the 8 GB rung on a 32 GB card parked its 9 GB text encoder
             # arena (cap 16 GB) and peaked at 22.6 GB where a card of 8 GB would have freed it
-            limit = DeviceAllocator._imposed_bytes(dev)   # the card the application holds this process to
-            if limit is not None and total > 0:
-                total = min(total, int(limit))
+            for limit in (DeviceAllocator._imposed_bytes(dev),             # the card this process is held to
+                          DeviceAllocator._allocator_imposed_bytes(dev)):  # what the allocator itself may hold
+                if limit is not None and total > 0:
+                    total = min(total, int(limit))
             if total > 0:
                 cap = int(total * frac)
         DeviceAllocator._pool_cap_bytes[dev] = cap
@@ -695,7 +706,27 @@ class DeviceAllocator:
         if nbytes is not None and int(nbytes) < 0:
             raise ValueError(f"set_limit: a memory limit is a byte count >= 0 or None, not {nbytes!r}")
         DeviceAllocator._limit_bytes[dev] = None if nbytes is None else int(nbytes)
-        for table in (DeviceAllocator._rung_limit_bytes, DeviceAllocator._pool_cap_bytes):
+        DeviceAllocator._forget_bounds(dev)
+
+    @staticmethod
+    def set_allocator_limit(nbytes: Optional[int], dev: Optional[int] = None) -> None:
+        """Bound what the allocator itself holds from the driver on device `dev` (None: every device) to `nbytes`, or
+        lift that bound (`nbytes` None). What it holds is its live blocks, its pooled segments and its mapped chunks
+        (`_cuda_live_bytes`); the runtime's context is outside, so nothing is subtracted and no context is opened to read
+        one. A malloc past the bound takes the path of a full card: the pool flushed, the malloc retried, then a named
+        OutOfDeviceMemory. Independent of `set_limit`: with both, the tighter governs, and lifting one leaves the
+        other."""
+        if nbytes is not None and int(nbytes) < 0:
+            raise ValueError(f"set_allocator_limit: a memory limit is a byte count >= 0 or None, not {nbytes!r}")
+        DeviceAllocator._allocator_limit_bytes[dev] = None if nbytes is None else int(nbytes)
+        DeviceAllocator._forget_bounds(dev)
+
+    @staticmethod
+    def _forget_bounds(dev: Optional[int]) -> None:
+        """Forget the bounds resolved for `dev` (None: every device): a limit changed, the next malloc and the next free
+        resolve them again."""
+        for table in (DeviceAllocator._rung_limit_bytes, DeviceAllocator._rung_limit_door,
+                      DeviceAllocator._pool_cap_bytes):
             if dev is None:
                 table.clear()
             else:
@@ -708,17 +739,47 @@ class DeviceAllocator:
         return lim[dev] if dev in lim else lim.get(None)
 
     @staticmethod
+    def _allocator_imposed_bytes(dev: int) -> Optional[int]:
+        """The bytes `set_allocator_limit` lets the allocator hold on device `dev`; None: no such bound."""
+        lim = DeviceAllocator._allocator_limit_bytes
+        return lim[dev] if dev in lim else lim.get(None)
+
+    @staticmethod
+    def _own_context_bytes(dev: int) -> int:
+        """What the runtime holds on `dev` for THIS process outside the allocator's own blocks: the bytes the driver
+        attributes to the process, less those blocks - another process's memory on the card is never counted. A driver
+        that attributes none (no per-process account: Metal, a WDDM device, a container's pid namespace) leaves only the
+        whole device's used bytes, a neighbour's included: said once per device."""
+        from nbxtensor.backend.process_memory import process_device_bytes
+        free_b, total_b = DeviceAllocator._mem_get_info(dev)   # first: it opens the context the account then shows
+        held = DeviceAllocator._cuda_live_bytes.get(dev, 0)
+        own = process_device_bytes(dev)
+        if own is not None and own > 0:
+            return max(0, int(own) - held)
+        context = max(0, int(total_b) - int(free_b) - held)
+        if dev not in DeviceAllocator._context_unattributed:
+            DeviceAllocator._context_unattributed.add(dev)
+            _log.info(f"[NBX-ALLOC] device {dev}: the driver gives no memory account of this process; the runtime's "
+                      f"context under set_limit is read from the whole device ({context / 2**20:.0f}MB, any other "
+                      f"process's memory included)")
+        return context
+
+    @staticmethod
     def _rung_limit(dev: int) -> Optional[int]:
-        """The bytes this process may hold from the driver on `dev` under a limit (`set_limit`): the limit less what
-        the runtime holds outside the allocator's own blocks (its context), read once from the driver; None: none."""
+        """The bytes this process may hold from the driver on `dev`, the tighter of: the card it is held to (`set_limit`)
+        less the runtime's own context, read once from the driver; the allocator's own bound (`set_allocator_limit`), as
+        given. None: neither."""
         if dev in DeviceAllocator._rung_limit_bytes:
             return DeviceAllocator._rung_limit_bytes[dev]
         imposed = DeviceAllocator._imposed_bytes(dev)
         limit = None
         if imposed is not None:
-            free_b, total_b = DeviceAllocator._mem_get_info(dev)
-            context = max(0, int(total_b) - int(free_b) - DeviceAllocator._cuda_live_bytes.get(dev, 0))
-            limit = max(0, int(imposed) - context)
+            limit = max(0, int(imposed) - DeviceAllocator._own_context_bytes(dev))
+            DeviceAllocator._rung_limit_door[dev] = _LIMIT_DOOR
+        allocator_limit = DeviceAllocator._allocator_imposed_bytes(dev)
+        if allocator_limit is not None and (limit is None or allocator_limit < limit):
+            limit = allocator_limit
+            DeviceAllocator._rung_limit_door[dev] = "memory.set_allocator_limit"
         DeviceAllocator._rung_limit_bytes[dev] = limit
         return limit
 
@@ -981,7 +1042,7 @@ class DeviceAllocator:
             f"driver_free={driver_free/1024/1024:.0f}MB / "
             f"driver_total={driver_total/1024/1024:.0f}MB]"
             + (f" under the imposed limit: {DeviceAllocator._rung_limit_bytes[dev]/1024/1024:.0f}MB this process may "
-               f"hold (memory.set_limit less the runtime's context)"
+               f"hold ({DeviceAllocator._rung_limit_door.get(dev, _LIMIT_DOOR)})"
                if DeviceAllocator._rung_limit_bytes.get(dev) is not None else ""),
             requested=nbytes, device_idx=dev, live=live_now,
             pool_cached=pool_total, pool_blocks=pool_count,

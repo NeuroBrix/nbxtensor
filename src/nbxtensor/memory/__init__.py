@@ -16,6 +16,15 @@ def set_limit(nbytes, device=None) -> None:
     DeviceAllocator.set_limit(nbytes, device)
 
 
+def set_allocator_limit(nbytes, device=None) -> None:
+    """Bound the bytes the allocator itself holds from the driver on `device` (an ordinal; None: every device), the
+    runtime's context outside, or lift that bound (`nbytes` None). `set_limit` states the size of a card and subtracts the
+    runtime's context from it; this states the allocator's share as it is. Both set, the tighter governs; lifting one
+    leaves the other (`DeviceAllocator.set_allocator_limit`)."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    DeviceAllocator.set_allocator_limit(nbytes, device)
+
+
 def release_weights(weights: dict) -> bool:
     """A loaded weight set released after its devices drain (`memory_pool.release_weights`): True when it was the
     library's, False and untouched otherwise."""
@@ -295,8 +304,8 @@ def weight_arenas():
 
 
 #: the application's door to the library's memory, as `torch.cuda`'s memory functions (resolved where they live)
-__all__ = ["set_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer", "gather_and_pin",
-           "host_tensor_bytes", "pin_host_tensors", "join_weights", "bind_tied", "tied_params", "weight_bytes",
+__all__ = ["set_limit", "set_allocator_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer",
+           "gather_and_pin", "host_tensor_bytes", "pin_host_tensors", "join_weights", "bind_tied", "tied_params", "weight_bytes",
            "pool_enabled", "pool_parked_cap_bytes", "pool_fit_slack", "bytes_in_use", "bytes_peak",
            "reset_bytes_peak", "pool_cached_bytes", "pool_stats", "blocks_in_use", "device_free_bytes",
            "device_total_bytes", "free_memory_mb", "driver_bytes_peak", "host_pinned_allocated",
