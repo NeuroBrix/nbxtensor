@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _library_path import child_env
 from nbxtensor import tuning
 from nbxtensor.errors import TileUnproven
 
@@ -56,8 +56,7 @@ def test_export_ew_proofs_cli(tmp_path: Path) -> None:
     shipped = tmp_path / "shipped" / "ew_tile_proof.json"
     kept.write_text(json.dumps(_sample_proof([128, 256])), encoding="utf-8")
 
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env = child_env()
     res = subprocess.run(
         [sys.executable, "-m", "nbxtensor.tuning", "export-ew-proofs", str(kept), str(shipped)],
         env=env,

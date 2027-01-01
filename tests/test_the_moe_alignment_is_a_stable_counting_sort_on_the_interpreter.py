@@ -36,6 +36,8 @@ from pathlib import Path
 
 import pytest
 
+from _library_path import child_env
+
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "src"
 
@@ -78,8 +80,7 @@ def results():
         import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
     except ImportError:
         pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
-    env = dict(os.environ, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join([str(SRC), str(HERE), os.environ.get("PYTHONPATH", "")]))
+    env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     # the interpreter is one core's work per child: the cases are dealt round-robin over SHARDS children per device
     # file, every case run once, the rows put back in case order
     names = list(CASES)
