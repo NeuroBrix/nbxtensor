@@ -6,13 +6,14 @@ from __future__ import annotations
 import ctypes
 import functools
 import threading
+from typing import Optional
 
 from nbxtensor.backend import capabilities as _caps
 
 __all__ = [
     "KERNEL_FAULTS", "DeviceStatusError", "register_device_fault", "device_fault_code", "device_fault_code_cached",
-    "fault_channel", "device_fault_code_cached_armed", "device_fault_buffer", "drop_device_fault_buffers",
-    "check_device_faults",
+    "fault_channel", "device_fault_code_cached_armed", "device_fault_buffer", "drop_device_fault_buffer",
+    "drop_device_fault_buffers", "check_device_faults",
 ]
 
 #: the driver statuses a KERNEL's own execution raises (CUDA's sticky launch faults: an illegal address, a hardware
@@ -161,6 +162,17 @@ def drop_device_fault_buffers() -> None:
     launch allocates a fresh word on the new runtime."""
     with _FAULT_LOCK:
         _FAULT_BUFFERS.clear()
+
+
+def drop_device_fault_buffer(device_idx: Optional[int]) -> None:
+    """Drop one device's status word, the other devices' kept: that device's context was given back to the driver
+    (`DeviceAllocator.retire_device`), and the word's address died with it. The next armed launch on the device
+    allocates a fresh word. A device that holds none is left as it is. None: every device's
+    (`drop_device_fault_buffers`)."""
+    if device_idx is None:
+        return drop_device_fault_buffers()
+    with _FAULT_LOCK:
+        _FAULT_BUFFERS.pop(int(device_idx), None)
 
 
 def check_device_faults() -> None:

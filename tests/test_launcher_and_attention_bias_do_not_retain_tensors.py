@@ -219,6 +219,9 @@ def rows(monkeypatch):
     monkeypatch.setattr(lw._core, "refuse_apart", lambda op, **operands: None)
     monkeypatch.setattr(autotune_certified, "apply", lambda *a, **k: False)
     monkeypatch.setattr(gemv_vec_kernel, "cache", {})
+    # whatever ran before: the kernel's certified settings are not read again into the empty cache
+    monkeypatch.setattr(gemv_vec_kernel, "_nbx_seeded", True, raising=False)
+    monkeypatch.setattr(autotune_certified, "reseed_evicted", lambda *a, **k: False)
     monkeypatch.setattr(L, "launch", lambda kernel, grid, *a, **k: launched.append((kernel.__name__, grid, k)))
     mat, vecs = _tensor(96, 128), _tensor(3, 128)
     out = Tensor.from_numpy(np.zeros((3, 96), np.float32), device="cpu")

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import traceback
+import weakref
 from bisect import bisect_right
 from contextlib import contextmanager
 from typing import Dict, List, Optional, Tuple
@@ -30,6 +31,7 @@ __all__ = [
     "KERNEL", "MEMCPY", "MEMSET", "SETDEV", "SYNC", "BOUND", "H2D", "STATE", "plan_of", "drop_plan",
     "arm_launch_recorder", "install_seams", "FrozenPlan", "heap_copy", "copy_into", "measure", "room_for", "slabs",
     "record", "retire", "head_values", "values_sha256", "carved_from",
+    "kept_by_live_plans",
 ]
 
 _log = logging.getLogger(__name__)
@@ -334,6 +336,10 @@ def install_seams() -> None:
 
 
 
+#: every plan alive in the process; a retired one keeps nothing
+_LIVE: "weakref.WeakSet" = weakref.WeakSet()
+
+
 class FrozenPlan:
     """One recorded device step: its launches, copies and fills in order, the memory they write and the slots its inputs
     and outputs take, replayed as direct launches or as a device graph."""
@@ -341,7 +347,7 @@ class FrozenPlan:
     __slots__ = ("records", "slab", "arena_snapshot", "frozen_inputs",
                  "launches", "actions", "output_slots", "scan_limit",
                  "graph", "graph_disabled", "extra_scan", "other_slabs", "_crosses", "scan_slots", "advances",
-                 "_bound", "_replays", "kept")
+                 "_bound", "_replays", "kept", "generations", "__weakref__")
 
     def __init__(self, records: List[Tuple[str, tuple]],
                  slab: SlabAllocator,
@@ -397,11 +403,29 @@ class FrozenPlan:
         # the persistent tensors the launches read by address, outside the slab and the arena (a causal bias): their
         # caches empty between two requests, the plan replays after that. Given back by `retire`.
         self.kept = _persistent_reads(records)
+        # {card: its context's generation now}: a plan replays addresses, and they die with the context they came from
+        self.generations = {dev: DeviceAllocator.generation(dev)
+                            for dev in _cards(records, self.arena_snapshot, self.kept)}
+        _LIVE.add(self)
+
+    def _refuse_a_dead_context(self) -> None:
+        """A card of the plan whose context was given back since the recording: refused by name, nothing touched."""
+        cards = dict(self.generations)
+        for slab in (self.slab, *self.other_slabs.values()):
+            if isinstance(slab, SlabAllocator):
+                cards[slab.device] = slab.generation
+        gone = [f"{dev} (recorded at generation {gen}, now at {DeviceAllocator.generation(dev)})"
+                for dev, gen in sorted(cards.items()) if DeviceAllocator.generation(dev) != gen]
+        if gone:
+            raise RuntimeError(f"FrozenPlan.replay: the context of device(s) {', '.join(gone)} was given back "
+                               f"after this plan was recorded; its launches name addresses of that context. Retire the "
+                               f"plan and record the step again")
 
     def replay(self, arena) -> None:
         """Replay the plan over `arena` (an `nbxtensor.memory.arena.Arena`): the rebound inputs copied into the frozen
         buffers, the actions run (as captured graphs or directly), the recorded arena view restored, the outputs
         handed out as fresh copies."""
+        self._refuse_a_dead_context()        # before the scan, which already copies to the plan's addresses
         # Freeze-and-copy over rebound WEIGHT/CONSTANT/INPUT slots:
         # anything rebound between steps with a NEW object (bind_inputs
         # slots, but also per-step re-sliced seq-dependent constants -
@@ -848,6 +872,19 @@ def _stage(arena, slots, originals: Dict[int, Tensor], staged: Dict[int, Tensor]
             continue
         originals[slot] = t
         arena[slot] = staged[slot] = heap_copy(t)
+
+
+def _cards(records, *tensor_lists) -> set:
+    """The cards a plan names: those its records select and those its tensors live on."""
+    cards = {int(rec[0]) for tag, rec in records if tag == SETDEV}
+    for tensors in tensor_lists:
+        cards.update(int(t._device_idx) for t in tensors if isinstance(t, Tensor) and not t.is_cpu)
+    return cards
+
+
+def kept_by_live_plans() -> set:
+    """The `id` of every persistent allocation a plan not yet retired keeps for its launches (`FrozenPlan.kept`)."""
+    return {id(t) for plan in list(_LIVE) for t in plan.kept}
 
 
 def _put(arena, tensors: Dict[int, Tensor]) -> None:

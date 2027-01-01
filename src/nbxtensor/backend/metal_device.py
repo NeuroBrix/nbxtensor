@@ -1543,20 +1543,14 @@ def reset_runtime_for_tests() -> None:
     #     object the next runtime is handed (checked 2026-11-24).
     #   * `device_rng._DEVICE_STATES` holds each device's random state: the
     #     same refusal at the first unseeded draw after the reset.
-    from nbxtensor import tensor as nbx_tensor
     import nbxtensor.memory.allocator as _nbx_allocator
     import nbxtensor.backend.runtime as _nbx_runtime
     try:
         _nbx_allocator.DeviceAllocator.release_cached()
     except Exception:                                   # pragma: no cover
         pass                                            # nothing to release
-    nbx_tensor._INT64_ARRAY_CACHE.clear()
-    from nbxtensor.backend import faults as _nbx_faults
-    _nbx_faults.drop_device_fault_buffers()
     from nbxtensor.backend import metal_dispatch as _nbx_dispatch
     _nbx_dispatch.drop_assert_blocks()
-    from nbxtensor.random import device_rng as _nbx_rng
-    _nbx_rng.drop_device_states()
 
     # Everything issued so far belongs to the runtime about to be dropped.
     # The flush above released what was parked; a tensor still ALIVE right
@@ -1566,12 +1560,15 @@ def reset_runtime_for_tests() -> None:
         _nbx_allocator.DeviceAllocator.new_allocation_epoch()
     except Exception:                                   # pragma: no cover
         pass
+    # Every table the library keeps on a device goes here, at the one place a released context passes too
+    # (`device_context._drop_tables_on`): the four named above but the assert blocks, and with them the widened rotary
+    # tables and the experts' address tables.
     # The attention bias caches (`_zero_bias_cache`, `_causal_bias_cache`) hold device tensors keyed by shape: kept
     # across the reset, the next attention at a cached shape bound the dropped runtime's address and was refused (the
-    # oracle's sequence-256 cells after test_metal_runtime_lifetime, 2026-12-15). Dropped AFTER the new epoch, so their
-    # free is a dead runtime's pointer whose bookkeeping is dropped, never a release into a pool already flushed.
-    from nbxtensor._impl.ops import elementwise_wrappers as _nbx_ew
-    _nbx_ew.clear_bias_caches()
+    # oracle's sequence-256 cells after test_metal_runtime_lifetime, 2026-12-15). All dropped AFTER the new epoch, so
+    # their free is a dead runtime's pointer whose bookkeeping is dropped, never a release into a pool already flushed.
+    from nbxtensor.memory import device_context as _nbx_context
+    _nbx_context._drop_tables_on()
 
     with _RUNTIME_LOCK:
         _RUNTIME = None

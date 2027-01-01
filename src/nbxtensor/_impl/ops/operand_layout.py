@@ -24,6 +24,8 @@ ONE_OPERAND: FrozenSet[str] = frozenset({
 _BY_STRIDES = frozenset({"to", "_to_copy", "clone", "contiguous", "reshape", "add", "mul", "copy",
                          "slice_scatter", "select_scatter", "upsample_nearest2d", "_upsample_nearest_exact2d",
                          "replication_pad1d", "replication_pad2d", "replication_pad3d"})
+#: read at any strides whatever lies beside: a number or a tensor of no axis is spread by a view, never laid out
+_BY_STRIDES_BESIDE_ANYTHING = frozenset({"where", "masked_fill"})
 #: they read the operand's shape, never its elements
 _READ_NOTHING = frozenset({"fill", "zeros_like", "ones_like", "empty_like", "full_like", "rand_like", "randn_like", "new_zeros",
                            "new_ones", "new_full", "new_empty"})
@@ -81,7 +83,7 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
         return (*(i for i in apart if i != _right(name)), *([_right(name)] * _copies_of_the_right_operand(name, operands)))
     if name in _BATCHED_PRODUCTS:
         apart = [i for i in apart if i < len(operands) - 2 or not _is_one_dense_matrix(operands[i])]
-    if not apart or name in _READ_NOTHING:
+    if not apart or name in _READ_NOTHING or name in _BY_STRIDES_BESIDE_ANYTHING:
         return ()
     if name in ONE_OPERAND:
         return tuple(i for i in apart if not is_one_run(operands[i].shape, operands[i].strides))

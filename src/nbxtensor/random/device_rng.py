@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import secrets
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
@@ -72,6 +72,16 @@ def drop_device_states() -> None:
     _DEVICE_STATES.clear()
 
 
+def drop_device_state(device_idx: Optional[int]) -> None:
+    """Drop the state of one device, the other devices' kept: that device's context was given back to the driver
+    (`DeviceAllocator.retire_device`), and the state's address died with it. The next draw there starts from a new
+    state, on a seed of its own unless `manual_seed` gives one first. None: every device's (`drop_device_states`)."""
+    if device_idx is None:
+        return drop_device_states()
+    for key in [k for k in _DEVICE_STATES if k[1] == int(device_idx)]:
+        del _DEVICE_STATES[key]
+
+
 def is_rng_graph_capturable() -> bool:
     """Return True when device RNG draws use the persistent device state without host run-stream or pin overrides."""
     from nbxtensor.random import rng_pin, rng_stream
@@ -81,5 +91,6 @@ def is_rng_graph_capturable() -> bool:
 
 
 __all__ = [
-    "device_rng_state", "is_rng_graph_capturable", "manual_seed", "drop_device_states",
+    "device_rng_state", "is_rng_graph_capturable", "manual_seed", "drop_device_state",
+    "drop_device_states",
 ]

@@ -25,6 +25,7 @@ Three things hold now, and this file holds each:
 """
 from __future__ import annotations
 
+import gc
 import tracemalloc
 
 import numpy as np
@@ -200,10 +201,16 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     x = Tensor.from_numpy(rng.standard_normal((N_, CIN, H_, W_)).astype(np.float32)).to("bfloat16")
     w = Tensor.from_numpy((rng.standard_normal((COUT, CIN, K_, K_)) * 0.05).astype(np.float32)).to("bfloat16")
 
+    gc.collect()                                  # what earlier tests left is not this launch's
+    if tracemalloc.is_tracing():
+        tracemalloc.stop()                        # a trace another test left open
     tracemalloc.start()
-    y = _nbx.conv2d(x, w, padding=1)
-    _cur, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    tracemalloc.reset_peak()
+    try:
+        y = _nbx.conv2d(x, w, padding=1)
+        _cur, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
     assert tuple(y.shape) == (N_, COUT, H_, W_)
 
     unscreened_conv = [u for u in L.unscreened() if u.kernel == "conv2d.forward"]

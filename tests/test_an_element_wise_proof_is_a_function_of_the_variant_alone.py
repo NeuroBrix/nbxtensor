@@ -466,6 +466,7 @@ def _fake_child(tmp_path, monkeypatch, lines, rc, err=""):
                 fh.write(json.dumps(ln) + "\n")
         return rc, err
     monkeypatch.setattr(ew_proof_child, "_child", child)
+    monkeypatch.setattr(ew_proof_child, "_WORKER", ew_proof_child._Worker())     # not the one an earlier proof left
     return where
 
 
@@ -491,6 +492,27 @@ def test_no_end_but_a_device_fault_is_a_fault(tmp_path, monkeypatch, lines, rc, 
     where = _fake_child(tmp_path, monkeypatch, lines, rc, err)
     with pytest.raises(_errors.ProofCouldNotRun, match=why):
         ew_proof_child.run_candidates(where, [(4096, 2, 3), (256, 2, 3)])
+
+
+def test_a_job_that_cannot_run_beside_parked_memory_is_asked_again_once(tmp_path, monkeypatch):
+    """The worker here never becomes fresh and the memory stays parked: only the count of the retries ends the loop."""
+    calls = []
+
+    def child(argv):
+        calls.append(int(argv[2]))
+        assert len(calls) <= 2, "asked again without end"
+        with open(os.path.join(str(tmp_path), f"out{argv[2]}.jsonl"), "a") as fh:
+            fh.write(json.dumps({"start": 0}) + "\n" + json.dumps({"unrun": 0, "text": "no room"}) + "\n")
+        return ew_proof_child.UNRUN_EXIT, ""
+
+    worker = ew_proof_child._Worker()
+    worker.fresh, worker.device = False, (0, None)
+    monkeypatch.setattr(ew_proof_child, "_WORKER", worker)
+    monkeypatch.setattr(ew_proof_child, "_parked", lambda _device: 1 << 29)
+    monkeypatch.setattr(ew_proof_child, "_child", child)
+    with pytest.raises(_errors.ProofCouldNotRun, match="no room"):
+        ew_proof_child.run_candidates(str(tmp_path), [(4096, 2, 3)])
+    assert calls == [0, 0]
 
 
 def test_a_device_fault_recorded_by_the_worker_is_the_tiles_fault(tmp_path, monkeypatch):

@@ -6,6 +6,7 @@ M2). Torch-free.
 from __future__ import annotations
 
 from collections import defaultdict, OrderedDict
+from typing import Optional
 
 import numpy as np
 
@@ -78,12 +79,14 @@ def _ptr_cache_put(fp: int, tables):
 
 def _cached_table_tensors() -> list:
     """The address tables alive in the cache: a kernel reads them, no caller passes them."""
-    out = []
-    for tables in _ptr_cache.values():
-        for by_device in (tables.gate_ptrs, tables.up_ptrs, tables.down_ptrs):
-            out.extend(by_device.values())
-        for by_device in tables.q_tables.values():
-            out.extend(t for scales, qmins, *_strides in by_device.values() for t in (scales, qmins))
+    return [t for tables in _ptr_cache.values() for t in _table_tensors(tables)]
+
+
+def _table_tensors(tables: "PtrTables") -> list:
+    """The address tables of one entry, every device's."""
+    out = [t for by_device in (tables.gate_ptrs, tables.up_ptrs, tables.down_ptrs) for t in by_device.values()]
+    for by_device in tables.q_tables.values():
+        out.extend(t for scales, qmins, *_strides in by_device.values() for t in (scales, qmins))
     return out
 
 
@@ -102,6 +105,34 @@ def release_pinned_tables() -> int:
     for fp in pinned:
         _ptr_cache.pop(fp).release_pins()
     return len(pinned)
+
+
+def _tables_on(tables: "PtrTables") -> set:
+    """The devices a cached entry holds an address table on."""
+    return {int(dev) for by_device in (tables.gate_ptrs, tables.up_ptrs, tables.down_ptrs, *tables.q_tables.values())
+            for dev in by_device}
+
+
+def _drop_tables_on(device_idx: Optional[int] = None) -> None:
+    """Forget every cached entry that holds a table on one device (None: every entry): its context was given back to
+    the driver (`DeviceAllocator.retire_device`), the table's address died with it, and the next context may hand the
+    experts the very addresses the entry is found by. An entry goes whole (its tables are rebuilt at the next call that
+    misses)."""
+    for fp in [fp for fp, tables in _ptr_cache.items() if device_idx is None or int(device_idx) in _tables_on(tables)]:
+        _ptr_cache.pop(fp).release_pins()
+
+
+def _release_tables_on(device_idx: int) -> None:
+    """`_drop_tables_on` for a device whose context LIVES (`memory.release_operation_caches`): an entry that pins its
+    experts (Metal) and that a live frozen plan reads stays cached. The plan keeps the table's memory, not its pins, and
+    replays by the experts' addresses; the unload boundary (`release_pinned_tables`) still ends them."""
+    import sys
+    plans = sys.modules.get("nbxtensor.backend.frozen_plan")
+    read = plans.kept_by_live_plans() if plans is not None else set()
+    for fp in [fp for fp, tables in _ptr_cache.items() if int(device_idx) in _tables_on(tables)]:
+        if _ptr_cache[fp].pins and any(id(t.storage_root()) in read for t in _table_tensors(_ptr_cache[fp])):
+            continue
+        _ptr_cache.pop(fp).release_pins()
 
 
 class TablePins:

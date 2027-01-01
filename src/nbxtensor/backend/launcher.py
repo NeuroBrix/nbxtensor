@@ -46,7 +46,8 @@ __all__ = [
     "prewarm_compiler", "max_shared_memory_per_block", "multiprocessor_count", "bind_target", "target",
     "arch_name", "arch", "Driver", "ModuleDriver", "CudaDriver", "HipDriver", "register_driver", "grid_refusal",
     "refuse_a_wide_grid", "active_driver", "ctypes_slot", "specialize_arg", "nbx_binder", "option_default",
-    "drop_op_plans", "reset_caches", "compile_only", "prepare", "record_op_plan", "set_launch_recorder", "launch",
+    "drop_device_buffers", "drop_op_plans", "reset_caches", "compile_only", "prepare", "record_op_plan",
+    "set_launch_recorder", "launch",
     "ScreenedOut", "Unscreened", "screened_out", "adjudicated", "unscreened", "clear_screened", "SCREEN_WINDOWS",
     "screen_windows_of", "configs_agreeing_with_oracle", "set_screen_oracle", "BENCH_FLUSH_CACHE_MULTIPLE",
     "BenchFlushUndeclared", "bench_flush_bytes", "bench_flush_to_allocate", "bench_would_swap",
@@ -1362,6 +1363,16 @@ def drop_op_plans() -> None:
     _OP_PLAN_KEEPALIVE.clear()
     _OP_NO_PLAN.clear()
     _OP_NO_PLAN_TRIES.clear()
+
+
+def drop_device_buffers(device_idx: Optional[int] = None) -> None:
+    """Forget what the launcher keeps in the memory of one device (None: of every device) when its context is gone: the
+    bench flush scratch, and the op plans, whose arguments are addresses (every device's: a plan names no device, and
+    the next call makes it again). No compiled kernel is touched (`reset_caches`)."""
+    with _BENCH_FLUSH_LOCK:
+        for device in [d for d in _BENCH_FLUSH if device_idx is None or d == int(device_idx)]:
+            del _BENCH_FLUSH[device]
+    drop_op_plans()
 
 
 def reset_caches() -> None:
@@ -3160,7 +3171,8 @@ BENCH_FLUSH_CACHE_MULTIPLE = 2
 
 #: device ordinal -> the one flush scratch `do_bench` fills there, allocated at the device's first bench and kept for
 #: the device context's life: every sweep reuses it (it was allocated and zero-filled anew on every call). A pointer of
-#: the context that allocated it: `reset_caches` (a context released, a runtime replaced) drops every entry.
+#: the context that allocated it: `drop_device_buffers` (a device retired) drops its entry, `reset_caches` (a runtime
+#: replaced) every one.
 _BENCH_FLUSH: dict = {}
 #: held while a device's scratch is created, so two threads at its first bench allocate it once
 _BENCH_FLUSH_LOCK = threading.Lock()

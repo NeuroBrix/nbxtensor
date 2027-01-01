@@ -59,14 +59,15 @@ def _prove_once():
 
 
 def test_the_parked_memory_is_back_at_the_driver_once_a_worker_started(worker):
+    base_cached = DA.pool_cached_bytes(0)        # what earlier tests of this process left parked
     p = DA.alloc_device(512 * MB, 0)
     DA.free_device(p)
     DA.device_synchronize(0)
-    if DA.pool_cached_bytes(0) < 512 * MB:
+    if DA.pool_cached_bytes(0) - base_cached < 512 * MB:
         pytest.skip("the pool is off: nothing is ever parked")
     held = DA.bytes_in_use(0)
     _prove_once()
-    assert DA.pool_cached_bytes(0) == 0
+    assert DA.pool_cached_bytes(0) <= base_cached
     assert DA.bytes_in_use(0) <= held - 512 * MB
 
 
