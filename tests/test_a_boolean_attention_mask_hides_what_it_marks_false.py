@@ -16,6 +16,7 @@ What this test proves:
 """
 from __future__ import annotations
 
+import importlib.util
 import math
 from unittest.mock import patch
 
@@ -41,7 +42,28 @@ def _dev(a: np.ndarray) -> Tensor:
     return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
-def _torch_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
+_HAS_TORCH = importlib.util.find_spec("torch") is not None
+
+
+def _numpy_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
+    qf = q.astype(np.float64)
+    kf = k.astype(np.float64)
+    vf = v.astype(np.float64)
+    g = q.shape[1] // k.shape[1]
+    if g > 1:
+        kf = np.repeat(kf, g, axis=1)
+        vf = np.repeat(vf, g, axis=1)
+    s = np.einsum("bhqd,bhkd->bhqk", qf, kf) * scale + np.where(mask, 0.0, -np.inf)
+    m = s.max(-1, keepdims=True)
+    m_safe = np.where(np.isneginf(m), 0.0, m)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        p = np.exp(s - m_safe)
+        denom = p.sum(-1, keepdims=True)
+        w = np.where(denom == 0.0, 0.0, p / np.where(denom == 0.0, 1.0, denom))
+    return np.einsum("bhqk,bhkd->bhqd", w, vf).astype(np.float32)
+
+
+def _torch_only_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
     import torch
     import torch.nn.functional as F
 
@@ -57,6 +79,13 @@ def _torch_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, s
     # Match nbxtensor's fully-masked-row guard (0 instead of NaN) when an entire row is False.
     out = torch.nan_to_num(out, nan=0.0)
     return out.numpy()
+
+
+def _torch_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
+    try:
+        return _torch_only_sdpa(q, k, v, mask, scale)
+    except ModuleNotFoundError:
+        return _numpy_sdpa(q, k, v, mask, scale)
 
 
 def _oracle_lse(q: np.ndarray, k: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
@@ -116,6 +145,19 @@ def _make_mask(kind: str, B: int, H: int, Tq: int, Tk: int, seed: int = 0) -> np
 # ---------------------------------------------------------------------------
 # Card-less tests (launch keys, cost, mask validation)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed: numpy sdpa oracle active")
+@pytest.mark.parametrize("mask_kind", ["pad_right", "pad_left", "full_4d", "fully_masked_row"])
+@pytest.mark.parametrize("hk", [4, 2])
+def test_numpy_sdpa_oracle_matches_torch(mask_kind, hk):
+    B, H, Tq, Tk, D = 2, 4, 12, 20, 64
+    scale = 1.0 / math.sqrt(D)
+    q, k, v = _make_qkv(101 + hk, B, H, hk, Tq, Tk, D, np.float16)
+    mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=102)
+    got = _numpy_sdpa(q, k, v, mask, scale)
+    ref = _torch_only_sdpa(q, k, v, mask, scale)
+    assert np.allclose(got, ref, atol=1e-6), f"max abs diff {float(np.max(np.abs(got - ref))):.3e}"
 
 
 def test_launch_keys_map_bool_bias_to_converted_q_dtype():
