@@ -167,8 +167,7 @@ class SegmentPool:
                 st["miss"] += 1
                 return None
             self.alloc_size[ptr] = want
-            self._alloc_dev[ptr] = (dev, want)
-            st["fit"] += 1
+            self._alloc_dev[ptr] = (dev, want)          # the native pool counts its own hits (`counters`)
             return ptr
         cls = SMALL if nbytes <= self.small else LARGE
         by_sz = self._cls_free.get((dev, cls))
@@ -317,6 +316,16 @@ class SegmentPool:
                 return size
         return None
 
+    def counters(self) -> Dict[str, int]:
+        """A copy of `stats` with the hits of the native pools added. A native pool counts its own: compiled paths take
+        blocks from it without a call here, so a count kept on this side alone would miss those hits."""
+        out = dict(self.stats)
+        for np in self._native.values():
+            exact, fit = np.hits
+            out["exact"] += exact
+            out["fit"] += fit
+        return out
+
     # -- segments ------------------------------------------------------------------------------------------------------
 
     def forget_shared_native(self) -> None:
@@ -380,6 +389,9 @@ class SegmentPool:
             self._cls_sizes.pop(key, None)
         np = self._native.pop(dev, None)
         if np is not None:
+            exact, fit = np.hits                    # the hits it served outlive it
+            self.stats["exact"] += exact
+            self.stats["fit"] += fit
             np.clear()
         for p in [p for p, (d, _sz) in self._alloc_dev.items() if d == dev]:
             self._alloc_dev.pop(p, None)

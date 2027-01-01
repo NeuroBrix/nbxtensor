@@ -819,7 +819,8 @@ def pool_cached_bytes(device_idx=None) -> int
     # Bytes the pool keeps parked in free blocks on `device_idx` (None: every device); counted in `bytes_in_use`.
 def pool_stats() -> dict
     # A copy of the pool's counters since the process began: hits (`exact`, `fit`), `miss`, `flushes`,
-    # `evictions` and the bytes they returned.
+    # `evictions` and the bytes they returned. An operation's own blocks are counted as
+    # an allocation's are.
 def blocks_in_use(device_idx=None) -> dict
     # {address: bytes} of every block a tensor holds on `device_idx` (None: every device), the pool's free
     # blocks not in it.

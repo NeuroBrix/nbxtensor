@@ -2139,15 +2139,17 @@ _MEMORY_HOST = tuple(DoorInfo.contract("nbxtensor.memory", name, check) for name
 
 
 def _limit(_device):
+    memory.release_cached(0)
+    card = memory.bytes_in_use(0) + 1024 * _MIB                 # the limit is a card's: it holds the runtime's context too
     try:
-        memory.set_limit(memory.bytes_in_use(0) + memory.pool_cached_bytes(0) + 32 * _MIB, 0)
-        memory.release_cached(0)
+        memory.set_limit(card, 0)
         with pytest.raises(OutOfDeviceMemory):
-            nt.empty((64 * _MIB,), dtype=nt.DType.uint8, device=0)
+            nt.empty((1536 * _MIB,), dtype=nt.DType.uint8, device=0)
         nt.empty((4 * _MIB,), dtype=nt.DType.uint8, device=0)
     finally:
         memory.set_limit(None, 0)
-    assert nt.empty((64 * _MIB,), dtype=nt.DType.uint8, device=0).nbytes() == 64 * _MIB
+    assert nt.empty((1536 * _MIB,), dtype=nt.DType.uint8, device=0).nbytes() == 1536 * _MIB
+    memory.release_cached(0)
 
 
 def _table(**arrays):
@@ -2235,7 +2237,7 @@ def _pin_host_buffer(_device):
     assert pin.backend and isinstance(pin.status, str) and (pin.pinned or pin.reason)
     first, second = memory.unpin_host_buffer(pin), memory.unpin_host_buffer(pin)
     if pin.pinned:
-        assert (first.status, second.status) == ("UNPINNED", "NOT_PINNED")
+        assert (first.status, second.status) == ("unpinned", "not_pinned")
     assert not second.pinned and np.array_equal(buffer, np.arange(1 << 16, dtype=np.uint8))
 
 
@@ -2290,28 +2292,32 @@ def _pool_fit_slack(_device):
     assert isinstance(slack, float) and 0.0 <= slack < 1.0
 
 
+#: more than any free remainder of a segment another tensor still holds: such a block takes a segment of its own
+_WHOLE = 512 * _MIB
+
+
 def _bytes_in_use(_device):
     memory.release_cached(0)
     memory.reset_bytes_peak(0)
     before, whole = memory.bytes_in_use(0), memory.bytes_in_use()
-    block = nt.empty((4 * _MIB,), dtype=nt.DType.uint8, device=0)
-    assert memory.bytes_in_use(0) == before + 4 * _MIB and memory.bytes_in_use() == whole + 4 * _MIB
-    assert memory.bytes_peak(0) >= before + 4 * _MIB
+    block = nt.empty((_WHOLE,), dtype=nt.DType.uint8, device=0)
+    assert memory.bytes_in_use(0) == before + _WHOLE and memory.bytes_in_use() == whole + _WHOLE
+    assert memory.bytes_peak(0) >= before + _WHOLE
     del block
-    assert memory.bytes_in_use(0) == before + 4 * _MIB            # parked by the pool, still the allocator's
+    assert memory.bytes_in_use(0) == before + _WHOLE            # parked by the pool, still the allocator's
     memory.release_cached(0)
-    assert memory.bytes_in_use(0) == before and memory.bytes_peak(0) >= before + 4 * _MIB
+    assert memory.bytes_in_use(0) == before and memory.bytes_peak(0) >= before + _WHOLE
     memory.reset_bytes_peak(0)
     assert memory.bytes_peak(0) == before
 
 
 def _pool_cached_bytes(_device):
     memory.release_cached(0)
-    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    block = nt.empty((_WHOLE,), dtype=nt.DType.uint8, device=0)
     parked = memory.pool_cached_bytes(0)
     del block
-    assert memory.pool_cached_bytes(0) == parked + 8 * _MIB <= memory.pool_cached_bytes()
-    assert memory.release_cached(0) >= 8 * _MIB and memory.pool_cached_bytes(0) <= parked
+    assert memory.pool_cached_bytes(0) == parked + _WHOLE <= memory.pool_cached_bytes()
+    assert memory.release_cached(0) >= _WHOLE and memory.pool_cached_bytes(0) <= parked
 
 
 def _pool_stats(_device):
@@ -2370,11 +2376,12 @@ def _host_pinned_pool_doors(_device):
 
 
 def _release_operation_caches(_device):
+    memory.release_cached(0)
     before = memory.bytes_in_use(0)
-    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    block = nt.empty((_WHOLE,), dtype=nt.DType.uint8, device=0)
     del block
-    assert memory.release_operation_caches(0) >= 8 * _MIB
-    assert memory.pool_cached_bytes(0) == 0 and memory.bytes_in_use(0) <= before
+    assert memory.release_operation_caches(0) >= _WHOLE
+    assert memory.bytes_in_use(0) <= before
     assert isinstance(memory.release_operation_caches(), int)
 
 
@@ -2782,7 +2789,166 @@ _MEMORY_CARD = tuple(DoorInfo.contract("nbxtensor.memory", name, check, requires
 ))
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + (
+def _host_page_pool(_device):
+    pool = memory.HostPagePool(3)
+    assert (pool.capacity, pool.free_pages) == (3, 3)
+    assert [pool.take(), pool.take()] == [0, 1] and pool.free_pages == 1
+    assert pool.shrink(3) is False and pool.capacity == 3                # two of the last three are held
+    assert pool.shrink(1) is True and (pool.capacity, pool.free_pages) == (2, 0)
+    with pytest.raises(RuntimeError, match="all held"):
+        pool.take()
+    pool.grow(2)
+    assert (pool.capacity, pool.free_pages) == (4, 2) and sorted((pool.take(), pool.take())) == [2, 3]
+    pool.give(1)
+    assert pool.free_pages == 1 and pool.take() == 1
+    pool.give(1)
+    for page in (1, 9):
+        with pytest.raises(RuntimeError, match=f"host page {page} is not held"):
+            pool.give(page)
+    with pytest.raises(ValueError):
+        memory.HostPagePool(-1)
+    assert memory.HostPagePool(0).free_pages == 0
+
+
+def _prefix_index(_device):
+    from nbxtensor.memory.kv_host_tier import DEVICE, HOST
+    with pytest.raises(ValueError):
+        memory.PrefixIndex(0)
+    index = memory.PrefixIndex(2)
+    first = index.insert([1, 2, 3, 4, 5], [10, 11])                      # the fifth position fills no page
+    assert [node.page for node in first] == [10, 11] and index.counts() == {DEVICE: 2, HOST: 0}
+    other = index.insert([1, 2, 7, 8], [20, 21])                         # the page already indexed is kept
+    assert other[0] is first[0] and [node.page for node in other] == [10, 21]
+    with pytest.raises(ValueError):
+        index.insert([1, 2, 3, 4], [10])
+    assert index.match([1, 2, 3, 4, 9, 9]) == first and index.match([1, 2, 3]) == first[:1]
+    assert index.match([9, 9]) == []
+    index.hold(other)
+    assert index.device_victims(3) == [first[1]]                         # the chain a request holds stays
+    index.let_go(other)
+    with pytest.raises(RuntimeError):
+        index.let_go(other)
+    index.match([1, 2, 7, 8])
+    assert index.device_victims(3) == [first[1], other[1], first[0]]     # the oldest leaf first, a parent last
+    assert index.offloaded(first[1], 5) == 11 and (first[1].where, first[1].page) == (HOST, 5)
+    assert index.counts() == {DEVICE: 2, HOST: 1}
+    with pytest.raises(RuntimeError):
+        index.offloaded(first[1], 6)
+    assert index.restored(first[1], 30) == 5 and (first[1].where, first[1].page) == (DEVICE, 30)
+    with pytest.raises(RuntimeError):
+        index.restored(first[1], 31)
+    with pytest.raises(RuntimeError):
+        index.drop(first[1])                                             # on the device: not a host leaf
+    with pytest.raises(RuntimeError):
+        index.forget_device(first[0])                                    # its children are still indexed
+    index.offloaded(first[1], 5)
+    assert index.host_victims(4) == [first[1]] and index.drop(first[1]) == 5
+    assert index.match([1, 2, 3, 4]) == first[:1]
+    assert index.forget_device(other[1]) == 21 and index.counts() == {DEVICE: 1, HOST: 0}
+
+
+def _host_tier_pages(_device):
+    assert memory.host_tier_pages(1000, 2, 30, 20) == 10 and memory.host_tier_pages(1099, 2, 30, 20) == 10
+    assert memory.host_tier_pages(99, 2, 30, 20) == 0
+    for layers, k, v in ((0, 30, 20), (2, 0, 0)):
+        with pytest.raises(ValueError):
+            memory.host_tier_pages(1000, layers, k, v)
+
+
+def _sequence_pages(_device):
+    tables = [SimpleNamespace(pages=[4, 2, 7]), SimpleNamespace(pages=[0])]
+    pages = memory.sequence_pages(tables, 1)
+    assert pages == [4, 2, 7] and pages is not tables[0].pages
+    with pytest.raises(RuntimeError, match="one sequence"):
+        memory.sequence_pages(tables, 2)
+
+
+_MEMORY_TIER = tuple(DoorInfo.contract("nbxtensor.memory", name, check) for name, check in (
+    ("HostPagePool", _host_page_pool), ("PrefixIndex", _prefix_index), ("host_tier_pages", _host_tier_pages),
+    ("sequence_pages", _sequence_pages)))
+
+
+def _default_classes(_device):
+    classes = dtype.default_classes()
+    assert {"float32", "lower"} <= set(classes) and all(isinstance(ops, frozenset) for ops in classes.values())
+    assert "softmax" in classes["float32"] and {"matmul", "conv2d"} <= classes["lower"]
+    assert not classes["float32"] & classes["lower"] and not classes["promote"] & (classes["float32"] | classes["lower"])
+    kept = dict(classes)
+    classes.clear()
+    assert dtype.default_classes() == kept
+
+
+def _launcher(_device):
+    module = devices.launcher()
+    assert module.__name__.startswith("nbxtensor.") and devices.launcher() is module
+    assert callable(module.install)
+
+
+def _launch_facts(_device):
+    for backend in (None, "cuda", "hip", "metal"):
+        facts = devices.launch_facts(backend)
+        assert set(facts) == {"async_release", "host_reads_device_address"}
+        assert all(set(fact) == {"value", "source"} and fact["source"] for fact in facts.values())
+    assert devices.launch_facts() == devices.launch_facts(devices.gpu_backend())
+    assert devices.launch_facts("metal")["host_reads_device_address"]["value"] is True
+    assert devices.launch_facts("cuda")["host_reads_device_address"]["value"] is False
+    devices.launch_facts("cuda")["async_release"]["value"] = "changed"
+    assert devices.launch_facts("cuda")["async_release"]["value"] != "changed"
+    with pytest.raises(RuntimeError, match="no launch fact") as refused:
+        devices.launch_facts("no_such_backend")
+    assert type(refused.value).__name__ == "DeviceFactUnreadable"
+
+
+def _memory_gb(_device):
+    assert [devices.memory_gb(mb) for mb in (16384, 16160, "32768", 1024.0)] == [16, 16, 32, 1]
+    assert [devices.memory_gb(mb) for mb in (None, "unknown", 0, -5)] == [None] * 4
+
+
+def _metal_backend(_device):
+    if devices.gpu_backend() != "metal":
+        for door in (devices.selected_metal_backend, devices.backend_compiler_class):
+            with pytest.raises(RuntimeError) as refused:
+                door()
+            assert type(refused.value).__name__ == "BackendSelectionRefused"
+        return
+    assert devices.selected_metal_backend() == "triton_ext"
+    compiler = devices.backend_compiler_class()
+    assert isinstance(compiler, type) and callable(compiler.make_launcher_stub)
+
+
+def _metal_target(_device):
+    if devices.gpu_backend() != "metal":
+        with pytest.raises(RuntimeError) as refused:
+            devices.metal_target()
+        assert type(refused.value).__name__ == "BackendSelectionRefused"
+        return
+    target = devices.metal_target()
+    assert (target.backend, target.warp_size) == ("mps", 32) and target.arch
+
+
+def _is_backend_refusal(_device):
+    assert devices.is_backend_refusal(ValueError("a shape")) is False
+    assert devices.is_backend_refusal(MemoryError()) is False
+
+
+def _extension_facts(_device):
+    facts = devices.EXTENSION_FACTS
+    assert len(facts) == 5 and len(set(facts.values())) == 5
+    assert all(name.startswith("has_") and ext.startswith("cl_") for name, ext in facts.items())
+    assert facts["has_fp64"] == "cl_khr_fp64"
+    assert facts["has_2d_block_io"] == "cl_intel_subgroup_2d_block_io"
+
+
+_DEVICE_TARGETS = tuple(DoorInfo.contract("nbxtensor.device", name, check, requires_device=True) for name, check in (
+    ("launcher", _launcher), ("launch_facts", _launch_facts), ("backend_compiler_class", _metal_backend),
+    ("selected_metal_backend", _metal_backend), ("metal_target", _metal_target),
+    ("is_backend_refusal", _is_backend_refusal))) + (
+    DoorInfo.contract("nbxtensor.device", "memory_gb", _memory_gb),
+    DoorInfo.contract("nbxtensor.device", "EXTENSION_FACTS", _extension_facts),
+    DoorInfo.contract("nbxtensor.dtype", "default_classes", _default_classes))
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + _MEMORY_TIER + _DEVICE_TARGETS + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )

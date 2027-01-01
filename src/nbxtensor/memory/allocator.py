@@ -506,7 +506,7 @@ class DeviceAllocator:
         `pool_peak` is the most the free-list ever parked; `slack` is the
         smallest-fit over-allocation (allocated − requested) summed over
         every fit hit, and its maximum for one hit."""
-        st = DeviceAllocator._POOL.stats
+        st = DeviceAllocator._POOL.counters()
         devs = sorted(set(DeviceAllocator._cuda_peak_bytes) | set(DeviceAllocator._POOL.cached_peak)
                       | set(DeviceAllocator._POOL.devices()))
         for d in devs:
@@ -1605,8 +1605,8 @@ class DeviceAllocator:
     @classmethod
     def pool_stats(cls) -> Dict[str, int]:
         """A copy of the pool's counters since the process began: hits (`exact`, `fit`), `miss`, `flushes`,
-        `evictions` and the bytes they returned."""
-        return dict(cls._POOL.stats)
+        `evictions` and the bytes they returned. An operation's own blocks are counted as an allocation's are."""
+        return cls._POOL.counters()
 
     @classmethod
     def blocks_in_use(cls, device_idx: Optional[int] = None) -> Dict[int, int]:
