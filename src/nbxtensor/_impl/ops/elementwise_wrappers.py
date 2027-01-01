@@ -443,10 +443,10 @@ def prelu_kernel_wrapper(x, weight) :
 def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out=None) :
     """aten::elu: x where positive, alpha * (exp(x) - 1) elsewhere. The kernel computes `scale` and `input_scale` at 1;
     another value is refused by name."""
-    _refuse_all_but_floats("elu", x)
     for name, given in (("scale", scale), ("input_scale", input_scale)):
         if given != 1:
             raise ValueError(f"ZERO FALLBACK: aten::elu's {name} is {given!r}; its kernel computes it at 1 only")
+    _refuse_all_but_floats("elu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
