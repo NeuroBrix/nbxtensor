@@ -1,5 +1,5 @@
-"""Matrix products and convolutions by torch's names (`nbxtensor.matmul`, `addmm`, `conv2d`, ...): each one call of the op
-map. The scalars `beta` and `alpha` are keyword arguments, as torch's: result = beta * input + alpha * (product).
+"""Matrix products and convolutions (`nbxtensor.matmul`, `addmm`, `conv2d`, ...): each one call of the op
+map. The scalars `beta` and `alpha` are keyword arguments: result = beta * input + alpha * (product).
 
 `contract_half` (keyword, every product and convolution here but `dot`, `addr`, `baddbmm`): the store width the caller
 decided for this op. True: the caller's dtype engine measured the output fp16-safe, an fp16 product above the decode rows
@@ -33,7 +33,7 @@ __all__ = ["addmm", "addmm_epilogue", "addmv", "addr", "baddbmm", "bmm", "bmm_ep
 
 
 def matmul(input, other, *, contract_half: bool = False, out=None):
-    """The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`)."""
+    """The matrix product with the batch axes broadcast and its 1-D rules (op `matmul`)."""
     _refuse("matmul", out=out)
     contract_half = bool(contract_half)
     if not _FAST_INIT:
