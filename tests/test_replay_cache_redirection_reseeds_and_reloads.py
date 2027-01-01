@@ -246,3 +246,37 @@ def test_direct_seed_late_reseeds_when_directory_changes(tmp_path, monkeypatch, 
     assert t.cache == {(64, "fp16"): ("cfg", 128)}
     assert t._nbx_seeded is True
     assert t._nbx_seeded_dir == str(dir_c)
+
+
+def test_seed_then_redirect_and_failing_dir_callable_in_seed(tmp_path, monkeypatch, isolated_replay):
+    """`seed()` sets `_nbx_seeded_dir`, switching dirs reseeds on `_seed()`, and a failing callable passed to
+    `set_replay_cache_dir` is ignored by `_seed()` instead of crashing kernel launch."""
+    dir_a = tmp_path / "dir_a"
+    dir_b = tmp_path / "dir_b"
+    _write_artifact(dir_a, {f"test.bulk::{(64, 'fp16')!r}": _cfg_dict(32)})
+    _write_artifact(dir_b, {f"test.bulk::{(64, 'fp16')!r}": _cfg_dict(128)})
+
+    t = _tuner("test.bulk")
+    monkeypatch.setattr(A, "_autotuners", lambda: iter([("test.bulk", t)]))
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(dir_a))
+
+    assert A.seed() == 1
+    assert t.cache == {(64, "fp16"): ("cfg", 32)}
+    assert t._nbx_seeded is True
+    assert t._nbx_seeded_dir == str(dir_a)
+
+    # Switching directory after bulk seed() reseeds on C._seed(t)
+    t.cache.clear()
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(dir_b))
+    C._seed(t)
+    assert t.cache == {(64, "fp16"): ("cfg", 128)}
+    assert t._nbx_seeded_dir == str(dir_b)
+
+    # A failing set_replay_cache_dir callable must never crash C._seed(t)
+    def _broken_dir():
+        raise OSError("transient cache dir error")
+
+    A.set_replay_cache_dir(_broken_dir)
+    C._seed(t)
+    assert t.cache == {(64, "fp16"): ("cfg", 128)}
+    assert t._nbx_seeded is True

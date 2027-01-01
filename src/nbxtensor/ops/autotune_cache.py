@@ -589,9 +589,10 @@ def _certified_depths() -> Tuple[int, ...]:
     (`autotune.certify_num_stages`), each under the target's cap; empty when it names none."""
     from nbxtensor._impl.ops._configs import _safe_num_stages
     from nbxtensor._impl.ops.wrappers import _arch_param
+    from nbxtensor.errors import BackendUnavailable, DeviceNotNamed, NoGpuRuntime
     try:
         depths = _arch_param("autotune", "certify_num_stages", None) or ()
-    except Exception:                    # no runtime, no device file in force: no depth is named
+    except (NoGpuRuntime, DeviceNotNamed, BackendUnavailable, KeyError):
         return ()
     return tuple(_safe_num_stages(int(d)) for d in depths)
 

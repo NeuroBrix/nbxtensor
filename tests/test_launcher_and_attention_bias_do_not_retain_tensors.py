@@ -108,6 +108,19 @@ def test_a_launch_given_a_tensor_by_name_keeps_nothing_of_it(seam):
     assert alive() is None
 
 
+def test_a_launch_given_a_tensor_by_name_after_a_scalar_option_keeps_nothing_of_it(seam):
+    """Passing a Tensor in kwargs AFTER scalar options must still skip fast-cache retention."""
+    x = _tensor(8)
+    alive, at = _watch(x), int(x._data_ptr)
+    L.launch(_scale, (1, 1, 1), n=8, BLOCK_SIZE=PROVEN, x_ptr=x)
+    assert not L._fast_cache(_scale)
+    assert _Driver.launches == [((1, 1, 1), [("ptr", at), _Driver.launches[0][1][1]])]
+    _Driver.launches.clear()
+    del x
+    gc.collect()
+    assert alive() is None
+
+
 def test_a_launch_moved_to_the_proven_tile_makes_one_entry_without_tensor_and_reuses_it(seam):
     watched = []
     for _ in range(3):

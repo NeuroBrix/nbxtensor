@@ -74,6 +74,7 @@ class FakeVmm:
 @pytest.fixture
 def card(monkeypatch):
     fake, vmm = FakeRT(), FakeVmm()
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(_nbx_runtime, "gpu_runtime", lambda: fake)
     monkeypatch.setattr(_nbx_runtime, "backend_table",
                         lambda: {"malloc": "cudaMalloc", "free": "cudaFree", "sync": "cudaDeviceSynchronize",

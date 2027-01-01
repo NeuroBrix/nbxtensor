@@ -36,8 +36,8 @@ def test_every_finite_pattern_is_the_host_rule(in_place, saturate):
     src = Tensor.from_numpy(bits.view(np.int16).copy())
     out = None
     if in_place:
-        out = Tensor(src.data_ptr(), tuple(src.shape), tuple(src.stride()), DType.float16, "cuda",
-                        owns_data=False, device_idx=src._device_idx, base=src)
+        out = Tensor(src.data_ptr(), tuple(src.shape), tuple(src.stride()), DType.float16,
+                     src._device, owns_data=False, device_idx=src._device_idx, base=src)
     got = bf16_to_fp16_gpu(src, out=out, saturate=saturate).numpy().view(np.uint16)
     want = bf16_bits_to_f16(bits, saturate=saturate).view(np.uint16)
     assert np.array_equal(got, want)

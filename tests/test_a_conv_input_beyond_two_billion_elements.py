@@ -35,20 +35,27 @@ NEEDED_BYTES = C_IN * H * H * 2 + 3 * H * H * 4 + (1 << 30)     # fp16 input, fp
 
 
 def _device_free_bytes():
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
+        if _dev.count() == 0:
+            return 0
         free = _mem.device_free_bytes()
-        return int(free) if free and free > 0 else 0
-    except Exception:
+    except NoGpuRuntime:
         return 0
+    return int(free) if free and free > 0 else 0
 
 
 def test_the_channels_past_the_boundary_are_read():
     assert C_PAST * H * H >= BOUNDARY > (C_PAST - 1) * H * H, "the boundary must fall inside the input, before the marked channels"
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
-        _mem.release_cached()
-    except Exception:
+        if _dev.count() > 0:
+            _mem.release_cached()
+    except NoGpuRuntime:
         pass
     free = _device_free_bytes()
     if free < NEEDED_BYTES:
