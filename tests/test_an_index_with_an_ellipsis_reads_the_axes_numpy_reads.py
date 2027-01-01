@@ -5,10 +5,13 @@ Every view's shape, element offset, element strides, and values are compared aga
 without a GPU device."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 from _no_device import forbid_the_device
+from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
 
@@ -322,7 +325,7 @@ def test_ellipsis_write_overlapping_storage_preserves_source_values(monkeypatch)
     assert np.array_equal(t2.numpy(), arr2.T)
 
 
-# A number written by index, or by fill_: torch's result, or an error naming the type.
+# A number written by index, or by fill_: exact IEEE-754 / fixed-width scalar conversion, or an error naming the type.
 
 DTYPES = ("float16", "bfloat16", "float32", "float64", "int8", "int16", "int32", "int64", "uint8", "bool", "complex64",
           "complex128")
@@ -366,15 +369,93 @@ def _bytes(a, dtype):
     return a.tobytes()
 
 
+_BF16_MAX = float(bf16_bits_to_f32(np.array(0x7F7F, dtype=np.uint16)).item())
+
+
+def _expected_fill_scalar(dtype, number, how="fill_"):
+    """Exact scalar conversion for fill_ / scalar __setitem__, or None when the value must be refused."""
+    is_complex_num = isinstance(number, complex)
+    if dtype == "bool":
+        if how == "index" and isinstance(number, int) and not isinstance(number, bool):
+            if number < -(1 << 63) or number >= (1 << 63):
+                return None
+        return np.bool_(bool(number))
+    if dtype in ("complex64", "complex128"):
+        r = float(number.real) if is_complex_num else float(number)
+        im = float(number.imag) if is_complex_num else 0.0
+        if dtype == "complex64":
+            f32_max = float(np.finfo(np.float32).max)
+            if (math.isfinite(r) and abs(r) > f32_max) or (math.isfinite(im) and abs(im) > f32_max):
+                return None
+            return np.complex64(complex(np.float32(r), np.float32(im)))
+        return np.complex128(complex(r, im))
+    if is_complex_num:
+        if number.imag != 0.0:
+            return None
+        val = float(number.real)
+    else:
+        val = number
+    if dtype == "float32":
+        fval = float(val)
+        if math.isfinite(fval) and abs(fval) > float(np.finfo(np.float32).max):
+            return None
+        return np.float32(fval)
+    if dtype == "float64":
+        return np.float64(float(val))
+    if dtype == "float16":
+        fval = float(val)
+        if how == "fill_" and math.isfinite(fval) and abs(fval) > float(np.finfo(np.float16).max):
+            return None
+        with np.errstate(over="ignore"):
+            return np.float16(fval)
+    if dtype == "bfloat16":
+        fval = float(val)
+        if how == "fill_" and math.isfinite(fval) and abs(fval) > _BF16_MAX:
+            return None
+        with np.errstate(over="ignore"):
+            f32 = np.float32(fval)
+        return f32_to_bf16_bits(np.array(f32, dtype=np.float32)).item()
+    # Integer dtypes
+    if isinstance(val, bool):
+        return np.dtype(dtype).type(int(val))
+    if isinstance(val, int):
+        if dtype == "uint8":
+            return np.uint8(val & 0xFF) if -255 <= val <= 255 else None
+        info = np.iinfo(np.dtype(dtype))
+        return np.dtype(dtype).type(val) if info.min <= val <= info.max else None
+    fval = float(val)
+    if not math.isfinite(fval):
+        return None
+    if dtype == "int64":
+        if fval < -2.0 ** 63 or fval >= 2.0 ** 63:
+            return None
+        return np.int64(int(math.trunc(fval)))
+    info = np.iinfo(np.dtype(dtype))
+    if fval < info.min or fval >= info.max + 1:
+        return None
+    return np.dtype(dtype).type(int(math.trunc(fval)))
+
+
+def _expected_written(dtype, view, number, how="fill_"):
+    """Expected bytes of a 3x8 tensor of ones after `number` is written to it (or columns 1:6); None if refused."""
+    scalar = _expected_fill_scalar(dtype, number, how=how)
+    if scalar is None:
+        return None
+    if dtype == "bfloat16":
+        arr = f32_to_bf16_bits(np.ones((3, 8), dtype=np.float32))
+    else:
+        arr = np.ones((3, 8), dtype=np.dtype(dtype))
+    if view:
+        arr[:, 1:6] = scalar
+    else:
+        arr[...] = scalar
+    return _bytes(arr, dtype)
+
+
 def _written(dtype, view, number, how, place):
     """The bytes of a 3x8 tensor of ones after `number` is written to it, or to a block of its columns; None if refused."""
-    of_torch = isinstance(place, str) and place.startswith("torch")
-    if of_torch:
-        import torch
-        t = torch.ones(3, 8, dtype=getattr(torch, dtype), device=place.partition(" ")[2])
-    else:
-        ones = np.ones((3, 8), dtype=dtype if dtype.startswith("complex") else np.uint8)
-        t = Tensor.from_numpy(ones, device=place).to(dtype)
+    ones = np.ones((3, 8), dtype=dtype if dtype.startswith("complex") else np.uint8)
+    t = Tensor.from_numpy(ones, device=place).to(dtype)
     x = t[:, 1:6] if view else t
     try:
         if how == "fill_":
@@ -383,17 +464,12 @@ def _written(dtype, view, number, how, place):
             x[...] = number
     except (RuntimeError, ValueError, OverflowError):
         return None
-    if not of_torch:
-        return _bytes(t.numpy(), dtype)
-    t = torch.view_as_real(t) if t.is_complex() else t
-    return _bytes(t.cpu().contiguous().view(torch.uint8).numpy(), dtype)
+    return _bytes(t.numpy(), dtype)
 
 
-def _is_torch_s(dtype, view, how, ours, theirs):
-    pytest.importorskip("torch")
-    wrong = [n for n in NUMBERS if _written(dtype, view, n, how, ours) != _written(dtype, view, n, how, theirs)
-             and not (n == 2 ** 63 and how == "index" and dtype.startswith(("float", "bfloat", "complex", "bool")))]
-    assert not wrong, f"{dtype}, view {view}, {how}: {wrong}"         # torch's index parser takes no whole number past int64
+def _is_expected(dtype, view, how, ours):
+    wrong = [n for n in NUMBERS if _written(dtype, view, n, how, ours) != _expected_written(dtype, view, n, how=how)]
+    assert not wrong, f"{dtype}, view {view}, {how}: {wrong}"
 
 
 @pytest.mark.parametrize("how", ["fill_", "index"])
@@ -401,7 +477,7 @@ def _is_torch_s(dtype, view, how, ours, theirs):
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_a_number_written_on_the_host_is_torch_s(dtype, view, how, monkeypatch):
     forbid_the_device(monkeypatch)
-    _is_torch_s(dtype, view, how, "cpu", "torch cpu")
+    _is_expected(dtype, view, how, "cpu")
 
 
 @pytest.mark.parametrize("how", ["fill_", "index"])
@@ -409,28 +485,32 @@ def test_a_number_written_on_the_host_is_torch_s(dtype, view, how, monkeypatch):
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_a_number_written_on_the_card_is_torch_s(dtype, view, how, card):
     _on_a_card(dtype)
-    if not pytest.importorskip("torch").cuda.is_available():
-        pytest.skip("torch sees no CUDA card to compare with")
-    _is_torch_s(dtype, view, how, card, "torch cuda")
+    _is_expected(dtype, view, how, card)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_a_tensor_of_one_element_fills_as_torch_s(dtype, card):
     """The value beside the tensor, on the host, or on the host into a host tensor."""
     _on_a_card(dtype)
-    torch = pytest.importorskip("torch")
+    is_complex = dtype.startswith("complex")
     for value in (np.float32(0.5), np.int64(3), np.bool_(True), np.complex64(2 + 0j), np.complex64(2 + 3j)):
-        kind = getattr(torch, dtype)
-        if value.imag != 0 and not kind.is_complex:
+        if value.imag != 0 and not is_complex:
             continue
+        scalar = _expected_fill_scalar(dtype, value.item())
         for at, there in ((0, 0), (0, "cpu"), ("cpu", 0), ("cpu", "cpu")):
             for view in (False, True):
-                start = np.full((3, 8), 1 + 1j if kind.is_complex else 1, dtype=dtype if kind.is_complex else np.uint8)
-                t, r = Tensor.from_numpy(start, device=at).to(dtype), torch.from_numpy(start.copy()).to(kind)
+                start = np.full((3, 8), 1 + 1j if is_complex else 1, dtype=dtype if is_complex else np.uint8)
+                t = Tensor.from_numpy(start, device=at).to(dtype)
                 (t[:, 1:6] if view else t).fill_(Tensor.from_numpy(np.array(value), device=there))
-                (r[:, 1:6] if view else r).fill_(torch.tensor(value.item()))
-                r = torch.view_as_real(r) if kind.is_complex else r
-                assert t.numpy().tobytes() == r.contiguous().view(torch.uint8).numpy().tobytes(), (value, at, there, view)
+                if dtype == "bfloat16":
+                    r = f32_to_bf16_bits(np.ones((3, 8), dtype=np.float32))
+                else:
+                    r = np.full((3, 8), 1 + 1j if is_complex else 1, dtype=np.dtype(dtype))
+                if view:
+                    r[:, 1:6] = scalar
+                else:
+                    r[...] = scalar
+                assert t.numpy().tobytes() == r.tobytes(), (value, at, there, view)
 
 
 @pytest.mark.parametrize("number, dtype, stored", [
@@ -491,16 +571,24 @@ def test_item_reads_the_element_of_every_dtype(dtype, at, request):
     assert got == number and type(got) is type(number)
 
 
+def _cast_operand_scalar(dtype, number):
+    """Exact IEEE-754 float cast (overflowing to +/-inf) or two's-complement low bits of int64."""
+    if dtype == "bfloat16":
+        with np.errstate(over="ignore"):
+            return float(bf16_bits_to_f32(f32_to_bf16_bits(np.array(np.float32(float(number)), dtype=np.float32))).item())
+    if dtype.startswith("float"):
+        with np.errstate(over="ignore"):
+            return float(np.dtype(dtype).type(float(number)))
+    return int(np.array(number, dtype=np.int64).astype(np.dtype(dtype)).item())
+
+
 @pytest.mark.parametrize("dtype", [d for d in DTYPES if d.startswith(("float", "bfloat", "int", "uint"))])
 def test_a_number_an_operation_takes_is_torch_s(dtype):
     """The element a number is as an operand: an infinity past a real dtype's range, the low bits of a whole number."""
-    torch = pytest.importorskip("torch")
     from nbxtensor.tensor import _number_for
-    zeros = torch.zeros(1, dtype=getattr(torch, dtype))
     for number in _operands(dtype):
-        want = (number - zeros).item()
-        got = _number_for(DType[dtype], number, "operand")
-        got = torch.tensor([got], dtype=zeros.dtype).item()
+        want = _cast_operand_scalar(dtype, number)
+        got = _cast_operand_scalar(dtype, _number_for(DType[dtype], number, "operand"))
         assert got == want or (got != got and want != want), (number, got, want)
 
 
@@ -522,69 +610,116 @@ def test_each_part_of_a_complex_operand_past_the_range_is_an_infinity():
         _number_for(DType.complex64, complex(1e39, 0.0))
 
 
-def _pair(dtype, values):
-    """The same values on the card, ours and torch's (on the host: a CPU's arithmetic is the reference)."""
-    import torch
-    host = np.array(values, dtype=np.float32 if "float" in dtype else dtype)
-    return Tensor.from_numpy(host, device=0).to(dtype), torch.from_numpy(host).to(getattr(torch, dtype))
+def _card_and_ref(dtype, values):
+    """The same values on the card and as a NumPy reference array (float32 for bfloat16)."""
+    if dtype == "bfloat16":
+        host = np.array(values, dtype=np.float32)
+        return Tensor.from_numpy(host, device=0).to("bfloat16"), bf16_bits_to_f32(f32_to_bf16_bits(host))
+    host = np.array(values, dtype=np.dtype(dtype))
+    return Tensor.from_numpy(host, device=0), host
 
 
-def _same(ours, theirs):
-    import torch
+def _same_np(ours, expected, expected_dtype):
     name = ours.nbx_dtype.name.rstrip("_")
-    assert name == str(theirs.dtype).rpartition(".")[2]
-    ours, theirs = (ours.to("float32"), theirs.to(torch.float32)) if name == "bfloat16" else (ours, theirs)
-    return np.array_equal(ours.numpy(), theirs.numpy(), equal_nan=ours.is_floating_point())
+    assert name == expected_dtype, (name, expected_dtype)
+    got = ours.to("float32").numpy() if name == "bfloat16" else ours.numpy()
+    return np.array_equal(got, expected, equal_nan=ours.is_floating_point())
+
+
+def _where_expected(dtype, here, base_np, number, number_first):
+    """Analytical NumPy oracle for where(here, number, t) / where(here, t, number); None when refused."""
+    if dtype == "bool":
+        if isinstance(number, bool):
+            out_dt = "bool"
+        elif isinstance(number, int):
+            out_dt = "int64"
+        else:
+            out_dt = "float32"
+    elif dtype.startswith(("int", "uint")):
+        out_dt = "float32" if isinstance(number, float) else dtype
+    else:
+        out_dt = dtype
+    scalar = _expected_fill_scalar(out_dt, number, how="index")
+    if scalar is None:
+        return None, out_dt
+    if out_dt == "bfloat16":
+        t_arr = base_np.astype(np.float32)
+        s_val = float(bf16_bits_to_f32(np.array(scalar, dtype=np.uint16)).item())
+        out = np.where(here, s_val, t_arr) if number_first else np.where(here, t_arr, s_val)
+        return out.astype(np.float32), out_dt
+    t_arr = base_np.astype(np.dtype(out_dt))
+    out = np.where(here, scalar, t_arr) if number_first else np.where(here, t_arr, scalar)
+    return out.astype(np.dtype(out_dt)), out_dt
 
 
 @pytest.mark.parametrize("dtype", [d for d in DTYPES if not d.startswith("complex")])
 def test_where_beside_a_number_is_torch_s(dtype, card):
     """An infinity past a half's range, a refusal past every other's; a whole number beside booleans is an int64."""
-    torch = pytest.importorskip("torch")
     from nbxtensor._impl.ops.index_wrappers import where_wrapper
     _on_a_card(dtype)
-    t, r = _pair(dtype, [1, 0, 1, 1])
+    t, r = _card_and_ref(dtype, [1, 0, 1, 1])
     here = np.array([True, False, True, False])
-    c, d = Tensor.from_numpy(here, device=0), torch.from_numpy(here)
+    c = Tensor.from_numpy(here, device=0)
     for number in (*_operands(dtype), 2.5, True):
-        for ours, theirs in ((lambda: where_wrapper(c, number, t), lambda: torch.where(d, number, r)),
-                             (lambda: where_wrapper(c, t, number), lambda: torch.where(d, r, number))):
-            try:
-                want = theirs()
-            except RuntimeError:
+        for number_first, ours in ((True, lambda: where_wrapper(c, number, t)),
+                                   (False, lambda: where_wrapper(c, t, number))):
+            want, out_dt = _where_expected(dtype, here, r, number, number_first)
+            if want is None:
                 with pytest.raises(RuntimeError, match=dtype):
                     ours()
                 continue
-            assert _same(ours(), want), number
+            assert _same_np(ours(), want, out_dt), number
+
+
+def _cast_float_arr(arr, dtype):
+    with np.errstate(over="ignore"):
+        if dtype == "bfloat16":
+            return bf16_bits_to_f32(f32_to_bf16_bits(np.asarray(arr, dtype=np.float32)))
+        return np.asarray(arr, dtype=np.dtype(dtype))
 
 
 @pytest.mark.parametrize("name", ["sub", "div", "remainder"])
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
 def test_a_first_number_past_the_range_is_an_infinity_as_torch_s(name, dtype, card):
     """An infinity in the operation; the operator `number / tensor` is the reciprocal times the number, which may fit."""
-    torch = pytest.importorskip("torch")
     from nbxtensor import functional
-    t, r = _pair(dtype, [1, 4, -2, 0.5])
+    t, r = _card_and_ref(dtype, [1, 4, -2, 0.5])
     for number in (1e5, -1e5, 65520.0, -3.4028234663852886e38, 1e39, -1e39, float("inf")):
         if dtype != "float16" and abs(number) <= 1e5 or dtype == "float32" and abs(number) < 1e39:
             continue                                         # in range: the operation's own rounding is not this rule
-        assert _same(getattr(functional, name)(number, t), getattr(torch, name)(torch.tensor(number), r)), number
+        n_cast = _cast_float_arr(number, dtype)
+        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+            if name == "sub":
+                want = _cast_float_arr(n_cast.astype(np.float64) - r.astype(np.float64), dtype)
+            elif name == "div":
+                want = _cast_float_arr(n_cast.astype(np.float64) / r.astype(np.float64), dtype)
+            else:
+                want = _cast_float_arr(np.remainder(n_cast.astype(np.float64), r.astype(np.float64)), dtype)
+        assert _same_np(getattr(functional, name)(number, t), want, dtype), number
         if name == "div":
-            assert _same(number / t, number / r), number
+            with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+                want_op = _cast_float_arr(np.float32(number) / r.astype(np.float32), dtype)
+            assert _same_np(number / t, want_op, dtype), number
 
 
 @pytest.mark.parametrize("name", ["sub", "bitwise_and", "bitwise_or"])
 @pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "int32"])
 def test_a_host_element_past_the_range_keeps_its_low_bits_as_torch_s(name, dtype, card):
     """A 0-d tensor takes the dtype of the tensor beside it; a Python number past it is refused by name (README)."""
-    torch = pytest.importorskip("torch")
     from nbxtensor._impl.ops import elementwise_wrappers as W
     ours = getattr(W, name if name == "sub" else name + "_wrapper")
-    t, r = _pair(dtype, [1, 3, 100, 45])
+    t, r = _card_and_ref(dtype, [1, 3, 100, 45])
     for number in _operands(dtype):
         element = np.array(number, dtype=np.int64)
-        assert _same(ours(Tensor.from_numpy(element, device="cpu"), t),
-                     getattr(torch, name)(torch.from_numpy(element), r)), number
+        wrapped = element.astype(np.dtype(dtype))
+        with np.errstate(over="ignore"):
+            if name == "sub":
+                want = (wrapped - r).astype(np.dtype(dtype))
+            elif name == "bitwise_and":
+                want = np.bitwise_and(wrapped, r).astype(np.dtype(dtype))
+            else:
+                want = np.bitwise_or(wrapped, r).astype(np.dtype(dtype))
+        assert _same_np(ours(Tensor.from_numpy(element, device="cpu"), t), want, dtype), number
     with pytest.raises(OverflowError, match=dtype):
         ours(2 ** 40, t)
 

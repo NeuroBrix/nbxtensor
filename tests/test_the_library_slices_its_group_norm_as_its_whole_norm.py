@@ -39,10 +39,9 @@ def test_the_library_slices_its_group_norm_as_its_whole_norm(shape, group, dtype
 
 
 def _fp64_statistics(x, group, eps):
-    """(mean, rstd) of each (sample, group) as torch computes them in fp64."""
-    torch = pytest.importorskip("torch")
-    t = torch.from_numpy(x).double().reshape(x.shape[0], group, -1)
-    return t.mean(2).numpy(), (1 / torch.sqrt(t.var(2, unbiased=False) + eps)).numpy()
+    """Exact float64 (mean, rstd) of each (sample, group) with population variance (ddof=0)."""
+    t = np.asarray(x, dtype=np.float64).reshape(x.shape[0], group, -1)
+    return t.mean(axis=2), 1.0 / np.sqrt(t.var(axis=2, ddof=0) + eps)
 
 
 @pytest.mark.skipif(not _has_device(), reason="no device")

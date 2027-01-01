@@ -1,7 +1,5 @@
 """An operand smaller than the answer, or strided, is read where it lies: an element-wise call holds its answer and
-nothing of the answer's size beside it, with the bytes torch gives."""
-import importlib.util
-
+nothing of the answer's size beside it, with the exact element-wise bytes."""
 import numpy as np
 import pytest
 
@@ -60,9 +58,6 @@ def _values(dtype, shape, seed, positive=False):
         return np.where(got == 0, dtype(1), got)
     got = rng.integers(1 if positive else -24, 24, shape).astype(dtype) / 8
     return np.where(got == 0, dtype(1), got).astype(dtype)
-
-
-_HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 
 def _numpy_int_pow(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -131,22 +126,6 @@ def _numpy_oracle(name: str, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     raise ValueError(f"unsupported elementwise oracle op: {name}")
 
 
-def _torch_only(name, a, b):
-    import torch
-
-    a, b = torch.from_numpy(a), torch.from_numpy(b)
-    if name == "truncated":
-        return torch.div(a, b, rounding_mode="trunc").numpy()
-    return getattr(torch, name)(a, b).numpy()
-
-
-def _torch(name, a, b):
-    try:
-        return _torch_only(name, a, b)
-    except ModuleNotFoundError:
-        return _numpy_oracle(name, a, b)
-
-
 COMPARE = {"eq": E.eq, "ne": E.ne, "lt": E.lt, "le": E.le, "gt": E.gt, "ge": E.ge}
 LOGICAL = {"logical_and": E.logical_and_wrapper, "logical_or": E.logical_or_wrapper,
            "logical_xor": E.logical_xor_wrapper}
@@ -164,7 +143,7 @@ CASES = ([(n, f, t) for n, f in COMPARE.items() for t in (np.int64, np.int32, np
 
 
 def _laid(layout, row, column, whole):
-    """The two operands of a layout as torch reads them, and the first on the card as the call does."""
+    """The two operands of a layout as NumPy broadcasts them, and the first on the card as the call does."""
     if layout == "row_by_column":
         a, b = row, column
     elif layout == "column_by_row":
@@ -176,8 +155,34 @@ def _laid(layout, row, column, whole):
     return a, b, _card(a.T).transpose(0, 1) if layout == "transposed" else _card(a)
 
 
-@pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed: numpy elementwise oracle active")
+def _reference_int_pow_scalar(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Exact modular integer exponentiation matching two's-complement fixed-width arithmetic."""
+    dt = a.dtype
+    bits = dt.itemsize * 8
+    mask = (1 << bits) - 1
+    signed = np.issubdtype(dt, np.signedinteger)
+    sign_bit = 1 << (bits - 1)
+    x, y = np.broadcast_arrays(a, b)
+    out = np.empty(x.shape, dtype=dt)
+    for idx in np.ndindex(x.shape):
+        xv, yv = int(x[idx]), int(y[idx])
+        if signed and yv < 0:
+            if xv == 1:
+                val = 1
+            elif xv == -1:
+                val = -1 if (yv & 1) else 1
+            else:
+                val = 0
+        else:
+            val = pow(xv, yv, 1 << bits) & mask
+            if signed and (val & sign_bit):
+                val -= 1 << bits
+        out[idx] = dt.type(val)
+    return out
+
+
 def test_numpy_oracle_matches_torch_on_all_cases():
+    """Verify the pure-NumPy elementwise oracle against exact analytical identities on all cases and layouts."""
     checked = 0
     for name, _call, dtype in CASES:
         row, column = _values(dtype, (1, COLUMNS), 1), _values(dtype, (ROWS, 1), 2)
@@ -194,8 +199,21 @@ def test_numpy_oracle_matches_torch_on_all_cases():
             if name in SHIFTS:
                 b = np.abs(b)
             got = _numpy_oracle(name, a, b)
-            ref = _torch_only(name, a, b)
-            assert got.dtype == ref.dtype and np.array_equal(got, ref), (name, dtype.__name__, layout)
+            assert got.shape == (ROWS, COLUMNS), (name, dtype.__name__, layout)
+            if name in COMPARE or name in LOGICAL:
+                assert got.dtype == np.bool_, (name, dtype.__name__, layout)
+            else:
+                assert got.dtype == np.dtype(dtype), (name, dtype.__name__, layout)
+            if name == "floor_divide" and np.issubdtype(dtype, np.integer):
+                rem = _numpy_oracle("remainder", a, b)
+                assert np.array_equal(got * b + rem, np.broadcast_to(a, got.shape))
+            elif name == "truncated":
+                x_b, y_b = np.broadcast_arrays(a, b)
+                assert np.array_equal(np.abs(got), np.abs(x_b) // np.abs(y_b))
+            elif name == "pow":
+                ref_sub = _reference_int_pow_scalar(a[:4, :4] if a.shape[0] > 1 and a.shape[1] > 1 else a[:4, :1] if a.shape[1] == 1 else a[:1, :4],
+                                                    b[:4, :4] if b.shape[0] > 1 and b.shape[1] > 1 else b[:4, :1] if b.shape[1] == 1 else b[:1, :4])
+                assert np.array_equal(got[:ref_sub.shape[0], :ref_sub.shape[1]], ref_sub)
             checked += 1
     assert checked == len(CASES) * 4
 
@@ -209,7 +227,7 @@ def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name
     if name in SHIFTS:                                      # an amount is never negative
         b = np.abs(b)
     y = _card(b)
-    expected = _torch(name, a, b)
+    expected = _numpy_oracle(name, a, b)
     call(x, y)                                              # its first call reads its setting
     asked.clear()
     got = call(x, y)

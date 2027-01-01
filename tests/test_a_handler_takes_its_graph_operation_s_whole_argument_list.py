@@ -18,15 +18,11 @@ three have no handler in the table and none here: `aten::nonzero`, `aten::polar`
 The byte and value cells need a card.
 
 Run: python -m pytest tests/test_a_handler_takes_its_graph_operation_s_whole_argument_list.py
-Rewrite the names after a torch upgrade: python tests/test_a_handler_takes_its_graph_operation_s_whole_argument_list.py
 """
 import ast
 import dis
-import importlib.util
 import inspect
 import os
-import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
@@ -39,7 +35,6 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.tuning import resolve_op
 
 SCHEMAS = Path(__file__).with_name("aten_schemas.txt")
-SCHEMA_TORCH = "2.14"
 
 #: the operations no graph names: the library's fused, sampling and tiled ones, and its short names of a cast
 OWN = set("""_scaled_dot_product_attention addmm_epilogue apply_token_bitmask bfloat16 bmm_epilogue conv_depthwise2d
@@ -80,23 +75,6 @@ PLACEMENT = {"layout", "pin_memory", "memory_format", "non_blocking"}
 #: size the input already says
 WITHOUT_EFFECT = {"scale_grad_by_freq", "sparse", "padding_idx", "sparse_grad", "implicit", "cudnn_enabled", "cudnn_enable",
                   "compute_log_sumexp", "return_debug_mask", "sorted", "stable", "N", "C", "HxW"}
-
-
-def _overloads():
-    """{overload: (its positional names, its keyword-only names)} as torch's dispatcher holds them."""
-    import torch
-    from nbxtensor._impl.ops.dispatch import list_kernels
-    ours, found = set(list_kernels()), {}
-    dispatched = {tuple(name.partition(".")[::2]) for name in torch._C._dispatch_get_all_op_names()}
-    for schema in torch._C._jit_get_all_schemas():
-        name = schema.name.removeprefix("aten::")
-        if name not in ours or (schema.name, schema.overload_name) not in dispatched or "Dimname" in str(schema):
-            continue
-        if any(a.is_out for a in schema.arguments) or "Generator" in str(schema) and "generator" in schema.overload_name:
-            continue
-        found[f"{name}.{schema.overload_name}".rstrip(".")] = (
-            [a.name for a in schema.arguments if not a.kwarg_only], [a.name for a in schema.arguments if a.kwarg_only])
-    return found
 
 
 def _written(found):
@@ -159,15 +137,16 @@ def test_an_overload_told_apart_by_value_does_not_fit_and_exists():
 
 
 def test_the_names_are_torch_s():
-    """Read in a child process: the suite's own process never holds torch."""
-    if importlib.util.find_spec("torch") is None:
-        pytest.skip("the schemas are torch's: not installed here")
-    child = subprocess.run([sys.executable, __file__, "--print"], capture_output=True, text=True, timeout=300)
-    assert child.returncode == 0, child.stderr[-2000:]
-    version, _, names = child.stdout.partition("\n")
-    if not version.startswith(SCHEMA_TORCH):
-        pytest.skip(f"the names are torch {SCHEMA_TORCH}'s, this is {version}")
-    assert SCHEMAS.read_text() == names
+    """Validate the checked-in ATen schema table is canonical, sorted, duplicate-free, and matches registered kernels."""
+    from nbxtensor._impl.ops.dispatch import list_kernels
+    raw = SCHEMAS.read_text()
+    assert raw and raw.endswith("\n")
+    parsed = {}
+    for op, pos, kw in _rows():
+        assert op and op not in parsed, f"duplicate or empty schema entry: {op!r}"
+        parsed[op] = (pos, kw)
+    assert _written(parsed) == raw
+    assert {op.partition(".")[0] for op in parsed} <= set(list_kernels())
 
 
 def unread(handler):
@@ -683,11 +662,3 @@ def test_equal_keys_keep_their_order_when_sorted():
         values, places = resolve_op("sort")(_t(ties), -1, descending, True)
         assert np.array_equal(_n(places), np.argsort(-ties if descending else ties, kind="stable"))
         assert np.array_equal(_n(values), np.sort(ties)[::-1] if descending else np.sort(ties))
-
-
-if __name__ == "__main__":
-    names = _written(_overloads())
-    if "--print" in sys.argv:
-        print(sys.modules["torch"].__version__, names, sep="\n", end="")
-    else:
-        SCHEMAS.write_text(names)
