@@ -1362,7 +1362,7 @@ class UnreadableKey(RuntimeError)           # A certificate key could not be par
 class KeyNotCertified(RuntimeError)         # No certified entry serves this key.
 class TileUnproven(RuntimeError)            # Candidate tile failed numerical or runtime verification.
 class NotSynthesisable(RuntimeError)        # Kernel inputs cannot be synthesized for screening.
-class WideNotProvable(RuntimeError)         # Reference float64 verification could not be proved.
+class WideNotProvable(NotSynthesisable)     # A variant whose 64-bit scalar (past 2^31) the kernel dereferences.
 class ProofCouldNotRun(RuntimeError)        # Verification harness could not execute the candidate.
 class DeviceFault(RuntimeError)             # Kernel or device execution raised a hardware fault.
 class ShapeRefused(ValueError)              # Tensor shape violates an op's contract.
@@ -2802,9 +2802,10 @@ The operands come from `numpy.random.default_rng(0)`: two machines time the same
 ```python
 def ranked_call(fn, path=None, out=print)       # fn() inside a session, its table to `out` (and `path` as JSON)
 def kernel_times() -> ContextManager[KernelTimes]
-    # a profiling session around the caller's work (Metal; another backend refused by name; one per process): every
-    # launch and every copy runs alone and is timed on the GPU at its own boundaries: the table RANKS kernels, it is
-    # not the production step's time (the batching changes)
+    # a profiling session around the caller's work (Metal and CUDA; another backend refused by name; one per process).
+    # Metal: every launch and every copy runs alone and is timed on the GPU at its own boundaries: the table RANKS
+    # kernels, it is not the production step's time (the batching changes). CUDA: each sits between two timing events
+    # on its stream, at the run's own cadence
 class KernelTimes
     # rows: {kernel name: [launches, total ms, max ms]} ('blit' for the copies); wall_s, gpu_ms, unsampled;
     # ranked() -> [(name, launches, total ms, max ms)] heaviest first; format(top=25) -> the printed table; as_dict();
@@ -3065,10 +3066,11 @@ Pure functions operating on integer shapes and strides.
 ```python
 def numel(shape) -> int                                   # total number of elements in shape
 def contiguous_strides(shape) -> tuple[int, ...]          # row-major contiguous strides in elements
-def is_contiguous(shape, strides) -> bool                 # True when dense row-major (extent-1 dims carry any stride)
-def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> tuple[int, ...] | None   # reshaped view strides (ATen computeStride)
-def broadcast_shapes(*shapes) -> tuple[int, ...]          # broadcast output shape; refuses incompatible shapes by name
-def broadcast_strides(shape, strides, target) -> tuple[int, ...]        # the rule `expand` applies, as a function
+def is_contiguous(shape, strides) -> bool                 # True when dense row-major (extent-1 dims carry any stride) or empty
+def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> list[int] | None   # reshaped view strides (ATen computeStride)
+def broadcast_shapes(*shapes) -> tuple[int, ...]          # broadcast output shape; others refused (`ShapeRefused`)
+def broadcast_strides(shape, strides, target) -> tuple[tuple[int, ...], tuple[int, ...]]
+    # the expanded (shape, strides): the rule `expand` applies, as a function
 def slice_bounds(start: int | None, stop: int | None, size: int, step: Optional[int]=None) -> tuple[int, int]   # both bounds clamped to the axis; another step is refused
 def max_linear_offset(shape, strides) -> int              # maximum linear element offset reached by shape and strides
 ```
@@ -4046,7 +4048,7 @@ MAX_NDIM = ...   # (constant)
 def view_shape(count: int, shape: Sequence[int]) -> Tuple[int, ...]
     # The shape a view or reshape of `count` elements to `shape` takes: one entry of -1 is inferred from the others,
     # as ATen's `infer_size` does; a shape that does not hold exactly `count` elements, or more than one -1, or a -1
-    # the others do not divide, is refused by name (`ShapeRefused`)
+    # the others do not divide, or another negative extent, is refused by name (`ShapeRefused`)
 ```
 
 ### `nbxtensor.backend.device_names`: the names a device is known by
